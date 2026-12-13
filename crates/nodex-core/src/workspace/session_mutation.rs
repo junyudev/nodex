@@ -114,7 +114,11 @@ pub(super) fn mutate_session(
             &authority,
             *unread,
         ),
-        ProjectSessionIntent::RecordAttention { seen, asked_at } => record_session_attention(
+        ProjectSessionIntent::RecordAttention {
+            seen,
+            asked_at,
+            source_seen,
+        } => record_session_attention(
             connection,
             library_id,
             context,
@@ -125,6 +129,7 @@ pub(super) fn mutate_session(
             &authority,
             *seen,
             *asked_at,
+            *source_seen,
         ),
         ProjectSessionIntent::SetSnooze { snoozed_until } => set_session_snooze(
             connection,
@@ -672,6 +677,7 @@ fn record_session_attention(
     authority: &SessionAuthority,
     seen: bool,
     asked_at: Option<i64>,
+    source_seen: bool,
 ) -> Result<ProjectWorkspaceApplyOutcome, StoreError> {
     let now = sqlite_now(connection)?;
     if authority.archived {
@@ -707,7 +713,36 @@ fn record_session_attention(
     } else {
         super::member_attention::set_unread(connection, &member, session_id, true)?;
     }
-    finish_session_mutation(
+    // A side chat has no row of its own: a reply the Member sees in neither chat turns the chat
+    // it belongs to unread, whose row leads them back to the side chat's tab.
+    let source = if seen || source_seen {
+        None
+    } else {
+        side_chat_source(connection, library_id, session_id)?
+    };
+    let Some((source_id, source)) = source else {
+        return finish_session_mutation(
+            connection,
+            library_id,
+            context,
+            store_epoch,
+            operation_id,
+            request_hash,
+            "record_session_attention",
+            session_id,
+            authority,
+            authority.thread_id.iter().cloned().collect(),
+            SessionInvalidationKind::SummaryAndDetail,
+            now,
+        );
+    };
+    super::member_attention::set_unread(connection, &member, &source_id, true)?;
+    let mut scopes = vec![project_session_scope(authority.project_id.as_deref())];
+    let source_scope = project_session_scope(source.project_id.as_deref());
+    if !scopes.contains(&source_scope) {
+        scopes.push(source_scope);
+    }
+    super::session_lifecycle::finish_lifecycle_mutation(
         connection,
         library_id,
         context,
@@ -715,12 +750,46 @@ fn record_session_attention(
         operation_id,
         request_hash,
         "record_session_attention",
-        session_id,
-        authority,
-        authority.thread_id.iter().cloned().collect(),
-        SessionInvalidationKind::SummaryAndDetail,
+        authority
+            .project_id
+            .iter()
+            .chain(source.project_id.iter())
+            .cloned()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect(),
+        vec![session_id.to_owned(), source_id],
+        authority
+            .thread_id
+            .iter()
+            .chain(source.thread_id.iter())
+            .cloned()
+            .collect(),
+        scopes,
+        authority.project_id.as_deref(),
+        &[],
         now,
     )
+}
+
+/// The open chat a side chat belongs to, when `session_id` is one.
+fn side_chat_source(
+    connection: &Connection,
+    library_id: &str,
+    session_id: &str,
+) -> Result<Option<(String, SessionAuthority)>, StoreError> {
+    let source_id: Option<String> = connection
+        .query_row(
+            "SELECT source_session_id FROM project_session_side_chats WHERE session_id = ?1",
+            [session_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(source_id) = source_id else {
+        return Ok(None);
+    };
+    let source = require_session(connection, library_id, &source_id)?;
+    Ok((!source.archived).then_some((source_id, source)))
 }
 
 /// Snooze deadlines have one canonical UTC millisecond representation in storage and projections.

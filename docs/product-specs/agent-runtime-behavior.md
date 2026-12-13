@@ -1633,7 +1633,9 @@ Side chats have independent execution roots and no catalog row. Their questions,
 secret cards and approvals also reach their source Session whenever their own conversation
 would wait; nested side chats follow the source chain. A message in either chat leaves the
 other chat's questions open. Their execution activity remains
-independent. The Host observes the same execution tree for Page Turns and the sidebar.
+independent: a side chat's activity names the Session it came from, so that chat shows the
+side chat's work, but the source's own status, lane, Page Turns and Readback never include it.
+The Host observes the same execution tree for Page Turns and the sidebar.
 A Session is otherwise running while its root or a delegated conversation has a
 live Run, and background while delegated or native background work is live or a delegated
 result will wake it; idle Sessions are absent. A Session whose next Run waits for the Runtime to admit it

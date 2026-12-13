@@ -295,6 +295,7 @@ fn anything_that_asks_for_the_member_again_reopens_a_settled_chat() {
         ProjectSessionIntent::RecordAttention {
             seen: true,
             asked_at: None,
+            source_seen: false,
         },
     ]
     .into_iter()
@@ -330,6 +331,7 @@ fn attention_brings_a_chat_back_and_turns_it_unread_only_when_unseen() {
         ProjectSessionIntent::RecordAttention {
             seen: false,
             asked_at: None,
+            source_seen: false,
         },
     );
     let a = session(&w.module, "session:a");
@@ -354,6 +356,7 @@ fn attention_brings_a_chat_back_and_turns_it_unread_only_when_unseen() {
         ProjectSessionIntent::RecordAttention {
             seen: true,
             asked_at: None,
+            source_seen: false,
         },
     );
     let b = session(&w.module, "session:b");
@@ -387,6 +390,7 @@ fn an_archived_chat_takes_no_done_or_attention() {
                 intent: ProjectSessionIntent::RecordAttention {
                     seen: false,
                     asked_at: None,
+                    source_seen: false,
                 },
             },
         ),
@@ -474,6 +478,7 @@ fn settled_and_attention_belong_to_each_member() {
         ProjectSessionIntent::RecordAttention {
             seen: false,
             asked_at: None,
+            source_seen: false,
         },
     );
     let for_bob = read_session_as(&w.module, &bob, "session:a");

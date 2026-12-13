@@ -38,12 +38,14 @@ export interface AgentRuntimeSessionNotificationOptions {
   ) => Effect.Effect<AgentRuntimeNotificationSession | null, unknown>;
   /**
    * The chat came back to its person: it rises to the top of their open chats, reopens when it
-   * was Done, and turns unread unless they already have it in view.
+   * was Done, and turns unread unless they already have it in view. A side chat's reply they see
+   * in neither chat also turns its source chat unread, so that chat's row leads back to it.
    */
   readonly recordAttention: (
     sessionId: string,
     seen: boolean,
     askedAt: number | null,
+    sourceSeen: boolean,
   ) => Effect.Effect<void, unknown>;
   readonly readAutomationNotificationPolicy?: (
     messageId: string,
@@ -74,9 +76,10 @@ const waitingFamily = (activity: AgentRuntimeSessionActivity | null) => {
  * notification owner with native conversation copy. Completions that ask for attention and
  * new requests bring the Session back to its person, unread when they do not have it in view.
  * User attention replaces completion while the Session waits, including questions revealed at
- * turn end. A temporary side chat's attention surfaces through its source Session; its completion
- * keeps the side chat's own conversation and copy but opens its tab inside the source Session, and
- * does not notify when that source cannot be opened.
+ * turn end. A side chat's attention surfaces through its source Session; its completion keeps the
+ * side chat's own conversation and copy but opens its tab inside the source Session, turns the
+ * source unread when neither chat is in view, and does not notify when that source cannot be
+ * opened.
  */
 export const run = Effect.fn("AgentRuntimeSessionNotifications.run")(function* (
   options: AgentRuntimeSessionNotificationOptions,
@@ -203,6 +206,12 @@ export const run = Effect.fn("AgentRuntimeSessionNotifications.run")(function* (
           sessionId,
           options.isSeen({ rootThreadId, sessionId }),
           asks ? (Number.isFinite(askedAt) ? askedAt : observedAt) : null,
+          sideChatSource?.rootThreadId
+            ? options.isSeen({
+                rootThreadId: sideChatSource.rootThreadId,
+                sessionId: sideChatSource.sessionId,
+              })
+            : false,
         );
       }
       if (sideChatSource && !parentNavigationPath) return;

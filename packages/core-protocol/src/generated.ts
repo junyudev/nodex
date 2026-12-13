@@ -2828,6 +2828,8 @@ export interface components {
                 readonly created_at: string;
                 readonly display_title: string;
                 readonly session_id: string;
+                /** @description The reading Member has not seen the side chat's latest reply. */
+                readonly unread: boolean;
                 readonly updated_at: string;
             }[];
             readonly next_cursor?: string | null;
@@ -11636,6 +11638,11 @@ export interface components {
             /** @enum {string} */
             readonly kind: "record_attention";
             readonly seen: boolean;
+            /**
+             * @description For a side chat, whether the Member has the chat it belongs to in view. A reply they
+             *     see in neither turns that chat unread too, so its row leads them back to the side chat.
+             */
+            readonly source_seen?: boolean;
         } | {
             /** @enum {string} */
             readonly kind: "set_snooze";
@@ -11757,6 +11764,14 @@ export interface components {
             readonly config_options: readonly components["schemas"]["ProjectWorkspaceAgentConfigOption"][];
             readonly mode_id?: string | null;
             readonly model?: string | null;
+        };
+        /**
+         * @description The Session an execution root is bound to. A side chat also names the chat it belongs to,
+         *     since its live work is presented through that chat.
+         */
+        readonly ProjectWorkspaceAgentRuntimeRootSession: {
+            readonly session_id: string;
+            readonly side_chat_source_session_id?: string | null;
         };
         /**
          * @description A stable Session-to-runtime link, without provider, Run, or transcript projections.
@@ -15552,8 +15567,8 @@ export interface components {
                 } | {
                     /** @enum {string} */
                     readonly kind: "agent_runtime_session_ids_by_execution";
-                    readonly session_ids: {
-                        readonly [key: string]: string;
+                    readonly sessions: {
+                        readonly [key: string]: components["schemas"]["ProjectWorkspaceAgentRuntimeRootSession"];
                     };
                 } | {
                     readonly bindings: components["schemas"]["CollectionWindow_ProjectWorkspaceAgentRuntimeSessionBinding"];

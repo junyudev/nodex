@@ -35,6 +35,8 @@ const activity = (
 
 const harness = (options: {
   readonly presented?: boolean;
+  /** Conversations in view; every conversation follows `presented` when absent. */
+  readonly seenConversations?: readonly string[];
   readonly settings?: Partial<ThreadNotificationSettings>;
   readonly runStatus?: string;
   readonly reply?: string | null;
@@ -77,6 +79,7 @@ const harness = (options: {
   /** Every chat that came back to its person, in view or not. */
   const attention: string[] = [];
   const asks: (number | null)[] = [];
+  const sourceSeen: boolean[] = [];
   const events: CodexThreadNotificationEvent[] = [];
   const unreadAtCompletion: string[][] = [];
   const unreadAtQuestion: string[][] = [];
@@ -100,7 +103,8 @@ const harness = (options: {
       transitions: Stream.fromIterable(
         transitions.map((transition) => ({ ...transition, connection })),
       ),
-      isSeen: () => options.presented ?? false,
+      isSeen: ({ rootThreadId }) =>
+        options.seenConversations?.includes(rootThreadId) ?? options.presented ?? false,
       readSession: (sessionId) =>
         sessionId === options.unreadableSessionId
           ? Effect.fail(
@@ -116,10 +120,11 @@ const harness = (options: {
               archived: false,
               sideChatSource: sessionId === "session:a" ? (options.sideChatSource ?? null) : null,
             }),
-      recordAttention: (sessionId, seen, askedAt) =>
+      recordAttention: (sessionId, seen, askedAt, inSource) =>
         Effect.sync(() => {
           attention.push(sessionId);
           asks.push(askedAt);
+          sourceSeen.push(inSource);
           if (!seen) unread.push(sessionId);
         }),
       readAutomationNotificationPolicy: (messageId) =>
@@ -142,6 +147,7 @@ const harness = (options: {
     unread,
     attention,
     asks,
+    sourceSeen,
     unreadAtCompletion,
     unreadAtQuestion,
     events,
@@ -442,11 +448,13 @@ it.effect("an idle side chat's completion opens its tab in the source Session", 
       sideChatSource: { sessionId: "session:source/a", rootThreadId: "thread:source/b" },
     });
     yield* h.deliver([
-      transition(activity("running", { sideChatSourceThreadId: "thread:source/b" }), null, {
+      transition(activity("running", { sideChatSourceSessionId: "session:source/a" }), null, {
         runId: "run:1",
         status: "completed",
       }),
     ]);
+    // Neither chat is in view, so Core also turns the source unread.
+    assert.deepEqual(h.sourceSeen, [false]);
     assert.strictEqual(h.shown.length, 1);
     assert.include(h.shown[0]!, {
       conversationId: "thread:a",
@@ -461,6 +469,20 @@ it.effect("an idle side chat's completion opens its tab in the source Session", 
     assert.isTrue(event?.type === "turn-completed");
     if (event?.type !== "turn-completed") return;
     assert.strictEqual(event.conversation.runtimeSessionId, "session:a");
+  }),
+);
+
+it.effect("a side chat's reply keeps its source read while the source is in view", () =>
+  Effect.gen(function* () {
+    const h = harness({
+      seenConversations: ["thread:source"],
+      sideChatSource: { sessionId: "session:source", rootThreadId: "thread:source" },
+    });
+    yield* h.deliver([
+      transition(activity("running"), null, { runId: "run:1", status: "completed" }),
+    ]);
+    assert.deepEqual(h.unread, ["session:a"]);
+    assert.deepEqual(h.sourceSeen, [true]);
   }),
 );
 
