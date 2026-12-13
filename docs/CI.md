@@ -124,10 +124,17 @@ installation directory as the Start menu shortcut does, with the runner's defaul
 Profile, installs every Component, and chooses the Nightly channel. After a restart the app's own check downloads
 the update and prepares the changed Components; the canary requires them in the
 Component store and named in `next.json` before Restart to update. The updated
-app must relaunch once and use those same Component directories without a
-download. Desktop Tools must register the browser extension's native host for
-Chrome and Edge, withdraw it when turned off, and register it again when turned
-back on. The job uploads its result and the Profile's logs.
+app must relaunch once and install them with their download sources unreachable.
+Desktop Tools must register the browser extension's native host for Chrome and
+Edge, withdraw it when turned off, and register it again when turned back on.
+
+The updated app then runs Computer Use without a model account: Codex signs in
+with an API key for a scripted local model whose turn asks the JavaScript session
+to type into Notepad. The chat uses Ask for approval, so Codex's Windows sandbox
+is set up first. The chat must ask "Allow Nodex to use Notepad?"; once approved,
+the helper's keystrokes must change Notepad's text. The browser extension's own
+connection needs a signed-in ChatGPT extension and stays a manual check. The job
+uploads its result, the approval screenshot and the Profile's logs.
 
 The packaged probe requires the exact Electron host's ready isolated-run claim,
 a compatible Core descriptor with a named-pipe endpoint, the installed Core's

@@ -2,8 +2,8 @@
 // installed with the published installer, started from its installation directory like the
 // Start menu shortcut, updated and restarted by the app itself. It proves that Components
 // whose pins changed are prepared before the update and installed afterwards with their
-// download sources unreachable,
-// and that Desktop Tools' browser registration follows the Component.
+// download sources unreachable, that Desktop Tools' browser registration follows the Component,
+// and that Computer Use asks before it controls an app and then types into it.
 import { execFile, execFileSync } from "node:child_process";
 import { createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { _electron, type ElectronApplication, type Page } from "playwright";
 import { appComponentStoreRoot } from "../../src/main/app-components/AppComponentStore";
+import { startComputerUseModel, verifyComputerUse } from "./windows-computer-use-check";
 import { windowsUpdateFeedUrls } from "../../src/main/windows-app-update-config";
 import { selectWindowsUpdate } from "../../src/main/windows-update-appcast";
 import {
@@ -211,13 +212,14 @@ async function main(): Promise<void> {
   };
 
   let application: ElectronApplication | undefined;
+  let computerUseModel: Awaited<ReturnType<typeof startComputerUseModel>> | undefined;
   let hostPid: number | undefined;
-  const launch = async (): Promise<Page> => {
+  const launch = async (extra: Record<string, string> = {}): Promise<Page> => {
     // A Start menu shortcut starts Nodex in its installation directory.
     application = await _electron.launch({
       executablePath: executable,
       cwd: installRoot,
-      env: environment,
+      env: { ...environment, ...extra },
       timeout: 120_000,
     });
     hostPid = await application.evaluate(() => process.pid);
@@ -368,7 +370,9 @@ async function main(): Promise<void> {
     await delay(2_000);
 
     // The updated build installs what was prepared, with the Component sources unreachable.
-    page = await launch();
+    const model = await startComputerUseModel(`NODEX_CANARY_${latest.buildVersion}`);
+    computerUseModel = model;
+    page = await launch(model.environment);
     const after = await waitForComponents(page, toManifest.components);
     const partials = existsSync(join(store, "downloads"))
       ? readdirSync(join(store, "downloads")).filter((name) => name.endsWith(".part"))
@@ -399,6 +403,12 @@ async function main(): Promise<void> {
     await awaitRegistration(false);
     await invoke(page, "app-components:set-enabled", { id: "desktop-tools", enabled: true });
     evidence.nativeHosts = { registered, restored: await awaitRegistration(true) };
+    evidence.computerUse = await verifyComputerUse({
+      page,
+      invoke,
+      model,
+      artifacts,
+    });
     evidence.completed = true;
     await stopDesktop();
   } catch (error) {
@@ -407,6 +417,7 @@ async function main(): Promise<void> {
   } finally {
     restoreHosts();
     await stopDesktop().catch(() => undefined);
+    await computerUseModel?.close();
     writeEvidence();
     const uninstaller = join(installRoot, "Uninstall Nodex.exe");
     if (existsSync(uninstaller))
@@ -519,7 +530,10 @@ function installedHosts(installRoot: string): number[] {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url))
-  void main().catch((error: unknown) => {
-    process.stderr.write(`${error instanceof Error ? error.stack : String(error)}\n`);
-    process.exitCode = 1;
-  });
+  void main()
+    .catch((error: unknown) => {
+      process.stderr.write(`${error instanceof Error ? error.stack : String(error)}\n`);
+      process.exitCode = 1;
+    })
+    // The scripted model and Playwright can leave handles that would keep the job running.
+    .finally(() => process.exit());

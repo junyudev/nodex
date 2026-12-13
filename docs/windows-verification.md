@@ -16,7 +16,8 @@ Core-client exercises the real Rust Core over named pipes under host
 Node; Main and integration use Electron's ABI. It is described in [CI](CI.md); packaging and artifacts are described in
 [the Windows release runbook](release-windows.md). A daily update canary, also
 described in [CI](CI.md), updates the previous published Nightly through the live
-feed and checks Component preparation and Desktop Tools' browser registration.
+feed and checks Component preparation, Desktop Tools' browser registration, and a
+Computer Use approval and keystrokes in Notepad driven by a scripted Codex turn.
 
 Main's private files use the bundled Core's one-shot native filesystem command.
 Content backups and online execution clones use the native platform filesystem
