@@ -561,6 +561,16 @@ Main and renderer projections never become a second conversation writer. Stable
 command identities replay durable outcomes rather than creating another Session or
 starting the same task again.
 
+The execution store's write cost is proportional to what changed. A projection write assigns only
+the columns whose values changed, so an update leaves unrelated indexes alone and an unchanged
+item writes nothing. Code-owned row limits and event types are part of the statement text, so a
+prepared statement is never compiled again before it runs, and every connection keeps statement
+journals in memory and checkpoints at about 32 MiB of WAL. Chat search indexes each message and
+command separately, so a change re-indexes only what it touched. Tests gate the WAL pages a
+representative update costs and fail when a statement is compiled again; see
+[ADR 0094](adr/0094-execution-outlives-the-window-and-stores-each-fact-once.md) for the direction
+beyond this.
+
 Native connection replacement invalidates the old source. Calls retain their exact
 Session and, when proved by the Provider, Run and attempt; Session-only calls keep an
 unknown Run null. Cancellation and native retirement cannot transfer old calls to
