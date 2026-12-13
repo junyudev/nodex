@@ -1,5 +1,10 @@
 import type { SearchTextQuery } from "@nodex/search-kernel/node";
-import { searchPairToken, searchTermTag } from "../persistence/SessionSearchIndexTokens.ts";
+import {
+  searchChatOf,
+  searchChatRows,
+  searchPairToken,
+  searchTermTag,
+} from "../persistence/SessionSearchIndexTokens.ts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { readSearchSegments, searchableThread } from "../persistence/SessionSearchSources.ts";
@@ -133,7 +138,7 @@ const prepareLookups = Effect.fn("SessionSearch.prepareLookups")(function* (
 const orderedExpression = (words: ReturnType<SearchTextQuery["words"]>) =>
   words.map(({ segments, allowsPrefix }) => term(segments, allowsPrefix)).join(" + ");
 
-/** The short-pair lookup reads one posting per chat, even for a phrase repeated in every item. */
+/** A short pair is one inventory token, so an ordered two-word lookup reads no positions. */
 const orderedLookup = Effect.fn("SessionSearch.orderedLookup")(function* (
   sql: SqlClient.SqlClient,
   words: ReturnType<SearchTextQuery["words"]>,
@@ -198,13 +203,14 @@ export const indexedHistory = Effect.fn("SessionSearch.rankIndex")(function* (
     sql(positional ? "session_search_words" : "session_search_inventory");
   const byLookup = (positional: boolean) => {
     const table = lookupTable(positional);
-    // Drive the lookup from matching postings. A scoped chat without a published document
-    // does not require a seek into the index or the dirty queue.
-    return sql`SELECT ready.thread_id,lookup.word,lookup.rank,lookup.typo
-      FROM lookup CROSS JOIN ${table} search
-      CROSS JOIN session_search_threads ready ON ready.id=search.rowid
-      WHERE lookup.positional=${Number(positional)} AND ${table} MATCH lookup.expression
-        AND ${scope}
+    // Drive the lookup from matching postings and fold each chat's items before touching
+    // chat rows, so scope and freshness are checked once per chat rather than per item.
+    return sql`SELECT ready.thread_id,hit.word,hit.rank,hit.typo FROM (
+        SELECT DISTINCT ${searchChatOf(sql, "search.rowid")} AS chat,lookup.word,lookup.rank,lookup.typo
+        FROM lookup CROSS JOIN ${table} search
+        WHERE lookup.positional=${Number(positional)} AND ${table} MATCH lookup.expression
+      ) hit CROSS JOIN session_search_threads ready ON ready.id=hit.chat
+      WHERE ${scope}
         AND NOT EXISTS(SELECT 1 FROM session_search_dirty dirty WHERE dirty.thread_id=ready.thread_id)`;
   };
   const orderedTable = phrase ? lookupTable(phrase.positional) : null;
@@ -239,12 +245,12 @@ export const indexedHistory = Effect.fn("SessionSearch.rankIndex")(function* (
       SELECT thread_id,MAX(rank) AS weakest,json_group_object(word,rank) AS best FROM evidence
       GROUP BY thread_id HAVING COUNT(*)=${wordCount} AND MAX(history=rank)
     ), ordered AS MATERIALIZED (
-      ${phrase && orderedTable ? sql`SELECT rowid FROM ${orderedTable} WHERE ${orderedTable} MATCH ${phrase.expression}` : sql`SELECT NULL AS rowid WHERE 0`}
+      ${phrase && orderedTable ? sql`SELECT DISTINCT ${searchChatOf(sql, "rowid")} AS chat FROM ${orderedTable} WHERE ${orderedTable} MATCH ${phrase.expression}` : sql`SELECT NULL AS chat WHERE 0`}
     ) SELECT
       (SELECT json_group_array(json_object('thread_id',thread_id,'weakest',weakest,'best',best,'ordered',ordered,'message_max',message_max,'action_max',action_max)) FROM (
-        SELECT thread_id,weakest,best,ordered.rowid IS NOT NULL AS ordered,message_max,action_max
+        SELECT thread_id,weakest,best,ordered.chat IS NOT NULL AS ordered,message_max,action_max
         FROM complete JOIN session_search_threads ready USING(thread_id)
-        LEFT JOIN ordered ON ordered.rowid=ready.id
+        LEFT JOIN ordered ON ordered.chat=ready.id
         ORDER BY weakest,ordered DESC,at DESC,MAX(message_max,action_max) DESC,thread_id
       )) AS facts,
       (SELECT json_group_array(word) FROM strong) AS strong,
@@ -422,7 +428,7 @@ export const chooseSearchItems = Effect.fn("SessionSearch.chooseItems")(function
       JOIN session_search_threads thread ON thread.thread_id=json_extract(chat.value,'$.thread_id')
       WHERE NOT EXISTS(SELECT 1 FROM session_search_dirty dirty WHERE dirty.thread_id=thread.thread_id)
         AND (json_extract(field.value,'$.verify') IS NULL OR EXISTS(
-          SELECT 1 FROM session_search_words WHERE rowid=thread.id
+          SELECT 1 FROM session_search_words WHERE rowid ${searchChatRows(sql, "thread.id")}
             AND session_search_words MATCH json_extract(field.value,'$.verify')
         ))
     ) SELECT item.thread_id,item.lane,item.row_id,item.at,item.user_role,${readSearchSegments(sql, "item")} AS segments

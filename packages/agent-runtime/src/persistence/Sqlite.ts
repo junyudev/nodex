@@ -99,6 +99,8 @@ const adoptIncrementalVacuum = Effect.gen(function* () {
   Effect.withSpan("Sqlite.adoptIncrementalVacuum"),
 );
 
+const searchRebuilds = new Set(["SessionSearchThreads", "SessionSearchItems"]);
+
 const layerSetup = Layer.effectDiscard(
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -120,10 +122,9 @@ const layerSetup = Layer.effectDiscard(
     yield* sql.unsafe(`PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT_BYTES};`);
     const migrations = yield* runMigrations();
     yield* reconcileSessionSearchAnalyzer;
-    // Dropping the legacy FTS can free enough pages to trigger a full VACUUM on old Stores.
+    // Replacing the search index can free enough pages to trigger a full VACUUM on old Stores.
     // Defer that maintenance to a later launch so the search upgrade opens promptly.
-    if (!migrations.some(([, name]) => name === "SessionSearchThreads"))
-      yield* adoptIncrementalVacuum;
+    if (!migrations.some(([, name]) => searchRebuilds.has(name))) yield* adoptIncrementalVacuum;
   }),
 );
 

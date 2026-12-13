@@ -637,7 +637,10 @@ carries its exact source identity, offset, total length and content version; ite
 invalidate a continuation. Message extraction is shared with delegated-task history. Latest
 reply and activity queries use the same indexed visibility rules without loading whole Runs.
 The Runtime also owns a rebuildable root-conversation catalog with message recency and a
-bounded first-user prompt preview, and a rebuildable full-message search index. They are
+bounded first-user prompt preview, and a rebuildable full-message search index. The index
+keeps each message and command as its own entry, so a change re-indexes only the entries it
+touched and a long chat costs no more to keep current than a short one; a chat with changes
+still being indexed is reported as partial coverage. They are
 queried through bounded owner windows; Core stores
 Session membership and placement, without retaining a second copy of Runtime conversation facts.
 File-backed WAL databases route read-only queries and complete read transactions through
