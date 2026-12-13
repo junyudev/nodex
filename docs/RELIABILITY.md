@@ -620,15 +620,25 @@ starting the same task again.
 
 The execution store's write cost is proportional to what changed. A projection write assigns only
 the columns whose values changed, so an update leaves unrelated indexes alone and an unchanged
-item writes nothing. Code-owned row limits and event types are part of the statement text, so a
+item writes nothing. A transaction moves the projection cursor and each Thread's recency once,
+however many events it holds. Provider streams share commits: the node, message, turn item and
+plan snapshots each Run observes commit together with other streams' queued snapshots, up to 64
+snapshots or 1 MiB per transaction, and a later snapshot of the same entity queued in the same
+stream replaces an earlier one. A lone snapshot on an idle writer commits at once; nothing waits
+for a batch to fill. Requests and their cards, terminals, lifecycle changes and conditional writes
+run on their own after their stream's queued snapshots, and any other write waits only for queued
+snapshots of the Threads it writes, so a write that follows a snapshot also follows it in the
+log. A failed snapshot rolls back alone and fails only its stream, which recovers its
+observation. Code-owned row limits and event types are part of the statement text, so a
 prepared statement is never compiled again before it runs, and every connection keeps statement
 journals in memory. A separate connection checkpoints beside the writer once the WAL holds about
 32 MiB, so a page rewritten by many commits is copied into the database once per checkpoint and no
 commit waits for the checkpoint's sync; the writer checkpoints itself only as a backstop at four
 times that size. Checkpoints flush the drive's cache, so what they copy survives power loss; the
-commits since the last checkpoint are what a crash of the computer can lose. Chat search indexes each message and
-command separately, so a change re-indexes only what it touched. Tests gate the WAL pages a
-representative update costs and fail when a statement is compiled again; see
+commits since the last checkpoint are what a crash of the computer can lose. Chat search indexes
+each message and command separately, so a change re-indexes only what it touched. Tests gate the WAL pages a
+representative update costs, alone and shared across concurrent streams, and fail when a
+statement is compiled again; see
 [ADR 0094](adr/0094-agents-keep-working-through-restarts-and-store-each-fact-once.md) for the direction
 beyond this.
 

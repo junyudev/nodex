@@ -224,7 +224,8 @@ function measureDatabase(reasoningBytes: number) {
   const base =
     dbPath === undefined
       ? SqlitePersistence.layerMemory
-      : SqlitePersistence.layerFromPath(dbPath).pipe(Layer.provide(NodeServices.layer));
+      : // One connection and no search indexer: another connection's checkpoints would reset the WAL.
+        SqlitePersistence.layerFromPathWithoutSearch(dbPath);
   let result: DatabaseMeasurement | undefined;
   const read = () => {
     if (result === undefined) throw new Error("Stream writer closed without its counters.");
