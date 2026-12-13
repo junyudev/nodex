@@ -1,5 +1,8 @@
 import { createHash } from "node:crypto";
 import { HostInvocation } from "../../host/HostInvocation";
+import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -68,6 +71,15 @@ export function pageWorkspaceBranch(page: {
     createHash("sha256").update(page.pageId).digest("hex").slice(0, 8);
   return slug ? `${key}-${slug}` : key;
 }
+/** A Workspace reconciliation attempt that did not finish, for the revision it attempted. */
+interface WorkspaceRetry {
+  readonly revision: number;
+  readonly failures: number;
+  readonly retryAt: number;
+}
+/** One minute after a first failed attempt, doubling with each further one up to an hour. */
+const retryDelay = (failures: number) =>
+  Duration.min(Duration.minutes(2 ** Math.min(failures - 1, 6)), Duration.hours(1));
 export const workspaceWindow = Effect.fn("PageWorkspaceApplication.window")(function* (core: Core) {
   const values: Workspace[] = [];
   let cursor: string | null = null;
@@ -370,147 +382,210 @@ export const make = Effect.gen(function* () {
       observed_at: DateTime.formatIso(yield* DateTime.now),
     }).pipe(Effect.provideService(HostInvocation, null));
   });
+  /** Finishes a checkout whose creation was interrupted, as a waiting chat's preparation would. */
+  const recover = Effect.fn("PageWorkspaceApplication.recover")(function* (value: Workspace) {
+    if (!value.worktree_path)
+      return yield* new PageWorkspaceError({
+        cause: new Error("Page Workspace has no claimed checkout path"),
+      });
+    const page = (yield* readPage(value.page_id)).page;
+    const lease = yield* native.prepare({
+      projectId: value.project_id,
+      targetId: value.workspace_id,
+      title: page.title,
+      prompt: "",
+      sourceCwd: value.repository_root,
+      sourceRoots: [value.repository_root],
+      runInTarget: "newWorktree",
+      operationId: value.allocation_operation_id,
+      pageWorkspace: {
+        workspaceId: value.workspace_id,
+        operationId: value.allocation_operation_id,
+        branchName: value.branch_name,
+        baseCommitOid: value.base_commit_oid,
+        worktreePath: value.worktree_path,
+      },
+    });
+    if (!lease.branchName || !lease.location.managedWorktreePath)
+      return yield* new PageWorkspaceError({
+        cause: new Error("Workspace recovery has no branch"),
+      });
+    yield* apply({
+      kind: "record_page_workspace_ready",
+      workspace_id: value.workspace_id,
+      allocation_operation_id: value.allocation_operation_id,
+      branch_name: lease.branchName,
+      worktree_path: lease.location.managedWorktreePath,
+    });
+    yield* worktrees.releaseNewborn({
+      hostId: "local",
+      worktreeGitRoot: lease.location.managedWorktreePath,
+    });
+  }, Effect.scoped);
+  /**
+   * Removes a Done or Canceled Page's checkout once every consumer is idle. Cleanup that waits
+   * for its consumers returns having written nothing: every check that can stop it runs before
+   * any consumer is sealed. A failure means consumers were sealed and released again without
+   * removing the checkout.
+   */
+  const cleanup = Effect.fn("PageWorkspaceApplication.cleanup")(function* (
+    connection: AgentRuntimeApplicationConnection,
+    value: Workspace,
+    worktreePath: string,
+  ) {
+    const bindings = yield* Effect.forEach(yield* consumers(value), (sessionId) =>
+      core.workspace.read(
+        { kind: "agent_runtime_session_binding", session_id: sessionId },
+        undefined,
+        null,
+      ),
+    );
+    const ids: string[] = [];
+    for (const read of bindings) {
+      const binding =
+        read.value.kind === "agent_runtime_session_binding" ? read.value.binding : null;
+      if (binding?.runtime_id !== connection.identity.runtimeId) return;
+      ids.push(binding.runtime_thread_id);
+    }
+    /** Where each consumer's Thread runs, or null while any is working or unavailable. */
+    const idle = Effect.gen(function* () {
+      for (let offset = 0; offset < ids.length; offset += 100) {
+        const activity = yield* connection.request("execution.activity", {
+          rootThreadIds: ids.slice(offset, offset + 100),
+          limit: 100,
+        });
+        if (activity.items.length > 0) return null;
+      }
+      const threads = [];
+      for (const threadId of ids) {
+        const thread = yield* connection.request("thread.read", { threadId });
+        if (
+          !thread?.worktreePath ||
+          thread.activeRunId !== null ||
+          (thread.pendingBackgroundTasks?.length ?? 0) > 0
+        )
+          return null;
+        const { worktreePath, executionLocation } = thread;
+        threads.push({ threadId, worktreePath, executionLocation });
+      }
+      return threads;
+    });
+    const requested = readPage(value.page_id).pipe(
+      Effect.map(
+        ({ workspace }) =>
+          workspace?.lifecycle === "cleanup_requested" && workspace.revision === value.revision,
+      ),
+    );
+    const sources = yield* idle;
+    if (!sources || !(yield* requested)) return;
+    const started = () =>
+      new PageWorkspaceError({
+        cause: new Error("A consumer started work while cleanup sealed it"),
+      });
+    const operationId = `page-workspace-cleanup:${value.workspace_id}:${value.revision}`;
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        for (const { threadId, worktreePath: cwd, executionLocation } of sources) {
+          // Seal each consumer where Runtime actually owns it, including a moved
+          // or nested cwd. Deletion still names only the Page's physical checkout.
+          yield* Effect.acquireRelease(
+            connection.request("execution.handoff.hold", {
+              threadId,
+              operationId,
+              action: "acquire",
+              sourceLocation: executionLocation ?? {
+                hostId: "local",
+                cwd,
+                workspaceRoots: [cwd],
+                managedWorktreePath: null,
+                projectId: value.project_id,
+                projectlessOutputDirectory: null,
+                projectlessWorkspaceBrowserRoot: null,
+              },
+            }),
+            () =>
+              connection
+                .request("execution.handoff.hold", { threadId, operationId, action: "release" })
+                .pipe(Effect.ignore),
+          );
+        }
+        if (!(yield* idle)) return yield* started();
+        // A changed Workspace is cleaned up, if at all, at its new revision.
+        if (!(yield* requested)) return;
+        // Quiescence retires idle native sessions and tools before the final consumer check.
+        for (const threadId of ids)
+          yield* connection.request("execution.handoff.quiesce", { threadId, operationId });
+        if (!(yield* idle)) return yield* started();
+        yield* worktrees.remove({
+          hostId: "local",
+          worktreeGitRoot: worktreePath,
+          reason: "page-completed",
+        });
+        yield* apply({
+          kind: "mark_page_workspace_removed",
+          workspace_id: value.workspace_id,
+          expected_revision: value.revision,
+        });
+      }),
+    );
+  });
+  // Recovery or cleanup that did not finish waits before its next attempt, so a Workspace that
+  // cannot settle is not retried on every pass. Host memory is enough: a restart retries at once,
+  // and a new revision, such as another cleanup request or a reopened Page, starts afresh.
+  const retries = new Map<string, WorkspaceRetry>();
+  const due = (value: Workspace, now: number) => {
+    const retry = retries.get(value.workspace_id);
+    return !retry || retry.revision !== value.revision || now >= retry.retryAt;
+  };
+  /** Runs one Workspace's reconciliation step, backing off from it when it fails. */
+  const attempt = <A, E, R>(
+    value: Workspace,
+    step: "preparation" | "cleanup",
+    effect: Effect.Effect<A, E, R>,
+  ) =>
+    effect.pipe(
+      Effect.catchCause((cause) =>
+        Effect.gen(function* () {
+          if (Cause.hasInterruptsOnly(cause)) return yield* Effect.failCause(cause);
+          const previous = retries.get(value.workspace_id);
+          const failures = previous?.revision === value.revision ? previous.failures + 1 : 1;
+          const delay = retryDelay(failures);
+          retries.set(value.workspace_id, {
+            revision: value.revision,
+            failures,
+            retryAt: (yield* Clock.currentTimeMillis) + Duration.toMillis(delay),
+          });
+          // One warning per failure streak; its later attempts only trace.
+          yield* (
+            failures === 1
+              ? Effect.logWarning(`Page Workspace ${step} awaits retry`)
+              : Effect.logDebug(`Page Workspace ${step} still awaits retry`)
+          ).pipe(
+            Effect.annotateLogs({
+              workspaceId: value.workspace_id,
+              revision: value.revision,
+              failures,
+              retryIn: Duration.format(delay),
+              cause,
+            }),
+          );
+        }),
+      ),
+    );
   const reconcile = Effect.fn("PageWorkspaceApplication.reconcile")(function* (
     connection: AgentRuntimeApplicationConnection | null,
   ) {
     const values = yield* workspaceWindow(core);
+    const now = yield* Clock.currentTimeMillis;
     for (const value of values) {
-      if (value.lifecycle === "preparing") {
-        yield* Effect.scoped(
-          Effect.gen(function* () {
-            if (!value.worktree_path)
-              return yield* new PageWorkspaceError({
-                cause: new Error("Page Workspace has no claimed checkout path"),
-              });
-            const page = (yield* readPage(value.page_id)).page;
-            const lease = yield* native.prepare({
-              projectId: value.project_id,
-              targetId: value.workspace_id,
-              title: page.title,
-              prompt: "",
-              sourceCwd: value.repository_root,
-              sourceRoots: [value.repository_root],
-              runInTarget: "newWorktree",
-              operationId: value.allocation_operation_id,
-              pageWorkspace: {
-                workspaceId: value.workspace_id,
-                operationId: value.allocation_operation_id,
-                branchName: value.branch_name,
-                baseCommitOid: value.base_commit_oid,
-                worktreePath: value.worktree_path,
-              },
-            });
-            if (!lease.branchName || !lease.location.managedWorktreePath)
-              return yield* new PageWorkspaceError({
-                cause: new Error("Workspace recovery has no branch"),
-              });
-            yield* apply({
-              kind: "record_page_workspace_ready",
-              workspace_id: value.workspace_id,
-              allocation_operation_id: value.allocation_operation_id,
-              branch_name: lease.branchName,
-              worktree_path: lease.location.managedWorktreePath,
-            });
-            yield* worktrees.releaseNewborn({
-              hostId: "local",
-              worktreeGitRoot: lease.location.managedWorktreePath,
-            });
-          }),
-        ).pipe(
-          Effect.catchCause((cause) =>
-            Effect.logWarning("Page Workspace preparation awaits retry").pipe(
-              Effect.annotateLogs({ workspaceId: value.workspace_id, cause }),
-            ),
-          ),
-        );
-      }
-
-      if (value.lifecycle !== "cleanup_requested" || !connection || !value.worktree_path) continue;
-      const bindings = yield* Effect.forEach(yield* consumers(value), (sessionId) =>
-        core.workspace.read(
-          { kind: "agent_runtime_session_binding", session_id: sessionId },
-          undefined,
-          null,
-        ),
-      );
-      const threads = bindings.map((read) =>
-        read.value.kind === "agent_runtime_session_binding" ? read.value.binding : null,
-      );
-      if (
-        threads.some((binding) => !binding || binding.runtime_id !== connection.identity.runtimeId)
-      )
-        continue;
-      const ids = threads.map((binding) => binding!.runtime_thread_id);
-      const busy = Effect.gen(function* () {
-        for (let offset = 0; offset < ids.length; offset += 100) {
-          const activity = yield* connection.request("execution.activity", {
-            rootThreadIds: ids.slice(offset, offset + 100),
-            limit: 100,
-          });
-          if (activity.items.length > 0) return true;
-        }
-        for (const threadId of ids) {
-          const thread = yield* connection.request("thread.read", { threadId });
-          if (
-            !thread ||
-            thread.activeRunId !== null ||
-            (thread.pendingBackgroundTasks?.length ?? 0) > 0
-          )
-            return true;
-        }
-        return false;
-      });
-      if (yield* busy) continue;
-      const operationId = `page-workspace-cleanup:${value.workspace_id}:${value.revision}`;
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          for (const threadId of ids) {
-            const thread = yield* connection.request("thread.read", { threadId });
-            if (!thread?.worktreePath) return;
-            // Seal each consumer where Runtime actually owns it, including a moved
-            // or nested cwd. Deletion still names only the Page's physical checkout.
-            yield* Effect.acquireRelease(
-              connection.request("execution.handoff.hold", {
-                threadId,
-                operationId,
-                action: "acquire",
-                sourceLocation: thread.executionLocation ?? {
-                  hostId: "local",
-                  cwd: thread.worktreePath,
-                  workspaceRoots: [thread.worktreePath],
-                  managedWorktreePath: null,
-                  projectId: value.project_id,
-                  projectlessOutputDirectory: null,
-                  projectlessWorkspaceBrowserRoot: null,
-                },
-              }),
-              () =>
-                connection
-                  .request("execution.handoff.hold", { threadId, operationId, action: "release" })
-                  .pipe(Effect.ignore),
-            );
-          }
-          if (yield* busy) return;
-          const current = (yield* readPage(value.page_id)).workspace;
-          if (current?.lifecycle !== "cleanup_requested" || current.revision !== value.revision)
-            return;
-          // Quiescence retires idle native sessions and tools before the final consumer check.
-          for (const threadId of ids)
-            yield* connection.request("execution.handoff.quiesce", { threadId, operationId });
-          if (yield* busy) return;
-          yield* worktrees.remove({
-            hostId: "local",
-            worktreeGitRoot: value.worktree_path!,
-            reason: "page-completed",
-          });
-          yield* apply({
-            kind: "mark_page_workspace_removed",
-            workspace_id: value.workspace_id,
-            expected_revision: value.revision,
-          });
-        }),
-      );
+      if (!due(value, now)) continue;
+      if (value.lifecycle === "preparing") yield* attempt(value, "preparation", recover(value));
+      if (value.lifecycle === "cleanup_requested" && connection && value.worktree_path)
+        yield* attempt(value, "cleanup", cleanup(connection, value, value.worktree_path));
     }
+    const revisions = new Map(values.map((value) => [value.workspace_id, value.revision]));
+    for (const [workspaceId, retry] of retries)
+      if (revisions.get(workspaceId) !== retry.revision) retries.delete(workspaceId);
   });
   const threadsAtPath = Effect.fn("PageWorkspaceApplication.threadsAtPath")(function* (
     worktreePath: string,
@@ -568,9 +643,12 @@ export const make = Effect.gen(function* () {
     }
   });
   return {
-    cleanupPending: workspaceWindow(core).pipe(
-      Effect.map((values) => values.some((value) => value.lifecycle === "cleanup_requested")),
-    ),
+    /** Whether a cleanup is ready for its next attempt, which needs the Agent Runtime. */
+    cleanupDue: Effect.gen(function* () {
+      const values = yield* workspaceWindow(core);
+      const now = yield* Clock.currentTimeMillis;
+      return values.some((value) => value.lifecycle === "cleanup_requested" && due(value, now));
+    }),
     threadsAtPath,
     /**
      * Launch admission: joins the chat to its work Page's Workspace without creating anything, so

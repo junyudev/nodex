@@ -284,9 +284,16 @@ and preparation. The execution host seals every consumer at its current Runtime 
 including a nested directory or a different checkout, rechecks current activity
 and Workspace revision, retires native connections, then uses required
 snapshot, Environment cleanup and validated worktree deletion. Unavailable
-consumer facts defer deletion. Active Page Workspaces are protected from generic
-retention even while idle and throughout preparation. Worktree Settings leaves
-these checkouts with their Page lifecycle rather than deleting them independently.
+consumer facts defer deletion. Every check that can defer cleanup runs before any consumer
+is sealed, so cleanup that is still waiting writes nothing. An attempt that seals its
+consumers but does not finish releases them and retries one minute later, doubling to an
+hour; activity does not retry it sooner. A new cleanup request or any other Workspace change
+starts afresh, as does a restart. The first failure in a series is logged with its reason.
+Recovery of an interrupted preparation backs off the same way.
+
+Active Page Workspaces are protected from generic retention even while idle and
+throughout preparation. Worktree Settings leaves these checkouts with their Page
+lifecycle rather than deleting them independently.
 
 Checkout removal retains the branch and the Page's verified PR link. Reopened
 work uses that same branch. A PR link is accepted only for the Workspace's head

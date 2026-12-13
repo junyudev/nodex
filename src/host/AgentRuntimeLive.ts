@@ -1156,8 +1156,8 @@ const supervisor = Layer.effectContext(
           Effect.flatMap((connection) =>
             connection
               ? Effect.succeed(connection)
-              : pageWorkspaces.cleanupPending.pipe(
-                  Effect.flatMap((pending) => (pending ? runtime.get() : Effect.succeed(null))),
+              : pageWorkspaces.cleanupDue.pipe(
+                  Effect.flatMap((due) => (due ? runtime.get() : Effect.succeed(null))),
                 ),
           ),
           Effect.flatMap(pageWorkspaces.reconcile),

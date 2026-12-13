@@ -5,6 +5,7 @@ import { mkdtemp, mkdir, writeFile, rm, realpath, symlink } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import * as Effect from "effect/Effect";
+import * as TestClock from "effect/testing/TestClock";
 import { HostInvocation } from "../../host/HostInvocation";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { acquireAgentRuntimeProcess } from "../platform/node/AgentRuntimeProcess";
@@ -69,6 +70,8 @@ async function fixture(gitRepository = true, symlinkedRoot = false) {
   let creations = 0;
   let loseReady = false;
   let failCreation = false;
+  let failRemoval = false;
+  let holdRequests = 0;
   let hasAgentAssignee = true;
   let pagePaused = false;
   const core = {
@@ -230,6 +233,7 @@ async function fixture(gitRepository = true, symlinkedRoot = false) {
         Effect.tryPromise(async () => {
           expect([...consumers].every((id) => held.has(id))).toBe(true);
           expect(input.reason).toBe("page-completed");
+          if (failRemoval) throw new Error("Worktree has too many untracked files");
           events.push("remove");
           await removeManagedWorktree(input.worktreeGitRoot);
           return {};
@@ -259,6 +263,7 @@ async function fixture(gitRepository = true, symlinkedRoot = false) {
             pendingBackgroundTasks: [],
           };
         if (method === "execution.handoff.hold") {
+          holdRequests++;
           if (input.action === "acquire") {
             held.add(input.threadId!);
             if (afterHold) busy.add("two");
@@ -287,6 +292,12 @@ async function fixture(gitRepository = true, symlinkedRoot = false) {
     },
     get creations() {
       return creations;
+    },
+    get holdRequests() {
+      return holdRequests;
+    },
+    failRemoval: (failing: boolean) => {
+      failRemoval = failing;
     },
     consumer: (sessionId = "one") => ({
       sessionId,
@@ -445,6 +456,8 @@ it.effect(
         f.busy.add("two");
         yield* owner.reconcile(f.connection);
         expect(f.events).not.toContain("remove");
+        // Waiting for a busy chat seals nothing.
+        expect(f.holdRequests).toBe(0);
         f.busy.clear();
         yield* owner.reconcile(f.connection);
         expect(f.events).toContain("remove");
@@ -525,6 +538,37 @@ it.effect("rechecks all consumers after sealing execution", () =>
       f.race();
       yield* owner.reconcile(f.connection);
       expect(f.events).not.toContain("remove");
+    }),
+  ),
+);
+it.effect("backs off a cleanup that keeps failing instead of sealing its chats every pass", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const f = yield* acquireFixture();
+      const owner = yield* f.owner;
+      yield* f.ensure(owner);
+      f.cleanup();
+      f.failRemoval(true);
+      yield* owner.reconcile(f.connection);
+      // One attempt sealed the chat and released it again.
+      expect(f.holdRequests).toBe(2);
+      for (let pass = 0; pass < 3; pass++) yield* owner.reconcile(f.connection);
+      yield* TestClock.adjust("59 seconds");
+      yield* owner.reconcile(f.connection);
+      expect(f.holdRequests).toBe(2);
+      yield* TestClock.adjust("1 second");
+      yield* owner.reconcile(f.connection);
+      yield* owner.reconcile(f.connection);
+      expect(f.holdRequests).toBe(4);
+      // The next wait doubles.
+      yield* TestClock.adjust("1 minute");
+      yield* owner.reconcile(f.connection);
+      expect(f.holdRequests).toBe(4);
+      f.failRemoval(false);
+      yield* TestClock.adjust("1 minute");
+      yield* owner.reconcile(f.connection);
+      expect(f.workspace?.lifecycle).toBe("removed");
+      expect(f.events.filter((event) => event === "remove")).toHaveLength(1);
     }),
   ),
 );
