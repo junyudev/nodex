@@ -9,8 +9,8 @@ import { CODEX_BINDING } from "../../../src/shared/agents/codex";
 import { setModelOn } from "../../../src/shared/model-policy";
 import type { ScenarioManifest } from "../contracts";
 import { prepareScenarioCodexAppServerRuntimeSync } from "./agent-runtime-fixture";
+import { installScriptedAgentPeer, scriptedRuntimeSource } from "./scripted-agent-peer";
 import {
-  installScriptedPeer,
   scriptedClaudeProfile,
   scriptedClaudeSelection,
   scriptedRuntimeRoot,
@@ -118,10 +118,15 @@ export const prepareCrossProviderDelegationRuntime = async (input: {
     path.join(root, "scenario-manifest.json"),
     JSON.stringify(input.manifest, null, 2),
   );
-  installScriptedPeer(root, "claude", "cross-provider-peer.mjs");
-  const codex = installScriptedPeer(root, "codex", "cross-provider-peer.mjs");
-  installScriptedPeer(root, "opencode", "scripted-opencode-agent.mjs");
-  prepareScenarioCodexAppServerRuntimeSync(root, codex);
+  const environment = { NODEX_TEST_CROSS_PROVIDER_HOME: root };
+  installScriptedAgentPeer(path.join(root, "claude"), "cross-provider-peer.mjs", environment);
+  installScriptedAgentPeer(path.join(root, "opencode"), "scripted-opencode-agent.mjs", environment);
+  prepareScenarioCodexAppServerRuntimeSync(
+    root,
+    scriptedRuntimeSource("cross-provider-peer.mjs"),
+    undefined,
+    environment,
+  );
   const settings = scriptedRuntimeSettings(input.nodexHome);
   updateAgentProfiles({ driver: claude.driver, instances: [claude] }, settings);
   updateAgentProfiles(

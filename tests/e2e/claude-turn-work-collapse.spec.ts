@@ -1,7 +1,6 @@
 import { expect, test } from "@playwright/test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 import {
   ElectronScenarioHarness,
   readBoundedElectronRuntimeLogs,
@@ -15,6 +14,7 @@ import {
 } from "./support/agent-smoke-harness";
 import { chooseComposerModel } from "./support/composer-model-picker";
 import type { ProjectSession } from "../../src/shared/types";
+import { installScriptedAgentPeer } from "../../scripts/scenarios/runtime/scripted-agent-peer";
 
 const prompt = "Verify Claude turn work collapse";
 const narrationText = "I will inspect the collapse fixture before replying.";
@@ -36,16 +36,11 @@ test("keeps every final Claude reply block visible while completed work is colla
   const nativeHome = path.join(harness.profile.runRoot, "claude-config");
   const observationsPath = path.join(nativeHome, "observations.jsonl");
   const binaryPath = path.join(harness.profile.runRoot, "claude");
-  const fixtureUrl = pathToFileURL(
-    path.resolve("scripts/scenarios/runtime/scripted-claude-agent.mjs"),
-  ).href;
   const rendererErrors: string[] = [];
   let target: AgentRuntimeTarget | undefined;
 
   try {
-    writeFileSync(binaryPath, `#!${process.execPath}\nimport(${JSON.stringify(fixtureUrl)});\n`, {
-      mode: 0o755,
-    });
+    installScriptedAgentPeer(binaryPath, "scripted-claude-agent.mjs");
     const page = await harness.launch();
     page.on("pageerror", (error) => rendererErrors.push(error.message));
     await invokeIpc(page, "settings:agent-profiles:update", {

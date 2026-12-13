@@ -1,7 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 import { ElectronScenarioHarness } from "../../scripts/scenarios/harness/electron-e2e-harness";
 import { RendererIpcSeedAdapter } from "../../scripts/scenarios/adapters/renderer-ipc-seed-adapter";
 import { materializeScenario } from "../../scripts/scenarios/seed/scenario-seed";
@@ -11,6 +10,7 @@ import {
 } from "../../scripts/scenarios/scenarios/agent-cli-workflow";
 import type { IpcApi } from "../../src/shared/ipc-api";
 import { chooseComposerModel } from "./support/composer-model-picker";
+import { installScriptedAgentPeer } from "../../scripts/scenarios/runtime/scripted-agent-peer";
 
 const invoke = <Channel extends keyof IpcApi>(
   page: Page,
@@ -40,10 +40,7 @@ test("a reopened Claude chat navigates every prompt, including history it has no
   const workspace = path.join(harness.profile.runRoot, "navigation-workspace");
   mkdirSync(workspace);
   const binaryPath = path.join(harness.profile.runRoot, "claude");
-  const peer = pathToFileURL(path.resolve("scripts/scenarios/runtime/scripted-claude-agent.mjs"));
-  writeFileSync(binaryPath, `#!${process.execPath}\nimport(${JSON.stringify(peer.href)});\n`, {
-    mode: 0o755,
-  });
+  installScriptedAgentPeer(binaryPath, "scripted-claude-agent.mjs");
   const rendererErrors: string[] = [];
   let failurePage: Page | undefined;
   try {

@@ -2,7 +2,6 @@ import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 import {
   ElectronScenarioHarness,
   readBoundedElectronRuntimeLogs,
@@ -18,6 +17,7 @@ import { createUuidV7 } from "../../src/shared/uuid-v7";
 import { invokeIpc } from "./support/agent-smoke-harness";
 import { chooseComposerModel } from "./support/composer-model-picker";
 import { openSummaryPanel } from "./support/subagents-panel";
+import { installScriptedAgentPeer } from "../../scripts/scenarios/runtime/scripted-agent-peer";
 
 interface NativeObservation {
   readonly type: "launch" | "prompt";
@@ -56,9 +56,6 @@ test("moves a Claude Code chat with its uncommitted files and native history acr
   const nativeHome = path.join(harness.profile.runRoot, "native-claude");
   const observationsPath = path.join(nativeHome, "observations.jsonl");
   const executable = path.join(harness.profile.runRoot, "claude");
-  const peer = pathToFileURL(
-    path.resolve("scripts/scenarios/runtime/scripted-claude-agent.mjs"),
-  ).href;
   const rendererErrors: string[] = [];
   let threadId: string | null = null;
   let nativeSessionId: string | null = null;
@@ -66,9 +63,7 @@ test("moves a Claude Code chat with its uncommitted files and native history acr
 
   try {
     mkdirSync(managedRoot, { recursive: true });
-    writeFileSync(executable, `#!${process.execPath}\nimport(${JSON.stringify(peer)});\n`, {
-      mode: 0o755,
-    });
+    installScriptedAgentPeer(executable, "scripted-claude-agent.mjs");
     writeFileSync(path.join(sourceRoot, "README.md"), "Original workspace\n");
     runGit(sourceRoot, "init", "--initial-branch=main");
     runGit(sourceRoot, "config", "user.name", "Nodex Handoff E2E");

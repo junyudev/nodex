@@ -1,13 +1,13 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
 import { ElectronScenarioHarness } from "../../scripts/scenarios/harness/electron-e2e-harness";
 import { captureNodexBrowserHandoff, startNodexLogin } from "./fixtures/nodex-account-ui";
 import { startNodexOAuthHttpFixture } from "./fixtures/nodex-oauth-http";
 import { createUuidV7 } from "../../src/shared/uuid-v7";
 import { invokeIpc } from "./support/agent-smoke-harness";
+import { installScriptedAgentPeer } from "../../scripts/scenarios/runtime/scripted-agent-peer";
 
 const setup = (page: Page) => page.getByRole("dialog", { name: "Set up Nodex" });
 
@@ -58,12 +58,7 @@ function writeClaudeConversation(configHome: string, cwd: string): void {
 /** Makes Claude Code a ready Agent without any account, through its ordinary profile setting. */
 async function connectScriptedClaude(page: Page, runRoot: string): Promise<void> {
   const executable = path.join(runRoot, "claude");
-  const peer = pathToFileURL(
-    path.resolve("scripts/scenarios/runtime/scripted-claude-agent.mjs"),
-  ).href;
-  writeFileSync(executable, `#!${process.execPath}\nimport(${JSON.stringify(peer)});\n`, {
-    mode: 0o755,
-  });
+  installScriptedAgentPeer(executable, "scripted-claude-agent.mjs");
   const settings = (await invokeIpc(page, "settings:agent-profiles:get", "claudeAgent")) as {
     instances: readonly Record<string, unknown>[];
   };

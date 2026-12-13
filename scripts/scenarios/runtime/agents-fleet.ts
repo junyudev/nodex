@@ -10,12 +10,11 @@ import { createUuidV7 } from "../../../src/shared/uuid-v7";
 import type { ScenarioManifest } from "../contracts";
 import { FLEET_SCENARIO_ID, fleetChats, fleetId } from "../scenarios/agents-fleet";
 import { prepareScenarioCodexAppServerRuntimeSync } from "./agent-runtime-fixture";
+import { installScriptedAgentPeer, scriptedRuntimeSource } from "./scripted-agent-peer";
 import {
-  installScriptedPeer,
   scriptedClaudeProfile,
   scriptedRuntimeRoot,
   scriptedRuntimeSettings,
-  scriptedRuntimeSource,
 } from "./scripted-claude";
 
 const models = {
@@ -42,16 +41,14 @@ export function prepareFleet(nodexHome: string, manifest: ScenarioManifest) {
     relay: fleetId(manifest, "Relay"),
   };
   fs.writeFileSync(path.join(root, "plan.json"), JSON.stringify(plan));
-  for (const source of [
-    "claude-workflow-peer.mjs",
-    "claude-workflow-scenes.mjs",
-    "agents-fleet-peer.mjs",
-  ]) {
-    fs.copyFileSync(scriptedRuntimeSource(source), path.join(root, source));
-  }
-  installScriptedPeer(root, "claude", "cross-provider-peer.mjs");
-  const codex = installScriptedPeer(root, "codex", "cross-provider-peer.mjs");
-  prepareScenarioCodexAppServerRuntimeSync(root, codex);
+  const environment = { NODEX_TEST_CROSS_PROVIDER_HOME: root };
+  installScriptedAgentPeer(path.join(root, "claude"), "cross-provider-peer.mjs", environment);
+  prepareScenarioCodexAppServerRuntimeSync(
+    root,
+    scriptedRuntimeSource("cross-provider-peer.mjs"),
+    undefined,
+    environment,
+  );
   const settings = scriptedRuntimeSettings(nodexHome);
   updateAgentProfiles(
     { driver: "claudeAgent", instances: [scriptedClaudeProfile(root, models.claude.instanceId)] },

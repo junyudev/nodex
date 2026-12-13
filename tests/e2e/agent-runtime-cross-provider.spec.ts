@@ -9,6 +9,10 @@ import {
   readBoundedElectronRuntimeLogs,
 } from "../../scripts/scenarios/harness/electron-e2e-harness";
 import { prepareScenarioCodexAppServerRuntimeSync } from "../../scripts/scenarios/runtime/agent-runtime-fixture";
+import {
+  installScriptedAgentPeer,
+  scriptedRuntimeSource,
+} from "../../scripts/scenarios/runtime/scripted-agent-peer";
 import type { IpcApi } from "../../src/shared/ipc-api";
 import { RendererIpcSeedAdapter } from "../../scripts/scenarios/adapters/renderer-ipc-seed-adapter";
 import { createUuidV7 } from "../../src/shared/uuid-v7";
@@ -35,17 +39,11 @@ const invoke = <Channel extends keyof IpcApi>(
 test("delegates across Codex and Claude through the Session UI and restores child history after restart", async ({}, testInfo) => {
   test.setTimeout(180_000);
   const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "nodex-runtime-cross-provider-"));
-  const source = path.resolve("scripts/scenarios/runtime/cross-provider-peer.mjs");
-  const codex = path.join(fixture, "codex");
-  const claude = path.join(fixture, "claude");
+  const claude = installScriptedAgentPeer(path.join(fixture, "claude"), "cross-provider-peer.mjs");
   const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
   const launcher = path.join(fixture, "node-runtime");
   const wire = path.join(fixture, "wire.jsonl");
   const processLog = path.join(fixture, "process.log");
-  for (const executable of [codex, claude]) {
-    const body = fs.readFileSync(source, "utf8").replace(/^#![^\n]*\n/u, "");
-    fs.writeFileSync(executable, `#!${process.execPath}\n${body}`, { mode: 0o755 });
-  }
   fs.writeFileSync(
     launcher,
     `#!/bin/sh\nexec ${quote(process.execPath)} --require ${quote(path.resolve("tests/e2e/fixtures/agent-runtime-wire-observer.cjs"))} "$@"\n`,
@@ -64,7 +62,10 @@ test("delegates across Codex and Claude through the Session UI and restores chil
       NODEX_LOG_FILE_LEVEL: "debug",
     },
   });
-  prepareScenarioCodexAppServerRuntimeSync(harness.profile.runRoot, codex, "0.145.0-alpha.15");
+  prepareScenarioCodexAppServerRuntimeSync(
+    harness.profile.runRoot,
+    scriptedRuntimeSource("cross-provider-peer.mjs"),
+  );
   const launchedSessions: string[] = [];
   const activePage: { current: Page | null } = { current: null };
   const launch = async () => {

@@ -758,6 +758,20 @@ adds `parentThread` from the public Session read. Initial chat settings use
 the same persisted Composer choice store as the app, without creating a
 Thread or transcript during seeding.
 
+The scripted Agent peers in `scripts/scenarios/runtime/` stand in for provider
+executables in seeds and Electron specs. Install one with
+`installScriptedAgentPeer`, or pass its module to
+`prepareScenarioCodexAppServerRuntimeSync` for a Codex runtime. Either way the
+peer runs where it lives and reports the release named in
+`scripted-agent-versions.mjs`. Claude Code's follows the model manifest's
+compatibility policy and current models, so raising the floor moves the peers
+with it, and `scripted-claude-code.mjs` holds what that release does that the
+Agent SDK and Nodex rely on, such as confirming the launch fields it read from
+initialize. `scripted-agent-peers.test.ts` rates every peer with Nodex's own
+compatibility policy and runs the Claude peers through the Agent SDK Nodex
+ships, so a raised floor or a stricter SDK fails there, not as a manual spec
+that stops at an empty model picker or a prompt that never arrives.
+
 `tests/e2e/agent-cross-provider-delegation.spec.ts` consumes this same seed
 with `runtimeClock: "manual"`. Files under `scripted-agent-runtime/gates/`
 (`webauthn`, `credentials`, `credentials-down`, `tests`, `docs`) release the

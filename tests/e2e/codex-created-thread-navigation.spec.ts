@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { ElectronScenarioHarness } from "../../scripts/scenarios/harness/electron-e2e-harness";
 import { prepareScenarioCodexAppServerRuntimeSync } from "../../scripts/scenarios/runtime/agent-runtime-fixture";
+import { scriptedRuntimeSource } from "../../scripts/scenarios/runtime/scripted-agent-peer";
 import type { IpcApi } from "../../src/shared/ipc-api";
 import { openNewChatDraft } from "./support/new-chat-draft";
 
@@ -30,11 +31,6 @@ interface NativeRecord {
 
 test("opens the chat an Agent created from its row, once, in the chat it started", async ({}, testInfo) => {
   const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "nodex-created-chat-"));
-  const codex = path.join(fixture, "codex");
-  const body = fs
-    .readFileSync(path.resolve("scripts/scenarios/runtime/cross-provider-peer.mjs"), "utf8")
-    .replace(/^#![^\n]*\n/u, "");
-  fs.writeFileSync(codex, `#!${process.execPath}\n${body}`, { mode: 0o755 });
   fs.writeFileSync(path.join(fixture, "plan.json"), "{}");
   const harness = await ElectronScenarioHarness.create({
     label: "agent-created-chat-navigation",
@@ -45,7 +41,10 @@ test("opens the chat an Agent created from its row, once, in the chat it started
       NODEX_TEST_CROSS_PROVIDER_HOME: fixture,
     },
   });
-  prepareScenarioCodexAppServerRuntimeSync(harness.profile.runRoot, codex, "0.145.0-alpha.15");
+  prepareScenarioCodexAppServerRuntimeSync(
+    harness.profile.runRoot,
+    scriptedRuntimeSource("cross-provider-peer.mjs"),
+  );
   const records = (): NativeRecord[] =>
     fs
       .readFileSync(path.join(fixture, "native.jsonl"), "utf8")

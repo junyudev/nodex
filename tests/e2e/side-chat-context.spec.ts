@@ -2,12 +2,15 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 import {
   ElectronScenarioHarness,
   readBoundedElectronRuntimeLogs,
 } from "../../scripts/scenarios/harness/electron-e2e-harness";
 import { prepareScenarioCodexAppServerRuntimeSync } from "../../scripts/scenarios/runtime/agent-runtime-fixture";
+import {
+  installScriptedAgentPeer,
+  scriptedRuntimeSource,
+} from "../../scripts/scenarios/runtime/scripted-agent-peer";
 import { invokeIpc } from "./support/editor-scenario";
 import { chooseComposerModel } from "./support/composer-model-picker";
 import { openNewChatDraft } from "./support/new-chat-draft";
@@ -82,11 +85,6 @@ for (const kind of ["codex", "claude"] as const) {
       titleClaims.push({ name, expected, actual, recorded: kind === "codex" });
       expect(actual, name).toEqual(expected);
     };
-    const codex = path.join(fixture, "codex");
-    const codexPeer = fs
-      .readFileSync("scripts/scenarios/runtime/cross-provider-peer.mjs", "utf8")
-      .replace(/^#![^\n]*\n/u, "");
-    fs.writeFileSync(codex, `#!${process.execPath}\n${codexPeer}`, { mode: 0o755 });
     fs.writeFileSync(path.join(fixture, "plan.json"), "{}");
     const harness = await ElectronScenarioHarness.create({
       label: `${kind}-side-chat-context`,
@@ -100,7 +98,10 @@ for (const kind of ["codex", "claude"] as const) {
         NODEX_LOG_FILE_LEVEL: "debug",
       },
     });
-    prepareScenarioCodexAppServerRuntimeSync(harness.profile.runRoot, codex, "0.145.0-alpha.15");
+    prepareScenarioCodexAppServerRuntimeSync(
+      harness.profile.runRoot,
+      scriptedRuntimeSource("cross-provider-peer.mjs"),
+    );
     const claudeHome = path.join(fixture, "claude-home");
     const nativeLog =
       kind === "claude"
@@ -117,16 +118,9 @@ for (const kind of ["codex", "claude"] as const) {
       await harness.waitForApplicationReady();
       await page.setViewportSize({ width: 1440, height: 960 });
       if (kind === "claude") {
-        const binaryPath = path.join(fixture, "claude");
-        const peer = pathToFileURL(
-          path.resolve("scripts/scenarios/runtime/scripted-claude-agent.mjs"),
-        );
-        fs.writeFileSync(
-          binaryPath,
-          `#!${process.execPath}\nimport(${JSON.stringify(peer.href)});\n`,
-          {
-            mode: 0o755,
-          },
+        const binaryPath = installScriptedAgentPeer(
+          path.join(fixture, "claude"),
+          "scripted-claude-agent.mjs",
         );
         await invokeIpc(page, "settings:agent-profiles:update", {
           driver: "claudeAgent",

@@ -4,7 +4,6 @@ import { constants } from "node:fs";
 import { copyFile, mkdir, stat, writeFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import release from "../../resources/agent-runtime/codex-app-server.lock.json";
-import { pathToFileURL } from "node:url";
 import {
   ElectronScenarioHarness,
   readBoundedElectronRuntimeLogs,
@@ -12,6 +11,7 @@ import {
 import { closeWorkbenchSettings, openWorkbenchSettings } from "./support/workbench-settings";
 import { openComposerModelPicker } from "./support/composer-model-picker";
 import { invokeIpc } from "./support/editor-scenario";
+import { installScriptedAgentPeer } from "../../scripts/scenarios/runtime/scripted-agent-peer";
 
 test("opens the Workbench and runs Claude before activating Codex", async ({}, testInfo) => {
   const harness = await ElectronScenarioHarness.create({
@@ -26,18 +26,9 @@ test("opens the Workbench and runs Claude before activating Codex", async ({}, t
     },
   });
   const binaryPath = path.join(harness.profile.runRoot, "claude");
-  const scripted = pathToFileURL(
-    path.resolve("scripts/scenarios/runtime/scripted-claude-agent.mjs"),
-  );
   let codexAfterActivation: unknown;
   try {
-    await writeFile(
-      binaryPath,
-      `#!${process.execPath}\nimport(${JSON.stringify(scripted.href)});\n`,
-      {
-        mode: 0o755,
-      },
-    );
+    installScriptedAgentPeer(binaryPath, "scripted-claude-agent.mjs");
     const started = performance.now();
     const page = await harness.launch({ phase: "first-window" });
     await harness.waitForApplicationReady();

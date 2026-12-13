@@ -3,13 +3,12 @@ import path from "node:path";
 import { updateAgentProfiles } from "../../../src/main/settings/application-settings-persistence";
 import type { ScenarioManifest } from "../contracts";
 import { prepareScenarioCodexAppServerRuntimeSync } from "./agent-runtime-fixture";
+import { installScriptedAgentPeer, scriptedRuntimeSource } from "./scripted-agent-peer";
 import {
-  installScriptedPeer,
   scriptedClaudeProfile,
   scriptedClaudeSelection,
   scriptedRuntimeRoot,
   scriptedRuntimeSettings,
-  scriptedRuntimeSource,
   seedScriptedComposerChoices,
 } from "./scripted-claude";
 
@@ -29,15 +28,17 @@ export async function prepareClaudeWorkflowRunRuntime(input: {
     path.join(root, "plan.json"),
     JSON.stringify({ scenario: "workflow", clock: input.clock ?? "realtime" }),
   );
-  for (const source of ["claude-workflow-peer.mjs", "claude-workflow-scenes.mjs"]) {
-    fs.copyFileSync(scriptedRuntimeSource(source), path.join(root, source));
-  }
   const release = scriptedClaudeProfile(root, "lumen-claude");
   const docs = scriptedClaudeProfile(root, "lumen-claude-docs", "claude-docs");
-  installScriptedPeer(root, "claude", "cross-provider-peer.mjs");
-  installScriptedPeer(root, "claude-docs", "cross-provider-peer.mjs");
-  const codex = installScriptedPeer(root, "codex", "cross-provider-peer.mjs");
-  prepareScenarioCodexAppServerRuntimeSync(root, codex);
+  const environment = { NODEX_TEST_CROSS_PROVIDER_HOME: root };
+  for (const name of ["claude", "claude-docs"])
+    installScriptedAgentPeer(path.join(root, name), "cross-provider-peer.mjs", environment);
+  prepareScenarioCodexAppServerRuntimeSync(
+    root,
+    scriptedRuntimeSource("cross-provider-peer.mjs"),
+    undefined,
+    environment,
+  );
   updateAgentProfiles(
     { driver: "claudeAgent", instances: [release, docs] },
     scriptedRuntimeSettings(input.nodexHome),

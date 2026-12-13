@@ -1,7 +1,6 @@
 import { expect, test } from "@playwright/test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 import { withElectronScenario } from "../../scripts/scenarios/harness/electron-e2e-harness";
 import { AGENT_CLI_SCENARIO_ID } from "../../scripts/scenarios/scenarios/agent-cli-workflow";
 import { invokeIpc } from "./support/agent-smoke-harness";
@@ -13,6 +12,7 @@ import {
   writeConversationImportHistory,
 } from "./support/conversation-import-history";
 import { openWorkbenchSettings } from "./support/workbench-settings";
+import { installScriptedAgentPeer } from "../../scripts/scenarios/runtime/scripted-agent-peer";
 
 test("searches a whole history and imports a selection made across searches", async ({}, testInfo) => {
   test.setTimeout(180_000);
@@ -42,12 +42,7 @@ test("searches a whole history and imports a selection made across searches", as
         nowMs: Date.now(),
       });
       const executable = path.join(harness.profile.runRoot, "claude");
-      const peer = pathToFileURL(
-        path.resolve("scripts/scenarios/runtime/scripted-claude-agent.mjs"),
-      ).href;
-      writeFileSync(executable, `#!${process.execPath}\nimport(${JSON.stringify(peer)});\n`, {
-        mode: 0o755,
-      });
+      installScriptedAgentPeer(executable, "scripted-claude-agent.mjs");
       await invokeIpc(page, "settings:agent-profiles:update", {
         driver: "claudeAgent",
         instances: [

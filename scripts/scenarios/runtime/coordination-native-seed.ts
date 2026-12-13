@@ -2,6 +2,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Thread } from "@nodex/codex-app-server-protocol/v2/Thread";
 import type { ScenarioManifest } from "../contracts";
+import { SCRIPTED_CODEX_VERSION } from "./scripted-agent-versions.mjs";
 
 /** Give the Core-seeded working chat the same live native facts during Electron inspection. */
 export async function seedCoordinationNativeExecution(root: string, manifest: ScenarioManifest) {
@@ -41,7 +42,7 @@ export async function seedCoordinationNativeExecution(root: string, manifest: Sc
     source: { custom: "nodex-e2e" },
     status: { type: "active", activeFlags: [] },
     path: null,
-    cliVersion: "0.145.0-alpha.15",
+    cliVersion: SCRIPTED_CODEX_VERSION,
     turns: [
       {
         id: "scenario:chainStart",

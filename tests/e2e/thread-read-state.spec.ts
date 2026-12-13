@@ -7,16 +7,12 @@ import {
   readBoundedElectronRuntimeLogs,
 } from "../../scripts/scenarios/harness/electron-e2e-harness";
 import { prepareScenarioCodexAppServerRuntimeSync } from "../../scripts/scenarios/runtime/agent-runtime-fixture";
+import { scriptedRuntimeSource } from "../../scripts/scenarios/runtime/scripted-agent-peer";
 import { openNewChatDraft } from "./support/new-chat-draft";
 import { invokeIpc } from "./support/editor-scenario";
 
 test("refocusing the open chat clears its unread dot without changing chats", async ({}, testInfo) => {
   const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "nodex-thread-read-state-"));
-  const codex = path.join(fixture, "codex");
-  const body = fs
-    .readFileSync(path.resolve("scripts/scenarios/runtime/cross-provider-peer.mjs"), "utf8")
-    .replace(/^#![^\n]*\n/u, "");
-  fs.writeFileSync(codex, `#!${process.execPath}\n${body}`, { mode: 0o755 });
   fs.writeFileSync(path.join(fixture, "plan.json"), "{}");
   const harness = await ElectronScenarioHarness.create({
     label: "thread-read-state",
@@ -28,7 +24,10 @@ test("refocusing the open chat clears its unread dot without changing chats", as
       NODEX_TEST_CROSS_PROVIDER_HOME: fixture,
     },
   });
-  prepareScenarioCodexAppServerRuntimeSync(harness.profile.runRoot, codex, "0.145.0-alpha.15");
+  prepareScenarioCodexAppServerRuntimeSync(
+    harness.profile.runRoot,
+    scriptedRuntimeSource("cross-provider-peer.mjs"),
+  );
   let page: Page | undefined;
   try {
     page = await harness.launch();
