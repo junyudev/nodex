@@ -13,20 +13,23 @@ you, a Turn that is your move, and what each action does read exactly as they do
   available. A dot beside the mark tells how your chats stand: pulsing green while work is under
   way, blue when something needs you, amber when something failed, none when all is quiet. While
   anything is your concern, the mark hides or shows the cards; with the cards hidden it carries the
-  number of things waiting on you, never what is merely running.
+  number of things waiting on you, never what is merely running. With only work under way, the
+  mark opens and closes the list of chats at work.
 - **Shown or hidden.** Mini starts hidden: only its shortcut opens it. **Show Mini** in the
   account menu at the foot of the rail shows it over other apps, and **Hide Mini** hides it again.
   Right-clicking the dock offers the same switch beside `Settings`, which opens Nodex's Settings.
   Settings → General → **Mini** offers the same as `Off`, `When active` (rests on screen only
   while something is your concern) and `Always` (the default once shown); hiding and showing keep
   the last of the two.
-- **Cards.** One card per chat or Page Turn that is your concern. A chat you just started from
-  Mini comes first until it is under way, so you see it take; then, most urgent first: what needs
-  your answer, approval, review or reply; what failed; a chat that finished; what is working.
-  Newest first within each. A Page Turn about a chat stands in for that chat's own card.
-  Collapsed, the front card shows with the next ones as plates behind it; clicking the stack
-  unfolds the list, as a stack of notifications does. Unfolded, `Show less` folds it again
-  and `Clear all` dismisses every card but a chat Mini is still starting or could not start.
+- **Cards.** One card per chat or Page Turn that is your concern. What is worth a glance comes
+  first, for a moment: a chat you are starting from Mini, and what a working chat said it will do
+  (see [Glances](#glances)); then, most urgent first: what needs your answer, approval, review or
+  reply; what failed; a chat that finished. Newest first within each. A Page Turn about a chat
+  stands in for that chat's own card. Work under way has no card of its own. Collapsed, the front
+  card shows with the next ones as plates behind it; clicking the stack unfolds the list, as a
+  stack of notifications does, and the list ends with the chats at work, one quiet row each.
+  Unfolded, `Show less` folds it again and `Clear all` dismisses every card but a chat Mini is
+  still starting or could not start.
 - **Composer.** Grows from the dock when **Open Mini** (`Shift+Option+Space`) or `New chat` asks
   for it: the Inbox composer with images, dictation, a chip naming where a new chat works and,
   beside the microphone, the model it runs on.
@@ -46,20 +49,42 @@ you, a Turn that is your move, and what each action does read exactly as they do
 - What a chat asked, and how its Run ended, is news until you have seen it: in Nodex, on your
   phone, or by dismissing its card, as the chat list's unread state tells. Once seen, its card
   stays away until the chat asks or ends again, even while its question still waits in the chat.
-  Work under way is not news: its card comes back when you look away while the chat still works.
-  A Page Turn's card comes back too, until the Turn moves on, since it is your move in the Inbox.
+  A Page Turn's card comes back, until the Turn moves on, since it is your move in the Inbox.
+- Work under way is not news either, however long it runs: beyond a glance, it is a row in the
+  unfolded list, with the chat's title and Project, while the chat works and you are not looking
+  at it.
 - A card names its chat or Page, its Project, and one line: the question or approval it waits on;
-  else what the chat is doing now; else the start of its last reply.
+  else, for a glance, what the agent said it will do; else the start of its last reply.
 - The front cards follow their chat live. A question whose answer is one of its options, and an
   approval, answer with one press. A Page Turn ready for review offers `Accept`; a question Turn
   offers its options. Anything that needs writing more or seeing more offers `Open in Nodex`.
-- Hovering a card offers `Reply` (a follow-up to the chat, waiting behind a Run that is working,
-  or a reply to the Turn), `Show preview` or `Hide preview` while its agent has a live preview of
-  this computer, `Stop` while its Run works and you may stop it, and `Dismiss`.
-  Dismissing what a chat asked or how it ended marks the chat read, as opening it would. A
-  dismissed card returns when its chat or Turn changes again.
-- Clicking a card on its own, or one in the unfolded list, opens it in Nodex; its buttons act
-  in place either way.
+- Hovering a card offers `Reply` (a follow-up to the chat, waiting behind a Run that is working;
+  a glance's redirects the Run; or a reply to the Turn), `Show preview` or `Hide preview` while its
+  agent has a live preview of this computer, `Stop` while its Run works and you may stop it, and
+  `Dismiss`. A row for a chat at work offers the same but `Dismiss`. Dismissing what a chat asked
+  or how it ended marks the chat read, as opening it would. A dismissed card returns when its chat
+  or Turn changes again.
+- Clicking a card on its own, or a card or row in the unfolded list, opens it in Nodex; its
+  buttons act in place either way.
+
+## Glances
+
+A glance is a moment to see how a chat means to go about your request, and to catch a
+misunderstanding before the agent acts on it, without having to keep watching it.
+
+- While Mini stands in for a chat (see [Notifications](#notifications)), the chat's
+  [Readback](desktop-notification-behavior.md#readback) shows on Mini as the chat's card instead
+  of in a Nodex window: the agent's opening statement for a Run you started, as plain text over at
+  most four lines.
+- It stays as long as a Readback stays in a window, eight to twenty seconds by its length, counted
+  only while it is the front card of a folded, shown stack and nothing on the cards is pointed at
+  or being replied to; then it leaves and the chat waits in the list until it has news.
+- A chat you start from Mini shows `Starting chat…`, then `Working…` until it says what it will
+  do, for at most eight seconds before it moves to the list; what it says then comes as a glance
+  of its own.
+- `Stop` stops exactly the Run that spoke, and `Reply` redirects it now, as a Readback's do.
+  `Dismiss` only lets the glance go sooner. When the Run ends, the card becomes how it ended, in
+  place; seeing the chat, archiving it, or turning Readback off takes the glance back.
 
 ## Starting and saving
 
@@ -71,8 +96,8 @@ you, a Turn that is your move, and what each action does read exactly as they do
   message, at its effort and the model's own speed. A choice belongs to the message, as in the
   Inbox composer: the next one starts from `Default` again, and `Set as Inbox default` keeps
   it. The message travels from the composer into its chat's card as the composer folds back into
-  the dock; the card shows the chat starting, then working, in front of the others until it
-  settles.
+  the dock; the card shows the chat starting, then working, in front of the others for a
+  [glance](#glances).
 - Mini keeps the message until the Host has the chat, also across Mini closing or Nodex quitting,
   and sends it again as the same chat when it comes back. A start that fails says why on its card
   and offers `Try again` and `Edit`, which puts the message back in the composer, after anything
@@ -89,16 +114,20 @@ you, a Turn that is your move, and what each action does read exactly as they do
 
 ## Notifications
 
-While Mini rests on screen, it tells a chat's news with a card instead of a system
-notification: any chat it lists finishing, failing, stopping, or asking for approval or an
+While Mini rests, it stands in for the chats it lists: it tells their news with a card instead
+of a system notification, and shows their Readbacks as [glances](#glances) instead of in a Nodex
+window. That covers any chat it lists finishing, failing, stopping, or asking for approval or an
 answer, also one whose card has stepped aside for now, since that news brings the card back. A
-Page Turn card replaces the system notification for its exact Page and Turn episode. Cards follow
-the same presence as those notifications: a chat in front of you has neither, and seeing a chat
-retires its card as it withdraws its notifications. Other chats and episodes, including Team Space
-Turns, follow the usual [Desktop notification rules](desktop-notification-behavior.md). With
-`When active`, a card or a passing notice such as `Saved to Inbox` keeps Mini on screen.
-Request resolution still withdraws any system notification already shown, and chat snooze
-notifications follow their usual rules.
+Page Turn card replaces the system notification for its exact Page and Turn episode. Mini rests
+on screen with `Always`; with `When active` it stands in off screen too, since what it covers is
+what brings it on screen, and a card, a passing notice such as `Saved to Inbox`, or the list
+while you have it open keeps it there. Work under way alone never does. A focused Mini, one shown
+only by its shortcut, and a locked screen leave the usual rules in place. Cards follow the same
+presence as those notifications: a chat in front of you has neither, and seeing a chat retires
+its card as it withdraws its notifications. Other chats and episodes, including Team Space Turns,
+follow the usual [Desktop notification rules](desktop-notification-behavior.md). Request
+resolution still withdraws any system notification already shown, and chat snooze notifications
+follow their usual rules.
 
 ## Panel presence
 

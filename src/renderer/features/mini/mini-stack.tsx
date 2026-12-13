@@ -25,12 +25,13 @@ export const miniCardPresence = (card: MiniCard): string =>
 
 /**
  * The cards, as a stack of notifications. Folded, the front card shows and the next ones sit
- * behind it, peeking out on the side away from the dock; unfolded, they spring out into a list
- * and fold back behind the front card again. Cards come and go with a fade, and the rest
- * reflow around them.
+ * behind it, peeking out on the side away from the dock; unfolded, they spring out into a list,
+ * with the chats at work after them, and fold back behind the front card again. Cards come and go
+ * with a fade, and the rest reflow around them.
  */
 export function MiniStack({
   cards,
+  working,
   expanded,
   bottom,
   hidden,
@@ -38,6 +39,8 @@ export function MiniStack({
   renderCard,
 }: {
   readonly cards: readonly MiniCard[];
+  /** Chats at work with nothing to glance at: listed after the cards, only while unfolded. */
+  readonly working: readonly MiniCard[];
   readonly expanded: boolean;
   /** Mini grows up from the bottom edge, rather than down from the top one. */
   readonly bottom: boolean;
@@ -48,7 +51,7 @@ export function MiniStack({
   readonly renderCard: (card: MiniCard, slot: { readonly index: number }) => ReactNode;
 }) {
   const reducedMotion = useResolvedReducedMotion();
-  const rows = expanded ? cards : cards.slice(0, 1 + STACK_DEPTH);
+  const rows = expanded ? [...cards, ...working] : cards.slice(0, 1 + STACK_DEPTH);
   const stacked = !expanded && cards.length > 1;
   // Unfolding, the cards behind stay beneath the front card until they are out from under it.
   const [unfolded, setUnfolded] = useState(expanded);

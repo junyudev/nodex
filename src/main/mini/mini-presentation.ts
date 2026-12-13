@@ -64,6 +64,15 @@ function settle(state: MiniPresentationState, reason: MiniHideReason): MiniPrese
   return shouldRest ? show(state, "resting") : hide(state, reason);
 }
 
+/**
+ * Whether Mini stands in for the chats and Page Turns it covers: while it rests on screen, and while
+ * it rests `When active` off screen, since their news is what brings it on screen. A focused Mini
+ * has the person typing, and a Mini put away is not there to tell them, so the usual notifications
+ * apply.
+ */
+export const miniStandsIn = ({ event, visibility }: MiniPresentationState): boolean =>
+  event.kind === "resting" || (event.kind === "hidden" && visibility === "active");
+
 export function transitionMiniPresentation(
   state: MiniPresentationState,
   action: MiniPresentationAction,

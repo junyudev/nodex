@@ -1,12 +1,15 @@
 import type { ChatSummary, InboxEntry } from "@nodex/mobile-protocol";
+import { projectCodexMarkdownLabel } from "../../../shared/codex-markdown-text";
 import type { MiniCoverage, MiniTurnRef } from "../../../shared/mini";
+import type { ReadbackEvent } from "../../../shared/readback";
 import type { InboxDraft } from "../inbox/inbox-capture-state";
 
 /**
  * What Mini shows, derived from the same companion reads the phone uses. A card is one chat, or one
  * Page Turn, that is the person's concern right now: it asks for them, it failed or it finished,
- * and they have not seen that yet; or it is working. Mini never repeats a chat in front of the
- * person, so a chat seen on this desktop has no card.
+ * and they have not seen that yet; or it is worth a glance for a moment, as a Readback. Work
+ * under way is not news: those chats wait in a list the person opens. Mini never repeats a chat in
+ * front of the person, so a chat seen on this desktop has no card.
  */
 export type MiniCardTone = "attention" | "failed" | "starting" | "done" | "working";
 
@@ -24,8 +27,20 @@ export type MiniCard =
       readonly tone: MiniCardTone;
       readonly title: string;
       readonly project: string | null;
-      /** The ask when it needs the person; else what it is doing or what it said last. */
+      /** The ask when it needs the person; else its Readback, or what it said last. */
       readonly line: string | null;
+      /** The Run its Readback belongs to, which Stop reaches; null without one. */
+      readonly runId: string | null;
+      readonly canSend: boolean;
+      readonly activityAt: number;
+    })
+  | (CardIdentity & {
+      /** A chat at work with nothing to glance at now: listed only when the person opens the list. */
+      readonly kind: "working";
+      readonly sessionId: string;
+      readonly tone: "working";
+      readonly title: string;
+      readonly project: string | null;
       readonly canSend: boolean;
       readonly activityAt: number;
     })
@@ -103,6 +118,66 @@ export interface MiniDismissal {
   readonly version: string;
 }
 
+/**
+ * A working chat worth a glance: its Run's Readback, the opening statement the person's message
+ * drew, or a chat Mini just started until it says one. Its card leads the stack for as long as its
+ * clock gives it, then leaves, since work under way is not news.
+ */
+export interface MiniGlance {
+  /** The Readback's, or `start:<sessionId>` for a start that has not spoken yet. */
+  readonly id: string;
+  readonly sessionId: string;
+  /** The Run the statement belongs to; Stop reaches only it. */
+  readonly runId: string | null;
+  /** The agent's own Markdown; null until a start speaks. */
+  readonly text: string | null;
+  /** Main took it back as its Run ended; it stays only until the chat list shows the ending. */
+  readonly ended: boolean;
+}
+
+/** The glance a start holds from the moment the Host has its chat until the chat speaks. */
+export const miniStartGlance = (sessionId: string): MiniGlance => ({
+  id: `start:${sessionId}`,
+  sessionId,
+  runId: null,
+  text: null,
+  ended: false,
+});
+
+/**
+ * Applies what Main says about a Readback on Mini. A chat's newer Readback replaces its glance. One
+ * Main takes back as its Run ended stays until the chat list catches up, so its card turns into how
+ * the Run ended rather than leaving for a moment; any other leaves at once.
+ */
+export function miniApplyReadback(
+  glances: readonly MiniGlance[],
+  event: ReadbackEvent,
+): readonly MiniGlance[] {
+  if (event.type === "show") {
+    const { id, sessionId, runId, text } = event.readback;
+    return [
+      ...glances.filter((glance) => glance.sessionId !== sessionId),
+      { id, sessionId, runId, text, ended: false },
+    ];
+  }
+  if (event.reason === "ended")
+    return glances.map((glance) => (glance.id === event.id ? { ...glance, ended: true } : glance));
+  return glances.filter((glance) => glance.id !== event.id);
+}
+
+/** Lets go of glances whose Run the chat list shows has ended. */
+export function miniGlancesHeld(
+  glances: readonly MiniGlance[],
+  chats: readonly ChatSummary[],
+): readonly MiniGlance[] {
+  const kept = glances.filter((glance) => {
+    if (!glance.ended) return true;
+    const chat = chats.find((candidate) => candidate.sessionId === glance.sessionId);
+    return chat !== undefined && chatTone(chat) === "working";
+  });
+  return kept.length === glances.length ? glances : kept;
+}
+
 const TONE_ORDER: Readonly<Record<MiniCardTone, number>> = {
   attention: 0,
   failed: 1,
@@ -118,8 +193,8 @@ const waitingOf = (chat: Pick<ChatSummary, "status" | "pendingRequestCount">): b
 
 /**
  * What a chat asked or how it ended is news until the person has seen it, by the unread state the
- * chat list, the app badge and system notifications share; work under way concerns them however
- * often they have looked.
+ * chat list, the app badge and system notifications share; work under way is listed however often
+ * they have looked.
  */
 function chatTone(chat: ChatSummary): MiniCardTone | null {
   const waiting = waitingOf(chat);
@@ -163,10 +238,17 @@ export function miniStartSettled(
   return chatTone(chat) !== "working";
 }
 
+/** What Mini has to show: its cards, and the chats at work its list adds when opened. */
+export interface MiniActivity {
+  readonly cards: readonly MiniCard[];
+  readonly working: readonly Extract<MiniCard, { kind: "working" }>[];
+}
+
 /**
- * Cards in the order Mini stacks them. A chat the person started from Mini leads until it settles,
- * so they see it take and follow it; then what needs them, what failed, what finished unseen and
- * what is working, newest first within each. A Page Turn about a chat stands in for that chat's own
+ * Cards in the order Mini stacks them. What is worth a glance leads, for the moment it is: a chat
+ * the person is starting from Mini, and a working chat's Readback; then what needs them, what
+ * failed and what finished unseen, newest first within each. A chat at work with nothing to glance
+ * at has no card; it waits in the list. A Page Turn about a chat stands in for that chat's own
  * card, since the Turn carries the decision. A chat in front of the person, and a Turn about it,
  * step aside while it is.
  */
@@ -176,13 +258,16 @@ export function miniCards(input: {
   readonly chatsReadAt: number;
   readonly inbox: readonly InboxEntry[];
   readonly starts: readonly MiniStart[];
+  readonly glances: readonly MiniGlance[];
   readonly dismissed: readonly MiniDismissal[];
   /** Chat session ids in front of the person on this desktop now. */
   readonly seen: ReadonlySet<string>;
   /** Names a Project the Inbox refers to by id. */
   readonly projectName: (projectId: string) => string | null;
-}): MiniCard[] {
+}): MiniActivity {
   const cards: MiniCard[] = [];
+  const working: Extract<MiniCard, { kind: "working" }>[] = [];
+  const glances = new Map(input.glances.map((glance) => [glance.sessionId, glance]));
   const leading = new Set<string>();
   const turnSessions = new Set<string>();
   for (const [entry, turnReason] of miniTurns(input.inbox)) {
@@ -205,27 +290,47 @@ export function miniCards(input: {
       activityAt: Date.parse(entry.turn.since) || 0,
     });
   }
-  const started = new Set(
-    input.starts.filter((start) => start.status === "sent").map((start) => start.sessionId),
-  );
   const carded = new Set<string>();
   for (const chat of input.chats) {
     if (chat.archived || turnSessions.has(chat.sessionId)) continue;
     const tone = chatTone(chat);
     if (!tone) continue;
+    // A start and the chat it becomes are one card, as are a glance and how its Run ends.
     const key = `chat:${chat.sessionId}`;
     carded.add(chat.sessionId);
-    if (tone === "working" && started.has(chat.sessionId)) leading.add(key);
+    const glance = tone === "working" ? glances.get(chat.sessionId) : undefined;
+    if (tone === "working" && !glance) {
+      working.push({
+        kind: "working",
+        key,
+        version: tone,
+        sessionId: chat.sessionId,
+        tone,
+        title: chat.title,
+        project: chat.projectName,
+        canSend: chat.canSend,
+        activityAt: chat.activityAt ?? 0,
+      });
+      continue;
+    }
+    if (glance) leading.add(key);
     cards.push({
       kind: "chat",
       key,
-      // Work in progress is one state however long it runs; anything else is new when it is.
-      version: tone === "working" ? tone : `${tone}:${chat.activityAt ?? 0}`,
+      // A glance is new with each statement; anything else is new when the chat's activity is.
+      version: glance ? `glance:${glance.id}` : `${tone}:${chat.activityAt ?? 0}`,
       sessionId: chat.sessionId,
       tone,
       title: chat.title,
       project: chat.projectName,
-      line: tone === "attention" ? (chat.attention ?? progressOf(chat)) : progressOf(chat),
+      line: glance
+        ? glance.text
+          ? projectCodexMarkdownLabel(glance.text)
+          : null
+        : tone === "attention"
+          ? (chat.attention ?? progressOf(chat))
+          : progressOf(chat),
+      runId: glance?.runId ?? null,
       canSend: chat.canSend,
       activityAt: chat.activityAt ?? 0,
     });
@@ -248,18 +353,18 @@ export function miniCards(input: {
     });
   }
   const dismissed = new Map(input.dismissed.map((entry) => [entry.key, entry.version]));
-  return cards
-    .filter(
-      (card) =>
-        dismissed.get(card.key) !== card.version &&
-        !(card.sessionId !== null && input.seen.has(card.sessionId)),
-    )
-    .sort(
-      (left, right) =>
-        Number(leading.has(right.key)) - Number(leading.has(left.key)) ||
-        TONE_ORDER[left.tone] - TONE_ORDER[right.tone] ||
-        right.activityAt - left.activityAt,
-    );
+  const unseen = (card: MiniCard) => !(card.sessionId !== null && input.seen.has(card.sessionId));
+  return {
+    cards: cards
+      .filter((card) => dismissed.get(card.key) !== card.version && unseen(card))
+      .sort(
+        (left, right) =>
+          Number(leading.has(right.key)) - Number(leading.has(left.key)) ||
+          TONE_ORDER[left.tone] - TONE_ORDER[right.tone] ||
+          right.activityAt - left.activityAt,
+      ),
+    working: working.filter(unseen).sort((left, right) => right.activityAt - left.activityAt),
+  };
 }
 
 function firstLine(text: string): string | null {
@@ -278,16 +383,19 @@ export function miniStartTitle(draft: InboxDraft): string {
 }
 
 /**
- * What Mini tells Main. Mini shows a chat's news itself, so while it rests it stands in for the
- * system notifications of every chat it lists and every Page Turn it would show, also one whose
- * card steps aside for now: its next news brings the card back. A Mini that rests `When active`
- * stays on screen while it has a card or a passing notice to show.
+ * What Mini tells Main. Mini shows a chat's news and Readbacks itself, so while it rests it stands
+ * in for the system notifications of every chat it lists and every Page Turn it would show, also
+ * one whose card steps aside for now: its next news brings the card back. A Mini that rests
+ * `When active` stays on screen while it has a card or a passing notice to show, or while the
+ * person has its list open; work under way alone never keeps it there.
  */
 export function miniCoverage(input: {
   readonly chats: readonly ChatSummary[];
   readonly inbox: readonly InboxEntry[];
   readonly cards: readonly MiniCard[];
   readonly notice: boolean;
+  /** The person has the list open, with chats at work in it. */
+  readonly listing: boolean;
 }): MiniCoverage {
   const chats = new Set(input.chats.flatMap((chat) => (chat.archived ? [] : [chat.sessionId])));
   for (const card of input.cards) if (card.kind === "starting") chats.add(card.sessionId);
@@ -295,16 +403,24 @@ export function miniCoverage(input: {
     pageId: entry.pageId,
     episode: entry.turn.episode,
   }));
-  return { chats: [...chats], turns, showing: input.cards.length > 0 || input.notice };
+  return {
+    chats: [...chats],
+    turns,
+    showing: input.cards.length > 0 || input.notice || input.listing,
+  };
 }
 
 /** How your chats stand, as the dock's Nodex mark shows it. */
 export type MiniStatus = "idle" | "working" | "attention" | "failed";
 
 /** What needs the person, else what failed, else work under way, else nothing to say. */
-export function miniStatus(cards: readonly MiniCard[]): MiniStatus {
+export function miniStatus({ cards, working }: MiniActivity): MiniStatus {
   if (cards.some((card) => card.tone === "attention")) return "attention";
   if (cards.some((card) => card.tone === "failed")) return "failed";
-  if (cards.some((card) => card.tone === "working" || card.tone === "starting")) return "working";
+  if (
+    working.length > 0 ||
+    cards.some((card) => card.tone === "working" || card.tone === "starting")
+  )
+    return "working";
   return "idle";
 }

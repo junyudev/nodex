@@ -13,6 +13,7 @@ import {
   type MiniSeen,
 } from "../../shared/mini";
 import { isAgentExecutionThreadId } from "../../shared/agent-runtime-api";
+import type { ReadbackEvent } from "../../shared/readback";
 import { APP_RENDERER_URL } from "../../shared/app-renderer-policy";
 import { DEFAULT_CODEX_HOST_ID } from "../../shared/codex-host";
 import type { CodexUserInputAutoResolutionConversation as Conversation } from "../../shared/codex-user-input-auto-resolution";
@@ -45,8 +46,13 @@ export class MiniRuntimeError extends Schema.TaggedError<MiniRuntimeError>()("Mi
 }) {}
 
 export interface MiniRuntimeService {
-  /** What Mini stands in for while it rests on the unlocked desktop. */
+  /**
+   * What Mini stands in for while it rests on the unlocked desktop: on screen, or off screen
+   * resting `When active`, since their news is what brings it on screen.
+   */
   readonly restingCoverage: () => MiniCoverage;
+  /** Shows or takes back a Readback on Mini; false when Mini cannot take it now. */
+  readonly presentReadback: (event: ReadbackEvent) => boolean;
   readonly panel: MiniWindowController | null;
   /** Whether the Profile shows Mini over other apps. */
   readonly shown: Effect.Effect<boolean, ApplicationSettingsError>;
@@ -129,6 +135,7 @@ export const live = (preloadPath: string) =>
           requestPreviewDock: Effect.void,
           setPreviewsDocked: () => Effect.void,
           restingCoverage: () => EMPTY_MINI_COVERAGE,
+          presentReadback: () => false,
           syncCommandKeymap: () => Effect.succeed(null),
           restoreCommandKeymap: () => Effect.void,
           decorateKeymap: (state) => state,
@@ -311,6 +318,7 @@ export const live = (preloadPath: string) =>
             if (extendPresence) yield* showMini;
           }),
         restingCoverage: () => (screenLocked ? EMPTY_MINI_COVERAGE : panel.restingCoverage()),
+        presentReadback: (event) => panel.presentReadback(event),
         syncCommandKeymap,
         restoreCommandKeymap: (state) => syncCommandKeymap(state).pipe(Effect.asVoid),
         decorateKeymap: (state) => shortcut.decorate(state),

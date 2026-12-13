@@ -76,14 +76,17 @@ export function useMiniChatState(sessionId: string, enabled: boolean): ChatState
   return state?.sessionId === sessionId ? state.value : null;
 }
 
-/** Sends a follow-up to a chat: it waits behind a Run that is working, as the chat's own queue does. */
-export const sendToChat = (sessionId: string, text: string) =>
+/**
+ * Sends to a chat while its Run works: `queue` waits behind the Run, as the chat's own queue does;
+ * `steer` redirects it now.
+ */
+export const sendToChat = (sessionId: string, text: string, delivery: "queue" | "steer") =>
   companion("chat.send", {
     sessionId,
     messageId: createUuidV7(),
     text,
     fileRefs: [],
-    delivery: "queue",
+    delivery,
   });
 
 /** Stops the chat's current Run. */

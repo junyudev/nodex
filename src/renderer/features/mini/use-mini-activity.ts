@@ -8,10 +8,14 @@ import { inboxDraftSchema } from "../inbox/inbox-capture-state";
 import { companion, miniHost, MiniCompanionError } from "./mini-host";
 import {
   miniActivityIsNews,
+  miniApplyReadback,
   miniCards,
+  miniGlancesHeld,
+  miniStartGlance,
   miniStartSettled,
   type MiniCard,
   type MiniDismissal,
+  type MiniGlance,
   type MiniStart,
 } from "./mini-model";
 
@@ -21,6 +25,7 @@ const PROJECTS_KEY = ["mini", "projects"] as const;
 const NOTHING_SEEN: ReadonlySet<string> = new Set();
 const NO_CHATS: readonly ChatSummary[] = [];
 const NO_INBOX: readonly InboxEntry[] = [];
+const NO_GLANCES: readonly MiniGlance[] = [];
 /** Bounded so a long-lived Profile never grows the set without end. */
 const DISMISSED_LIMIT = 200;
 
@@ -90,9 +95,10 @@ const sendStart = (start: MiniStart): Promise<{ readonly error: string | null } 
   );
 
 /**
- * Reads what Mini shows from the companion session and keeps it live from its events, and owns the
- * chats Mini starts: each is kept until the chat list settles it, and one the Host has not
- * answered is sent again with the same identities when Mini comes back.
+ * Reads what Mini shows from the companion session and keeps it live from its events, holds the
+ * Readbacks Main shows on Mini, and owns the chats Mini starts: each is kept until the chat list
+ * settles it, and one the Host has not answered is sent again with the same identities when Mini
+ * comes back.
  */
 export function useMiniActivity() {
   const queryClient = useQueryClient();
@@ -114,6 +120,14 @@ export function useMiniActivity() {
   });
   const [seen, setSeen] = useState(NOTHING_SEEN);
   useEffect(() => miniHost.onSeen(({ sessionIds }) => setSeen(new Set(sessionIds))), []);
+  const [glances, setGlances] = useState(NO_GLANCES);
+  useEffect(
+    () =>
+      miniHost.onReadback((event) => setGlances((current) => miniApplyReadback(current, event))),
+    [],
+  );
+  const closeGlance = (id: string) =>
+    setGlances((current) => current.filter((glance) => glance.id !== id));
   const dismissed = usePersistedAtomValue(dismissedAtom).value;
   const writeDismissed = useSetPersistedAtom(dismissedAtom);
   const starts = usePersistedAtomValue(startsAtom);
@@ -136,7 +150,15 @@ export function useMiniActivity() {
             status: "sent",
             sentAt: Date.now(),
             error: null,
-          })).then(() => queryClient.invalidateQueries({ queryKey: CHATS_KEY })),
+          })).then(() => {
+            // The person sees the chat take, until it says what it will do.
+            setGlances((current) =>
+              current.some((glance) => glance.sessionId === start.sessionId)
+                ? current
+                : [...current, miniStartGlance(start.sessionId)],
+            );
+            return queryClient.invalidateQueries({ queryKey: CHATS_KEY });
+          }),
     );
 
   useEffect(
@@ -176,7 +198,8 @@ export function useMiniActivity() {
     [queryClient],
   );
 
-  // Let go of starts the chat list has settled, whenever it is read or patched.
+  // Let go of starts the chat list has settled, and glances whose Run it shows has ended, whenever
+  // it is read or patched.
   useEffect(
     () =>
       queryClient.getQueryCache().subscribe((event) => {
@@ -189,6 +212,7 @@ export function useMiniActivity() {
           const kept = current.filter((start) => !miniStartSettled(start, list.items, readAt));
           return kept.length === current.length ? current : kept;
         }).catch(() => undefined);
+        setGlances((current) => miniGlancesHeld(current, list.items));
       }),
     [queryClient, writeStarts],
   );
@@ -206,22 +230,37 @@ export function useMiniActivity() {
     () => new Map((projects.data?.projects ?? []).map((project) => [project.id, project.name])),
     [projects.data],
   );
-  const cards = useMemo(
+  const { cards, working } = useMemo(
     () =>
       miniCards({
         chats: chats.data?.items ?? NO_CHATS,
         chatsReadAt: chats.dataUpdatedAt,
         inbox: inbox.data?.items ?? NO_INBOX,
         starts: starts.value,
+        glances,
         dismissed,
         seen,
         projectName: (projectId) => projectNames.get(projectId) ?? null,
       }),
-    [chats.data, chats.dataUpdatedAt, inbox.data, starts.value, dismissed, seen, projectNames],
+    [
+      chats.data,
+      chats.dataUpdatedAt,
+      inbox.data,
+      starts.value,
+      glances,
+      dismissed,
+      seen,
+      projectNames,
+    ],
   );
 
   return {
     cards,
+    /** Chats at work with nothing to glance at, for the list the person opens. */
+    working,
+    /** What is worth a glance now, each until its clock runs out: see `closeGlance`. */
+    glances,
+    closeGlance,
     /** The chats and Inbox rows Mini follows, as last read. */
     chats: chats.data?.items ?? NO_CHATS,
     inbox: inbox.data?.items ?? NO_INBOX,
@@ -229,13 +268,19 @@ export function useMiniActivity() {
     projects: projects.data?.projects ?? null,
     loaded: chats.isSuccess && inbox.isSuccess,
     dismiss: (card: MiniCard) => {
+      if (card.kind === "working") return;
+      if (card.kind === "chat" && card.tone === "working") {
+        // A glance asks nothing of the person; dismissing it only lets it go sooner.
+        setGlances((current) => current.filter((glance) => glance.sessionId !== card.sessionId));
+        return;
+      }
       if (card.kind === "starting") {
         void writeStarts((current) =>
           current.filter((start) => start.sessionId !== card.sessionId),
         ).catch(() => undefined);
         return;
       }
-      if (card.kind === "chat" && card.tone !== "working") {
+      if (card.kind === "chat") {
         // What a chat asked or how it ended is news until it is seen. Dismissing it is seeing it,
         // as opening the chat would be, so it stays away everywhere until the chat asks or ends
         // again; a read the Host refused brings it back.
@@ -254,7 +299,7 @@ export function useMiniActivity() {
         );
         return;
       }
-      // Work under way and Page Turns are not news; their card stays away until it changes.
+      // A Page Turn stays the person's move; its card stays away until the Turn changes.
       void writeDismissed((current) =>
         [...current.filter((entry) => entry.key !== card.key), card]
           .slice(-DISMISSED_LIMIT)

@@ -33,32 +33,12 @@ import { cn } from "@/lib/utils";
 import { replyToReadback, stopReadbackRun } from "./readback-actions";
 import type { ReadbackCloseReason, ReadbackStore } from "./readback-store";
 import { ReadbackText } from "./readback-text";
-import { readbackVisibleDuration } from "./readback-timing";
+import { readbackVisibleDuration, usePausableTimeout } from "./readback-timing";
 import { readbackStore, recordReadbackStopped, useReadbackEvents } from "./readback-window";
 import { useWindowFocused } from "./use-window-focused";
 
-/** Time left on the clock when attention moves away, so a card never vanishes under the eye. */
-const RESUME_GRACE_MS = 2_000;
 /** How long "Sent" stays before the card leaves. */
 const SENT_CONFIRMATION_MS = 1_200;
-
-/**
- * Runs `onExpire` after `durationMs` of unpaused time. Pausing keeps the remainder, and resuming
- * leaves at least a short grace so a card does not disappear the moment attention leaves it.
- */
-function usePausableTimeout(durationMs: number, paused: boolean, onExpire: () => void): void {
-  const remaining = useRef(durationMs);
-  const expire = useEffectEvent(onExpire);
-  useEffect(() => {
-    if (paused) return;
-    const startedAt = Date.now();
-    const timer = setTimeout(expire, remaining.current);
-    return () => {
-      clearTimeout(timer);
-      remaining.current = Math.max(RESUME_GRACE_MS, remaining.current - (Date.now() - startedAt));
-    };
-  }, [paused]);
-}
 
 type CardMode =
   | { readonly kind: "reading" }

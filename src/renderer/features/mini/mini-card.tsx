@@ -32,9 +32,10 @@ export const miniCardTitle = (card: MiniCardModel, intl: IntlShape): string =>
   card.title || intl.formatMessage({ id: "mini.card.untitled", defaultMessage: "New chat" });
 
 /**
- * One chat or Page Turn that is the person's concern, drawn on the surface its stack gives it. Its glyph says how it stands, its line what
- * it asks or is doing, and it answers in place what a short answer can settle: a choice, an
- * approval, Accept, a reply, Stop. Anything longer opens in Nodex.
+ * One chat or Page Turn that is the person's concern, drawn on the surface its stack gives it. Its
+ * glyph says how it stands, its line what it asks or what the agent said it will do, and it answers
+ * in place what a short answer can settle: a choice, an approval, Accept, a reply, Stop. Anything
+ * longer opens in Nodex. A chat at work in the opened list is one quiet row with the same actions.
  */
 export function MiniCard({
   card,
@@ -65,9 +66,13 @@ export function MiniCard({
   readonly onPreview: (visibility: MiniPreviewVisibility) => void;
 }) {
   const intl = useIntl();
+  const compact = card.kind === "working";
+  // A row in the list follows its chat only while pointed at, for what Stop needs.
+  const [hovered, setHovered] = useState(false);
   const chatId = card.kind === "turn" ? null : card.sessionId;
-  const following =
-    front && card.kind === "chat" && (card.tone === "attention" || card.tone === "working");
+  const following = compact
+    ? hovered
+    : front && card.kind === "chat" && (card.tone === "attention" || card.tone === "working");
   const state = useMiniChatState(chatId ?? "", following && chatId !== null);
   const [busy, setBusy] = useState(false);
   const run = (task: () => Promise<unknown>) => {
@@ -77,17 +82,26 @@ export function MiniCard({
       .catch(() => undefined)
       .finally(() => setBusy(false));
   };
-  const canReply =
-    card.kind === "turn" ? card.canReply : card.kind === "chat" ? card.canSend : false;
-  const runId = state?.activeRunId ?? null;
+  const canReply = card.kind === "turn" ? card.canReply : card.kind !== "starting" && card.canSend;
+  // A Readback's Stop reaches exactly the Run that spoke, never a later one.
+  const runId = (card.kind === "chat" ? card.runId : null) ?? state?.activeRunId ?? null;
   const canStop =
-    card.kind === "chat" && card.tone === "working" && runId !== null && !state?.stopBlockedReason;
+    card.kind !== "turn" &&
+    card.kind !== "starting" &&
+    card.tone === "working" &&
+    runId !== null &&
+    !state?.stopBlockedReason;
+  // Replying to what the agent said it will do redirects it now, as a Readback's Reply does; a
+  // follow-up to other work waits behind it.
+  const delivery = card.kind === "chat" && card.tone === "working" ? "steer" : "queue";
 
   return (
     <div
       data-mini-drawn
       data-mini-card={card.key}
-      className="group/card relative w-full px-3.5 py-2.5"
+      className={cn("group/card relative w-full px-3.5", compact ? "py-2" : "py-2.5")}
+      onPointerEnter={() => setHovered(true)}
+      onPointerLeave={() => setHovered(false)}
     >
       <div className="flex min-w-0 items-start gap-2.5">
         <span className="mt-[3px] flex size-4 shrink-0 items-center justify-center">
@@ -108,7 +122,7 @@ export function MiniCard({
               </span>
             ) : null}
           </span>
-          <CardLine card={card} intl={intl} />
+          {card.kind === "working" ? null : <CardLine card={card} intl={intl} />}
         </button>
         <span className="-mr-1 hidden shrink-0 items-center gap-0.5 group-hover/card:flex">
           {canReply ? (
@@ -145,12 +159,14 @@ export function MiniCard({
               <StopIcon className="icon-xs" />
             </CardIcon>
           ) : null}
-          <CardIcon
-            label={intl.formatMessage({ id: "mini.card.dismiss", defaultMessage: "Dismiss" })}
-            onClick={onDismiss}
-          >
-            <CloseIcon className="icon-2xs" />
-          </CardIcon>
+          {compact ? null : (
+            <CardIcon
+              label={intl.formatMessage({ id: "mini.card.dismiss", defaultMessage: "Dismiss" })}
+              onClick={onDismiss}
+            >
+              <CloseIcon className="icon-2xs" />
+            </CardIcon>
+          )}
         </span>
       </div>
       {card.kind === "starting" && card.tone === "failed" ? (
@@ -162,7 +178,7 @@ export function MiniCard({
             {intl.formatMessage({ id: "mini.start.edit", defaultMessage: "Edit" })}
           </button>
         </CardActions>
-      ) : front ? (
+      ) : front && !compact ? (
         <CardDecision card={card} state={state} busy={busy} run={run} onOpen={onOpen} intl={intl} />
       ) : null}
       {replying && canReply ? (
@@ -184,7 +200,7 @@ export function MiniCard({
                   entryId: card.entryId,
                   decision: { type: "turn_reply", episode: card.episode, text },
                 });
-              else await sendToChat(card.sessionId, text);
+              else await sendToChat(card.sessionId, text, delivery);
               onReply(false);
             })
           }
@@ -208,7 +224,13 @@ function CardGlyph({ tone }: { readonly tone: MiniCardModel["tone"] }) {
   }
 }
 
-function CardLine({ card, intl }: { readonly card: MiniCardModel; readonly intl: IntlShape }) {
+function CardLine({
+  card,
+  intl,
+}: {
+  readonly card: Exclude<MiniCardModel, { kind: "working" }>;
+  readonly intl: IntlShape;
+}) {
   const fallback = (() => {
     switch (card.tone) {
       case "starting":
@@ -234,7 +256,12 @@ function CardLine({ card, intl }: { readonly card: MiniCardModel; readonly intl:
     <span
       className={cn(
         "mt-0.5 block text-[12.5px] leading-[1.35] text-token-text-secondary",
-        card.tone === "attention" ? "line-clamp-3 text-token-foreground/80" : "line-clamp-2",
+        card.tone === "attention"
+          ? "line-clamp-3 text-token-foreground/80"
+          : // What the agent said it will do is what the glance is for.
+            card.tone === "working"
+            ? "line-clamp-4"
+            : "line-clamp-2",
       )}
     >
       {card.kind === "turn" && card.tone === "attention" ? (

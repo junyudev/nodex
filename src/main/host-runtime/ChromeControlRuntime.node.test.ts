@@ -557,6 +557,7 @@ describe("RemoteHostedPipIntegration", () => {
           requestPreviewDock: Deferred.succeed(dockRequested, undefined).pipe(Effect.asVoid),
           setPreviewsDocked: (value) => Deferred.succeed(docked, value).pipe(Effect.asVoid),
           restingCoverage: () => ({ chats: [], turns: [], showing: false }),
+          presentReadback: () => false,
           syncCommandKeymap: () => Effect.succeed(null),
           restoreCommandKeymap: () => Effect.void,
           decorateKeymap: (state) => state,

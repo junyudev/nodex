@@ -3377,6 +3377,7 @@ export interface IpcEvents extends DeepLinkOpenEvents {
   "mini:presentation": MiniPresentationEvent;
   "mini:previews": MiniPreviews;
   "mini:seen": MiniSeen;
+  "mini:readback": import("./readback").ReadbackEvent;
   "mini:companion:event": MiniCompanionEvent;
   "settings:language:changed": import("./i18n/locales").LanguageSettings;
   "agent-plugins:app-event": PluginAppViewEvent;

@@ -4,6 +4,7 @@ import {
   EMPTY_MINI_COVERAGE,
   MINI_PRESENTATION_CHANNEL,
   MINI_PREVIEWS_CHANNEL,
+  MINI_READBACK_CHANNEL,
   MINI_ROUTE,
   MINI_SEEN_CHANNEL,
   NO_MINI_PREVIEWS,
@@ -15,6 +16,7 @@ import {
   type MiniCoverage,
   type MiniVisibility,
 } from "../../shared/mini";
+import type { ReadbackEvent } from "../../shared/readback";
 import type {
   RemoteHostedPipAnchorAlignment,
   RemoteHostedPipHostLayout,
@@ -38,6 +40,7 @@ import {
 } from "./mini-geometry";
 import {
   initialMiniPresentation,
+  miniStandsIn,
   transitionMiniPresentation,
   type MiniPresentationAction,
 } from "./mini-presentation";
@@ -306,15 +309,22 @@ export class MiniWindowController {
     return this.#state.event.generation;
   }
 
+  /** What Mini stands in for now; see `miniStandsIn`. */
   restingCoverage(): MiniCoverage {
+    const window = this.#window;
+    if (!this.#rendererReady || !window || !miniStandsIn(this.#state)) return EMPTY_MINI_COVERAGE;
+    // On screen, it stands in once the presentation it rests in has been shown.
     if (
-      this.#state.event.kind !== "resting" ||
-      this.#shownGeneration !== this.generation ||
-      !this.#rendererReady ||
-      !this.#window?.isVisible()
+      this.#state.event.kind === "resting" &&
+      (this.#shownGeneration !== this.generation || !window.isVisible())
     )
       return EMPTY_MINI_COVERAGE;
     return this.#state.coverage;
+  }
+
+  /** Shows or takes back a Readback on Mini; false when its renderer cannot take it now. */
+  presentReadback(event: ReadbackEvent): boolean {
+    return this.#rendererReady && safeSendToWindow(this.#window, MINI_READBACK_CHANNEL, [event]);
   }
 
   apply(action: Exclude<MiniPresentationAction, { kind: "geometry" }>): void {

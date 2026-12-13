@@ -22,6 +22,7 @@ import {
 import { CodexRendererPresentationRegistry } from "../codex-application/CodexRendererPresentationRegistry";
 import { CoreAuthority } from "../core-runtime/CoreAuthority";
 import { CoreModules } from "../core-runtime/CoreModules";
+import { MiniRuntime } from "../mini/MiniRuntime";
 import { ProjectWorkspace } from "../project-application/ProjectWorkspace";
 import { ApplicationSettings, make as makeSettings } from "../settings/ApplicationSettings";
 import { WindowRuntime } from "../window-runtime/WindowRuntime";
@@ -74,6 +75,7 @@ const setup = Effect.gen(function* () {
   const events = yield* PubSub.unbounded<CodexApplicationEvent>();
   const clients = yield* PubSub.unbounded<RendererClientEvent>();
   const delivered: { clientId: string; event: ReadbackEvent & { spaceId: string } }[] = [];
+  const onMini: ReadbackEvent[] = [];
   const state = {
     seen: false,
     archived: false,
@@ -84,6 +86,8 @@ const setup = Effect.gen(function* () {
     sourceAvailable: true,
     presented: "presented-window" as string | null,
     fallback: "last-window" as string | null,
+    /** Chats Mini stands in for. */
+    mini: [] as string[],
   };
   const scope = yield* Scope.make();
   yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void));
@@ -96,6 +100,13 @@ const setup = Effect.gen(function* () {
           } as CoreAuthority["Service"]),
           Layer.succeed(ApplicationSettings, settings),
           Layer.succeed(UserPresence, { isSeen: () => state.seen } as never),
+          Layer.succeed(MiniRuntime, {
+            restingCoverage: () => ({ chats: state.mini, turns: [], showing: false }),
+            presentReadback: (event: ReadbackEvent) => {
+              onMini.push(event);
+              return true;
+            },
+          } as never),
           Layer.succeed(CodexApplicationEventHub, { events: Stream.fromPubSub(events) } as never),
           Layer.succeed(CodexRendererPresentationRegistry, {
             resolvePresentedSurfaceClient: () => state.presented,
@@ -156,6 +167,7 @@ const setup = Effect.gen(function* () {
     runtime,
     state,
     delivered,
+    onMini,
     settings,
     scope,
     settle,
@@ -236,6 +248,36 @@ it.effect("falls back to the last live window, or drops when no window is availa
     f.state.fallback = null;
     yield* f.runtime.observe(transition());
     assert.strictEqual(f.delivered.length, 1);
+  }),
+);
+
+it.effect("shows on Mini while it stands in for the chat, and takes it back as the Run ends", () =>
+  Effect.gen(function* () {
+    const f = yield* setup;
+    f.state.mini = ["chat"];
+    // A window in front would let its card finish its time; Mini's card tells how the Run ended.
+    f.state.foreground = true;
+    yield* f.runtime.observe(transition());
+    assert.deepEqual(f.delivered, []);
+    assert.strictEqual(f.onMini[0]?.type, "show");
+    yield* f.runtime.observe(
+      transition({
+        before: activity(),
+        after: null,
+        endedRun: { runId: "run", status: "completed" },
+      }),
+    );
+    assert.deepEqual(f.onMini[1], { type: "withdraw", id: "readback:chat:run", reason: "ended" });
+    // A chat Mini does not list keeps its window.
+    yield* f.runtime.observe(
+      transition({
+        sessionId: "chat2",
+        rootThreadId: "root2",
+        after: activity({ sessionId: "chat2", threadId: "root2" }),
+      }),
+    );
+    assert.strictEqual(f.onMini.length, 2);
+    assert.strictEqual(f.delivered[0]?.clientId, "presented-window");
   }),
 );
 

@@ -15,12 +15,18 @@ import { CodexRendererPresentationRegistry } from "../codex-application/CodexRen
 import { CoreAuthority } from "../core-runtime/CoreAuthority";
 import { getLogger } from "../logging/logger";
 import { ApplicationSettings } from "../settings/ApplicationSettings";
+import { MiniRuntime } from "../mini/MiniRuntime";
 import { WindowRuntime } from "../window-runtime/WindowRuntime";
 import { RendererClientRuntime } from "./RendererClientRuntime";
 import { resolveNotificationTargetClient } from "./notification-target";
 
+/** The one surface showing a Readback: a window's renderer client, or Mini. */
+type ReadbackSurface =
+  | { readonly kind: "window"; readonly clientId: string }
+  | { readonly kind: "mini" };
+
 interface HeldReadback {
-  readonly clientId: string;
+  readonly surface: ReadbackSurface;
   readonly sessionId: string;
   readonly conversationId: string;
   readonly runId: string;
@@ -30,7 +36,10 @@ export { ReadbackRuntime } from "../../host/ReadbackRuntime";
 
 const logger = getLogger({ component: "readback-runtime" });
 
-/** Profile-scoped admission and withdrawal. Windows alone own card timers and actions. */
+/**
+ * Profile-scoped admission, placement and withdrawal. A chat Mini stands in for has its Readback on
+ * Mini; any other goes to one window. The surface alone owns card timers and actions.
+ */
 export const live = Layer.effect(
   ReadbackRuntime,
   Effect.gen(function* () {
@@ -41,13 +50,16 @@ export const live = Layer.effect(
     const presentation = yield* CodexRendererPresentationRegistry;
     const windows = yield* WindowRuntime;
     const clients = yield* RendererClientRuntime;
+    const mini = yield* MiniRuntime;
     const readSession = yield* makeSessionReader;
     const lock = yield* Semaphore.make(1);
     const held = new Map<string, HeldReadback>();
-    const send = (clientId: string, event: ReadbackEvent) =>
-      clients.sendToClient(clientId, "readback:event", { ...event, spaceId });
+    const send = (surface: ReadbackSurface, event: ReadbackEvent) =>
+      surface.kind === "mini"
+        ? mini.presentReadback(event)
+        : clients.sendToClient(surface.clientId, "readback:event", { ...event, spaceId });
     const withdraw = (id: string, record: HeldReadback, reason: ReadbackWithdrawReason) => {
-      send(record.clientId, { type: "withdraw", id, reason });
+      send(record.surface, { type: "withdraw", id, reason });
       held.delete(id);
     };
     const foreground = (clientId: string) => {
@@ -61,6 +73,17 @@ export const live = Layer.effect(
         presentation.hasForegroundClient()
       );
     };
+    /** Mini while it stands in for the chat, as it does for the chat's notifications. */
+    const surfaceFor = (sessionId: string, conversationId: string): ReadbackSurface | null => {
+      if (mini.restingCoverage().chats.includes(sessionId)) return { kind: "mini" };
+      const clientId = resolveNotificationTargetClient(
+        conversationId,
+        presentation,
+        windows,
+        clients,
+      );
+      return clientId ? { kind: "window", clientId } : null;
+    };
     const suppress = (sessionId: string, runId: string, reason: string) =>
       logger.debug("Readback suppressed", { sessionId, runId, reason });
     const observe = Effect.fn("ReadbackRuntime.observe")(
@@ -71,7 +94,10 @@ export const live = Layer.effect(
               const { sessionId, rootThreadId, before, after, endedRun } = transition;
               for (const [id, record] of held) {
                 if (record.sessionId !== sessionId || record.runId !== endedRun?.runId) continue;
-                if (!foreground(record.clientId)) withdraw(id, record, "ended");
+                // Mini's card tells how the Run ended instead; a window in front lets its card
+                // finish its time.
+                if (record.surface.kind === "mini" || !foreground(record.surface.clientId))
+                  withdraw(id, record, "ended");
               }
               const opening = after?.readback;
               if (
@@ -114,13 +140,8 @@ export const live = Layer.effect(
                 suppress(sessionId, opening.runId, "seen");
                 return;
               }
-              const clientId = resolveNotificationTargetClient(
-                rootThreadId,
-                presentation,
-                windows,
-                clients,
-              );
-              if (!clientId) {
+              const surface = surfaceFor(sessionId, rootThreadId);
+              if (!surface) {
                 suppress(sessionId, opening.runId, "no-live-target");
                 return;
               }
@@ -129,7 +150,7 @@ export const live = Layer.effect(
               const navigationThreadId = source?.rootThreadId ?? rootThreadId;
               const createdAt = yield* Clock.currentTimeMillis;
               if (
-                !send(clientId, {
+                !send(surface, {
                   type: "show",
                   readback: {
                     id,
@@ -155,7 +176,7 @@ export const live = Layer.effect(
               for (const [previousId, record] of held)
                 if (record.sessionId === sessionId) held.delete(previousId);
               held.set(id, {
-                clientId,
+                surface,
                 sessionId,
                 conversationId: rootThreadId,
                 runId: opening.runId,
@@ -215,7 +236,8 @@ export const live = Layer.effect(
           Effect.sync(() => {
             if (event.kind !== "disposed") return;
             for (const [id, record] of held)
-              if (record.clientId === event.clientId) held.delete(id);
+              if (record.surface.kind === "window" && record.surface.clientId === event.clientId)
+                held.delete(id);
           }),
         ),
       ),

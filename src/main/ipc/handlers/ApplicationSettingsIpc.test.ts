@@ -182,6 +182,7 @@ it.effect("validates and persists settings with the owning window authority", ()
               requestPreviewDock: Effect.void,
               setPreviewsDocked: () => Effect.void,
               restingCoverage: () => ({ chats: [], turns: [], showing: false }),
+              presentReadback: () => false,
               syncCommandKeymap: () => Effect.sync(() => miniRegistrationIssue),
               restoreCommandKeymap: () => Effect.void,
               decorateKeymap: (state) => state,

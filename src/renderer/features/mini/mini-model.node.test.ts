@@ -1,12 +1,18 @@
 import type { ChatSummary, InboxEntry } from "@nodex/mobile-protocol";
 import { describe, expect, it } from "vite-plus/test";
+import type { Readback } from "../../../shared/readback";
 import {
   miniActivityIsNews,
+  miniApplyReadback,
   miniAttentionCount,
   miniCards,
   miniCoverage,
+  miniGlancesHeld,
+  miniStartGlance,
   miniStartSettled,
+  miniStatus,
   type MiniDismissal,
+  type MiniGlance,
   type MiniStart,
 } from "./mini-model";
 
@@ -69,27 +75,54 @@ const start = (sessionId: string, fields: Partial<MiniStart> = {}): MiniStart =>
   ...fields,
 });
 
-const cardsOf = (input: {
+const readback = (sessionId: string, runId: string, text: string): Readback => ({
+  id: `readback:${sessionId}:${runId}`,
+  sessionId,
+  threadId: `${sessionId}-root`,
+  runId,
+  itemId: "item",
+  text,
+  title: sessionId,
+  createdAt: 0,
+  navigation: {
+    hostId: "local",
+    conversationId: `${sessionId}-root`,
+    navigationPath: `session:${sessionId}/thread:${sessionId}-root`,
+    activateTabId: null,
+  },
+});
+
+const glance = (sessionId: string, text: string): MiniGlance =>
+  miniApplyReadback([], { type: "show", readback: readback(sessionId, "run", text) })[0]!;
+
+type ActivityInput = {
   readonly chats?: readonly ChatSummary[];
   readonly chatsReadAt?: number;
   readonly inbox?: readonly InboxEntry[];
   readonly starts?: readonly MiniStart[];
+  readonly glances?: readonly MiniGlance[];
   readonly dismissed?: readonly MiniDismissal[];
   readonly seen?: readonly string[];
-}) =>
+};
+
+const activityOf = (input: ActivityInput) =>
   miniCards({
     chats: input.chats ?? [],
     chatsReadAt: input.chatsReadAt ?? 0,
     inbox: input.inbox ?? [],
     starts: input.starts ?? [],
+    glances: input.glances ?? [],
     dismissed: input.dismissed ?? [],
     seen: new Set(input.seen ?? []),
     projectName: () => null,
   });
 
+const cardsOf = (input: ActivityInput) => activityOf(input).cards;
+const workingOf = (input: ActivityInput) => activityOf(input).working.map((card) => card.sessionId);
+
 describe("miniCards", () => {
-  it("leads with what the person just started, then needs them, failed, done and working", () => {
-    const cards = cardsOf({
+  it("leads with what is worth a glance, then needs them, failed and done; work waits apart", () => {
+    const input = {
       chats: [
         chat("working-old", { status: "running", activityAt: 1 }),
         chat("done", { unread: true, activityAt: 5 }),
@@ -99,34 +132,44 @@ describe("miniCards", () => {
           unread: true,
           activityAt: 2,
         }),
-        chat("working-new", { status: "background", activityAt: 9 }),
+        chat("spoke", { status: "background", progress: "stale line", activityAt: 9 }),
         chat("failed", { status: "failed", unread: true, activityAt: 3 }),
         chat("read-idle", { activityAt: 99 }),
         chat("mine", { status: "running", activityAt: 0 }),
       ],
       starts: [start("new"), start("mine", { status: "sent", sentAt: 1 })],
-    });
+      glances: [glance("spoke", "I'll **check** the logs first."), miniStartGlance("mine")],
+    };
+    const cards = cardsOf(input);
     expect(cards.map((card) => card.sessionId)).toEqual([
       "new",
+      "spoke",
       "mine",
       "waiting",
       "failed",
       "done",
-      "working-new",
-      "working-old",
     ]);
-    expect(cards[2]).toMatchObject({ line: "Approve the migration?" });
+    // A glance says what the agent will do, as plain text, and Stop reaches only its Run.
+    expect(cards[1]).toMatchObject({ line: "I'll check the logs first.", runId: "run" });
+    expect(cards[2]).toMatchObject({ tone: "working", line: null, runId: null });
+    expect(cards[3]).toMatchObject({ line: "Approve the migration?" });
+    // Work under way with nothing to glance at has no card.
+    expect(workingOf(input)).toEqual(["working-old"]);
     // Only what waits on the person is counted; work in progress never is.
     expect(miniAttentionCount(cards)).toBe(2);
+    expect(miniStatus(activityOf({ chats: input.chats.slice(0, 1) }))).toBe("working");
+    expect(miniStatus(activityOf({}))).toBe("idle");
   });
 
   it("lets a Page Turn about a chat stand in for that chat's card", () => {
-    const cards = cardsOf({
+    const input = {
       chats: [chat("s1", { status: "waiting" }), chat("s2", { status: "running" })],
       inbox: [turn("p1", "review", { chatSessionId: "s1" }), turn("p2", "working")],
-    });
-    expect(cards.map((card) => card.key)).toEqual(["turn:p1:p1-1", "chat:s2"]);
+    };
+    const cards = cardsOf(input);
+    expect(cards.map((card) => card.key)).toEqual(["turn:p1:p1-1"]);
     expect(cards[0]).toMatchObject({ kind: "turn", line: "Ready to review.", sessionId: "s1" });
+    expect(workingOf(input)).toEqual(["s2"]);
   });
 
   it("keeps a start until the chat list settles it, and a failed one until it is handled", () => {
@@ -149,14 +192,12 @@ describe("miniCards", () => {
     ]);
   });
 
-  it("hides a dismissed card until it changes, however its live line moves", () => {
-    const working = cardsOf({ chats: [chat("s1", { status: "running", activityAt: 1 })] });
-    const dismissed = working.map(({ key, version }) => ({ key, version }));
-    const progressed = chat("s1", { status: "running", progress: "Reading files", activityAt: 7 });
-    expect(cardsOf({ chats: [progressed], dismissed })).toEqual([]);
-    expect(cardsOf({ chats: [chat("s1", { unread: true, activityAt: 9 })], dismissed })).toEqual([
-      expect.objectContaining({ key: "chat:s1", tone: "done" }),
-    ]);
+  it("hides a dismissed card until it changes", () => {
+    const review = turn("p1", "review", { since: "2026-11-27T10:00:00.000Z" });
+    const dismissed = cardsOf({ inbox: [review] }).map(({ key, version }) => ({ key, version }));
+    expect(cardsOf({ inbox: [review], dismissed })).toEqual([]);
+    const again = turn("p1", "review", { since: "2026-11-27T11:00:00.000Z" });
+    expect(cardsOf({ inbox: [again], dismissed })).toHaveLength(1);
     const done = cardsOf({ chats: [chat("s1", { unread: true, activityAt: 9 })] });
     const later = chat("s1", { unread: true, activityAt: 12 });
     expect(cardsOf({ chats: [later], dismissed: [done[0]!] })).toHaveLength(1);
@@ -170,10 +211,8 @@ describe("miniCards", () => {
       chat("done", {}),
     ];
     expect(cardsOf({ chats: read })).toEqual([]);
-    // Work under way stays a card however often they have looked.
-    expect(cardsOf({ chats: [chat("working", { status: "running" })] })).toEqual([
-      expect.objectContaining({ key: "chat:working", tone: "working" }),
-    ]);
+    // Work under way is listed however often they have looked.
+    expect(workingOf({ chats: [chat("working", { status: "running" })] })).toEqual(["working"]);
     const asked = chat("asked", { status: "waiting", pendingRequestCount: 1, unread: true });
     expect(cardsOf({ chats: [asked] })).toEqual([
       expect.objectContaining({ key: "chat:asked", tone: "attention" }),
@@ -188,18 +227,20 @@ describe("miniCards", () => {
     ];
     const inbox = [turn("p1", "review", { chatSessionId: "reviewed" })];
     const starts = [start("started")];
-    const all = cardsOf({ chats, inbox, starts });
-    expect(all.map((card) => card.sessionId)).toEqual([
+    const glances = [glance("watched", "Looking.")];
+    const all = activityOf({ chats, inbox, starts, glances });
+    expect(all.cards.map((card) => card.sessionId)).toEqual([
       "started",
+      "watched",
       "reviewed",
       "finished",
-      "elsewhere",
-      "watched",
     ]);
-    const seen = ["watched", "finished", "reviewed", "started"];
-    expect(cardsOf({ chats, inbox, starts, seen }).map((card) => card.sessionId)).toEqual([
-      "elsewhere",
-    ]);
+    expect(all.working.map((card) => card.sessionId)).toEqual(["elsewhere"]);
+    const seen = ["watched", "finished", "reviewed", "started", "elsewhere"];
+    expect(activityOf({ chats, inbox, starts, glances, seen })).toEqual({
+      cards: [],
+      working: [],
+    });
   });
 });
 
@@ -214,14 +255,59 @@ describe("miniCoverage", () => {
     const seen = ["watched"];
     const cards = cardsOf({ chats, inbox, starts: [start("started")], seen });
     expect(cards.map((card) => card.sessionId)).toEqual(["started"]);
-    expect(miniCoverage({ chats, inbox, cards, notice: false })).toEqual({
+    expect(miniCoverage({ chats, inbox, cards, notice: false, listing: false })).toEqual({
       chats: ["watched", "asked-and-seen", "started"],
       turns: [{ pageId: "p1", episode: "p1-1" }],
       showing: true,
     });
-    // With nothing to show, a Mini resting `When active` leaves the screen; a notice keeps it.
-    expect(miniCoverage({ chats, inbox, cards: [], notice: false }).showing).toBe(false);
-    expect(miniCoverage({ chats, inbox, cards: [], notice: true }).showing).toBe(true);
+    // With nothing to show, a Mini resting `When active` leaves the screen, work under way
+    // included; a notice, or the list the person opened, keeps it.
+    const quiet = { chats, inbox, cards: [], notice: false, listing: false };
+    expect(miniCoverage(quiet).showing).toBe(false);
+    expect(miniCoverage({ ...quiet, notice: true }).showing).toBe(true);
+    expect(miniCoverage({ ...quiet, listing: true }).showing).toBe(true);
+  });
+});
+
+describe("Mini glances", () => {
+  it("follows the chat's newest Readback and leaves when Main takes it back", () => {
+    const first = miniApplyReadback([miniStartGlance("s1")], {
+      type: "show",
+      readback: readback("s1", "run-1", "First."),
+    });
+    expect(first).toEqual([expect.objectContaining({ id: "readback:s1:run-1", text: "First." })]);
+    const next = miniApplyReadback(first, {
+      type: "show",
+      readback: readback("s1", "run-2", "Second."),
+    });
+    expect(next.map((entry) => entry.id)).toEqual(["readback:s1:run-2"]);
+    for (const reason of ["seen", "removed", "disabled"] as const)
+      expect(
+        miniApplyReadback(next, { type: "withdraw", id: "readback:s1:run-2", reason }),
+      ).toEqual([]);
+  });
+
+  it("outlasts its Run only until the chat list shows how the Run ended", () => {
+    const held = [glance("s1", "Working on it."), glance("s2", "Also.")];
+    const ended = miniApplyReadback(held, {
+      type: "withdraw",
+      id: "readback:s1:run",
+      reason: "ended",
+    });
+    // Until the list catches up, the card stays rather than leaving for a moment.
+    const stale = [chat("s1", { status: "running" }), chat("s2", { status: "running" })];
+    expect(miniGlancesHeld(ended, stale)).toBe(ended);
+    expect(cardsOf({ chats: stale, glances: ended }).map((card) => card.key)).toEqual([
+      "chat:s1",
+      "chat:s2",
+    ]);
+    // Then it turns into how the Run ended, in place, and the glance is let go.
+    const caughtUp = [chat("s1", { unread: true }), chat("s2", { status: "running" })];
+    expect(cardsOf({ chats: caughtUp, glances: ended }).map((card) => card.tone)).toEqual([
+      "working",
+      "done",
+    ]);
+    expect(miniGlancesHeld(ended, caughtUp).map((entry) => entry.sessionId)).toEqual(["s2"]);
   });
 });
 

@@ -16,6 +16,7 @@ import {
 } from "./mini-geometry";
 import {
   initialMiniPresentation,
+  miniStandsIn,
   transitionMiniPresentation as dispatch,
 } from "./mini-presentation";
 
@@ -88,6 +89,25 @@ describe("Mini presentation", () => {
     expect(always.event.kind).toBe("resting");
     const idle = dispatch(always, { kind: "presence", update: { visibility: "active" } });
     expect(idle.event).toMatchObject({ kind: "hidden", reason: "idle" });
+  });
+
+  test("stands in while resting, and off screen while resting When active", () => {
+    const idle = initialMiniPresentation("active");
+    expect(idle.event.kind).toBe("hidden");
+    // Its news is what brings it on screen, so the news is Mini's to tell.
+    expect(miniStandsIn(idle)).toBe(true);
+    const focused = dispatch(idle, { kind: "focus" });
+    expect(miniStandsIn(focused)).toBe(false);
+    expect(miniStandsIn(dispatch(focused, { kind: "blur", dialogOpen: false }))).toBe(true);
+    expect(miniStandsIn(initialMiniPresentation("on-demand"))).toBe(false);
+    const always = dispatch(initialMiniPresentation("always"), {
+      kind: "presence",
+      update: {},
+    });
+    expect(always.event.kind).toBe("resting");
+    expect(miniStandsIn(always)).toBe(true);
+    const putAway = dispatch(always, { kind: "presence", update: { visibility: "on-demand" } });
+    expect(miniStandsIn(putAway)).toBe(false);
   });
 
   test("a pending handoff and docked previews keep Mini resting through idleness", () => {

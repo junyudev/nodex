@@ -35,6 +35,12 @@ export interface MiniSeen {
   readonly sessionIds: readonly string[];
 }
 
+/**
+ * Main → panel renderer: a Readback to show, or one Main takes back (`ReadbackEvent`). While Mini
+ * stands in for a chat's notifications, the chat's Readback shows on Mini instead of in a window.
+ */
+export const MINI_READBACK_CHANNEL = "mini:readback";
+
 export const MINI_DOCK_HEIGHT = 40;
 
 /** Width of the pill with its optional dictation button, in DIP. */
@@ -148,9 +154,11 @@ export type MiniPresentationEvent =
     };
 
 /**
- * What Mini tells Main. While it rests on screen, Mini tells the news of these chats and Page
- * Turns with a card instead of a system notification: every chat it lists and every Turn it would
- * show, also one whose card has stepped aside for now, since that news brings the card back.
+ * What Mini tells Main. While it rests, Mini tells the news of these chats and Page Turns with a
+ * card instead of a system notification, and shows their Readbacks: every chat it lists and every
+ * Turn it would show, also one whose card has stepped aside for now, since that news brings the
+ * card back. A Mini resting `When active` stands in for them off screen too: their news is what
+ * brings it on screen.
  */
 export interface MiniCoverage {
   /** Chat session ids. */

@@ -80,13 +80,16 @@ record; replacement is lifecycle behavior, not producer deduplication.
 
 ## Mini
 
-While [Mini](mini-behavior.md) is resting on screen, Main skips the desktop banner
-for a chat's completion, failure, interruption, approval or question when Mini
-lists that chat, whose news it tells with a card, and for a personal Space Page Turn
-when Mini lists that Turn's episode. Resolving a request still withdraws its existing
-banner. Snooze notifications, Team Space Page Turns and anything Mini does not list
-follow their usual rules. When Mini is focused, hidden, or the screen is locked, the usual
-desktop rules apply. Phone delivery follows its own presence and notification rules.
+While [Mini](mini-behavior.md) rests, Main skips the desktop banner for a chat's
+completion, failure, interruption, approval or question when Mini lists that chat,
+whose news it tells with a card, and for a personal Space Page Turn when Mini lists
+that Turn's episode; such a chat's [Readback](#readback) shows on Mini too. Mini
+rests on screen, or, set to `When active`, off screen until the news it covers
+brings it on screen. Resolving a request still withdraws its existing banner.
+Snooze notifications, Team Space Page Turns and anything Mini does not list follow
+their usual rules. When Mini is focused, shown only by its shortcut, or the screen
+is locked, the usual desktop rules apply. Phone delivery follows its own presence
+and notification rules.
 Mini's cards follow the same [presence](#presence): a chat seen on this desktop has
 no card, and what a seen chat asked or how its Run ended stays off Mini until the
 chat asks or ends again; see [Mini cards](mini-behavior.md#cards).
@@ -449,11 +452,13 @@ Readback. A side chat's Readback uses the side chat's own conversation and title
 chat with the side chat's tab selected, and sends Stop and Reply to the side chat. Chats running
 on another host have no Readback.
 
-**Where.** Main sends it to exactly one window, chosen as a notification's
-[target renderer](#target-renderer-and-focus). Cards stack at the window's trailing edge under the
-titlebar, newest first and at most three: a newer Readback of the same chat replaces its card, and
-the oldest card leaves when a fourth chat's arrives. Cards float above the workspace and below
-menus, tooltips and dialogs.
+**Where.** Main sends it to exactly one surface. While [Mini](#mini) stands in for the chat, it
+shows there as one of Mini's [glances](mini-behavior.md#glances), which keep the time on screen
+below, Stop and a Reply that redirects the Run. Otherwise it goes to one window, chosen as a
+notification's [target renderer](#target-renderer-and-focus). Cards stack at the window's trailing
+edge under the titlebar, newest first and at most three: a newer Readback of the same chat
+replaces its card, and the oldest card leaves when a fourth chat's arrives. Cards float above the
+workspace and below menus, tooltips and dialogs.
 
 **The card.** It shows the chat's live status glyph, title and Project, then the statement
 clamped to five lines. Pointing at or focusing the card shows the whole statement and its actions:
@@ -474,9 +479,10 @@ it starts the next one. A sent reply shows `Sent` before the card leaves; a fail
 the card stays.
 
 **Withdrawal.** Main withdraws a card when its conversation becomes seen in any window or on a
-phone, when its Run ends while the card's window is in the background, when the chat is archived or
-deleted, and when Readback is turned off. A Run that ends while the window is focused leaves its card to finish its time, its status
-glyph showing how the chat stands.
+phone, when its Run ends while the card's window is in the background or while it shows on Mini,
+whose card then tells how the Run ended, when the chat is archived or deleted, and when Readback
+is turned off. A Run that ends while the window is focused leaves its card to finish its time,
+its status glyph showing how the chat stands.
 
 A working chat's sidebar hover card shows its active Run's Readback whether or not a card was
 shown; see [Workbench Shell](workbench-shell.md).

@@ -8,6 +8,7 @@ import {
   MINI_COMPANION_EVENT_CHANNEL,
   MINI_PRESENTATION_CHANNEL,
   MINI_PREVIEWS_CHANNEL,
+  MINI_READBACK_CHANNEL,
   MINI_SEEN_CHANNEL,
   type MiniCompanionEvent,
   type MiniCompanionMethod,
@@ -20,6 +21,7 @@ import {
   type MiniPreviewVisibility,
   type MiniSeen,
 } from "../../../shared/mini";
+import type { ReadbackEvent } from "../../../shared/readback";
 
 const ignore = (): void => undefined;
 
@@ -66,6 +68,10 @@ export const miniHost = {
     window.api?.on(MINI_SEEN_CHANNEL, (payload) => {
       if (isSeen(payload)) listener(payload);
     }) ?? ignore,
+  onReadback: (listener: (event: ReadbackEvent) => void): (() => void) =>
+    window.api?.on(MINI_READBACK_CHANNEL, (event) => {
+      if (isReadbackEvent(event)) listener(event);
+    }) ?? ignore,
   onPresentation: (listener: (event: MiniPresentationEvent) => void): (() => void) =>
     window.api?.on(MINI_PRESENTATION_CHANNEL, (event) => {
       if (isPresentation(event)) listener(event);
@@ -110,6 +116,16 @@ function isCompanionEvent(value: unknown): value is MiniCompanionEvent {
     typeof (value as { event?: unknown }).event === "string" &&
     "data" in value
   );
+}
+
+function isReadbackEvent(value: unknown): value is ReadbackEvent {
+  if (typeof value !== "object" || value === null) return false;
+  const event = value as { type?: unknown; id?: unknown; readback?: unknown };
+  if (event.type === "withdraw") return typeof event.id === "string";
+  if (event.type !== "show" || typeof event.readback !== "object" || event.readback === null)
+    return false;
+  const { id, sessionId, runId, text } = event.readback as Record<string, unknown>;
+  return [id, sessionId, runId, text].every((field) => typeof field === "string");
 }
 
 function isSeen(value: unknown): value is MiniSeen {

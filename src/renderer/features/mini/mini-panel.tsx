@@ -29,6 +29,7 @@ import {
   type MiniCard as MiniCardModel,
 } from "./mini-model";
 import { MINI_BASE_FOLD, MINI_BASE_OPEN, MINI_FADE, MINI_STACK_SPRING } from "./mini-motion";
+import { readbackVisibleDuration, usePausableTimeout } from "../readback/readback-timing";
 import { MiniStack } from "./mini-stack";
 import { CENTERED_ON_DOCK, MINI_SURFACE_CLASS } from "./mini-surface";
 import { useMiniDockLayout } from "./use-mini-dock-layout";
@@ -58,7 +59,8 @@ type FocusTarget = { readonly kind: "composer" } | { readonly kind: "reply"; rea
 
 /**
  * Mini: Nodex's presence over other apps. A dock to start a chat or dictate one, the cards of the
- * chats that are the person's concern, and the composer that grows from the dock. Main decides
+ * chats that are the person's concern, what a working chat said it will do for a glance, the list
+ * of chats at work when the person opens it, and the composer that grows from the dock. Main decides
  * where Mini sits, when it is on screen and when it holds the keyboard. The renderer draws the
  * surfaces around the dock center, growing away from the nearer vertical edge, and moves them
  * between those states rather than cutting: the composer opens out of the dock and folds back,
@@ -67,13 +69,16 @@ type FocusTarget = { readonly kind: "composer" } | { readonly kind: "reply"; rea
 export function MiniPanel() {
   const intl = useIntl();
   const activity = useMiniActivity();
-  const { cards } = activity;
+  const { cards, working } = activity;
   const [presentation, setPresentation] = useState<Presentation>({ kind: "hidden" });
   const [vertical, setVertical] = useState<MiniAnchor["vertical"]>("bottom");
   const [focusTarget, setFocusTarget] = useState<FocusTarget>({ kind: "composer" });
   const intended = useRef<FocusTarget | null>(null);
   const [cardsShown, setCardsShown] = useState(true);
   const [expanded, setExpanded] = useState(false);
+  // With nothing left to list, the next card arrives folded.
+  if (expanded && cards.length === 0 && working.length === 0) setExpanded(false);
+  const [overCards, setOverCards] = useState(false);
   const [dictateToken, setDictateToken] = useState(0);
   const [notice, setNotice] = useState<{ readonly scope: InboxScope; readonly at: number } | null>(
     null,
@@ -130,9 +135,11 @@ export function MiniPanel() {
   useEffect(() => miniHost.ready(), []);
   const showingNotice = notice !== null;
   const { chats, inbox } = activity;
+  // Chats at work show only in the list the person opened.
+  const listing = expanded && working.length > 0;
   useEffect(
-    () => miniHost.activity(miniCoverage({ chats, inbox, cards, notice: showingNotice })),
-    [chats, inbox, cards, showingNotice],
+    () => miniHost.activity(miniCoverage({ chats, inbox, cards, notice: showingNotice, listing })),
+    [chats, inbox, cards, showingNotice, listing],
   );
 
   useEffect(() => {
@@ -198,7 +205,20 @@ export function MiniPanel() {
   const composing = presentation.kind === "focused" && focusTarget.kind === "composer";
   const replyKey =
     presentation.kind === "focused" && focusTarget.kind === "reply" ? focusTarget.key : null;
-  const showCards = cardsShown && cards.length > 0 && presentation.kind !== "hidden";
+  const showCards = cardsShown && (cards.length > 0 || listing) && presentation.kind !== "hidden";
+  // Cards that leave from under the pointer never report it leaving.
+  if (overCards && !showCards) setOverCards(false);
+  // A glance's clock runs while it is the front card and nobody is reading the cards.
+  const front = cards[0];
+  const glancing =
+    front?.kind === "chat" &&
+    front.tone === "working" &&
+    showCards &&
+    !expanded &&
+    !overCards &&
+    replyKey === null
+      ? front.sessionId
+      : null;
   const dockWidth = miniDockWidth(canDictate);
   useMiniDockLayout(frameRef, presentation.kind !== "hidden", dockWidth);
   const stacked = !expanded && cards.length > 1;
@@ -271,16 +291,22 @@ export function MiniPanel() {
               dock={
                 <MiniDock
                   canDictate={canDictate}
-                  cardCount={cards.length}
+                  cardCount={cards.length + working.length}
                   attentionCount={miniAttentionCount(cards)}
-                  cardsShown={cardsShown}
-                  status={miniStatus(cards)}
+                  cardsShown={cards.length > 0 ? cardsShown : listing}
+                  status={miniStatus({ cards, working })}
                   onNewChat={() => requestFocus({ kind: "composer" })}
                   onDictate={() => {
                     setDictateToken((token) => token + 1);
                     requestFocus({ kind: "composer" });
                   }}
                   onToggleCards={() => {
+                    // Chats at work alone are a list the mark opens and closes.
+                    if (cards.length === 0) {
+                      setCardsShown(true);
+                      setExpanded((open) => !open);
+                      return;
+                    }
                     setCardsShown((shown) => !shown);
                     setExpanded(false);
                   }}
@@ -366,9 +392,12 @@ export function MiniPanel() {
                   layoutDependency={notice !== null}
                   transition={MINI_STACK_SPRING}
                   className="flex min-h-0 flex-col"
+                  onPointerEnter={() => setOverCards(true)}
+                  onPointerLeave={() => setOverCards(false)}
                 >
                   <MiniStack
                     cards={cards}
+                    working={working}
                     expanded={expanded}
                     bottom={bottom}
                     hidden={flightKey}
@@ -409,6 +438,14 @@ export function MiniPanel() {
             ) : null}
           </AnimatePresence>
         </div>
+        {activity.glances.map((glance) => (
+          <GlanceClock
+            key={glance.id}
+            text={glance.text}
+            running={glance.sessionId === glancing}
+            onExpire={() => activity.closeGlance(glance.id)}
+          />
+        ))}
         {flight ? (
           <MiniFlightCard
             key={flight.sessionId}
@@ -430,6 +467,23 @@ export function MiniPanel() {
       </div>
     </MotionConfig>
   );
+}
+
+/**
+ * How long a glance stays: as long as a Readback stays in a window, by how much it says, counted
+ * only while it is in front and nobody is reading the cards.
+ */
+function GlanceClock({
+  text,
+  running,
+  onExpire,
+}: {
+  readonly text: string | null;
+  readonly running: boolean;
+  readonly onExpire: () => void;
+}) {
+  usePausableTimeout(readbackVisibleDuration(text ?? ""), !running, onExpire);
+  return null;
 }
 
 function StackControl({

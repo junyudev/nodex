@@ -1,7 +1,8 @@
 /**
- * A Readback is the agent's opening statement for a Run a person started, shown in the window
- * they moved to when they are no longer looking at that chat. Main decides whether a Readback
- * exists and which window shows it; the window owns how long it stays on screen.
+ * A Readback is the agent's opening statement for a Run a person started, shown where they moved
+ * to when they are no longer looking at that chat: on Mini while it stands in for the chat, else
+ * in one window. Main decides whether a Readback exists and which surface shows it; the surface
+ * owns how long it stays on screen.
  * See docs/product-specs/desktop-notification-behavior.md#readback.
  */
 
@@ -39,14 +40,17 @@ export interface Readback {
 export type ReadbackWithdrawReason =
   /** The person is now looking at the chat. */
   | "seen"
-  /** The Run ended while the window showing the Readback was in the background. */
+  /**
+   * The Run ended while the window showing the Readback was in the background, or while Mini
+   * showed it, whose card then tells how the Run ended.
+   */
   | "ended"
   /** Readback was turned off. */
   | "disabled"
   /** The chat was archived or deleted. */
   | "removed";
 
-/** Main → the one window chosen to show a Readback. */
+/** Main → the one surface chosen to show a Readback: a window, or Mini. */
 export type ReadbackEvent =
   /** Show this Readback; it replaces any Readback of the same Session. */
   | { readonly type: "show"; readonly readback: Readback }
