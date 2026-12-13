@@ -33,7 +33,7 @@ import * as IdAllocator from "@nodex/provider-core/server/IdAllocator";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CheckpointService from "./CheckpointService.ts";
-import * as EventSink from "./EventSink.ts";
+import { mockEventSink } from "./testkit/MockEventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -171,7 +171,7 @@ const withLiveness = <A>(input: {
         written.push(...events);
         return [];
       });
-    const sink = Layer.mock(EventSink.EventSinkV2)({
+    const sink = mockEventSink({
       write: ({ events }) => write(events),
       writeWithEffects: ({ events }) => write(events),
       writeIfRunCurrent: ({ events }) =>
