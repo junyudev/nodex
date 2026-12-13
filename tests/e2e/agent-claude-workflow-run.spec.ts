@@ -109,7 +109,12 @@ test("a Claude workflow opens its plan and member transcript, completes, and can
     await expect(memberWork).toBeVisible();
     if ((await memberWork.getAttribute("aria-expanded")) === "false") await memberWork.click();
     await expect(detail.getByText(/auth-flow\.spec\.ts/u).first()).toBeVisible();
-    await expect(detail.getByRole("button", { name: /^Ran a command,/u })).toBeVisible();
+    // The member's reads and command share one activity group; its steps show once it opens.
+    const memberSteps = detail.getByTestId("agent-activity-group-toggle").first();
+    if ((await memberSteps.getAttribute("aria-expanded")) !== "true") await memberSteps.click();
+    await expect(
+      detail.getByRole("button", { name: "pnpm test auth-flow", exact: true }),
+    ).toBeVisible();
     await expect(
       detail.getByText("Passkey and password sign-in both returned to the requested page.", {
         exact: true,
