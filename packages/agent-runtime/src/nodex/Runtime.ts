@@ -53,6 +53,7 @@ import * as ProviderSessions from "../orchestration-v2/ProviderSessionManager.ts
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
+import * as Duration from "effect/Duration";
 import * as Fiber from "effect/Fiber";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -174,6 +175,8 @@ const layerProviderInfrastructure = Layer.mergeAll(
   Layer.provideMerge(ServerSecretStore.layer),
 );
 
+const WORKER_STOP_TIMEOUT = Duration.seconds(1);
+
 /** Parked background workers start only after startup recovery admits commands. */
 class ExecutionActivation extends Context.Service<ExecutionActivation, Deferred.Deferred<void>>()(
   "nodex/agent-runtime/ExecutionActivation",
@@ -278,8 +281,11 @@ export const acquireExecution = Effect.gen(function* () {
   yield* orchestrator.recoverContextRequests;
   const worker = yield* EffectWorker.runDaemon.pipe(Effect.forkScoped);
   yield* Deferred.succeed(yield* ExecutionActivation, undefined);
+  // Restart intent is durable before anything slow: a running worker would settle an intent
+  // the moment it is written, and one stuck in an uninterruptible step only gets a moment.
   yield* Effect.addFinalizer(() =>
     Fiber.interrupt(worker).pipe(
+      Effect.timeoutOption(WORKER_STOP_TIMEOUT),
       Effect.andThen(recovery.prepareForShutdown),
       Effect.ensuring(sessions.shutdown),
       Effect.andThen(recovery.reconcile("shutdown")),

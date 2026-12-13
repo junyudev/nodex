@@ -2,6 +2,7 @@ import type { DeliveryAttempt } from "./MessageDeliveryTiming.ts";
 import { DesktopTools } from "../desktopTools/DesktopTools.ts";
 import type { McpProviderSessionConfig } from "@nodex/provider-core/server/mcpSession";
 import { RuntimeModelPolicy } from "../nodex/ModelPolicy.ts";
+import { AGENT_RUNTIME_PROVIDER_RELEASE_TIMEOUT_MS } from "../nodex/ProcessLifecycle.ts";
 import { SIDE_CHAT_DEVELOPER_INSTRUCTIONS } from "../nodex/SideChat.ts";
 import { subagentInstructions, threadDirectsWork } from "../nodex/Instructions.ts";
 import * as BoundedQueue from "@nodex/runtime-shared/BoundedQueue";
@@ -1199,9 +1200,12 @@ export const layerWithOptions = (
             Effect.tap((exit) => Deferred.succeed(completion, exit)),
             Effect.forkDetach({ startImmediately: true }),
           );
-          const closeExit = yield* Fiber.join(closeFiber).pipe(
-            Effect.timeoutOption(RELEASE_SCOPE_CLOSE_TIMEOUT_MS),
-          );
+          // Server shutdown must fit the Host's graceful stop deadline.
+          const timeoutMs =
+            annotations.reason === "server_shutdown"
+              ? AGENT_RUNTIME_PROVIDER_RELEASE_TIMEOUT_MS
+              : RELEASE_SCOPE_CLOSE_TIMEOUT_MS;
+          const closeExit = yield* Fiber.join(closeFiber).pipe(Effect.timeoutOption(timeoutMs));
           if (
             annotations.providerSessionId !== undefined &&
             Option.isSome(closeExit) &&
@@ -1214,7 +1218,7 @@ export const layerWithOptions = (
           if (Option.isNone(closeExit)) {
             yield* Effect.logWarning("orchestration-v2.provider-session-scope-close-timeout", {
               ...annotations,
-              timeoutMs: RELEASE_SCOPE_CLOSE_TIMEOUT_MS,
+              timeoutMs,
             });
             yield* Fiber.join(closeFiber).pipe(
               Effect.flatMap((exit) =>
@@ -3024,8 +3028,7 @@ export const layerWithOptions = (
       // Parent of every session scope. On layer close, shutdown releases the
       // live sessions first, then closes any session whose open is still in
       // flight, time-boxed so a stuck adapter cannot hold up server shutdown.
-      // Parallel, so one session whose close hangs does not stop the rest from
-      // closing within the time box.
+      // Both steps run in parallel, so every session closes within one time box.
       const sessionScopes = yield* Scope.make("parallel");
       const shutdown = Effect.gen(function* () {
         const activeSessions = [...(yield* Ref.get(sessions)).values()];
@@ -3043,7 +3046,7 @@ export const layerWithOptions = (
                 }),
               ),
             ),
-          { discard: true },
+          { concurrency: "unbounded", discard: true },
         );
       });
       yield* Effect.addFinalizer(() =>

@@ -621,6 +621,11 @@ a launch skips starting it only with durable evidence, bound to the exact store 
 last stopped with no live or pending work. Unexpected exits restart it within a bounded
 sliding-window budget rather than once per user action.
 
+Stopping it is bounded as well. Main asks the process to stop and allows ten seconds before ending
+it, then five more before killing it. The process first records which cut replies to resume, so
+that intent survives even a forced end, then gives every Agent process three seconds together to
+close before it settles the work they leave.
+
 Main never fails a request to the execution process on elapsed time. It waits on a local pipe
 that does not lose frames, so a timer there cannot tell slow from stuck: it would end only Main's
 wait while the work continues, report commands that may still commit as failed, and turn a busy
