@@ -685,6 +685,61 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
     }),
   );
 
+  it.effect("moves a Thread's recency once per write and keeps a later row rewrite", () =>
+    Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const at = (minutes: number) => DateTime.add(now, { minutes });
+      const thread = makeThread(ThreadId.make("thread:foundation-recency"), now);
+      const item = (id: string, minutes: number): OrchestrationV2DomainEvent => ({
+        id: EventId.make(`event:foundation-recency:${id}`),
+        type: "turn-item.updated",
+        threadId: thread.id,
+        occurredAt: at(minutes),
+        payload: {
+          id: TurnItemId.make(`turn-item:foundation-recency:${id}`),
+          threadId: thread.id,
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: minutes,
+          status: "completed",
+          title: "command",
+          startedAt: at(minutes),
+          completedAt: at(minutes),
+          updatedAt: at(minutes),
+          type: "command_execution",
+          input: "run",
+        },
+      });
+      const renamed = (id: string, minutes: number): OrchestrationV2DomainEvent => ({
+        id: EventId.make(`event:foundation-recency:${id}`),
+        type: "thread.metadata-updated",
+        threadId: thread.id,
+        occurredAt: at(minutes),
+        payload: { ...thread, title: id, updatedAt: at(minutes) },
+      });
+      const updatedAt = projectionStore
+        .getThread(thread.id)
+        .pipe(Effect.map((current) => DateTime.toEpochMillis(current.updatedAt)));
+      yield* eventSink.write({
+        events: [threadCreatedEvent({ id: "event:foundation-recency:created", thread, now })],
+      });
+      // A rewrite of the Thread row after an item keeps the time the rewrite carries.
+      yield* eventSink.write({ events: [item("first", 2), renamed("renamed", 1)] });
+      assert.equal(yield* updatedAt, DateTime.toEpochMillis(at(1)));
+      // An item after a rewrite moves the Thread to the item's time, as the last event does.
+      yield* eventSink.write({
+        events: [renamed("renamed-again", 3), item("second", 5), item("third", 4)],
+      });
+      assert.equal(yield* updatedAt, DateTime.toEpochMillis(at(4)));
+    }),
+  );
+
   it.effect("records a node update only when it changes the stored node", () =>
     Effect.gen(function* () {
       const eventSink = yield* EventSink.EventSinkV2;

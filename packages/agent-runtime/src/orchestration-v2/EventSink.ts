@@ -75,6 +75,16 @@ export class EventSinkStreamError extends Schema.TaggedError<EventSinkStreamErro
 export const EventSinkV2Error = Schema.Union([EventSinkWriteError, EventSinkStreamError]);
 export type EventSinkV2Error = typeof EventSinkV2Error.Type;
 
+/** Projection bookkeeping one transaction records once, after all of its writes. */
+interface CommitProjection {
+  readonly threadTouches: Map<ThreadId, string>;
+  projectedSequence: number | undefined;
+}
+const CurrentCommit = Context.Reference<CommitProjection | undefined>(
+  "nodex/runtime/orchestration-v2/EventSink/CurrentCommit",
+  { defaultValue: () => undefined },
+);
+
 /**
  * SERVICE DEFINITION
  */
@@ -319,11 +329,38 @@ const layerBase: Layer.Layer<
     // waits, so a writer that holds the transaction while it waits for the
     // lane is not blocked for long.
     const publishLane = yield* Semaphore.make(1);
+
+    const recordProjectedSequence = Effect.fnUntraced(function* (sequence: number) {
+      const now = DateTime.formatIso(yield* DateTime.now);
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_metadata (
+          projection_name,
+          schema_version,
+          last_sequence,
+          updated_at
+        )
+        VALUES (
+          'thread-projections',
+          ${ProjectionStore.ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION},
+          ${sequence},
+          ${now}
+        )
+        ON CONFLICT(projection_name)
+        DO UPDATE SET
+          schema_version = excluded.schema_version,
+          last_sequence = excluded.last_sequence,
+          updated_at = excluded.updated_at
+      `;
+    });
+
+    // Every transaction moves the projection cursor and bumps each Thread it touched once,
+    // however many events and writes it holds.
     const commitThenPublish = <A, E, R>(
       transaction: Effect.Effect<A, E, R>,
       publish: (committed: A) => Effect.Effect<void>,
     ) =>
       Effect.suspend(() => {
+        const commit: CommitProjection = { threadTouches: new Map(), projectedSequence: undefined };
         let holdsLane = false;
         const takeLane = publishLane.take(1).pipe(
           Effect.andThen(
@@ -334,7 +371,22 @@ const layerBase: Layer.Layer<
           Effect.uninterruptible,
         );
         return sql
-          .withTransaction(Effect.tap(transaction, () => takeLane))
+          .withTransaction(
+            transaction.pipe(
+              Effect.provideService(CurrentCommit, commit),
+              Effect.provideService(ProjectionStore.DeferredThreadTouches, commit.threadTouches),
+              Effect.tap(() =>
+                ProjectionStore.writeThreadTouches(sql, commit.threadTouches).pipe(
+                  Effect.andThen(
+                    commit.projectedSequence === undefined
+                      ? Effect.void
+                      : recordProjectedSequence(commit.projectedSequence),
+                  ),
+                ),
+              ),
+              Effect.tap(() => takeLane),
+            ),
+          )
           .pipe(
             Effect.tap(publish),
             Effect.ensuring(
@@ -704,26 +756,9 @@ const layerBase: Layer.Layer<
           yield* RunAdmission.reconcile().pipe(Effect.provideService(SqlClient.SqlClient, sql));
         const sequence = storedEvents.at(-1)?.sequence;
         if (sequence !== undefined) {
-          const now = DateTime.formatIso(yield* DateTime.now);
-          yield* sql`
-            INSERT INTO orchestration_v2_projection_metadata (
-              projection_name,
-              schema_version,
-              last_sequence,
-              updated_at
-            )
-            VALUES (
-              'thread-projections',
-              ${ProjectionStore.ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION},
-              ${sequence},
-              ${now}
-            )
-            ON CONFLICT(projection_name)
-            DO UPDATE SET
-              schema_version = excluded.schema_version,
-              last_sequence = excluded.last_sequence,
-              updated_at = excluded.updated_at
-          `;
+          const commit = yield* CurrentCommit;
+          if (commit !== undefined) commit.projectedSequence = sequence;
+          else yield* recordProjectedSequence(sequence);
         }
       });
 
