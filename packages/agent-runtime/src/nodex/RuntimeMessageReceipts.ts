@@ -14,6 +14,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { readOnly } from "@nodex/runtime-shared/nodeSqliteClient";
+import { EVENT_LOG_PRUNED_THROUGH } from "../persistence/OrchestrationEventStore.ts";
 import {
   importChatAttachments,
   ImportChatAttachmentsInput,
@@ -156,37 +157,64 @@ export const make = Effect.gen(function* () {
         message: receipt.error ?? "Message operation was rejected",
       });
     // Read compact facts from the original immutable command, not current attachment/config state
-    // or a later message edit. SQLite extracts these fields without hydrating message bodies.
-    const message = (yield* sql<{ readonly run_id: string | null }>`
-      SELECT json_extract(payload_json,'$.runId') AS run_id FROM orchestration_events
-      WHERE command_id=${input.commandId} AND aggregate_kind='thread' AND stream_id=${input.threadId}
-        AND event_type='message.updated' AND json_extract(payload_json,'$.id')=${input.messageId}
-      ORDER BY sequence ASC LIMIT 1`)[0];
+    // or a later message edit, while its events remain. One transaction committed them, so the
+    // pruning boundary leaves all of them or none. A replay past it reads the projections.
+    const prunedThrough =
+      (yield* sql<{ readonly last_sequence: number }>`
+        SELECT last_sequence FROM orchestration_v2_projection_metadata
+        WHERE projection_name=${EVENT_LOG_PRUNED_THROUGH}`)[0]?.last_sequence ?? 0;
+    const retained = receipt.result_sequence > prunedThrough;
+    const message = retained
+      ? (yield* sql<{ readonly run_id: string | null }>`
+          SELECT json_extract(payload_json,'$.runId') AS run_id FROM orchestration_events
+          WHERE command_id=${input.commandId} AND aggregate_kind='thread' AND stream_id=${input.threadId}
+            AND event_type='message.updated' AND json_extract(payload_json,'$.id')=${input.messageId}
+          ORDER BY sequence ASC LIMIT 1`)[0]
+      : (yield* sql<{ readonly run_id: string | null }>`
+          SELECT run_id FROM orchestration_v2_projection_messages
+          WHERE message_id=${input.messageId} AND thread_id=${input.threadId}`)[0];
     if (!message?.run_id)
       return yield* new RuntimeMessageReceiptError({
         message: "Accepted message has no durable Run",
       });
-    const run = (yield* sql<{ readonly status: string; readonly task_id: string | null }>`
-      SELECT status,json_extract(payload_json,'$.delegatedTaskId') AS task_id
+    const run = (yield* sql<{
+      readonly status: string;
+      readonly task_id: string | null;
+      readonly user_message_id: string | null;
+    }>`
+      SELECT status,json_extract(payload_json,'$.delegatedTaskId') AS task_id,
+        json_extract(payload_json,'$.userMessageId') AS user_message_id
       FROM orchestration_v2_projection_runs WHERE thread_id=${input.threadId} AND run_id=${message.run_id}`)[0];
     if (!run)
       return yield* new RuntimeMessageReceiptError({
         message: "Accepted message Run is unavailable",
       });
-    const item = (yield* sql<{ readonly intent: string | null }>`
-      SELECT json_extract(payload_json,'$.inputIntent') AS intent FROM orchestration_events
-      WHERE command_id=${input.commandId} AND aggregate_kind='thread' AND stream_id=${input.threadId}
-        AND event_type='turn-item.updated' AND json_extract(payload_json,'$.type')='user_message'
-        AND json_extract(payload_json,'$.messageId')=${input.messageId}
-      ORDER BY sequence DESC LIMIT 1`)[0];
+    const item = retained
+      ? (yield* sql<{ readonly intent: string | null }>`
+          SELECT json_extract(payload_json,'$.inputIntent') AS intent FROM orchestration_events
+          WHERE command_id=${input.commandId} AND aggregate_kind='thread' AND stream_id=${input.threadId}
+            AND event_type='turn-item.updated' AND json_extract(payload_json,'$.type')='user_message'
+            AND json_extract(payload_json,'$.messageId')=${input.messageId}
+          ORDER BY sequence DESC LIMIT 1`)[0]
+      : (yield* sql<{ readonly intent: string | null }>`
+          SELECT json_extract(payload_json,'$.inputIntent') AS intent
+          FROM orchestration_v2_projection_turn_items
+          WHERE thread_id=${input.threadId} AND type IN ('user_message','assistant_message')
+            AND CASE WHEN json_valid(payload_json) THEN json_extract(payload_json,'$.messageId') END
+              =${input.messageId}
+            AND type='user_message'
+          ORDER BY ordinal DESC LIMIT 1`)[0];
     const restarted =
       admitted.mode === "restart" ||
       (admitted.mode === "steer" &&
-        (yield* sql`SELECT 1 FROM orchestration_events
-          WHERE command_id=${input.commandId} AND aggregate_kind='thread' AND stream_id=${input.threadId}
-            AND event_type='run-attempt.created'
-            AND json_extract(payload_json,'$.reason')='steering_restart'
-          LIMIT 1`).length > 0);
+        (retained
+          ? (yield* sql`SELECT 1 FROM orchestration_events
+              WHERE command_id=${input.commandId} AND aggregate_kind='thread' AND stream_id=${input.threadId}
+                AND event_type='run-attempt.created'
+                AND json_extract(payload_json,'$.reason')='steering_restart'
+              LIMIT 1`).length > 0
+          : // A steering restart makes the steering message its Run's message.
+            run.user_message_id === input.messageId));
     const delivery =
       !item || item.intent === "queued_turn"
         ? "queued"

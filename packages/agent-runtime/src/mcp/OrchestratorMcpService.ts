@@ -73,6 +73,7 @@ import * as Stream from "effect/Stream";
 
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ExecutionHost from "@nodex/provider-core/server/ExecutionHost";
+import { derive } from "@nodex/provider-core/server/IdAllocator";
 import { subagentResultForRun } from "@nodex/provider-core/server/subagentProjection";
 import { turnItemText } from "../orchestration-v2/turnItemContent.ts";
 export { turnItemText } from "../orchestration-v2/turnItemContent.ts";
@@ -1750,7 +1751,7 @@ export const make = Effect.gen(function* () {
         // ThreadManagementService.dispatch is the chokepoint for this command
         // type's own enablement check, using the same command id and its
         // receipt-replay exemption, so no separate assert runs here.
-        const result = yield* threadManagement
+        yield* threadManagement
           .dispatch({
             type: "delegated_task.request",
             createdBy: "agent",
@@ -1771,17 +1772,8 @@ export const make = Effect.gen(function* () {
             completionWake: input.mode === "wait" ? "settled_only" : "always",
           })
           .pipe(Effect.provideService(DispatchModeLimit, limits), Effect.mapError(dispatchFailure));
-        const taskEvent = result.storedEvents.find(
-          (stored) =>
-            stored.event.type === "subagent.updated" && stored.event.payload.origin === "app_owned",
-        );
-        if (taskEvent?.event.type !== "subagent.updated") {
-          return yield* failure(
-            "orchestration_error",
-            "Delegated task command did not produce a task projection.",
-          );
-        }
-        const taskId = taskEvent.event.payload.id;
+        // The task's identity follows from the command, so a retry finds it after its events are pruned.
+        const taskId = derive.delegatedTaskNode({ commandId });
 
         if (input.mode !== "wait") {
           return yield* readTask(scope, taskId, false, true);
@@ -1877,40 +1869,44 @@ export const make = Effect.gen(function* () {
         senderThreadId: caller.thread.threadId,
         ...(callerRun ? { senderRunId: callerRun.id } : {}),
       };
+      const commandId = stableCommandId({
+        scope,
+        requestKey: key,
+        operation: `task-question:${input.action}:${input.taskId}:${request.id}`,
+      });
       const result = yield* threadManagement
         .dispatch({
           type:
             input.action === "dismiss" ? "thread.user-input.dismiss" : "runtime-request.respond",
           threadId,
-          commandId: stableCommandId({
-            scope,
-            requestKey: key,
-            operation: `task-question:${input.action}:${input.taskId}:${request.id}`,
-          }),
+          commandId,
           requestId: request.id,
           ...(input.action === "respond" ? { answers: input.answers!, requirePending: true } : {}),
           respondedBy,
         })
         .pipe(Effect.provideService(DispatchModeLimit, defaults), Effect.mapError(dispatchFailure));
-      // A follow-up task shares the addressed task's child conversation; other task updates in the dispatch do not.
-      const followUp = result.storedEvents.find(
-        ({ event }) =>
-          event.type === "subagent.updated" &&
-          event.payload.origin === "app_owned" &&
-          event.payload.childThreadId === threadId &&
-          event.payload.id !== input.taskId &&
-          event.threadId === caller.thread.threadId,
-      )?.event;
+      // A follow-up task shares the addressed task's child conversation and takes its identity
+      // from the answer's command, so a retry finds it after its events are pruned.
+      const followUpId = derive.delegatedTaskNode({ commandId });
+      const followUp = (yield* threadManagement
+        .getThreadRecords(caller.thread.threadId, ["subagents"], { subagentIds: [followUpId] })
+        .pipe(Effect.mapError(threadManagementFailure))).subagents.find(
+        (task) =>
+          task.id === followUpId &&
+          task.id !== input.taskId &&
+          task.origin === "app_owned" &&
+          task.childThreadId === threadId,
+      );
       return {
         sequence: result.sequence,
         followUp:
-          followUp?.type === "subagent.updated"
-            ? {
-                taskId: followUp.payload.id,
+          followUp === undefined
+            ? null
+            : {
+                taskId: followUp.id,
                 message:
                   "The answer started a follow-up task. Its result will wake you; the original task's result stays unchanged.",
-              }
-            : null,
+              },
       };
     }),
     cancelTask: (scope, input) =>

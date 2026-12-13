@@ -30,9 +30,12 @@ Each part keeps what its readers need.
   change must migrate its rows.
 - **The event log is a delivery tail.** Events the projections cover are deleted once a day old, so
   one to two days remain. A stream's newest event stays for its high water and stream version,
-  `thread.created` stays as the import marker, and every event a command committed stays, so a
-  retry of any age replays exactly. An unfinished transcript import and an ownerless provider
-  thread also keep the events they are resolved from. These kept rows are a small share of the log.
+  and `thread.created` stays as the import marker. An unfinished transcript import and an ownerless
+  provider thread also keep the events they are resolved from. These kept rows are a small share
+  of the log.
+- **Receipts outlive command events.** A command's events go with the rest of the log. A retry
+  replays all of them while they remain and none afterwards; a reader that answers a late retry
+  takes what it needs from the projections or from identities derived from the command.
 - **A gap is never silent.** The boundary is published before deletion. A cursor below it that its
   thread has moved past fails, and the client reloads a snapshot. Only a reader that captured its
   cursor from the store moments earlier opts out of this check.

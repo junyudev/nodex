@@ -195,7 +195,7 @@ it.effect("keeps a stream's newest event even when it is below the boundary", ()
   }).pipe(Effect.provide(Layer.fresh(layerTest))),
 );
 
-it.effect("keeps every event a command committed, so a late retry replays it exactly", () =>
+it.effect("prunes what a command committed, and replays all of it or none", () =>
   Effect.gen(function* () {
     const sink = yield* EventSink.EventSinkV2;
     const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
@@ -203,19 +203,33 @@ it.effect("keeps every event a command committed, so a late retry replays it exa
     const threadId = ThreadId.make("thread:prune-command");
     const commandId = CommandId.make("command:prune-retry");
     yield* sink.write({ events: [threadCreated(makeThread(threadId, now), now)] });
-    yield* sink.write({ commandId, events: [commandItem(threadId, now, 0)] });
-    const committed = yield* sink.readByCommandId({ commandId }).pipe(Stream.runCollect);
-    yield* sink.write({ events: [commandItem(threadId, now, 1)] });
-    yield* sink.write({ events: [commandItem(threadId, now, 2)] });
+    // The command's last event stays as the stream's newest, so pruning keeps part of it.
+    yield* sink.write({
+      commandId,
+      events: [commandItem(threadId, now, 0), commandItem(threadId, now, 1)],
+    });
+    const replay = sink.readByCommandId({ commandId }).pipe(
+      Stream.runCollect,
+      Effect.map((events) => Array.from(events, ({ event }) => event.id)),
+    );
+    const committed = [
+      "event:thread:prune-command:command:0",
+      "event:thread:prune-command:command:1",
+    ];
+    assert.deepEqual(yield* replay, committed);
 
     yield* maintenance.pruneEventStore();
-    yield* TestClock.adjust("1 day");
+    yield* TestClock.adjust("23 hours");
+    yield* maintenance.pruneEventStore();
+    assert.deepEqual(yield* replay, committed);
+    yield* TestClock.adjust("1 hour");
     assert.equal((yield* maintenance.pruneEventStore()).deletedEventCount, 1);
-
-    assert.deepEqual(
-      Array.from(yield* sink.readByCommandId({ commandId }).pipe(Stream.runCollect)),
-      Array.from(committed),
-    );
+    assert.deepEqual(yield* remainingEventIds(threadId), [
+      "event:thread:prune-command:created",
+      "event:thread:prune-command:command:1",
+    ]);
+    // A retry now answers from its receipt, never from part of what the command did.
+    assert.deepEqual(yield* replay, []);
   }).pipe(Effect.provide(Layer.fresh(layerTest))),
 );
 

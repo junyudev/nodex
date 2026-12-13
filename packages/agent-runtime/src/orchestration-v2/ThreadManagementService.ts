@@ -944,15 +944,20 @@ const make = Effect.gen(function* () {
         creationSource: input.creationSource,
       });
       const dispatchEvents = dispatched.storedEvents.map(({ event }) => event);
+      // An accepted message always commits events, so none means a replay past the retained
+      // history: its admission facts then come from the projections.
+      const eventsPruned = dispatchEvents.length === 0;
       const queuedAtAdmission = dispatchEvents.some(
         (event) =>
           event.type === "run.created" &&
           event.payload.status === "queued" &&
           event.payload.userMessageId === input.messageId,
       );
-      const wasDeferredSteer = dispatchEvents.some(
-        (event) => event.type === "run.created" && event.payload.steerTargetRunId !== undefined,
-      );
+      const wasDeferredSteer =
+        eventsPruned ||
+        dispatchEvents.some(
+          (event) => event.type === "run.created" && event.payload.steerTargetRunId !== undefined,
+        );
       const readReceipt = Effect.gen(function* () {
         // Receipt replay precedes delivery decisions; its response reads only this input's identities.
         const messageRecords = yield* getProjectThreadRecords(input, ["messages"], {
@@ -992,7 +997,7 @@ const make = Effect.gen(function* () {
         if (
           message === undefined ||
           run === undefined ||
-          (turnItem === null && run.status !== "queued" && !queuedAtAdmission)
+          (turnItem === null && run.status !== "queued" && !queuedAtAdmission && !eventsPruned)
         ) {
           return yield* new ThreadManagementDurableRunProjectionError({
             threadId: input.threadId,
@@ -1006,11 +1011,14 @@ const make = Effect.gen(function* () {
               ? "started"
               : input.mode === "restart" ||
                   (input.mode === "steer" &&
-                    dispatchEvents.some(
-                      (event) =>
-                        event.type === "run-attempt.created" &&
-                        event.payload.reason === "steering_restart",
-                    ))
+                    (eventsPruned
+                      ? // A steering restart makes the steering message its Run's message.
+                        run.userMessageId === input.messageId
+                      : dispatchEvents.some(
+                          (event) =>
+                            event.type === "run-attempt.created" &&
+                            event.payload.reason === "steering_restart",
+                        )))
                 ? "restarted"
                 : "steered";
         const steerTargetTaskId =

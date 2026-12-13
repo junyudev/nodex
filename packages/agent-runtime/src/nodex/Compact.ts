@@ -1,5 +1,6 @@
 import { CommandId, MessageId, RunId, ThreadId } from "@nodex/runtime-contracts";
 import * as Effect from "effect/Effect";
+import { contextRecoveryMessageId } from "../orchestration-v2/Orchestrator.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 
 /** Compaction is an ordinary, durable maintenance Run with fresh Turn authority. */
@@ -35,13 +36,16 @@ export const compactThread = Effect.fn("AgentRuntime.compactThread")(function* (
           failedRunId: input.failedRunId,
         },
   );
-  const created = receipt.storedEvents.find(({ event }) => event.type === "run.created");
-  if (created?.event.type !== "run.created")
+  // Read from the projection, so a retry finds the Run after the command's events are pruned.
+  const compactMessageId =
+    input.failedRunId === undefined
+      ? messageId
+      : contextRecoveryMessageId(input.failedRunId, "compact");
+  const { messages } = yield* threads.getThreadRecords(input.threadId, ["messages"], {
+    messageIds: [compactMessageId],
+  });
+  const runId = messages[0]?.runId;
+  if (runId == null)
     return yield* Effect.fail(new Error("Compaction was accepted without a durable Run."));
-  return {
-    commandId,
-    messageId: created.event.payload.userMessageId,
-    runId: created.event.payload.id,
-    sequence: receipt.sequence,
-  };
+  return { commandId, messageId: compactMessageId, runId, sequence: receipt.sequence };
 });

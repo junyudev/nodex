@@ -78,8 +78,6 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
             event.sequence,
             CASE
               WHEN event.application_event_version = 1 THEN 0
-              -- A command retry of any age replays exactly the events it committed.
-              WHEN event.command_id IS NOT NULL THEN 0
               -- The legacy importer treats a thread without thread.created as not yet imported.
               WHEN event.event_type = 'thread.created' THEN 0
               -- An unfinished transcript import decides which messages are left from these.

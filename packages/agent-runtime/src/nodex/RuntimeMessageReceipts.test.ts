@@ -126,6 +126,33 @@ it.effect.each([
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect("replays the same receipt from projections once pruning has taken its events", () =>
+  Effect.gen(function* () {
+    const owner = yield* make;
+    yield* owner.admit({ ...input, mode: "steer" });
+    yield* accepted("steer", true);
+    const sql = yield* SqlClient.SqlClient;
+    // What the command left in the projections: a steering restart made this the Run's message.
+    yield* sql`UPDATE orchestration_v2_projection_runs
+      SET payload_json='{"delegatedTaskId":"task","userMessageId":"message"}'`;
+    yield* sql`INSERT INTO orchestration_v2_projection_messages
+      (message_id,thread_id,run_id,node_id,role,streaming,created_at,updated_at,payload_json)
+      VALUES('message','thread','run',NULL,'user',0,'2026-10-27T00:00:00Z','2026-10-27T00:00:00Z','{}')`;
+    yield* sql`INSERT INTO orchestration_v2_projection_turn_items
+      (turn_item_id,thread_id,run_id,ordinal,type,status,updated_at,payload_json)
+      VALUES('item','thread','run',1,'user_message','completed','2026-10-27T00:00:00Z',
+        '{"type":"user_message","messageId":"message","inputIntent":"steer"}')`;
+    const exact = yield* owner.replay(input);
+    assert.equal(exact?.delivery, "restarted");
+
+    yield* sql`INSERT INTO orchestration_v2_projection_metadata
+      (projection_name,schema_version,last_sequence,updated_at)
+      VALUES('event-log-pruned-through',0,10,'2026-10-29T00:00:00Z')`;
+    yield* sql`DELETE FROM orchestration_events WHERE command_id='command'`;
+    assert.deepEqual(yield* owner.replay(input), exact);
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect(
   "stages original launch settings and independent attachment bytes before admission, then releases the duplicate body on acceptance",
   () =>

@@ -317,6 +317,10 @@ export class OrchestratorCommandIdConflictError extends Schema.TaggedError<Orche
   }
 }
 
+/** The message a context recovery dispatches; replays find its Run through it. */
+export const contextRecoveryMessageId = (failedRunId: RunId, phase: "compact" | "retry") =>
+  MessageId.make(`context-recovery:${failedRunId}:${phase}`);
+
 export function canReplayCommandReceipt(
   receiptThreadId: ThreadId,
   commandThreadId: ThreadId,
@@ -339,6 +343,10 @@ export type OrchestratorV2Error = typeof OrchestratorV2Error.Type;
 
 export interface OrchestratorV2DispatchResult {
   readonly sequence: number;
+  /**
+   * The events the command committed. A replay has them only while they remain in the retained
+   * history, so callers read anything a late retry needs from projections or derived identities.
+   */
   readonly storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>;
 }
 
@@ -14038,9 +14046,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: yield* DateTime.now,
         payload: { ...latest, contextRecovery: { ...latest.contextRecovery, phase: "complete" } },
       });
-    const messageId = MessageId.make(
-      `context-recovery:${failed.id}:${retry ? "retry" : "compact"}`,
-    );
+    const messageId = contextRecoveryMessageId(failed.id, retry ? "retry" : "compact");
     yield* dispatchMessage(
       {
         type: "message.dispatch",
@@ -14984,6 +14990,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     )
       return yield* mapDispatchError(command)(startNextQueuedRun(command.threadId));
     if (command.type !== "run.workspace-missing.retry") return;
+    // A replay past the retained events has none; queued-run recovery starts that Run instead.
     const requeued = storedEvents.find(
       ({ event }) => event.type === "run.updated" && event.payload.status === "queued",
     )?.event;
@@ -15048,13 +15055,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
       if (command.type === "runtime-request.respond" && command.responseFingerprint !== undefined) {
-        const response = storedEvents.find(
+        const committed = storedEvents.find(
           ({ event }) => event.type === "runtime-request.updated",
         )?.event;
+        // Once the command's events are pruned, the request keeps the fingerprint it accepted.
+        const response =
+          committed?.type === "runtime-request.updated"
+            ? committed.payload
+            : storedEvents.length === 0
+              ? yield* projectionStore
+                  .getRuntimeRequest(command.threadId, command.requestId)
+                  .pipe(mapDispatchError(command))
+              : undefined;
         if (
-          response?.type !== "runtime-request.updated" ||
-          response.payload.id !== command.requestId ||
-          response.payload.responseFingerprint !== command.responseFingerprint
+          response === undefined ||
+          response.id !== command.requestId ||
+          response.responseFingerprint !== command.responseFingerprint
         )
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,
@@ -15542,15 +15558,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 }
                 // Interrupt-and-restart replaces the live Attempt. Its new Turn
                 // will offer the remaining queued steers in the same order.
-                if (
-                  result.success.storedEvents.some(
-                    ({ event }) =>
-                      event.type === "run.updated" &&
-                      event.payload.id === runId &&
-                      event.payload.status === "starting",
-                  )
-                )
-                  return;
+                const { runs: restarted } = yield* projectionStore.getThreadRecords(
+                  threadId,
+                  ["runs"],
+                  { runIds: [runId] },
+                );
+                if (restarted[0]?.activeAttemptId !== turn.runAttemptId) return;
               }
             }),
           ),

@@ -612,9 +612,11 @@ managed native connection. Their source checks, pins and late-response cleanup d
 not create another execution owner. See [Agent Runtime behavior](product-specs/agent-runtime-behavior.md).
 
 The execution store's size follows current history, not how long a Profile has run. A background
-pass deletes events the projections cover once they are a day old, and keeps each stream's newest
-event and every event a command committed, so a retry of any age replays exactly. It publishes its
-boundary before deleting: a client cursor below it that its thread has moved past fails explicitly
+pass deletes events the projections cover once they are a day old, including what commands
+committed, and keeps each stream's newest event. A command's receipt outlives its events: a retry
+within the retained day replays everything the command committed, and a later one answers from the
+receipt and the projections, never from part of the command. The pass publishes its boundary before
+deleting: a client cursor below it that its thread has moved past fails explicitly
 and the client reloads a snapshot, so a gap never passes silently. Passes work in short slices at
 10% duty, and a process that stops mid-pass resumes on its next start. New stores return free pages
 incrementally. An older store adopts that mode with one VACUUM at startup, once at least a quarter
