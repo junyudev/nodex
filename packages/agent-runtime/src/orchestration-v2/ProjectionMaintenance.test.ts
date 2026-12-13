@@ -14,6 +14,7 @@ import {
   type OrchestrationV2TurnItem,
   ProjectId,
   ProviderInstanceId,
+  RunId,
   ThreadId,
   TurnItemId,
 } from "@nodex/runtime-contracts";
@@ -123,6 +124,42 @@ const commandItem = (
     payload,
   };
 };
+
+const transcriptItem = (
+  threadId: ThreadId,
+  now: DateTime.Utc,
+  index: number,
+): OrchestrationV2DomainEvent => {
+  const event = commandItem(threadId, now, index);
+  return event.type === "turn-item.updated"
+    ? {
+        ...event,
+        payload: {
+          ...event.payload,
+          id: TurnItemId.make(`turn-item:${threadId}:${index}`),
+          ordinal: index + 1,
+        },
+      }
+    : event;
+};
+
+const threadDeleted = (thread: OrchestrationV2AppThread, now: DateTime.Utc) =>
+  ({
+    id: EventId.make(`event:${thread.id}:deleted`),
+    type: "thread.deleted",
+    threadId: thread.id,
+    providerInstanceId,
+    occurredAt: now,
+    payload: { ...thread, deletedAt: now },
+  }) satisfies OrchestrationV2DomainEvent;
+
+const threadRows = (table: string, threadId: ThreadId) =>
+  Effect.flatMap(
+    SqlClient.SqlClient,
+    (sql) => sql<{ readonly count: number }>`
+      SELECT COUNT(*) AS count FROM ${sql(table)} WHERE thread_id = ${threadId}
+    `,
+  ).pipe(Effect.map((rows) => rows[0]?.count ?? 0));
 
 const remainingEventIds = (threadId: ThreadId) =>
   Effect.flatMap(
@@ -304,6 +341,131 @@ it.effect("resumes a pass that a stopped process left unfinished", () =>
       "event:thread:prune-resume:created",
       "event:thread:prune-resume:command:119",
     ]);
+  }).pipe(Effect.provide(Layer.fresh(layerTest))),
+);
+
+it.effect("purges a deleted chat down to its tombstone, unless a live chat still shows it", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const sink = yield* EventSink.EventSinkV2;
+    const eventStore = yield* EventStore.EventStoreV2;
+    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+    const now = yield* DateTime.now;
+    const deleted = makeThread(ThreadId.make("thread:purge-deleted"), now);
+    const source = makeThread(ThreadId.make("thread:purge-source"), now);
+    const cleaning = makeThread(ThreadId.make("thread:purge-cleaning"), now);
+    const live = makeThread(ThreadId.make("thread:purge-live"), now);
+    const fork: OrchestrationV2AppThread = {
+      ...makeThread(ThreadId.make("thread:purge-fork"), now),
+      forkedFrom: { type: "run", threadId: source.id, runId: RunId.make("run:purge-source") },
+    };
+    for (const thread of [deleted, source, cleaning, live]) {
+      yield* sink.write({ events: [threadCreated(thread, now)] });
+      for (const index of [0, 1, 2])
+        yield* sink.write({ events: [transcriptItem(thread.id, now, index)] });
+      yield* sql`INSERT INTO mcp_app_model_context (thread_id, item_id, server, tool, text, updated_at)
+        VALUES (${thread.id}, 'item', 'server', 'tool', 'context', '2026-11-01T00:00:00.000Z')`;
+    }
+    yield* sink.write({ events: [threadCreated(fork, now)] });
+    for (const thread of [deleted, source, cleaning])
+      yield* sink.write({ events: [threadDeleted(thread, now)] });
+    // A late item leaves conversation content at the head of the deleted stream.
+    yield* sink.write({ events: [transcriptItem(deleted.id, now, 3)] });
+    const head = yield* eventStore.latestSequence({ threadId: deleted.id });
+    yield* sql`INSERT INTO orchestration_v2_effect_outbox (
+        effect_id, command_id, thread_id, effect_type, payload_json, status,
+        available_at, created_at, updated_at
+      ) VALUES ('effect:cleanup', 'command:delete', ${cleaning.id}, 'terminal.cleanup',
+        '{"type":"terminal.cleanup"}', 'pending', '2026-11-01T00:00:00.000Z',
+        '2026-11-01T00:00:00.000Z', '2026-11-01T00:00:00.000Z')`;
+
+    assert.isAbove((yield* maintenance.purgeDeletedThreads()).purgedRowCount, 0);
+    const events = yield* sql<{
+      readonly event_id: string;
+      readonly event_type: string;
+      readonly title: string;
+    }>`
+      SELECT event_id, event_type, json_extract(payload_json, '$.title') AS title
+      FROM orchestration_events WHERE stream_id = ${deleted.id} ORDER BY sequence
+    `;
+    assert.deepEqual(
+      events.map((event) => [event.event_id, event.event_type, event.title]),
+      [
+        ["event:thread:purge-deleted:created", "thread.created", "Deleted chat"],
+        ["event:thread:purge-deleted:deleted", "thread.deleted", "Deleted chat"],
+        // The newest event keeps the stream's position as the chat's deletion.
+        ["event:thread:purge-deleted:command:3", "thread.deleted", "Deleted chat"],
+      ],
+    );
+    assert.equal(yield* eventStore.latestSequence({ threadId: deleted.id }), head);
+    const replayed = Array.from(
+      yield* eventStore.read({ threadId: deleted.id }).pipe(Stream.runCollect),
+    ).at(-1)?.event;
+    assert.equal(replayed?.type, "thread.deleted");
+    assert.isNotNull(replayed?.type === "thread.deleted" ? replayed.payload.deletedAt : null);
+    for (const table of [
+      "orchestration_v2_projection_turn_items",
+      "orchestration_v2_turn_item_positions",
+      "mcp_app_model_context",
+    ])
+      assert.equal(yield* threadRows(table, deleted.id), 0, table);
+    const titles = yield* sql<{ readonly thread_id: string; readonly title: string }>`
+      SELECT thread_id, title FROM orchestration_v2_projection_threads ORDER BY thread_id
+    `;
+    assert.deepEqual(Object.fromEntries(titles.map((row) => [row.thread_id, row.title])), {
+      [cleaning.id]: "Pruned history",
+      [deleted.id]: "Deleted chat",
+      [fork.id]: "Pruned history",
+      [live.id]: "Pruned history",
+      [source.id]: "Pruned history",
+    });
+    // A live fork still shows its deleted source, and pending cleanup still reads its chat.
+    for (const thread of [source, cleaning, live])
+      assert.equal(yield* threadRows("orchestration_v2_projection_turn_items", thread.id), 3);
+    assert.equal((yield* maintenance.purgeDeletedThreads()).purgedRowCount, 0);
+
+    yield* sink.write({ events: [threadDeleted(fork, now)] });
+    yield* sql`UPDATE orchestration_v2_effect_outbox SET status = 'succeeded'`;
+    yield* maintenance.purgeDeletedThreads();
+    for (const thread of [source, cleaning])
+      assert.equal(yield* threadRows("orchestration_v2_projection_turn_items", thread.id), 0);
+    assert.equal(yield* threadRows("orchestration_v2_projection_turn_items", live.id), 3);
+  }).pipe(Effect.provide(Layer.fresh(layerTest))),
+);
+
+it.effect("purges a deleted chat in short batches that rest between them and resume", () =>
+  Effect.gen(function* () {
+    const sink = yield* EventSink.EventSinkV2;
+    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+    const now = yield* DateTime.now;
+    const thread = makeThread(ThreadId.make("thread:purge-batches"), now);
+    yield* sink.write({ events: [threadCreated(thread, now)] });
+    for (let index = 0; index < 120; index += 1)
+      yield* sink.write({ events: [transcriptItem(thread.id, now, index)] });
+    yield* sink.write({ events: [threadDeleted(thread, now)] });
+
+    let rests = 0;
+    yield* maintenance.purgeDeletedThreads(Effect.sync(() => (rests += 1)));
+    // 120 events and 240 item and position rows, at most 50 per statement.
+    assert.isAtLeast(rests, Math.ceil(120 / 50) + 2 * Math.ceil(120 / 50));
+    assert.deepEqual(yield* remainingEventIds(thread.id), [
+      "event:thread:purge-batches:created",
+      "event:thread:purge-batches:deleted",
+    ]);
+
+    const interrupted = makeThread(ThreadId.make("thread:purge-interrupted"), now);
+    yield* sink.write({ events: [threadCreated(interrupted, now)] });
+    for (let index = 0; index < 120; index += 1)
+      yield* sink.write({ events: [transcriptItem(interrupted.id, now, index)] });
+    yield* sink.write({ events: [threadDeleted(interrupted, now)] });
+    const stopped = yield* Effect.exit(maintenance.purgeDeletedThreads(Effect.interrupt));
+    assert.isTrue(Exit.isFailure(stopped));
+    // The first batch committed alone; a stopped process leaves the rest for the next pass.
+    assert.lengthOf(yield* remainingEventIds(interrupted.id), 122 - 50);
+    assert.equal(yield* threadRows("orchestration_v2_projection_turn_items", interrupted.id), 120);
+    yield* maintenance.purgeDeletedThreads();
+    assert.lengthOf(yield* remainingEventIds(interrupted.id), 2);
+    assert.equal(yield* threadRows("orchestration_v2_projection_turn_items", interrupted.id), 0);
   }).pipe(Effect.provide(Layer.fresh(layerTest))),
 );
 

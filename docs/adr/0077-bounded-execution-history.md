@@ -52,6 +52,12 @@ Each part keeps what its readers need.
   so the JSON fields SQL reads stay in place, and history pages can budget without decompressing.
 - **Hooks record outcomes.** A hook appears once finished, and only if it failed, blocked, stopped
   or reported something a person can read.
+- **A deleted chat keeps only its tombstone.** Once its deletion's cleanup finishes and no live
+  fork or pending merge-back shows it, an hourly pass removes its transcript, messages, requests,
+  plans, handoffs, delegated tasks, attachment references and native search history, retitles it,
+  and turns its newest event into its deletion so the stream keeps its position. Run attempts,
+  provider threads, sessions and turns, checkpoints and context transfers stay for recovery,
+  storage cleanup and usage.
 - **Freed space returns to the disk.** New stores use incremental auto-vacuum. An older store adopts
   it with one VACUUM at startup, once at least a quarter of it is free and the disk has room for
   the rewrite. A failed attempt leaves the store intact, starts normally and waits a week to retry.

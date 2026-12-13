@@ -80,9 +80,10 @@ it("keeps the legacy importer out of reach of new code", () => {
     )
     .map(({ path }) => path)
     .toSorted();
-  // The V2 runtime wires the importer, and thread and project services hydrate a V1
-  // transcript before they act on it.
+  // The V2 runtime wires the importer, thread and project services hydrate a V1
+  // transcript before they act on it, and maintenance purges a deleted chat's.
   assert.deepEqual(importers, [
+    "orchestration-v2/ProjectionMaintenance.ts",
     "orchestration-v2/ThreadManagementService.ts",
     "orchestration-v2/runtimeLayer.ts",
     "project/ProjectService.ts",

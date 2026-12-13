@@ -617,8 +617,10 @@ committed, and keeps each stream's newest event. A command's receipt outlives it
 within the retained day replays everything the command committed, and a later one answers from the
 receipt and the projections, never from part of the command. The pass publishes its boundary before
 deleting: a client cursor below it that its thread has moved past fails explicitly
-and the client reloads a snapshot, so a gap never passes silently. Passes work in short slices at
-10% duty, and a process that stops mid-pass resumes on its next start. New stores return free pages
+and the client reloads a snapshot, so a gap never passes silently. An hourly pass also purges each
+deleted chat that no live chat still shows down to a tombstone of its identity, deletion and stream
+position. Passes work in short slices at 10% duty, and a process that stops mid-pass resumes on its
+next start. New stores return free pages
 incrementally. An older store adopts that mode with one VACUUM at startup, once at least a quarter
 of it is free; low disk space or a failed attempt leaves it intact and starts normally, and a failed
 attempt waits a week before trying again. Projections are not rebuilt from the log, so a projection change must migrate its rows. See

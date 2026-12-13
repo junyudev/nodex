@@ -31,6 +31,10 @@
     {
       "revision": "e82f9db23ffa33645ca250d5a79c5d903de68643",
       "scope": "WAL checkpoints on a separate connection with a writer backstop, notified once per 50 ms of writer replies"
+    },
+    {
+      "revision": "91d6c05ac439aa9677065a4fcecb7344e319952a",
+      "scope": "Deleted thread content purge: paced batches, tombstone stream head and titles, and the fork, merge-back, pending effect and delegated task guards"
     }
   ]
 }

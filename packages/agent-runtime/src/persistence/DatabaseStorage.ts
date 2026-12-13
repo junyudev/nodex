@@ -39,6 +39,11 @@ export const layer = Layer.effectDiscard(
       Effect.catch((cause) => Effect.logWarning("Execution event pruning failed", { cause })),
     );
 
+    const purge = Effect.gen(function* () {
+      const result = yield* maintenance.purgeDeletedThreads(yield* makeDutyCycle);
+      if (result.purgedRowCount > 0) yield* Effect.logInfo("Purged deleted chats", result);
+    }).pipe(Effect.catch((cause) => Effect.logWarning("Deleted chat purge failed", { cause })));
+
     const reclaim = Effect.gen(function* () {
       const free = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`;
       const pages = Math.min(free[0]?.freelist_count ?? 0, RECLAIM_PAGES_PER_PASS);
@@ -53,9 +58,10 @@ export const layer = Layer.effectDiscard(
       Effect.catch((cause) => Effect.logWarning("Database space reclamation failed", { cause })),
     );
 
+    // Deleted chats are purged every hour; their events otherwise wait out the retained day.
     yield* forkParked(
       Effect.sleep("1 minute").pipe(
-        Effect.andThen(prune.pipe(Effect.repeat(Schedule.spaced("1 hour")))),
+        Effect.andThen(prune.pipe(Effect.andThen(purge), Effect.repeat(Schedule.spaced("1 hour")))),
       ),
     );
     // Only VACUUM changes this mode, and that happens before this layer is built.

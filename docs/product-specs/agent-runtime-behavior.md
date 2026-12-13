@@ -549,7 +549,11 @@ Side chats of the promoted chat stay attached to it.
 
 Deleting a side chat retires its execution and deletes its own side chats.
 The Agent Runtime owner commits ordinary Session deletion and cleans up native history where
-the Agent supports deletion. Deleting its source also deletes attached
+the Agent supports deletion. Within the hour, and once the deletion's own cleanup has finished, it
+also purges the chat's history from the execution store: its transcript, messages, requests,
+plans, handoffs, delegated tasks, attachment references and search history, and its title. A
+tombstone keeps the chat's identity and deletion. A deleted chat that a live fork still shows keeps
+its history until that fork is deleted too. Deleting its source also deletes attached
 side chats; archiving the source keeps them attached. Existing side-chat bindings recover as
 attached children after restart. Execution-root restore reconciliation excludes side chats
 so it never adopts them as ordinary catalog Sessions. If a binding’s captured Runtime Thread
