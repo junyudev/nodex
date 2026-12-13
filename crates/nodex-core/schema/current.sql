@@ -6239,4 +6239,4 @@ CREATE INDEX library_import_items_by_parent ON library_import_items(import_id, p
 CREATE UNIQUE INDEX library_import_items_by_dependency ON library_import_items(import_id, dependency_key)
   WHERE dependency_key IS NOT NULL;
 
-PRAGMA user_version=231;
+PRAGMA user_version=232;

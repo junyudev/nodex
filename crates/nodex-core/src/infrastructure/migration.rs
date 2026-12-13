@@ -18,9 +18,10 @@ use sha2::{Digest, Sha256};
 
 use crate::database::repair_scheduled_page_indexes;
 use crate::document::integrity::{
-    INLINE_COLOR_PROJECTION_STORE_REVISION, materialization_derivation_for_store_revision,
-    rebuild_inline_color_projections, upgrade_document_markdown_derivation,
-    validate_documents_for_store_revision, validate_restore_documents,
+    INLINE_COLOR_PROJECTION_STORE_REVISION, INLINE_COLOR_TEXT_STORE_REVISION,
+    materialization_derivation_for_store_revision, rebuild_inline_color_projections,
+    upgrade_document_markdown_derivation, validate_documents_for_store_revision,
+    validate_restore_documents,
 };
 use crate::document::{
     migrate_block_children_contract, migrate_block_document_baselines,
@@ -573,6 +574,11 @@ const MIGRATION_STEPS: &[MigrationStep] = &[
         from_revision: 230,
         to_revision: 231,
         apply: migrate_v230_to_v231,
+    },
+    MigrationStep {
+        from_revision: 231,
+        to_revision: INLINE_COLOR_TEXT_STORE_REVISION,
+        apply: migrate_inline_color_projections,
     },
 ];
 
@@ -2974,7 +2980,7 @@ fn migrate_inline_color_projections(
 ) -> Result<(), StoreError> {
     let derivation_version =
         materialization_derivation_for_store_revision(context.target_revision)?;
-    let rebuilt = rebuild_inline_color_projections(connection, derivation_version)?;
+    let rebuilt = rebuild_inline_color_projections(connection, context.target_revision)?;
     connection.execute(
         "INSERT INTO core_store_migration_history(source_revision,target_revision,source_schema_fingerprint,target_schema_fingerprint,backup_name,completed_at_unix_ms,evidence_json) VALUES (?1,?2,?3,?4,?5,?6,?7)",
         params![context.source_revision, context.target_revision, context.source_schema_fingerprint,
@@ -9861,7 +9867,7 @@ mod tests {
         ).unwrap();
         let prepared = prepare_profile_store(&mut connection, profile.path()).unwrap();
         assert_eq!(prepared.migrated_from_version, Some(229));
-        assert_eq!(prepared.schema_version, 231);
+        assert_eq!(prepared.schema_version, CURRENT_STORE_REVISION);
         let handles = connection
             .prepare("SELECT auto_handle FROM member_inbox_preferences ORDER BY member_id")
             .unwrap()
@@ -9875,7 +9881,7 @@ mod tests {
              WHERE request_id='retained'", [], |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?)),
         ).unwrap();
         assert_eq!(binding, ("auto".into(), "routing".into()));
-        validate_schema_identity(&connection, 231).unwrap();
+        validate_schema_identity(&connection, CURRENT_STORE_REVISION).unwrap();
     }
 
     #[test]
@@ -9909,7 +9915,8 @@ mod tests {
                 (227, 228),
                 (228, 229),
                 (229, 230),
-                (230, 231)
+                (230, 231),
+                (231, 232)
             ]
         );
     }

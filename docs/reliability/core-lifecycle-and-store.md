@@ -347,7 +347,11 @@ or Database persistence boundary, then validates the current projection byte
 for byte. A new exact reader can interpret predecessor text differently, so a
 derived Markdown string that will be rebuilt does not authenticate a Yrs
 Document. Frozen Inbox input is independently authoritative and retains its
-own content fingerprint checks. A serializer-only change preserves
+own content fingerprint checks. Changes to inline formatting can split or join
+text runs. Core writes Markdown, plain text, preview and the corresponding Page
+summary together at the same Document head. An upgrade may replace stale text
+only when the original derivation reproduces the entire plain text and preview
+pair and the canonical tree and other projections still match. A serializer-only change preserves
 unaffected indexes, references, search, assets, and modification times. The Block
 identity index stays unchanged when the canonical tree is unchanged; retained
 recovery Documents can contain Block IDs currently indexed under another Document.

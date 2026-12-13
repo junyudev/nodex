@@ -16,6 +16,7 @@ use super::{
 };
 
 pub(crate) const INLINE_COLOR_PROJECTION_STORE_REVISION: i64 = 229;
+pub(crate) const INLINE_COLOR_TEXT_STORE_REVISION: i64 = 232;
 
 /// Reconstructs every live Yjs Document from durable updates and proves that its
 /// persisted state vector and materialization are exact.
@@ -261,22 +262,34 @@ fn reconstruct_serializer_predecessor(
     let stored = repository
         .materialization(&head.id)?
         .ok_or_else(|| corrupt(format!("Document {} has no materialization", head.id)))?;
-    // Old serializer steps only write Markdown. Match the shape that the
-    // source revision retained in its Block tree.
+    // Derive text from the shape that the source revision retained in its Block tree.
     project_document_for_validation(&decoded, &stored.block_tree, true)
         .map(|(materialization, _)| materialization)
 }
 
+/// Replay only heads with inline colors. Block-level colors live in props and
+/// cannot change the boundaries between inline runs.
 pub(crate) fn rebuild_inline_color_projections(
     connection: &Connection,
-    derivation_version: i64,
+    target_revision: i64,
 ) -> Result<usize, StoreError> {
+    let derivation_version = materialization_derivation_for_store_revision(target_revision)?;
+    let select = match target_revision {
+        INLINE_COLOR_PROJECTION_STORE_REVISION => {
+            r#"SELECT document_id FROM document_materializations
+            WHERE instr(block_tree_json, '"stringValue"') > 0 ORDER BY document_id"#
+        }
+        INLINE_COLOR_TEXT_STORE_REVISION => {
+            "SELECT document_id FROM document_materializations
+            WHERE EXISTS (SELECT 1 FROM json_tree(block_tree_json)
+                WHERE key IN ('textColor','backgroundColor') AND path LIKE '%.styles')
+            ORDER BY document_id"
+        }
+        _ => return Err(corrupt("Unknown inline color migration")),
+    };
     let repository = DocumentReadRepository::new(connection);
     let ids = connection
-        .prepare(
-            r#"SELECT document_id FROM document_materializations
-                    WHERE instr(block_tree_json, '"stringValue"') > 0 ORDER BY document_id"#,
-        )?
+        .prepare(select)?
         .query_map([], |row| row.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut rebuilt = 0;
@@ -289,23 +302,37 @@ pub(crate) fn rebuild_inline_color_projections(
         };
         let decoded = reconstruct_live_yjs_document(&repository, &head)?;
         let materialization = project_document(&decoded, InlineStyleProjection::Canonical)?;
-        let tree = serde_json::to_string(&materialization.block_tree).map_err(internal_json)?;
+        if target_revision == INLINE_COLOR_TEXT_STORE_REVISION {
+            let stored = repository
+                .materialization(&id)?
+                .ok_or_else(|| corrupt(format!("Document {id} has no materialization")))?;
+            if stored.plain_text == materialization.plain_text
+                && stored.preview == materialization.preview
+            {
+                continue;
+            }
+        } else {
+            let tree = serde_json::to_string(&materialization.block_tree).map_err(internal_json)?;
+            connection.execute(
+                "UPDATE document_materializations SET block_tree_json=?1 WHERE document_id=?2",
+                params![tree, id],
+            )?;
+        }
         super::persistence::persist_markdown_serialization(
             connection,
             &head,
             &materialization,
             derivation_version,
         )?;
-        connection.execute(
-            "UPDATE document_materializations SET block_tree_json=?1 WHERE document_id=?2",
-            params![tree, id],
-        )?;
+        assert_persisted_materialization(&repository, &head, &decoded, target_revision)?;
         rebuilt += 1;
     }
-    connection.execute(
-        "UPDATE document_materializations SET materialization_derivation_version=?1 WHERE materialization_derivation_version<>?1",
-        [derivation_version],
-    )?;
+    if target_revision == INLINE_COLOR_PROJECTION_STORE_REVISION {
+        connection.execute(
+            "UPDATE document_materializations SET materialization_derivation_version=?1 WHERE materialization_derivation_version<>?1",
+            [derivation_version],
+        )?;
+    }
     Ok(rebuilt)
 }
 
@@ -367,6 +394,18 @@ fn assert_persisted_materialization(
                 nodex_markdown::ReadOptions::BEFORE_SKILL_MENTIONS,
             )
             .is_ok_and(|blocks| nodex_markdown::write(&blocks) == actual.markdown));
+    // The first color migration split previously adjacent text runs, but left
+    // plain text and preview together at the old run boundaries. Accept only
+    // that exact pair, never a mixture or a different tree, Markdown or head.
+    let plain_text_changed = persisted.plain_text != actual.plain_text;
+    let preview_changed = persisted.preview != actual.preview;
+    let previous_text = (plain_text_changed || preview_changed)
+        && (INLINE_COLOR_PROJECTION_STORE_REVISION..INLINE_COLOR_TEXT_STORE_REVISION)
+            .contains(&store_revision)
+        && {
+            let previous = project_document(decoded, InlineStyleProjection::Predecessor)?;
+            persisted.plain_text == previous.plain_text && persisted.preview == previous.preview
+        };
     let mismatched_fields = [
         (persisted.generation != head.generation, "generation"),
         (persisted.projected_seq != head.head_seq, "projected_seq"),
@@ -378,11 +417,11 @@ fn assert_persisted_materialization(
         (persisted.rich_title != rich_title, "rich_title"),
         (!markdown_matches, "markdown"),
         (
-            current_shape && persisted.plain_text != actual.plain_text,
+            current_shape && plain_text_changed && !previous_text,
             "plain_text",
         ),
         (
-            current_shape && persisted.preview != actual.preview,
+            current_shape && preview_changed && !previous_text,
             "preview",
         ),
         (persisted_block_tree != block_tree, "block_tree"),

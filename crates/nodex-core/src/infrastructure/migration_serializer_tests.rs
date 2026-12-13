@@ -9,10 +9,13 @@ const NOW: &str = "2026-10-31T08:30:00.000Z";
 const STALE: &str = r"Hello\, a (b) c\. (add it\, they) agree\!";
 
 fn predecessor() -> (nodex_platform::test_support::TempDir, Connection) {
+    open_fixture(include_bytes!("../../tests/fixtures/store-v199.db"))
+}
+
+fn open_fixture(bytes: &[u8]) -> (nodex_platform::test_support::TempDir, Connection) {
     let home = nodex_platform::test_support::tempdir().unwrap();
     let path = home.path().join("nodex.db");
-    nodex_platform::private_fs::write(&path, include_bytes!("../../tests/fixtures/store-v199.db"))
-        .unwrap();
+    nodex_platform::private_fs::write(&path, bytes).unwrap();
     let connection = open_writer(&path).unwrap();
     (home, connection)
 }
@@ -547,16 +550,17 @@ fn inline_color_projection_upgrade_preserves_collaborative_state() {
         )
         .unwrap();
 
-    let colored = r#":span[**Highlight**]{color="red" background="yellow"}"#;
-    let uncolored = "**Highlight**";
+    let colored = r#":span[Highlight]{color="red" background="yellow"}more"#;
+    let uncolored = "Highlightmore";
     plant_retained_heads(&connection, colored, uncolored, 6);
     connection
         .execute(
-            "UPDATE document_materializations SET block_tree_json = json_set(block_tree_json,
+            "UPDATE document_materializations SET plain_text=?1, preview=?1,
+             block_tree_json = json_set(block_tree_json,
              '$[0].content[0].styles.textColor', json('{\"stringValue\":\"red\"}'),
              '$[0].content[0].styles.backgroundColor', json('{\"stringValue\":\"yellow\"}'))
              WHERE document_id LIKE 'document:serializer:%'",
-            [],
+            [uncolored],
         )
         .unwrap();
 
@@ -578,7 +582,87 @@ fn inline_color_projection_upgrade_preserves_collaborative_state() {
         assert_eq!(row.markdown, colored);
         assert_eq!(
             row.block_tree[0]["content"][0]["styles"],
-            json!({"backgroundColor":"yellow", "textColor":"red", "bold":true})
+            json!({"backgroundColor":"yellow", "textColor":"red"})
         );
+    }
+}
+
+/// This Store passed the original inline color upgrade. Its Yrs heads and
+/// Markdown are current, but the two adjacent runs still share one text token.
+fn color_predecessor() -> (nodex_platform::test_support::TempDir, Connection) {
+    open_fixture(include_bytes!("../../tests/fixtures/store-v231.db"))
+}
+
+#[test]
+fn upgrades_prior_color_migrations_without_touching_document_history() {
+    for revision in [229, 231] {
+        let (home, mut connection) = color_predecessor();
+        if revision == 229 {
+            rewind_inbox_tidy_to_v229(&connection).unwrap();
+            connection
+                .pragma_update(None, "user_version", revision)
+                .unwrap();
+            connection
+                .execute(
+                    "DELETE FROM core_store_migration_history WHERE target_revision>229",
+                    [],
+                )
+                .unwrap();
+        }
+        let durable =
+            "SELECT document_id,generation,projected_seq,block_tree_json,markdown,updated_at
+                       FROM document_materializations ORDER BY document_id";
+        let before = rows(&connection, durable);
+        assert_eq!(
+            validate_profile_clone_source(&connection).unwrap(),
+            revision
+        );
+        let prepared = prepare_profile_store(&mut connection, home.path()).unwrap();
+        assert_eq!(prepared.migrated_from_version, Some(revision));
+        assert_eq!(rows(&connection, durable), before);
+        validate_restore_documents(&connection).unwrap();
+        let row = DocumentReadRepository::new(&connection)
+            .materialization("document:serializer:page")
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.plain_text, "Highlight more");
+        assert_eq!(row.preview, row.plain_text);
+        assert_eq!(
+            prepare_profile_store(&mut connection, home.path())
+                .unwrap()
+                .migrated_from_version,
+            None
+        );
+        connection.execute(
+            "UPDATE document_materializations SET plain_text='Highlightmore', preview='Highlightmore'
+             WHERE document_id='document:serializer:page'",
+            [],
+        ).unwrap();
+        assert_eq!(
+            validate_restore_documents(&connection).unwrap_err().code,
+            StoreErrorCode::StoreCorrupt
+        );
+    }
+}
+
+#[test]
+fn color_repair_rejects_mixed_or_unrelated_projections_before_backup() {
+    for mutation in [
+        "preview='Highlight more'",
+        "plain_text='unrelated'",
+        "markdown='unrelated'",
+    ] {
+        let (home, mut connection) = color_predecessor();
+        connection.execute(
+            &format!("UPDATE document_materializations SET {mutation} WHERE document_id='document:serializer:page'"),
+            [],
+        ).unwrap();
+        assert_eq!(
+            prepare_profile_store(&mut connection, home.path())
+                .unwrap_err()
+                .code,
+            StoreErrorCode::StoreCorrupt
+        );
+        assert!(!home.path().join("backups").exists());
     }
 }
