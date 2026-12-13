@@ -10,6 +10,7 @@ import { assert, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schedule from "effect/Schedule";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -67,27 +68,47 @@ it.effect("waits out a concurrent writer instead of failing with SQLITE_BUSY", (
   );
 });
 
-it.effect("shrinks the WAL file back to the size limit after a large write", () => {
+it.live("checkpoints beside the writer and trims the WAL back to its size limit", () => {
   const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "nodex-sqlite-wal-"));
   const dbPath = NodePath.join(tempDir, "state.sqlite");
   const walFileSize = () => NodeFS.statSync(`${dbPath}-wal`).size;
-  // About 25% more 4 KB rows than the limit holds, in one transaction.
+  // About 25% more 4 KB rows than the limit holds, in one transaction: past the checkpoint size,
+  // well below the writer's own backstop.
   const rowCount = Math.ceil((WAL_SIZE_LIMIT_BYTES * 1.25) / 4000);
 
   return Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     yield* sql`CREATE TABLE wal_probe(payload BLOB)`;
+    const outside = yield* Effect.acquireRelease(
+      Effect.sync(() => new NodeSqlite.DatabaseSync(dbPath)),
+      (db) => Effect.sync(() => db.close()),
+    );
+    const wal = () =>
+      outside.prepare("PRAGMA wal_checkpoint(NOOP)").get() as {
+        readonly log: number;
+        readonly checkpointed: number;
+      };
     yield* sql`
       WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${rowCount})
       INSERT INTO wal_probe(payload) SELECT randomblob(4000) FROM n
     `;
+    // The writer copies the WAL itself only past its backstop, well beyond this commit.
+    const backstop = yield* sql<{ readonly wal_autocheckpoint: number }>`PRAGMA wal_autocheckpoint`;
+    assert.isAbove(backstop[0]?.wal_autocheckpoint ?? 0, wal().log);
     assert.isAbove(walFileSize(), WAL_SIZE_LIMIT_BYTES);
 
-    // The auto-checkpoint after the large commit copied every frame into the
-    // database, so the next commit restarts the WAL and cuts the file back.
+    // The checkpoint worker copies every frame shortly after the commit.
+    yield* Effect.sync(wal).pipe(
+      Effect.repeat({
+        until: ({ log, checkpointed }) => log > 0 && checkpointed === log,
+        schedule: Schedule.spaced("20 millis"),
+      }),
+    );
+    // So the next commit restarts the WAL and cuts the file back.
     yield* sql`INSERT INTO wal_probe(payload) VALUES (x'00')`;
     assert.isAtMost(walFileSize(), WAL_SIZE_LIMIT_BYTES);
   }).pipe(
+    Effect.scoped,
     Effect.provide(SqlitePersistence.layerFromPath(dbPath).pipe(Layer.provide(NodeServices.layer))),
     Effect.ensuring(Effect.sync(() => NodeFS.rmSync(tempDir, { recursive: true, force: true }))),
   );
