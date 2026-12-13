@@ -20,6 +20,7 @@ import { NodexAccount } from "../main/nodex-account/NodexAccount";
 import { ProductAnalytics } from "../main/product-analytics/ProductAnalytics";
 import { managedNodexProviders } from "../main/nodex-account/managed-providers";
 import { acpProviderStorageScopes } from "../main/platform/node/AcpProfilePaths";
+import { resolveAgentProcessPolicy } from "../main/platform/node/AgentProcessPolicy";
 import { CodexVisualizationState } from "../main/codex-application/CodexVisualizationState";
 import { CodexConversations } from "../main/codex-application/CodexConversations";
 import { projectCodexConversationThreadSettings } from "../main/codex-application/CodexConversationSnapshotProjection";
@@ -179,13 +180,14 @@ class HostActivation extends Context.Service<
 const pluginBroker = Layer.effect(
   PluginMcpBroker,
   Effect.gen(function* () {
-    const { environment } = yield* MainConfig;
+    const { environment, platform } = yield* MainConfig;
     // Windows environment names are case-insensitive.
     const variable = (name: string) =>
       Object.entries(environment).find(([key]) => key.toUpperCase() === name)?.[1];
     return yield* makePluginMcpBroker({
       executableSearchPath: variable("PATH")?.split(delimiter).filter(isAbsolute) ?? [],
       windowsSystemRoot: variable("SYSTEMROOT"),
+      agentProcessPolicy: yield* resolveAgentProcessPolicy(platform),
       resolveHeaders: ({ declaredHeaders }) => Effect.succeed(declaredHeaders),
     });
   }).pipe(

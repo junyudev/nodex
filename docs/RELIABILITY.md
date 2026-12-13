@@ -533,6 +533,32 @@ metadata files are flushed before atomic publication without an unsupported dire
 The same publication rule applies to Window Sessions, persisted preferences, startup journals and
 fatal diagnostics, so desktop state creation cannot block Windows startup on directory flushing.
 
+### Agent process priority
+
+Agents, and everything they start, run below Nodex's own processes, so Nodex stays responsive
+while Agents build, test and run suites on the same computer. The policy covers every Agent
+process: Codex, Claude Code, OpenCode, ACP Agents and Antigravity in Agent execution, the Codex
+app-server behind native Codex chats, commands Nodex runs in a terminal on an Agent's behalf, and
+plugin MCP servers. Nodex's own processes (Main, windows, Core, Agent execution, the Desktop Tools
+REPL and dictation helpers) and the person's own terminals keep normal priority, as do the short
+provider checks, model listings and text generation that someone waits on.
+
+- macOS launches an Agent clamped to the utility quality-of-service class, which lowers its CPU
+  scheduling priority and disk I/O tier. Everything it starts inherits the clamp, including
+  commands run in a pseudo-terminal. Nodex does not use the background class, which throttles
+  disk access hard even on an idle computer.
+- Linux launches an Agent with its nice value raised by 10. Everything it starts inherits it,
+  and so does its disk priority where the I/O scheduler honors priorities.
+- Windows launches Agents at normal priority.
+
+On an idle computer an Agent's build gets the whole machine and runs as fast as before. Under
+contention it yields CPU and disk to Nodex, and equally to every other program running at normal
+priority, such as a build the person starts in their own terminal: heavy Agent work takes longer,
+and Nodex keeps answering. The launcher replaces itself with the Agent, so the process Nodex
+supervises, its output and its signals are the Agent's own. Work an Agent hands to the system
+rather than starting itself, such as a launchd service, an application it opens or a container,
+runs outside this policy.
+
 ## Runtime-specific recovery
 
 ### Local Agent Runtime conversations

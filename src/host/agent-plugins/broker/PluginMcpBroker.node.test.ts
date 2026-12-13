@@ -32,6 +32,7 @@ import {
   type PluginMcpLease,
   type PluginMcpLeaseScope,
 } from "./index";
+import { hostAgentProcessPolicy } from "./fixtures/agent-process-policy.testkit";
 import { httpFixture } from "./fixtures/http-server.testkit";
 
 afterEach(() => vi.unstubAllEnvs());
@@ -51,6 +52,7 @@ const make = (options: Partial<PluginMcpBrokerOptions> = {}) =>
   makePluginMcpBroker({
     executableSearchPath: [dirname(process.execPath)],
     windowsSystemRoot: process.env.SYSTEMROOT,
+    agentProcessPolicy: hostAgentProcessPolicy,
     resolveHeaders: () => Effect.succeed({ Authorization: "Bearer from-host-secret-port" }),
     ...options,
   });

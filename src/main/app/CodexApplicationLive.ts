@@ -176,6 +176,7 @@ const runtime = Layer.unwrap(
         return {
           hostId: "local",
           command: codexPackage.binaryPath,
+          runsAgents: true,
           localDaemon: {
             codexHome: accountHome.effectiveHome,
             platform: config.platform,

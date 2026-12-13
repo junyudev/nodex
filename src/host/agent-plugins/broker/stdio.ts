@@ -3,6 +3,7 @@ import { access, mkdir, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { IsolatedMcpStdioTransport } from "../../../main/platform/node/IsolatedMcpStdioTransport";
+import { agentProcessLaunch } from "../../../shared/agent-process-priority";
 import type { AgentPluginTransport } from "../../../shared/agent-plugins/types";
 import type { PluginMcpBrokerOptions, PluginMcpInstallation } from "./contract";
 
@@ -50,7 +51,10 @@ async function searchCommand(command: string, directories: readonly string[]) {
 export async function prepareStdio(
   installation: PluginMcpInstallation,
   declaration: Extract<AgentPluginTransport, { type: "stdio" }>,
-  host: Pick<PluginMcpBrokerOptions, "executableSearchPath" | "windowsSystemRoot">,
+  host: Pick<
+    PluginMcpBrokerOptions,
+    "executableSearchPath" | "windowsSystemRoot" | "agentProcessPolicy"
+  >,
 ): Promise<Transport> {
   if (!isAbsolute(installation.packageRoot) || !isAbsolute(installation.dataRoot))
     throw new Error("Expected absolute installation paths");
@@ -85,9 +89,10 @@ export async function prepareStdio(
   }
   env.set("PLUGIN_ROOT", root);
   env.set("PLUGIN_DATA", data);
+  const launch = agentProcessLaunch(host.agentProcessPolicy, path, declaration.args.map(expand));
   return new IsolatedMcpStdioTransport({
-    command: path,
-    args: declaration.args.map(expand),
+    command: launch.command,
+    args: launch.args,
     cwd,
     env: Object.fromEntries(env),
   });

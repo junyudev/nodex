@@ -61,9 +61,14 @@ import * as ImportedExecution from "./ImportedExecution.ts";
 import * as ProviderConfiguration from "./ProviderConfiguration.ts";
 import * as ProviderDeclarations from "./ProviderDeclarations.ts";
 import { NodePtyAdapterLive } from "./NodePtyAdapter.ts";
+import * as AgentProcessPriority from "../platform/node/AgentProcessPriority.ts";
 import type { AgentRuntimeConfiguration } from "./Interface.ts";
 
-const layerPlatform = Layer.mergeAll(NodeServices.layer, FetchHttpClient.layer, NodePtyAdapterLive);
+const layerPlatform = Layer.mergeAll(
+  FetchHttpClient.layer,
+  NodePtyAdapterLive,
+  AgentProcessPriority.layer,
+).pipe(Layer.provideMerge(NodeServices.layer));
 
 /** Configuration derives every writable path beneath the dedicated runtime home. */
 export const layerConfiguration = (configuration: AgentRuntimeConfiguration) =>
