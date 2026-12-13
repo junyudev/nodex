@@ -11,6 +11,7 @@ import {
   CoreHttpError,
   CoreResponseTooLargeError,
   CoreTransportError,
+  isRetryableCoreTransportError,
 } from "./local-http";
 
 type CoreError = components["schemas"]["CoreError"];
@@ -58,9 +59,6 @@ export const unwrapDocumentSessionFailure = (error: unknown): unknown => {
   }
   return error;
 };
-
-export const isRetryableCoreTransportError = (error: CoreTransportError): boolean =>
-  error.kind !== "aborted" && error.kind !== "unknown";
 
 /** One projection for direct and Desktop document commands. Unknown defects never retry. */
 export const documentSessionError = (failure: unknown): DocumentSyncCommandError => {

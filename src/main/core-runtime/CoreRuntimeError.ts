@@ -5,13 +5,16 @@ import {
   CoreEventCompatibilityError,
   CoreHttpError,
   CoreRateLimitError,
+  CoreTransportError,
   isDefinitiveCoreGenerationLoss,
+  isRetryableCoreTransportError,
 } from "../core-client/local-http";
 
 export const CoreRuntimeFailureReason = Schema.Literals([
   "launch",
   "health",
   "transport-loss",
+  "unresponsive",
   "stream-ended",
   "delivery",
   "resync",
@@ -99,5 +102,43 @@ export const classifyCoreOperationFailure = (
       cause,
     });
   }
+  // Core is still running; it answered late. Retry the request, never replace or abandon Core.
+  if (cause instanceof CoreTransportError && isRetryableCoreTransportError(cause)) {
+    return coreRuntimeError({
+      operation,
+      reason: "unresponsive",
+      retryable: true,
+      generation,
+      cause,
+    });
+  }
   return coreRuntimeError({ operation, reason: "operation", retryable: false, generation, cause });
+};
+
+export const CoreTruthLossEvidence = Schema.Literals([
+  "canonical-delivery",
+  "protocol",
+  "authority-drift",
+]);
+
+/**
+ * Positive evidence that this runtime can no longer trust canonical Core truth. It is the only
+ * failure that may end the application: slowness, unavailability and rejected requests degrade
+ * and recover instead.
+ */
+export class CoreTruthLoss extends Schema.TaggedError<CoreTruthLoss>()("CoreTruthLoss", {
+  evidence: CoreTruthLossEvidence,
+  error: CoreRuntimeError,
+}) {}
+
+export const coreTruthLoss = (error: CoreRuntimeError): CoreTruthLoss | null => {
+  const evidence =
+    error.reason === "protocol"
+      ? "protocol"
+      : error.reason === "authority-drift"
+        ? "authority-drift"
+        : error.reason === "delivery" && !error.retryable
+          ? "canonical-delivery"
+          : null;
+  return evidence === null ? null : new CoreTruthLoss({ evidence, error });
 };

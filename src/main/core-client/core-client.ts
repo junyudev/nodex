@@ -53,6 +53,7 @@ import type {
   CoreClientPort,
   CoreEventEnvelope,
   CoreEventReplayRequired,
+  CoreEventStreamOpenOptions,
   CoreEventSubscription,
   CoreProjectionEventSubscription,
   CoreDocumentEventSubscription,
@@ -1252,6 +1253,7 @@ export class CoreClient implements CoreClientPort {
     onCheckpoint: (checkpoint: CoreStreamCheckpoint) => void,
     onResyncRequired?: (event: CoreEventReplayRequired) => void,
     signal?: AbortSignal,
+    options?: CoreEventStreamOpenOptions,
   ): Promise<CoreEventSubscription> {
     return this.#transport.openEventStream(
       after,
@@ -1261,6 +1263,9 @@ export class CoreClient implements CoreClientPort {
       onResyncRequired,
       onCheckpoint,
       signal,
+      undefined,
+      undefined,
+      options?.openingDeadlineMs,
     );
   }
 

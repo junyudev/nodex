@@ -92,9 +92,13 @@ import {
 import { ProjectRuntimeLifecycleRuntime } from "../host-runtime/ProjectRuntimeLifecycleRuntime";
 import type { ProjectWorkspaceApplyInput } from "../core-client/types";
 import { CoreModuleResponseError } from "../core-client/core-client";
-import { isRetryableCoreTransportError } from "../core-client/document-session-error";
 import { CoreResponseError } from "../core-client/core-response-error";
-import { CoreHttpError, CoreRateLimitError, CoreTransportError } from "../core-client/local-http";
+import {
+  CoreHttpError,
+  CoreRateLimitError,
+  CoreTransportError,
+  isRetryableCoreTransportError,
+} from "../core-client/local-http";
 import { CoreRuntimeError } from "../core-runtime/CoreRuntimeError";
 import { readActionableErrorMessage } from "../actionable-error-message";
 import { ProjectWorkspace } from "../project-application/ProjectWorkspace";

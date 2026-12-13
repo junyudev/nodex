@@ -225,6 +225,11 @@ export interface DocumentLiveRepair {
   readonly reason: "receiver_lagged" | "payload_unavailable" | "identity_changed" | "event_gap";
 }
 
+export interface CoreEventStreamOpenOptions {
+  /** How long a busy Core may take to accept the stream before this attempt is abandoned. */
+  readonly openingDeadlineMs?: number;
+}
+
 export interface CoreEventSubscription {
   readonly done: Promise<void>;
   close(): void;
@@ -425,6 +430,7 @@ export interface CoreClientPort {
     onCheckpoint: (checkpoint: CoreStreamCheckpoint) => void,
     onResyncRequired?: (event: CoreEventReplayRequired) => void,
     signal?: AbortSignal,
+    options?: CoreEventStreamOpenOptions,
   ): Promise<CoreEventSubscription>;
   openProjectionEventStream(
     scopes: readonly ProjectionScope[],

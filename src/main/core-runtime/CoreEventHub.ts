@@ -7,6 +7,7 @@ import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import type {
   CoreEventEnvelope,
@@ -19,6 +20,8 @@ import { CoreAuthority, CoreSessionAccess } from "./CoreAuthority";
 import {
   classifyCoreOperationFailure,
   coreRuntimeError,
+  coreTruthLoss,
+  CoreTruthLoss,
   type CoreRuntimeError,
 } from "./CoreRuntimeError";
 
@@ -81,6 +84,22 @@ const isOpeningFailure = (error: CoreRuntimeError): boolean =>
     error.operation === "health" ||
     error.operation === "authority.recover");
 
+const OPENING_PATIENCE_BASE_MS = 5_000;
+const OPENING_PATIENCE_CAP_MS = 60_000;
+
+/**
+ * A busy Core may need longer than the liveness deadline to accept the stream. Each consecutive
+ * late answer doubles the next attempt's patience, so the tail reconnects on a slow machine
+ * instead of abandoning every attempt at the same deadline.
+ */
+export const openingDeadlineFor = (lateOpenings: number): number | undefined =>
+  lateOpenings <= 0
+    ? undefined
+    : Math.min(OPENING_PATIENCE_CAP_MS, OPENING_PATIENCE_BASE_MS * 2 ** lateOpenings);
+
+/** The stream stops only when Core truth is lost or the authority itself has closed. */
+type TerminalStreamFailure = CoreTruthLoss | CoreRuntimeError;
+
 export const live = (
   options: CoreEventHubOptions,
 ): Layer.Layer<
@@ -103,6 +122,7 @@ export const live = (
       const inboundCapacity = Math.max(1, Math.floor(options.inboundCapacity ?? 2_048));
       const callbackRuntime = yield* FiberSet.makeRuntime<never, void, never>();
       const connectionAttempt = yield* Ref.make(0);
+      const lateOpenings = yield* Ref.make(0);
 
       yield* Effect.addFinalizer(() => SubscriptionRef.set(connection, { kind: "stopped" }));
 
@@ -169,6 +189,7 @@ export const live = (
               );
             };
             const after = yield* Ref.get(cursor);
+            const openingDeadlineMs = openingDeadlineFor(yield* Ref.get(lateOpenings));
             const subscription = yield* Effect.acquireRelease(
               access.use("events.open", (client, signal) =>
                 client.openEventStream(
@@ -177,6 +198,7 @@ export const live = (
                   (checkpoint) => enqueue({ kind: "checkpoint", value: checkpoint }),
                   (boundary) => enqueue({ kind: "resync", value: boundary }),
                   signal,
+                  openingDeadlineMs === undefined ? undefined : { openingDeadlineMs },
                 ),
               ),
               (active) => Effect.sync(() => active.close()),
@@ -185,6 +207,7 @@ export const live = (
             yield* Deferred.succeed(opened, subscription);
             const handshake = yield* access.handshake;
             yield* Ref.set(connectionAttempt, 0);
+            yield* Ref.set(lateOpenings, 0);
             yield* SubscriptionRef.set(connection, {
               kind: "ready",
               generation: handshake.generation.start_nonce,
@@ -230,6 +253,11 @@ export const live = (
             : Effect.void
           ).pipe(
             Effect.andThen(
+              input.operation === "events.open" && input.reason === "unresponsive"
+                ? Ref.update(lateOpenings, (count) => count + 1)
+                : Effect.void,
+            ),
+            Effect.andThen(
               Ref.updateAndGet(connectionAttempt, (attempt) => attempt + 1).pipe(
                 Effect.flatMap((attempt) =>
                   SubscriptionRef.set(connection, { kind: "backing-off", attempt, error: input }),
@@ -240,28 +268,39 @@ export const live = (
         ),
       );
       const retryDelay = Duration.fromInputUnsafe(options.retryBase ?? "250 millis");
+      const retryCap = Duration.fromInputUnsafe(options.retryCap ?? "5 seconds");
+      const backoff = (attempt: number) =>
+        Duration.min(Duration.times(retryDelay, 2 ** Math.max(0, attempt - 1)), retryCap);
       const cycle = runPhysical().pipe(
         Effect.retry(openingPolicy),
-        Effect.catch((error) => {
-          if (!error.retryable) return Effect.fail(error);
+        Effect.catch((error): Effect.Effect<void, TerminalStreamFailure> => {
+          const loss = coreTruthLoss(error);
+          if (loss) return Effect.fail(loss);
+          if (error.reason === "closed") return Effect.fail(error);
+          // Anything else, including a rejected request, degrades the tail rather than the
+          // application: keep reopening from the durable cursor with growing backoff.
           return Ref.updateAndGet(connectionAttempt, (attempt) => attempt + 1).pipe(
-            Effect.flatMap((attempt) =>
+            Effect.tap((attempt) =>
               SubscriptionRef.set(connection, { kind: "backing-off", attempt, error }),
             ),
-            Effect.andThen(
+            Effect.flatMap((attempt) =>
               Effect.sleep(
-                error.cause instanceof CoreRateLimitError ? error.cause.retryAfterMs : retryDelay,
+                error.cause instanceof CoreRateLimitError
+                  ? error.cause.retryAfterMs
+                  : backoff(attempt),
               ),
             ),
           );
         }),
       );
       const supervisor = Effect.forever(cycle).pipe(
-        Effect.catch((error) =>
-          SubscriptionRef.set(connection, { kind: "failed", error }).pipe(
-            Effect.andThen(authority.failApplication(error)),
-            Effect.asVoid,
-          ),
+        Effect.catch((terminal) =>
+          Schema.is(CoreTruthLoss)(terminal)
+            ? SubscriptionRef.set(connection, { kind: "failed", error: terminal.error }).pipe(
+                Effect.andThen(authority.failApplication(terminal)),
+                Effect.asVoid,
+              )
+            : SubscriptionRef.set(connection, { kind: "stopped" }),
         ),
       );
       yield* Effect.forkScoped(supervisor);

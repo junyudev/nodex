@@ -4,7 +4,15 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { coreRuntimeError } from "../core-runtime/CoreRuntimeError";
+import {
+  coreRuntimeError,
+  CoreTruthLoss,
+  type CoreRuntimeError,
+} from "../core-runtime/CoreRuntimeError";
+
+/** Drives the Space's terminal fence directly, as a lost-truth stream would. */
+const lostTruth = (error: CoreRuntimeError) =>
+  new CoreTruthLoss({ evidence: "canonical-delivery", error });
 import { CoreAuthority, CoreSessionAccess } from "../core-runtime/CoreAuthority";
 import { CoreModuleResponseError } from "../core-client/core-client";
 import { RemoteAccessWithdrawnError } from "../core-client/remote-http";
@@ -377,7 +385,13 @@ describe("SpaceConnectionRegistry", () => {
           "access-revoked",
         );
         yield* Context.get(context, CoreAuthority).failApplication(
-          coreRuntimeError({ operation: "late-events", reason: "transport-loss", retryable: true }),
+          lostTruth(
+            coreRuntimeError({
+              operation: "late-events",
+              reason: "transport-loss",
+              retryable: true,
+            }),
+          ),
         );
         assert.strictEqual(
           (yield* SubscriptionRef.get(registry.summaries))[1]?.availability,
@@ -515,12 +529,14 @@ describe("SpaceConnectionRegistry", () => {
       for (const status of [401, 403, 409, 429]) {
         assert.strictEqual(
           yield* Context.get(connection, CoreAuthority).failApplication(
-            coreRuntimeError({
-              operation: "stream-admission",
-              reason: "operation",
-              retryable: false,
-              cause: new CoreHttpError(status, "Operation refused"),
-            }),
+            lostTruth(
+              coreRuntimeError({
+                operation: "stream-admission",
+                reason: "operation",
+                retryable: false,
+                cause: new CoreHttpError(status, "Operation refused"),
+              }),
+            ),
           ),
           false,
         );
@@ -540,17 +556,19 @@ describe("SpaceConnectionRegistry", () => {
       }
       assert.strictEqual(
         yield* Context.get(connection, CoreAuthority).failApplication(
-          coreRuntimeError({
-            operation: "stale-fence",
-            reason: "delivery",
-            retryable: false,
-            cause: new CoreModuleResponseError({
-              code: "stale_store_epoch",
-              message: "Another Store epoch",
+          lostTruth(
+            coreRuntimeError({
+              operation: "stale-fence",
+              reason: "delivery",
               retryable: false,
-              recovery: { kind: "current_store_epoch", store_epoch: "different" },
+              cause: new CoreModuleResponseError({
+                code: "stale_store_epoch",
+                message: "Another Store epoch",
+                retryable: false,
+                recovery: { kind: "current_store_epoch", store_epoch: "different" },
+              }),
             }),
-          }),
+          ),
         ),
         false,
       );

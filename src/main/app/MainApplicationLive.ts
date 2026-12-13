@@ -38,6 +38,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -125,6 +126,10 @@ const runtimeError = (operation: string, cause: unknown) =>
   new MainApplicationError({ phase: "startup", operation, cause });
 
 const applicationLogger = getLogger({ subsystem: "app" });
+const relayRetrySchedule = Schedule.min([
+  Schedule.exponential("1 second"),
+  Schedule.spaced("30 seconds"),
+]).pipe(Schedule.jittered);
 
 /**
  * Process-scoped host services shared by Terminals, Agents and provider probes. They belong to
@@ -298,16 +303,33 @@ export const live: Layer.Layer<
               if (state.kind !== "ready") return;
               const scope = yield* Scope.fork(runtimeScope);
               relay = { generation: state.generation, scope };
-              yield* startHostRelay({
-                coreHome: config.nodexHome,
-                instance: randomUUID(),
-                host: relayHost,
-                // Recovery outlives the retiring relay Scope, and publishes a new generation before registration.
-                onFailure: () =>
-                  authority.retry.pipe(Effect.ignore, Effect.forkIn(runtimeScope), Effect.asVoid),
-              }).pipe(
-                Scope.provide(scope),
-                Effect.mapError((cause) => runtimeError("phone-relay", cause)),
+              // Member access is a capability of a live Core, not a condition for running: a relay
+              // that cannot register yet (for example while Core is busy) keeps retrying in its
+              // generation's Scope and never stops the application.
+              const attempt = Effect.gen(function* () {
+                const attemptScope = yield* Scope.fork(scope);
+                yield* startHostRelay({
+                  coreHome: config.nodexHome,
+                  instance: randomUUID(),
+                  host: relayHost,
+                  // Recovery outlives the retiring relay Scope, and publishes a new generation before registration.
+                  onFailure: () =>
+                    authority.retry.pipe(Effect.ignore, Effect.forkIn(runtimeScope), Effect.asVoid),
+                }).pipe(
+                  Scope.provide(attemptScope),
+                  Effect.onError(() => Scope.close(attemptScope, Exit.void)),
+                );
+              });
+              yield* attempt.pipe(
+                Effect.tapCause((cause) =>
+                  Effect.sync(() =>
+                    applicationLogger.warn("Member access relay could not start; retrying", {
+                      cause,
+                    }),
+                  ),
+                ),
+                Effect.retry(relayRetrySchedule),
+                Effect.forkIn(scope),
               );
             }),
           ),
