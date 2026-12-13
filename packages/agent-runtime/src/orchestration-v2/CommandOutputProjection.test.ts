@@ -1,3 +1,7 @@
+import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { assert, it } from "@effect/vitest";
 import {
   EventId,
@@ -179,4 +183,80 @@ it.effect("bounds an oversized output in both the event and the projection", () 
     assert.equal(rows[0]?.decompressed, eventOutput);
     assert.equal(rows[0]?.output_bytes, Buffer.byteLength(eventOutput));
   }).pipe(Effect.provide(Layer.fresh(layerTest))),
+);
+
+/**
+ * WAL frames one command update costs, with its event, on a store that already holds a few hundred
+ * items. Each frame is a 4 KiB page the commit writes, and a checkpoint writes it again. Rewriting
+ * every column cost 27.6 frames here; writing only the columns that changed costs 20.5. The gate
+ * fails when an update starts writing more pages; lower it when work is removed.
+ */
+const MAX_WAL_FRAMES_PER_COMMAND_UPDATE = 21;
+
+it.effect("writes only the pages a command update changes", () =>
+  Effect.gen(function* () {
+    const directory = yield* Effect.acquireRelease(
+      Effect.sync(() => mkdtempSync(join(tmpdir(), "nodex-item-writes-"))),
+      (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
+    );
+    const dbPath = join(directory, "runtime.sqlite");
+    const database = SqlitePersistence.layerFromPathWithoutSearch(dbPath);
+    const fileStores = Layer.mergeAll(
+      database,
+      EventStore.layer.pipe(Layer.provideMerge(database)),
+      ProjectionStore.layer.pipe(Layer.provideMerge(database)),
+    );
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const sink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:write-cost");
+      const item = (index: number, status: "running" | "completed", output: string) => {
+        const event = commandItem(threadId, now, index, output);
+        if (event.type !== "turn-item.updated" || event.payload.type !== "command_execution")
+          throw new Error("expected a command item");
+        return {
+          ...event,
+          id: EventId.make(`event:${threadId}:command:${index}:${status}`),
+          payload: {
+            ...event.payload,
+            id: TurnItemId.make(`turn-item:${threadId}:command:${index}`),
+            ordinal: index,
+            status,
+          },
+        } satisfies OrchestrationV2DomainEvent;
+      };
+      yield* sink.write({ events: [threadCreated(makeThread(threadId, now), now)] });
+      const ITEMS = 300;
+      for (let start = 0; start < ITEMS; start += 50)
+        yield* sink.write({
+          events: Array.from({ length: 50 }, (_, offset) =>
+            item(start + offset, "running", "line\n".repeat(40)),
+          ),
+        });
+
+      yield* sql`PRAGMA wal_autocheckpoint = 0`;
+      yield* sql`PRAGMA wal_checkpoint(TRUNCATE)`;
+      const walFrames = () =>
+        Math.max(
+          0,
+          Math.floor(
+            ((statSync(`${dbPath}-wal`, { throwIfNoEntry: false })?.size ?? 32) - 32) / (4096 + 24),
+          ),
+        );
+      const UPDATES = 100;
+      for (let update = 0; update < UPDATES; update += 1)
+        yield* sink.write({
+          events: [
+            item((update * 37) % ITEMS, "completed", `line\n`.repeat(40) + `done ${update}`),
+          ],
+        });
+      const perUpdate = walFrames() / UPDATES;
+      assert.isAtMost(perUpdate, MAX_WAL_FRAMES_PER_COMMAND_UPDATE);
+    }).pipe(
+      Effect.provide(
+        Layer.fresh(Layer.mergeAll(fileStores, EventSink.layer.pipe(Layer.provide(fileStores)))),
+      ),
+    );
+  }).pipe(Effect.scoped),
 );
