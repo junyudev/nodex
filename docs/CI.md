@@ -116,6 +116,19 @@ without rebuilding.
 These jobs use no signing credentials and publish neither a Release nor an
 update feed.
 
+`.github/workflows/windows-update-canary.yml` runs daily, or on dispatch with a
+`from` Nightly tag, on `windows-latest`. It takes the path a person takes against
+published builds: it installs the newest older Nightly whose Component pins
+differ from the update the live Nightly feed serves, starts it from its
+installation directory as the Start menu shortcut does, with the runner's default
+Profile, installs every Component, and chooses the Nightly channel. After a restart the app's own check downloads
+the update and prepares the changed Components; the canary requires them in the
+Component store and named in `next.json` before Restart to update. The updated
+app must relaunch once and use those same Component directories without a
+download. Desktop Tools must register the browser extension's native host for
+Chrome and Edge, withdraw it when turned off, and register it again when turned
+back on. The job uploads its result and the Profile's logs.
+
 The packaged probe requires the exact Electron host's ready isolated-run claim,
 a compatible Core descriptor with a named-pipe endpoint, the installed Core's
 artifact digest, a successful authenticated Core handshake, and a completed Agent
