@@ -1553,8 +1553,16 @@ fn compatibility_policy_reuses_while_electron_artifact_policy_replaces_without_a
     if cfg!(windows) {
         // Windows refuses to move a directory while a running image inside it is open, but
         // permits renaming the image itself; an update retires the old executable this way.
-        fs::rename(&old_executable, old_executable.with_extension("retired"))
-            .expect("retire the running Core executable after update");
+        // A system scanner can briefly hold a newly started image without sharing deletion.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while let Err(error) = fs::rename(&old_executable, old_executable.with_extension("retired"))
+        {
+            assert!(
+                error.raw_os_error() == Some(32) && Instant::now() < deadline,
+                "retire the running Core executable after update: {error}"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
     } else {
         fs::remove_dir_all(&old_bundle).expect("delete old app bundle after update");
     }
