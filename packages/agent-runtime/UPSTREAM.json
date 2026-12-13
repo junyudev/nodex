@@ -23,6 +23,34 @@
     {
       "revision": "e82f9db23ffa33645ca250d5a79c5d903de68643",
       "scope": "WAL checkpoints on a separate connection with a writer backstop, notified once per 50 ms of writer replies"
+    },
+    {
+      "revision": "bb29ca114e81230b0cb3f762c6ca2cea89bb5b89",
+      "scope": "Provider stream snapshots share the writer's commits; other stream items run after their stream's queued snapshots"
+    },
+    {
+      "revision": "e89abadaee70e0d73fb19a5ce40a686b1a92310e",
+      "scope": "Held assistant paragraphs land as items of their provider stream"
+    },
+    {
+      "revision": "c7ce74fce68c716c1a02051fa7c003e3802351ce",
+      "scope": "Per-Thread write barrier for queued snapshots, a savepoint per snapshot, and one projection cursor and Thread touch per transaction"
+    },
+    {
+      "revision": "db51b6719f116de156401ed264b5d732f35b2c93",
+      "scope": "Backlog ranking of provider streams, without viewed-Thread focus, and coalescing of superseded snapshots"
+    },
+    {
+      "revision": "eeb19512f0c3b0de5068951545f723e79e8bfe37",
+      "scope": "A slow shared commit splits only for a write that needs none of its remaining snapshots"
+    },
+    {
+      "revision": "9d7da29c4efe9427d39bfc09c3d117cb31095297",
+      "scope": "Snapshots the paragraph filter will hold run outside the shared commit"
+    },
+    {
+      "revision": "5d707e4522780a8a467f1514d6888f6b7ee419b3",
+      "scope": "Shared commits trace outside the span that built their writer"
     }
   ]
 }
