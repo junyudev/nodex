@@ -33,7 +33,7 @@ import {
   PENDING_MESSAGE_DELIVERY_PREDICATE,
 } from "./MessageDelivery.ts";
 import { projectTurnItemForWire, projectThreadProjectionForWire } from "./WireProjection.ts";
-import { splitCommandOutput } from "./commandOutputStorage.ts";
+import { splitCommandOutput, type CompressedCommandOutput } from "./commandOutputStorage.ts";
 import {
   encodeTextChunk,
   isTurnItemText,
@@ -2514,6 +2514,27 @@ function parseEncodedPayload(json: string): Record<string, unknown> {
   return JSON.parse(json) as Record<string, unknown>;
 }
 
+/** One turn item row as the projection stores it; command output is compressed separately. */
+interface TurnItemRow {
+  readonly turn_item_id: string;
+  readonly thread_id: string;
+  readonly run_id: string | null;
+  readonly node_id: string | null;
+  readonly provider_thread_id: string | null;
+  readonly provider_turn_id: string | null;
+  readonly parent_item_id: string | null;
+  readonly ordinal: number;
+  readonly type: string;
+  readonly status: string;
+  readonly updated_at: string;
+  readonly historical_text_bytes: number;
+  readonly native_attachment_allowance: number;
+  readonly text_length: number | null;
+  readonly text_json_bytes: number;
+  readonly payload_json: string;
+  readonly output: CompressedCommandOutput | null;
+}
+
 function stringField(payload: Record<string, unknown>, field: string): string {
   const value = payload[field];
   return typeof value === "string" ? value : String(value);
@@ -3330,6 +3351,49 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         `,
         { discard: true },
       );
+
+    /**
+     * Inserts a turn item, or assigns only the columns whose values changed. Nearly every column
+     * of this table feeds an index, and SQLite rewrites an index entry whenever its column is
+     * assigned, even to the same value. An update that only moves `status` and the payload
+     * therefore leaves the ordinal, run, node and provider indexes untouched, and an update that
+     * changes nothing writes nothing.
+     */
+    const writeTurnItemRow = Effect.fnUntraced(function* (row: TurnItemRow) {
+      const { output, ...columns } = row;
+      const current = yield* sql<Omit<TurnItemRow, "output"> & { readonly text_revision: number }>`
+        SELECT turn_item_id, thread_id, run_id, node_id, provider_thread_id, provider_turn_id,
+          parent_item_id, ordinal, type, status, updated_at, historical_text_bytes,
+          native_attachment_allowance, text_length, text_json_bytes, payload_json, text_revision
+        FROM orchestration_v2_projection_turn_items
+        WHERE turn_item_id = ${row.turn_item_id}
+      `;
+      const existing = current[0];
+      if (existing === undefined) {
+        yield* sql`INSERT INTO orchestration_v2_projection_turn_items ${sql.insert({
+          ...columns,
+          output_zstd: output?.zstd ?? null,
+          output_bytes: output?.bytes ?? 0,
+        })}`;
+        return;
+      }
+      const changed: Record<string, unknown> = {};
+      for (const [column, value] of Object.entries(columns) as Array<
+        [keyof typeof columns, unknown]
+      >)
+        if (existing[column] !== value) changed[column] = value;
+      // A snapshot without output never erases the output already stored.
+      if (output !== null) {
+        changed.output_zstd = output.zstd;
+        changed.output_bytes = output.bytes;
+      }
+      // Every write of a text item is a new text revision, as appends are.
+      if (existing.text_length !== null || row.text_length !== null)
+        changed.text_revision = existing.text_revision + 1;
+      if (Object.keys(changed).length === 0) return;
+      yield* sql`UPDATE orchestration_v2_projection_turn_items SET ${sql.update(changed)}
+        WHERE turn_item_id = ${row.turn_item_id}`;
+    });
 
     const apply: ProjectionStoreV2Shape["apply"] = (event) =>
       Effect.gen(function* () {
@@ -4247,71 +4311,25 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               event.payload.type === "user_message"
                 ? attachmentTokenAllowance(event.payload.attachments)
                 : 0;
-            yield* sql`
-              INSERT INTO orchestration_v2_projection_turn_items (
-                turn_item_id,
-                thread_id,
-                run_id,
-                node_id,
-                provider_thread_id,
-                provider_turn_id,
-                parent_item_id,
-                ordinal,
-                type,
-                status,
-                updated_at,
-                historical_text_bytes,
-                native_attachment_allowance,
-                output_zstd,
-                output_bytes,
-                text_length,
-                text_json_bytes,
-                payload_json
-              )
-              VALUES (
-                ${event.payload.id},
-                ${event.payload.threadId},
-                ${event.payload.runId},
-                ${event.payload.nodeId},
-                ${event.payload.providerThreadId},
-                ${event.payload.providerTurnId},
-                ${event.payload.parentItemId},
-                ${event.payload.ordinal},
-                ${event.payload.type},
-                ${event.payload.status},
-                ${stringField(payload, "updatedAt")},
-                ${historicalTextBytes},
-                ${nativeAttachmentAllowance},
-                ${stored.output?.zstd ?? null},
-                ${stored.output?.bytes ?? 0},
-                ${stream?.length ?? null},
-                ${Buffer.byteLength(chunk)},
-                ${payloadJson}
-              )
-              ON CONFLICT(turn_item_id)
-              DO UPDATE SET
-                thread_id = excluded.thread_id,
-                run_id = excluded.run_id,
-                node_id = excluded.node_id,
-                provider_thread_id = excluded.provider_thread_id,
-                provider_turn_id = excluded.provider_turn_id,
-                parent_item_id = excluded.parent_item_id,
-                ordinal = excluded.ordinal,
-                type = excluded.type,
-                status = excluded.status,
-                updated_at = excluded.updated_at,
-                historical_text_bytes = excluded.historical_text_bytes,
-                native_attachment_allowance = excluded.native_attachment_allowance,
-                -- A snapshot without output never erases the output already stored.
-                output_zstd = COALESCE(excluded.output_zstd, output_zstd),
-                output_bytes = CASE WHEN excluded.output_zstd IS NULL THEN output_bytes
-                  ELSE excluded.output_bytes END,
-                text_revision = text_revision + CASE
-                  WHEN text_length IS NOT NULL OR excluded.text_length IS NOT NULL THEN 1 ELSE 0 END,
-                text_length = excluded.text_length,
-                text_json_bytes = excluded.text_json_bytes,
-                payload_json = excluded.payload_json
-            `;
+            yield* writeTurnItemRow({
+              turn_item_id: event.payload.id,
+              thread_id: event.payload.threadId,
+              run_id: event.payload.runId,
+              node_id: event.payload.nodeId,
+              provider_thread_id: event.payload.providerThreadId ?? null,
+              provider_turn_id: event.payload.providerTurnId,
+              parent_item_id: event.payload.parentItemId,
+              ordinal: event.payload.ordinal,
+              type: event.payload.type,
+              status: event.payload.status,
+              updated_at: stringField(payload, "updatedAt"),
+              historical_text_bytes: historicalTextBytes,
+              native_attachment_allowance: nativeAttachmentAllowance,
+              text_length: stream?.length ?? null,
+              text_json_bytes: Buffer.byteLength(chunk),
+              payload_json: payloadJson,
+              output: stored.output,
+            });
             if (stream !== null) {
               yield* sql`DELETE FROM orchestration_v2_projection_turn_item_text_chunks
                 WHERE item_id = ${event.payload.id}`;

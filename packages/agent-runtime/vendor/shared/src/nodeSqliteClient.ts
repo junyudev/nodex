@@ -178,6 +178,15 @@ const hasLargeBinding = (params: ReadonlyArray<unknown>): boolean => {
   }
 };
 
+/**
+ * Every connection keeps statement journals and sort spills in memory: on disk they are files
+ * created and unlinked per statement, which wrote over a quarter of the execution store's bytes.
+ * The WAL is copied back into the database once it holds about 32 MiB (the size it is truncated
+ * to), so a page rewritten by many commits is written to the database once per checkpoint, not
+ * once per thousand pages of WAL.
+ */
+const CONNECTION_PRAGMAS = "PRAGMA temp_store = MEMORY; PRAGMA wal_autocheckpoint = 8192;";
+
 const defineStoredTextFunctions = (db: NodeSqlite.DatabaseSync) => {
   // The read-only worker also registers this function when opening its connection.
   db.function("zstd_text", { deterministic: true }, (value) =>
@@ -202,6 +211,7 @@ try {
     value === null ? null : zstdDecompressSync(value).toString("utf8"),
   );
   next.exec("PRAGMA cache_size = -" + workerData.cacheKiB + ";");
+  next.exec(workerData.connectionPragmas);
   if (reading) {
     next.exec("PRAGMA busy_timeout = 5000;");
     // Without WAL a reader's shared lock blocks the writer's commits, so refuse.
@@ -347,6 +357,7 @@ const startConnectionWorker = (
       allowExtension: options.allowExtension ?? false,
       prepareCacheSize: options.prepareCacheSize ?? 200,
       cacheKiB: CACHE_KIB[role],
+      connectionPragmas: CONNECTION_PRAGMAS,
     },
   });
   let announce: (startup: WorkerStartup) => void = () => {};
@@ -605,6 +616,7 @@ const make = Effect.fn("makeWithDatabase")(function* (
           allowExtension: options.allowExtension ?? false,
         });
         defineStoredTextFunctions(opened);
+        opened.exec(CONNECTION_PRAGMAS);
         return opened;
       },
       catch: (cause) =>
