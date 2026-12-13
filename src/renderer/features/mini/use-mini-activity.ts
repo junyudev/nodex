@@ -11,6 +11,8 @@ import { companion, miniHost, MiniCompanionError } from "./mini-host";
 import {
   miniActivityIsNews,
   miniCards,
+  miniRememberDismissals,
+  miniSeenTurns,
   miniStartSettled,
   type MiniCard,
   type MiniDismissal,
@@ -117,6 +119,7 @@ export function useMiniActivity() {
   });
   const [seen, setSeen] = useState(NOTHING_SEEN);
   useEffect(() => miniHost.onSeen(({ sessionIds }) => setSeen(new Set(sessionIds))), []);
+  const inboxItems = inbox.data?.items ?? NO_INBOX;
   const [glanceStore] = useState(() =>
     createMiniGlanceStore({ onAction: (action) => recordReadback("mini", action) }),
   );
@@ -124,6 +127,20 @@ export function useMiniActivity() {
   useEffect(() => miniHost.onReadback(glanceStore.apply), [glanceStore]);
   const dismissed = usePersistedAtomValue(dismissedAtom).value;
   const writeDismissed = useSetPersistedAtom(dismissedAtom);
+  /** Keeps these cards away until they change. */
+  const remember = (entries: readonly MiniDismissal[]) =>
+    void writeDismissed((current) =>
+      miniRememberDismissals(current, entries, DISMISSED_LIMIT),
+    ).catch(() => undefined);
+  // A Turn whose chat is in front of the person is seen as it stands, also one that changes while
+  // they look, as a chat's news is read; its card stays away once they look elsewhere.
+  useEffect(() => {
+    const seenTurns = miniSeenTurns(inboxItems, seen);
+    if (seenTurns.length === 0) return;
+    void writeDismissed((current) =>
+      miniRememberDismissals(current, seenTurns, DISMISSED_LIMIT),
+    ).catch(() => undefined);
+  }, [inboxItems, seen, writeDismissed]);
   const starts = usePersistedAtomValue(startsAtom);
   const writeStarts = useSetPersistedAtom(startsAtom);
   const updateStart = (sessionId: string, change: (start: MiniStart) => MiniStart) =>
@@ -225,7 +242,7 @@ export function useMiniActivity() {
       miniCards({
         chats: chats.data?.items ?? NO_CHATS,
         chatsReadAt: chats.dataUpdatedAt,
-        inbox: inbox.data?.items ?? NO_INBOX,
+        inbox: inboxItems,
         starts: starts.value,
         glances,
         dismissed,
@@ -235,7 +252,7 @@ export function useMiniActivity() {
     [
       chats.data,
       chats.dataUpdatedAt,
-      inbox.data,
+      inboxItems,
       starts.value,
       glances,
       dismissed,
@@ -252,17 +269,22 @@ export function useMiniActivity() {
     glances,
     expireGlance: (id: string) => glanceStore.close(id, "expired"),
     /**
-     * What the person did from a card. For a glance, opening the chat or replying to it lets it go,
-     * and Stop is noted; other cards keep their own lifecycle.
+     * What the person did from a card. Opening or answering a Page Turn, or a glance, lets its card
+     * go until it changes, and a glance's Stop is noted; a chat's news is read once opened.
      */
     acted: (card: MiniCard, action: "opened" | "replied" | "stopped") => {
+      // A Turn opened or answered from Mini is in hand, wherever it leads.
+      if (card.kind === "turn") {
+        if (action !== "stopped") remember([card]);
+        return;
+      }
       if (card.kind !== "chat" || !card.glance) return;
       if (action === "stopped") glanceStore.stopped(card.glance.id);
       else glanceStore.close(card.glance.id, action);
     },
     /** The chats and Inbox rows Mini follows, as last read. */
     chats: chats.data?.items ?? NO_CHATS,
-    inbox: inbox.data?.items ?? NO_INBOX,
+    inbox: inboxItems,
     /** Null until read, so a stored Project is never taken for one that is gone. */
     projects: projects.data?.projects ?? null,
     loaded: chats.isSuccess && inbox.isSuccess,
@@ -298,12 +320,8 @@ export function useMiniActivity() {
         );
         return;
       }
-      // A Page Turn stays the person's move; its card stays away until the Turn changes.
-      void writeDismissed((current) =>
-        [...current.filter((entry) => entry.key !== card.key), card]
-          .slice(-DISMISSED_LIMIT)
-          .map(({ key, version }) => ({ key, version })),
-      ).catch(() => undefined);
+      // A Page Turn stays the person's move in the Inbox; its card stays away until it changes.
+      remember([card]);
     },
     /**
      * Starts a chat: the start is stored first, so the caller may clear its draft once this

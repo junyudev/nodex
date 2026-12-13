@@ -217,8 +217,7 @@ export function miniCards(input: {
     if (entry.turn.chatSessionId) turnSessions.add(entry.turn.chatSessionId);
     cards.push({
       kind: "turn",
-      key: `turn:${entry.pageId}:${entry.turn.episode}`,
-      version: `${turnReason}:${entry.turn.since}`,
+      ...turnIdentity(entry, turnReason),
       entryId: entry.id,
       pageId: entry.pageId,
       episode: entry.turn.episode,
@@ -308,6 +307,44 @@ export function miniCards(input: {
       ),
     working: working.filter(unseen).sort((left, right) => right.activityAt - left.activityAt),
   };
+}
+
+/** Which Turn episode a card is, and how it stands: a dismissal holds until the Turn moves on. */
+const turnIdentity = (entry: TurnEntry, reason: MiniTurnReason): MiniDismissal => ({
+  key: `turn:${entry.pageId}:${entry.turn.episode}`,
+  version: `${reason}:${entry.turn.since}`,
+});
+
+/**
+ * The Page Turns the person is seeing now, as they stand: those whose chat is in front of them. A
+ * Turn seen is no longer news, as a chat seen is not; its card stays away until the Turn moves on,
+ * while the Turn itself stays their move in the Inbox.
+ */
+export function miniSeenTurns(
+  inbox: readonly InboxEntry[],
+  seen: ReadonlySet<string>,
+): MiniDismissal[] {
+  return Array.from(miniTurns(inbox)).flatMap(([entry, reason]) =>
+    entry.turn.chatSessionId !== null && seen.has(entry.turn.chatSessionId)
+      ? [turnIdentity(entry, reason)]
+      : [],
+  );
+}
+
+/** Remembers cards as they stand now, newest last and bounded; nothing new keeps the list as is. */
+export function miniRememberDismissals(
+  current: readonly MiniDismissal[],
+  entries: readonly MiniDismissal[],
+  limit: number,
+): readonly MiniDismissal[] {
+  const fresh = entries.filter(
+    (entry) => !current.some((kept) => kept.key === entry.key && kept.version === entry.version),
+  );
+  if (fresh.length === 0) return current;
+  const replaced = new Set(fresh.map((entry) => entry.key));
+  return [...current.filter((kept) => !replaced.has(kept.key)), ...fresh]
+    .slice(-limit)
+    .map(({ key, version }) => ({ key, version }));
 }
 
 function firstLine(text: string): string | null {

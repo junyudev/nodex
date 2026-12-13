@@ -91,8 +91,9 @@ their usual rules. When Mini is focused, shown only by its shortcut, or the scre
 is locked, the usual desktop rules apply. Phone delivery follows its own presence
 and notification rules.
 Mini's cards follow the same [presence](#presence): a chat seen on this desktop has
-no card, and what a seen chat asked or how its Run ended stays off Mini until the
-chat asks or ends again; see [Mini cards](mini-behavior.md#cards).
+no card, what a seen chat asked or how its Run ended stays off Mini until the chat
+asks or ends again, and a Page Turn whose chat was seen stays off Mini until the
+Turn moves on; see [Mini cards](mini-behavior.md#cards).
 
 ## Presence
 

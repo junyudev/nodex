@@ -49,7 +49,9 @@ you, a Turn that is your move, and what each action does read exactly as they do
 - What a chat asked, and how its Run ended, is news until you have seen it: in Nodex, on your
   phone, or by dismissing its card, as the chat list's unread state tells. Once seen, its card
   stays away until the chat asks or ends again, even while its question still waits in the chat.
-  A Page Turn's card comes back, until the Turn moves on, since it is your move in the Inbox.
+- A Page Turn is news the same way until you have seen it: by seeing its chat in Nodex, or by
+  opening, answering or dismissing its card. Its card then stays away until the Turn moves on,
+  while the Turn itself stays your move in the Inbox. A Turn without a chat is seen from its card.
 - Work under way is not news either, however long it runs: beyond a glance, it is a row in the
   unfolded list, with the chat's title and Project, while the chat works and you are not looking
   at it.

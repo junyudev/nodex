@@ -8,6 +8,8 @@ import {
   miniAttentionCount,
   miniCards,
   miniCoverage,
+  miniRememberDismissals,
+  miniSeenTurns,
   miniStartSettled,
   miniStatus,
   type MiniDismissal,
@@ -234,6 +236,27 @@ describe("miniCards", () => {
     expect(cardsOf({ chats: [asked] })).toEqual([
       expect.objectContaining({ key: "chat:asked", tone: "attention" }),
     ]);
+  });
+
+  it("keeps a Page Turn away once its chat is seen, until the Turn moves on", () => {
+    const review = turn("p1", "review", { chatSessionId: "watched" });
+    const elsewhere = turn("p2", "question", { chatSessionId: "other" });
+    const seenTurns = miniSeenTurns([review, elsewhere], new Set(["watched"]));
+    expect(seenTurns).toEqual([
+      { key: "turn:p1:p1-1", version: "review:2026-11-27T10:00:00.000Z" },
+    ]);
+    const dismissed = miniRememberDismissals([], seenTurns, 200);
+    // Looking elsewhere, the seen Turn stays away; the Turn the person has not seen stays.
+    expect(cardsOf({ inbox: [review, elsewhere], dismissed }).map((card) => card.key)).toEqual([
+      "turn:p2:p2-1",
+    ]);
+    const replied = turn("p1", "reply", {
+      chatSessionId: "watched",
+      since: "2026-11-27T11:00:00.000Z",
+    });
+    expect(cardsOf({ inbox: [replied], dismissed })).toHaveLength(1);
+    // Seeing it again as it stands remembers nothing new.
+    expect(miniRememberDismissals(dismissed, seenTurns, 200)).toBe(dismissed);
   });
 
   it("never repeats a chat in front of the person, nor a Page Turn about it", () => {
