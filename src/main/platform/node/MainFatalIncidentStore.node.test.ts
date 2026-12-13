@@ -1,7 +1,17 @@
 import { requiredNativeExecutable } from "../../../../scripts/testing/native-artifacts";
 import { verifyPrivatePaths } from "./private-filesystem";
 /* @effect-diagnostics preferSchemaOverJson:off -- Verifies the persisted incident JSON through the filesystem Adapter. */
-import { mkdtemp, readFile, readdir, rm, stat, symlink, mkdir, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  stat,
+  symlink,
+  mkdir,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -48,6 +58,8 @@ it.live(
   () =>
     Effect.gen(function* () {
       const home = yield* profile;
+      // A Profile home may be listable by other users; the diagnostics subtree stays private.
+      if (process.platform !== "win32") yield* Effect.promise(() => chmod(home, 0o755));
       const store = yield* MainFatalIncidentStore.pipe(
         Effect.provide(layerForHome(home, requiredNativeExecutable("core-server"))),
       );

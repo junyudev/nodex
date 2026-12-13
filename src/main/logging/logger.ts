@@ -103,8 +103,7 @@ function createLoggerConfig(input: {
   const configuredLogDir = environment.NODEX_LOG_DIR?.trim();
   const isTestRuntime = environment.NODE_ENV === "test" || environment.BUN_ENV === "test";
   const isPackagedRuntime = parseBooleanEnv(environment.NODEX_INTERNAL_APP_PACKAGED, false);
-  const defaultSinkEnabled = !isTestRuntime && !isPackagedRuntime;
-  const sinkLevels = resolveLogSinkLevels(environment);
+  const sinkLevels = resolveLogSinkLevels(environment, { packaged: isPackagedRuntime });
   const maxFileBytes = parseIntegerEnv(
     environment.NODEX_LOG_MAX_FILE_BYTES,
     DEFAULT_MAX_FILE_BYTES,
@@ -120,8 +119,12 @@ function createLoggerConfig(input: {
     consoleLevel: sinkLevels.console,
     fileLevel: sinkLevels.file,
     observerLevel: sinkLevels.observer,
-    consoleEnabled: parseBooleanEnv(environment.NODEX_LOG_CONSOLE, defaultSinkEnabled),
-    fileEnabled: parseBooleanEnv(environment.NODEX_LOG_FILE, defaultSinkEnabled),
+    consoleEnabled: parseBooleanEnv(
+      environment.NODEX_LOG_CONSOLE,
+      !isTestRuntime && !isPackagedRuntime,
+    ),
+    // Every non-test runtime keeps a bounded local record; packaged builds default to `warn`.
+    fileEnabled: parseBooleanEnv(environment.NODEX_LOG_FILE, !isTestRuntime),
     maxStringLength: parseIntegerEnv(environment.NODEX_LOG_MAX_STRING_LENGTH, 1_200, 80),
     maxArrayLength: parseIntegerEnv(environment.NODEX_LOG_MAX_ARRAY_LENGTH, 20, 1),
     maxObjectEntries: parseIntegerEnv(environment.NODEX_LOG_MAX_OBJECT_ENTRIES, 40, 1),

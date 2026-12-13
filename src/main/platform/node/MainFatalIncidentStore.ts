@@ -33,7 +33,10 @@ export class MainFatalIncidentStore extends Context.Service<
   }
 >()("nodex/main/platform/MainFatalIncidentStore") {}
 
-const requirePrivateDirectory = async (directory: string): Promise<void> => {
+const requireOwnedDirectory = async (
+  directory: string,
+  access: "private" | "owned",
+): Promise<void> => {
   await mkdir(directory, { mode: 0o700 }).catch((error: unknown) => {
     if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
   });
@@ -41,10 +44,10 @@ const requirePrivateDirectory = async (directory: string): Promise<void> => {
   if (
     !stats.isDirectory() ||
     stats.isSymbolicLink() ||
-    (process.platform !== "win32" && (stats.mode & 0o777) !== 0o700) ||
+    (access === "private" && process.platform !== "win32" && (stats.mode & 0o777) !== 0o700) ||
     (process.getuid && stats.uid !== process.getuid())
   ) {
-    throw new Error("Fatal incident directory must be private and owned");
+    throw new Error(`Fatal incident directory must be ${access}`);
   }
 };
 
@@ -94,11 +97,13 @@ const writeIncident = async (
   );
   if (bytes.byteLength > MAX_FATAL_INCIDENT_BYTES) throw new Error("Fatal incident exceeds budget");
 
-  await requirePrivateDirectory(nodexHome);
+  // The private diagnostics subtree protects the records. The Profile home only needs to be a
+  // real directory this user owns; its own mode belongs to whoever created the Profile.
+  await requireOwnedDirectory(nodexHome, "owned");
   const diagnostics = path.join(nodexHome, "diagnostics");
-  await requirePrivateDirectory(diagnostics);
+  await requireOwnedDirectory(diagnostics, "private");
   const directory = path.join(diagnostics, publication === "startup" ? "startup" : "fatal");
-  await requirePrivateDirectory(directory);
+  await requireOwnedDirectory(directory, "private");
   // The Profile's single Main process publishes one final exit. Recover unpublished
   // files left by a previous process so interrupted publication cannot grow retention.
   const publishedName = `${timestamp}-${incident.id}.json`;

@@ -82,11 +82,14 @@ Unpackaged non-test runtime defaults:
 Packaged runtime defaults:
 
 - console logging: disabled
-- file logging: disabled
+- file logging: enabled
+- file level: `warn`
+- observer level: `warn`
 
-Packaged builds therefore do not create backend log files by default. Logging can still be
-enabled for diagnostics by explicitly setting `NODEX_LOG_CONSOLE=true` or
-`NODEX_LOG_FILE=true`.
+Packaged builds keep a quiet local record of warnings and errors, under the same retention and
+byte budget, so a failure always leaves evidence on the computer where it happened. More detail
+can be enabled with `NODEX_LOG_FILE_LEVEL` or `NODEX_LOG_LEVEL`, and the file can be turned off
+with `NODEX_LOG_FILE=false`.
 
 Test runtime defaults:
 
@@ -120,7 +123,7 @@ Supported variables:
 - `NODEX_LOG_CONSOLE_LEVEL`
   - terminal threshold; default: `warn`
 - `NODEX_LOG_FILE_LEVEL`
-  - durable JSONL threshold; default: `info`
+  - durable JSONL threshold; default: `info`, or `warn` in packaged builds
 - `NODEX_LOG_OBSERVER_LEVEL`
   - default in-process subscriber threshold; default: `warn`
 - `NODEX_LOG_CONSOLE`
