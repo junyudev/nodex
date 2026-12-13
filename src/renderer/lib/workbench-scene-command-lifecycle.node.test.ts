@@ -115,16 +115,18 @@ function fixture(sceneOwner: WorkbenchSceneOwner, surfaces: readonly WorkbenchSu
 const common = (id: string) => ({ id, titleSnapshot: id, stateKey: 0, state: null });
 
 test.each([true, false])(
-  "closing a side chat tab keeps a Runtime side chat and discards only a remote one (Runtime: %s)",
+  "closing a side chat tab keeps a Runtime side chat, dismissing its reply, and discards only a remote one (Runtime: %s)",
   async (durable) => {
     const sceneOwner = { kind: "session" as const, sessionId: "source" };
     const { owner } = fixture(sceneOwner, []);
     const confirm = vi.fn(async () => true);
+    const dismissSideChatReply = vi.fn(async () => {});
     const lifecycle = createWorkbenchSceneCommandLifecycle({
       owner,
       windowSessionId: "window-a",
       discardSideChat: runtime.discardSideChat,
       confirmSideChatClose: confirm,
+      dismissSideChatReply,
     });
     const tab = (
       durable
@@ -141,6 +143,8 @@ test.each([true, false])(
     await lifecycle.close(sceneOwner, tab);
     expect(confirm).toHaveBeenCalledTimes(durable ? 0 : 1);
     expect(runtime.discardSideChat).toHaveBeenCalledTimes(durable ? 0 : 1);
+    // A kept side chat's unread reply is dismissed with its tab, so the tab does not come back.
+    expect(dismissSideChatReply.mock.calls).toEqual(durable ? [["side"]] : []);
   },
 );
 

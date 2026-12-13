@@ -13,7 +13,7 @@ import {
 import { buildThreadSummaryPanelAutomationRow } from "@/features/local-conversation/projection/thread-summary-panel-automation-model";
 import { runtimeSideChatSessionIdFromTabId } from "../../shared/side-chat-tab";
 import { useAgentRuntimeActivities } from "./agent-runtime-session-activity";
-import { useSessionSideChats } from "./use-session-side-chats";
+import { useSessionSideChats, useUnreadSideChatTabs } from "./use-session-side-chats";
 import { useRemoteHostedPipSummaryControl } from "@/features/local-conversation/view/use-remote-hosted-pip-summary-control";
 import type { ThreadStageActions } from "@/features/local-conversation";
 import type {
@@ -58,6 +58,8 @@ export interface WorkbenchThreadSummaryCommands {
   readonly presentBrowserTab: (browserTabId: string) => Promise<void>;
   /** Reveals a side chat's tab in the active Session, reopening it when it is closed. */
   readonly openSessionSideChat: (sideChatSessionId: string) => Promise<void>;
+  /** Brings back a closed side chat's tab in the active Session without selecting it. */
+  readonly restoreSessionSideChatTab: (sideChatSessionId: string, title: string) => Promise<void>;
 }
 
 interface WorkbenchThreadSummaryInput {
@@ -150,11 +152,21 @@ export function useWorkbenchThreadSummary({
   );
   const sideChatConversationsById = useConversationSubset(sideChatThreadIds);
   const runtimeActivities = useAgentRuntimeActivities();
+  const sessionSideChats = useSessionSideChats(conversationThreadId ? activeSession!.id : null);
   const {
     sideChats: listedSideChats,
     hasMore: moreSideChats,
     loadMore: loadMoreSideChats,
-  } = useSessionSideChats(conversationThreadId ? activeSession!.id : null);
+  } = sessionSideChats;
+  useUnreadSideChatTabs({
+    sourceSessionId: conversationThreadId ? activeSession!.id : null,
+    sideChats: sessionSideChats,
+    openSideChatSessionIds: (activeSession?.tabs ?? []).flatMap((tab) =>
+      tab.kind === "side_chat" ? [tab.config.sessionId] : [],
+    ),
+    reopen: (sideChat) =>
+      void commands.restoreSessionSideChatTab(sideChat.sessionId, sideChat.title),
+  });
   const sideChatRows = useMemo<ThreadSummaryPanelAuxiliaryRow[]>(
     () => [
       ...buildThreadSummaryPanelSessionSideChatRows({
@@ -172,7 +184,7 @@ export function useWorkbenchThreadSummary({
         ),
         listed: listedSideChats,
         listComplete: !moreSideChats,
-        isResponding: (sessionId) => runtimeActivities.has(sessionId),
+        statusOf: (sessionId) => runtimeActivities.get(sessionId)?.status ?? null,
       }),
       ...sideChatTabs.map((tab) =>
         buildThreadSummaryPanelSideChatRow(

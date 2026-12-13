@@ -1,5 +1,6 @@
 import type { AgentRuntimeSessionTarget } from "../../../shared/agent-runtime-api";
 import type { ComposerChatKey } from "@/lib/composer-draft-intents";
+import type { SidebarRowLiveStatus } from "@/lib/sidebar-status";
 import type { HookStats } from "./projection/hook-stats";
 import type { ThreadSummaryPanelOutputRow } from "./projection/thread-summary-panel-output-model";
 import type { WorkspaceSearchContext } from "@/lib/workspace-search-context";
@@ -130,8 +131,8 @@ export interface NewChatStartInSelectorModel {
 export interface ThreadSummaryPanelAuxiliaryRow {
   id: string;
   title: string;
-  status?: string | null;
-  isResponseInProgress?: boolean;
+  /** The side chat's own status, as its tab shows it. */
+  status: SidebarRowLiveStatus | null;
   panelId?: PanelId;
   leafId?: string | null;
 }

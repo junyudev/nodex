@@ -108,6 +108,7 @@ import {
   activeRunReadback,
   runtimeSessionLiveIndicator,
   sessionLiveIndicatorLabel,
+  sideChatWorkingLabel,
 } from "@/lib/session-execution";
 import {
   useSessionLinkedPage,
@@ -167,7 +168,10 @@ import {
   mergeRuntimeProjectActivity,
   type SidebarRuntimeGroupActivity,
 } from "@/lib/sidebar-runtime-group-activity";
-import type { AgentRuntimeActivityStore } from "@/lib/agent-runtime-session-activity";
+import {
+  useSideChatWorking,
+  type AgentRuntimeActivityStore,
+} from "@/lib/agent-runtime-session-activity";
 import { ProjectMarker } from "./project-marker";
 import { ProjectRemoveDialog } from "./project-remove-dialog";
 import {
@@ -2559,9 +2563,11 @@ function RuntimeCodexSidebarThreadRow(
   },
 ) {
   const state = useRuntimeSessionLiveState(props.runtime, props.activityStore);
+  const sideChatWorking = useSideChatWorking(props.runtime.sessionId, props.activityStore);
   const starting = firstMessageAwaitsRun(useFirstMessagePhase(props.item), state.activity);
   const live = projectSidebarThreadRowLiveView(props.item, {
     indicator: starting ? "running" : runtimeSessionLiveIndicator(state.activity),
+    sideChatWorking,
     location: state.location,
     readback: activeRunReadback(state.activity),
     approvalPrompt: state.activity?.approvalPrompt ?? null,
@@ -2678,6 +2684,7 @@ function CodexSidebarThreadRowView({
     !needsAttention && item.unread
       ? intl.formatMessage({ id: "workbench.codexSidebar.unread", defaultMessage: "Unread" })
       : null,
+    live.sideChatWorking && live.status !== "sideChat" ? sideChatWorkingLabel(intl) : null,
     draftExcerpt !== null
       ? intl.formatMessage({
           id: "workbench.codexSidebar.unsentDraft",

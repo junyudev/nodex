@@ -7,6 +7,7 @@ import type {
   WorkbenchCommandReceipt,
 } from "../../shared/nodex-app-tools/workbench-commands";
 import { createWorkbenchSceneCommandLifecycle } from "./workbench-scene-command-lifecycle";
+import { dismissSideChatReply } from "./use-session-side-chats";
 import { workbenchSceneCommandOpenerLifecycle } from "./workbench-scene-command-opener";
 import {
   createWorkbenchSceneCommands,
@@ -141,6 +142,7 @@ export function createWorkbenchSceneCommandRuntime() {
           discardSideChat: (threadId) => lease.handlers.discardSideChat(threadId),
           confirmSideChatClose: (tab) =>
             lease.handlers.confirmSideChatClose?.(tab) ?? Promise.resolve(true),
+          dismissSideChatReply,
         }),
         ...workbenchSceneCommandOpenerLifecycle(tabOpenerStore),
       });

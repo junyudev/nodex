@@ -11,6 +11,8 @@ import {
 
 export interface SidebarThreadRowRuntimeFacts {
   readonly indicator: SessionLiveIndicator | null;
+  /** A side chat of the chat is at work; see `sideChatWorkingSources`. */
+  readonly sideChatWorking?: boolean;
   readonly location: ThreadExecutionLocationView | null;
   /** The active Run's opening statement, once the agent has made one. */
   readonly readback?: string | null;
@@ -24,6 +26,8 @@ export interface SidebarThreadRowLiveView {
   readonly running: boolean;
   /** No foreground Run, but delegated or background work is live or will resume the chat. */
   readonly background: boolean;
+  /** A side chat of the chat is at work, whether or not the row's glyph can show it. */
+  readonly sideChatWorking: boolean;
   readonly needsAttention: boolean;
   readonly needsApproval?: boolean;
   /** The live status the row shows; with none, the row may rest on a resting status. */
@@ -62,6 +66,7 @@ export function projectSidebarThreadRowLiveView(
       item,
       running: item.statusType === "active",
       background: false,
+      sideChatWorking: false,
       ...(item.statusActiveFlags?.includes("waitingOnApproval") ? { needsApproval: true } : {}),
       needsAttention:
         item.needsAttention === true || nativeThreadWaitsOnPerson(item.statusActiveFlags),
@@ -85,6 +90,7 @@ export function projectSidebarThreadRowLiveView(
     approvalPrompt: runtime.approvalPrompt,
     running: runtime.indicator === "running",
     background: runtime.indicator === "background",
+    sideChatWorking: runtime.sideChatWorking === true,
     ...(runtime.indicator === "approval" ? { needsApproval: true } : {}),
     needsAttention:
       item.needsAttention === true ||

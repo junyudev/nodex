@@ -20,7 +20,10 @@ import { useTipsState } from "./tips-state";
 
 const never = () => () => {};
 
-/** Whether any other chat is at work; a null Session asks nothing and subscribes to nothing. */
+/**
+ * Whether any other chat is at work; a null Session asks nothing and subscribes to nothing. The
+ * chat's own side chats belong to it, so they are not another chat.
+ */
 function useOtherChatWorking(
   sessionId: string | null,
   store: AgentRuntimeActivityStore = agentRuntimeActivityStore,
@@ -28,7 +31,12 @@ function useOtherChatWorking(
   return useSyncExternalStore(sessionId ? store.subscribeAll : never, () => {
     if (!sessionId) return false;
     for (const [other, activity] of store.readAll())
-      if (other !== sessionId && activity.status === "running") return true;
+      if (
+        other !== sessionId &&
+        activity.sideChatSourceSessionId !== sessionId &&
+        activity.status === "running"
+      )
+        return true;
     return false;
   });
 }

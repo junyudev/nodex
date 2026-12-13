@@ -55,7 +55,7 @@ import { WorkbenchRailFoot } from "./workbench-rail-account-controls";
 import { WorkbenchTitlebarProvider } from "./workbench-titlebar-context";
 import { WorkspaceFullViewToggle, WorkspaceTabsControl } from "./workspace-tabs-control";
 import type { AppShellLeadingTab } from "./app-shell-tabs";
-import { sessionChatTabStatusLabel, SessionChatTabIcon } from "./session-chat-tab-icon";
+import { chatStatusLabel, ChatStatusIcon } from "@/components/shared/chat-status-icon";
 import { useSessionRowStatus } from "@/lib/use-session-execution";
 import {
   ThreadStageHeaderSlotContext,
@@ -400,6 +400,7 @@ import {
   projectSessionToSummary,
 } from "@/lib/project-session-query-cache";
 import {
+  chatLiveIndicator,
   hasSessionConversation,
   runtimeSessionLiveIndicator,
   sessionExecutionThreadId,
@@ -415,7 +416,10 @@ import {
   resolveProjectAgentDockPendingWorktree,
   type ProjectAgentDockTargetRow,
 } from "@/lib/project-agent-dock-model";
-import { useAgentRuntimeSessionActivity } from "@/lib/agent-runtime-session-activity";
+import {
+  useAgentRuntimeSessionActivity,
+  useSideChatWorking,
+} from "@/lib/agent-runtime-session-activity";
 import {
   createProjectAgentDockDraftSession,
   createProjectAgentDockMaterializer,
@@ -511,7 +515,10 @@ import {
   useSessionContentSidePreference,
   type WorkbenchPanelSide,
 } from "@/lib/workbench-session-workspace";
-import { isRootThreadRightPanelComposerOverlayEligibleTab } from "@/lib/workbench-panel-tab-model";
+import {
+  getSideChatTabTitle,
+  isRootThreadRightPanelComposerOverlayEligibleTab,
+} from "@/lib/workbench-panel-tab-model";
 import {
   buildSessionPanelRenderModel,
   collectMountedBrowserTabIds,
@@ -1732,24 +1739,33 @@ export function WorkbenchRuntime({
     if (!scene) return null;
     const panelId = input.panelId ?? "right";
     const layout = scene.panels[panelId].layout;
-    const receipt = await commands.execute(sceneOwner, {
-      kind: "open_tab",
-      panelId,
-      groupId:
-        input.leafId && findWorkbenchPanelLeaf(layout, input.leafId)
-          ? input.leafId
-          : layout.activeLeafId,
-      surface: {
-        kind: "side_chat",
-        titleSnapshot: input.title,
-        config: { sessionId: input.sideChatSessionId },
+    const panelHadTabs = listWorkbenchPanelLeaves(layout).some((leaf) =>
+      leaf.tabIds.some((tabId) => tabId !== scene.primary?.id),
+    );
+    const receipt = await commands.execute(
+      sceneOwner,
+      {
+        kind: "open_tab",
+        panelId,
+        groupId:
+          input.leafId && findWorkbenchPanelLeaf(layout, input.leafId)
+            ? input.leafId
+            : layout.activeLeafId,
+        surface: {
+          kind: "side_chat",
+          titleSnapshot: input.title,
+          config: { sessionId: input.sideChatSessionId },
+        },
       },
-    });
+      input.presentation === "background" ? { open: { presentation: "background" } } : undefined,
+    );
     if (receipt.error || !receipt.tabId) return null;
     const placed = readWorkbenchAgentContext(workbenchWindow.owner.read(), sceneOwner)?.tabs.find(
       (tab) => tab.tabId === receipt.tabId,
     );
-    if (placed?.panelId)
+    // A tab that returns on its own leaves a panel the person hid with tabs in it hidden; a panel
+    // that closed because it had nothing left to show opens again with it.
+    if (placed?.panelId && (input.presentation !== "background" || !panelHadTabs))
       panelController.updatePanelCollapsedOverrides((current) => {
         const slotKey = makeWorkbenchSessionPanelSlotKey(input.sourceSessionId, placed.panelId!);
         return current[slotKey] === false ? current : { ...current, [slotKey]: false };
@@ -4310,6 +4326,15 @@ export function WorkbenchRuntime({
         beginWorkbenchFocus(),
       );
     },
+    restoreSessionSideChatTab: async (sideChatSessionId, title) => {
+      if (!activeSession) return;
+      await openSideChatSurface({
+        sourceSessionId: activeSession.id,
+        sideChatSessionId,
+        title: title.trim() || getSideChatTabTitle(1),
+        presentation: "background",
+      });
+    },
   }))();
   const threadSummary = useWorkbenchThreadSummary({
     activeSession,
@@ -4899,10 +4924,8 @@ export function WorkbenchRuntime({
       ? {
           id: "session-chat",
           title: presentSessionTitle(activeSession, intl),
-          icon: <SessionChatTabIcon status={sessionChatStatus} />,
-          statusLabel: sessionChatStatus
-            ? sessionChatTabStatusLabel(sessionChatStatus, intl)
-            : undefined,
+          icon: <ChatStatusIcon status={sessionChatStatus} />,
+          statusLabel: sessionChatStatus ? chatStatusLabel(sessionChatStatus, intl) : undefined,
           selected: sessionConversationFillsFullView,
           actions: (
             <ThreadStageHeaderSlotContext.Provider value={CHAT_TAB_THREAD_HEADER_SLOT}>
@@ -6528,13 +6551,19 @@ export function WorkbenchRuntime({
   const projectAgentDockTriggerActivity = useAgentRuntimeSessionActivity(
     projectAgentDockModel?.trigger.runtimeSessionId ?? null,
   );
+  const projectAgentDockTriggerSideChatWorking = useSideChatWorking(
+    projectAgentDockModel?.trigger.runtimeSessionId ?? null,
+  );
   const projectAgentDockAttention = projectAgentDockPendingWorktreeModel
     ? projectAgentDockPendingWorktreeModel.attention
     : projectAgentDockModel
       ? attentionForIndicator(
           resolveProjectAgentDockLiveIndicator(
             projectAgentDockModel.trigger,
-            runtimeSessionLiveIndicator(projectAgentDockTriggerActivity),
+            chatLiveIndicator(
+              runtimeSessionLiveIndicator(projectAgentDockTriggerActivity),
+              projectAgentDockTriggerSideChatWorking,
+            ),
           ),
         )
       : "none";

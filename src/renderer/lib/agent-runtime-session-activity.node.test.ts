@@ -354,6 +354,34 @@ describe("agent runtime session activity", () => {
       releaseB();
     });
 
+    it("tells a chat when one of its side chats starts and stops working", async () => {
+      const fake = fakeSource();
+      const store = createAgentRuntimeActivityStore(fake.source);
+      const source = vi.fn();
+      const release = store.subscribeSession("source", source);
+      fake.reads[0]!({ sequence: 1, items: [], complete: true });
+      await settle();
+      const side = (status: AgentRuntimeSessionActivity["status"]) => ({
+        ...activity("side", status),
+        sideChatSourceSessionId: "source",
+      });
+      const steps: Array<[AgentRuntimeSessionActivityChange, boolean]> = [
+        [{ type: "upsert", sequence: 2, activity: side("running") }, true],
+        // A question waits on the chat through its own status, not as side chat work.
+        [{ type: "upsert", sequence: 3, activity: side("waiting") }, false],
+        [{ type: "upsert", sequence: 4, activity: side("background") }, true],
+        [{ type: "remove", sequence: 5, sessionId: "side" }, false],
+      ];
+      for (const [change, working] of steps) {
+        source.mockClear();
+        fake.push(change);
+        expect(store.readSideChatWorking("source")).toBe(working);
+        expect(source).toHaveBeenCalled();
+      }
+      expect(store.read("source")).toBeNull();
+      release();
+    });
+
     it("re-reads after a reset and after the Runtime becomes ready again", async () => {
       const fake = fakeSource();
       const store = createAgentRuntimeActivityStore(fake.source);

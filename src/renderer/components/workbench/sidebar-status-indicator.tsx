@@ -1,7 +1,7 @@
 import { useIntl } from "@/lib/i18n";
 import { ChatWaitingIcon } from "@/components/shared/chat-waiting-icon";
 import { ActivitySpinnerIcon, ClockIcon, EditIcon } from "@/components/shared/icons";
-import { sessionLiveIndicatorLabel } from "@/lib/session-execution";
+import { sessionLiveIndicatorLabel, sideChatWorkingLabel } from "@/lib/session-execution";
 import type { SidebarRowStatus } from "@/lib/sidebar-status";
 
 const SLOT_CLASS = "relative flex size-5 shrink-0 items-center justify-center";
@@ -30,13 +30,19 @@ export function SidebarStatusIndicator({
           <ActivitySpinnerIcon className="icon-xs shrink-0" animationDurationMs={2_000} />
         </span>
       );
+    // Work the chat is not doing in front of its person: its own background work, or a side chat.
     case "background":
+    case "sideChat":
       return (
         <span
           role="img"
-          aria-label={sessionLiveIndicatorLabel("background", intl)}
+          aria-label={
+            status === "sideChat"
+              ? sideChatWorkingLabel(intl)
+              : sessionLiveIndicatorLabel("background", intl)
+          }
           className={`${SLOT_CLASS} text-token-description-foreground/70`}
-          data-sidebar-status="background"
+          data-sidebar-status={status}
         >
           <ActivitySpinnerIcon className="icon-xs shrink-0" animationDurationMs={5_000} />
         </span>

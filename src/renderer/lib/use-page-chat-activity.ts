@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import {
   agentRuntimeActivityStore,
   useAgentRuntimeSessionActivity,
+  useSideChatWorking,
   type AgentRuntimeActivityStore,
 } from "./agent-runtime-session-activity";
 import {
@@ -9,7 +10,11 @@ import {
   presentPageChatItemActivity,
   type PageChatActivityPresentation,
 } from "./page-chat-activity-presentation";
-import { runtimeSessionLiveIndicator, type SessionLiveIndicator } from "./session-execution";
+import {
+  chatLiveIndicator,
+  runtimeSessionLiveIndicator,
+  type SessionLiveIndicator,
+} from "./session-execution";
 import type { PageChatActivitySummary, PageChatItem } from "./types";
 
 /** A linked chat row; Runtime-bound rows subscribe only to their own Session activity. */
@@ -17,8 +22,13 @@ export function usePageChatItemActivity(
   item: PageChatItem,
   store?: AgentRuntimeActivityStore,
 ): PageChatActivityPresentation {
-  const activity = useAgentRuntimeSessionActivity(item.executionRef ? item.sessionId : null, store);
-  return presentPageChatItemActivity(item, runtimeSessionLiveIndicator(activity));
+  const sessionId = item.executionRef ? item.sessionId : null;
+  const activity = useAgentRuntimeSessionActivity(sessionId, store);
+  const sideChatWorking = useSideChatWorking(sessionId, store);
+  return presentPageChatItemActivity(
+    item,
+    chatLiveIndicator(runtimeSessionLiveIndicator(activity), sideChatWorking),
+  );
 }
 
 /** A Page's aggregate glyph adds the live status of its bounded linked Runtime chats. */
@@ -33,8 +43,8 @@ export function usePageChatActivity(
 }
 
 /**
- * Live statuses for a bounded set of Sessions, such as a Page's linked Runtime chats. Only
- * changes to those Sessions re-render the caller; idle Sessions are absent from the map.
+ * Live statuses for a bounded set of chats, such as a Page's linked Runtime chats, including
+ * their side chats' work. Only changes to those chats re-render the caller; idle chats are absent.
  */
 export function useRuntimeSessionStatuses(
   sessionIds: readonly string[],
@@ -52,7 +62,13 @@ export function useRuntimeSessionStatuses(
       key
         ? key
             .split("\n")
-            .map((sessionId) => runtimeSessionLiveIndicator(store.read(sessionId)) ?? "")
+            .map(
+              (sessionId) =>
+                chatLiveIndicator(
+                  runtimeSessionLiveIndicator(store.read(sessionId)),
+                  store.readSideChatWorking(sessionId),
+                ) ?? "",
+            )
             .join("\n")
         : "",
   );

@@ -1,6 +1,7 @@
+import type { AgentRuntimeSessionActivity } from "../../shared/agent-runtime-api";
 import type { SessionSidebarPlacement } from "../../shared/sidebar-sections";
 import type { ProjectActivitySummary } from "../../shared/types";
-import type { SessionLiveIndicator } from "./session-execution";
+import { sideChatWorkingSources, type SessionLiveIndicator } from "./session-execution";
 
 export interface SidebarRuntimeGroupActivity {
   readonly waitingCount: number;
@@ -15,14 +16,25 @@ export interface SidebarRuntimeGroupActivities {
   readonly sections: ReadonlyMap<string, SidebarRuntimeGroupActivity>;
 }
 
-/** Join from the bounded live set, independently of which sidebar rows are loaded. */
+/**
+ * Join from the bounded live set, independently of which sidebar rows are loaded. A side chat has
+ * no row: its questions already wait on the chat it belongs to, and its work counts there as that
+ * chat working, once per chat.
+ */
 export function buildSidebarRuntimeGroupActivities(
   placements: readonly SessionSidebarPlacement[],
-  activities: ReadonlyMap<string, { readonly status: SessionLiveIndicator | "queued" }>,
+  activities: ReadonlyMap<
+    string,
+    {
+      readonly status: SessionLiveIndicator | "queued";
+      readonly sideChatSourceSessionId?: string;
+    }
+  >,
 ): SidebarRuntimeGroupActivities {
   const projects = new Map<string, SidebarRuntimeGroupActivity>();
   const sections = new Map<string, SidebarRuntimeGroupActivity>();
   const seen = new Set<string>();
+  const sideChatsWorking = sideChatWorkingSources(activities);
   const add = (
     groups: Map<string, SidebarRuntimeGroupActivity>,
     id: string | null,
@@ -39,23 +51,30 @@ export function buildSidebarRuntimeGroupActivities(
     });
   };
   for (const placement of placements) {
-    const status = activities.get(placement.sessionId)?.status;
-    if (!status || status === "queued" || seen.has(placement.sessionId)) continue;
+    if (placement.hidden || seen.has(placement.sessionId)) continue;
+    const own = activities.get(placement.sessionId)?.status;
+    const live = own && own !== "queued";
+    if (!live && !sideChatsWorking.has(placement.sessionId)) continue;
     seen.add(placement.sessionId);
-    add(
-      projects,
-      placement.projectId,
-      status === "waiting" || status === "approval",
-      placement.unread,
-    );
-    add(
-      sections,
-      placement.sectionId,
-      status === "waiting" || status === "approval",
-      placement.unread,
-    );
+    const waiting = own === "waiting" || own === "approval";
+    add(projects, placement.projectId, waiting, placement.unread);
+    add(sections, placement.sectionId, waiting, placement.unread);
   }
   return { projects, sections };
+}
+
+/** The chats a group summary places: live chats, and the chats of side chats at work. */
+export function sidebarRuntimeGroupSessionIds(
+  activities: ReadonlyMap<
+    string,
+    Pick<AgentRuntimeSessionActivity, "status" | "sideChatSourceSessionId">
+  >,
+): string[] {
+  const ids = new Set<string>();
+  for (const [sessionId, activity] of activities)
+    if (!activity.sideChatSourceSessionId) ids.add(sessionId);
+  for (const sessionId of sideChatWorkingSources(activities)) ids.add(sessionId);
+  return [...ids];
 }
 
 /** Core supplies task/unread counts; Runtime supplies exclusive waiting and active buckets. */

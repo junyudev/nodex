@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vite-plus/test";
 import type { Automation } from "@/lib/types";
+import { sideChatTabsToReopen } from "@/lib/side-chat-selection";
 import { buildThreadSummaryPanelAutomationRow } from "./thread-summary-panel-automation-model";
 import {
   buildThreadSummaryPanelBrowserRow,
@@ -516,7 +517,7 @@ describe("thread summary panel side chat row model", () => {
 
       expect(row.id).toBe("sidechat:thread-side");
       expect(row.title).toBe("Investigate layout");
-      expect(row.isResponseInProgress).toBe(true);
+      expect(row.status).toBe("running");
       expect(row.panelId).toBe("right");
       expect(row.leafId).toBe("leaf-a");
     });
@@ -532,7 +533,7 @@ describe("thread summary panel side chat row model", () => {
         null,
       );
 
-      expect(row.isResponseInProgress).toBe(false);
+      expect(row.status).toBe(null);
       expect(row.leafId).toBe(null);
     });
   });
@@ -571,35 +572,55 @@ describe("thread summary panel side chat row model", () => {
           { sessionId: "new", title: "Side chat 2", panelId: "right", leafId: "a" },
         ],
         listed: [
-          { sessionId: "older", title: "Side chat" },
-          { sessionId: "closed", title: "Closed question" },
+          { sessionId: "older", title: "Side chat", unread: true },
+          { sessionId: "closed", title: "Closed question", unread: true },
+          { sessionId: "asking", title: "Asking", unread: false },
         ],
         listComplete: true,
-        isResponding: (sessionId) => sessionId === "closed",
+        statusOf: (sessionId) =>
+          sessionId === "closed" ? "running" : sessionId === "asking" ? "waiting" : null,
       });
+      // Each row shows its own question, then its work, then its unread reply.
       expect(rows).toEqual([
         {
           id: "sidechat-session:new",
           title: "Side chat 2",
-          isResponseInProgress: false,
+          status: null,
           panelId: "right",
           leafId: "a",
         },
         {
           id: "sidechat-session:older",
           title: "Renamed by its request",
-          isResponseInProgress: false,
+          status: "unread",
           panelId: "bottom",
           leafId: "b",
         },
         {
           id: "sidechat-session:closed",
           title: "Closed question",
-          isResponseInProgress: true,
+          status: "running",
+          panelId: undefined,
+          leafId: null,
+        },
+        {
+          id: "sidechat-session:asking",
+          title: "Asking",
+          status: "attention",
           panelId: undefined,
           leafId: null,
         },
       ]);
+    });
+
+    test("brings back a closed tab when its reply lands or the person arrives, never after closing", () => {
+      const ids = (...values: string[]) => new Set(values);
+      // Arriving at the chat: every unread side chat without a tab comes back.
+      expect(sideChatTabsToReopen(null, ids("a", "b"), ids("b"))).toEqual(["a"]);
+      // A reply landing while the chat is shown.
+      expect(sideChatTabsToReopen(ids("a"), ids("a", "c"), ids())).toEqual(["c"]);
+      // A tab closed over an unread reply stays closed until that reply is read.
+      expect(sideChatTabsToReopen(ids("a"), ids("a"), ids())).toEqual([]);
     });
 
     test("keeps an open side chat the read has not reached after the listed ones", () => {
@@ -607,7 +628,7 @@ describe("thread summary panel side chat row model", () => {
         open: [{ sessionId: "old-open", title: "Old question", panelId: "right", leafId: "a" }],
         listed: [{ sessionId: "newest", title: "Newest question" }],
         listComplete: false,
-        isResponding: () => false,
+        statusOf: () => null,
       });
       expect(rows.map((row) => row.id)).toEqual([
         "sidechat-session:newest",

@@ -48,6 +48,7 @@ describe("sidebar Runtime placement query", () => {
     const listeners = new Set<() => void>();
     const store: AgentRuntimeActivityStore = {
       read: (id) => activities.get(id) ?? null,
+      readSideChatWorking: () => false,
       readAll: () => activities,
       subscribeAll: (listener) => {
         listeners.add(listener);

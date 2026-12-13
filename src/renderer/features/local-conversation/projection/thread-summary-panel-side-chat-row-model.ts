@@ -1,6 +1,8 @@
 import type { PanelId, CodexConversationSnapshot } from "../../../lib/types";
 import type { ThreadSummaryPanelAuxiliaryRow } from "../thread-stage-types";
 import { runtimeSideChatTabId } from "../../../../shared/side-chat-tab";
+import type { AgentRuntimeSessionActivity } from "../../../../shared/agent-runtime-api";
+import { resolveSideChatStatus } from "../../../lib/sidebar-status";
 
 export interface ThreadSummaryPanelSideChatRowInput {
   id: string;
@@ -21,7 +23,7 @@ export function buildThreadSummaryPanelSideChatRow(
   return {
     id: input.id,
     title: input.title,
-    isResponseInProgress: isThreadSummarySideChatResponseInProgress(conversation),
+    status: isThreadSummarySideChatResponseInProgress(conversation) ? "running" : null,
     panelId: input.panelId,
     leafId: input.leafId ?? null,
   };
@@ -31,6 +33,8 @@ export function buildThreadSummaryPanelSideChatRow(
 export interface ThreadSummaryPanelSessionSideChat {
   readonly sessionId: string;
   readonly title: string;
+  /** Known once the side chat is listed; an open tab the list has not reached yet is read. */
+  readonly unread?: boolean;
   readonly panelId?: PanelId;
   readonly leafId?: string | null;
 }
@@ -44,17 +48,21 @@ export function buildThreadSummaryPanelSessionSideChatRows(input: {
   readonly open: readonly ThreadSummaryPanelSessionSideChat[];
   readonly listed: readonly ThreadSummaryPanelSessionSideChat[];
   readonly listComplete: boolean;
-  readonly isResponding: (sessionId: string) => boolean;
+  readonly statusOf: (sessionId: string) => AgentRuntimeSessionActivity["status"] | null;
 }): ThreadSummaryPanelAuxiliaryRow[] {
   const openById = new Map(input.open.map((sideChat) => [sideChat.sessionId, sideChat]));
   const listedIds = new Set(input.listed.map((sideChat) => sideChat.sessionId));
   const unlisted = input.open.filter((sideChat) => !listedIds.has(sideChat.sessionId));
-  const listed = input.listed.map((sideChat) => openById.get(sideChat.sessionId) ?? sideChat);
+  // An open tab supplies placement and its latest title; the list supplies the read state.
+  const listed = input.listed.map((sideChat) => {
+    const open = openById.get(sideChat.sessionId);
+    return open ? { ...open, unread: sideChat.unread } : sideChat;
+  });
   return (input.listComplete ? [...unlisted, ...listed] : [...listed, ...unlisted]).map(
     (sideChat) => ({
       id: runtimeSideChatTabId(sideChat.sessionId),
       title: sideChat.title,
-      isResponseInProgress: input.isResponding(sideChat.sessionId),
+      status: resolveSideChatStatus(input.statusOf(sideChat.sessionId), sideChat.unread === true),
       panelId: sideChat.panelId,
       leafId: sideChat.leafId ?? null,
     }),

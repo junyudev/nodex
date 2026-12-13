@@ -60,6 +60,8 @@ export function createWorkbenchSceneCommandLifecycle(input: {
   readonly windowSessionId: string;
   readonly discardSideChat: (threadId: string) => Promise<unknown>;
   readonly confirmSideChatClose?: (tab: SideChatPanelTab) => Promise<boolean>;
+  /** Closing a side chat's tab dismisses its unread reply, so the tab is not brought back for it. */
+  readonly dismissSideChatReply?: (sessionId: string) => Promise<unknown>;
 }): WorkbenchSceneCommandLifecycle {
   return {
     async prepareClose(sceneOwner, tab) {
@@ -110,6 +112,7 @@ export function createWorkbenchSceneCommandLifecycle(input: {
       // A side chat that never started has nothing left to show once its tab is gone.
       if (surface?.kind === "side_chat") {
         const sideChatSessionId = surface.config.sessionId;
+        await input.dismissSideChatReply?.(sideChatSessionId).catch(() => {});
         input.owner.dispatchEphemeral({
           type: "update",
           field: "sideChatCreations",

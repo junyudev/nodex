@@ -1,3 +1,4 @@
+import { ChatStatusIcon } from "@/components/shared/chat-status-icon";
 import { useRoutedWebLink } from "@/lib/web-link-navigation";
 import { getIntl, useIntl, type IntlShape } from "@/lib/i18n";
 import { toastFailure } from "@/lib/failure-toast";
@@ -1898,11 +1899,11 @@ export function ThreadSummaryPanelSurface({
                           label={row.title}
                           title={row.title}
                           icon={
-                            row.isResponseInProgress ? (
-                              <ActivitySpinnerIcon className="icon-sm shrink-0" />
-                            ) : (
-                              <SidePanelSideChatIcon className="icon-sm shrink-0" />
-                            )
+                            <ChatStatusIcon
+                              status={row.status}
+                              icon={SidePanelSideChatIcon}
+                              className="icon-sm"
+                            />
                           }
                           interactive={Boolean(actions?.onOpenSummarySideChatRow)}
                           onClick={
