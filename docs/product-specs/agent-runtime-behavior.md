@@ -317,8 +317,11 @@ Nodex leaves a cut reply for the person instead when:
   counts once; quitting, updating and other stops someone asked for don't count and start the
   count over. Without this limit, a reply that makes Nodex fail would make it restart forever.
 
-Messages queued behind a cut reply stay held for the person to resume, whether or not the reply
-resumes. A paused chat is not cut: Pause already stopped it, and Resume continues it as usual.
+Messages queued behind a cut reply are held while Nodex is stopped. When the reply resumes, they
+follow it in order, as if it had never stopped: a Stop or failure of the resumed reply holds them
+again, as it would any queue. When Nodex leaves the reply for the person, its queue stays held
+for the person to resume. A paused chat is not cut: Pause already stopped it, and Resume continues
+it as usual.
 
 ## Profile access and execution identity
 
@@ -633,7 +636,8 @@ completion wakes from continuing the conversation.
 Queue observation reads at most 25 user-message metadata rows per page with canonical Run and
 message identities. An open queue hydrates bounded previews only for its visible page; editing
 explicitly reads that message. Collapsed queues and controls do not load prompts. A held queue
-remains paused until an explicit queue command resumes it. Sending a queued message while the
+remains paused until an explicit queue command resumes it, unless a restart held it behind a reply
+that Nodex then resumes ([When Nodex stops mid-reply](#when-nodex-stops-mid-reply)). Sending a queued message while the
 chat is idle resumes the queue from that message; the others follow in their order.
 
 The initial window admits at most five user Turns and 500 distinct items. Its complete

@@ -6141,6 +6141,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
           return;
         }
+        // Messages the restart held behind the cut reply follow its continuation,
+        // in order, once it ends; a Stop or failure of that reply holds them again.
+        const queued = yield* projectionStore
+          .getThreadRecords(command.threadId, ["runs"], { runStatuses: ["queued"] })
+          .pipe(mapDispatchError(command));
+        const now = yield* DateTime.now;
+        for (const run of queued.runs) {
+          if (run.queueHeld !== true || run.restartHeldBehindRunId !== source.id) continue;
+          const { restartHeldBehindRunId: _released, ...released } = run;
+          yield* emit(
+            events,
+            command,
+          )({
+            type: "run.updated",
+            threadId: command.threadId,
+            runId: run.id,
+            providerInstanceId: run.providerInstanceId,
+            occurredAt: now,
+            payload: { ...released, queueHeld: false },
+          });
+        }
       }
 
       const continuedTaskId = projection.runs.find(

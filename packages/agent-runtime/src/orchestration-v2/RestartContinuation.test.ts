@@ -675,7 +675,7 @@ const queuedFollowUp = {
   queueHeld: true,
 };
 
-it.effect("continues a cut run past queued follow-ups, which stay held", () =>
+it.effect("continues a cut run ahead of the follow-ups queued behind it", () =>
   Effect.gen(function* () {
     const live = makeProjection();
     assert.equal(

@@ -27,7 +27,7 @@ import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@nodex/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { restartContinuationRun } from "./RestartContinuation.ts";
+import { restartContinuationRun, restartCutRun } from "./RestartContinuation.ts";
 import {
   endOrphanedNativeSubagent,
   endRunlessRootTurns,
@@ -360,8 +360,10 @@ export const make = Effect.gen(function* () {
           cancelledBackgroundNativeIds.add(item.nativeItemRef.nativeId);
         }
       };
-      // The person may resume queued messages. A steer that was still waiting
+      // Queued messages wait behind the cut Run: its restart continuation releases
+      // them, otherwise the person resumes them. A steer that was still waiting
       // for its target's provider Turn never left this process.
+      const cutRunId = restartCutRun(projection.runs)?.id;
       for (const run of projection.runs) {
         if (run.status !== "queued") continue;
         if (run.steerTargetRunId !== undefined) {
@@ -422,7 +424,11 @@ export const make = Effect.gen(function* () {
           runId: run.id,
           providerInstanceId: run.providerInstanceId,
           occurredAt: now,
-          payload: { ...run, queueHeld: true },
+          payload: {
+            ...run,
+            queueHeld: true,
+            ...(cutRunId === undefined ? {} : { restartHeldBehindRunId: cutRunId }),
+          },
         });
       }
       for (const request of requests) {

@@ -86,6 +86,19 @@ function restartContinuationBlocked(
   );
 }
 
+/** The Run a restart cuts: the latest that started. Queued Runs wait behind it. */
+export function restartCutRun(
+  runs: ReadonlyArray<OrchestrationV2Run>,
+): OrchestrationV2Run | undefined {
+  return runs.reduce<OrchestrationV2Run | undefined>(
+    (latest, candidate) =>
+      candidate.status !== "queued" && (!latest || runRanAfter(candidate, latest))
+        ? candidate
+        : latest,
+    undefined,
+  );
+}
+
 /**
  * Resume only an unfinished root turn. Leftover background work is cleaned up
  * separately and reported on the next user turn; it must not wake a settled run.
@@ -104,13 +117,7 @@ export function restartContinuationRun(
   now: DateTime.Utc,
 ): OrchestrationV2Run | undefined {
   // Queued runs never started; recovery holds them behind the cut run.
-  const run = projection.runs.reduce<OrchestrationV2Run | undefined>(
-    (latest, candidate) =>
-      candidate.status !== "queued" && (!latest || runRanAfter(candidate, latest))
-        ? candidate
-        : latest,
-    undefined,
-  );
+  const run = restartCutRun(projection.runs);
   if (!run) return;
   const preparedContinuation =
     run.status === "starting" && run.restartContinuationOfRunId !== undefined;
@@ -192,7 +199,7 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
     )
       return;
     // A user submission after reconciliation takes precedence over an automatic
-    // prompt. Queued runs never started and stay held behind this one.
+    // prompt. Queued runs never started; the continuation releases their hold.
     if (
       projection.runs.some(
         (run) => run.id !== source.id && run.status !== "queued" && runRanAfter(run, source),

@@ -719,8 +719,13 @@ export const OrchestrationV2Run = Schema.Struct({
     commandId: CommandId,
     senderRunId: Schema.NullOr(RunId),
   })),
-  /** Restart recovery holds the queue until the user explicitly resumes it. */
+  /** A held queue waits for an explicit queue action, unless its hold names a cut Run. */
   queueHeld: Schema.optional(Schema.Boolean),
+  /**
+   * While `queueHeld`, the Run a restart cut in front of this queued Run. Its restart
+   * continuation releases the hold; a cut Run that is not continued leaves it for the person.
+   */
+  restartHeldBehindRunId: Schema.optional(RunId),
   requestedAt: Schema.DateTimeUtc,
   startedAt: Schema.NullOr(Schema.DateTimeUtc),
   completedAt: Schema.NullOr(Schema.DateTimeUtc),

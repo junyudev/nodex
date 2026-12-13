@@ -386,6 +386,33 @@ const reconcileRestart = Effect.gen(function* () {
   );
 });
 
+/** Stops execution as Main does, then starts it again over the same store. */
+const stopAndRestart = (reason: "requested" | "failure") =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const sink = yield* EventSink.EventSinkV2;
+    yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService.use((service) =>
+      service
+        .prepareForShutdown(reason)
+        .pipe(Effect.andThen(service.reconcile("shutdown")), Effect.andThen(service.recover)),
+    ).pipe(
+      Effect.provide(
+        ProviderRuntimeRecovery.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(ProjectionStore.ProjectionStoreV2, store),
+              Layer.succeed(EffectOutbox.EffectOutboxV2, outbox),
+              Layer.succeed(EventSink.EventSinkV2, sink),
+              IdAllocator.layer,
+              ServerSettings.layerTest({ continueThreadsAfterServerUpdate: true }),
+            ),
+          ),
+        ),
+      ),
+    );
+  });
+
 const waitEvent = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
   EventSink.EventSinkV2.use((sink) =>
     sink.stream({ afterSequence: 0 }).pipe(
@@ -901,6 +928,91 @@ it.effect.each([false, true])(
         assert.equal((yield* projections.getRunLivenessCandidates()).runs.length, 1);
       }),
     ),
+);
+
+const queueFollowUp = (threadId: ThreadId) =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("follow-up"),
+      threadId,
+      messageId: MessageId.make("message:follow-up"),
+      text: "Follow up",
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    return () =>
+      orchestrator
+        .getThreadProjection(threadId)
+        .pipe(
+          Effect.map((projection) =>
+            projection.runs.find((run) => run.userMessageId === "message:follow-up"),
+          ),
+        );
+  });
+
+it.effect("a queued follow-up runs after the reply a restart resumed", () =>
+  withRecovery(({ started, emit, threadId }) =>
+    Effect.gen(function* () {
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const cut = started[0]!;
+      const followUp = yield* queueFollowUp(threadId);
+      yield* stopAndRestart("requested");
+      const held = yield* followUp();
+      assert.equal(held?.queueHeld, true);
+      assert.equal(held?.restartHeldBehindRunId, cut.runId);
+      // Quitting does not spend the reply's failure allowance.
+      assert.deepEqual(
+        Option.getOrUndefined(yield* outbox.get(`effect:restart-continuation:${cut.runId}`))
+          ?.request,
+        { type: "provider-runtime.continue", sourceRunId: cut.runId, processLossCount: 0 },
+      );
+      yield* worker.drain();
+      assert.equal(started.length, 2);
+      assert.equal(started[1]!.restartContinuationOfRunId, cut.runId);
+      const released = yield* followUp();
+      assert.equal(released?.status, "queued");
+      assert.notEqual(released?.queueHeld, true);
+      assert.isUndefined(released?.restartHeldBehindRunId);
+      yield* complete(emit, started[1]!);
+      assert.equal(started.length, 3);
+      assert.equal(started[2]!.message.text, "Follow up");
+    }),
+  ),
+);
+
+it.effect("a queued follow-up stays held for the person when the cut reply is not resumed", () =>
+  withRecovery(({ started, threadId }) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const sql = yield* SqlClient.SqlClient;
+      const cut = started[0]!;
+      const followUp = yield* queueFollowUp(threadId);
+      yield* stopAndRestart("failure");
+      // The fourth failure in a row to cut this reply.
+      yield* sql`
+        UPDATE orchestration_v2_effect_outbox
+        SET payload_json = json_set(payload_json, '$.processLossCount', 4)
+        WHERE effect_id = ${`effect:restart-continuation:${cut.runId}`}
+      `;
+      yield* worker.drain();
+      assert.equal(started.length, 1);
+      assert.equal((yield* followUp())?.queueHeld, true);
+      yield* orchestrator.dispatch({
+        type: "queue.resume",
+        threadId,
+        commandId: CommandId.make("resume-after-refused-continuation"),
+      });
+      yield* worker.drain();
+      assert.equal(started.length, 2);
+      assert.equal(started[1]!.message.text, "Follow up");
+    }),
+  ),
 );
 
 it.effect(
