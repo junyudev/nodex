@@ -212,7 +212,8 @@ including native Codex. It also indexes completed command lines up to 4,096 char
 and the paths of changed files. History joins in the background and reports partial
 coverage while it catches up. Native Codex history refreshes when a chat changes or its host
 connects again; an idle Profile does not reread it, apart from a sweep every five minutes that
-recovers missed changes and drops removed chats.
+recovers missed changes and drops removed chats. That work runs only while Agent execution
+runs and never starts it or a native host; what changed meanwhile joins once execution runs.
 
 The weakest required word determines the match class. Within each placement
 group, title leads other metadata, followed by message and then command or path. A phrase in

@@ -1773,6 +1773,9 @@ and an explicit refresh always reaches it; a refresh that names Agents checks on
 scratch so the Agents check their reported usage again. Claude and Antigravity share a
 five-minute usage refresh that runs only while Agent execution is running and their meter is on.
 Opening a usage card or enabling its meter can start execution for an immediate refresh.
+Chat search keeps native Codex history in its index the same way: indexing runs only while
+the process runs and never starts it, and history that changed while it was stopped joins once
+it runs again.
 Antigravity reads its limits only when that refresh asks: its health checks, chat starts and
 sign-ins never read them.
 See [Workbench shell](workbench-shell.md) for the rail's usage behavior. A provider check that ends without an answer, such

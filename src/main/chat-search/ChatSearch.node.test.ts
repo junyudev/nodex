@@ -24,6 +24,7 @@ import { HostInvocation } from "../../host/HostInvocation";
 import type { ThreadItemEntry } from "@nodex/codex-app-server-protocol/v2";
 import { CoreModules } from "../core-runtime/CoreModules";
 import { AgentRuntimeApplication } from "../agent-runtime/AgentRuntimeApplication";
+import { AgentRuntimeSessionActivity } from "../agent-runtime/AgentRuntimeSessionActivity";
 import { CodexGateway } from "../codex-runtime/CodexGateway";
 import type { CodexEndpointEvent } from "../codex-runtime/CodexEventHub";
 import { CodexMainConversationManagers } from "../codex-application/CodexMainConversationManagers";
@@ -837,10 +838,14 @@ describe("NativeChatSearchIndex", () => {
     PubSub.publish(pubsub, value).pipe(Effect.delay("1 millis"), Effect.forkChild, Effect.asVoid);
 
   /** One native Codex chat on a host, with the Core, gateway and Runtime fakes the index reads. */
-  const indexed = (mode: "paginated" | "legacy") =>
+  const indexed = (mode: "paginated" | "legacy", execution: "running" | "stopped" = "running") =>
     Effect.gen(function* () {
       const host = mode === "legacy" ? "local" : "remote";
       const world = {
+        /** The Agent Runtime generation that owns the index, or null while it is stopped. */
+        generation: execution === "running" ? ("generation:1" as string | null) : null,
+        /** Runtime index writes and reads, which only a running process answers. */
+        syncs: 0,
         revision: 1,
         running: false,
         offline: false,
@@ -860,6 +865,13 @@ describe("NativeChatSearchIndex", () => {
       let knownRevision = "";
       const invalidations = yield* PubSub.unbounded<ProjectSessionsChangeEvent>();
       const endpointEvents = yield* PubSub.unbounded<CodexEndpointEvent>();
+      const executionStates = yield* PubSub.unbounded<
+        { readonly status: "idle" } | { readonly status: "ready"; readonly generation: string }
+      >();
+      const executionState = () =>
+        world.generation === null
+          ? ({ status: "idle" } as const)
+          : ({ status: "ready", generation: world.generation } as const);
       const base = row("native", "Other topic", "native");
       const current = () => ({
         ...base,
@@ -896,9 +908,15 @@ describe("NativeChatSearchIndex", () => {
         Effect.provideService(DatabaseNotifierRuntime, {
           projectSessionInvalidations: Stream.fromPubSub(invalidations),
         } as never),
+        Effect.provideService(AgentRuntimeSessionActivity, {
+          connection: Effect.sync(executionState),
+          connectionChanges: Stream.fromPubSub(executionStates),
+        } as never),
         Effect.provideService(AgentRuntimeApplication, {
           syncNativeSearchHistory: (input: NativeSearchHistoryInput) =>
             Effect.sync(() => {
+              if (world.generation === null) return null;
+              world.syncs++;
               if (input.kind === "admit" && input.revision !== knownRevision) {
                 knownRevision = input.revision;
                 world.state = { ...world.state, complete: false };
@@ -989,7 +1007,13 @@ describe("NativeChatSearchIndex", () => {
       }).pipe(Effect.andThen(round));
       const connection = (value: CodexEndpointEvent & { kind: "connection" }) =>
         publish(endpointEvents, value).pipe(Effect.andThen(round));
-      return { world, host, round, changed, connection };
+      /** Agent execution stops, or starts as a new generation. */
+      const executionTurns = (generation: string | null) =>
+        Effect.suspend(() => {
+          world.generation = generation;
+          return publish(executionStates, executionState());
+        }).pipe(Effect.andThen(round));
+      return { world, host, round, changed, connection, executionTurns };
     });
 
   for (const mode of ["paginated", "legacy"] as const)
@@ -1098,6 +1122,46 @@ describe("NativeChatSearchIndex", () => {
         world.listed = false;
         yield* TestClock.adjust("5 minutes");
         assert.deepEqual(world.pruned.at(-1), []);
+      }),
+    ),
+  );
+
+  // The index belongs to Agent execution. Opening Nodex, a changed chat, a native host that
+  // connects or the periodic sweep must not start it, or warm a stopped native host for it.
+  it.effect("indexes only while execution runs, and catches up when it starts again", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { world, round, changed, executionTurns } = yield* indexed("legacy", "stopped");
+        yield* round;
+        world.revision++;
+        yield* changed;
+        yield* TestClock.adjust("6 minutes");
+        assert.deepEqual(
+          { syncs: world.syncs, reads: world.reads, warmed: world.ready },
+          {
+            syncs: 0,
+            reads: 0,
+            warmed: false,
+          },
+        );
+
+        yield* executionTurns("generation:1");
+        yield* round;
+        assert.isTrue(world.state.complete);
+        assert.equal(world.items.get("one")?.text, "database 中文");
+        assert.equal(world.pruned.length, 1);
+
+        // A chat that changes while execution is stopped joins with its next generation.
+        yield* executionTurns(null);
+        const stopped = { syncs: world.syncs, reads: world.reads };
+        world.revision++;
+        world.native.push(message("while-stopped", "joined later"));
+        yield* changed;
+        assert.deepEqual({ syncs: world.syncs, reads: world.reads }, stopped);
+        yield* executionTurns("generation:2");
+        yield* round;
+        assert.equal(world.items.get("while-stopped")?.text, "joined later");
+        assert.isTrue(world.state.complete);
       }),
     ),
   );
