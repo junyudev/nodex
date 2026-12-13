@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { AgentExecutionAgentSelection } from "../nodex/Interface.ts";
 import * as NodeSqliteClient from "@nodex/runtime-shared/nodeSqliteClient";
+import * as PlanLiterals from "../persistence/PlanLiterals.ts";
 
 export const RECENT_ROOT_RUNS_PAGE_LIMIT = 100;
 
@@ -57,7 +58,7 @@ export const readRecentRootRuns = Effect.fn("RecentRootRuns.read")(function* ({
       AND run.ordinal = (SELECT latest.ordinal FROM orchestration_v2_projection_runs AS latest
         WHERE latest.thread_id = run.thread_id AND latest.status <> 'rolled_back'
         ORDER BY latest.ordinal DESC LIMIT 1)
-    ORDER BY run.completed_at DESC, run.run_id DESC LIMIT ${RECENT_ROOT_RUNS_PAGE_LIMIT + 1}`;
+    ORDER BY run.completed_at DESC, run.run_id DESC LIMIT ${PlanLiterals.limit(sql, RECENT_ROOT_RUNS_PAGE_LIMIT + 1)}`;
   const items = rows
     .slice(0, RECENT_ROOT_RUNS_PAGE_LIMIT)
     .map(

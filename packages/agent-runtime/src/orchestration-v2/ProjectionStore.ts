@@ -177,6 +177,7 @@ import {
   selectThreadPromptIndexSlots,
   type ThreadPromptIndex,
 } from "./threadPromptIndex.ts";
+import * as PlanLiterals from "../persistence/PlanLiterals.ts";
 
 export class ProjectionStoreApplyEventError extends Schema.TaggedError<ProjectionStoreApplyEventError>()(
   "ProjectionStoreApplyEventError",
@@ -4704,13 +4705,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                     AND json_extract(payload_json, '$.inputIntent') IN ('turn_start', 'queued_turn')
                     AND ${window.userTurnLimit ?? null} IS NOT NULL
                   ORDER BY ordinal DESC
-                  LIMIT ${THREAD_HISTORY_MAX_RAW_TURNS + 1}
+                  LIMIT ${PlanLiterals.limit(sql, THREAD_HISTORY_MAX_RAW_TURNS + 1)}
                 ), user_anchors AS (
                   SELECT ordinal
                   FROM turn_anchors
                   WHERE created_by = 'user'
                   ORDER BY ordinal DESC
-                  LIMIT ${(window.userTurnLimit ?? 0) + 1}
+                  LIMIT ${PlanLiterals.limit(sql, (window.userTurnLimit ?? 0) + 1)}
                 ), boundary AS (
                   SELECT CASE
                     WHEN COUNT(*) >= ${(window.userTurnLimit ?? 0) + 1} THEN MIN(ordinal)
@@ -4727,7 +4728,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   FROM eligible
                   WHERE ordinal > (SELECT ordinal FROM boundary)
                   ORDER BY ordinal DESC, turn_item_id DESC
-                  LIMIT ${Math.min(window.rowLimit, THREAD_HISTORY_PAGE_POLICY.maxItems)}
+                  LIMIT ${PlanLiterals.limit(sql, Math.min(window.rowLimit, THREAD_HISTORY_PAGE_POLICY.maxItems))}
                 ), costs AS (
                   -- SQLite can read octet_length(column) from the record header without
                   -- loading the payload body before it knows whether the row fits.
@@ -4959,7 +4960,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               ${filter?.resultOriginalRunId === undefined ? sql`` : sql`AND (run_id = ${filter.resultOriginalRunId} OR json_extract(payload_json, '$.startedAt') IS NOT NULL)`}
               ${filter?.excludeMonitorRuns !== true ? sql`` : sql`AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_messages message WHERE message.message_id = json_extract(orchestration_v2_projection_runs.payload_json, '$.userMessageId') AND json_extract(message.payload_json, '$.notification.source.kind') = 'monitor')`}
             ORDER BY ${filter?.runOrder === "completed-desc" ? sql`(completed_at IS NULL) DESC, completed_at DESC, ordinal DESC` : filter?.runOrder === "desc" ? sql`ordinal DESC` : sql`ordinal ASC`}
-              ${filter?.runLimit === undefined ? sql`` : sql`LIMIT ${Math.max(1, Math.min(128, Math.trunc(filter.runLimit)))}`}
+              ${filter?.runLimit === undefined ? sql`` : sql`LIMIT ${PlanLiterals.limit(sql, Math.max(1, Math.min(128, Math.trunc(filter.runLimit))))}`}
           `
               : sql<PayloadRow>`
             SELECT json_remove(payload_json, '$.delegatedCompletion', '$.restartCancelledBackgroundWork') AS payload_json
@@ -5264,7 +5265,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               ${filter?.contextTransferStatuses === undefined ? sql`` : sql`AND status IN ${sql.in(filter.contextTransferStatuses)}`}
               ${filter?.contextTransferRunIds === undefined ? sql`` : sql`AND (json_extract(payload_json, '$.sourcePoint.runId') IN (SELECT value FROM json_each(${encodeIdList(filter.contextTransferRunIds)})) OR json_extract(payload_json, '$.targetRunId') IN (SELECT value FROM json_each(${encodeIdList(filter.contextTransferRunIds)})))`}
             ORDER BY rowid ${filter?.contextTransferLimit === undefined ? sql`ASC` : sql`DESC`}
-              ${filter?.contextTransferLimit === undefined ? sql`` : sql`LIMIT ${Math.max(1, Math.min(128, Math.trunc(filter.contextTransferLimit)))}`}
+              ${filter?.contextTransferLimit === undefined ? sql`` : sql`LIMIT ${PlanLiterals.limit(sql, Math.max(1, Math.min(128, Math.trunc(filter.contextTransferLimit))))}`}
           `
               : sql<PayloadRow>`
             SELECT payload_json FROM orchestration_v2_projection_context_transfers
@@ -5936,7 +5937,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 payload_json
               FROM ${sql(`orchestration_v2_projection_${table.name}`)}
               WHERE rowid > ${afterRowId}
-              ORDER BY rowid ASC LIMIT ${pageSize}
+              ORDER BY rowid ASC LIMIT ${PlanLiterals.limit(sql, pageSize)}
             `;
             for (const row of rows) {
               if (table.name === "threads") actualThreadIds.add(ThreadId.make(row.entity_id));
@@ -8370,7 +8371,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             const messages = yield* sql<{ message_id: string }>`
           SELECT message_id FROM orchestration_v2_projection_messages INDEXED BY orchestration_v2_messages_pending_delivery_idx
           WHERE thread_id = ${threadId} AND ${sql.literal(PENDING_MESSAGE_DELIVERY_PREDICATE)}
-          ORDER BY message_id LIMIT ${MAX_PENDING_MESSAGE_DELIVERIES}`;
+          ORDER BY message_id LIMIT ${PlanLiterals.limit(sql, MAX_PENDING_MESSAGE_DELIVERIES)}`;
             if (messages.length === 0) return [];
             const byItemId = new Map(
               messages.map((row) => {

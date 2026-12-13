@@ -179,6 +179,12 @@ const hasLargeBinding = (params: ReadonlyArray<unknown>): boolean => {
 };
 
 /**
+ * Prepared statements each connection keeps. The Runtime runs over a thousand distinct
+ * statements, and a writer that evicts one pays to compile it again inside its transaction.
+ */
+const PREPARE_CACHE_SIZE = 1024;
+
+/**
  * Every connection keeps statement journals and sort spills in memory: on disk they are files
  * created and unlinked per statement, which wrote over a quarter of the execution store's bytes.
  * The WAL is copied back into the database once it holds about 32 MiB (the size it is truncated
@@ -355,7 +361,7 @@ const startConnectionWorker = (
       role,
       filename: options.filename,
       allowExtension: options.allowExtension ?? false,
-      prepareCacheSize: options.prepareCacheSize ?? 200,
+      prepareCacheSize: options.prepareCacheSize ?? PREPARE_CACHE_SIZE,
       cacheKiB: CACHE_KIB[role],
       connectionPragmas: CONNECTION_PRAGMAS,
     },
@@ -656,7 +662,7 @@ const make = Effect.fn("makeWithDatabase")(function* (
       });
 
     const prepareCache = yield* Cache.makeWith(prepare, {
-      capacity: options.prepareCacheSize ?? 200,
+      capacity: options.prepareCacheSize ?? PREPARE_CACHE_SIZE,
       // A transient prepare failure must not outlive the lock or missing schema.
       timeToLive: (exit) =>
         Exit.isSuccess(exit) ? (options.prepareCacheTTL ?? Duration.minutes(10)) : Duration.zero,

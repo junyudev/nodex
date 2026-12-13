@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { readSearchSegments, searchableThread } from "../persistence/SessionSearchSources.ts";
 import { fieldRank, STRONG_RANK_LIMIT } from "./SessionSearchText.ts";
+import * as PlanLiterals from "../persistence/PlanLiterals.ts";
 
 const fields = ["message", "action"] as const;
 export interface CatalogWordRanks {
@@ -153,7 +154,7 @@ const orderedLookup = Effect.fn("SessionSearch.orderedLookup")(function* (
     const segment = segments[0]!;
     if (!allowsPrefix) return Effect.succeed([{ term: segment }]);
     return sql<{ readonly term: string }>`SELECT term FROM session_search_terms
-      WHERE term>=${segment} AND term<${segment + "\u{10ffff}"} LIMIT ${maxPairs + 1}`;
+      WHERE term>=${segment} AND term<${segment + "\u{10ffff}"} LIMIT ${PlanLiterals.limit(sql, maxPairs + 1)}`;
   });
   const [left, right] = terms;
   const count = left!.length * right!.length;

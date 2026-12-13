@@ -15,6 +15,7 @@ import type {
   AgentThreadLatestActivity,
 } from "./Interface.ts";
 import { readSessionAttention } from "../orchestration-v2/SessionAttention.ts";
+import * as PlanLiterals from "../persistence/PlanLiterals.ts";
 
 export class ExecutionReadError extends Schema.TaggedError<ExecutionReadError>()(
   "ExecutionReadError",
@@ -295,7 +296,7 @@ export const readLatestActivity = Effect.fn("Runtime.readLatestActivity")(functi
         ELSE '"' || text_json || '"' END AS quoted
       FROM orchestration_v2_projection_turn_item_text_chunks
       WHERE thread_id = ${threadId} AND item_id = ${row.itemId}
-      ORDER BY revision DESC LIMIT ${LINE_LENGTH + 1}`;
+      ORDER BY revision DESC LIMIT ${PlanLiterals.limit(sql, LINE_LENGTH + 1)}`;
     let subject = "";
     for (const { quoted } of chunks) {
       subject = (JSON.parse(quoted) as string) + subject;

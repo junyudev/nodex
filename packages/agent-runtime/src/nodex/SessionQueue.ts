@@ -20,6 +20,7 @@ import {
   queuedRunPrioritySql,
   type QueuedRunKind,
 } from "../orchestration-v2/QueuedRunKind.ts";
+import * as PlanLiterals from "../persistence/PlanLiterals.ts";
 
 export const SessionQueueInput = Schema.Struct({
   threadId: ThreadId,
@@ -111,7 +112,7 @@ export const make = Effect.gen(function* () {
     WHERE run.thread_id=${threadId} AND run.status='queued'
       AND json_extract(run.payload_json, '$.steerTargetRunId') IS NULL AND (${queuedId ?? null} IS NULL OR run.run_id=${queuedId ?? null})
     ) WHERE (${anchor === null ? 1 : 0}=1 OR (priority,position,ordinal,run_id)>(${anchor?.[1] ?? 0},${anchor?.[2] ?? 0},${anchor?.[3] ?? 0},${anchor?.[4] ?? ""}))
-    ORDER BY priority,position,ordinal,run_id LIMIT ${limit}`;
+    ORDER BY priority,position,ordinal,run_id LIMIT ${PlanLiterals.limit(sql, limit)}`;
   return Effect.fn("SessionQueue.execute")(function* (input: SessionQueueInput) {
     const dispatch = (command: Parameters<typeof threads.dispatch>[0]) =>
       threads.dispatch(command).pipe(

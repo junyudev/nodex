@@ -25,6 +25,7 @@ import {
 
 import { EXECUTION_ACTIVITY_MAX_POINT_READS } from "../nodex/ActivityLimits.ts";
 import { waitingAdmissionsSql } from "./RunAdmission.ts";
+import * as PlanLiterals from "../persistence/PlanLiterals.ts";
 
 export { EXECUTION_ACTIVITY_MAX_POINT_READS } from "../nodex/ActivityLimits.ts";
 
@@ -282,7 +283,7 @@ export const readRootActivity = Effect.fn("ExecutionActivity.readRootActivity")(
         GROUP BY root_thread_id
         HAVING active_runs > 0 OR pending_requests > 0 OR active_tasks > 0 OR resumes > 0 OR queue_position IS NOT NULL
         ORDER BY root_thread_id
-        LIMIT ${roots === undefined ? limit + 1 : roots.length}
+        LIMIT ${PlanLiterals.limit(sql, roots === undefined ? limit + 1 : roots.length)}
         ), roster_tasks AS MATERIALIZED (
           SELECT rooted.root_thread_id, rooted.thread_id,
             CASE WHEN rooted.thread_id = rooted.root_thread_id THEN NULL ELSE rooted.thread_title END AS thread_title,
@@ -320,7 +321,7 @@ export const readRootActivity = Effect.fn("ExecutionActivity.readRootActivity")(
           (SELECT json_group_array(request_id) FROM (
             SELECT DISTINCT request_id FROM attention
             WHERE attention.root_thread_id = activity.root_thread_id
-            ORDER BY request_id LIMIT ${EXECUTION_ACTIVITY_REQUEST_ID_LIMIT}
+            ORDER BY request_id LIMIT ${PlanLiterals.limit(sql, EXECUTION_ACTIVITY_REQUEST_ID_LIMIT)}
           )) AS pending_request_ids_json,
           (SELECT json_extract(item.payload_json, '$.prompt') FROM attention
             CROSS JOIN orchestration_v2_projection_runtime_requests AS request

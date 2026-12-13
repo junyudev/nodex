@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { AgentRuntimeOperations } from "./Interface.ts";
+import * as PlanLiterals from "../persistence/PlanLiterals.ts";
 
 export const Input = Schema.Struct({
   cursor: Schema.optional(Schema.String),
@@ -43,7 +44,7 @@ export const read = Effect.fn("ExecutionRoots.read")(function* (input: typeof In
     WHERE json_extract(payload_json, '$.sideChat') IS NULL
       AND COALESCE(json_extract(payload_json, '$.lineage.relationshipToParent'), '') <> 'subagent'
       AND thread_id > ${cursor?.threadId ?? ""}
-    ORDER BY thread_id LIMIT ${limit + 1}`;
+    ORDER BY thread_id LIMIT ${PlanLiterals.limit(sql, limit + 1)}`;
   return {
     items: rows.slice(0, limit).map((row) => ({
       rootThreadId: row.thread_id,

@@ -10,6 +10,7 @@ import { readSessionAttention, readTreeSessionAttention, runScope } from "./Sess
 import * as SqlClient from "effect/sql/SqlClient";
 import * as NodeSqliteClient from "@nodex/runtime-shared/nodeSqliteClient";
 import { LIVE_SUBAGENT_TASK_PREDICATE } from "./ProjectionRecoveryQueries.ts";
+import * as PlanLiterals from "../persistence/PlanLiterals.ts";
 
 const readScopedActivity = Effect.fnUntraced(function* (threadId: string, runId: string) {
   const sql = yield* SqlClient.SqlClient;
@@ -104,7 +105,7 @@ export const readSessionDetails = Effect.fn("SessionReadDetails.read")(function*
     WHERE thread_id = ${threadId}
       ${runId === undefined ? sql`` : sql`AND run_id = ${runId}`}
       AND (${beforeOrdinal ?? null} IS NULL OR ordinal < ${beforeOrdinal ?? null})
-    ORDER BY ordinal DESC LIMIT ${limit + 1}`;
+    ORDER BY ordinal DESC LIMIT ${PlanLiterals.limit(sql, limit + 1)}`;
       const [latestStartedRun] = yield* sql<{ runId: string; startedAt: string }>`
         SELECT run_id AS runId, json_extract(payload_json,'$.startedAt') AS startedAt
         FROM orchestration_v2_projection_runs

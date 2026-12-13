@@ -32,6 +32,7 @@ import * as ExecutionPause from "./ExecutionPauseState.ts";
 import * as RunAdmission from "./RunAdmission.ts";
 
 import { forkParked } from "../serverActivation.ts";
+import * as PlanLiterals from "../persistence/PlanLiterals.ts";
 
 export const OrchestrationEffectRequestV2 = Schema.Union([
   Schema.Struct({
@@ -875,7 +876,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             WHERE status IN ('succeeded', 'cancelled')
               AND NOT (status = 'cancelled' AND effect_type = 'provider-session.detach')
               AND completed_at < ${cutoff}
-            LIMIT ${PRUNE_BATCH_SIZE}
+            LIMIT ${PlanLiterals.limit(sql, PRUNE_BATCH_SIZE)}
           )
           RETURNING effect_id
         `;

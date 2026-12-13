@@ -7,6 +7,7 @@ import {
   type SessionExecutionMetadata,
   type SessionMetadataOptions,
 } from "./SessionMetadata.ts";
+import * as PlanLiterals from "../persistence/PlanLiterals.ts";
 
 export const SESSION_CATALOG_MAX_LIMIT = 100;
 
@@ -97,7 +98,7 @@ export const readSessionCatalog = Effect.fn("SessionCatalog.read")(function* (
         OR (COALESCE(thread.conversation_recency_at, thread.created_at) = ${after?.at ?? null}
           AND thread.thread_id > ${after?.threadId ?? null}))
     ORDER BY COALESCE(thread.conversation_recency_at, thread.created_at) DESC, thread.thread_id
-    LIMIT ${limit + 1}`;
+    LIMIT ${PlanLiterals.limit(sql, limit + 1)}`;
   const metadata = new Map(
     (yield* readSessionMetadata(
       rows.slice(0, limit).map((row) => row.thread_id),
