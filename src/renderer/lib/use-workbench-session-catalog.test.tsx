@@ -1616,6 +1616,72 @@ describe("live chat catalog repairs", () => {
     }
   });
 
+  test("a side chat's reply reaches its chat's side chat list, read now if shown and again when next shown", async () => {
+    const side = makeSummary("side", "alpha", { unread: false });
+    const list = (sourceId: string) => queryKeys.projectSessions.sideChats(sourceId);
+    const sideChatWindow = {
+      pages: [
+        {
+          items: [
+            {
+              sessionId: side.id,
+              displayTitle: "Riskiest step",
+              createdAt: "2026-12-13T00:00:00.000Z",
+              updatedAt: "2026-12-13T00:00:00.000Z",
+              archived: false,
+              unread: false,
+            },
+          ],
+          nextCursor: null,
+          projectionRevision: 1,
+        },
+      ],
+      pageParams: [null],
+    };
+    invokeMock.mockResolvedValue({
+      projectionRevision: 2,
+      rows: [
+        {
+          summary: { ...side, unread: true },
+          listed: false,
+          builtin: false,
+          sideChat: { sourceId: "source", title: "Riskiest step" },
+          pageIds: [],
+          hasMorePages: false,
+        },
+      ],
+    });
+    const change = {
+      catalog: { kind: "rows", revision: 2, pageIds: [], threadIds: [] },
+      summaryScopes: [{ kind: "project", projectId: "alpha" }],
+      detailInvalidation: { kind: "sessions", sessionIds: [side.id] },
+      changeType: "update",
+    } as const;
+    for (const shown of [true, false]) {
+      const client = new QueryClient();
+      client.setQueryData(list("source"), sideChatWindow);
+      const unsubscribe = shown
+        ? new QueryObserver(client, {
+            queryKey: list("source"),
+            queryFn: () => sideChatWindow,
+            staleTime: Number.POSITIVE_INFINITY,
+          }).subscribe(() => {})
+        : () => {};
+      try {
+        await invalidateProjectSessionScope(client, change);
+        const query = client.getQueryCache().find({ queryKey: list("source"), exact: true })!;
+        const unread = (query.state.data as typeof sideChatWindow).pages[0]!.items[0]!.unread;
+        // A shown list takes the row at once; an unshown one reads its side chats when shown.
+        expect({ unread, invalidated: query.state.isInvalidated }).toEqual(
+          shown ? { unread: true, invalidated: false } : { unread: false, invalidated: true },
+        );
+      } finally {
+        unsubscribe();
+        client.clear();
+      }
+    }
+  });
+
   test("one renderer batch patches only the named rows and preserves the original keyset boundary", async () => {
     const client = new QueryClient();
     const key = queryKeys.projectSessions.summaries("alpha");

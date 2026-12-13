@@ -25,3 +25,16 @@ export function selectReusableSideChat<Candidate extends SideChatSelectionCandid
   }
   return null;
 }
+
+/**
+ * The side chats whose tabs come back: an unread reply lands while its tab is closed, or the person
+ * arrives at the chat (`previous` is null) to find one. A tab closed after its reply landed stays
+ * closed, since closing it dismissed that reply.
+ */
+export function sideChatTabsToReopen(
+  previous: ReadonlySet<string> | null,
+  unread: ReadonlySet<string>,
+  open: ReadonlySet<string>,
+): string[] {
+  return [...unread].filter((id) => !open.has(id) && !previous?.has(id));
+}

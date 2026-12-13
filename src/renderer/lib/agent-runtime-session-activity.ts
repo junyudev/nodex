@@ -6,6 +6,7 @@ import type {
   AgentRuntimeSessionActivitySnapshot,
 } from "../../shared/agent-runtime-api";
 import { agentRuntimeRuntime } from "./agent-runtime-runtime";
+import { sideChatWorkingSources } from "./session-execution";
 import { isRemoteSpace } from "./renderer-space";
 import { resolveRendererTransport } from "./renderer-transport";
 
@@ -22,10 +23,12 @@ export interface AgentRuntimeActivitySource {
 export interface AgentRuntimeActivityStore {
   /** Activity for one Session, or null when it is idle or not Runtime-bound. */
   readonly read: (sessionId: string) => AgentRuntimeSessionActivity | null;
+  /** Whether a side chat of this chat is at work; the chat's own status stays its own. */
+  readonly readSideChatWorking: (sessionId: string) => boolean;
   /** All non-idle Sessions in the current bounded snapshot. */
   readonly readAll: () => ReadonlyMap<string, AgentRuntimeSessionActivity>;
   readonly readConnection: () => AgentRuntimeConnectionState;
-  /** Notifies only when this Session's activity changes. */
+  /** Notifies when this Session's activity, or that of one of its side chats, changes. */
   readonly subscribeSession: (sessionId: string, listener: () => void) => () => void;
   /** Notifies on any activity change; use for aggregates such as Project counts. */
   readonly subscribeAll: (listener: () => void) => () => void;
@@ -58,6 +61,7 @@ export function createAgentRuntimeActivityStore(
     for (const listeners of sessionListeners.values()) count += listeners.size;
     return count;
   };
+  let workingSources: ReadonlySet<string> = new Set();
   const notify = (changed: Iterable<string>) => {
     for (const sessionId of changed)
       for (const listener of [...(sessionListeners.get(sessionId) ?? [])]) listener();
@@ -68,7 +72,14 @@ export function createAgentRuntimeActivityStore(
     for (const [sessionId, activity] of next)
       if (activities.get(sessionId) !== activity) changed.add(sessionId);
     for (const sessionId of activities.keys()) if (!next.has(sessionId)) changed.add(sessionId);
+    // A side chat's work shows on the chat it belongs to.
+    const nextWorkingSources = sideChatWorkingSources(next);
+    for (const sessionId of nextWorkingSources)
+      if (!workingSources.has(sessionId)) changed.add(sessionId);
+    for (const sessionId of workingSources)
+      if (!nextWorkingSources.has(sessionId)) changed.add(sessionId);
     activities = next;
+    workingSources = nextWorkingSources;
     if (changed.size > 0) notify(changed);
   };
   const apply = (change: AgentRuntimeSessionActivityChange) => {
@@ -149,6 +160,7 @@ export function createAgentRuntimeActivityStore(
       pending = null;
       appliedSequence = -1;
       activities = new Map();
+      workingSources = new Set();
     }, RELEASE_DELAY_MS);
   };
   const observe = (listeners: Set<() => void>, listener: () => void) => {
@@ -162,6 +174,7 @@ export function createAgentRuntimeActivityStore(
 
   return {
     read: (sessionId) => activities.get(sessionId) ?? null,
+    readSideChatWorking: (sessionId) => workingSources.has(sessionId),
     readAll: () => activities,
     readConnection: () => connection,
     subscribeSession: (sessionId, listener) => {
@@ -225,6 +238,17 @@ export function useAgentRuntimeSessionStatus(
   return useSyncExternalStore(
     (listener) => (sessionId ? store.subscribeSession(sessionId, listener) : () => {}),
     () => (sessionId ? (store.read(sessionId)?.status ?? null) : null),
+  );
+}
+
+/** Whether a side chat of this chat is at work, for the surfaces that show the chat as a whole. */
+export function useSideChatWorking(
+  sessionId: string | null | undefined,
+  store: AgentRuntimeActivityStore = agentRuntimeActivityStore,
+): boolean {
+  return useSyncExternalStore(
+    (listener) => (sessionId ? store.subscribeSession(sessionId, listener) : () => {}),
+    () => (sessionId ? store.readSideChatWorking(sessionId) : false),
   );
 }
 

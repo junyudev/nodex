@@ -27,6 +27,7 @@ import type { SessionSidebarPlacement, SidebarSectionItem } from "../../shared/s
 import type { SessionLiveIndicator } from "./session-execution";
 import {
   buildSidebarRuntimeGroupActivities,
+  sidebarRuntimeGroupSessionIds,
   mergeRuntimeProjectActivity,
 } from "./sidebar-runtime-group-activity";
 import type { ProjectSessionSummary, CodexSidebarThreadItem } from "../../shared/types";
@@ -550,6 +551,44 @@ describe("sidebar runtime group activity", () => {
       });
     });
 
+    it("counts a side chat's work once, as its chat working, and never as a chat of its own", () => {
+      const side = (status: "running" | "waiting" | "background" | "queued", source: string) => ({
+        status,
+        sideChatSourceSessionId: source,
+      });
+      const activities = new Map<
+        string,
+        {
+          readonly status: "running" | "waiting" | "background" | "queued";
+          readonly sideChatSourceSessionId?: string;
+        }
+      >([
+        ["idle-source:side", side("running", "idle-source")],
+        ["busy-source", { status: "waiting" }],
+        ["busy-source:side", side("background", "busy-source")],
+        ["quiet-source:side", side("queued", "quiet-source")],
+      ]);
+      // Group summaries place the chats, never the side chats themselves.
+      expect(new Set(sidebarRuntimeGroupSessionIds(activities))).toEqual(
+        new Set(["busy-source", "idle-source"]),
+      );
+      const groups = buildSidebarRuntimeGroupActivities(
+        [
+          placement("idle-source", true),
+          placement("busy-source"),
+          placement("quiet-source"),
+          { ...placement("idle-source:side"), hidden: true },
+        ],
+        activities,
+      );
+      expect(groups.projects.get("project")).toEqual({
+        waitingCount: 1,
+        runningCount: 1,
+        unreadWaitingCount: 0,
+        unreadRunningCount: 1,
+      });
+    });
+
     it("removes settled activity and preserves unknown Core summaries", () => {
       const groups = buildSidebarRuntimeGroupActivities([placement("settled")], new Map());
       expect(groups.projects.size).toBe(0);
@@ -754,6 +793,11 @@ describe("resolveSidebarRowStatus", () => {
     [{ ...idle, running: true, background: true }, "running"],
     [{ ...idle, running: true, needsAttention: true }, "attention"],
     [{ ...idle, unread: true, needsAttention: true }, "attention"],
+    // A side chat at work shows only when the chat has nothing of its own to show.
+    [{ ...idle, sideChatWorking: true }, "sideChat"],
+    [{ ...idle, unread: true, sideChatWorking: true }, "unread"],
+    [{ ...idle, background: true, sideChatWorking: true }, "background"],
+    [{ ...idle, needsAttention: true, sideChatWorking: true }, "attention"],
   ] as const)("%j shows %s", (input, expected) => {
     expect(resolveSidebarRowStatus(input)).toBe(expected);
   });
@@ -828,6 +872,7 @@ describe("sidebar thread row live view", () => {
         item: { ...item, statusType: "active" },
         running: true,
         background: false,
+        sideChatWorking: false,
         needsAttention: false,
         readback: null,
         approvalPrompt: null,

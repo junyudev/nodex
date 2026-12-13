@@ -681,6 +681,16 @@ export async function invalidateProjectSessionScope(
         continue;
       }
       if (!hasChangedChild || !data) continue;
+      // A list nobody shows reads no rows; it reads its changed side chats again when shown,
+      // since their titles and unread replies lead from a chat to them.
+      if (
+        data.pages.some((page) =>
+          page.items.some((item) => linkedIn(item) && !sideRows.has(item.sessionId)),
+        )
+      ) {
+        pending.push(client.invalidateQueries({ queryKey: query.queryKey, exact: true }));
+        continue;
+      }
       client.setQueryData<InfiniteData<SessionSideChatWindow>>(query.queryKey, {
         ...data,
         pages: data.pages.map((page) => ({
@@ -688,7 +698,12 @@ export async function invalidateProjectSessionScope(
           items: page.items.map((item) => {
             const patch = sideRows.get(item.sessionId);
             return patch
-              ? { ...item, displayTitle: patch.sideChat.title, updatedAt: patch.summary.updatedAt }
+              ? {
+                  ...item,
+                  displayTitle: patch.sideChat.title,
+                  updatedAt: patch.summary.updatedAt,
+                  unread: patch.summary.unread,
+                }
               : item;
           }),
         })),

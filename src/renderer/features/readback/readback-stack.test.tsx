@@ -57,6 +57,8 @@ vi.mock("@/lib/agent-runtime-session-activity", async (importOriginal) => {
       actual.useAgentRuntimeSessionActivity(sessionId, store),
     useAgentRuntimeSessionStatus: (sessionId: string | null | undefined) =>
       actual.useAgentRuntimeSessionStatus(sessionId, store),
+    useSideChatWorking: (sessionId: string | null | undefined) =>
+      actual.useSideChatWorking(sessionId, store),
   };
 });
 

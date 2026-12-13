@@ -6,6 +6,7 @@ import {
   useAgentRuntimeConnectionState,
   useAgentRuntimeSessionActivity,
   useAgentRuntimeSessionStatus,
+  useSideChatWorking,
   type AgentRuntimeActivityStore,
 } from "./agent-runtime-session-activity";
 import { runtimeSessionTarget } from "./session-execution";
@@ -96,11 +97,13 @@ export function useSessionRowStatus(
 ): SidebarRowLiveStatus | null {
   const runtime = runtimeSessionTarget(session);
   const indicator = useAgentRuntimeSessionStatus(runtime?.sessionId, store);
+  const sideChatWorking = useSideChatWorking(runtime?.sessionId, store);
   if (!session) return null;
   return resolveSidebarRowStatus({
     unread: session.unread,
     running: runtime ? indicator === "running" : session.thread?.statusType === "active",
     background: indicator === "background",
+    sideChatWorking,
     needsAttention: runtime
       ? indicator === "waiting"
       : nativeThreadWaitsOnPerson(session.thread?.statusActiveFlags),

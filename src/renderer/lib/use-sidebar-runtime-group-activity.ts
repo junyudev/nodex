@@ -3,7 +3,10 @@ import {
   useAgentRuntimeActivities,
   type AgentRuntimeActivityStore,
 } from "./agent-runtime-session-activity";
-import { buildSidebarRuntimeGroupActivities } from "./sidebar-runtime-group-activity";
+import {
+  buildSidebarRuntimeGroupActivities,
+  sidebarRuntimeGroupSessionIds,
+} from "./sidebar-runtime-group-activity";
 import { readSessionSidebarPlacements, SIDEBAR_SECTIONS_QUERY_KEY } from "./sidebar-sections-api";
 
 export function sidebarRuntimeSessionPlacementsQueryOptions(sessionIds: Iterable<string>) {
@@ -29,6 +32,8 @@ export function sidebarRuntimeSessionPlacementsQueryOptions(sessionIds: Iterable
 /** Subscribe once in the sidebar owner and pass each group's overlay to its presentation. */
 export function useSidebarRuntimeGroupActivity(activityStore?: AgentRuntimeActivityStore) {
   const activities = useAgentRuntimeActivities(activityStore);
-  const placements = useQuery(sidebarRuntimeSessionPlacementsQueryOptions(activities.keys()));
+  const placements = useQuery(
+    sidebarRuntimeSessionPlacementsQueryOptions(sidebarRuntimeGroupSessionIds(activities)),
+  );
   return buildSidebarRuntimeGroupActivities(placements.data ?? [], activities);
 }

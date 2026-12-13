@@ -267,6 +267,38 @@ export function runtimeSessionLiveIndicator(
 }
 
 /**
+ * The chats whose side chats are at work. A side chat has no row of its own, so the chat it
+ * belongs to shows that work, quieter than its own and without changing its status: the side
+ * chat's questions already wait on that chat, and a queued one shows as idle there too.
+ */
+export function sideChatWorkingSources(
+  activities: ReadonlyMap<
+    string,
+    { readonly status: string; readonly sideChatSourceSessionId?: string | undefined }
+  >,
+): ReadonlySet<string> {
+  const sources = new Set<string>();
+  for (const activity of activities.values())
+    if (
+      activity.sideChatSourceSessionId &&
+      (activity.status === "running" || activity.status === "background")
+    )
+      sources.add(activity.sideChatSourceSessionId);
+  return sources;
+}
+
+/**
+ * A chat's live glyph where only live states fit, such as a Page's chat glyph or a chat picker: a
+ * side chat at work reads as the chat's own quieter, background work.
+ */
+export function chatLiveIndicator(
+  own: SessionLiveIndicator | null,
+  sideChatWorking: boolean,
+): SessionLiveIndicator | null {
+  return own ?? (sideChatWorking ? "background" : null);
+}
+
+/**
  * What the agent said it would do in the Run it is working on. A readback belongs to one Run, so
  * an earlier Run's never stands for the current one.
  */
@@ -286,6 +318,15 @@ export const SESSION_LIVE_INDICATOR_MESSAGES = defineMessages({
     defaultMessage: "Working in background",
   },
 });
+
+const SIDE_CHAT_WORKING_MESSAGE = defineMessages({
+  label: { id: "lib.sessionExecution.sideChatWorking", defaultMessage: "Side chat working" },
+});
+
+/** Names a chat's glyph while only one of its side chats is at work. */
+export function sideChatWorkingLabel(intl: IntlShape = getIntl()): string {
+  return intl.formatMessage(SIDE_CHAT_WORKING_MESSAGE.label);
+}
 
 export function sessionLiveIndicatorLabel(
   indicator: SessionLiveIndicator,

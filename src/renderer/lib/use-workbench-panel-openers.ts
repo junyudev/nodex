@@ -122,6 +122,11 @@ export interface SideChatSurfaceOpenInput {
   readonly title: string;
   readonly panelId?: PanelId;
   readonly leafId?: string;
+  /**
+   * `background` adds the tab without selecting it, and reveals its panel only when that panel
+   * closed for want of tabs.
+   */
+  readonly presentation?: "activate" | "background";
 }
 
 /** A side chat that selected text could join: a durable Runtime tab or a native remote one. */

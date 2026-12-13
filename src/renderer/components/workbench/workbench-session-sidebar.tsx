@@ -89,6 +89,7 @@ import { useSidebarRuntimeGroupActivity } from "@/lib/use-sidebar-runtime-group-
 import {
   hasSessionConversation,
   runtimeSessionLiveIndicator,
+  sideChatWorkingSources,
   runtimeSessionTarget,
   sessionExecutionThreadId,
 } from "@/lib/session-execution";
@@ -1066,6 +1067,10 @@ function SidebarThreadOrganizerSections({
   const sectionCatalog = useSidebarSectionsCatalog();
   const runtimeGroupActivity = useSidebarRuntimeGroupActivity();
   const runtimeActivities = useAgentRuntimeActivities();
+  const sideChatsWorking = useMemo(
+    () => sideChatWorkingSources(runtimeActivities),
+    [runtimeActivities],
+  );
   const arrangedByAttention = lifecycle.organize === "attention";
   const hiddenShelves = lifecycle.hiddenShelves;
   const homeScope = lifecycle.homeScope;
@@ -1909,7 +1914,8 @@ function SidebarThreadOrganizerSections({
     ],
   );
 
-  // A row's lane follows the same live status its glyph shows, so the two never disagree.
+  // A row's lane follows the same live status its glyph shows, so the two never disagree. A side
+  // chat at work leaves its chat in place: the lane follows the chat's own conversation.
   const describeLifecycleChat = useCallback(
     (session: ProjectSession): (SidebarLifecycleChat & { readonly threadKey: string }) | null => {
       const threadKey = sidebarThreadKeyBySessionId.get(session.id);
@@ -1920,6 +1926,7 @@ function SidebarThreadOrganizerSections({
         runtimeSessionTarget(session)
           ? {
               indicator: runtimeSessionLiveIndicator(runtimeActivities.get(session.id)),
+              sideChatWorking: sideChatsWorking.has(session.id),
               location: null,
             }
           : null,
@@ -1939,6 +1946,7 @@ function SidebarThreadOrganizerSections({
     [
       readerTurn,
       runtimeActivities,
+      sideChatsWorking,
       sidebarArchivePendingKeys,
       sidebarThreadItemsByKey,
       sidebarThreadKeyBySessionId,

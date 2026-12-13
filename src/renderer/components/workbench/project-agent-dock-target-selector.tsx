@@ -19,9 +19,14 @@ import {
 } from "@/lib/project-agent-dock-model";
 import {
   useAgentRuntimeSessionActivity,
+  useSideChatWorking,
   type AgentRuntimeActivityStore,
 } from "@/lib/agent-runtime-session-activity";
-import { runtimeSessionLiveIndicator, sessionLiveIndicatorLabel } from "@/lib/session-execution";
+import {
+  chatLiveIndicator,
+  runtimeSessionLiveIndicator,
+  sessionLiveIndicatorLabel,
+} from "@/lib/session-execution";
 import { cn } from "@/lib/utils";
 
 export interface ProjectAgentDockTargetSelectorProps {
@@ -59,7 +64,11 @@ function useLiveIndicator(
   store: AgentRuntimeActivityStore | undefined,
 ): ProjectAgentDockChatIndicator {
   const activity = useAgentRuntimeSessionActivity(row.runtimeSessionId, store);
-  return resolveProjectAgentDockLiveIndicator(row, runtimeSessionLiveIndicator(activity));
+  const sideChatWorking = useSideChatWorking(row.runtimeSessionId, store);
+  return resolveProjectAgentDockLiveIndicator(
+    row,
+    chatLiveIndicator(runtimeSessionLiveIndicator(activity), sideChatWorking),
+  );
 }
 
 function targetRowAccessibleLabel(

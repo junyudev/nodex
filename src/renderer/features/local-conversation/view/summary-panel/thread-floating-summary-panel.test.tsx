@@ -1033,7 +1033,7 @@ describe("ThreadFloatingSummaryPanel", () => {
         sideChatRows={Array.from({ length: 6 }, (_, index) => ({
           id: `sidechat-session:${index}`,
           title: `Question ${index + 1}`,
-          isResponseInProgress: false,
+          status: null,
         }))}
         actions={actions}
       />,
