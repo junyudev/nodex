@@ -4,7 +4,6 @@ import type { AgentTurnItem } from "@nodex/agent-runtime/contracts";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 import {
   ElectronScenarioHarness,
   readBoundedElectronRuntimeLogs,
@@ -28,6 +27,7 @@ import {
   readRuntimeConversation,
   waitForRuntimeCompletedAgentTurn,
 } from "./support/agent-smoke-harness";
+import { installScriptedAgentPeer } from "../../scripts/scenarios/runtime/scripted-agent-peer";
 
 const invoke = <Channel extends keyof IpcApi>(
   page: Page,
@@ -644,12 +644,7 @@ test("imports Claude history and moves scheduled runs into Automation history", 
           .join("\n") + "\n";
       fs.writeFileSync(transcriptPath, history);
       const executable = path.join(harness.profile.runRoot, "claude");
-      const peer = pathToFileURL(
-        path.resolve("scripts/scenarios/runtime/scripted-claude-agent.mjs"),
-      ).href;
-      fs.writeFileSync(executable, `#!${process.execPath}\nimport(${JSON.stringify(peer)});\n`, {
-        mode: 0o755,
-      });
+      installScriptedAgentPeer(executable, "scripted-claude-agent.mjs");
       await invoke(page, "settings:agent-profiles:update", {
         driver: "claudeAgent",
         instances: [

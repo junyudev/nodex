@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { ElectronScenarioHarness } from "../../scripts/scenarios/harness/electron-e2e-harness";
 import { prepareScenarioCodexAppServerRuntimeSync } from "../../scripts/scenarios/runtime/agent-runtime-fixture";
+import { scriptedRuntimeSource } from "../../scripts/scenarios/runtime/scripted-agent-peer";
 import { openNewChatDraft } from "./support/new-chat-draft";
 import { captureRendererErrors } from "./support/renderer-errors";
 
@@ -27,13 +28,6 @@ test("annotates selected replies and reuses a side chat without replacing its dr
   test.setTimeout(180_000);
   const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "nodex-thread-selection-"));
   const log = path.join(fixture, "native.jsonl");
-  const peer = path.join(fixture, "codex");
-  const version = "0.145.0-alpha.15";
-  fs.writeFileSync(
-    peer,
-    `#!${process.execPath}\n${fs.readFileSync("scripts/scenarios/runtime/cross-provider-peer.mjs", "utf8").replace(/^#![^\n]*\n/u, "")}`,
-    { mode: 0o755 },
-  );
   fs.writeFileSync(path.join(fixture, "plan.json"), "{}");
   const harness = await ElectronScenarioHarness.create({
     label: "thread-selection-actions",
@@ -43,7 +37,10 @@ test("annotates selected replies and reuses a side chat without replacing its dr
       NODEX_TEST_CROSS_PROVIDER_HOME: fixture,
     },
   });
-  prepareScenarioCodexAppServerRuntimeSync(harness.profile.runRoot, peer, version);
+  prepareScenarioCodexAppServerRuntimeSync(
+    harness.profile.runRoot,
+    scriptedRuntimeSource("cross-provider-peer.mjs"),
+  );
   const turns = () =>
     fs.existsSync(log)
       ? fs

@@ -1,4 +1,3 @@
-import fs from "node:fs";
 import path from "node:path";
 import type { output } from "zod";
 import { makePersistedAtomStore } from "../../../src/main/local-store/persisted-atoms";
@@ -15,20 +14,6 @@ import type { ScenarioManifest } from "../contracts";
 
 export const scriptedRuntimeRoot = (nodexHome: string): string =>
   path.join(path.dirname(nodexHome), "scripted-agent-runtime");
-
-export const scriptedRuntimeSource = (name: string): string =>
-  path.resolve("scripts/scenarios/runtime", name);
-
-export function installScriptedPeer(root: string, name: string, source: string): string {
-  const executable = path.join(root, name);
-  const body = fs.readFileSync(scriptedRuntimeSource(source), "utf8").replace(/^#![^\n]*\n/u, "");
-  fs.writeFileSync(
-    executable,
-    `#!${process.execPath}\nprocess.env.NODEX_TEST_CROSS_PROVIDER_HOME = ${JSON.stringify(root)};\n${body}`,
-    { mode: 0o755 },
-  );
-  return executable;
-}
 
 export const scriptedRuntimeSettings = (nodexHome: string): ApplicationSettingsDocumentSource => ({
   settingsPath: path.join(nodexHome, "config.toml"),

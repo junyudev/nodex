@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { ElectronScenarioHarness } from "../../scripts/scenarios/harness/electron-e2e-harness";
 import { prepareScenarioCodexAppServerRuntimeSync } from "../../scripts/scenarios/runtime/agent-runtime-fixture";
+import { scriptedRuntimeSource } from "../../scripts/scenarios/runtime/scripted-agent-peer";
 import type { IpcApi } from "../../src/shared/ipc-api";
 
 const invoke = <Channel extends keyof IpcApi>(
@@ -26,11 +27,6 @@ const connection = (page: Page) => invoke(page, "agent-runtime:connection:read")
 // A launch that has nothing to resume must cost no execution process, even after a short session.
 test("relaunching a quiet Profile lists models without starting execution", async () => {
   const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "nodex-runtime-quiet-launch-"));
-  const codex = path.join(fixture, "codex");
-  const body = fs
-    .readFileSync(path.resolve("scripts/scenarios/runtime/cross-provider-peer.mjs"), "utf8")
-    .replace(/^#![^\n]*\n/u, "");
-  fs.writeFileSync(codex, `#!${process.execPath}\n${body}`, { mode: 0o755 });
   fs.writeFileSync(path.join(fixture, "plan.json"), "{}");
   const harness = await ElectronScenarioHarness.create({
     label: "agent-runtime-quiet-launch",
@@ -40,7 +36,10 @@ test("relaunching a quiet Profile lists models without starting execution", asyn
       NODEX_TEST_CROSS_PROVIDER_HOME: fixture,
     },
   });
-  prepareScenarioCodexAppServerRuntimeSync(harness.profile.runRoot, codex, "0.145.0-alpha.15");
+  prepareScenarioCodexAppServerRuntimeSync(
+    harness.profile.runRoot,
+    scriptedRuntimeSource("cross-provider-peer.mjs"),
+  );
   try {
     let page = await harness.launch({ phase: "first-window" });
     await harness.waitForApplicationReady();

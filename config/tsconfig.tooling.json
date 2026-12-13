@@ -1,7 +1,9 @@
 {
   "extends": "./tsconfig.node.json",
   "compilerOptions": {
-    "tsBuildInfoFile": "../.cache/typescript/tooling.tsbuildinfo"
+    "tsBuildInfoFile": "../.cache/typescript/tooling.tsbuildinfo",
+    // Tooling tests drive Agent Runtime modules, which import JSON with import attributes.
+    "module": "ESNext"
   },
   "include": [
     "./**/*.ts",

@@ -10,6 +10,7 @@ import {
   readBoundedElectronRuntimeLogs,
 } from "../../scripts/scenarios/harness/electron-e2e-harness";
 import { prepareScenarioCodexAppServerRuntimeSync } from "../../scripts/scenarios/runtime/agent-runtime-fixture";
+import { scriptedRuntimeSource } from "../../scripts/scenarios/runtime/scripted-agent-peer";
 import type { IpcApi } from "../../src/shared/ipc-api";
 import { waitForDraftScene } from "./support/new-chat-draft";
 
@@ -84,11 +85,6 @@ const executionProcesses = (mainPid: number) => {
 test("fans out, batches completions, times out waits and steers while staying one bounded process", async ({}, testInfo) => {
   test.setTimeout(300_000);
   const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "nodex-runtime-pressure-"));
-  const codex = path.join(fixture, "codex");
-  const body = fs
-    .readFileSync(path.resolve("scripts/scenarios/runtime/cross-provider-peer.mjs"), "utf8")
-    .replace(/^#![^\n]*\n/u, "");
-  fs.writeFileSync(codex, `#!${process.execPath}\n${body}`, { mode: 0o755 });
   fs.writeFileSync(path.join(fixture, "plan.json"), "{}");
   const records = () =>
     fs.existsSync(path.join(fixture, "native.jsonl"))
@@ -108,7 +104,10 @@ test("fans out, batches completions, times out waits and steers while staying on
       NODEX_LOG_FILE_LEVEL: "debug",
     },
   });
-  prepareScenarioCodexAppServerRuntimeSync(harness.profile.runRoot, codex, "0.145.0-alpha.15");
+  prepareScenarioCodexAppServerRuntimeSync(
+    harness.profile.runRoot,
+    scriptedRuntimeSource("cross-provider-peer.mjs"),
+  );
   const samples: Array<{ phase: string; engineRssMiB: number[]; providers: number }> = [];
   try {
     const page = await harness.launch({ phase: "first-window" });

@@ -1,7 +1,6 @@
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 import {
   ElectronScenarioHarness,
   readBoundedElectronRuntimeLogs,
@@ -14,6 +13,7 @@ import {
 } from "../../scripts/scenarios/scenarios/agent-cli-workflow";
 import type { IpcApi } from "../../src/shared/ipc-api";
 import { chooseComposerModel, openComposerModelPicker } from "./support/composer-model-picker";
+import { installScriptedAgentPeer } from "../../scripts/scenarios/runtime/scripted-agent-peer";
 
 const invoke = <Channel extends keyof IpcApi>(
   page: Page,
@@ -97,13 +97,10 @@ for (const kind of ["claude", "opencode"] as const) {
       kind === "claude"
         ? path.join(nativeHome, "observations.jsonl")
         : path.join(nativeHome, "data", "opencode", "observations.jsonl");
-    const binaryPath = path.join(harness.profile.runRoot, kind);
-    const peer = pathToFileURL(
-      path.resolve(`scripts/scenarios/runtime/scripted-${kind}-agent.mjs`),
-    ).href;
-    writeFileSync(binaryPath, `#!${process.execPath}\nimport(${JSON.stringify(peer)});\n`, {
-      mode: 0o755,
-    });
+    const binaryPath = installScriptedAgentPeer(
+      path.join(harness.profile.runRoot, kind),
+      kind === "claude" ? "scripted-claude-agent.mjs" : "scripted-opencode-agent.mjs",
+    );
     const rendererErrors: string[] = [];
     try {
       // The fixture workspace deliberately has no Git repository or checkpoint.

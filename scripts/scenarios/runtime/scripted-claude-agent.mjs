@@ -11,11 +11,17 @@ import {
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
+import { SCRIPTED_CLAUDE_CODE_VERSION } from "./scripted-agent-versions.mjs";
+import {
+  answerClaudePrintRequest,
+  claudeInitializeAcknowledgements,
+} from "./scripted-claude-code.mjs";
 
 if (process.argv.includes("--version")) {
-  process.stdout.write("2.1.284 (Claude Code)\n");
+  process.stdout.write(`${SCRIPTED_CLAUDE_CODE_VERSION} (Claude Code)\n`);
   process.exit(0);
 }
+if (answerClaudePrintRequest()) process.exit(0);
 
 const LONG_TURN_BATCH_REPLIES = 260;
 const LONG_TURN_REPLY_PACE_MS = 80;
@@ -108,7 +114,7 @@ const record = (type, message, fields = {}) => {
     message,
     isSidechain: false,
     userType: "external",
-    version: "2.1.284",
+    version: SCRIPTED_CLAUDE_CODE_VERSION,
     ...fields,
   };
   appendFileSync(transcriptPath, `${JSON.stringify(entry)}\n`);
@@ -144,6 +150,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     const request = incoming.request;
     if (request.subtype === "initialize") {
       respond(incoming, {
+        ...claudeInitializeAcknowledgements(request),
         agents: [],
         account: null,
         commands: [

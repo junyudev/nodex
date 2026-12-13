@@ -6,6 +6,7 @@ import {
   readBoundedElectronRuntimeLogs,
 } from "../../scripts/scenarios/harness/electron-e2e-harness";
 import { prepareScenarioCodexAppServerRuntimeSync } from "../../scripts/scenarios/runtime/agent-runtime-fixture";
+import { scriptedRuntimeSource } from "../../scripts/scenarios/runtime/scripted-agent-peer";
 import { invokeIpc } from "./support/editor-scenario";
 import { openNewChatDraft } from "./support/new-chat-draft";
 import {
@@ -301,11 +302,6 @@ test("side chat notifications reopen its tab in the source Session and reply to 
   const fixture = testInfo.outputPath("side-chat-peer");
   fs.mkdirSync(fixture, { recursive: true });
   fs.writeFileSync(path.join(fixture, "plan.json"), "{}");
-  const codex = path.join(fixture, "codex");
-  const peer = fs
-    .readFileSync("scripts/scenarios/runtime/cross-provider-peer.mjs", "utf8")
-    .replace(/^#![^\n]*\n/u, "");
-  fs.writeFileSync(codex, `#!${process.execPath}\n${peer}`, { mode: 0o755 });
   const releaseFile = path.join(fixture, "release-side-reply");
   const sidePrompt = "Verify side-chat notification navigation";
   const reply = "Codex child report";
@@ -325,7 +321,10 @@ test("side chat notifications reopen its tab in the source Session and reply to 
     },
   });
   // This peer supports native forks and holds replies until the renderer has left the source.
-  prepareScenarioCodexAppServerRuntimeSync(harness.profile.runRoot, codex);
+  prepareScenarioCodexAppServerRuntimeSync(
+    harness.profile.runRoot,
+    scriptedRuntimeSource("cross-provider-peer.mjs"),
+  );
   let page: Page | undefined;
   try {
     page = await harness.launch();

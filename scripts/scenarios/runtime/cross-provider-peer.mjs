@@ -6,12 +6,26 @@ import { randomUUID } from "node:crypto";
 import readline from "node:readline";
 import { execFile } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
+import {
+  SCRIPTED_CLAUDE_CODE_VERSION,
+  SCRIPTED_CODEX_VERSION,
+} from "./scripted-agent-versions.mjs";
+import {
+  answerClaudePrintRequest,
+  claudeInitializeAcknowledgements,
+} from "./scripted-claude-code.mjs";
 
 const kind = path.basename(process.argv[1]).startsWith("claude") ? "claude" : "codex";
+const codexVersion = process.env.NODEX_FAKE_CODEX_APP_SERVER_VERSION ?? SCRIPTED_CODEX_VERSION;
 if (process.argv.includes("--version")) {
-  console.log(kind === "claude" ? "2.1.284 (Claude Code)" : "codex-cli 0.145.0-alpha.15");
+  console.log(
+    kind === "claude"
+      ? `${SCRIPTED_CLAUDE_CODE_VERSION} (Claude Code)`
+      : `codex-cli ${codexVersion}`,
+  );
   process.exit(0);
 }
+if (kind === "claude" && answerClaudePrintRequest()) process.exit(0);
 const home =
   process.env.NODEX_TEST_CROSS_PROVIDER_HOME ??
   path.resolve(path.dirname(process.argv[1]), "../../../..");
@@ -177,7 +191,7 @@ const nativeThread = (id, cwd) => ({
   status: { type: "idle" },
   path: null,
   turns: [],
-  cliVersion: "0.145.0-alpha.15",
+  cliVersion: codexVersion,
   forkedFromId: null,
 });
 const nativeTurn = (id, status = "inProgress", items = []) => ({
@@ -944,7 +958,7 @@ function claudeResult(text, interrupted = false) {
 }
 
 async function fleetTurn(prompt, server, native) {
-  const { runFleetTurn } = await import(path.join(home, "agents-fleet-peer.mjs"));
+  const { runFleetTurn } = await import("./agents-fleet-peer.mjs");
   await runFleetTurn(plan(), prompt, {
     home,
     configDir: process.env.CLAUDE_CONFIG_DIR,
@@ -1004,7 +1018,7 @@ async function handleCodex(message) {
   switch (method) {
     case "initialize":
       reply({
-        userAgent: "codex-app-server/0.145.0-alpha.15",
+        userAgent: `codex-app-server/${codexVersion}`,
         codexHome: process.env.CODEX_HOME,
         platformFamily: "unix",
         platformOs: "macos",
@@ -1382,8 +1396,7 @@ async function handleClaude(message) {
     const response =
       request.subtype === "initialize"
         ? {
-            hooks_applied: true,
-            mcp_servers_applied: true,
+            ...claudeInitializeAcknowledgements(request),
             agents: [],
             commands: [],
             models: [
@@ -1416,7 +1429,8 @@ async function handleClaude(message) {
               : {};
     if (request.subtype === "initialize") {
       claudeHooks = request.hooks ?? {};
-      claudeServer = request.mcpServers?.nodex_app;
+      // Claude Code reads the session's MCP servers from initialize at startup.
+      claudeServer = request.mcpServers?.nodex_app ?? claudeServer;
     }
     if (request.subtype === "mcp_set_servers") claudeServer = request.servers?.nodex_app;
     emit({
@@ -1455,7 +1469,7 @@ async function handleClaude(message) {
     skills: [],
     plugins: [],
     apiKeySource: "none",
-    claude_code_version: "2.1.284",
+    claude_code_version: SCRIPTED_CLAUDE_CODE_VERSION,
     output_style: "default",
     fast_mode_state: "off",
   });

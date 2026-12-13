@@ -1,7 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 import { RendererIpcSeedAdapter } from "../../scripts/scenarios/adapters/renderer-ipc-seed-adapter";
 import { ElectronScenarioHarness } from "../../scripts/scenarios/harness/electron-e2e-harness";
 import {
@@ -11,6 +10,7 @@ import {
 import { materializeScenario } from "../../scripts/scenarios/seed/scenario-seed";
 import type { IpcApi } from "../../src/shared/ipc-api";
 import { chooseComposerModel } from "./support/composer-model-picker";
+import { installScriptedAgentPeer } from "../../scripts/scenarios/runtime/scripted-agent-peer";
 
 const BATCH_REPLIES = 260;
 /** Replies alternate commands and file changes, so two batches cross the 1,000-item window. */
@@ -52,10 +52,7 @@ test("a long running Turn holds a bounded window and reads its released history 
   const workspace = path.join(harness.profile.runRoot, "long-turn-workspace");
   mkdirSync(workspace);
   const binaryPath = path.join(harness.profile.runRoot, "claude");
-  const peer = pathToFileURL(path.resolve("scripts/scenarios/runtime/scripted-claude-agent.mjs"));
-  writeFileSync(binaryPath, `#!${process.execPath}\nimport(${JSON.stringify(peer.href)});\n`, {
-    mode: 0o755,
-  });
+  installScriptedAgentPeer(binaryPath, "scripted-claude-agent.mjs");
   const signal = (name: string) => path.join(workspace, `.long-turn-${name}`);
   const rendererErrors: string[] = [];
   try {

@@ -17,7 +17,6 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 import {
   ElectronScenarioHarness,
   readBoundedElectronRuntimeLogs,
@@ -33,6 +32,7 @@ import type {
 } from "../../src/shared/types";
 import { createBoundedOperationId } from "../../src/shared/operation-identity";
 import { createUuidV7 } from "../../src/shared/uuid-v7";
+import { installScriptedAgentPeer } from "../../scripts/scenarios/runtime/scripted-agent-peer";
 
 const invoke = async <Result>(page: Page, channel: string, ...args: unknown[]): Promise<Result> =>
   await page.evaluate(
@@ -63,12 +63,7 @@ test("runs a Claude Code chat in a new worktree environment and continues it wit
   const sourceRoot = realpathSync(harness.profile.projectsDirectory);
   const managedRoot = path.join(harness.profile.runRoot, "managed worktrees");
   const binaryPath = path.join(harness.profile.runRoot, "claude");
-  const fixtureUrl = pathToFileURL(
-    path.resolve("scripts/scenarios/runtime/scripted-claude-agent.mjs"),
-  ).href;
-  writeFileSync(binaryPath, `#!${process.execPath}\nimport(${JSON.stringify(fixtureUrl)});\n`, {
-    mode: 0o755,
-  });
+  installScriptedAgentPeer(binaryPath, "scripted-claude-agent.mjs");
   const rendererErrors: string[] = [];
   let linkedTarget: { sessionId: string; threadId: string } | undefined;
   const observations = () => {

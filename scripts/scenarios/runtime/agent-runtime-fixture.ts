@@ -6,6 +6,8 @@ import {
   AGENT_RUNTIME_LAYOUT_VERSION,
   parseBundledAgentRuntimeMetadata,
 } from "../../../src/shared/codex-runtime-metadata";
+import { scriptedAgentExecutable } from "./scripted-agent-peer";
+import { SCRIPTED_CODEX_VERSION } from "./scripted-agent-versions.mjs";
 
 export interface AgentRuntimeFixture {
   readonly root: string;
@@ -17,9 +19,15 @@ const defaultScenarioAppServerPath = path.resolve("tests/e2e/fixtures/codex-queu
 
 const writeScenarioAgentRuntime = (
   repositoryRoot: string,
-  executableBody: string,
+  peer: string,
   version: string,
+  environment: Readonly<Record<string, string>>,
 ): AgentRuntimeFixture => {
+  // The peer reports the version this runtime is prepared with.
+  const executableBody = scriptedAgentExecutable(peer, {
+    ...environment,
+    NODEX_FAKE_CODEX_APP_SERVER_VERSION: version,
+  });
   const runtimeRoot = path.join(repositoryRoot, ".generated/codex-runtime/agent-runtime");
   const executable = path.join(runtimeRoot, "bin/codex");
   const execServerBody = "#!/bin/sh\nexit 1\n";
@@ -87,12 +95,16 @@ const writeScenarioAgentRuntime = (
   return { root: runtimeRoot, executable, metadataPath };
 };
 
+/**
+ * Stages a Codex runtime whose app-server is a scripted peer module, run where it lives. The runtime
+ * claims `version`, and its peer reports the same release.
+ */
 export const prepareScenarioCodexAppServerRuntimeSync = (
   repositoryRoot: string,
-  mockPeerPath: string,
-  version = "0.145.0-alpha.15",
-): AgentRuntimeFixture =>
-  writeScenarioAgentRuntime(repositoryRoot, fs.readFileSync(mockPeerPath, "utf8"), version);
+  peer: string,
+  version = SCRIPTED_CODEX_VERSION,
+  environment: Readonly<Record<string, string>> = {},
+): AgentRuntimeFixture => writeScenarioAgentRuntime(repositoryRoot, peer, version, environment);
 
 export const prepareScenarioAgentRuntimeSync = (repositoryRoot: string): AgentRuntimeFixture =>
   prepareScenarioCodexAppServerRuntimeSync(repositoryRoot, defaultScenarioAppServerPath);

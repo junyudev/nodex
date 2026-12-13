@@ -46,7 +46,21 @@ export const chooseComposerModel = async (
       "option",
       optionName === undefined ? {} : { name: optionName, exact: typeof optionName === "string" },
     );
-  await expect(options).toHaveCount(1);
+  try {
+    await expect(options).toHaveCount(1);
+  } catch (cause) {
+    // Name what the picker offered: an Agent rated incompatible lists no models at all.
+    const shown = (
+      await page
+        .getByRole("listbox")
+        .innerText()
+        .catch(() => "")
+    ).trim();
+    throw new Error(
+      `The model picker has no single "${String(optionName ?? query)}" option for "${query}". It shows:\n${shown || "(nothing)"}`,
+      { cause },
+    );
+  }
   if (optionName === undefined) await search.press("Enter");
   else await options.click();
   await expect(search).toBeHidden();

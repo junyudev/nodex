@@ -8,17 +8,17 @@ import {
 } from "../../scripts/scenarios/harness/electron-e2e-harness";
 import { RendererIpcSeedAdapter } from "../../scripts/scenarios/adapters/renderer-ipc-seed-adapter";
 import { prepareScenarioCodexAppServerRuntimeSync } from "../../scripts/scenarios/runtime/agent-runtime-fixture";
+import {
+  installScriptedAgentPeer,
+  scriptedRuntimeSource,
+} from "../../scripts/scenarios/runtime/scripted-agent-peer";
 import { readCoreRuntimeConnection } from "../../src/main/core-client/runtime-descriptor";
 import { invokeIpc } from "./support/editor-scenario";
 
 test("recovers Core loss while three Inbox chats run without repeating dispatch or Agent admission", async ({}, testInfo) => {
   test.setTimeout(180_000);
   const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "nodex-core-recovery-"));
-  const peer = fs
-    .readFileSync(path.resolve("scripts/scenarios/runtime/cross-provider-peer.mjs"), "utf8")
-    .replace(/^#![^\n]*\n/u, "");
-  for (const name of ["codex", "claude"])
-    fs.writeFileSync(path.join(fixture, name), `#!${process.execPath}\n${peer}`, { mode: 0o755 });
+  installScriptedAgentPeer(path.join(fixture, "claude"), "cross-provider-peer.mjs");
   fs.writeFileSync(path.join(fixture, "plan.json"), "{}");
   const harness = await ElectronScenarioHarness.create({
     label: "core-recovery-inbox",
@@ -32,8 +32,7 @@ test("recovers Core loss while three Inbox chats run without repeating dispatch 
   });
   prepareScenarioCodexAppServerRuntimeSync(
     harness.profile.runRoot,
-    path.join(fixture, "codex"),
-    "0.145.0-alpha.15",
+    scriptedRuntimeSource("cross-provider-peer.mjs"),
   );
   const prefix = "Hold child core-recovery-inbox";
   const prompts = () => {

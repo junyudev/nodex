@@ -1,4 +1,4 @@
-import { copyFile, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { assert, it } from "@effect/vitest";
@@ -19,17 +19,12 @@ it.layer(NodeServices.layer)("native execution peer", (it) => {
           Effect.promise(() => mkdtemp(join(tmpdir(), "nodex-runtime-peer-"))),
           (directory) => Effect.promise(() => rm(directory, { recursive: true, force: true })),
         );
-        const executable = join(home, "codex.mjs");
-        yield* Effect.promise(() => writeFile(join(home, "plan.json"), "{}"));
-        yield* Effect.promise(() =>
-          copyFile(
-            resolve(
-              import.meta.dirname,
-              "../../../scripts/scenarios/runtime/cross-provider-peer.mjs",
-            ),
-            executable,
-          ),
+        // The peer runs where it lives, beside the fixtures it imports, and plays Codex.
+        const executable = resolve(
+          import.meta.dirname,
+          "../../../scripts/scenarios/runtime/cross-provider-peer.mjs",
         );
+        yield* Effect.promise(() => writeFile(join(home, "plan.json"), "{}"));
         const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
         const open = Effect.gen(function* () {
           const handle = yield* spawner.spawn(

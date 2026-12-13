@@ -2,7 +2,6 @@ import { expect, test, type Page } from "@playwright/test";
 import { openComposerModelPicker as openModelPicker } from "./support/composer-model-picker";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 import {
   ElectronScenarioHarness,
   readBoundedElectronRuntimeLogs,
@@ -15,6 +14,7 @@ import { waitForRuntimeCompletedAgentTurn } from "./support/agent-smoke-harness"
 import type { ProjectSession } from "../../src/shared/types";
 import { createBoundedOperationId } from "../../src/shared/operation-identity";
 import { createUuidV7 } from "../../src/shared/uuid-v7";
+import { installScriptedAgentPeer } from "../../scripts/scenarios/runtime/scripted-agent-peer";
 
 const invoke = async <Result>(page: Page, channel: string, ...args: unknown[]): Promise<Result> =>
   await page.evaluate(
@@ -50,12 +50,7 @@ test("chooses an OpenCode model with native options before its first prompt and 
   const nativeRoot = path.join(profileDirectory, "data", "opencode");
   const observationPath = path.join(nativeRoot, "observations.jsonl");
   const binaryPath = path.join(harness.profile.runRoot, "opencode");
-  const fixtureUrl = pathToFileURL(
-    path.resolve("scripts/scenarios/runtime/scripted-opencode-agent.mjs"),
-  ).href;
-  writeFileSync(binaryPath, `#!${process.execPath}\nimport(${JSON.stringify(fixtureUrl)});\n`, {
-    mode: 0o755,
-  });
+  installScriptedAgentPeer(binaryPath, "scripted-opencode-agent.mjs");
   const observations = (): readonly OpenCodeObservation[] =>
     existsSync(observationPath)
       ? readFileSync(observationPath, "utf8")

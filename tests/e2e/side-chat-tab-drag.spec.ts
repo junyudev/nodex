@@ -7,6 +7,7 @@ import {
   readBoundedElectronRuntimeLogs,
 } from "../../scripts/scenarios/harness/electron-e2e-harness";
 import { prepareScenarioCodexAppServerRuntimeSync } from "../../scripts/scenarios/runtime/agent-runtime-fixture";
+import { scriptedRuntimeSource } from "../../scripts/scenarios/runtime/scripted-agent-peer";
 import { invokeIpc } from "./support/editor-scenario";
 import { openNewChatDraft } from "./support/new-chat-draft";
 import { captureRendererErrors } from "./support/renderer-errors";
@@ -67,12 +68,6 @@ test("side chat tabs move between groups and survive closing, reopening, and res
     process.env.NODEX_E2E_SIDE_CHAT_DRAG_ARTIFACT_DIR ?? testInfo.outputPath("side-chat-tab-drag");
   fs.mkdirSync(artifacts, { recursive: true });
   const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "nodex-side-chat-tab-drag-"));
-  const codex = path.join(fixture, "codex");
-  fs.writeFileSync(
-    codex,
-    `#!${process.execPath}\n${fs.readFileSync("scripts/scenarios/runtime/cross-provider-peer.mjs", "utf8").replace(/^#![^\n]*\n/u, "")}`,
-    { mode: 0o755 },
-  );
   const sourcePrompt = "Prepare the panel drag fixture.";
   const sidePrompt = "Keep this draggable side conversation.";
   const sideReply = "This side conversation remains attached to its source chat.";
@@ -98,7 +93,10 @@ test("side chat tabs move between groups and survive closing, reopening, and res
   let tracing = false;
   let readRendererErrors = async () => "";
   try {
-    prepareScenarioCodexAppServerRuntimeSync(harness.profile.runRoot, codex, "0.145.0-alpha.15");
+    prepareScenarioCodexAppServerRuntimeSync(
+      harness.profile.runRoot,
+      scriptedRuntimeSource("cross-provider-peer.mjs"),
+    );
     page = await harness.launch();
     const appPage = page;
     readRendererErrors = captureRendererErrors(page);

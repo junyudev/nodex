@@ -9,6 +9,10 @@ import {
   readBoundedElectronRuntimeLogs,
 } from "../../../scripts/scenarios/harness/electron-e2e-harness";
 import { prepareScenarioCodexAppServerRuntimeSync } from "../../../scripts/scenarios/runtime/agent-runtime-fixture";
+import {
+  installScriptedAgentPeer,
+  scriptedRuntimeSource,
+} from "../../../scripts/scenarios/runtime/scripted-agent-peer";
 import type { IpcApi } from "../../../src/shared/ipc-api";
 import { waitForDraftScene } from "./new-chat-draft";
 
@@ -58,13 +62,7 @@ export async function withAgentPeers(
   }) => Promise<void>,
 ) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), `nodex-${label}-`));
-  const codex = path.join(home, "codex");
-  const claude = path.join(home, "claude");
-  const peer = fs
-    .readFileSync(path.resolve("scripts/scenarios/runtime/cross-provider-peer.mjs"), "utf8")
-    .replace(/^#![^\n]*\n/u, "");
-  for (const executable of [codex, claude])
-    fs.writeFileSync(executable, `#!${process.execPath}\n${peer}`, { mode: 0o755 });
+  const claude = installScriptedAgentPeer(path.join(home, "claude"), "cross-provider-peer.mjs");
   fs.writeFileSync(path.join(home, "plan.json"), "{}");
   const records = () =>
     fs.existsSync(path.join(home, "native.jsonl"))
@@ -84,7 +82,10 @@ export async function withAgentPeers(
       NODEX_LOG_FILE_LEVEL: "debug",
     },
   });
-  prepareScenarioCodexAppServerRuntimeSync(harness.profile.runRoot, codex, "0.145.0-alpha.15");
+  prepareScenarioCodexAppServerRuntimeSync(
+    harness.profile.runRoot,
+    scriptedRuntimeSource("cross-provider-peer.mjs"),
+  );
   try {
     const page = await harness.launch({ phase: "first-window" });
     await harness.waitForApplicationReady();

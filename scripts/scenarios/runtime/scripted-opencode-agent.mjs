@@ -4,9 +4,10 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
+import { SCRIPTED_OPENCODE_VERSION } from "./scripted-agent-versions.mjs";
 
 if (process.argv.includes("--version")) {
-  process.stdout.write("1.15.13\n");
+  process.stdout.write(`${SCRIPTED_OPENCODE_VERSION}\n`);
   process.exit(0);
 }
 const SCRIPTED_TITLE = "Scripted OpenCode title";
@@ -107,7 +108,7 @@ const createSession = (sessions, permission = [], messages = [], directory = pro
     projectID: "scripted-project",
     directory,
     title: "Scripted OpenCode",
-    version: "1.15.13",
+    version: SCRIPTED_OPENCODE_VERSION,
     permission,
     time: { created: Date.now(), updated: Date.now() },
   };
@@ -224,7 +225,8 @@ const server = createServer(async (request, response) => {
   const directory =
     url.searchParams.get("directory") ??
     (typeof header === "string" ? decodeURIComponent(header) : process.cwd());
-  if (route === "/global/health") return json(response, { healthy: true, version: "1.15.13" });
+  if (route === "/global/health")
+    return json(response, { healthy: true, version: SCRIPTED_OPENCODE_VERSION });
   if (route === "/event") {
     response.writeHead(200, {
       "Content-Type": "text/event-stream",
