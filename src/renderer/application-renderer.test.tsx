@@ -39,6 +39,7 @@ function ReadyWorkbench({ children }: { readonly children: ReactNode }) {
 
 function mount() {
   return mountApplicationRenderer({
+    automaticRestart: null,
     runtimeCapabilities: FAIL_CLOSED_RUNTIME_CAPABILITIES,
     windowSessionBootstrap: {
       session: {

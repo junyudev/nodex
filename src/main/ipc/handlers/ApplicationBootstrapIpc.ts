@@ -9,6 +9,7 @@ import {
   APP_RESTART_CHANNEL,
   RENDERER_INITIALIZATION_PHASES,
   type AppRendererBootstrap,
+  type AutomaticRestartNotice,
 } from "../../../shared/app-startup";
 import { parseDevelopmentFeatureEnvironment } from "../../../shared/development-features";
 import {
@@ -22,6 +23,7 @@ import {
 import { rendererSpaceParameter } from "../../../shared/space-ipc-policy";
 import { MainObservability } from "../../app/MainObservability";
 import { MainConfig } from "../../app/MainConfig";
+import { automaticRestartNotice, readAutomaticRestart } from "../../app/MainRecovery";
 import { MainShutdown } from "../../app/MainShutdown";
 import { ApplicationInitializationRuntime } from "../../host-runtime/ApplicationInitializationRuntime";
 import { safeSendToWebContents } from "../../ipc-safe-send";
@@ -88,6 +90,16 @@ export const live: Layer.Layer<
     const shutdown = yield* MainShutdown;
     const shell = yield* ApplicationWindowShellRuntime;
     const windows = yield* WindowRuntime;
+    // The first window after an automatic restart explains it once; later windows stay quiet.
+    let automaticRestart: AutomaticRestartNotice | null = (() => {
+      const restart = readAutomaticRestart(config.argv);
+      return restart ? automaticRestartNotice(restart) : null;
+    })();
+    const takeAutomaticRestart = (): AutomaticRestartNotice | null => {
+      const notice = automaticRestart;
+      automaticRestart = null;
+      return notice;
+    };
     const runtimeCapabilities = yield* Effect.try((): AppRuntimeCapabilities => ({
       enabledDevelopmentFeatures: [...parseDevelopmentFeatureEnvironment(config.environment)],
       ...(config.assistantStreamingDebug ? { assistantStreamingDebug: true } : {}),
@@ -154,6 +166,7 @@ export const live: Layer.Layer<
               event.sender.id,
               rendererSpaceParameter(event.senderFrame?.url ?? ""),
             ),
+            automaticRestart: takeAutomaticRestart(),
           }));
         }),
       );

@@ -32,6 +32,12 @@ import * as MainEntry from "./app/MainEntry";
 import * as MainFoundationLive from "./app/MainFoundationLive";
 import { MainApplicationError, type MainExit } from "./app/MainExit";
 import type { MainFailurePresentation } from "./app/MainFatalIncident";
+import {
+  automaticRestartArguments,
+  nextAutomaticRestart,
+  readAutomaticRestart,
+  withoutAutomaticRestart,
+} from "./app/MainRecovery";
 import { MainObservability } from "./app/MainObservability";
 import { ScopedCallbackRuntime } from "./app/ScopedCallbackRuntime";
 import { assertRustDataAuthorityEnvironment } from "./data-authority";
@@ -294,18 +300,44 @@ async function handleApplicationFailure(
     return;
   }
 
-  await dialog.showMessageBox({
+  // Running chats continue after a restart, so a runtime failure restarts Nodex on its own
+  // rather than waiting, possibly for hours, behind a dialog nobody is there to answer.
+  const occurredAtMs = Date.parse(presentation.occurredAt);
+  const restart = presentation.automaticRestartCause
+    ? nextAutomaticRestart(readAutomaticRestart(process.argv), {
+        incidentId: presentation.incidentId,
+        occurredAtMs: Number.isFinite(occurredAtMs) ? occurredAtMs : Date.now(),
+        cause: presentation.automaticRestartCause,
+      })
+    : null;
+  if (restart) {
+    logBootstrap("warn", "Restarting Nodex after a runtime failure", {
+      incidentId: presentation.incidentId,
+      restarts: restart.restarts,
+    });
+    app.relaunch({ args: automaticRestartArguments(process.argv, restart) });
+    app.quit();
+    return;
+  }
+
+  const quitLabel = getMainIntl().formatMessage({
+    id: "main.dialog.common.quit",
+    defaultMessage: "Quit",
+  });
+  const restartLabel = getMainIntl().formatMessage({
+    id: "main.dialog.fatal.restart",
+    defaultMessage: "Restart Nodex",
+  });
+  const { response } = await dialog.showMessageBox({
     type: "error",
-    buttons: [
-      getMainIntl().formatMessage({ id: "main.dialog.common.quit", defaultMessage: "Quit" }),
-    ],
+    buttons: isRuntimeFailure ? [restartLabel, quitLabel] : [quitLabel],
     defaultId: 0,
-    cancelId: 0,
+    cancelId: isRuntimeFailure ? 1 : 0,
     noLink: true,
     message: isRuntimeFailure
       ? getMainIntl().formatMessage({
           id: "main.dialog.fatal.runtime",
-          defaultMessage: "Nodex encountered an unrecoverable error",
+          defaultMessage: "Nodex keeps encountering an unrecoverable error",
         })
       : getMainIntl().formatMessage({
           id: "main.dialog.fatal.startup",
@@ -314,6 +346,9 @@ async function handleApplicationFailure(
     detail: presentation.detail,
   });
 
+  // An explicit restart starts a fresh automatic-restart budget.
+  if (isRuntimeFailure && response === 0)
+    app.relaunch({ args: withoutAutomaticRestart(process.argv) });
   app.quit();
 }
 

@@ -216,6 +216,7 @@ export function startStartupController(localeReady: Promise<void>): StartupContr
       retireStartupCloseFlush();
       const mounting = measure("mount", () =>
         application.mountApplicationRenderer({
+          automaticRestart: bootstrap.automaticRestart,
           runtimeCapabilities: bootstrap.runtimeCapabilities,
           windowSessionBootstrap: { session: bootstrap.windowSession },
         }),
