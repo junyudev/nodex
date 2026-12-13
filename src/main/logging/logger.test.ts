@@ -304,23 +304,29 @@ describe("backend logger", () => {
     });
   });
 
-  test("does not write production packaged logs unless a sink is explicitly enabled", async () => {
+  test("keeps a warn-level local record in packaged builds by default", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "nodex-logger-test-"));
     const logDir = path.join(root, "logs");
     process.env.NODEX_HOME = root;
     process.env.NODEX_INTERNAL_APP_PACKAGED = "true";
-    process.env.NODEX_LOG_LEVEL = "info";
     process.env.NODEX_LOG_DIR = logDir;
+    delete process.env.NODEX_LOG_LEVEL;
+    delete process.env.NODEX_LOG_FILE_LEVEL;
     delete process.env.NODEX_LOG_FILE;
     delete process.env.NODEX_LOG_CONSOLE;
 
     try {
-      const loggerModule = await importLoggerModule();
+      const loggerModule = await importLoggerModule({ NODE_ENV: "production" });
       const logger = loggerModule.getLogger({ component: "logger-test" });
-      logger.info("Testing packaged default logging");
+      logger.info("Routine packaged detail");
+      logger.warn("Packaged warning evidence");
       await loggerModule.shutdownBackendLogger();
 
-      expect(fs.existsSync(logDir)).toBe(false);
+      const records = fs
+        .readdirSync(logDir)
+        .flatMap((name) => fs.readFileSync(path.join(logDir, name), "utf8").trim().split("\n"))
+        .map((line) => JSON.parse(line) as { msg: string });
+      expect(records.map((record) => record.msg)).toEqual(["Packaged warning evidence"]);
       await loggerModule.resetBackendLoggerForTests();
     } finally {
       restoreEnv();

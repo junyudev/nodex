@@ -24,12 +24,22 @@ export function parseLogLevel(value: string | undefined, fallback: LogLevelName)
   return fallback;
 }
 
-export function resolveLogSinkLevels(env: NodeJS.ProcessEnv): LogSinkLevels {
+/**
+ * Packaged builds keep a quiet `warn` file record so a failure always leaves local evidence;
+ * development records `info`.
+ */
+export function resolveLogSinkLevels(
+  env: NodeJS.ProcessEnv,
+  runtime: { readonly packaged: boolean } = { packaged: false },
+): LogSinkLevels {
   const legacyLevel = env.NODEX_LOG_LEVEL ? parseLogLevel(env.NODEX_LOG_LEVEL, "info") : null;
 
   return {
     console: parseLogLevel(env.NODEX_LOG_CONSOLE_LEVEL, legacyLevel ?? "warn"),
-    file: parseLogLevel(env.NODEX_LOG_FILE_LEVEL, legacyLevel ?? "info"),
+    file: parseLogLevel(
+      env.NODEX_LOG_FILE_LEVEL,
+      legacyLevel ?? (runtime.packaged ? "warn" : "info"),
+    ),
     observer: parseLogLevel(env.NODEX_LOG_OBSERVER_LEVEL, legacyLevel ?? "warn"),
   };
 }

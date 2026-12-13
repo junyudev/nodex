@@ -1161,7 +1161,8 @@ provides attribution, and removing it drops Agent authorship.
   malformed prior file disables only the breadcrumb.
 - Main fatal incidents are independent of verbose logging and optional telemetry.
   Their Profile-owned `diagnostics/fatal` directories require current-user ownership,
-  `0700` mode and real directories; records are atomically published as private `0600`
+  `0700` mode and real directories; the Profile home itself must be a real directory the
+  current user owns, whatever its mode; records are atomically published as private `0600`
   files with bounded size and retention. The projection allowlists error classifications,
   operations, generation identity, code symbols/coordinates and cleanup counts. It excludes
   raw error messages, custom exception names, arbitrary exception properties, source paths,

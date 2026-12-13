@@ -111,15 +111,25 @@ struct LoggingConfig {
 
 impl LoggingConfig {
     fn from_environment(home: &Path) -> Self {
-        let default_sink_enabled = !packaged_runtime() && !test_runtime();
+        let packaged = packaged_runtime();
+        let test = test_runtime();
         let legacy_level = env::var("NODEX_LOG_LEVEL").ok();
         let console_level = LogLevel::parse(
             env::var("NODEX_LOG_CONSOLE_LEVEL").ok().as_deref(),
             LogLevel::parse(legacy_level.as_deref(), LogLevel::Warn),
         );
+        // Packaged builds keep a quiet `warn` file record so a failure always leaves local
+        // evidence; development records `info`.
         let file_level = LogLevel::parse(
             env::var("NODEX_LOG_FILE_LEVEL").ok().as_deref(),
-            LogLevel::parse(legacy_level.as_deref(), LogLevel::Info),
+            LogLevel::parse(
+                legacy_level.as_deref(),
+                if packaged {
+                    LogLevel::Warn
+                } else {
+                    LogLevel::Info
+                },
+            ),
         );
         let log_dir = env::var_os("NODEX_LOG_DIR").map_or_else(
             || home.join("logs"),
@@ -140,8 +150,8 @@ impl LoggingConfig {
             parse_u64_env("NODEX_LOG_MAX_TOTAL_BYTES", DEFAULT_MAX_TOTAL_BYTES, 1_024)
                 .max(max_file_bytes);
         Self {
-            console_enabled: parse_bool_env("NODEX_LOG_CONSOLE", default_sink_enabled),
-            file_enabled: parse_bool_env("NODEX_LOG_FILE", default_sink_enabled),
+            console_enabled: parse_bool_env("NODEX_LOG_CONSOLE", !packaged && !test),
+            file_enabled: parse_bool_env("NODEX_LOG_FILE", !test),
             console_level,
             file_level,
             log_dir,
