@@ -19,6 +19,10 @@
     {
       "revision": "2c33cbdf0",
       "scope": "First-class Antigravity ACP driver, isolated authentication, immutable managed installation, status and model discovery, native child work, session repair and outcome recovery, usage, skills, text generation and supporting ACP contracts"
+    },
+    {
+      "revision": "e82f9db23ffa33645ca250d5a79c5d903de68643",
+      "scope": "WAL checkpoints on a separate connection with a writer backstop, notified once per 50 ms of writer replies"
     }
   ]
 }
