@@ -568,7 +568,7 @@ prepared statement is never compiled again before it runs, and every connection 
 journals in memory and checkpoints at about 32 MiB of WAL. Chat search indexes each message and
 command separately, so a change re-indexes only what it touched. Tests gate the WAL pages a
 representative update costs and fail when a statement is compiled again; see
-[ADR 0094](adr/0094-execution-outlives-the-window-and-stores-each-fact-once.md) for the direction
+[ADR 0094](adr/0094-agents-keep-working-through-restarts-and-store-each-fact-once.md) for the direction
 beyond this.
 
 Native connection replacement invalidates the old source. Calls retain their exact
