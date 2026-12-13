@@ -11,14 +11,14 @@ It is deliberately not a file inventory, migration ledger, product specification
 
 ## System at a glance
 
-Nodex is a local-first, block-based agent orchestrator. One native Rust Core is the exclusive content SQLite and collaborative-document authority for each Space. Electron is the Desktop Host: it supervises its personal Space's local Core and Agent Runtime, owns a registry of independently scoped remote Space connections, windows and operating system integration, retains native account capabilities, and exposes typed capabilities to sandboxed renderers. The Agent Runtime owns provider execution, its separate history store, and the shared chat search index. Main feeds canonical native Codex history reads into a disposable Runtime search projection; native hosts retain history authority. Main reads chat catalogs, and one shared search worker ranks them and merges Runtime history for every window. See [Chat Search Model](product-specs/command-palette-behavior.md#chat-search-model). The native CLI reaches Core contracts directly for local Member calls and through the Host for managed Agent calls.
+Nodex is a local-first, block-based agent orchestrator. One native Rust Core is the exclusive content SQLite and collaborative-document authority for each Space. Electron is the Desktop Host: it supervises its personal Space's local Core and Agent Runtime, owns a registry of independently scoped remote Space connections, windows and operating system integration, retains native account capabilities, and exposes typed capabilities to sandboxed renderers. A Profile's execution, its producers and Agent Runtime, has one owner at a time, held through the Profile's Host lease: the Desktop while it runs, or, when the person chose to keep Agents working after quitting, a headless background Host the operating system supervises until the Desktop takes the Profile back. The Agent Runtime owns provider execution, its separate history store, and the shared chat search index. Main feeds canonical native Codex history reads into a disposable Runtime search projection; native hosts retain history authority. Main reads chat catalogs, and one shared search worker ranks them and merges Runtime history for every window. See [Chat Search Model](product-specs/command-palette-behavior.md#chat-search-model). The native CLI reaches Core contracts directly for local Member calls and through the Host for managed Agent calls.
 
 ```mermaid
 flowchart LR
     Renderer["Sandboxed React renderer"] --> Preload["Typed preload bridge"]
     Preload --> Main["Electron Main / Desktop Host"]
     Main --> Core["Detached Rust Core"]
-    Serve["Headless Space host"] --> Kernel
+    Serve["Headless Host · team Space or background"] --> Kernel
     Serve --> Core
     CLI["Native CLI"] --> Core
     Core --> Store["SQLite + Yrs/Canvas Documents"]
@@ -389,7 +389,13 @@ workers, Work and Inbox dispatch, Sources, clock and event Automation, hold enfo
 and notification delivery for one Space. Core remains the durable admission, intent and
 content authority. Runtime remains the sole execution and history writer. The kernel composes
 app-owned Effect services in its embedding process Scope, without a second
-runtime or shutdown coordinator. Main embeds it for the personal Space.
+runtime or shutdown coordinator. Main embeds it for the personal Space. After the person
+quits with Keep Agents working after Nodex quits, the headless serve process embeds it for
+the same Profile in personal mode: one home for Core and execution, the person's login
+environment and local Project folders, no operator listener and no Desktop ports, until the
+Desktop asks it to stop and takes the Profile back. Exactly one embedding runs a home's
+kernel and Agent Runtime, the one holding its Host lease; see
+[Agent Runtime behavior](product-specs/agent-runtime-behavior.md#profile-startup).
 The headless serve process embeds the same kernel for a team Space, and delivers every
 Member's chat snoozes there; Core keeps pins, snoozes and unread state per Member,
 and a desktop presents only its own Member's. Core relays
@@ -1604,6 +1610,7 @@ These invariants cross subsystem boundaries. Narrower domain and feature invaria
 24. Blocks have one exact text language, [Nodex Markdown](references/nodex-markdown.md). Core links its Rust implementation natively and the app runs the same implementation through WebAssembly; exact writes and portable exports share that writer and fixture. [ADR 0073](adr/0073-one-text-language-for-blocks.md) records the boundary, while [Markdown Interchange](references/markdown-interchange.md) owns clipboard and HTML conversion. Written messages are message text: a message's Page body, its bubble, its Composer draft, and what a chat receives from it are projections of that one document; see [Message Content Behavior](product-specs/message-content-behavior.md).
 25. An Agent reply's outcome comes only from its Agent's evidence. A failure of Nodex's own observation leads to that reply's reattachment and reconciliation, never an invented outcome and never the end of a shared Agent process serving other replies; every unfinished reply is backed by an owned start, a live native turn, or a durable scheduled recovery, one failure classification decides both retry and presentation, and every settled delegated task converges to its delegating Agent; see [Agent Runtime behavior](product-specs/agent-runtime-behavior.md#request-recovery-and-continuation).
 26. Backups capture only what Nodex alone writes, the Store and its managed assets, from one online snapshot. Backup, restore and Profile cloning never wait for, pause or coordinate with an Agent, and never read an Agent's native home; restore rewinds content while conversations stay with the execution store. See [Backup, Restore, and Maintenance](reliability/backup-restore-and-maintenance.md).
+27. One Host at a time owns a home's execution. Producers and the Agent Runtime run only in the embedding that holds the home's Host lease: the Desktop, a personal background Host or a team Space's Host. A Desktop takes the lease before its Core starts and releases it after its Runtime and Core stopped; it never runs beside another holder.
 
 ## Codemap
 

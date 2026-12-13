@@ -557,6 +557,15 @@ export const settingsMessages = defineMessages({
     id: "settings.general.openAtLoginDescription",
     defaultMessage: "Start Nodex in the background so Mini is ready, without opening a window.",
   },
+  generalKeepAgentsWorking: {
+    id: "settings.general.keepAgentsWorking",
+    defaultMessage: "Keep Agents working after Nodex quits",
+  },
+  generalKeepAgentsWorkingDescription: {
+    id: "settings.general.keepAgentsWorkingDescription",
+    defaultMessage:
+      "Chats, Automations and phone access continue until Nodex opens again. Agents using API keys or Nodex models, Browser and Computer Use wait for Nodex.",
+  },
   generalMini: { id: "settings.mini.label", defaultMessage: "Mini" },
   generalMiniDescription: {
     id: "settings.mini.description",
@@ -1789,6 +1798,12 @@ export const SETTINGS_SEARCH_PANELS = {
             settingsMessages.generalOpenAtLoginDescription,
             ["startup", "background", "Mini"],
             () => readSettingsHostPresentation().launchAtLogin,
+          ),
+          entry(
+            settingsMessages.generalKeepAgentsWorking,
+            settingsMessages.generalKeepAgentsWorkingDescription,
+            ["quit", "background", "overnight", "Automations"],
+            () => readSettingsHostPresentation().backgroundAgents,
           ),
           entry(settingsMessages.generalMini, settingsMessages.generalMiniDescription, [
             "floating",

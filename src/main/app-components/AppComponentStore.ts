@@ -93,7 +93,8 @@ export async function ensureAppComponentStoreBoundary(
   input.signal?.throwIfAborted();
   const core = windowsStoreCore(input);
   if (!core) return;
-  const profile = input.target.headless ? path.resolve(input.home, "../..") : input.home;
+  const profile =
+    input.target.headless === "space" ? path.resolve(input.home, "../..") : input.home;
   await ensurePrivateDirectoryBoundary(core, profile, appComponentStoreRoot(input.home)).catch(
     (cause: unknown) => {
       input.signal?.throwIfAborted();

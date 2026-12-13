@@ -41,8 +41,10 @@ export const live = Layer.unwrap(
   Effect.gen(function* () {
     const config = yield* MainConfig;
     const shell = yield* HostShellEnvironment;
-    // A desktop launch can have a minimal PATH. A headless host is configured by its service environment.
-    const environment = config.headless ? Effect.succeed(config.environment) : shell.load;
+    // A desktop launch can have a minimal PATH, and so can a personal background Host. A team
+    // Space's Host is configured by its service environment.
+    const environment =
+      config.headless === "space" ? Effect.succeed(config.environment) : shell.load;
     return sourceApiLayer((host, account) =>
       Effect.flatMap(environment, (env) => readGitHubSourceToken(env)(host, account)),
     ).pipe(Layer.provide(FetchHttpClient.layer));

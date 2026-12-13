@@ -46,7 +46,7 @@ export interface AppComponentTarget {
   readonly platform: string;
   readonly arch: string;
   readonly isPackaged: boolean;
-  readonly headless?: boolean;
+  readonly headless?: "space" | "personal";
   readonly environment?: Readonly<Record<string, string | undefined>>;
 }
 
@@ -96,10 +96,13 @@ export const appComponentDefinition = (
 ): AppComponentDefinition | null =>
   appComponentCatalog(target).find((component) => component.id === id) ?? null;
 
-/** Serve and Desktop own separate stores even when given the same execution directory. */
+/**
+ * A team Space's Host and a Desktop own separate stores even when given the same execution
+ * directory. A personal background Host runs the Profile's own Components.
+ */
 export function appComponentHome(config: {
   readonly nodexHome: string;
-  readonly headless?: boolean;
+  readonly headless?: "space" | "personal";
 }) {
-  return config.headless ? join(config.nodexHome, "runtime", "host") : config.nodexHome;
+  return config.headless === "space" ? join(config.nodexHome, "runtime", "host") : config.nodexHome;
 }

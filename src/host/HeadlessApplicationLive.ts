@@ -41,6 +41,7 @@ import { ApplicationSettings, make as makeSettings } from "../main/settings/Appl
 import {
   HostShellEnvironment,
   inheritedHostShellEnvironment,
+  live as loginShellEnvironment,
 } from "../main/host-runtime/HostShellEnvironment";
 import { live as appToolAuthority } from "../main/app-tools/NodexAppToolAuthority";
 import { layer as scopedAgentCore } from "../main/platform/node/ScopedAgentCoreServer";
@@ -90,48 +91,76 @@ export class HeadlessHostError extends Schema.TaggedError<HeadlessHostError>()(
   },
 ) {}
 
-/** One headless Space shares its producers and execution writer with the embedded desktop Host. */
+/**
+ * A team Space's Host serves Members over an operator listener from a separate execution home,
+ * with a scrubbed Agent environment and mapped repository clones. A personal Profile's background
+ * Host keeps that Profile's own Agents working after Nodex quits: one home, the person's login
+ * environment and local folders, as the Desktop runs them.
+ */
+export type HeadlessHostMode =
+  | {
+      readonly kind: "space";
+      readonly listenerAddress: string;
+      readonly agentRunner?: AgentRunner;
+      readonly repositories: Readonly<Record<string, string>>;
+    }
+  | { readonly kind: "personal" };
+
+/** One headless Host shares its producers and execution writer with the embedded desktop Host. */
 export const live = (input: {
   readonly coreHome: string;
-  readonly listenerAddress: string;
   readonly workerDirectory: string;
-  readonly agentRunner?: AgentRunner;
-  readonly repositories: Readonly<Record<string, string>>;
+  readonly mode: HeadlessHostMode;
 }): Layer.Layer<
   HeadlessHost,
   HeadlessHostError,
   MainConfig | MainShutdown | FileSystem.FileSystem
 > => {
+  const { mode } = input;
   const settings = Layer.effect(
     ApplicationSettings,
     Effect.gen(function* () {
       const config = yield* MainConfig;
-      const secretEncryption = yield* Effect.tryPromise(() =>
-        hostSecretEncryption(
-          input.coreHome,
-          resolveCoreExecutable({
-            environment: config.environment,
-            isPackaged: config.isPackaged,
-            appResourcesPath: config.resourcesPath,
-            repositoryRoot: config.projectRootPath,
-          }),
-        ),
-      );
+      // Personal secrets are sealed by the Desktop's system keychain access, which a process
+      // without Electron cannot open: those Agents stay unavailable until Nodex opens again.
+      const secretEncryption =
+        mode.kind === "space"
+          ? yield* Effect.tryPromise(() =>
+              hostSecretEncryption(
+                input.coreHome,
+                resolveCoreExecutable({
+                  environment: config.environment,
+                  isPackaged: config.isPackaged,
+                  appResourcesPath: config.resourcesPath,
+                  repositoryRoot: config.projectRootPath,
+                }),
+              ),
+            )
+          : undefined;
       return yield* makeSettings({
         hostHomeDirectory: config.homeDirectory,
         environment: config.environment,
+        // A personal background Host reads the Profile's settings as its Desktop does.
+        ...(mode.kind === "personal" ? { isPackaged: config.isPackaged } : {}),
         settingsPath: config.profileSettingsPath,
-        secretEncryption,
+        ...(secretEncryption ? { secretEncryption } : {}),
       });
     }),
   );
-  const shell = Layer.effect(
-    HostShellEnvironment,
+  const shell = Layer.unwrap(
     Effect.gen(function* () {
       const config = yield* MainConfig;
-      return inheritedHostShellEnvironment(
-        scrubHostAgentEnvironment(config.environment, input.coreHome),
-      );
+      return mode.kind === "space"
+        ? Layer.succeed(
+            HostShellEnvironment,
+            inheritedHostShellEnvironment(
+              scrubHostAgentEnvironment(config.environment, input.coreHome),
+            ),
+          )
+        : loginShellEnvironment({
+            baseEnvironment: config.environment,
+            platform: config.platform as NodeJS.Platform,
+          });
     }),
   );
   const git = Layer.effect(
@@ -139,26 +168,40 @@ export const live = (input: {
     Effect.gen(function* () {
       const config = yield* MainConfig;
       return makeGitProbe({
-        environment: scrubHostAgentEnvironment(config.environment, input.coreHome),
+        environment:
+          mode.kind === "space"
+            ? scrubHostAgentEnvironment(config.environment, input.coreHome)
+            : config.environment,
       });
     }),
   );
+  // Personal Projects resolve their own local folders through the default workspace.
+  const spacePolicy =
+    mode.kind === "space"
+      ? Layer.merge(
+          Layer.effect(
+            HostWorkspace,
+            Effect.gen(function* () {
+              const config = yield* MainConfig;
+              return yield* Effect.tryPromise(() =>
+                hostRepositories({
+                  coreHome: input.coreHome,
+                  executionHome: config.nodexHome,
+                  repositories: mode.repositories,
+                  environment: config.environment,
+                }),
+              );
+            }),
+          ),
+          Layer.succeed(HostAgentPolicy, {
+            coreHome: input.coreHome,
+            agentRunner: mode.agentRunner,
+          }),
+        )
+      : Layer.empty;
   const platform = Layer.mergeAll(
     HostMarkdown.live,
-    Layer.effect(
-      HostWorkspace,
-      Effect.gen(function* () {
-        const config = yield* MainConfig;
-        return yield* Effect.tryPromise(() =>
-          hostRepositories({
-            coreHome: input.coreHome,
-            executionHome: config.nodexHome,
-            repositories: input.repositories,
-            environment: config.environment,
-          }),
-        );
-      }),
-    ),
+    spacePolicy,
     settings,
     shell,
     git,
@@ -171,14 +214,17 @@ export const live = (input: {
     Layer.effect(CodexUserInputAutoResolution, makeQuestionDeadlines).pipe(
       Layer.provideMerge(Layer.effect(CodexRendererPresentationRegistry, makePresentationRegistry)),
     ),
-    Layer.succeed(HostAgentPolicy, { coreHome: input.coreHome, agentRunner: input.agentRunner }),
     Layer.succeed(HostAppToolCatalog, hostAppToolCatalog),
     scopedAgentCore(input.coreHome),
   );
-  const core = Layer.merge(Core.live(input.coreHome, input.listenerAddress), Providers.live).pipe(
+  const core = Layer.merge(
+    Core.live(input.coreHome, mode.kind === "space" ? mode.listenerAddress : null),
+    Providers.live,
+  ).pipe(
     Layer.provideMerge(platform),
     Layer.tap((context) =>
       Effect.gen(function* () {
+        if (mode.kind !== "space") return;
         const modules = Context.get(context, CoreModules);
         const paths = Context.get(context, HostWorkspace);
         let after: string | null = null;

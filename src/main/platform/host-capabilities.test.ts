@@ -8,6 +8,7 @@ test.each(["x64", "arm64"])("Windows %s exposes only supported native integratio
   const capabilities = hostCapabilities("win32", arch);
   expect(capabilities).toEqual({
     backgroundService: false,
+    backgroundAgents: false,
     autoUpdate: arch === "x64",
     browserControl: false,
     browserProfileImport: false,

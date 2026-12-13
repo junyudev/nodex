@@ -187,8 +187,12 @@ operating-system notification presentation belong to the Desktop shell. A
 Desktop connected to a team Space is a client of that Space's Host and acquires
 none of its producers.
 
-The personal Host is embedded in the Desktop shell. A team Host can run headless
-with `nodex serve`, using the host machine's provider authentication. Core relays
+The personal Host is embedded in the Desktop shell. With **Keep Agents working after
+Nodex quits**, quitting hands the Profile to a headless background Host that the
+operating system supervises until Nodex opens again and takes it back. A team Host
+can run headless with `nodex serve`, using the host machine's provider authentication.
+One Host at a time owns a home's execution: the Host lease admits the Desktop, a
+background Host or a team Host, never two. Core relays
 authenticated Member conversation reads and person commands to that execution
 owner; a Desktop's local conversation process never owns a team transcript.
 The Host retains the authenticated Member for person actions and attention reads.

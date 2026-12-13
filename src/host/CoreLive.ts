@@ -68,8 +68,11 @@ const delivery = Layer.effect(
   }),
 );
 
-/** Core content and producer wakeups for one Space, with no renderer audience or document replica. */
-export const live = (coreHome: string, operatorAddress: string) => {
+/**
+ * Core content and producer wakeups for one Space, with no renderer audience or document replica.
+ * A team Space opens its operator listener; a personal Profile's Core restores its own Remote access.
+ */
+export const live = (coreHome: string, operatorAddress: string | null) => {
   const coreTransport = Layer.unwrap(
     Effect.gen(function* () {
       const config = yield* MainConfig;
@@ -78,7 +81,9 @@ export const live = (coreHome: string, operatorAddress: string) => {
         buildId: `nodex-host/${config.appVersion}`,
         isPackaged: config.isPackaged,
         nodexHome: coreHome,
-        operatorListener: { address: operatorAddress, cert: null, key: null },
+        ...(operatorAddress
+          ? { operatorListener: { address: operatorAddress, cert: null, key: null } }
+          : {}),
         repositoryRoot: config.projectRootPath,
       });
     }),

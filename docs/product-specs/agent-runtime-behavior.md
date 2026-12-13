@@ -7,6 +7,43 @@ during restart so the previous Runtime can finish shutting down. If the Profile
 stays busy, Nodex identifies the writer by PID and, when available, start time.
 Quit the other Nodex before trying again.
 
+One Host at a time owns a Profile's execution: its Agents, Automations and Inbox
+dispatch. Nodex owns it from before its Core starts until after its Agent
+Runtime and Core have stopped, and never runs them beside another process that owns
+the Profile.
+
+### Keep Agents working after Nodex quits
+
+**Settings → General → Keep Agents working after Nodex quits** (macOS, off by default)
+decides what quitting does. Off, quitting stops Agents and the next start continues
+their replies. On, once Nodex has quit and its own Agents and Core have stopped, a
+background Host takes the Profile. It continues the replies that were running, runs
+the follow-ups queued behind them, delegated and background work, Automations,
+Inbox dispatch and snoozed chats coming back, and serves phones over Remote access. Like Nodex, it
+starts Agent execution only when there is work. It runs Agents that sign in through
+their own command line, such as Codex and Claude Code, with the person's login shell
+environment and Projects' local folders. Agents whose credentials Nodex keeps
+encrypted, such as API key connections and Agent environment secrets, Nodex models,
+Browser, Computer Use and other desktop tools wait until Nodex opens; a reply that
+needs them fails with its reason. The background Host shows no notifications.
+Updates that install as Nodex quits, restarts Nodex performs itself, and a shutdown
+or logout of the computer leave the Agents to the next start instead.
+
+macOS runs the background Host for the current login session: it restarts after a
+crash, never starts at login on its own, and ends when Nodex takes the Profile back.
+After three failures within ten minutes it stops trying, and the Agents continue
+when Nodex next opens.
+Its output goes to `logs/background-host.log` in the Profile beside Nodex's own logs.
+
+Opening Nodex takes the Profile back. The background Host stops its Agents the way
+quitting Nodex does, recording which replies to continue, while the startup window
+shows `Taking over from Agents working in the background…`; Nodex then continues
+those replies. If the background Host has not handed the Profile back after 30
+seconds, Nodex does not open beside it: the startup window says the Agents in the
+background didn't stop and offers `Restart Nodex`. A Profile owned by any other
+process, such as a team Space's Host, is never stopped: Nodex says that another
+process runs this Profile's Agents instead of opening.
+
 ## Session execution references
 
 A Session may have one external execution reference identifying its runtime and root

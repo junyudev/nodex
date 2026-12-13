@@ -446,6 +446,14 @@ on macOS and Windows. The operating system stores this setting for the current
 user independently of the Profile and its `config.toml`. Fresh installations
 start with the setting off. See [Desktop Startup Behavior](product-specs/desktop-startup-behavior.md).
 
+## Keep Agents working after Nodex quits
+
+**Settings > General > Keep Agents working after Nodex quits** saves
+`keep_agents_working_after_quit` in the `[server]` table of the Profile's `config.toml`. It is off by
+default and offered on macOS. When on, quitting Nodex hands the Profile's Agents, Automations and
+phone access to a background Host until Nodex opens again. See
+[Agent Runtime behavior](product-specs/agent-runtime-behavior.md#keep-agents-working-after-nodex-quits).
+
 ## Components
 
 Supported Components install in the background at startup or on first use. Each Profile keeps its
@@ -459,7 +467,8 @@ disabled = ["desktop-tools"]
 
 On Apple silicon, add `"codex"` to this list to turn off the Codex Component. The pinned package
 lives in the selected Profile at `components/codex/<archive-sha256>/`. A local `nodex serve`
-uses its own Component store under the Profile's `runtime/host/`.
+for a team Space uses its own Component store under the Profile's `runtime/host/`; a personal
+Profile's background Host uses the Profile's own store.
 
 Turning off a Component frees its disk space. If Nodex is using its files, removal finishes
 the next time Nodex starts. Turning it back on before restarting keeps the installation.
@@ -479,6 +488,7 @@ The `[server]` table currently owns these product setting families:
 - `codex_executable` for an optional Codex command or executable path;
 - `automatic_work_at_once` for concurrent automatic work trees (1–16, default 4), controlled by Settings → Agents;
 - `subagents_may_delegate` for whether subagents may delegate or start chats where a conversation has not chosen (default true), controlled by Settings → Agents;
+- `keep_agents_working_after_quit` for whether quitting hands the Profile's Agents to a background Host (default false), controlled by Settings → General;
 - `writing_model` for the selected Agent instance and model used to write chat titles, commit messages and pull request descriptions, controlled by Settings → General;
 - automatic backup enablement, interval, count retention, and automatic-snapshot byte budget;
 - deleted-content history retention compatibility setting;

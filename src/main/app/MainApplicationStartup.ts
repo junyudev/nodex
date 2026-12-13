@@ -4,6 +4,7 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import * as Scope from "effect/Scope";
 import { ApplicationInitializationRuntime } from "../host-runtime/ApplicationInitializationRuntime";
+import { takeoverFailureReason } from "../host-runtime/HostTakeoverError";
 import { WindowsTrayRuntime } from "../host-runtime/WindowsTrayRuntime";
 import { getLogger } from "../logging/logger";
 import { isWindowsStartupActivation } from "../windows-desktop-policy";
@@ -68,7 +69,7 @@ const startupFailureLive = (
         phase: "startup",
         cause: Cause.fail(runtimeError("startup", error)),
       });
-      yield* initialization.markFailed;
+      yield* initialization.markFailed(takeoverFailureReason(error));
       yield* tray.markApplicationFailed;
       shell.failAll(error);
 

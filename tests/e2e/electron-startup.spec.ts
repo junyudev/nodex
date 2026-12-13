@@ -1,7 +1,9 @@
 import { expect, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import {
   AGENT_RUNTIME_STARTUP_PROBE_ENV,
   AGENT_RUNTIME_STARTUP_EVIDENCE_FILE,
@@ -10,8 +12,12 @@ import {
 import { ISOLATED_RUN_ID_ENV } from "../../src/main/core-client/isolated-run-ownership";
 import {
   ElectronScenarioHarness,
+  launchNodexElectronApplication,
+  stopNodexElectronApplication,
+  waitForNodexFirstWindow,
   withElectronScenario,
 } from "../../scripts/scenarios/harness/electron-e2e-harness";
+import { withIsolatedProfile } from "../../scripts/scenarios/profile/isolated-profile";
 
 function readMacApplicationType(processId: number): string | null {
   if (process.platform !== "darwin") return null;
@@ -141,4 +147,66 @@ test("publishes execution readiness for its isolated host after scrubbing the ru
       ).toBeUndefined();
     },
   );
+});
+
+test("retains queryable startup evidence without Core or verbose logs", async () => {
+  // No authority lease: this case intentionally never starts a Core generation.
+  await withIsolatedProfile({ label: "core-unavailable-startup-evidence" }, async (profile) => {
+    // Only Core is missing: the Profile's Host lease helper ships beside it and still runs.
+    const executable = (name: string) => (process.platform === "win32" ? `${name}.exe` : name);
+    const built = process.env.NODEX_CORE_EXECUTABLE
+      ? dirname(process.env.NODEX_CORE_EXECUTABLE)
+      : resolve(__dirname, "../../target/debug");
+    const binaries = join(tmpdir(), `nodex-missing-core-${randomUUID()}`);
+    mkdirSync(binaries);
+    copyFileSync(join(built, executable("nodex")), join(binaries, executable("nodex")));
+    try {
+      const application = await launchNodexElectronApplication({
+        cwd: profile.runRoot,
+        nodexHome: profile.nodexHome,
+        projectsDirectory: profile.projectsDirectory,
+        codexHome: profile.codexHome,
+        claudeConfigHome: profile.claudeConfigHome,
+        environment: {
+          NODEX_CORE_EXECUTABLE: join(binaries, executable("nodex-core")),
+          NODEX_LOG_CONSOLE: "false",
+          NODEX_LOG_FILE: "false",
+        },
+      });
+      try {
+        const page = await waitForNodexFirstWindow(application);
+        await expect(page.getByRole("button", { name: "Restart Nodex" })).toBeVisible();
+        const evidence = await page.evaluate(() => window.api!.getStartupFailureEvidence!());
+        expect(evidence?.recordPath).toBeTruthy();
+        const directory = process.platform === "win32" ? "startup" : "fatal";
+        expect(
+          evidence!.recordPath!.startsWith(join(profile.nodexHome, "diagnostics", directory)),
+        ).toBe(true);
+        const record = JSON.parse(readFileSync(evidence!.recordPath!, "utf8"));
+        expect(record.id).toBe(evidence!.incidentId);
+        if (process.platform === "win32") {
+          expect(record).toMatchObject({
+            reason: "core-startup-failed",
+            executable: "nodex-core.exe",
+            spawnCode: "ENOENT",
+          });
+        } else {
+          expect(record.causes).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({
+                name: "CoreStartupError",
+                executable: "nodex-core",
+                spawnCode: "ENOENT",
+              }),
+            ]),
+          );
+        }
+        expect(JSON.stringify(record)).not.toContain(profile.nodexHome);
+      } finally {
+        await stopNodexElectronApplication(application);
+      }
+    } finally {
+      rmSync(binaries, { recursive: true, force: true });
+    }
+  });
 });

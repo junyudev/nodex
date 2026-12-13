@@ -21,8 +21,21 @@ export interface RendererInitializationReport {
   readonly timingsMs?: Partial<Record<RendererInitializationPhase, number>>;
 }
 
+/**
+ * Why Nodex could not open, when the person can act on it. `background-agents-busy`: Agents
+ * working in the background did not hand the Profile back in time. `profile-owned-elsewhere`:
+ * another process runs this Profile's Agents.
+ */
+export const APP_STARTUP_FAILURE_REASONS = [
+  "background-agents-busy",
+  "profile-owned-elsewhere",
+] as const;
+export type AppStartupFailureReason = (typeof APP_STARTUP_FAILURE_REASONS)[number];
+
 export type AppInitializationStep =
   | { phase: "opening" }
+  /** Agents working in the background are handing the Profile back to Nodex. */
+  | { phase: "taking_over" }
   | {
       completed?: number;
       fromVersion: number;
@@ -32,7 +45,7 @@ export type AppInitializationStep =
     }
   | { phase: "opening_workspace" }
   | { phase: "done" }
-  | { phase: "failed" };
+  | { phase: "failed"; reason?: AppStartupFailureReason };
 
 /**
  * Returned after global initialization and any Window Session activation gate. The renderer

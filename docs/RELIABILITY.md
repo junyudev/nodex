@@ -419,6 +419,35 @@ different Member. Later messages cannot redirect that Run.
 Service managers run `serve start --foreground`; installation, credentials and
 deployment restrictions are described in [Hosting a team Space](team-space-hosting.md).
 
+## Profile execution ownership
+
+One Host at a time runs a home's producers and Agent Runtime: the one holding the home's native
+Host lease, `run/host.lock`, an OS advisory lock that a helper holds for its Host's lifetime and
+releases when that Host's process ends, however it ends. A team Space's Host, a personal Profile's
+Desktop and its background Host take the same lease, so two kernels can never both fire Automations
+or write execution state. A Desktop takes it before its Core starts and releases it last, after its
+Agent Runtime and Core have stopped. A lease lost while the Desktop runs is a runtime failure, and
+Nodex restarts to take it again.
+
+When the lease is held at startup, the Desktop reads the holder's own status, `run/host.json`, and
+stops only a personal background Host whose status names the same instance and process as the lease.
+It delivers one stop request and waits up to 30 seconds, the Runtime's stop budget and forced exit
+plus Core's drain and a margin, for the lease. A holder that never describes itself, or describes
+itself as a team Host, is never stopped. Either way startup fails with the reason instead of running
+a second owner.
+
+Quitting with Keep Agents working after Nodex quits starts the background Host only after the
+Desktop's Runtime has recorded which replies to continue and its Core and lease are released. A
+background Host that cannot start loses nothing: the next start continues those replies. It waits
+up to the same budget for a lease the Desktop is still releasing, and leaves with a clean exit when
+a Desktop holds it again. On macOS it is a launchd job for the current login session: launchd
+restarts it after a failure exit and never at login; a clean exit, including a stop for a takeover,
+ends it, and the Desktop unloads the job once it owns the Profile again. Like Nodex's own automatic
+restarts, a background Host that fails three times within ten minutes stops with a clean exit
+instead of being restarted forever, and its Agents continue when Nodex opens; a quit that starts it
+again resets that count. A Profile that no longer exists, or that belongs to a team Space's Host,
+also ends it cleanly, and the lease helper never recreates a missing home.
+
 ## Desktop process lifecycle
 
 Electron performs only platform-required synchronous bootstrap before readiness: Profile paths,

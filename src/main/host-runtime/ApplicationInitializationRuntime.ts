@@ -9,6 +9,7 @@ import { performance } from "node:perf_hooks";
 import {
   APP_INITIALIZATION_STEP_CHANNEL,
   type AppInitializationStep,
+  type AppStartupFailureReason,
   type RendererInitializationReport,
 } from "../../shared/app-startup";
 import type { CoreAuthorityProcessExit, CoreStartupEvent } from "../core-client/core-launcher";
@@ -24,7 +25,8 @@ export class ApplicationInitializationRuntime extends Context.Service<
     readonly awaitDone: Effect.Effect<void>;
     readonly current: Effect.Effect<AppInitializationStep>;
     readonly markDone: Effect.Effect<void>;
-    readonly markFailed: Effect.Effect<void>;
+    readonly markFailed: (reason?: AppStartupFailureReason) => Effect.Effect<void>;
+    readonly markTakingOver: Effect.Effect<void>;
     readonly observeAuthorityExit: (event: CoreAuthorityProcessExit) => Effect.Effect<void>;
     readonly observeCoreStartup: (event: CoreStartupEvent) => Effect.Effect<void>;
     readonly reportRenderer: (
@@ -89,7 +91,8 @@ export const live = (
           Effect.andThen(Deferred.succeed(done, undefined)),
           Effect.asVoid,
         ),
-        markFailed: setStep({ phase: "failed" }),
+        markFailed: (reason) => setStep(reason ? { phase: "failed", reason } : { phase: "failed" }),
+        markTakingOver: setStep({ phase: "taking_over" }),
         observeAuthorityExit: (event) =>
           shutdown.isRequested.pipe(
             Effect.tap((shutdownRequested) =>

@@ -333,6 +333,7 @@ it.effect("validates and persists settings with the owning window authority", ()
       writingModel: null,
       instructions: DEFAULT_AGENT_INSTRUCTIONS_SETTINGS,
       subagentsMayDelegate: true,
+      keepWorkingAfterQuit: false,
     });
     const instructions = {
       artifactOpening: "ask-first",
@@ -349,6 +350,7 @@ it.effect("validates and persists settings with the owning window authority", ()
         writingModel: null,
         instructions,
         subagentsMayDelegate: true,
+        keepWorkingAfterQuit: false,
       },
     );
     assert.strictEqual(providerRefreshes, 1);

@@ -10,6 +10,8 @@ export const hostCapabilities = (
     (architecture === undefined || architecture === "x64" || architecture === "arm64");
   return Object.freeze({
     backgroundService: mac,
+    /** An OS supervisor can keep a Profile's Agents working after Nodex quits. */
+    backgroundAgents: mac,
     autoUpdate:
       (mac && (architecture === undefined || architecture === "arm64")) ||
       (platform === "win32" && (architecture === undefined || architecture === "x64")),
