@@ -116,6 +116,9 @@ function submissionNow(): number {
 type OutgoingMessagePatch = Partial<
   Pick<
     OutgoingMessage,
+    // A send whose content was still loading shows its final words once they are known.
+    | "prompt"
+    | "promptInput"
     | "targetProjectId"
     | "targetSessionId"
     | "threadId"

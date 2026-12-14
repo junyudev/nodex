@@ -8,6 +8,32 @@ export type NfmPromptDestination =
 
 export type NfmPromptStatusTone = "working" | "attention" | "done" | "idle";
 
+/** A Prompt's record of its last send, as its block props hold it. */
+export interface NfmPromptSentRecord {
+  readonly sentSessionId: string;
+  readonly sentAt: string;
+  readonly sentMessageId: string;
+}
+
+export function readNfmPromptSentRecord(props: NfmPromptSentRecord): NfmPromptSentRecord {
+  return {
+    sentSessionId: props.sentSessionId,
+    sentAt: props.sentAt,
+    sentMessageId: props.sentMessageId,
+  };
+}
+
+/** A send's Turn as the Prompt shows it; `sending` until its chat knows the message. */
+export type NfmPromptPhase = PromptTurnPhase | "sending";
+
+/** The chat's own word wins; until it knows the message, a send still on its way is Sending. */
+export function resolveNfmPromptPhase(
+  turnPhase: PromptTurnPhase,
+  sending: boolean,
+): NfmPromptPhase {
+  return turnPhase === "unknown" && sending ? "sending" : turnPhase;
+}
+
 export interface NfmPromptSentPresentation {
   readonly tone: NfmPromptStatusTone;
   readonly label: string;
@@ -56,13 +82,21 @@ export function describeNfmPromptSentAt(sentAt: string, nowMs?: number, intl = g
  * A record without a known Turn only says when it went.
  */
 export function resolveNfmPromptSentPresentation(input: {
-  readonly phase: PromptTurnPhase | null;
+  readonly phase: NfmPromptPhase | null;
   readonly sentAt: string;
   readonly nowMs?: number;
   readonly intl?: IntlShape;
 }): NfmPromptSentPresentation {
   const intl = input.intl ?? getIntl();
   switch (input.phase) {
+    case "sending":
+      return {
+        tone: "working",
+        label: intl.formatMessage({
+          id: "editor.nfmPromptBlockModel.sending",
+          defaultMessage: "Sending…",
+        }),
+      };
     case "queued":
       return {
         tone: "idle",
@@ -117,11 +151,13 @@ export function resolveNfmPromptSentPresentation(input: {
 }
 
 /** What the Prompt's Turn is doing, for when there is no reply to show yet. */
-export function describeNfmPromptTurnState(
-  phase: PromptTurnPhase | null,
-  intl = getIntl(),
-): string {
+export function describeNfmPromptTurnState(phase: NfmPromptPhase | null, intl = getIntl()): string {
   switch (phase) {
+    case "sending":
+      return intl.formatMessage({
+        id: "editor.nfmPromptBlockModel.sendingDetail",
+        defaultMessage: "On its way to the chat.",
+      });
     case "queued":
       return intl.formatMessage({
         id: "editor.nfmPromptBlockModel.queuedDetail",
@@ -162,7 +198,7 @@ export function describeNfmPromptTurnState(
 
 /** What the reply panel says when it has no reply to show. */
 export function describeNfmPromptReplyState(
-  phase: PromptTurnPhase | null,
+  phase: NfmPromptPhase | null,
   reply: "none" | "loading" | "ready",
   intl = getIntl(),
 ): string {

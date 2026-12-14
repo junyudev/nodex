@@ -33,10 +33,6 @@ import { useWorkbenchWindowOwner } from "./use-workbench-window-state";
 import type { WorkbenchWindowOwner } from "./workbench-window-owner";
 import { agentRuntimeRuntime } from "./agent-runtime-runtime";
 import { readAgentRuntimeEffort } from "../../shared/agent-runtime-provider";
-import { createUuidV7 } from "../../shared/uuid-v7";
-import { prepareAgentMessage } from "../../shared/agent-prompt";
-import { readPastedTextAttachment } from "./api";
-import { agentRuntimePromptImages } from "./agent-runtime-prompt";
 import {
   createCommandKeymapState,
   type CommandId,
@@ -89,9 +85,9 @@ import type {
   ContentSearchOpenSource,
 } from "@/features/content-search/content-search-context";
 import type { CodexBackgroundTerminalProcessRow } from "./codex-background-terminal-processes";
-import { loadPagePromptContext } from "./page-prompt-context";
+import { buildPagePromptContext, loadPagePromptContext } from "./page-prompt-context";
+import { usePageChatSender } from "./use-page-chat-sender";
 import {
-  sendPageToChatWithHandoff,
   type OpenPageInChatInput,
   type OpenPageInNewChatInput,
   type SendPageToChatInput,
@@ -464,7 +460,6 @@ export function useWorkbenchSessionCommands({
   const { ensureActivePanelOpenWithoutRefresh, setActivePanelTab } = lifecycle;
   const { openWorkspaceFileTab } = panelOpeners;
   const pageOpenInFlightRef = useRef<Map<string, Promise<void>>>(new Map());
-  const pageSendInFlightRef = useRef<Map<string, Promise<void>>>(new Map());
 
   const onThreadDeleted = useEffectEvent(
     (event: Extract<CodexEvent, { type: "threadDeleted" }>) => {
@@ -764,111 +759,75 @@ export function useWorkbenchSessionCommands({
     [sceneNavigator],
   );
 
+  const pageChatSender = usePageChatSender({
+    onEnsureDefaultDraftSessionForProject: ensureDefaultDraftSessionForProject,
+    onRefreshSessions: refreshProjectSessions,
+    onResolveChatSessionForThread: resolveChatSessionForThread,
+    onHandOffPageToChat: handOffPageToChat,
+  });
+
+  /**
+   * Sends a Page from its card or row the way a Page sends its own content: the message stands in
+   * its chat at once, headed by the Page's title, and takes the Page's content once it has loaded,
+   * before it is delivered.
+   */
   const sendPageToChat = useCallback(
     async (input: SendPageToChatInput): Promise<void> => {
-      const targetKey =
+      const source = {
+        pageId: input.pageId,
+        routingContext: { kind: "project", projectId: input.projectId } as const,
+      };
+      const promptInput = buildPagePromptContext({
+        projectId: input.projectId,
+        pageId: input.pageId,
+        ...(input.pageKey ? { pageKey: input.pageKey } : {}),
+        title: input.titleSnapshot ?? "",
+        markdown: "",
+      }).promptInput;
+      const ready = loadPagePromptContext(input).then((context) => context.promptInput);
+      ready.catch(() => {});
+      const sent =
         input.target.kind === "thread"
-          ? `thread:${input.target.threadId}`
-          : `new-thread:${input.target.sessionId ?? "project"}`;
-      const operationKey = `${input.projectId}:${input.pageId}:${targetKey}`;
-      const existing = pageSendInFlightRef.current.get(operationKey);
-      if (existing) {
-        await existing;
-        return;
-      }
-
-      const operation = (async () => {
-        await sendPageToChatWithHandoff(input, {
-          loadPageContext: loadPagePromptContext,
-          resolveSessionById: resolveChatSessionById,
-          resolveSessionForThread: resolveChatSessionForThread,
-          ensureDefaultSession: async (projectId) =>
-            (await sessionCatalog.ensureDefaultDraft(projectId)).domain,
-          handOffPage: handOffPageToChat,
-          startTurn: async ({ threadId, context }) => {
-            const session = await resolveChatSessionForThread(threadId);
-            if (!session.executionRef) throw new Error("This chat has no Agent Runtime execution");
-            const prepared = await prepareAgentMessage(
-              context.promptInput.text,
-              context.promptInput,
-              (file) => readPastedTextAttachment({ file }),
-              { images: true, agentConfigs: true },
-            );
-            await agentRuntimeRuntime.message({
-              sessionId: session.id,
-              threadId,
-              message: {
-                messageId: createUuidV7(),
-                ...prepared,
-                images: agentRuntimePromptImages(context.promptInput),
-                ...(context.promptInput.agentConfigs !== undefined
-                  ? { agentConfigs: context.promptInput.agentConfigs }
-                  : {}),
-              },
+          ? await pageChatSender.sendToThread({
+              ...source,
+              threadId: input.target.threadId,
+              sessionId: input.target.sessionId,
+              projectId: input.target.projectId,
+              promptInput,
+              ready,
+            })
+          : await pageChatSender.startChat({
+              ...source,
+              projectId: input.projectId,
+              ...(input.target.sessionId ? { targetSessionId: input.target.sessionId } : {}),
+              promptInput,
+              ready,
             });
-          },
-          startThread: async ({ projectId, sessionId, context }) => {
-            const session = await resolveChatSessionById(sessionId);
-            if (session.executionRef) {
-              const prepared = await prepareAgentMessage(
-                context.promptInput.text,
-                context.promptInput,
-                (file) => readPastedTextAttachment({ file }),
-                { images: true, agentConfigs: true },
-              );
-              await agentRuntimeRuntime.message({
-                sessionId,
-                message: {
-                  messageId: createUuidV7(),
-                  ...prepared,
-                  images: agentRuntimePromptImages(context.promptInput),
-                  ...(context.promptInput.agentConfigs !== undefined
-                    ? { agentConfigs: context.promptInput.agentConfigs }
-                    : {}),
-                },
-              });
-            } else
-              await launchAgentRuntimeSession({
-                projectId,
-                sessionId,
-                prompt: context.promptInput.text,
-                promptInput: context.promptInput,
-              });
-            return { kind: "started" };
-          },
-          refreshSessions: async (projectId) => {
-            await refreshProjectSessions(projectId);
-          },
-        });
-
-        toast.success(
-          input.target.kind === "thread"
-            ? getIntl().formatMessage({
-                id: "lib.useWorkbenchSessionCommands.toast.sentToChat",
-                defaultMessage: "Sent Page to chat",
-              })
-            : getIntl().formatMessage({
-                id: "lib.useWorkbenchSessionCommands.toast.sentToNewChat",
-                defaultMessage: "Sent Page to new chat",
-              }),
-          { id: `send-page-to-chat:${operationKey}` },
+      const toastId = `send-page-to-chat:${input.pageId}`;
+      toast.success(
+        input.target.kind === "thread"
+          ? getIntl().formatMessage({
+              id: "lib.useWorkbenchSessionCommands.toast.sentToChat",
+              defaultMessage: "Sent Page to chat",
+            })
+          : getIntl().formatMessage({
+              id: "lib.useWorkbenchSessionCommands.toast.sentToNewChat",
+              defaultMessage: "Sent Page to new chat",
+            }),
+        { id: toastId },
+      );
+      void sent.delivered.catch((error: unknown) => {
+        const description = error instanceof Error ? error.message.trim() : "";
+        toast.danger(
+          getIntl().formatMessage({
+            id: "lib.useWorkbenchSessionCommands.toast.pageNotSent",
+            defaultMessage: "Could not send Page",
+          }),
+          { id: toastId, ...(description ? { description } : {}) },
         );
-      })().finally(() => {
-        if (pageSendInFlightRef.current.get(operationKey) === operation) {
-          pageSendInFlightRef.current.delete(operationKey);
-        }
       });
-      pageSendInFlightRef.current.set(operationKey, operation);
-      await operation;
     },
-    [
-      handOffPageToChat,
-      refreshProjectSessions,
-      resolveChatSessionById,
-      resolveChatSessionForThread,
-      sessionCatalog,
-      launchAgentRuntimeSession,
-    ],
+    [pageChatSender],
   );
 
   /** Opens the Project's new chat with its composer focused, keeping any draft it already has. */

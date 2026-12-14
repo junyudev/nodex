@@ -7,6 +7,7 @@ import { usePageChatSendPort } from "./use-page-chat-send-port";
 const mocks = vi.hoisted(() => ({
   launch: vi.fn(),
   handOff: vi.fn(),
+  resolveSession: vi.fn(),
   message: vi.fn(),
   queue: vi.fn(),
   queued: false,
@@ -28,10 +29,7 @@ vi.mock("@/lib/use-agent-runtime-session-launch", () => ({
   useAgentRuntimeSessionLaunch: () => mocks.launch,
 }));
 vi.mock("@/lib/agent-runtime-runtime", () => ({
-  agentRuntimeRuntime: {
-    message: mocks.message,
-    queueMessage: mocks.queue,
-  },
+  agentRuntimeRuntime: { message: mocks.message, queueMessage: mocks.queue },
 }));
 vi.mock("@/lib/agent-runtime-session-activity", () => ({
   agentRuntimeActivityStore: { read: () => mocks.activity },
@@ -58,6 +56,11 @@ beforeEach(() => {
   mocks.launch.mockResolvedValue({ sessionId: "chat", threadId: "root" });
   mocks.message.mockResolvedValue({ sequence: 1 });
   mocks.queue.mockResolvedValue({ sequence: 2 });
+  mocks.resolveSession.mockResolvedValue({
+    id: "chat",
+    projectId: "project",
+    executionRef: { runtimeId: "runtime", threadId: "root" },
+  });
 });
 function setup() {
   const store = createMaitaiStore();
@@ -68,80 +71,97 @@ function setup() {
         pageId: "page",
         onEnsureDefaultDraftSessionForProject: vi.fn(),
         onRefreshSessions: vi.fn(async () => undefined),
-        onResolveChatSessionForThread: async () => ({
-          id: "chat",
-          projectId: "project",
-          executionRef: { runtimeId: "runtime", threadId: "root" },
-        }),
+        onResolveChatSessionForThread: mocks.resolveSession,
         onHandOffPageToChat: mocks.handOff,
       }),
     { wrapper: ({ children }) => <TestMaitaiRoot store={store}>{children}</TestMaitaiRoot> },
   );
 }
-it("returns the launch's accepted user message identity", async () => {
+const toChat = { threadId: "root", sessionId: "chat", projectId: "project" } as const;
+const content = { promptInput: { text: "Review" } } as const;
+
+it("launches with the message identity it shows, in whole epoch milliseconds", async () => {
   const view = setup();
   await act(async () => {
-    const accepted = await view.result.current.onStartNewSessionThreadFromEditor({
+    const sent = await view.result.current.onStartNewSessionThreadFromEditor({
       projectId: "project",
       targetSessionId: "chat",
-      prompt: "Review",
+      ...content,
     });
-    expect(mocks.launch).toHaveBeenCalledWith(
+    await sent.delivered;
+    const launch = mocks.launch.mock.calls[0]![0];
+    expect(launch).toEqual(
       expect.objectContaining({
         initialPageIds: ["page"],
         workPage: { pageId: "page", onlyIfAgentWork: true },
       }),
     );
-    expect(accepted).toEqual({
-      sessionId: "chat",
-      threadId: "root",
-      messageId: mocks.launch.mock.calls[0]![0].launchIdentity.messageId,
-    });
+    expect(sent).toEqual(
+      expect.objectContaining({ sessionId: "chat", messageId: launch.launchIdentity.messageId }),
+    );
     // Launch admission rejects fractional epoch milliseconds.
-    expect(Number.isInteger(mocks.launch.mock.calls[0]![0].launchIdentity.acceptedAt)).toBe(true);
+    expect(Number.isInteger(launch.launchIdentity.acceptedAt)).toBe(true);
   });
   view.unmount();
 });
+
+it("takes a send to a known chat before anything crosses a process", async () => {
+  let resolveSession!: (value: unknown) => void;
+  mocks.resolveSession.mockReturnValueOnce(new Promise((resolve) => (resolveSession = resolve)));
+  const view = setup();
+  await act(async () => {
+    const sent = await view.result.current.onSendPagePrompt({ ...toChat, ...content });
+    expect(sent).toEqual(expect.objectContaining({ sessionId: "chat", messageId: "outgoing" }));
+    expect(mocks.outgoing.begin).toHaveBeenCalledWith(
+      expect.objectContaining({ threadId: "root", originSessionId: "chat" }),
+    );
+    expect(mocks.handOff).not.toHaveBeenCalled();
+    resolveSession({
+      id: "chat",
+      projectId: "project",
+      executionRef: { runtimeId: "runtime", threadId: "root" },
+    });
+    await sent.delivered;
+  });
+  expect(mocks.message.mock.calls[0]![0].message.messageId).toBe("outgoing");
+  view.unmount();
+});
+
 it.each([false, true])(
-  "shows the message where a working chat takes it and delivers it under that identity (queue=%s)",
+  "shows the message where a working chat takes it and delivers it after the hand-off (queue=%s)",
   async (queued) => {
     mocks.queued = queued;
     mocks.activity = { status: "running", activeRunId: "run" };
     const view = setup();
     await act(async () => {
-      const accepted = await view.result.current.onSendPagePrompt({
-        threadId: "chat-search-hit",
-        prompt: "Review",
-      });
-      expect(mocks.outgoing.begin).toHaveBeenCalledWith(
-        expect.objectContaining({
-          threadId: "root",
-          followUp: queued ? "queue" : "steer",
-          ...(queued ? {} : { steerTarget: { turnId: "run", clientUserMessageId: null } }),
-        }),
-      );
-      expect(mocks.handOff).toHaveBeenCalledWith({ pageId: "page", sessionId: "chat" });
-      const deliver = queued ? mocks.queue : mocks.message;
-      expect(deliver.mock.calls[0]![0].message.messageId).toBe("outgoing");
-      expect(accepted).toEqual({ sessionId: "chat", threadId: "root", messageId: "outgoing" });
-      expect(mocks.handOff.mock.invocationCallOrder[0]).toBeLessThan(
-        deliver.mock.invocationCallOrder[0]!,
-      );
-      expect(deliver.mock.calls[0]![0].message.text).toBe("Review");
+      const sent = await view.result.current.onSendPagePrompt({ ...toChat, ...content });
+      await sent.delivered;
     });
+    expect(mocks.outgoing.begin).toHaveBeenCalledWith(
+      expect.objectContaining({
+        threadId: "root",
+        followUp: queued ? "queue" : "steer",
+        ...(queued ? {} : { steerTarget: { turnId: "run", clientUserMessageId: null } }),
+      }),
+    );
+    const deliver = queued ? mocks.queue : mocks.message;
+    expect(deliver.mock.calls[0]![0].message).toEqual(
+      expect.objectContaining({ messageId: "outgoing", text: "Review" }),
+    );
+    expect(mocks.handOff).toHaveBeenCalledWith({ pageId: "page", sessionId: "chat" });
+    expect(mocks.handOff.mock.invocationCallOrder[0]).toBeLessThan(
+      deliver.mock.invocationCallOrder[0]!,
+    );
     view.unmount();
   },
 );
-it("rejects a failed send and marks its shown message Not sent", async () => {
+
+it("marks a failed delivery Not sent and rejects its delivery", async () => {
   mocks.message.mockRejectedValueOnce(new Error("Rejected"));
   const view = setup();
   await act(async () => {
-    await expect(
-      view.result.current.onSendPagePrompt({
-        threadId: "root",
-        prompt: "Review",
-      }),
-    ).rejects.toThrow("Rejected");
+    const sent = await view.result.current.onSendPagePrompt({ ...toChat, ...content });
+    await expect(sent.delivered).rejects.toThrow("Rejected");
   });
   expect(mocks.outgoing.fail).toHaveBeenCalledWith("launch", {
     stage: "startingTurn",
@@ -154,38 +174,42 @@ it("does not deliver a Page when its hand-off is rejected", async () => {
   mocks.handOff.mockRejectedValueOnce(new Error("Page unavailable"));
   const view = setup();
   await act(async () => {
-    await expect(
-      view.result.current.onSendPagePrompt({
-        threadId: "root",
-        prompt: "Review",
-      }),
-    ).rejects.toThrow("Page unavailable");
+    const sent = await view.result.current.onSendPagePrompt({ ...toChat, ...content });
+    await expect(sent.delivered).rejects.toThrow("Page unavailable");
   });
   expect(mocks.message).not.toHaveBeenCalled();
   expect(mocks.queue).not.toHaveBeenCalled();
   view.unmount();
 });
 
-it("shows the message at once and delivers it only once the Page's edits are durable", async () => {
-  let release!: () => void;
-  const ready = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+it("delivers only once the Page is ready, with the content it became", async () => {
+  let release!: (value: { text: string }) => void;
+  const ready = new Promise<{ text: string }>((resolve) => (release = resolve));
   const view = setup();
   await act(async () => {
-    const sent = view.result.current.onSendPagePrompt({
-      threadId: "root",
-      prompt: "Review",
-      ready,
-    });
-    await vi.waitFor(() => expect(mocks.handOff).toHaveBeenCalled());
-    expect(mocks.outgoing.begin).toHaveBeenCalledWith(
-      expect.objectContaining({ threadId: "root" }),
-    );
+    const sent = await view.result.current.onSendPagePrompt({ ...toChat, ...content, ready });
+    await vi.waitFor(() => expect(mocks.resolveSession).toHaveBeenCalled());
+    expect(mocks.handOff).not.toHaveBeenCalled();
     expect(mocks.message).not.toHaveBeenCalled();
-    release();
-    await sent;
+    release({ text: "Page: Release plan\n\nShip it" });
+    await sent.delivered;
   });
-  expect(mocks.message).toHaveBeenCalledOnce();
+  expect(mocks.outgoing.update).toHaveBeenCalledWith("launch", {
+    prompt: "Page: Release plan\n\nShip it",
+    promptInput: { text: "Page: Release plan\n\nShip it" },
+  });
+  expect(mocks.message.mock.calls[0]![0].message.text).toBe("Page: Release plan\n\nShip it");
+  view.unmount();
+});
+
+it("neither hands the Page off nor delivers when its content cannot be read", async () => {
+  const ready = Promise.reject(new Error("Page unavailable"));
+  const view = setup();
+  await act(async () => {
+    const sent = await view.result.current.onSendPagePrompt({ ...toChat, ...content, ready });
+    await expect(sent.delivered).rejects.toThrow("Page unavailable");
+  });
+  expect(mocks.handOff).not.toHaveBeenCalled();
+  expect(mocks.message).not.toHaveBeenCalled();
   view.unmount();
 });

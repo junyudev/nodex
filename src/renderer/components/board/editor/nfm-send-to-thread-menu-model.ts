@@ -99,6 +99,7 @@ export function resolveNfmSendToThreadPreferredDestination(
         kind: "thread",
         threadId: preferredTarget.thread.threadId,
         sessionId: preferredTarget.sessionId,
+        projectId: preferredTarget.thread.projectId,
       }
     : { kind: "new-thread", sessionId: preferredTarget.sessionId };
 }
@@ -245,6 +246,7 @@ function createThreadRow(
       kind: "thread",
       threadId,
       sessionId: match.chat.sessionId,
+      projectId: match.chat.projectId,
     },
   };
 }
