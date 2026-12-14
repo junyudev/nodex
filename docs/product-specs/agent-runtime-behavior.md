@@ -626,10 +626,10 @@ never stored, projected or delivered.
 
 Opening a conversation proves its Session binding and its Thread's lineage once, with the
 snapshot read; the window's observation and queue read that follow within five seconds reuse
-that proof. An Agent caller always proves its access. A window keeps the three conversations it
-most recently showed current for a minute after it leaves them, so returning to one shows it at
-once, with no reads; after that, or when a fourth is left, the oldest releases its transcript
-and observation.
+that proof. An Agent caller always proves its access. A window keeps the ten conversations it
+most recently showed current for ten minutes after it leaves them, so returning to one shows it
+at once, with no reads, however busy Core and the Runtime are; after that, or when an eleventh is
+left, the oldest releases its transcript and observation.
 
 Agent Session and Task reads share one independent metadata-only timeline window and canonical
 text or JSON slices, rather than the renderer's bounded initial window. Each content slice

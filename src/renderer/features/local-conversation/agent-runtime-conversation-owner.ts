@@ -2896,10 +2896,12 @@ function prepareConversationOwner(
 
 /**
  * Conversations a window recently showed stay current, so returning to one shows it at once
- * with no reads. At most this many stay, each for this long after its last view leaves.
+ * with no reads, however busy Core and the Runtime are. At most this many stay, each for this
+ * long after its last view leaves. A settled conversation costs about a megabyte of renderer
+ * memory and receives nothing until it changes; one that is working receives its stream.
  */
-export const WARM_CONVERSATION_LIMIT = 3;
-export const WARM_CONVERSATION_MS = 60_000;
+export const WARM_CONVERSATION_LIMIT = 10;
+export const WARM_CONVERSATION_MS = 10 * 60_000;
 const warm = new Map<string, ReturnType<typeof setTimeout>>();
 
 function releaseEntry(key: string, entry: ConversationOwnerEntry): void {
