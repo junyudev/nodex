@@ -281,7 +281,7 @@ describe("PageStagePropertiesSection", () => {
   });
 
   test("shows Chat relation chips and links an existing Chat from the trailing action", async () => {
-    const handleOpenRelatedChat = vi.fn(async () => undefined);
+    const onOpenRelatedChat = vi.fn(async () => undefined);
     const handleRemoveRelatedChat = vi.fn(async () => undefined);
     const onLinkRelatedChat = vi.fn(async () => undefined);
     const view = renderProperties(
@@ -319,9 +319,8 @@ describe("PageStagePropertiesSection", () => {
           ],
           onCreateRelatedChat: vi.fn(async () => undefined),
           onLinkRelatedChat,
-          onOpenRelatedChat: handleOpenRelatedChat,
+          onOpenRelatedChat,
           onRemoveRelatedChat: handleRemoveRelatedChat,
-          handleOpenRelatedChat,
           handleRemoveRelatedChat,
           currentSessionId: "session-threadless",
           saving: false,
@@ -342,7 +341,7 @@ describe("PageStagePropertiesSection", () => {
       fireEvent.click(view.getByRole("button", { name: "Remove relation to Research follow-up" }));
       await Promise.resolve();
     });
-    expect(handleOpenRelatedChat).toHaveBeenCalledWith("session-threadless");
+    expect(onOpenRelatedChat).toHaveBeenCalledWith("session-threadless");
     expect(handleRemoveRelatedChat).toHaveBeenCalledWith("session-threadless");
 
     await act(async () => {

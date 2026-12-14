@@ -124,6 +124,19 @@ import type {
 import { isAgentExecutionThreadId } from "../../shared/agent-runtime-api";
 import { readCodexThreadSummary } from "./codex-thread-summary";
 import { resolveChatSessionForThreadId } from "./chat-session-for-thread";
+import { findKnownChat } from "./known-chat";
+import type { ChatSearchReveal } from "./chat-search-reveal";
+import type { WorkbenchSessionCatalogEntry } from "./workbench-window-state";
+
+/** A chat whose Agent Runtime binding the window already holds. */
+function runtimeBound<
+  S extends { readonly archived: boolean; readonly executionRef?: object | null },
+>(session: S | null | undefined): S | null {
+  return session && !session.archived && session.executionRef ? session : null;
+}
+
+// The opened chat's own read reports a chat that is gone; arrival effects are best effort.
+const ignoreArrivalFailure = () => undefined;
 
 /** A Page withheld because the person moved on is not a failure to report. */
 function withheldForMove(
@@ -439,7 +452,8 @@ export function useWorkbenchSessionCommands({
 }: WorkbenchSessionCommandsInput) {
   const queryClient = useQueryClient();
   const launchAgentRuntimeSession = useAgentRuntimeSessionLaunch();
-  const { holdPlace, inheritForkedScene } = useWorkbenchWindowOwner();
+  const windowOwner = useWorkbenchWindowOwner();
+  const { holdPlace, inheritForkedScene } = windowOwner;
   const panelControllerRef = useRef(controller);
   useLayoutEffect(() => {
     panelControllerRef.current = controller;
@@ -487,26 +501,75 @@ export function useWorkbenchSessionCommands({
     [selectSession, sessionCatalog],
   );
 
+  /**
+   * Opens a chat known only by its id and Project at once. Its Session, read behind the route,
+   * completes the arrival (sidebar Project, read state) while the person is still there.
+   */
+  const openSessionEntry = useCallback(
+    (entry: WorkbenchSessionCatalogEntry, reveal?: ChatSearchReveal): void => {
+      windowOwner.selectSession(entry, reveal);
+      void sessionCatalog.prefetch(entry.id).then((session) => {
+        const location = windowOwner.read().windowState.location;
+        if (
+          session &&
+          !session.archived &&
+          location.kind === "session" &&
+          location.sessionId === entry.id
+        )
+          selectSession(session);
+      }, ignoreArrivalFailure);
+    },
+    [selectSession, sessionCatalog, windowOwner],
+  );
+
+  /** Opens a chat from what the window already holds; only an unknown chat is read first. */
   const openProjectSessionById = useCallback(
-    async (
-      sessionId: string,
-      reveal?: import("./chat-search-reveal").ChatSearchReveal,
-    ): Promise<void> => {
+    async (sessionId: string, reveal?: ChatSearchReveal): Promise<void> => {
       const normalizedSessionId = sessionId.trim();
       if (!normalizedSessionId) throw new Error("Chat ID is required");
-      const known = knownSessions.find((session) => session.id === normalizedSessionId);
-      const session = known ?? (await sessionCatalog.prefetch(normalizedSessionId));
-      if (!session || (!known && session.archived))
+      const placement = reveal ? { reveal } : undefined;
+      const listed = knownSessions.find((session) => session.id === normalizedSessionId);
+      if (listed) {
+        selectSession(listed, placement);
+        return;
+      }
+      const known = findKnownChat(queryClient, normalizedSessionId);
+      if (known && !known.archived) {
+        if (known.session) selectSession(known.session, placement);
+        else openSessionEntry({ id: normalizedSessionId, projectId: known.projectId }, reveal);
+        return;
+      }
+      const session = known ? null : await sessionCatalog.prefetch(normalizedSessionId);
+      if (!session || session.archived)
         throw new Error(
           getIntl().formatMessage({
             id: "lib.useWorkbenchSessionCommands.linkedChatUnavailable",
             defaultMessage: "This linked chat is no longer available",
           }),
         );
-      if (reveal) selectSession(session, { reveal });
-      else selectSession(session);
+      selectSession(session, placement);
     },
-    [knownSessions, selectSession, sessionCatalog],
+    [knownSessions, openSessionEntry, queryClient, selectSession, sessionCatalog],
+  );
+
+  /** Opens a Page's linked chat, telling the person when it is gone instead of failing silently. */
+  const openLinkedChat = useCallback(
+    async (sessionId: string): Promise<void> => {
+      try {
+        await openProjectSessionById(sessionId);
+      } catch (error) {
+        toast.danger(
+          error instanceof Error && error.message
+            ? error.message
+            : getIntl().formatMessage({
+                id: "lib.useWorkbenchSessionCommands.toast.openChatError",
+                defaultMessage: "Could not open chat",
+              }),
+          { id: `open-linked-chat:${sessionId}` },
+        );
+      }
+    },
+    [openProjectSessionById],
   );
 
   const resolveChatSessionById = useCallback(
@@ -1355,58 +1418,69 @@ export function useWorkbenchSessionCommands({
       const isAtEntryPlace = holdPlace();
       const isSourceCurrent = () => isAtEntryPlace() && requested?.isSourceCurrent?.() !== false;
       if (!isSourceCurrent()) return false;
-      // A reference names an Agent chat by its execution root Thread; its Session opens it.
-      let context = requested;
-      if (!requested?.runtimeSessionId && isAgentExecutionThreadId(threadId)) {
-        const runtimeSessionId =
-          knownSessions.find((session) => session.executionRef?.threadId === threadId)?.id ??
-          (await readCodexThreadSummary(threadId))?.sessionId;
-        if (!isSourceCurrent()) return false;
-        if (!runtimeSessionId)
-          throw new Error(
-            getIntl().formatMessage({
-              id: "lib.useWorkbenchSessionCommands.chatUnavailable",
-              defaultMessage: "This chat is no longer available",
-            }),
-          );
-        context = { ...requested, runtimeSessionId };
-      }
-      if (context?.runtimeSessionId) {
+      // An Agent chat opens by its Session; a reference may name it by its execution root Thread.
+      const runtimeSessionId = requested?.runtimeSessionId;
+      if (runtimeSessionId || isAgentExecutionThreadId(threadId)) {
         const navigationRequest = ++runtimeNavigationRequestRef.current;
-        const session = await sessionCatalog.readCurrent(context.runtimeSessionId);
-        if (navigationRequest !== runtimeNavigationRequestRef.current || !isSourceCurrent())
-          return false;
-        if (!session || session.archived || !session.executionRef)
-          throw new Error("Conversation identity changed");
-        const inspected = await agentRuntimeRuntime.inspect({ sessionId: session.id, threadId });
-        if (navigationRequest !== runtimeNavigationRequestRef.current || !isSourceCurrent())
-          return false;
-        if (inspected.rootThreadId !== session.executionRef.threadId)
-          throw new Error("Conversation identity changed");
-        sessionCatalog.seed(session);
+        const isCurrent = () =>
+          navigationRequest === runtimeNavigationRequestRef.current && isSourceCurrent();
+        // A chat the window holds with its execution binding opens without a read.
+        let session =
+          runtimeBound(
+            knownSessions.find((candidate) =>
+              runtimeSessionId
+                ? candidate.id === runtimeSessionId
+                : candidate.executionRef?.threadId === threadId,
+            ),
+          ) ?? null;
+        if (!session && runtimeSessionId) {
+          const cached = runtimeBound(findKnownChat(queryClient, runtimeSessionId)?.session);
+          const domain = cached ?? (await sessionCatalog.readCurrent(runtimeSessionId));
+          if (!isCurrent()) return false;
+          if (!domain || domain.archived || !domain.executionRef)
+            throw new Error("Conversation identity changed");
+          if (!cached) sessionCatalog.seed(domain);
+          session = presentWorkbenchSession({
+            domain,
+            scene: sessionCatalog.resolveScene(domain),
+          });
+        }
+        if (!session) {
+          // Core binds a Session to its root Thread only, so the Thread's summary names the chat.
+          const summary = await readCodexThreadSummary(threadId);
+          if (!isCurrent()) return false;
+          if (!summary?.sessionId || summary.archived)
+            throw new Error(
+              getIntl().formatMessage({
+                id: "lib.useWorkbenchSessionCommands.chatUnavailable",
+                defaultMessage: "This chat is no longer available",
+              }),
+            );
+          closePendingWorktreeRoute();
+          openSessionEntry({ id: summary.sessionId, projectId: summary.projectId });
+          return true;
+        }
+        const rootThreadId = session.executionRef?.threadId;
+        if (!rootThreadId) throw new Error("Conversation identity changed");
         closePendingWorktreeRoute();
         selectSession(session);
-        const projected = presentWorkbenchSession({
-          domain: session,
-          scene: sessionCatalog.resolveScene(session),
-        });
-        if (threadId !== inspected.rootThreadId)
-          return openSubagentsPanelTab(
-            inspected.rootThreadId,
-            context.subagent ?? {
-              conversationId: threadId,
-              displayName: inspected.thread.title,
-              agentRole: null,
-              diffStats: null,
-              spawnModel: inspected.thread.modelSelection.model,
-              status: "unknown",
-              statusSummary: null,
-            },
-            projected,
-            inspected,
-          );
-        return true;
+        if (threadId === rootThreadId) return true;
+        // A subagent's tab opens at once beside its chat; its inspection confirms it belongs there.
+        return openSubagentsPanelTab(
+          rootThreadId,
+          requested?.subagent ?? {
+            conversationId: threadId,
+            displayName: "",
+            agentRole: null,
+            diffStats: null,
+            spawnModel: null,
+            status: "unknown",
+            statusSummary: null,
+          },
+          session,
+        );
       }
+      const context = requested;
       const createdInput = context?.createdTarget
         ? createdThreadResolveInput(context.createdTarget)
         : context?.hostId
@@ -1492,6 +1566,7 @@ export function useWorkbenchSessionCommands({
       holdPlace,
       inheritForkedScene,
       knownSessions,
+      openSessionEntry,
       openSubagentsPanelTab,
       openBackgroundAgentTab,
       selectSession,
@@ -1833,6 +1908,7 @@ export function useWorkbenchSessionCommands({
     handOffPageToChat,
     resolveChatSessionForThread,
     openProjectSessionById,
+    openLinkedChat,
     openPageInNewChat,
     openPageInChat,
     showPagesInChat,

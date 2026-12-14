@@ -1,4 +1,5 @@
 import { getIntl } from "@/lib/i18n";
+import { runWithCleanup } from "@/lib/run-with-cleanup";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import {
   readPageStageContentWidthPreference,
@@ -61,7 +62,9 @@ interface UsePageStageControllerResult {
   handleToggleContentWidth: () => void;
   handleToggleShowRawContent: () => void;
   handleDocumentTitleChange: (value: string) => void;
-  handleOpenRelatedChat: (sessionId: string) => Promise<void>;
+  /** True from choosing New chat until that chat is open. */
+  creatingRelatedChat: boolean;
+  handleCreateRelatedChat: () => Promise<void>;
   handleRemoveRelatedChat: (sessionId: string) => Promise<void>;
 }
 
@@ -194,6 +197,7 @@ export function usePageStageController(
   const [title, setTitle] = useState(page?.title ?? "");
   const [savingCount, setSavingCount] = useState(0);
   const saving = savingCount > 0;
+  const [creatingRelatedChat, setCreatingRelatedChat] = useState(false);
   const [limitMainContentWidth, setLimitMainContentWidth] = useState(() =>
     readPageStageContentWidthPreference(),
   );
@@ -339,9 +343,12 @@ export function usePageStageController(
     });
   };
 
-  const handleOpenRelatedChat = async (sessionId: string) => {
-    if (!onOpenRelatedChat) return;
-    return runPageStageSavingCommand(beginSaving, () => onOpenRelatedChat(sessionId));
+  const handleCreateRelatedChat = async () => {
+    if (!onCreateRelatedChat) return;
+    setCreatingRelatedChat(true);
+    await runWithCleanup(async () => await onCreateRelatedChat(), {
+      cleanup: () => setCreatingRelatedChat(false),
+    });
   };
 
   const handleRemoveRelatedChat = async (sessionId: string) => {
@@ -412,7 +419,8 @@ export function usePageStageController(
     handleToggleContentWidth,
     handleToggleShowRawContent,
     handleDocumentTitleChange,
-    handleOpenRelatedChat,
+    creatingRelatedChat,
+    handleCreateRelatedChat,
     handleRemoveRelatedChat,
   };
 }
