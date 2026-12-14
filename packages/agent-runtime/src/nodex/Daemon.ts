@@ -81,6 +81,11 @@ export async function runAgentRuntimeProcess(): Promise<void> {
       ),
     });
     const lines = jsonLines(process.stdin);
+    // Every frame goes to the Host over stdout. Once that pipe breaks, no request can be
+    // answered: stop as on stdin EOF, releasing the runtime home, rather than crash on the
+    // stream's unhandled error event. A failed write still rejects its own frame.
+    let hostLost = () => {};
+    process.stdout.on("error", () => hostLost());
     const write = (value: unknown): Promise<void> =>
       new Promise((resolve, reject) => {
         process.stdout.write(encodeJsonLine(value), (error) => {
@@ -128,6 +133,9 @@ export async function runAgentRuntimeProcess(): Promise<void> {
       process.stdin.destroy();
       disposal ??= runtime.dispose().finally(watchdog.stop);
       return disposal;
+    };
+    hostLost = () => {
+      void dispose();
     };
     process.once("SIGTERM", () => {
       void dispose();

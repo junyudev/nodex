@@ -164,12 +164,12 @@ bytes, and other drivers use the stored copy for inline image input.
 Deleting a Thread removes both files only after the last live Thread reference is gone.
 An indexed reference table includes forks whose captured Run prefix contains the message.
 
-Before opening SQLite, every runtime holds `<home>/.writer.lock` with a private `owner.json`
-containing the PID, ownership token, and diagnostic metadata. Startup retries
-contention briefly to allow the previous writer to release the lease. Malformed
-ownership refuses admission. Stale recovery requires a proven absent PID and the
-same owner token under an exclusive nested `.recovering` claim. Scope release
-verifies the exact token, and a PID reused by another process retains ownership.
+Before opening SQLite, every runtime holds an exclusive SQLite lock on
+`<home>/.writer.lock/lock`. The operating system releases it when the process exits, however
+it exits, so a killed writer leaves nothing to recover, and the lock file is never deleted.
+A private `owner.json` beside it names the holder's PID, start time and executable for
+diagnostics only. Startup retries contention briefly to allow the previous writer to release
+the lock. A runtime whose Host stops reading stdout stops as on stdin EOF.
 
 All Agents can read and write the current Profile across Projects and Sessions. Native execution
 follows each Thread's runtime mode (`approval-required`, `auto` or `full-access`); provider

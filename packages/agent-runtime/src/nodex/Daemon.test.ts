@@ -134,6 +134,22 @@ it("exits cleanly after shutdown while the Host still holds stdin open", async (
   }
 });
 
+it("stops cleanly and releases its home when the Host stops reading replies", async () => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "nodex-runtime-host-lost-"));
+  const runtime = await startProcess(home);
+  try {
+    // The Host's end of stdout closes first, as when the Host is killed mid-request.
+    runtime.child.stdout.destroy();
+    void runtime.request("runtime.identity").catch(() => undefined);
+    expect(await runtime.exit).toBe(0);
+    await expect(fs.stat(path.join(home, ".writer.lock", "owner.json"))).rejects.toThrow();
+  } finally {
+    if (runtime.child.exitCode === null && runtime.child.signalCode === null)
+      runtime.child.kill("SIGKILL");
+    await fs.rm(home, { recursive: true, force: true });
+  }
+});
+
 it("cancels a utility request through stdin while keeping the Runtime and other requests alive", async () => {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), "nodex-rewrite-cancel-"));
   const binary = path.join(home, "codex-fixture.mjs");
@@ -392,61 +408,43 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
   }
 });
 
-it("admits one physical writer, removes ownership on EOF, and recovers a killed writer", async () => {
+it("admits one physical writer, withdraws ownership on EOF, and takes over from a killed writer", async () => {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), "nodex-writer-process-"));
   let runtime = await startProcess(home);
   try {
     const lock = path.join(home, ".writer.lock");
-    const firstOwner = JSON.parse(await fs.readFile(path.join(lock, "owner.json"), "utf8")) as {
-      pid: number;
-      token: string;
-    };
+    const ownerPath = path.join(lock, "owner.json");
+    const hasOwner = () =>
+      fs.stat(ownerPath).then(
+        () => true,
+        () => false,
+      );
+    const firstOwner = JSON.parse(await fs.readFile(ownerPath, "utf8")) as { pid: number };
     expect(firstOwner.pid).toBe(runtime.child.pid);
     await expect(startProcess(home)).rejects.toMatchObject({
-      message: expect.stringMatching(
-        new RegExp(`pid ${firstOwner.pid}, alive=true, started [0-9]{4}-`, "u"),
-      ),
+      message: expect.stringMatching(new RegExp(`pid ${firstOwner.pid}, started [0-9]{4}-`, "u")),
       cause: {
         type: "runtime-home-busy",
         pid: firstOwner.pid,
         startedAt: expect.stringMatching(/^[0-9]{4}-/u),
       },
     });
-    expect(JSON.parse(await fs.readFile(path.join(lock, "owner.json"), "utf8"))).toEqual(
-      firstOwner,
-    );
+    expect(JSON.parse(await fs.readFile(ownerPath, "utf8"))).toEqual(firstOwner);
     expect((await runtime.request("runtime.identity")).success).toBe(true);
     expect(await runtime.close()).toBe(0);
-    expect(
-      await fs.stat(lock).then(
-        () => true,
-        () => false,
-      ),
-    ).toBe(false);
+    expect(await hasOwner()).toBe(false);
     runtime = await startProcess(home);
-    const killedOwner = JSON.parse(await fs.readFile(path.join(lock, "owner.json"), "utf8")) as {
-      pid: number;
-      token: string;
-    };
+    const killedOwner = JSON.parse(await fs.readFile(ownerPath, "utf8")) as { pid: number };
     runtime.child.kill("SIGKILL");
     await runtime.exit;
-    expect(JSON.parse(await fs.readFile(path.join(lock, "owner.json"), "utf8"))).toEqual(
-      killedOwner,
-    );
+    // The operating system released the killed writer's lock; only its description remains.
+    expect(JSON.parse(await fs.readFile(ownerPath, "utf8"))).toEqual(killedOwner);
     runtime = await startProcess(home);
-    const recovered = JSON.parse(await fs.readFile(path.join(lock, "owner.json"), "utf8")) as {
-      pid: number;
-      token: string;
-    };
-    expect(recovered.pid).toBe(runtime.child.pid);
-    expect(recovered.token).not.toBe(killedOwner.token);
+    const replacement = JSON.parse(await fs.readFile(ownerPath, "utf8")) as { pid: number };
+    expect(replacement.pid).toBe(runtime.child.pid);
+    expect(replacement.pid).not.toBe(killedOwner.pid);
     expect(await runtime.close()).toBe(0);
-    expect(
-      await fs.stat(lock).then(
-        () => true,
-        () => false,
-      ),
-    ).toBe(false);
+    expect(await hasOwner()).toBe(false);
   } finally {
     runtime.child.kill("SIGKILL");
     await runtime.exit;
