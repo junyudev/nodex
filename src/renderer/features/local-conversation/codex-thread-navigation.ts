@@ -2,7 +2,7 @@ import type { CodexRequestTraceContext } from "../../../shared/codex-request-lif
 import { analyticsCode } from "../../../shared/product-analytics/names";
 import { recordProductEvent } from "../../lib/product-analytics";
 import {
-  codexPerformanceNow,
+  codexInputStartMs,
   startCodexPerformanceSpan,
   type CodexPerformanceSpan,
 } from "../../lib/codex-performance-span";
@@ -47,7 +47,7 @@ export class CodexThreadNavigation {
           }),
         {
           onTerminal,
-          startedAtMs: codexPerformanceNow(),
+          startedAtMs: codexInputStartMs(),
           traceAttributes: {
             "thread.kind": attributes.threadKind,
             "thread.state": attributes.threadState,

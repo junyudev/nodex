@@ -6,6 +6,32 @@ export function codexPerformanceNow(): number {
   return Date.now();
 }
 
+let deferredInputStartMs: number | null = null;
+
+/**
+ * Where a measurement begins: at the person's click or key press when it starts while that
+ * input is being handled, or while work that input deferred runs, so the wait before the page
+ * could respond counts; otherwise now.
+ */
+export function codexInputStartMs(): number {
+  if (deferredInputStartMs !== null) return deferredInputStartMs;
+  const input = typeof window === "undefined" ? undefined : window.event;
+  if (input?.isTrusted && typeof performance !== "undefined")
+    return performance.timeOrigin + input.timeStamp;
+  return codexPerformanceNow();
+}
+
+/** Runs work a person's input deferred, so measurements it starts begin at that input. */
+export function runFromInput<T>(inputStartMs: number, work: () => T): T {
+  const previous = deferredInputStartMs;
+  deferredInputStartMs = inputStartMs;
+  try {
+    return work();
+  } finally {
+    deferredInputStartMs = previous;
+  }
+}
+
 export interface CodexPerformanceSpan {
   readonly trace: CodexRequestTraceContext | null;
   abort(reason: string): void;

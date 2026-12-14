@@ -398,8 +398,9 @@ subscription with an approximate payload size, and each window's own requests, s
 applied events, notified transcript leaves and React commits. Tallies hold counts, bytes and rows,
 never text, titles or identities. Main logs one `agent-runtime.work` metric per work after a
 second of quiet; each window adds a `nodex.runtime.work` Performance mark. A Runtime conversation
-navigation is measured from route dispatch through its control or snapshot read, projection install
-and first committed content to paint, with a `cold`, `warm` or `cache` cohort and the outcome
+navigation is measured from the click or key press that selected it, or from its route dispatch
+when no input is being handled, through its control or snapshot read, projection install and
+first committed content to paint, with a `cold`, `warm` or `cache` cohort and the outcome
 `content_visible`, `empty_visible`, `navigation_away`, `superseded`, `reentered`,
 `snapshot_failed` or `app_disposed`. It is recorded as one `nodex.runtime.navigation` Performance
 measure carrying the window's work for it, without trace sampling, and reports no usage analytics.

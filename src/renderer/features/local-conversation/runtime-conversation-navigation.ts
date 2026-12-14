@@ -1,5 +1,6 @@
 import type { RuntimeWorkReading } from "../../../shared/diagnostics/runtime-work";
 import {
+  codexInputStartMs,
   codexPerformanceNow,
   startCodexPerformanceSpan,
   type CodexPerformanceSpan,
@@ -67,6 +68,8 @@ interface Pending {
 
 export interface RuntimeConversationNavigationOptions {
   readonly now?: () => number;
+  /** Where a dispatched navigation begins: the input that selected it, when it has one. */
+  readonly inputStart?: () => number;
   /** Whether finished navigations are recorded in this window. */
   readonly recordsLocally?: () => boolean;
   readonly report?: (record: RuntimeNavigationRecord) => void;
@@ -91,21 +94,25 @@ const reportToTimeline = (record: RuntimeNavigationRecord) => {
 };
 
 /**
- * One selected Runtime conversation owns one navigation measurement, from dispatch through its
- * snapshot and installed projection to the first painted content. It records locally without
- * trace sampling and reports nothing anywhere when neither local metrics nor tracing records.
+ * One selected Runtime conversation owns one navigation measurement, from the click or key press
+ * that dispatched it (or the dispatch itself) through its snapshot and installed projection to
+ * the first painted content; its `navigation_dispatched` stage is how long the input waited. It
+ * records locally without trace sampling and reports nothing anywhere when neither local metrics
+ * nor tracing records.
  */
 export class RuntimeConversationNavigation {
   #pending: Pending | null = null;
   #attempts = 0;
   #navigated = false;
   readonly #now: () => number;
+  readonly #inputStart: () => number;
   readonly #recordsLocally: () => boolean;
   readonly #report: (record: RuntimeNavigationRecord) => void;
   readonly #startSpan: NonNullable<RuntimeConversationNavigationOptions["startSpan"]>;
 
   constructor(options: RuntimeConversationNavigationOptions = {}) {
     this.#now = options.now ?? codexPerformanceNow;
+    this.#inputStart = options.inputStart ?? options.now ?? codexInputStartMs;
     this.#recordsLocally = options.recordsLocally ?? (() => rendererRuntimeWork() !== null);
     this.#report = options.report ?? reportToTimeline;
     this.#startSpan =
@@ -223,7 +230,7 @@ export class RuntimeConversationNavigation {
     if (this.#pending) this.#finish(this.#pending, { outcome: "aborted", reason: "superseded" });
     const cohort: RuntimeNavigationCohort = resident ? "cache" : this.#navigated ? "warm" : "cold";
     this.#navigated = true;
-    const startedAtMs = this.#now();
+    const startedAtMs = stage === "navigation_dispatched" ? this.#inputStart() : this.#now();
     const span = this.#startSpan({ cohort, provider }, startedAtMs, () => {});
     if (!span.isRecording() && !this.#recordsLocally()) {
       span.abort("unrecorded");
