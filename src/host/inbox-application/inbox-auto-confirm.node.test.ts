@@ -2,6 +2,7 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { LIBRARY_INBOX } from "../../shared/inbox";
 import { writeRoutingConsent } from "./InboxRoutingConsent";
+import { createBoundedOperationId } from "../../shared/operation-identity";
 import { createUuidV7 } from "../../shared/uuid-v7";
 import type { AgentRuntimeApplication } from "../../main/agent-runtime/AgentRuntimeApplication";
 import { bindTestRouting, captureInbox, inboxOverRealCore } from "./InboxApplication.test-support";
@@ -88,7 +89,10 @@ it.effect.each([true, false])(
           ] as const;
           for (const scope of scopes) {
             yield* core.workspace.apply(
-              { operationId: `hold:${scope.kind}`, intent: { kind: "pause_work", scope } },
+              {
+                operationId: createBoundedOperationId("test.pause-work"),
+                intent: { kind: "pause_work", scope },
+              },
               undefined,
               null,
             );
@@ -96,7 +100,10 @@ it.effect.each([true, false])(
             assert.equal((yield* inbox.entry(captured.pageId))!.proposal?.state, "open");
             assert.isEmpty(yield* inbox.outbox(16));
             yield* core.workspace.apply(
-              { operationId: `resume:${scope.kind}`, intent: { kind: "resume_work", scope } },
+              {
+                operationId: createBoundedOperationId("test.resume-work"),
+                intent: { kind: "resume_work", scope },
+              },
               undefined,
               null,
             );

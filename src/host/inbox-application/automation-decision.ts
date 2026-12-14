@@ -19,15 +19,15 @@ export const automationDecisionTitle = (
   return `${characters.slice(0, available - 1).join("")}…${suffix}`;
 };
 
-/** Reclaiming a physical lease retains the same capture and operation identities. */
+/**
+ * Every hold of one dispatch, including one on a reclaimed lease, captures the same message. The
+ * hold's operation identity stays fresh per attempt: Core recognizes a replayed hold by its lease
+ * and dispatch, and an identity derived from the dispatch would age out of Core's receipt window.
+ */
 export const automationDecisionCapture = (dispatchId: string) => {
   const id = (purpose: string) => {
     const bytes = createHash("sha256").update(`${purpose}:${dispatchId}`).digest();
     return createUuidV7FromTimestamp(bytes.readUIntBE(0, 6), bytes.readUInt32BE(6), bytes);
   };
-  return {
-    operationId: `inbox.hold-scheduled:${createHash("sha256").update(dispatchId).digest("hex")}`,
-    pageId: id("page"),
-    documentId: id("document"),
-  };
+  return { pageId: id("page"), documentId: id("document") };
 };

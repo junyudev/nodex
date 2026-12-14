@@ -70,16 +70,19 @@ const scenario = Effect.acquireRelease(
         (resolve, reject) => {
           let release!: () => void;
           const released = new Promise<void>((done) => (release = done));
-          const finished = withCoreScenario({ scenarioId: BOARD_DENSE_SCENARIO_ID }, (context) => {
-            resolve({
-              context,
-              close: () => {
-                release();
-                return finished;
-              },
-            });
-            return released;
-          });
+          const finished = withCoreScenario(
+            { scenarioId: BOARD_DENSE_SCENARIO_ID, pastLegacyIdentityWindow: true },
+            (context) => {
+              resolve({
+                context,
+                close: () => {
+                  release();
+                  return finished;
+                },
+              });
+              return released;
+            },
+          );
           finished.catch(reject);
         },
       ),
@@ -117,8 +120,9 @@ const coreModulesOver = (client: ScenarioClient) => {
 };
 
 /**
- * The Inbox Interface over a fresh, isolated real Core, so its Core and Page writes are tested
- * through the same transport the desktop app uses.
+ * The Inbox Interface over an isolated real Core, so its Core and Page writes are tested through
+ * the same transport the desktop app uses. The Profile has outlived Core's legacy identity window,
+ * as every long-lived Profile has, so an Inbox write without a bounded identity fails here.
  */
 export const inboxOverRealCore = (
   requestErasure: Effect.Effect<void> = Effect.void,

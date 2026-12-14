@@ -182,7 +182,7 @@ describe("automation-decision", () => {
     }
   });
 
-  it.effect("a reclaimed hold lease keeps its message and operation identities", () =>
+  it.effect("a reclaimed hold lease keeps its message identities", () =>
     Effect.gen(function* () {
       const { application, applies } = fixture();
       const inbox = yield* application;
@@ -195,7 +195,6 @@ describe("automation-decision", () => {
       yield* inbox.holdAutomationDecision(claim);
       yield* inbox.holdAutomationDecision({ ...claim, leaseId: "physical-two" });
       const capture = automationDecisionCapture(claim.dispatchId);
-      assert.equal(applies[0]?.operationId, applies[1]?.operationId);
       assert.deepEqual(applies[0]?.intent, {
         kind: "hold_automation_decision",
         lease_id: "physical-one",

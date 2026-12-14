@@ -115,6 +115,25 @@ export const classifyCoreOperationFailure = (
   return coreRuntimeError({ operation, reason: "operation", retryable: false, generation, cause });
 };
 
+const MAX_CORE_CAUSE_DEPTH = 8;
+
+/**
+ * Whether Core, or the transport to it, said the same request can succeed when sent again.
+ * A refusal Core marks permanent stays permanent however many runtime layers wrap it, so a
+ * caller that retries on this answer never loops on a request Core will always refuse.
+ */
+export const isTransientCoreFailure = (error: unknown): boolean => {
+  let cause = error;
+  for (let depth = 0; depth < MAX_CORE_CAUSE_DEPTH; depth += 1) {
+    if (cause instanceof CoreModuleResponseError) return cause.coreError.retryable;
+    if (cause instanceof CoreRateLimitError) return true;
+    if (cause instanceof CoreTransportError) return isRetryableCoreTransportError(cause);
+    if (!Schema.is(CoreRuntimeError)(cause)) return false;
+    cause = cause.cause;
+  }
+  return false;
+};
+
 export const CoreTruthLossEvidence = Schema.Literals([
   "canonical-delivery",
   "protocol",

@@ -27,6 +27,7 @@ import {
 import type { AutomationFailure } from "../../shared/automation-failure";
 import { CodexApplicationEventHub } from "../codex-application/CodexApplicationEventHub";
 import { CoreAuthority } from "../core-runtime/CoreAuthority";
+import { isTransientCoreFailure } from "../core-runtime/CoreRuntimeError";
 import { getLogger } from "../logging/logger";
 
 import {
@@ -195,11 +196,12 @@ export const live = (
             failure instanceof AutomationExecutionError
               ? failure.failure
               : fail("unknown", {}, failure ?? Cause.squash(result.cause), "admission").failure;
-          yield* failClaim(
-            claim,
-            retry?.retryDelayMs ?? (claim.purpose === "hold" ? intervalMs : null),
-            reason,
-          );
+          // Placing a message in the Inbox is idempotent, so a hold tries again only while Core
+          // says the same request can succeed. Any other failure settles this occurrence and
+          // opens the Automation's Problem; the clock moves on to the next one.
+          const holdRetry =
+            claim.purpose === "hold" && isTransientCoreFailure(cause) ? intervalMs : null;
+          yield* failClaim(claim, retry?.retryDelayMs ?? holdRetry, reason);
           yield* Effect.sync(() => {
             if (retry?.reasonCode === "heartbeat_disabled") {
               logger.debug("Clock heartbeat deferred while disabled", {

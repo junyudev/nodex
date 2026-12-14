@@ -640,11 +640,27 @@ it.effect("settles scheduled claims once and preserves explicit retry intent", (
   }),
 );
 
-it.effect("hold leases go to the Inbox and retry failed captures without starting execution", () =>
+it.effect("hold leases retry only captures Core can still accept, without starting execution", () =>
   Effect.gen(function* () {
     const held: string[] = [];
-    const failed: Array<{ leaseId: string; delay: number | null; reason: string }> = [];
+    const failed: Array<{ leaseId: string; delay: number | null; code: string }> = [];
     let claimed = false;
+    const refusal = (code: "overloaded" | "legacy_idempotency_unavailable", retryable: boolean) =>
+      new InboxApplicationError({
+        operation: "hold-automation-decision",
+        message: code,
+        cause: coreRuntimeError({
+          operation: "workspace.apply",
+          reason: "operation",
+          retryable: false,
+          cause: new CoreModuleResponseError({
+            code,
+            message: code,
+            retryable,
+            recovery: { kind: "none" },
+          }),
+        }),
+      });
     const harness = yield* buildHarness({
       automation: defaultAutomation({
         automations: {
@@ -652,39 +668,37 @@ it.effect("hold leases go to the Inbox and retry failed captures without startin
             Effect.sync(() => {
               if (claimed) return [];
               claimed = true;
-              return ["hold", "retry"].map((id) => ({
+              return ["hold", "busy", "refused"].map((id) => ({
                 ...automationClaim(id),
                 purpose: "hold" as const,
               }));
             }),
           completeLease: () =>
             Effect.die("Core settles successful hold leases with their messages"),
-          failLease: (leaseId, delay, reason) =>
+          failLease: (leaseId, delay, failure) =>
             Effect.sync(() => {
-              failed.push({ leaseId, delay, reason: reason.detail ?? reason.code });
+              failed.push({ leaseId, delay, code: failure.code });
               return null;
             }),
         },
       }),
       executeScheduled: () => Effect.die("A hold lease must not execute"),
-      holdAutomationDecision: (claim) =>
-        claim.definition.id === "retry"
-          ? Effect.fail(
-              new InboxApplicationError({
-                operation: "hold",
-                message: "Core is unavailable",
-                cause: null,
-              }),
-            )
-          : Effect.sync(() => {
-              held.push(claim.dispatchId);
-            }),
+      holdAutomationDecision: (claim) => {
+        if (claim.definition.id === "busy") return Effect.fail(refusal("overloaded", true));
+        // A refusal Core will repeat forever settles the occurrence, which opens its Problem.
+        if (claim.definition.id === "refused")
+          return Effect.fail(refusal("legacy_idempotency_unavailable", false));
+        return Effect.sync(() => {
+          held.push(claim.dispatchId);
+        });
+      },
     });
     yield* harness.scheduled.activate;
-    yield* waitUntil("hold settlement", () => held.length + failed.length === 2);
+    yield* waitUntil("hold settlement", () => held.length + failed.length === 3);
     assert.deepEqual(held, ["dispatch:hold"]);
-    assert.deepEqual(failed, [
-      { leaseId: "lease:retry", delay: 30_000, reason: "Core is unavailable" },
+    assert.sameDeepMembers(failed, [
+      { leaseId: "lease:busy", delay: 30_000, code: "unknown" },
+      { leaseId: "lease:refused", delay: null, code: "unknown" },
     ]);
     yield* Scope.close(harness.scope, Exit.void);
   }),

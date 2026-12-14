@@ -37,8 +37,6 @@ import { CoreAuthority, CoreSessionAccess } from "../core-runtime/CoreAuthority"
 import { live as coreModulesLive } from "../core-runtime/CoreModules";
 import { live as documentLiveRuntimeLive } from "../core-runtime/DocumentLiveRuntime";
 import { classifyCoreOperationFailure } from "../core-runtime/CoreRuntimeError";
-import { DatabaseSync } from "node:sqlite";
-import path from "node:path";
 import * as Y from "yjs";
 import { withCoreScenario } from "../../../scripts/scenarios/harness/core-scenario-harness";
 import { DOCUMENT_SYNC_RECOVERY_SCENARIO_ID } from "../../../scripts/scenarios/scenarios/document-sync-recovery";
@@ -1174,8 +1172,8 @@ describe("desktop-document-sync-bridge", () => {
 });
 
 describe("document-operation-window", () => {
-  // This historical-storage fixture changes only the cutover clock, while Core is
-  // stopped. Content still comes from the authoritative public-operation scenario.
+  // The aged Profile changes only the cutover clock. Content still comes from the
+  // authoritative public-operation scenario.
   test.each(["page", "canvas", "checkpoint"] as const)(
     "%s saves and exact retries remain usable after the legacy identity window closes",
     async (kind) => {
@@ -1191,22 +1189,10 @@ describe("document-operation-window", () => {
         });
       });
       return withCoreScenario(
-        { scenarioId: DOCUMENT_SYNC_RECOVERY_SCENARIO_ID },
+        { scenarioId: DOCUMENT_SYNC_RECOVERY_SCENARIO_ID, pastLegacyIdentityWindow: true },
         async (scenario) => {
-          const { profile, manifest } = scenario;
-          phase = "stopping Core for cutover";
-          await scenario.withStoppedCore(async () => {
-            phase = "rewriting cutover clock";
-            const database = new DatabaseSync(path.join(profile.nodexHome, "nodex.db"));
-            try {
-              database.exec(
-                "UPDATE operational_journal_state SET operation_identity_cutover_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-8 days') WHERE id = 1;",
-              );
-            } finally {
-              database.close();
-            }
-            phase = "restarting Core after cutover";
-          });
+          const { manifest } = scenario;
+          phase = "running past the legacy identity window";
           const runtime = scenario.runtime;
           const client = runtime.clientForProject(manifest.projectId);
           const documents = createCoreDocumentSyncAdapter(client);
