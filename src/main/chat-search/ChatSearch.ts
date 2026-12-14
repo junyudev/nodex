@@ -25,6 +25,7 @@ import { DatabaseNotifierRuntime } from "../host-runtime/DatabaseNotifierRuntime
 import { AgentRuntimeSessionActivity } from "../agent-runtime/AgentRuntimeSessionActivity";
 import { CoreApplicationAgent } from "../core-runtime/CoreApplicationAgent";
 import { CoreModules } from "../core-runtime/CoreModules";
+import { CoreRequestClass } from "../core-runtime/CoreRequestClass";
 import { HostInvocation } from "../../host/HostInvocation";
 import {
   CHAT_CATALOG_MAX_ENTRIES,
@@ -46,14 +47,27 @@ interface ChatCatalog {
   readonly complete: boolean;
   readonly prepared?: true;
 }
-const combineCatalogs = ([active, archive]: [ChatCatalog, ChatCatalog]): ChatCatalog => ({
+/** One read of chats, naming those whose Agent details could not be read this time. */
+interface ChatCatalogRead {
+  readonly entries: readonly ChatCatalogItem[];
+  /** More chats exist than a catalog holds. */
+  readonly capped: boolean;
+  readonly stale: readonly string[];
+}
+const combineCatalogs = ([active, archive]: [ChatCatalogRead, ChatCatalogRead]) => ({
   entries: [
     ...new Map(
       [...archive.entries, ...active.entries].map((chat) => [chat.sessionId, chat]),
     ).values(),
   ],
-  complete: active.complete && archive.complete,
+  capped: active.capped || archive.capped,
+  stale: [...archive.stale, ...active.stale],
 });
+/**
+ * A search reads every chat again at most this often, recovering a change that went unannounced;
+ * every announced change is read as it happens.
+ */
+const CATALOG_SWEEP_INTERVAL_MS = 5 * 60_000;
 
 export class ChatSearchError extends Data.TaggedError("ChatSearchError")<{
   readonly operation: "catalog" | "search" | "search-messages";
@@ -196,43 +210,44 @@ export const make = Effect.gen(function* () {
         Effect.forEach(
           batches([...new Set(ids)], 100),
           (threadIds) =>
-            runtime
-              .sessionMetadata({ runtimeId, threadIds })
-              .pipe(Effect.timeout("2 seconds"), Effect.option),
-          { concurrency: 4 },
-        ).pipe(
-          Effect.map((pages) =>
-            pages.map((page) =>
-              Option.map(page, (items) =>
-                items.map((item) => [`${runtimeId}\0${item.threadId}`, item] as const),
-              ),
+            runtime.sessionMetadata({ runtimeId, threadIds }).pipe(
+              Effect.timeout("2 seconds"),
+              Effect.option,
+              Effect.map((page) => ({
+                keys: threadIds.map((threadId) => `${runtimeId}\0${threadId}`),
+                page: Option.map(page, (items) =>
+                  items.map((item) => [`${runtimeId}\0${item.threadId}`, item] as const),
+                ),
+              })),
             ),
-          ),
+          { concurrency: 4 },
         ),
       { concurrency: 4 },
     );
-    const groups = details.flat();
-    return {
-      byId: new Map<string, ChatRuntimeMetadata>(
-        groups.flatMap((group) => Option.getOrElse(group, () => [])),
+    return new Map<string, ChatRuntimeMetadata | null>(
+      details.flat().flatMap(({ keys, page }): (readonly [string, ChatRuntimeMetadata | null])[] =>
+        // A batch that did not answer leaves its chats' details unknown, not absent.
+        Option.isSome(page) ? [...page.value] : keys.map((key) => [key, null] as const),
       ),
-      complete: groups.every(Option.isSome),
-    };
+    );
   });
-  const project = (
+  /** Chats with their Agent details; `stale` names those whose details could not be read. */
+  const project = Effect.fn("ChatSearch.project")(function* (
     items: readonly ChatListingItem[],
-    metadata: ReadonlyMap<string, ChatRuntimeMetadata>,
     archived: boolean,
-  ) =>
-    items.flatMap((item) => {
+  ) {
+    const details = yield* metadataFor(items);
+    const entries: ChatCatalogItem[] = [];
+    const stale: string[] = [];
+    for (const item of items) {
       const ref = item.task.session.execution_ref;
-      const chat = projectChat(
-        item,
-        ref ? metadata.get(`${ref.runtime_id}\0${ref.thread_id}`) : undefined,
-        archived,
-      );
-      return chat ? [chat] : [];
-    });
+      const detail = ref ? details.get(`${ref.runtime_id}\0${ref.thread_id}`) : undefined;
+      if (detail === null) stale.push(item.task.session.id);
+      const chat = projectChat(item, detail ?? undefined, archived);
+      if (chat) entries.push(chat);
+    }
+    return { entries, stale };
+  });
 
   const readCatalog = Effect.fn("ChatSearch.catalog")(
     function* (archived: boolean, maxEntries: number = CHAT_CATALOG_MAX_ENTRIES) {
@@ -240,7 +255,7 @@ export const make = Effect.gen(function* () {
       let after: string | null = null;
       const cursors = new Set<string>();
       let pending: ChatListingItem[] = [];
-      let complete = true;
+      const stale: string[] = [];
       do {
         const page: Effect.Success<ReturnType<typeof placement>> = yield* placement(
           after,
@@ -254,32 +269,37 @@ export const make = Effect.gen(function* () {
         // Collect a bounded window of placements before looking up execution metadata.
         // Native-heavy catalogs can otherwise issue an RPC for a few Runtime chats on each page.
         if (after !== null && pending.length < 400) continue;
-        const metadata = yield* metadataFor(pending);
-        complete &&= metadata.complete;
-        for (const chat of project(pending, metadata.byId, archived))
-          entries.set(chat.sessionId, chat);
+        const read = yield* project(pending, archived);
+        stale.push(...read.stale);
+        for (const chat of read.entries) entries.set(chat.sessionId, chat);
         pending = [];
         if (entries.size > maxEntries)
           return {
             entries: [...entries.values()]
               .sort((a, b) => b.recencyAt - a.recencyAt)
               .slice(0, maxEntries),
-            complete: false,
-          };
+            capped: true,
+            stale,
+          } satisfies ChatCatalogRead;
       } while (after !== null);
       return {
         entries: [...entries.values()].sort((a, b) => b.recencyAt - a.recencyAt),
-        complete,
-      };
+        capped: false,
+        stale,
+      } satisfies ChatCatalogRead;
     },
     Effect.mapError((cause) => failure("catalog", cause)),
     Effect.provideService(CoreApplicationAgent, null),
   );
 
-  /** Reads exactly these chats in both archive states; a chat in neither is gone from the list. */
+  /**
+   * Reads exactly these chats in both archive states; a chat in neither is gone from the list.
+   * `stale` names chats whose Agent details could not be read.
+   */
   const readChats = Effect.fn("ChatSearch.readChats")(
     function* (sessionIds: readonly string[]) {
       const changed = new Map<string, ChatCatalogItem>();
+      const stale = new Set<string>();
       for (const archived of [false, true])
         for (const ids of batches(sessionIds, 100)) {
           const response = yield* core.workspace.read({
@@ -291,13 +311,11 @@ export const make = Effect.gen(function* () {
           });
           if (response.value.kind !== "session_window")
             return yield* Effect.fail(new Error("Core returned a non-Session window"));
-          const items = response.value.sessions.items;
-          const metadata = yield* metadataFor(items);
-          if (!metadata.complete) return yield* Effect.fail(new Error("Runtime metadata missing"));
-          for (const chat of project(items, metadata.byId, archived))
-            changed.set(chat.sessionId, chat);
+          const read = yield* project(response.value.sessions.items, archived);
+          for (const id of read.stale) stale.add(id);
+          for (const chat of read.entries) changed.set(chat.sessionId, chat);
         }
-      return changed;
+      return { changed, stale };
     },
     Effect.provideService(CoreApplicationAgent, null),
   );
@@ -305,30 +323,69 @@ export const make = Effect.gen(function* () {
   interface WarmCatalog {
     readonly catalog: ChatCatalog;
     readonly byId: ReadonlyMap<string, ChatCatalogItem>;
-    /** When every chat was last read; a search after this ages refreshes them all once more. */
+    /** When every chat was last read. */
     readonly fullAt: number;
+    readonly capped: boolean;
+    /** Chats whose Agent details are from an earlier read, or were never read. */
+    readonly stale: ReadonlySet<string>;
+    /** Stale chats whose entry has no Agent details at all, only what Core knows. */
+    readonly bare: ReadonlySet<string>;
   }
   const warm = yield* Ref.make<WarmCatalog | null>(null);
+  /** When a search last asked for every chat to be read again. */
+  const sweepAskedAt = yield* Ref.make(0);
+  /** A search's catch-up is waiting for the catalog, so further searches start no other. */
+  const catchUpWaiting = yield* Ref.make(false);
   const catalogGeneration = yield* Ref.make(0);
   const catalogLock = yield* Semaphore.make(1);
-  const install = (entries: Iterable<ChatCatalogItem>, complete: boolean, fullAt: number) =>
+  const install = (
+    byId: ReadonlyMap<string, ChatCatalogItem>,
+    capped: boolean,
+    stale: ReadonlySet<string>,
+    bare: ReadonlySet<string>,
+    fullAt: number,
+  ) =>
     Effect.gen(function* () {
-      const sorted = [...entries].sort((a, b) => b.recencyAt - a.recencyAt);
+      const sorted = [...byId.values()].sort((a, b) => b.recencyAt - a.recencyAt);
       // The ranking engine diffs what it receives, so only changed chats are indexed again.
       yield* engine.publish(sorted);
-      const catalog: ChatCatalog = { entries: sorted, complete, prepared: true };
-      yield* Ref.set(warm, {
-        catalog,
-        byId: new Map(sorted.map((chat) => [chat.sessionId, chat])),
-        fullAt,
-      });
+      const catalog: ChatCatalog = {
+        entries: sorted,
+        complete: !capped && stale.size === 0,
+        prepared: true,
+      };
+      yield* Ref.set(warm, { catalog, byId, fullAt, capped, stale, bare });
       yield* Ref.update(catalogGeneration, (generation) => generation + 1);
+      // The next catch-up reads them again, whatever starts it.
+      if (stale.size)
+        yield* Ref.update(dirty, (current) =>
+          current === "all" ? "all" : new Set([...current, ...stale]),
+        );
       return catalog;
     });
+  /**
+   * A chat whose Agent details could not be read keeps the entry last read with them until they
+   * can be read again; a chat without such an entry joins with what Core knows, and is returned.
+   */
+  const keepKnown = (
+    byId: Map<string, ChatCatalogItem>,
+    stale: Iterable<string>,
+    previous: WarmCatalog | null,
+  ) => {
+    const bare = new Set<string>();
+    for (const id of stale) {
+      if (!byId.has(id)) continue;
+      const known = previous?.bare.has(id) ? undefined : previous?.byId.get(id);
+      if (known) byId.set(id, known);
+      else bare.add(id);
+    }
+    return bare;
+  };
   /** One writer at a time: a whole read or the chats that changed since the catalog caught up. */
   const catchUp = catalogLock
     .withPermits(1)(
       Effect.gen(function* () {
+        yield* Ref.set(catchUpWaiting, false);
         const pending = yield* Ref.getAndSet(dirty, new Set());
         const previous = yield* Ref.get(warm);
         const restore = Effect.catchCause((cause: Cause.Cause<unknown>) =>
@@ -337,38 +394,58 @@ export const make = Effect.gen(function* () {
           ).pipe(Effect.andThen(Effect.failCause(cause))),
         );
         if (previous === null || pending === "all") {
-          const [active, archive] = yield* Effect.all([readCatalog(false), readCatalog(true)], {
+          const read = yield* Effect.all([readCatalog(false), readCatalog(true)], {
             concurrency: 2,
-          }).pipe(restore);
-          const value = combineCatalogs([active, archive]);
+          }).pipe(Effect.map(combineCatalogs), restore);
           const now = yield* Effect.clockWith((clock) => clock.currentTimeMillis);
-          return yield* install(value.entries, value.complete, now);
+          const byId = new Map(read.entries.map((chat) => [chat.sessionId, chat]));
+          const bare = keepKnown(byId, read.stale, previous);
+          return yield* install(byId, read.capped, new Set(read.stale), bare, now);
         }
         if (pending.size === 0) return previous.catalog;
         const ids = [...pending];
-        const changed = yield* readChats(ids).pipe(restore);
+        const read = yield* readChats(ids).pipe(restore);
         const byId = new Map(previous.byId);
-        for (const id of ids) if (!changed.has(id)) byId.delete(id);
-        for (const [id, chat] of changed) byId.set(id, chat);
+        for (const id of ids) if (!read.changed.has(id)) byId.delete(id);
+        for (const [id, chat] of read.changed) byId.set(id, chat);
         // A catalog that outgrows its bound is read whole again so it keeps the most recent chats.
         if (byId.size > CHAT_CATALOG_MAX_ENTRIES) {
           yield* Ref.set(dirty, "all");
           yield* Queue.offer(refreshQueue, undefined);
           return previous.catalog;
         }
-        return yield* install(byId.values(), previous.catalog.complete, previous.fullAt);
+        const kept = (ids: ReadonlySet<string>) =>
+          new Set([...ids].filter((id) => !pending.has(id) && byId.has(id)));
+        const stale = kept(previous.stale);
+        for (const id of read.stale) stale.add(id);
+        const bare = kept(previous.bare);
+        for (const id of keepKnown(byId, read.stale, previous)) bare.add(id);
+        return yield* install(byId, previous.capped, stale, bare, previous.fullAt);
       }),
     )
-    .pipe(Effect.mapError((cause) => failure("catalog", cause)));
+    .pipe(
+      Effect.mapError((cause) => failure("catalog", cause)),
+      // Keeping the catalog current is Nodex's own work, even when a search prompts it.
+      Effect.provideService(CoreRequestClass, "background"),
+    );
 
-  /** The desktop's own warm catalog: current chats now, with any changes applied behind it. */
+  /**
+   * The desktop's own warm catalog: current chats now, with any changes applied behind it. A
+   * search also asks for every chat to be read again once the last whole read is old enough.
+   */
   const sharedCatalog = Effect.gen(function* () {
     const previous = yield* Ref.get(warm);
     if (previous === null) return yield* catchUp;
     const now = yield* Effect.clockWith((clock) => clock.currentTimeMillis);
-    if (now - previous.fullAt >= 15_000) yield* Ref.set(dirty, "all");
+    if (
+      now - Math.max(previous.fullAt, yield* Ref.get(sweepAskedAt)) >=
+      CATALOG_SWEEP_INTERVAL_MS
+    ) {
+      yield* Ref.set(sweepAskedAt, now);
+      yield* Ref.set(dirty, "all");
+    }
     const pending = yield* Ref.get(dirty);
-    if (pending === "all" || pending.size > 0)
+    if ((pending === "all" || pending.size > 0) && !(yield* Ref.getAndSet(catchUpWaiting, true)))
       yield* catchUp.pipe(Effect.ignore, Effect.forkIn(ownerScope, { startImmediately: true }));
     return previous.catalog;
   });
@@ -395,7 +472,13 @@ export const make = Effect.gen(function* () {
             readCatalog(true, MEMBER_CHAT_CATALOG_MAX_ENTRIES),
           ],
           { concurrency: 2 },
-        ).pipe(Effect.map(combineCatalogs))
+        ).pipe(
+          Effect.map(combineCatalogs),
+          Effect.map((read): ChatCatalog => ({
+            entries: read.entries,
+            complete: !read.capped && read.stale.length === 0,
+          })),
+        )
       : sharedCatalog,
   );
 
@@ -411,7 +494,7 @@ export const make = Effect.gen(function* () {
         : ((yield* Ref.get(warm))?.catalog ?? { entries: [], complete: false });
       return { admitted, source: { kind: "shared" } as const };
     });
-  const inline = (admitted: ChatCatalog): ChatSearchCatalog => ({
+  const inline = (admitted: Pick<ChatCatalog, "entries">): ChatSearchCatalog => ({
     kind: "inline",
     entries: admitted.entries,
   });
