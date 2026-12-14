@@ -19,6 +19,7 @@ import {
   resolveAssetPathInRoot,
 } from "../local-store/assets";
 import { CoreSessionAccess } from "../core-runtime/CoreAuthority";
+import { createOperationId } from "../core-runtime/operation-identity";
 import { MainConfig } from "../app/MainConfig";
 import { TemporaryAssets } from "../local-store/TemporaryAssets";
 
@@ -52,13 +53,11 @@ export class CodexInputAssets extends Context.Service<
   {
     readonly retainPrepared: (
       threadId: string,
-      submissionId: string,
       prepared: CodexPreparedPrompt,
       localExecution: boolean,
     ) => Effect.Effect<CodexPreparedPrompt, CodexInputAssetsError>;
     readonly retainCaptured: (
       threadId: string,
-      submissionId: string,
       input: CodexPromptInput,
       localExecution: boolean,
     ) => Effect.Effect<CodexPromptInput, CodexInputAssetsError>;
@@ -354,7 +353,7 @@ export function makeCodexInputAssets(input: {
   );
   return CodexInputAssets.of({
     retainPrepared: Effect.fn("CodexInputAssets.retainPrepared")(
-      function* (threadId, submissionId, prepared, localExecution) {
+      function* (threadId, prepared, localExecution) {
         const captured = yield* attempt("retain", () =>
           stagePreparedInput(prepared, {
             stagingRootPath: root,
@@ -364,7 +363,7 @@ export function makeCodexInputAssets(input: {
           }),
         );
         if (captured.references.length === 0) return captured.prepared;
-        const operationId = `thread-input:${sha256(Buffer.from(JSON.stringify([threadId, submissionId])))}`;
+        const operationId = createOperationId("thread-input.retain");
         const receipts = yield* publishClosure(
           operationId,
           new Map(
@@ -388,7 +387,7 @@ export function makeCodexInputAssets(input: {
       },
       Effect.mapError((cause) => new CodexInputAssetsError({ operation: "retain", cause })),
     ),
-    retainCaptured: (threadId, submissionId, promptInput, localExecution) =>
+    retainCaptured: (threadId, promptInput, localExecution) =>
       Effect.gen(function* () {
         const context: FreezeContext = {
           stagingRootPath: root,
@@ -398,7 +397,7 @@ export function makeCodexInputAssets(input: {
         };
         const captured = yield* attempt("retain", () => freezePromptInput(promptInput, context));
         if (context.references.size === 0) return captured;
-        const operationId = `thread-input:${sha256(Buffer.from(JSON.stringify([threadId, submissionId])))}`;
+        const operationId = createOperationId("thread-input.retain");
         const receipts = yield* publishClosure(
           operationId,
           new Map(

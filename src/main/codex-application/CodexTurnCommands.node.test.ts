@@ -313,7 +313,7 @@ const makeHarness = (input: {
     });
     const onTitle = input.onTitle;
     const preparation = CodexTurnPreparation.of({
-      prepareCaptured: (_threadId, _submissionId, prompt, promptInput) =>
+      prepareCaptured: (_threadId, prompt, promptInput) =>
         Effect.promise(() =>
           prepareCodexPrompt(prompt, promptInput, {
             resolveImageInput: (source) => ({ type: "image", url: source }),

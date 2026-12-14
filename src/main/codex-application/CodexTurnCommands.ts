@@ -1416,7 +1416,6 @@ export const make: Effect.Effect<
           ? createEmptyCodexPreparedPrompt()
           : yield* preparation.prepareCaptured(
               threadId,
-              clientUserMessageId,
               prompt,
               nativeOverrides.promptInput ?? { text: prompt },
             ));
@@ -1590,7 +1589,6 @@ export const make: Effect.Effect<
         const connection = captureTurnConnection(manager);
         const captured = yield* preparation.prepareCaptured(
           threadId,
-          id,
           prompt,
           overrides?.promptInput ?? { text: prompt },
         );
@@ -1774,7 +1772,6 @@ export const make: Effect.Effect<
           );
         const captured = yield* preparation.prepareCaptured(
           threadId,
-          clientUserMessageId,
           message.context.prompt,
           queuedMessagePromptInput(message),
         );

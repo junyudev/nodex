@@ -51,6 +51,7 @@ import { coreRuntimeError } from "../core-runtime/CoreRuntimeError";
 import { createFakeCoreHandshake, FakeCoreClient } from "../core-client/testing/fake-core-client";
 import type { CoreGenerationClient } from "../core-client/core-generation-client";
 import type { CoreClientPort } from "../core-client/types";
+import { isBoundedOperationId } from "../../shared/operation-identity";
 import type { CodexPreparedPrompt, CodexPromptInput } from "../../shared/types";
 import { makeCodexInputAssets } from "./CodexInputAssets";
 
@@ -1200,7 +1201,6 @@ describe("CodexInputAssets", () => {
         const { store, blobs, retained } = fixture();
         const captured = yield* store.retainCaptured(
           "thread-1",
-          "message-1",
           {
             text: "Inspect",
             images: [{ source: "data:image/png;base64,cXVldWUtaW1hZ2U=" }],
@@ -1246,9 +1246,7 @@ describe("CodexInputAssets", () => {
         ];
         // A declared image cannot silently become audio.
         assert.isTrue(
-          Exit.isFailure(
-            yield* Effect.exit(store.retainPrepared("thread-1", "invalid-kind", prepared, true)),
-          ),
+          Exit.isFailure(yield* Effect.exit(store.retainPrepared("thread-1", prepared, true))),
         );
         prepared.inputItems[1] = { type: "audio", url: "data:audio/wav;base64,YXVkaW8=" };
         prepared.pendingInputItems = [{ type: "localImage", path: imagePath, detail: "low" }];
@@ -1256,7 +1254,7 @@ describe("CodexInputAssets", () => {
           { label: "submitted.txt", path: managedFile, fsPath: managedFile },
           { label: "workspace.txt", path: workspaceFile, fsPath: workspaceFile },
         ];
-        const captured = yield* store.retainPrepared("thread-1", "message-1", prepared, true);
+        const captured = yield* store.retainPrepared("thread-1", prepared, true);
         assert.strictEqual(retained.length, 1);
         assert.strictEqual(retained[0]?.intent.kind, "retain_thread_assets");
         assert.strictEqual(blobs.size, 3);
@@ -1276,9 +1274,11 @@ describe("CodexInputAssets", () => {
           fs.readFileSync(captured.fileAttachments[0]!.fsPath, "utf8"),
           "captured text",
         );
-        yield* store.retainPrepared("thread-1", "message-1", captured, true);
-        assert.strictEqual(retained[1]?.operationId, retained[0]?.operationId);
-        assert.deepStrictEqual(retained[1]?.intent, retained[0]?.intent);
+        // Retaining is idempotent by content, so a retry is a new bounded operation over the same blobs.
+        yield* store.retainPrepared("thread-1", captured, true);
+        assert.strictEqual(retained.length, 2);
+        assert.strictEqual(blobs.size, 3);
+        assert.isTrue(retained.every((input) => isBoundedOperationId(input.operationId)));
       }),
   );
 
@@ -1290,7 +1290,7 @@ describe("CodexInputAssets", () => {
         { type: "localImage", path: "/remote-only/missing.png" },
         { type: "localAudio", path: "/remote-only/missing.wav" },
       ];
-      const captured = yield* store.retainPrepared("thread-1", "remote-input", prepared, false);
+      const captured = yield* store.retainPrepared("thread-1", prepared, false);
       assert.deepStrictEqual(captured, prepared);
       assert.strictEqual(retained.length, 0);
       assert.strictEqual(blobs.size, 0);
@@ -1312,7 +1312,7 @@ describe("CodexInputAssets", () => {
         ],
         fileAttachments: [{ label: "remote image", path: collidingPath, fsPath: collidingPath }],
       };
-      const captured = yield* store.retainCaptured("thread-1", "remote-queue", input, false);
+      const captured = yield* store.retainCaptured("thread-1", input, false);
       assert.deepStrictEqual(captured.images?.slice(0, 3), [
         { source: collidingPath, caption: "Remote image" },
         { source: collidingPath },
@@ -1333,11 +1333,10 @@ describe("CodexInputAssets", () => {
       const { store, retained, blobs } = fixture();
       const prepared = emptyPrepared();
       prepared.inputItems = [{ type: "image", fileId: "file-123", detail: "original" }];
-      const captured = yield* store.retainPrepared("thread-1", "hosted-input", prepared, true);
+      const captured = yield* store.retainPrepared("thread-1", prepared, true);
       assert.deepStrictEqual(captured, prepared);
       const prompt = yield* store.retainCaptured(
         "thread-1",
-        "hosted-queue",
         {
           text: "Inspect",
           images: [{ source: "file-service://file-123" }],

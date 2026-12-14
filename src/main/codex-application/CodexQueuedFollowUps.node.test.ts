@@ -199,8 +199,8 @@ const fixture = (
         isCurrent: (snapshot) => Effect.succeed(snapshot.generation === generation),
       }),
       Effect.provideService(CodexInputAssets, {
-        retainPrepared: (_thread, _id, prepared) => Effect.succeed(prepared),
-        retainCaptured: (_thread, _id, input, localExecution) => {
+        retainPrepared: (_thread, prepared) => Effect.succeed(prepared),
+        retainCaptured: (_thread, input, localExecution) => {
           capturedLocalExecution.push(localExecution);
           return Effect.succeed(input);
         },
