@@ -13,7 +13,7 @@ import { NodexTooltip } from "@/components/ui/tooltip";
 import { NodexButton } from "@/components/ui/button";
 import { NodexPopover, NodexPopoverTrigger } from "@/components/ui/popover";
 import { useOpenChatAtMessage } from "@/features/local-conversation/chat-message-navigation";
-import { usePromptTurn } from "@/lib/prompt-turn";
+import { promptTurnStore, usePromptReply, usePromptTurn } from "@/lib/prompt-turn";
 import { pageChatWindowQueryOptions } from "@/lib/query-options";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { cn } from "@/lib/utils";
@@ -23,8 +23,8 @@ import { promptBlockConfig } from "../../../../shared/block-documents/blocknote-
 import { reportNfmChatSendFailure } from "./nfm-chat-send-feedback";
 import {
   describeNfmPromptSend,
+  describeNfmPromptReplyState,
   describeNfmPromptSentAt,
-  describeNfmPromptTurnState,
   findNfmPromptBlockAtCaret,
   nfmPromptStartsNewTurn,
   resolveNfmPromptSentPresentation,
@@ -121,30 +121,37 @@ function PromptSentRecord({
   const intl = useIntl();
   const runtime = useNfmPromptRuntime();
   const turn = usePromptTurn({ sessionId, messageId });
+  const replyState = usePromptReply({ sessionId, messageId });
   const openChatAtMessage = useOpenChatAtMessage();
   const mentions = useThreadMentionRuntime();
   const referenceRouter = useNodexReferenceRouter();
   const editorSource = useEditorReferenceSource();
   const now = useMinuteNow();
   const [open, setOpen] = useState(false);
-  const thread = mentions.sessions[sessionId] ?? null;
-  const resolveSession = mentions.resolveSession;
-  useEffect(() => {
-    if (thread || !resolveSession) return;
-    void resolveSession(sessionId).catch(() => null);
-  }, [resolveSession, sessionId, thread]);
-  // A sent Prompt links its Page to the chat, so the Page's Linked chats carry its live title.
+  // The chat's title shows only in the reply panel, so it is looked up once the panel opens. A
+  // sent Prompt links its Page to the chat, so the Page's Linked chats usually carry it already.
   const linkedChats = useInfiniteQuery({
     ...pageChatWindowQueryOptions({
       pageId: runtime.pageId ?? "",
       includeArchived: false,
       first: 20,
     }),
-    enabled: Boolean(runtime.pageId),
+    enabled: open && Boolean(runtime.pageId),
   });
   const linkedTitle = linkedChats.data?.pages
     .flatMap((window) => window.items)
     .find((chat) => chat.sessionId === sessionId)?.displayTitle;
+  const thread = mentions.sessions[sessionId] ?? null;
+  const resolveSession = mentions.resolveSession;
+  const titleMissing = open && linkedTitle === undefined && !thread && !linkedChats.isLoading;
+  useEffect(() => {
+    if (!titleMissing || !resolveSession) return;
+    void resolveSession(sessionId).catch(() => null);
+  }, [resolveSession, sessionId, titleMissing]);
+  // A glance at the status reads the reply only while execution runs; opening it may start it.
+  const loadReply = (start: boolean) => {
+    if (messageId) promptTurnStore.loadReply({ sessionId, messageId }, { start });
+  };
 
   // A record that names its message follows that message's own Turn; older ones only tell time.
   const phase = messageId ? turn.phase : null;
@@ -155,7 +162,7 @@ function PromptSentRecord({
       : thread
         ? resolveNfmSendToThreadTitle(thread, intl)
         : intl.formatMessage({ id: "editor.promptBlock.fallbackChat", defaultMessage: "its chat" });
-  const reply = phase === "done" ? turn.reply : null;
+  const reply = replyState.status === "ready" ? replyState.text : null;
   const insertReply = editable ? runtime.insertReply : null;
   const openChat = () => {
     setOpen(false);
@@ -168,7 +175,13 @@ function PromptSentRecord({
   };
 
   return (
-    <NodexPopover open={open} onOpenChange={setOpen}>
+    <NodexPopover
+      open={open}
+      onOpenChange={(next) => {
+        if (next) loadReply(true);
+        setOpen(next);
+      }}
+    >
       <NodexPopoverTrigger>
         <button
           type="button"
@@ -181,6 +194,7 @@ function PromptSentRecord({
             presentation.tone === "done" && "text-token-text-secondary",
           )}
           onMouseDown={keepEditorSelection}
+          onPointerEnter={() => loadReply(false)}
         >
           <PageChatActivityGlyph
             activity={{
@@ -213,7 +227,7 @@ function PromptSentRecord({
           </div>
         ) : (
           <p className="px-3 pb-1 text-token-text-secondary">
-            {describeNfmPromptTurnState(phase, intl)}
+            {describeNfmPromptReplyState(phase, replyState.status, intl)}
           </p>
         )}
         <div className="flex justify-end gap-1 p-2">

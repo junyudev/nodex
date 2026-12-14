@@ -904,58 +904,89 @@ describe("AgentRuntimeQuiescence", () => {
 
 describe("AgentRuntimePromptTurns", () => {
   it.effect(
-    "reads only addressed metadata and shares one complete answer for messages delivered into the same Run",
+    "reads each chat once, side by side, and an answer only for a done Turn that asks for it",
     () =>
       Effect.gen(function* () {
         const calls = vi.fn();
+        const outcome = (status: string, finalAssistantItemId: string | null) => ({
+          runId: "run",
+          startedAt: null,
+          status,
+          completedAt: null,
+          finalAssistantItemId,
+        });
         const request = <M extends AgentRuntimeMethod>(
           method: M,
           input: AgentRuntimeOperations[M]["input"],
         ): Effect.Effect<AgentRuntimeOperations[M]["output"], unknown> => {
           calls(method, input);
-          const value =
-            method === "thread.message-turn"
-              ? {
-                  runId: "run",
-                  status: "completed",
-                  completedAt: "2026-10-31T00:00:00Z",
-                  finalAssistantItemId: "answer",
-                }
-              : {
-                  type: "assistant_message",
-                  streaming: false,
-                  status: "completed",
-                  text: "**Final**\n\n" + "x".repeat(40_000),
-                };
-          return Effect.succeed(value as AgentRuntimeOperations[M]["output"]);
+          if (method === "thread.item.full")
+            return Effect.succeed({
+              type: "assistant_message",
+              streaming: false,
+              status: "completed",
+              text: "**Final**\n\n" + "x".repeat(40_000),
+            } as AgentRuntimeOperations[M]["output"]);
+          const { threadId, messageIds } =
+            input as AgentRuntimeOperations["thread.message-turns"]["input"];
+          if (threadId === "broken") return Effect.fail(new Error("busy"));
+          return Effect.succeed(
+            messageIds.map((messageId) => ({
+              messageId,
+              outcome:
+                messageId === "missing"
+                  ? null
+                  : threadId === "root-a"
+                    ? outcome("completed", "answer")
+                    : outcome("running", "partial"),
+            })) as AgentRuntimeOperations[M]["output"],
+          );
         };
-        const turns = yield* readPromptTurns({ request }, "root", ["opening", "steer"]);
-        expect(turns.map((turn) => [turn.messageId, turn.phase, turn.reply?.length])).toEqual([
-          ["opening", "done", 40_011],
-          ["steer", "done", 40_011],
-        ]);
-        expect(calls.mock.calls.map(([method]) => method)).toEqual([
-          "thread.message-turn",
-          "thread.item.full",
-          "thread.message-turn",
-        ]);
-      }),
-  );
-  it.effect.each(["queued", "running", "waiting", "failed", "interrupted"] as const)(
-    "does not read a reply for %s work",
-    (status) =>
-      Effect.gen(function* () {
-        const request = vi.fn().mockReturnValue(
-          Effect.succeed({
-            runId: "run",
-            status,
-            completedAt: null,
-            finalAssistantItemId: "partial",
-          }),
+        const turns = yield* readPromptTurns(
+          { request },
+          [
+            { sessionId: "a", messageId: "opening", reply: true },
+            { sessionId: "a", messageId: "steer", reply: true },
+            { sessionId: "a", messageId: "missing" },
+            { sessionId: "b", messageId: "working", reply: true },
+            { sessionId: "elsewhere", messageId: "m" },
+            { sessionId: "broken", messageId: "m" },
+          ],
+          (sessionId) =>
+            Effect.succeed(
+              sessionId === "elsewhere"
+                ? null
+                : sessionId === "broken"
+                  ? "broken"
+                  : `root-${sessionId}`,
+            ),
         );
-        const turns = yield* readPromptTurns({ request }, "root", ["message"]);
-        expect(turns[0]?.reply).toBeNull();
-        expect(request).toHaveBeenCalledTimes(1);
+        expect(
+          turns.map((turn) => [
+            turn.sessionId,
+            turn.messageId,
+            turn.phase,
+            turn.replyItemId,
+            turn.reply?.length,
+          ]),
+        ).toEqual([
+          ["a", "opening", "done", "answer", 40_011],
+          ["a", "steer", "done", "answer", 40_011],
+          ["a", "missing", "unknown", null, undefined],
+          ["b", "working", "working", null, undefined],
+          ["elsewhere", "m", "unknown", null, undefined],
+        ]);
+        // Messages steered into one Run share its answer, read once; unsettled work has none.
+        expect(
+          calls.mock.calls
+            .map(([method]) => String(method))
+            .sort((left, right) => left.localeCompare(right)),
+        ).toEqual([
+          "thread.item.full",
+          "thread.message-turns",
+          "thread.message-turns",
+          "thread.message-turns",
+        ]);
       }),
   );
 });

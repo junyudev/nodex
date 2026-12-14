@@ -5012,6 +5012,8 @@
   "editor.nfmPromptBlockModel.needsYou": "需要你处理",
   "editor.nfmPromptBlockModel.queued": "已排队",
   "editor.nfmPromptBlockModel.queuedDetail": "已排队，等待聊天完成当前轮次。",
+  "editor.nfmPromptBlockModel.replyLoading": "正在读取回复…",
+  "editor.nfmPromptBlockModel.replyUnavailable": "无法在此读取回复。打开聊天查看。",
   "editor.nfmPromptBlockModel.send": "发送到 {chat}",
   "editor.nfmPromptBlockModel.sendAgain": "重新发送到 {chat}",
   "editor.nfmPromptBlockModel.sendAgainToNewChat": "重新发送到新聊天",

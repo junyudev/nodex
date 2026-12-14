@@ -255,6 +255,30 @@ const logoutClaude = defineRendererCommand({
   protocol: { kind: "returned_value" },
 });
 
+const messageChangeListeners = new Set<(sessionId: string) => void>();
+
+/**
+ * Tells this window's followers once a chat accepted a message, a queue change or its launch,
+ * without letting a follower change the command's own result. Other windows learn of the work
+ * that follows through Session activity.
+ */
+function changingMessages<T>(sessionId: string, command: Promise<T>): Promise<T> {
+  return command.then((result) => {
+    for (const listener of messageChangeListeners) queueMicrotask(() => listener(sessionId));
+    return result;
+  });
+}
+
+/** Chats whose messages this window just changed: a send, a queue change or a launch. */
+export function subscribeAgentRuntimeMessageChanges(
+  listener: (sessionId: string) => void,
+): () => void {
+  messageChangeListeners.add(listener);
+  return () => {
+    messageChangeListeners.delete(listener);
+  };
+}
+
 export interface AgentRuntimeRendererTransport {
   readonly restart: (input: { readonly generation: string }) => Promise<void>;
   readonly launch: (input: AgentRuntimeLaunch) => Promise<AgentRuntimeLaunchResult>;
@@ -357,7 +381,7 @@ export interface AgentRuntimeRendererTransport {
   readonly history: (input: AgentRuntimeHistoryInput) => Promise<AgentHistoryPage>;
   readonly promptTurns: (
     input: import("../../shared/prompt-turn").PromptTurnsInput,
-  ) => Promise<readonly import("../../shared/prompt-turn").PromptTurnEntry[]>;
+  ) => Promise<import("../../shared/prompt-turn").PromptTurnsOutput>;
   readonly promptIndex: (input: AgentRuntimeSessionTarget) => Promise<AgentRuntimePromptIndex>;
   readonly readQueuePage: (input: AgentRuntimeQueueReadInput) => Promise<AgentRuntimeQueuePage>;
   readonly readQueuedPreview: (input: AgentRuntimeRunInput) => Promise<AgentRuntimeQueuedPreview>;
@@ -378,16 +402,17 @@ export interface AgentRuntimeRendererTransport {
 /** Typed Session operations; renderer consumers never dispatch engine commands directly. */
 export const agentRuntimeRuntime: AgentRuntimeRendererTransport = {
   restart: (input) => invokeRendererControl("agent-runtime:restart", input),
-  launch: (input) => invokePlainCommand(launch, input),
+  launch: (input) => changingMessages(input.sessionId, invokePlainCommand(launch, input)),
   prewarm: (input) => invokeRendererControl("agent-runtime:session:prewarm", input),
   read: (input) => invokeRendererQuery("agent-runtime:session:read", input),
   control: (input) => invokeRendererQuery("agent-runtime:session:control", input),
   inspect: (input) => invokeRendererQuery("agent-runtime:session:inspect", input),
   identify: (threadId) => invokeRendererQuery("agent-runtime:thread:identity", { threadId }),
   overview: (input) => invokeRendererQuery("agent-runtime:session:overview", input),
-  message: (input) => invokePlainCommand(message, input),
-  queueMessage: (input) => invokePlainCommand(queueMessage, input),
-  queue: (input) => invokePlainCommand(queue, input),
+  message: (input) => changingMessages(input.sessionId, invokePlainCommand(message, input)),
+  queueMessage: (input) =>
+    changingMessages(input.sessionId, invokePlainCommand(queueMessage, input)),
+  queue: (input) => changingMessages(input.sessionId, invokePlainCommand(queue, input)),
   fork: (input) => invokePlainCommand(fork, input),
   mergeBack: (input) => invokePlainCommand(mergeBack, input),
   createSideChat: (input) => invokePlainCommand(createSideChat, input),

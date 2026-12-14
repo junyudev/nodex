@@ -8,8 +8,11 @@ import {
 } from "./composer-enter-behavior";
 import type { CodexConversationSnapshot } from "@/lib/types";
 import { resolveContextWindowIndicatorState } from "./context-window";
-import type { AgentRuntimeSessionEvent } from "../../shared/agent-runtime-api";
-import type { PromptTurnEntry } from "../../shared/prompt-turn";
+import type {
+  PromptTurnEntry,
+  PromptTurnsInput,
+  PromptTurnsOutput,
+} from "../../shared/prompt-turn";
 import { createPromptTurnStore } from "./prompt-turn";
 import fixtures from "../../shared/fixtures/task-shorthand-v1-conformance.json";
 import { previewTaskShorthand, previewTaskShorthandInlineContent } from "./task-shorthand-preview";
@@ -239,80 +242,115 @@ describe("prompt turn", () => {
   const settle = async () => {
     for (let i = 0; i < 20; i += 1) await Promise.resolve();
   };
+  const turn = (
+    sessionId: string,
+    messageId: string,
+    phase: PromptTurnEntry["phase"],
+    extra: Partial<PromptTurnEntry> = {},
+  ): PromptTurnEntry => ({
+    sessionId,
+    messageId,
+    phase,
+    runId: "run",
+    replyItemId: phase === "done" ? `answer:${messageId}` : null,
+    ...extra,
+  });
   function harness() {
-    let listener: (event: AgentRuntimeSessionEvent) => void = () => {};
-    let entries: readonly PromptTurnEntry[] = [];
-    const release = vi.fn();
-    const source = {
-      read: vi.fn(
-        async ({
-          messageIds,
-        }: {
-          messageIds: readonly string[];
-        }): Promise<readonly PromptTurnEntry[]> =>
-          entries.filter((entry) => messageIds.includes(entry.messageId)),
-      ),
-      subscribe: vi.fn(async (_session: string, next: typeof listener) => {
-        listener = next;
+    const chats = new Map<string, () => void>();
+    const releases = new Map<string, ReturnType<typeof vi.fn>>();
+    let execution: () => void = () => {};
+    let turns: readonly PromptTurnEntry[] = [];
+    let running = true;
+    const replies = new Map<string, string>();
+    const read = vi.fn(async (input: PromptTurnsInput): Promise<PromptTurnsOutput> => {
+      if (!running && !input.start) return null;
+      running = true;
+      return turns.flatMap((entry) => {
+        const target = input.targets.find(
+          (candidate) =>
+            candidate.sessionId === entry.sessionId && candidate.messageId === entry.messageId,
+        );
+        if (!target) return [];
+        return target.reply && entry.replyItemId
+          ? [{ ...entry, reply: replies.get(entry.replyItemId) ?? null }]
+          : [entry];
+      });
+    });
+    const store = createPromptTurnStore({
+      read,
+      subscribe: (sessionId, listener) => {
+        chats.set(sessionId, listener);
+        const release = vi.fn();
+        releases.set(sessionId, release);
         return release;
-      }),
-    };
-    return {
-      source,
-      release,
-      store: createPromptTurnStore(source),
-      set: (next: typeof entries) => {
-        entries = next;
       },
-      reset: () =>
-        listener({
-          type: "reset-required",
-          sessionId: "chat",
-          threadId: "root",
-          reason: "runtime-restarted",
-        }),
+      subscribeExecution: (listener) => {
+        execution = listener;
+        return () => {};
+      },
+    });
+    return {
+      store,
+      read,
+      chats,
+      releases,
+      set: (next: readonly PromptTurnEntry[]) => {
+        turns = next;
+      },
+      reply: (itemId: string, text: string) => replies.set(itemId, text),
+      stop: () => {
+        running = false;
+      },
+      signal: (sessionId: string) => chats.get(sessionId)?.(),
+      executionStarted: () => {
+        running = true;
+        execution();
+      },
     };
   }
   describe("Prompt Turn store", () => {
-    it("shares a chat subscription, batches reads, and releases the last observer", async () => {
+    it("reads every chat's Prompts in one request and follows each chat once", async () => {
       const h = harness();
-      h.set([
-        { messageId: "first", phase: "done", reply: "Answer", runId: "old" },
-        { messageId: "second", phase: "working", reply: null, runId: "new" },
-      ]);
-      const first = { sessionId: "chat", messageId: "first" };
-      const second = { sessionId: "chat", messageId: "second" };
-      const stopA = h.store.subscribe(first, vi.fn());
-      const stopB = h.store.subscribe(first, vi.fn());
-      const stopC = h.store.subscribe(second, vi.fn());
+      h.set([turn("a", "first", "done"), turn("b", "second", "working")]);
+      const first = { sessionId: "a", messageId: "first" };
+      const second = { sessionId: "b", messageId: "second" };
+      const third = { sessionId: "a", messageId: "third" };
+      const stops = [first, first, second, third].map((target) =>
+        h.store.subscribe(target, vi.fn()),
+      );
       await settle();
-      expect(h.source.subscribe).toHaveBeenCalledTimes(1);
-      expect(h.source.read.mock.calls[0]?.[0].messageIds).toEqual(["first", "second"]);
-      expect(h.store.read(first)).toMatchObject({ phase: "done", reply: "Answer" });
+      expect(h.read).toHaveBeenCalledOnce();
+      expect(h.read.mock.calls[0]?.[0]).toEqual({ targets: [first, second, third] });
+      expect([...h.chats.keys()]).toEqual(["a", "b"]);
+      expect(h.store.read(first)).toMatchObject({ phase: "done", replyItemId: "answer:first" });
       expect(h.store.read(second).phase).toBe("working");
-      stopA();
-      stopB();
-      expect(h.release).not.toHaveBeenCalled();
-      stopC();
-      expect(h.release).toHaveBeenCalledOnce();
+      // A chat its own signal moved is read again, alone.
+      h.set([turn("a", "first", "done"), turn("b", "second", "done")]);
+      h.signal("b");
+      await settle();
+      expect(h.read.mock.calls[1]?.[0].targets).toEqual([second]);
+      expect(h.store.read(second).phase).toBe("done");
+      stops.slice(0, 3).forEach((stop) => stop());
+      expect(h.releases.get("a")).not.toHaveBeenCalled();
+      expect(h.releases.get("b")).toHaveBeenCalledOnce();
+      stops[3]!();
+      expect(h.releases.get("a")).toHaveBeenCalledOnce();
     });
-    it("bounds batches and acquires nothing for a missing message anchor", async () => {
+    it("bounds reads and acquires nothing for a missing message anchor", async () => {
       const h = harness();
       const stops = Array.from({ length: 205 }, (_, index) =>
         h.store.subscribe({ sessionId: "chat", messageId: `m${index}` }, () => {}),
       );
       h.store.subscribe({ sessionId: "legacy", messageId: "" }, () => {})();
       await settle();
-      expect(h.source.read.mock.calls.map(([input]) => input.messageIds.length)).toEqual([
-        100, 100, 5,
-      ]);
-      expect(h.source.subscribe).toHaveBeenCalledTimes(1);
+      expect(h.read.mock.calls.map(([input]) => input.targets.length)).toEqual([100, 100, 5]);
+      expect([...h.chats.keys()]).toEqual(["chat"]);
       stops.forEach((stop) => stop());
     });
-    it("discards stale responses after release and repairs reset events", async () => {
+    it("keeps the newest answer when a signal arrives while a read is on its way", async () => {
       const h = harness();
-      let resolve!: (entries: readonly PromptTurnEntry[]) => void;
-      h.source.read.mockImplementationOnce(
+      let resolve!: (entries: PromptTurnsOutput) => void;
+      h.read.mockImplementationOnce(
         () =>
           new Promise((done) => {
             resolve = done;
@@ -321,13 +359,99 @@ describe("prompt turn", () => {
       const target = { sessionId: "chat", messageId: "first" };
       const stop = h.store.subscribe(target, () => {});
       await settle();
-      h.reset();
-      h.set([{ messageId: "first", phase: "waiting", reply: null, runId: "run" }]);
-      resolve([{ messageId: "first", phase: "working", reply: null, runId: "run" }]);
+      h.signal("chat");
+      h.set([turn("chat", "first", "waiting")]);
+      resolve([turn("chat", "first", "working")]);
       await settle();
       expect(h.store.read(target).phase).toBe("waiting");
       stop();
       expect(h.store.read(target).phase).toBe("unknown");
+    });
+    it("never starts execution for a glance, remembers settled answers, and catches up when execution starts", async () => {
+      const h = harness();
+      const target = { sessionId: "chat", messageId: "first" };
+      h.set([turn("chat", "first", "done")]);
+      const seen = h.store.subscribe(target, () => {});
+      await settle();
+      seen();
+      h.stop();
+      h.set([turn("chat", "first", "done"), turn("chat", "second", "working")]);
+      const second = { sessionId: "chat", messageId: "second" };
+      const stops = [h.store.subscribe(target, () => {}), h.store.subscribe(second, () => {})];
+      // The settled answer shows at once; the stopped chat is not started for a glance.
+      expect(h.store.read(target).phase).toBe("done");
+      await settle();
+      expect(h.read.mock.calls.at(-1)?.[0].start).toBeUndefined();
+      expect(h.store.read(second).phase).toBe("unknown");
+      h.executionStarted();
+      await settle();
+      expect(h.store.read(second).phase).toBe("working");
+      stops.forEach((stop) => stop());
+    });
+    it("retries a chat whose read failed, with backoff", async () => {
+      vi.useFakeTimers();
+      try {
+        const h = harness();
+        h.read.mockResolvedValueOnce([]);
+        h.set([turn("chat", "first", "queued")]);
+        const target = { sessionId: "chat", messageId: "first" };
+        const stop = h.store.subscribe(target, () => {});
+        await settle();
+        expect(h.store.read(target).phase).toBe("unknown");
+        await vi.advanceTimersByTimeAsync(999);
+        expect(h.read).toHaveBeenCalledOnce();
+        await vi.advanceTimersByTimeAsync(1);
+        await settle();
+        expect(h.read).toHaveBeenCalledTimes(2);
+        expect(h.store.read(target).phase).toBe("queued");
+        stop();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+    it("reads a reply only once it is wanted, and starts execution only to open it", async () => {
+      const h = harness();
+      h.set([turn("chat", "first", "done")]);
+      h.reply("answer:first", "**Final** answer");
+      const target = { sessionId: "chat", messageId: "first" };
+      const stop = h.store.subscribe(target, () => {});
+      await settle();
+      expect(h.read.mock.calls[0]?.[0].targets).toEqual([target]);
+      expect(h.store.readReply(target)).toEqual({ status: "none" });
+      h.store.loadReply(target, { start: false });
+      expect(h.store.readReply(target)).toEqual({ status: "loading" });
+      await settle();
+      expect(h.read.mock.calls[1]?.[0].targets).toEqual([{ ...target, reply: true }]);
+      expect(h.store.readReply(target)).toEqual({ status: "ready", text: "**Final** answer" });
+      // A remembered reply is never read again, even after its Prompt left the Page.
+      stop();
+      h.stop();
+      const again = h.store.subscribe(target, () => {});
+      await settle();
+      h.store.loadReply(target, { start: true });
+      await settle();
+      expect(h.read).toHaveBeenCalledTimes(3);
+      expect(h.store.readReply(target)).toEqual({ status: "ready", text: "**Final** answer" });
+      again();
+      // An unknown Turn waits for execution on a glance; opening its reply starts it.
+      const other = { sessionId: "chat", messageId: "other" };
+      h.set([turn("chat", "other", "done")]);
+      h.reply("answer:other", "Other");
+      const stopOther = h.store.subscribe(other, () => {});
+      await settle();
+      h.store.loadReply(other, { start: false });
+      await settle();
+      expect(h.read).toHaveBeenCalledTimes(4);
+      expect(h.store.readReply(other)).toEqual({ status: "none" });
+      h.store.loadReply(other, { start: true });
+      expect(h.store.readReply(other)).toEqual({ status: "loading" });
+      await settle();
+      expect(h.read.mock.calls[4]?.[0]).toEqual({
+        targets: [{ ...other, reply: true }],
+        start: true,
+      });
+      expect(h.store.readReply(other)).toEqual({ status: "ready", text: "Other" });
+      stopOther();
     });
   });
 });

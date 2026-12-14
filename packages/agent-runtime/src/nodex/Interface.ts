@@ -518,12 +518,18 @@ export interface AgentRuntimeOperations
     readonly input: { readonly projectId: string };
     readonly output: { readonly closedBindings: number };
   };
-  /** Addressed Run outcome for any user message, including a steer into an existing Run. */
-  readonly "thread.message-turn": {
-    readonly input: { readonly threadId: string; readonly messageId: string };
-    readonly output: AgentWire<
-      import("../orchestration-v2/ProjectionStore.ts").ProjectionRunOutcome
-    > | null;
+  /**
+   * Addressed Run outcomes for user messages, in request order, including steers into an existing
+   * Run. An outcome is null for a message the Thread no longer holds or an archived Thread.
+   */
+  readonly "thread.message-turns": {
+    readonly input: { readonly threadId: string; readonly messageIds: ReadonlyArray<string> };
+    readonly output: ReadonlyArray<{
+      readonly messageId: string;
+      readonly outcome: AgentWire<
+        import("../orchestration-v2/ProjectionStore.ts").ProjectionRunOutcome
+      > | null;
+    }>;
   };
   readonly "run.outcome": {
     readonly input: AgentWire<

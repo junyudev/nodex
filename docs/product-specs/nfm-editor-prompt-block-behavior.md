@@ -1,7 +1,7 @@
 # Page Editor Prompt Block Behavior
 
 Status: Active
-Last updated: 2026-11-13
+Last updated: 2026-12-14
 
 ## Purpose
 
@@ -33,7 +33,9 @@ Blocks, inside one hairline-bounded surface.
 - After a send, a status chip sits at the Prompt's trailing edge. It follows the Turn
   that this Prompt's message started, or was delivered into, and nothing else the
   chat does: `Queued`, `Working…`, `Needs you`, `Answered`, `Failed` or `Stopped`.
-  A send record without a known message only says `Sent 5m ago`.
+  A send record without a known message only says `Sent 5m ago`, as does one whose Turn
+  this window has not learned while Agent execution is stopped: looking at a Page never
+  starts execution.
 
 Read-only previews and lightweight renderers show the marker, first line and
 children without the send button.
@@ -42,7 +44,10 @@ children without the send button.
 
 Activating the status chip opens a panel under it. It says when the Prompt went and
 to which chat, then shows the reply once the Turn is answered, rendered as Page
-content, or else a sentence about the Turn's state. `Open in chat` opens that chat
+content, or else a sentence about the Turn's state. The reply is read when the
+pointer rests on the chip while execution runs, so it is usually there when the
+panel opens; opening the panel reads it otherwise, starting execution if needed, and
+says `Reading the reply…` meanwhile. `Open in chat` opens that chat
 at the Prompt's message and briefly highlights it. `Insert reply` puts the reply
 into the Page as a `Reply` toggle right after the Prompt, outside the Prompt so that
 sending it again never carries the reply; it is offered only where the Page is
@@ -81,9 +86,10 @@ one.
 
 A Prompt's last send identifies one accepted message, rather than the chat's newest
 work. The renderer exposes `usePromptTurn({ sessionId, messageId })`, returning
-`{ phase, reply, runId }`. `phase` is `queued`, `working`, `waiting`, `done`,
-`failed`, `interrupted`, or `unknown`. Preparation and startup count as working;
-provider cancellation counts as interrupted. Rolled-back work is unknown.
+`{ phase, runId, replyItemId }`, and `usePromptReply` with the same target for the
+reply's text. `phase` is `queued`, `working`, `waiting`, `done`, `failed`,
+`interrupted`, or `unknown`. Preparation and startup count as working; provider
+cancellation counts as interrupted. Rolled-back work is unknown.
 
 A new or queued message follows its own Run. A steered message follows the Run
 that receives it and shares that Run's final answer. Promoting a queued message
@@ -91,16 +97,22 @@ to steer changes its receiving Run. Later unrelated Runs never change an earlier
 Prompt's phase. A finished Run does not follow background wake Runs or a later
 retry with a different message ID.
 
-`reply` is the complete final assistant Markdown of the receiving Run's current
+The reply is the complete final assistant Markdown of the receiving Run's current
 attempt, available after the Run completes successfully; commentary, streaming partials, superseded
-attempts and delegated child replies are excluded. It is null for failed or interrupted Runs and when no final
-assistant message exists. Missing message IDs, unavailable or archived/deleted
-chats, and messages removed from retained history resolve to unknown.
+attempts and delegated child replies are excluded. A done Turn without a final
+assistant message has no reply; failed or interrupted Runs never have one. Missing
+message IDs, unavailable or archived/deleted chats, and messages removed from
+retained history resolve to unknown.
 
-The read owner shares one metadata subscription per observed Session, batches up
-to 100 exact message IDs per read, and releases subscriptions and answers when no
-Prompt observes them. Reads use addressed message/Run metadata and at most one
-final answer per Run; they do not hydrate chat history or create transcript owners.
+One read owner serves every Page in a window. The Prompts that need reading coalesce
+into one request of at most 100 messages across any number of chats; each chat costs
+one addressed metadata read of its root Thread and never hydrates history, opens the
+chat or creates a transcript owner. A reply's text is read only when asked for, once
+per answer, and both settled Turns and replies stay remembered for the window. A
+chat's Prompts are read again only when something can have moved them: the chat's
+live activity starts, changes state or settles, this window sends to it or changes
+its queue, or execution starts. Passive reads never start execution and observe no
+chat; a read that fails is retried with backoff.
 
 `useOpenChatAtMessage()` supplies an `openChatAtMessage({ sessionId, messageId })`
 command. It opens the chat in its own Project, makes history through that exact

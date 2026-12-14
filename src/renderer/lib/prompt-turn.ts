@@ -3,184 +3,333 @@ import {
   PROMPT_TURN_READ_LIMIT,
   UNKNOWN_PROMPT_TURN,
   type PromptTurn,
-  type PromptTurnEntry,
+  type PromptTurnPhase,
   type PromptTurnsInput,
+  type PromptTurnsOutput,
   type PromptTurnTarget,
 } from "../../shared/prompt-turn";
-import type { AgentRuntimeSessionEvent } from "../../shared/agent-runtime-api";
-import { agentRuntimeRuntime } from "./agent-runtime-runtime";
-import { resolveRendererTransport } from "./renderer-transport";
+import { agentRuntimeActivityStore } from "./agent-runtime-session-activity";
+import { agentRuntimeRuntime, subscribeAgentRuntimeMessageChanges } from "./agent-runtime-runtime";
 
 export type { PromptTurn, PromptTurnPhase, PromptTurnTarget } from "../../shared/prompt-turn";
 
 export interface PromptTurnSource {
-  readonly read: (input: PromptTurnsInput) => Promise<readonly PromptTurnEntry[]>;
-  readonly subscribe: (
-    sessionId: string,
-    listener: (event: AgentRuntimeSessionEvent) => void,
-  ) => Promise<() => void>;
+  readonly read: (input: PromptTurnsInput) => Promise<PromptTurnsOutput>;
+  /** Signals a change that may move this chat's Turns. */
+  readonly subscribe: (sessionId: string, listener: () => void) => () => void;
+  /** Signals that execution became available after it was stopped. */
+  readonly subscribeExecution: (listener: () => void) => () => void;
 }
 
-interface Entry {
-  value: PromptTurn;
-  dirty: boolean;
-  readonly listeners: Set<() => void>;
-}
-interface Session {
-  readonly entries: Map<string, Entry>;
-  release: (() => void) | null;
-  scheduled: boolean;
-  reading: boolean;
-}
+/** A reply as the panel shows it; `ready` with null text means the Turn ended without one. */
+export type PromptReply =
+  | { readonly status: "none" }
+  | { readonly status: "loading" }
+  | { readonly status: "ready"; readonly text: string | null };
 
 export interface PromptTurnStore {
   readonly read: (target: PromptTurnTarget) => PromptTurn;
   readonly subscribe: (target: PromptTurnTarget, listener: () => void) => () => void;
+  readonly readReply: (target: PromptTurnTarget) => PromptReply;
+  /**
+   * Asks for a subscribed Prompt's reply. A glance (`start: false`) reads it only while execution
+   * runs; opening the reply may start execution to learn the Turn.
+   */
+  readonly loadReply: (target: PromptTurnTarget, options: { readonly start: boolean }) => void;
 }
 
-/** One metadata subscription per observed chat; addressed reads coalesce in batches of at most 100. */
+interface Entry {
+  readonly target: PromptTurnTarget;
+  value: PromptTurn;
+  /** A read answered for this Prompt, now or earlier in this window. */
+  known: boolean;
+  /** The last read found execution stopped. */
+  declined: boolean;
+  dirty: boolean;
+  /** In the read on its way. */
+  pending: boolean;
+  replyWanted: boolean;
+  startWanted: boolean;
+  failures: number;
+  retry: ReturnType<typeof setTimeout> | null;
+  readonly listeners: Set<() => void>;
+}
+
+const NO_REPLY: PromptReply = { status: "none" };
+const LOADING_REPLY: PromptReply = { status: "loading" };
+const EMPTY_REPLY: PromptReply = { status: "ready", text: null };
+const SETTLED_PHASES: ReadonlySet<PromptTurnPhase> = new Set(["done", "failed", "interrupted"]);
+const SETTLED_RETENTION = 512;
+const REPLY_RETENTION = 64;
+const RETRY_LIMIT = 5;
+const retryDelay = (failures: number) => Math.min(30_000, 1_000 * 2 ** (failures - 1));
+const keyOf = ({ sessionId, messageId }: PromptTurnTarget) => `${sessionId}\u0000${messageId}`;
+
+/** Keeps the latest `limit` values, refreshing a key's place on every write. */
+function retain<V>(map: Map<string, V>, key: string, value: V, limit: number) {
+  map.delete(key);
+  map.set(key, value);
+  if (map.size > limit) map.delete(map.keys().next().value!);
+}
+
+/**
+ * Prompt status for every Page in the window. Reads of all observed Prompts coalesce into one
+ * request of at most 100, across chats. A chat's Prompts are read again only when something can
+ * have moved them: its live activity starts, changes state or settles, this window sends to it,
+ * or execution starts. Settled answers and reply texts stay remembered for the window, so a Page
+ * shows them at once while execution is stopped. A read that fails is retried with backoff.
+ */
 export function createPromptTurnStore(source: PromptTurnSource): PromptTurnStore {
-  const sessions = new Map<string, Session>();
-  const current = (id: string, session: Session) => sessions.get(id) === session;
-  const publish = (entry: Entry, value: PromptTurn) => {
-    if (
-      entry.value.phase === value.phase &&
-      entry.value.reply === value.reply &&
-      entry.value.runId === value.runId
-    )
-      return;
-    entry.value = value;
+  const entries = new Map<string, Entry>();
+  const chats = new Map<string, { readonly keys: Set<string>; readonly release: () => void }>();
+  const settled = new Map<string, PromptTurn>();
+  const replies = new Map<string, PromptReply>();
+  let releaseExecution: (() => void) | null = null;
+  let scheduled = false;
+  let reading = false;
+
+  const notify = (entry: Entry) => {
     for (const listener of [...entry.listeners]) listener();
   };
-  const refresh = async (sessionId: string, session: Session) => {
-    if (!current(sessionId, session) || session.reading) return;
-    session.scheduled = false;
-    session.reading = true;
+  const markDirty = (entry: Entry) => {
+    if (entry.retry) clearTimeout(entry.retry);
+    entry.retry = null;
+    entry.dirty = true;
+    schedule();
+  };
+  const replyMissing = (entry: Entry) =>
+    entry.replyWanted && entry.value.replyItemId !== null && !replies.has(entry.value.replyItemId);
+  const fail = (entry: Entry) => {
+    entry.failures += 1;
+    if (entry.failures > RETRY_LIMIT) return;
+    entry.retry = setTimeout(() => {
+      entry.retry = null;
+      if (entries.get(keyOf(entry.target)) === entry) markDirty(entry);
+    }, retryDelay(entry.failures));
+  };
+
+  const flush = async () => {
+    scheduled = false;
+    if (reading) return;
+    reading = true;
     try {
-      while (current(sessionId, session)) {
-        const batch = [...session.entries]
-          .filter(([, entry]) => entry.dirty)
+      while (true) {
+        const batch = [...entries.values()]
+          .filter((entry) => entry.dirty)
           .slice(0, PROMPT_TURN_READ_LIMIT);
         if (batch.length === 0) break;
-        for (const [, entry] of batch) entry.dirty = false;
-        const values = await source
-          .read({ sessionId, messageIds: batch.map(([id]) => id) })
-          .catch(() => []);
-        if (!current(sessionId, session)) return;
-        const byId = new Map(values.map((entry) => [entry.messageId, entry]));
-        for (const [id, entry] of batch) {
-          if (session.entries.get(id) !== entry || entry.dirty) continue;
-          publish(entry, byId.get(id) ?? UNKNOWN_PROMPT_TURN);
+        for (const entry of batch) {
+          entry.dirty = false;
+          entry.pending = true;
+        }
+        const start = batch.some((entry) => entry.startWanted);
+        const asked = new Set(
+          batch
+            .filter(
+              ({ replyWanted, value }) =>
+                replyWanted && !(value.replyItemId && replies.has(value.replyItemId)),
+            )
+            .map(({ target }) => keyOf(target)),
+        );
+        const output = await source
+          .read({
+            targets: batch.map(({ target }) => ({
+              ...target,
+              ...(asked.has(keyOf(target)) ? { reply: true } : {}),
+            })),
+            ...(start ? { start } : {}),
+          })
+          .catch((): PromptTurnsOutput | undefined => undefined);
+        const answered = new Map(output?.map((turn) => [keyOf(turn), turn]));
+        // An answer's text never changes, so it is kept even when its Turn is read again.
+        for (const { replyItemId, reply } of output ?? [])
+          if (replyItemId && reply !== undefined)
+            retain(
+              replies,
+              replyItemId,
+              reply === null ? EMPTY_REPLY : { status: "ready", text: reply },
+              REPLY_RETENTION,
+            );
+        for (const entry of batch) {
+          entry.pending = false;
+          if (entries.get(keyOf(entry.target)) !== entry) continue;
+          if (start) entry.startWanted = false;
+          // A newer signal asked for a newer read; this answer may predate it.
+          if (entry.dirty) continue;
+          const turn = output ? answered.get(keyOf(entry.target)) : undefined;
+          if (!turn) {
+            if (output === null) entry.declined = true;
+            // Someone opened the reply while this read was on its way without starting execution.
+            if (entry.startWanted) markDirty(entry);
+            else if (output !== null) fail(entry);
+            notify(entry);
+            continue;
+          }
+          const value: PromptTurn = {
+            phase: turn.phase,
+            runId: turn.runId,
+            replyItemId: turn.replyItemId,
+          };
+          const changed =
+            entry.value.phase !== value.phase ||
+            entry.value.runId !== value.runId ||
+            entry.value.replyItemId !== value.replyItemId;
+          if (changed) entry.value = value;
+          if (SETTLED_PHASES.has(value.phase))
+            retain(settled, keyOf(entry.target), entry.value, SETTLED_RETENTION);
+          else settled.delete(keyOf(entry.target));
+          entry.known = true;
+          entry.declined = false;
+          entry.startWanted = false;
+          // A done Turn whose answer was asked for and not read with it is read again later;
+          // one that became done, or was wanted, after this read was asked is read at once.
+          if (!replyMissing(entry)) entry.failures = 0;
+          else if (asked.has(keyOf(entry.target))) fail(entry);
+          else markDirty(entry);
+          notify(entry);
         }
       }
     } finally {
-      session.reading = false;
+      reading = false;
     }
   };
-  const schedule = (sessionId: string, session: Session) => {
-    if (session.scheduled || session.reading) return;
-    session.scheduled = true;
-    queueMicrotask(() => void refresh(sessionId, session));
-  };
-  const attach = (sessionId: string, session: Session) => {
-    void source
-      .subscribe(sessionId, (event) => {
-        if (!current(sessionId, session)) return;
-        const change = event.type === "event" ? event.event.event : null;
-        const runId =
-          change?.type === "run.updated" || change?.type === "run.created"
-            ? change.payload.id
-            : change?.runId;
-        for (const entry of session.entries.values()) {
-          if (runId && entry.value.runId && entry.value.runId !== runId) continue;
-          entry.dirty = true;
-        }
-        schedule(sessionId, session);
-      })
-      .then((release) => {
-        if (!current(sessionId, session)) return release();
-        session.release = release;
-        // Reconcile anything committed before observation was admitted.
-        for (const entry of session.entries.values()) entry.dirty = true;
-        schedule(sessionId, session);
-      })
-      .catch(() => {});
-  };
-  return {
-    read: ({ sessionId, messageId }) =>
-      sessions.get(sessionId)?.entries.get(messageId)?.value ?? UNKNOWN_PROMPT_TURN,
-    subscribe: ({ sessionId, messageId }, listener) => {
-      if (!sessionId || !messageId) return () => {};
-      let session = sessions.get(sessionId);
-      if (!session) {
-        session = { entries: new Map(), release: null, scheduled: false, reading: false };
-        sessions.set(sessionId, session);
-        attach(sessionId, session);
+  function schedule() {
+    if (scheduled || reading) return;
+    scheduled = true;
+    queueMicrotask(() => void flush());
+  }
+
+  const watchChat = (sessionId: string, key: string) => {
+    const chat = chats.get(sessionId);
+    if (chat) {
+      chat.keys.add(key);
+      return;
+    }
+    const keys = new Set([key]);
+    const release = source.subscribe(sessionId, () => {
+      for (const key of keys) {
+        const entry = entries.get(key);
+        if (entry) markDirty(entry);
       }
-      const entry = session.entries.get(messageId) ?? {
-        value: UNKNOWN_PROMPT_TURN,
-        dirty: true,
-        listeners: new Set<() => void>(),
-      };
-      session.entries.set(messageId, entry);
-      entry.listeners.add(listener);
-      schedule(sessionId, session);
+    });
+    chats.set(sessionId, { keys, release });
+  };
+  const unwatchChat = (sessionId: string, key: string) => {
+    const chat = chats.get(sessionId);
+    if (!chat) return;
+    chat.keys.delete(key);
+    if (chat.keys.size > 0) return;
+    chats.delete(sessionId);
+    chat.release();
+  };
+  const watchExecution = () => {
+    releaseExecution ??= source.subscribeExecution(() => {
+      for (const entry of entries.values())
+        if (entry.declined || !SETTLED_PHASES.has(entry.value.phase)) markDirty(entry);
+    });
+  };
+
+  return {
+    read: (target) => entries.get(keyOf(target))?.value ?? UNKNOWN_PROMPT_TURN,
+    subscribe: (target, listener) => {
+      if (!target.sessionId || !target.messageId) return () => {};
+      const key = keyOf(target);
+      let entry = entries.get(key);
+      if (!entry) {
+        const remembered = settled.get(key);
+        entry = {
+          target: { sessionId: target.sessionId, messageId: target.messageId },
+          value: remembered ?? UNKNOWN_PROMPT_TURN,
+          known: remembered !== undefined,
+          declined: false,
+          dirty: false,
+          pending: false,
+          replyWanted: false,
+          startWanted: false,
+          failures: 0,
+          retry: null,
+          listeners: new Set(),
+        };
+        entries.set(key, entry);
+        watchChat(target.sessionId, key);
+        watchExecution();
+        markDirty(entry);
+      }
+      const current = entry;
+      current.listeners.add(listener);
       return () => {
-        entry.listeners.delete(listener);
-        if (entry.listeners.size > 0) return;
-        session.entries.delete(messageId);
-        if (session.entries.size > 0) return;
-        sessions.delete(sessionId);
-        session.release?.();
+        current.listeners.delete(listener);
+        if (current.listeners.size > 0 || entries.get(key) !== current) return;
+        if (current.retry) clearTimeout(current.retry);
+        entries.delete(key);
+        unwatchChat(target.sessionId, key);
+        if (entries.size > 0) return;
+        releaseExecution?.();
+        releaseExecution = null;
       };
+    },
+    readReply: (target) => {
+      const entry = entries.get(keyOf(target));
+      if (!entry) return NO_REPLY;
+      const { phase, replyItemId } = entry.value;
+      if (phase === "done" && !replyItemId) return EMPTY_REPLY;
+      const cached = replyItemId ? replies.get(replyItemId) : undefined;
+      if (cached && phase === "done") return cached;
+      // Until a read on its way answers, the reply or the Turn it belongs to is being learned.
+      const awaiting = entry.pending || entry.dirty || entry.retry !== null;
+      return entry.replyWanted && awaiting && (phase === "done" || !entry.known)
+        ? LOADING_REPLY
+        : NO_REPLY;
+    },
+    loadReply: (target, { start }) => {
+      const entry = entries.get(keyOf(target));
+      if (!entry) return;
+      entry.replyWanted = true;
+      if (entry.known && !replyMissing(entry)) return notify(entry);
+      if (start) entry.startWanted = true;
+      // A glance while execution is stopped has nothing to read.
+      if (!entry.pending && (start || !entry.declined)) markDirty(entry);
+      notify(entry);
     },
   };
 }
 
+/** A chat's Turns move when its live work starts, changes state or settles. */
+function activityKey(sessionId: string): string {
+  const activity = agentRuntimeActivityStore.read(sessionId);
+  return activity ? `${activity.status}:${activity.activeRunId ?? ""}` : "idle";
+}
+
 export const promptTurnStore = createPromptTurnStore({
   read: (input) => agentRuntimeRuntime.promptTurns(input),
-  subscribe: async (sessionId, listener) => {
-    let release: (() => void) | null = null;
-    let disposed = false;
-    let generation = 0;
-    const connect = async () => {
-      const attempt = ++generation;
-      release?.();
-      release = null;
-      const next = await agentRuntimeRuntime.subscribe(
-        {
-          sessionId,
-          eventTypes: [
-            "run.created",
-            "run.updated",
-            "run.execution-retired",
-            "thread.archived",
-            "thread.unarchived",
-            "thread.deleted",
-          ],
-        },
-        listener,
-      );
-      if (disposed || generation !== attempt) return next();
-      release = next;
-      listener({ type: "reset-required", sessionId, threadId: "", reason: "runtime-restarted" });
-    };
-    const stopConnection = resolveRendererTransport().subscribeAgentRuntimeConnectionChanges?.(
-      (state) => {
-        if (state.status === "ready") void connect().catch(() => {});
-      },
-    );
-    void connect().catch(() => {});
+  subscribe: (sessionId, listener) => {
+    let last = activityKey(sessionId);
+    const stopActivity = agentRuntimeActivityStore.subscribeSession(sessionId, () => {
+      const next = activityKey(sessionId);
+      if (next === last) return;
+      last = next;
+      listener();
+    });
+    // A send or queue change made here may leave activity as it was, as a queued message does.
+    const stopMessages = subscribeAgentRuntimeMessageChanges((changed) => {
+      if (changed === sessionId) listener();
+    });
     return () => {
-      disposed = true;
-      generation += 1;
-      release?.();
-      stopConnection?.();
+      stopActivity();
+      stopMessages();
     };
+  },
+  subscribeExecution: (listener) => {
+    let ready = agentRuntimeActivityStore.readConnection().status === "ready";
+    return agentRuntimeActivityStore.subscribeConnection(() => {
+      const next = agentRuntimeActivityStore.readConnection().status === "ready";
+      if (next && !ready) listener();
+      ready = next;
+    });
   },
 });
 
-/** Missing/legacy message anchors are unknown and acquire no runtime resources. */
+/** Missing message anchors are unknown and acquire nothing. */
 export function usePromptTurn(
   { sessionId, messageId }: PromptTurnTarget,
   store: PromptTurnStore = promptTurnStore,
@@ -191,5 +340,19 @@ export function usePromptTurn(
       [sessionId, messageId, store],
     ),
     () => store.read({ sessionId, messageId }),
+  );
+}
+
+/** The reply of a Prompt that `usePromptTurn` follows; ask for it with `store.loadReply`. */
+export function usePromptReply(
+  { sessionId, messageId }: PromptTurnTarget,
+  store: PromptTurnStore = promptTurnStore,
+): PromptReply {
+  return useSyncExternalStore(
+    useCallback(
+      (listener) => store.subscribe({ sessionId, messageId }, listener),
+      [sessionId, messageId, store],
+    ),
+    () => store.readReply({ sessionId, messageId }),
   );
 }

@@ -160,6 +160,25 @@ export function describeNfmPromptTurnState(
   }
 }
 
+/** What the reply panel says when it has no reply to show. */
+export function describeNfmPromptReplyState(
+  phase: PromptTurnPhase | null,
+  reply: "none" | "loading" | "ready",
+  intl = getIntl(),
+): string {
+  if (reply === "loading")
+    return intl.formatMessage({
+      id: "editor.nfmPromptBlockModel.replyLoading",
+      defaultMessage: "Reading the reply…",
+    });
+  if (phase === "done" && reply === "none")
+    return intl.formatMessage({
+      id: "editor.nfmPromptBlockModel.replyUnavailable",
+      defaultMessage: "The reply could not be read here. Open the chat to see it.",
+    });
+  return describeNfmPromptTurnState(phase, intl);
+}
+
 export function describeNfmPromptSend(
   destination: NfmPromptDestination,
   sentBefore: boolean,

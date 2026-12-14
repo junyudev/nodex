@@ -14,6 +14,7 @@ export const AGENT_RUNTIME_WATCHABLE_READS: ReadonlySet<AgentRuntimeMethod> =
     "thread.queue",
     "thread.queued-preview",
     "thread.run-message",
+    "thread.message-turns",
     "threads.latest-replies",
     "thread.questions.list",
     "thread.prompt-index",
