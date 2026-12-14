@@ -28,7 +28,7 @@ import type {
   ProjectListOptions,
   Project,
   ProjectActivitySummaryResult,
-  PageChatActivitySummaryResult,
+  PageChatActivitySummary,
   PageChatWindow,
   PageChatWindowInput,
   ProjectWindow,
@@ -52,7 +52,7 @@ import type { LocalPathPresentationContext } from "../../shared/local-path-prese
 import type { CommandKeymapState } from "../../shared/command-keybindings";
 import type { ProtocolMcpResourceReadParams } from "../../shared/types";
 import type { CodexHooksListInput, CodexHooksListResponse } from "../../shared/codex-hooks";
-import { normalizePageChatPageIds, readPageChatActivitySummaryBatches } from "./page-chat-queries";
+import { createPageChatActivityReader } from "./page-chat-queries";
 import { readPageChatActivitySummaries, readPageChatWindow } from "./page-chat-runtime";
 
 const MCP_CATALOG_STALE_TIME_MS = 5 * 60_000;
@@ -91,16 +91,13 @@ export function projectActivitySummariesQueryOptions(projectIds: readonly string
   });
 }
 
-export function pageChatActivitySummariesQueryOptions(pageIds: readonly string[]) {
-  const normalizedPageIds = normalizePageChatPageIds(pageIds);
+const readPageChatActivity = createPageChatActivityReader(readPageChatActivitySummaries);
+
+/** One Page's linked-chat activity; Pages requested together share bounded Core reads. */
+export function pageChatActivitySummaryQueryOptions(pageId: string) {
   return queryOptions({
-    queryKey: queryKeys.pageChats.activity(normalizedPageIds),
-    queryFn: (): Promise<PageChatActivitySummaryResult> =>
-      readPageChatActivitySummaryBatches(
-        { pageIds: normalizedPageIds },
-        readPageChatActivitySummaries,
-      ),
-    enabled: normalizedPageIds.length > 0,
+    queryKey: queryKeys.pageChats.activity(pageId),
+    queryFn: (): Promise<PageChatActivitySummary> => readPageChatActivity(pageId),
     staleTime: 30_000,
   });
 }

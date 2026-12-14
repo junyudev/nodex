@@ -1,11 +1,11 @@
 import { describe, expect, test } from "vite-plus/test";
-import type { PageChatActivitySummary, PageChatItem, PageChatActivitySummaryResult } from "./types";
+import type { PageChatActivitySummary, PageChatItem } from "./types";
 import {
   presentPageChatActivity,
   presentPageChatItemActivity,
 } from "./page-chat-activity-presentation";
 import { describePageChatDelivery, resolvePageChatDelivery } from "./page-chat-delivery";
-import { normalizePageChatPageIds, readPageChatActivitySummaryBatches } from "./page-chat-queries";
+import { createPageChatActivityReader, normalizePageChatPageIds } from "./page-chat-queries";
 
 describe("page chat activity presentation", () => {
   const summary = (overrides: Partial<PageChatActivitySummary> = {}): PageChatActivitySummary => ({
@@ -146,47 +146,42 @@ describe("Page send delivery", () => {
 });
 
 describe("Page Chat activity queries", () => {
-  test("normalizes identities and reads 201 Pages as 200 plus one bounded batch", async () => {
-    const requested = Array.from({ length: 201 }, (_, index) => `page:${index.toString(10)}`);
-    requested.push("page:7");
-    const calls: string[][] = [];
+  const summary = (pageId: string) => ({
+    pageId,
+    relatedCount: 0,
+    workingCount: 0,
+    waitingOnApprovalCount: 0,
+    waitingOnUserInputCount: 0,
+    errorCount: 0,
+    unreadCount: 0,
+    soleSessionId: null,
+    work: { activeChat: null, latestReport: null, managedSessionCount: 0 },
+    runtimeSessionIds: [],
+  });
 
-    const result = await readPageChatActivitySummaryBatches(
-      { pageIds: requested.reverse() },
-      async (input): Promise<PageChatActivitySummaryResult> => {
-        calls.push(input.pageIds);
-        return {
-          summaries: input.pageIds.map((pageId) => ({
-            pageId,
-            relatedCount: 0,
-            workingCount: 0,
-            waitingOnApprovalCount: 0,
-            waitingOnUserInputCount: 0,
-            errorCount: 0,
-            unreadCount: 0,
-            soleSessionId: null,
-            work: { activeChat: null, latestReport: null, managedSessionCount: 0 },
-            runtimeSessionIds: [],
-          })),
-          projectionRevision: calls.length * 10,
-        };
-      },
-    );
+  test("Pages read together reach Core as normalized bounded batches", async () => {
+    const calls: string[][] = [];
+    const read = createPageChatActivityReader(async (input) => {
+      calls.push(input.pageIds);
+      return { summaries: input.pageIds.map(summary), projectionRevision: 1 };
+    });
+    const requested = Array.from({ length: 201 }, (_, index) => `page:${index.toString(10)}`);
+    const results = await Promise.all([...requested, "page:7"].reverse().map(read));
 
     expect(calls.map((batch) => batch.length)).toEqual([200, 1]);
     expect(calls.flat()).toEqual(normalizePageChatPageIds(requested));
-    expect(result.summaries).toHaveLength(201);
-    expect(result.projectionRevision).toBe(20);
+    expect(results.map(({ pageId }) => pageId)).toEqual([...requested, "page:7"].reverse());
+    await read("page:0");
+    expect(calls.at(-1)).toEqual(["page:0"]);
   });
 
-  test("returns an empty projection without issuing a Core read", async () => {
-    let readCount = 0;
-    const result = await readPageChatActivitySummaryBatches({ pageIds: [] }, async () => {
-      readCount += 1;
-      return { summaries: [], projectionRevision: 99 };
-    });
-
-    expect(result).toEqual({ summaries: [], projectionRevision: 0 });
-    expect(readCount).toBe(0);
+  test("a Page Core does not answer for fails alone", async () => {
+    const read = createPageChatActivityReader(async () => ({
+      summaries: [summary("page:a")],
+      projectionRevision: 1,
+    }));
+    const [answered, missing] = await Promise.allSettled([read("page:a"), read("page:b")]);
+    expect(answered).toMatchObject({ status: "fulfilled", value: { pageId: "page:a" } });
+    expect(missing.status).toBe("rejected");
   });
 });

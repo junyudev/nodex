@@ -177,15 +177,10 @@ export function PageChatActivityControl({
   };
   const removeRelation = (item: PageChatItem): void => {
     if (!onRemoveRelation || removingSessionId) return;
+    // The chat leaves the list at once and returns if Core declines.
+    if (items.length <= 1) setPickerOpen(false);
     setRemovingSessionId(item.sessionId);
     void Promise.resolve(onRemoveRelation(item.sessionId))
-      .then(async () => {
-        if (items.length <= 1) {
-          setPickerOpen(false);
-          return;
-        }
-        if (!detailOverride) await detailQuery.refetch();
-      })
       .catch((cause) => {
         toast.danger(
           cause instanceof Error

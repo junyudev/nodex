@@ -2,8 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useMemo, type ReactNode } from "react";
 
 import { usePageChatActivitySummaries } from "@/lib/use-page-chat-activity-summaries";
-import { invalidatePageChatScope } from "@/lib/project-session-query-cache";
-import { unlinkPageChat } from "@/lib/page-chat-runtime";
+import { relatePageChat } from "@/lib/page-chat-cache";
 import type { DatabaseViewRenderModel } from "@/lib/database-view-render-model";
 import type { PageChatActivitySummary } from "@/lib/types";
 
@@ -27,10 +26,8 @@ function DatabasePageChatActivityProvider({
     model.query.rows.map((row) => row.page.pageId),
   );
   const removeRelation = useCallback(
-    async (pageId: string, sessionId: string): Promise<void> => {
-      await unlinkPageChat(sessionId, { pageId });
-      await invalidatePageChatScope(queryClient, pageId);
-    },
+    (pageId: string, sessionId: string): Promise<void> =>
+      relatePageChat(queryClient, { pageId, sessionId, linked: false }),
     [queryClient],
   );
   const value = useMemo(
