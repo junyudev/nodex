@@ -4502,6 +4502,17 @@ export const makeClaudeWorkflowMemberProjection = Effect.fnUntraced(function* (
   return { projectMembers, emitSubagentConversationMessage, emitSubagentThinking };
 });
 
+/** The subagent that launched a nested one, while the session still knows it. */
+function claudeSubagentOwner(
+  registry: ReadonlyMap<string, ActiveClaudeSubagent>,
+  subagent: ActiveClaudeSubagent,
+): ActiveClaudeSubagent | undefined {
+  for (const candidate of registry.values()) {
+    if (candidate.task.id === subagent.task.parentNodeId) return candidate;
+  }
+  return undefined;
+}
+
 // What is known about a subagent before its task_started registers it,
 // keyed by the tool_use_id that launches it.
 interface PendingClaudeSubagentLaunch {
@@ -6617,11 +6628,23 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               : existingSubagent.effort;
           const model = input.model ?? priorTask?.model ?? null;
           const progress = input.progress ?? pendingWorkflow?.progress;
+          // A turn that has settled starts no work of its own. A nested subagent
+          // that its owner starts or resumes while the root is idle joins the run
+          // that follows that owner, which stays open while the owner works.
+          const owner =
+            input.owner ??
+            (existingSubagent === undefined
+              ? undefined
+              : claudeSubagentOwner(yield* Ref.get(sessionSubagentsByTaskId), existingSubagent));
+          const runId =
+            (yield* Ref.get(activeTurn)) !== input.context && owner?.task.runId != null
+              ? owner.task.runId
+              : input.context.input.runId;
           const task = {
             ...(priorTask ?? {
               id: nodeId,
               threadId: input.context.input.threadId,
-              runId: input.context.input.runId,
+              runId,
               parentNodeId: input.owner?.task.id ?? input.context.input.rootNodeId,
               origin: "provider_native" as const,
               createdBy: "agent" as const,
@@ -6641,17 +6664,18 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               startedAt: now,
             }),
             status: input.status,
-            // A reopen replayed under a continuation run re-attributes the
-            // subagent to that run. RunExecutionService routes parent-thread
-            // events by runId, and only the resuming run's ingestion fiber is
-            // guaranteed alive (the launch run's fiber stops once its child
-            // subagents terminalize); attribution also enrolls the subagent
-            // in the resuming run's active-child tracking so its fiber
-            // outlives settle until the resumed task completes.
+            // A reopen re-attributes the subagent to the run that resumes it (a
+            // continuation run, or the run following a nested subagent's owner).
+            // RunExecutionService routes parent-thread events by runId, and only
+            // the resuming run's ingestion fiber is guaranteed alive (the launch
+            // run's fiber stops once its child subagents terminalize);
+            // attribution also enrolls the subagent in the resuming run's
+            // active-child tracking so its fiber outlives settle until the
+            // resumed task completes.
             ...(input.reopen === true &&
             input.status === "running" &&
             existingSubagent !== undefined
-              ? { runId: input.context.input.runId }
+              ? { runId }
               : {}),
             ...(input.prompt === undefined ||
             (priorTask?.workflow !== undefined && priorTask.prompt.length > 0)
@@ -6761,6 +6785,39 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             );
           }
 
+          // The subagent comes first and its conversation after it: a run that
+          // carries the subagent follows what is forked from it.
+          if (lifecycleChanged) {
+            yield* emitProviderEvent({
+              type: "node.updated",
+              driver: CLAUDE_PROVIDER,
+              node: {
+                id: nodeId,
+                // Parenting stays with the launch run's root node (or the
+                // owning subagent) even on wake-replay; runId follows
+                // task.runId, which a reopen re-attributes to the resuming run
+                // (see task construction).
+                threadId: task.threadId,
+                runId: task.runId,
+                parentNodeId: task.parentNodeId,
+                rootNodeId: subagent.rootNodeId,
+                kind: "subagent",
+                status: input.status,
+                countsForRun: false,
+                providerThreadId: input.context.input.providerThread.id,
+                providerTurnId: input.context.providerTurnId,
+                nativeItemRef: {
+                  driver: CLAUDE_PROVIDER,
+                  nativeId: input.taskId,
+                  strength: "strong",
+                },
+                runtimeRequestId: null,
+                checkpointScopeId: null,
+                startedAt: task.startedAt,
+                completedAt: task.completedAt,
+              },
+            });
+          }
           if (subagent.childThread === null) {
             const childThread = {
               ...makeSubagentChildThread({
@@ -6796,35 +6853,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
 
           if (lifecycleChanged) {
-            yield* emitProviderEvent({
-              type: "node.updated",
-              driver: CLAUDE_PROVIDER,
-              node: {
-                id: nodeId,
-                // Parenting stays with the launch run's root node (or the
-                // owning subagent) even on wake-replay; runId follows
-                // task.runId, which a reopen re-attributes to the resuming run
-                // (see task construction).
-                threadId: task.threadId,
-                runId: task.runId,
-                parentNodeId: task.parentNodeId,
-                rootNodeId: subagent.rootNodeId,
-                kind: "subagent",
-                status: input.status,
-                countsForRun: false,
-                providerThreadId: input.context.input.providerThread.id,
-                providerTurnId: input.context.providerTurnId,
-                nativeItemRef: {
-                  driver: CLAUDE_PROVIDER,
-                  nativeId: input.taskId,
-                  strength: "strong",
-                },
-                runtimeRequestId: null,
-                checkpointScopeId: null,
-                startedAt: task.startedAt,
-                completedAt: task.completedAt,
-              },
-            });
             yield* emitProviderEvent({
               type: "node.updated",
               driver: CLAUDE_PROVIDER,
@@ -7060,6 +7088,20 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ? undefined
               : (yield* Ref.get(sessionSubagentsByTaskId)).get(taskId);
           return registered ?? context.subagentsByToolUseId.get(toolUseId);
+        });
+        /** The subagent whose own Agent call is launching a subagent through this call. */
+        const pendingSubagentLaunchOwner = Effect.fnUntraced(function* (
+          toolUseId: string | undefined,
+        ) {
+          const ownerToolUseId =
+            toolUseId === undefined
+              ? undefined
+              : pendingSubagentLaunchesByToolUseId.get(toolUseId)?.ownerToolUseId;
+          if (ownerToolUseId === undefined) return undefined;
+          const taskId = (yield* Ref.get(sessionSubagentTaskIdsByToolUseId)).get(ownerToolUseId);
+          return taskId === undefined
+            ? undefined
+            : (yield* Ref.get(sessionSubagentsByTaskId)).get(taskId);
         });
 
         const findToolCall = (context: ActiveClaudeTurnContext, nativeItemId: string) =>
@@ -7949,8 +7991,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const bufferedMessages =
             (yield* Ref.get(wakeBuffers)).get(wakeInput.nativeThreadId)?.messages ?? [];
           // A nested subagent's end goes to the subagent that started it, not
-          // the root. It is buffered so the next drain completes its card, but
-          // it is not a wake.
+          // the root, so it is never a wake. It waits here only when it cannot
+          // go through at once, typically behind its own start, which the drain
+          // that registers it replays first.
           const isNestedSubagentNotification =
             isNotification &&
             !isPendingTaskNotification &&
@@ -8285,10 +8328,47 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           return true;
         });
 
+        // A nested subagent is its owner's work: Claude reports its start and its
+        // end to the subagent that launched it, never to the root, so no wake of
+        // the root ever carries them. They go through at once while there is a
+        // run to follow them: the subagent's own run for its end, its running
+        // owner's run for a start. Anything of it already waiting in the wake
+        // buffer keeps them behind it.
+        const nestedSubagentLifecycleGoesAtOnce = Effect.fnUntraced(function* (
+          nativeThreadId: string,
+          message: Extract<SDKMessage, { readonly subtype: "task_started" | "task_notification" }>,
+        ) {
+          if (!(yield* isNestedSubagentTask(message.task_id))) return false;
+          const buffered = (yield* Ref.get(wakeBuffers)).get(nativeThreadId)?.messages ?? [];
+          const waits = (taskId: string | null | undefined) =>
+            taskId != null &&
+            buffered.some(
+              (entry) =>
+                entry.type === "system" &&
+                (entry.subtype === "task_started" || entry.subtype === "task_notification") &&
+                entry.task_id === taskId,
+            );
+          if (waits(message.task_id)) return false;
+          const registry = yield* Ref.get(sessionSubagentsByTaskId);
+          const registered = registry.get(message.task_id);
+          if (message.subtype === "task_notification") {
+            return registered?.task.status === "running";
+          }
+          const owner =
+            registered === undefined
+              ? yield* pendingSubagentLaunchOwner(message.tool_use_id)
+              : claudeSubagentOwner(registry, registered);
+          return (
+            owner?.task.status === "running" &&
+            owner.task.runId !== null &&
+            !waits(owner.task.nativeTaskRef?.nativeId)
+          );
+        });
+
         // A background subagent keeps working after the root turn settles. Its
-        // own frames and progress reach its thread and card at once, through
-        // the turn that settled last; root output and wake evidence still wait
-        // in the wake buffer for a continuation run.
+        // own frames, progress and nested subagents reach their threads and
+        // cards at once, through the turn that settled last; root output and
+        // wake evidence still wait in the wake buffer for a continuation run.
         const settledTurnForSubagentFrame = Effect.fnUntraced(function* (
           nativeThreadId: string,
           message: SDKMessage,
@@ -8296,6 +8376,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const settled = settledTurnByNativeThread.get(nativeThreadId);
           if (settled === undefined) {
             return null;
+          }
+          if (
+            message.type === "system" &&
+            (message.subtype === "task_started" || message.subtype === "task_notification")
+          ) {
+            return (yield* nestedSubagentLifecycleGoesAtOnce(nativeThreadId, message))
+              ? settled
+              : null;
           }
           // A tracked call's result only updates its own row, so it never waits.
           // A Workflow acknowledgement attaches handles to the coordinator's row.

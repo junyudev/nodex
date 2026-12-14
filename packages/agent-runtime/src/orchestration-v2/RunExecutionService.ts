@@ -84,6 +84,12 @@ export interface ProviderEventRoutingState {
   readonly rootTurnEnded: boolean;
   /** Member thread id to the coordinator child thread that spawned it. */
   readonly workflowMemberParents: ReadonlyMap<ThreadId, ThreadId>;
+  /**
+   * Subagent nodes this run carries. The conversation forked from one is this run's to follow
+   * whenever it starts: a subagent that another subagent launches while the root is idle joins
+   * the run that follows its launcher.
+   */
+  readonly subagentNodeIds: ReadonlySet<NodeId>;
   readonly ownedProviderThreadIds: ReadonlySet<ProviderThreadId>;
   readonly handedOffThreadIds: ReadonlySet<ThreadId>;
   readonly handedOffProviderThreadIds: ReadonlySet<ProviderThreadId>;
@@ -375,6 +381,7 @@ export function makeProviderEventRoutingState(input: {
     ownedThreadIds: new Set([input.identity.threadId]),
     rootTurnEnded: false,
     workflowMemberParents: new Map(),
+    subagentNodeIds: new Set(),
     ownedProviderThreadIds: new Set([input.identity.providerThreadId]),
     handedOffThreadIds: new Set(),
     handedOffProviderThreadIds: new Set(),
@@ -448,9 +455,12 @@ export function routeProviderEvent(
   const ownsChildThread = (threadId: ThreadId): boolean =>
     threadId !== input.threadId && ownsThread(threadId);
   const ownsRun = (runId: string | null): boolean => runId === input.runId;
-  const addProviderThread = (providerThreadId: ProviderThreadId): ProviderEventRoutingState => ({
-    ...state,
-    ownedProviderThreadIds: new Set([...state.ownedProviderThreadIds, providerThreadId]),
+  const addProviderThread = (
+    providerThreadId: ProviderThreadId,
+    base: ProviderEventRoutingState = state,
+  ): ProviderEventRoutingState => ({
+    ...base,
+    ownedProviderThreadIds: new Set([...base.ownedProviderThreadIds, providerThreadId]),
   });
   const addProviderTurn = (
     providerTurnId: ProviderTurnId,
@@ -471,13 +481,14 @@ export function routeProviderEvent(
       if (event.appThread.id === input.threadId) {
         return [true, state];
       }
+      const { lineage, forkedFrom } = event.appThread;
       const isOwnedSubagent =
-        event.appThread.lineage.relationshipToParent === "subagent" &&
-        event.appThread.lineage.parentThreadId !== null &&
-        ownsThread(event.appThread.lineage.parentThreadId) &&
+        lineage.relationshipToParent === "subagent" &&
+        lineage.parentThreadId !== null &&
+        ownsThread(lineage.parentThreadId) &&
         (!state.rootTurnEnded ||
-          state.workflowMemberParents.get(event.appThread.id) ===
-            event.appThread.lineage.parentThreadId);
+          state.workflowMemberParents.get(event.appThread.id) === lineage.parentThreadId ||
+          (forkedFrom?.type === "node" && state.subagentNodeIds.has(forkedFrom.nodeId)));
       if (!isOwnedSubagent) {
         return [false, state];
       }
@@ -507,10 +518,15 @@ export function routeProviderEvent(
     }
     case "node.updated": {
       const belongs = ownsRun(event.node.runId) || ownsChildThread(event.node.threadId);
-      if (!belongs || event.node.providerThreadId === null) {
-        return [belongs, state];
-      }
-      return [true, addProviderThread(event.node.providerThreadId)];
+      if (!belongs) return [false, state];
+      const carried =
+        event.node.kind === "subagent" &&
+        ownsRun(event.node.runId) &&
+        !state.subagentNodeIds.has(event.node.id)
+          ? { ...state, subagentNodeIds: new Set([...state.subagentNodeIds, event.node.id]) }
+          : state;
+      if (event.node.providerThreadId === null) return [true, carried];
+      return [true, addProviderThread(event.node.providerThreadId, carried)];
     }
     case "subagent.updated": {
       const belongs = ownsRun(event.subagent.runId) || ownsChildThread(event.subagent.threadId);

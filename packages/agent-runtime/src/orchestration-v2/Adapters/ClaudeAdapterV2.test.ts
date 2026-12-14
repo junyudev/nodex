@@ -11815,6 +11815,202 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
+  // Claude reports a nested subagent's end to the subagent that launched it, so
+  // no wake of the root ever carries it: here the root only runs a user turn.
+  it.effect("follows a background nested subagent while the root turn is idle", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const OUTER_TASK_ID = "task-idle-background-outer";
+        const OUTER_TOOL_USE_ID = "toolu-idle-background-outer";
+        const NESTED_TASK_ID = "task-idle-background-nested";
+        const NESTED_TOOL_USE_ID = "toolu-idle-background-nested";
+        const harness = yield* makeWakeHarness;
+        const now = yield* DateTime.now;
+        const userTurn = (attemptId: string, providerTurnOrdinal: number) =>
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now,
+            attemptId: RunAttemptId.make(attemptId),
+            text: "Research in the background.",
+            attachments: [],
+            providerTurnOrdinal,
+          });
+        const nestedUpdates = () =>
+          harness.events.flatMap((event) =>
+            event.type === "subagent.updated" &&
+            event.subagent.nativeTaskRef?.nativeId === NESTED_TASK_ID
+              ? [event]
+              : [],
+          );
+        const launch = userTurn("attempt-claude-idle-background-nested-1", 1);
+        yield* harness.runtime.startTurn(launch);
+        for (const frame of [
+          makeSubagentTaskStartedFrame({
+            taskId: OUTER_TASK_ID,
+            toolUseId: OUTER_TOOL_USE_ID,
+            uuid: "00000000-0000-4000-8000-000000000b01",
+          }),
+          makeResultFrame({
+            uuid: "00000000-0000-4000-8000-000000000b02",
+            result: "Researching in the background.",
+          }),
+        ]) {
+          yield* Queue.offer(harness.sdkMessages, frame);
+        }
+        yield* awaitUntil(() => harness.terminalEvents().length === 1, "launch turn terminal");
+        const launchTerminal = harness.terminalEvents()[0]!;
+
+        // While the root is idle, the outer subagent starts a nested one in the
+        // background, which works and ends.
+        for (const frame of [
+          claudeSdkFrame({
+            type: "assistant",
+            message: {
+              model: "claude-sonnet-4-6",
+              id: "msg_idle_background_nested_launch",
+              type: "message",
+              role: "assistant",
+              content: [
+                {
+                  type: "tool_use",
+                  id: NESTED_TOOL_USE_ID,
+                  name: "Agent",
+                  input: {
+                    description: "Nested research",
+                    prompt: "Reply with NESTED_OK",
+                    run_in_background: true,
+                  },
+                },
+              ],
+            },
+            parent_tool_use_id: OUTER_TOOL_USE_ID,
+            uuid: "00000000-0000-4000-8000-000000000b03",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+          claudeSdkFrame({
+            type: "system",
+            subtype: "task_started",
+            task_id: NESTED_TASK_ID,
+            tool_use_id: NESTED_TOOL_USE_ID,
+            description: "Nested research",
+            subagent_type: "general-purpose",
+            is_backgrounded: true,
+            spawn_depth: 2,
+            task_type: "local_agent",
+            prompt: "Reply with NESTED_OK",
+            uuid: "00000000-0000-4000-8000-000000000b04",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+          claudeSdkFrame({
+            type: "user",
+            message: {
+              role: "user",
+              content: [
+                {
+                  type: "tool_result",
+                  tool_use_id: NESTED_TOOL_USE_ID,
+                  content: [{ type: "text", text: "Async agent launched successfully." }],
+                },
+              ],
+            },
+            parent_tool_use_id: OUTER_TOOL_USE_ID,
+            uuid: "00000000-0000-4000-8000-000000000b05",
+            session_id: WAKE_NATIVE_SESSION,
+            tool_use_result: { isAsync: true, status: "async_launched", agentId: NESTED_TASK_ID },
+          }),
+          ...makeSubagentAssistantFrames({
+            parentToolUseId: NESTED_TOOL_USE_ID,
+            uuid: "00000000-0000-4000-8000-000000000b06",
+            text: "NESTED_OK",
+          }),
+        ]) {
+          yield* Queue.offer(harness.sdkMessages, frame);
+        }
+        yield* awaitUntil(
+          () =>
+            harness.events.some(
+              (event) => event.type === "message.updated" && event.message.text === "NESTED_OK",
+            ),
+          "nested work while the root is idle",
+        );
+        // The run that follows its owner follows it too.
+        assert.deepEqual(
+          nestedUpdates().map((event) => [event.subagent.status, event.subagent.runId]),
+          [["running", launch.runId]],
+        );
+        yield* Queue.offer(
+          harness.sdkMessages,
+          makeSubagentNotificationFrame({
+            taskId: NESTED_TASK_ID,
+            toolUseId: NESTED_TOOL_USE_ID,
+            summary: "NESTED_OK",
+            uuid: "00000000-0000-4000-8000-000000000b07",
+          }),
+        );
+        yield* awaitUntil(
+          () => nestedUpdates().at(-1)?.subagent.status === "completed",
+          "nested end while the root is idle",
+        );
+
+        // The outer subagent ends during the next user turn, so Claude never wakes the root.
+        yield* harness.runtime.startTurn(userTurn("attempt-claude-idle-background-nested-2", 2));
+        for (const frame of [
+          makeSubagentNotificationFrame({
+            taskId: OUTER_TASK_ID,
+            toolUseId: OUTER_TOOL_USE_ID,
+            summary: "OUTER_DONE",
+            uuid: "00000000-0000-4000-8000-000000000b08",
+          }),
+          makeResultFrame({ uuid: "00000000-0000-4000-8000-000000000b09", result: "Done." }),
+        ]) {
+          yield* Queue.offer(harness.sdkMessages, frame);
+        }
+        yield* awaitUntil(() => harness.terminalEvents().length === 2, "user turn terminal");
+        assert.lengthOf(harness.continuationRequests, 0);
+        assert.equal(nestedUpdates().at(-1)?.subagent.status, "completed");
+
+        // The launch run, whose root turn has ended, stores the nested subagent's
+        // conversation and its end.
+        const route = {
+          threadId: launch.threadId,
+          runId: launch.runId,
+          attemptId: launch.attemptId,
+          providerThreadId: launch.providerThread.id,
+        };
+        let routing = RunExecutionService.makeProviderEventRoutingState({
+          identity: route,
+          providerTurnId: launchTerminal.providerTurnId,
+        });
+        const nestedThreadId = nestedUpdates()[0]?.subagent.childThreadId;
+        const accepted = new Set<ProviderAdapter.ProviderAdapterV2Event>();
+        for (const event of harness.events) {
+          const [routed, next] = RunExecutionService.routeProviderEvent(event, route, routing);
+          if (routed) accepted.add(event);
+          routing = next;
+        }
+        assert.isTrue(routing.rootTurnEnded);
+        const nestedThreadCreated = harness.events.find(
+          (event) => event.type === "app_thread.created" && event.appThread.id === nestedThreadId,
+        );
+        const nestedReply = harness.events.find(
+          (event) =>
+            event.type === "message.updated" &&
+            event.message.threadId === nestedThreadId &&
+            event.message.text === "NESTED_OK",
+        );
+        assert(nestedThreadCreated !== undefined && nestedReply !== undefined);
+        assert.isTrue(accepted.has(nestedThreadCreated));
+        assert.isTrue(accepted.has(nestedReply));
+        assert.isTrue(accepted.has(nestedUpdates().at(-1)!));
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer, NodeServices.layer),
+        ),
+      ),
+    ),
+  );
+
   it.effect("ends a subagent's open call when the CLI exits while the root turn is idle", () =>
     Effect.scoped(
       Effect.gen(function* () {
