@@ -65,13 +65,7 @@ export function useComposerExecutionHold(target: ComposerHoldTarget | null) {
     actions: [
       {
         label,
-        run: async () => {
-          await setExecutionHold(hold.scope, false);
-          await Promise.all([
-            client.invalidateQueries({ queryKey: ["executionHolds"] }),
-            client.invalidateQueries({ queryKey: ["effectiveExecutionHold"] }),
-          ]);
-        },
+        run: () => setExecutionHold(client, hold.scope, false),
       },
     ],
   };

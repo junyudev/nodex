@@ -524,6 +524,7 @@ function PageStatusTurnSlot({ controller }: PageStagePropertiesSectionProps) {
   return (
     <PageStatusTurn
       pageId={controller.page?.id ?? ""}
+      assignee={controller.page?.pageWork?.assignee ?? null}
       onOpenChat={controller.onOpenRelatedChat}
       onOpenPage={onOpenPage ? (pageId) => void onOpenPage({ pageId }) : undefined}
     />

@@ -15,7 +15,11 @@ import { ElectronIpc } from "../platform/electron/ElectronIpc";
 import { rendererLocalCommitApply } from "../core-client/types";
 import { AgentsMapReadInputSchema } from "../../shared/schemas/agents-map";
 import { setExecutionHoldInputSchema } from "../../shared/work-application";
-import { effectiveHolds } from "../../host/work-application/execution-holds";
+import {
+  effectiveHolds,
+  readExecutionHolds,
+  readPageWorkspace,
+} from "../../host/work-application/execution-holds";
 import {
   AgentRuntimeAttachmentSchema,
   AgentRuntimeLaunchSchema,
@@ -49,34 +53,10 @@ export const live = Layer.effectDiscard(
     yield* ipc.handlePlainCommand("work:refresh-workspace", (_, pageId) =>
       call<"work:refresh-workspace">("workspace_refresh", { pageId }),
     );
-    yield* ipc.handleQuery("work:workspace", (_, pageId) =>
-      core.workspace.read({ kind: "page_workspace", page_id: pageId }, undefined, null).pipe(
-        Effect.map((read) => {
-          if (read.value.kind !== "page_workspace") throw new Error("Invalid Page Workspace");
-          return read.value;
-        }),
-      ),
-    );
+    yield* ipc.handleQuery("work:workspace", (_, pageId) => readPageWorkspace(core, pageId));
     yield* registerGitHubThreadLinksQuery(ipc, core);
     yield* ipc.handleQuery("work:effective-hold", (_, target) => effectiveHolds(core, target));
-    yield* ipc.handleQuery("work:holds", () =>
-      Effect.gen(function* () {
-        const holds: IpcApi["work:holds"]["result"][number][] = [];
-        let after: string | null = null;
-        do {
-          const read: import("../core-client/types").ProjectWorkspaceReadSnapshot =
-            yield* core.workspace.read(
-              { kind: "execution_holds", after_key: after, limit: 100 },
-              undefined,
-              null,
-            );
-          if (read.value.kind !== "execution_holds") throw new Error("Invalid execution holds");
-          holds.push(...read.value.holds);
-          after = read.value.next_key ?? null;
-        } while (after);
-        return holds;
-      }),
-    );
+    yield* ipc.handleQuery("work:holds", () => readExecutionHolds(core));
     yield* ipc.handleLocalCommitCommand("work:set-hold", (_, input) =>
       Effect.gen(function* () {
         const parsed = setExecutionHoldInputSchema.parse(input);

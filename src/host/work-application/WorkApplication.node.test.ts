@@ -393,7 +393,13 @@ it.effect("requires an Agent Assignee when no explicit Agent is supplied", () =>
         read: libraryRead("Work body"),
       },
       workspace: {
-        read: () => Effect.succeed({ value: { kind: "page_work_launch", launch: null } }),
+        read: (read: ProjectWorkspaceRead) =>
+          Effect.succeed({
+            value:
+              read.kind === "sources"
+                ? { kind: "sources", value: { kind: "page_follows", follows: [] } }
+                : { kind: "page_work_launch", launch: null },
+          }),
       },
     };
     const app = yield* makeApplication.pipe(
@@ -566,7 +572,7 @@ it.effect(
     }),
 );
 
-it.effect("effective holds suppress both readiness wakes and outbox launches until resume", () =>
+it.effect("held work neither starts from readiness nor launches from the outbox until resume", () =>
   Effect.gen(function* () {
     let held = true;
     let accepted = false;
@@ -589,17 +595,22 @@ it.effect("effective holds suppress both readiness wakes and outbox launches unt
     };
     const core = {
       database: {
+        // Core's readiness leaves held Pages out until their scope resumes.
         read: () =>
-          Effect.succeed({
+          Effect.sync(() => ({
             value: {
               kind: "ready_work",
               pages: [
-                {
-                  page_id: "automatic",
-                  page_work: context.page_work,
-                  readiness_epoch: "auto",
-                  prerequisites: [],
-                },
+                ...(held
+                  ? []
+                  : [
+                      {
+                        page_id: "automatic",
+                        page_work: context.page_work,
+                        readiness_epoch: "auto",
+                        prerequisites: [],
+                      },
+                    ]),
                 {
                   page_id: "ask",
                   page_work: { ...context.page_work, auto_start: false },
@@ -608,7 +619,7 @@ it.effect("effective holds suppress both readiness wakes and outbox launches unt
                 },
               ],
             },
-          }),
+          })),
       },
       workspace: {
         read: (input: ProjectWorkspaceRead) =>

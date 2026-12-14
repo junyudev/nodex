@@ -1,4 +1,8 @@
-import { effectiveHolds } from "../../../host/work-application/execution-holds";
+import {
+  effectiveHolds,
+  readExecutionHolds,
+  readPageWorkspace,
+} from "../../../host/work-application/execution-holds";
 import { setExecutionHoldInputSchema } from "../../../shared/work-application";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -52,25 +56,7 @@ export const live = Layer.effectDiscard(
           }).pipe(Effect.andThen(handler(event, ...args))),
     );
     yield* handlers.handleQuery("work:host-status", () => Effect.succeed({ available: true }));
-    yield* handlers.handleQuery("work:holds", () =>
-      Effect.gen(function* () {
-        const holds: import("../../../shared/work-application").ExecutionHold[] = [];
-        let after: string | null = null;
-        do {
-          const result: import("../../core-client/types").ProjectWorkspaceReadSnapshot =
-            yield* core.workspace.read(
-              { kind: "execution_holds", after_key: after, limit: 100 },
-              undefined,
-              null,
-            );
-          if (result.value.kind !== "execution_holds")
-            return yield* new WorkApplicationError({ message: "Invalid execution holds" });
-          holds.push(...result.value.holds);
-          after = result.value.next_key ?? null;
-        } while (after);
-        return holds;
-      }),
-    );
+    yield* handlers.handleQuery("work:holds", () => readExecutionHolds(core));
     yield* handlers.handleQuery("work:effective-hold", (_, target) => effectiveHolds(core, target));
     yield* handlers.handleLocalCommitCommand("work:set-hold", (_, input) =>
       Effect.gen(function* () {
@@ -126,17 +112,7 @@ export const live = Layer.effectDiscard(
         ),
       ),
     );
-    yield* handlers.handleQuery("work:workspace", (_, pageId) =>
-      core.workspace
-        .read({ kind: "page_workspace", page_id: pageId }, undefined, null)
-        .pipe(
-          Effect.flatMap((read) =>
-            read.value.kind === "page_workspace"
-              ? Effect.succeed(read.value)
-              : Effect.fail(new WorkApplicationError({ message: "Invalid Page Workspace" })),
-          ),
-        ),
-    );
+    yield* handlers.handleQuery("work:workspace", (_, pageId) => readPageWorkspace(core, pageId));
     yield* handlers.handlePlainCommand("work:refresh-workspace", (_, pageId) =>
       runtime.refreshPageWorkspace(pageId),
     );

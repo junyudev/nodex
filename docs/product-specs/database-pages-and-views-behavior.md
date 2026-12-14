@@ -1083,7 +1083,7 @@ without the source's consent.
 
 The bounded Database `ReadyWork` read returns active Pages in active Projects'
 primary Databases with an Agent Assignee, Status `triage` or `plan`, no active chat,
-and all prerequisites satisfied. A prerequisite active in its retained target Source is
+no effective [pause](nodex-coordination-behavior.md#pause), and all prerequisites satisfied. A prerequisite active in its retained target Source is
 satisfied only by Status `done`. Ready and dropped reports are brief evidence, never
 acceptance. A missing, archived, deleted, canceled, or moved target remains unsatisfied.
 The read returns Page work, consent, prerequisite satisfaction and Status revision

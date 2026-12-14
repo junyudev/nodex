@@ -174,6 +174,9 @@ export interface RendererTransport {
   subscribeInboxChanges?: (
     callback: (event: import("../../shared/inbox").InboxChangedEvent) => void,
   ) => () => void;
+  subscribeExecutionHoldChanges?: (
+    callback: (change: import("../../shared/work-application").ExecutionHoldInvalidation) => void,
+  ) => () => void;
   subscribeProjectChanges: (
     callback: (event: import("../../shared/ipc-api").ProjectsChangeEvent) => void,
   ) => () => void;

@@ -1157,7 +1157,7 @@ export interface IpcApi
         { status: "ok" }
       >["payload"]["value"],
       { kind: "page_workspace" }
-    >;
+    > & { readonly storeEpoch: string; readonly commitSeq: number };
   };
   "work:refresh-workspace": { args: [pageId: string]; result: void };
   "work:start": {
@@ -3412,6 +3412,7 @@ export interface IpcEvents extends DeepLinkOpenEvents {
   "library-navigation-changed": import("./library-events").LibraryNavigationChangedEvent;
   "projects-changed": ProjectsChangeEvent;
   "project-sessions-changed": ProjectSessionsChangeEvent;
+  "execution-holds-changed": import("./work-application").ExecutionHoldInvalidation;
   "inbox-changed": import("./inbox").InboxChangedEvent;
   "reminder:open": {
     spaceId?: string;

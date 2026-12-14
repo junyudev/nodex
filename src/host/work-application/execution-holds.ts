@@ -74,3 +74,42 @@ export const scopeHeld = Effect.fn("ExecutionHolds.scopeHeld")(function* (
   } while (after);
   return false;
 });
+
+/** Every hold in the Space, read through Core's bounded windows. */
+export const readExecutionHolds = Effect.fn("ExecutionHolds.read")(function* (
+  core: CoreModuleClients,
+) {
+  const holds: components["schemas"]["ExecutionHold"][] = [];
+  let after: string | null = null;
+  do {
+    const result: import("../../main/core-client/types").ProjectWorkspaceReadSnapshot =
+      yield* core.workspace.read(
+        { kind: "execution_holds", after_key: after, limit: 100 },
+        undefined,
+        null,
+      );
+    if (result.value.kind !== "execution_holds")
+      return yield* Effect.die(new Error("Execution holds are unavailable"));
+    holds.push(...result.value.holds);
+    after = result.value.next_key ?? null;
+  } while (after);
+  return holds;
+});
+
+/**
+ * A Page's code location with the commit it was read at, so a window keeps it current from Core's
+ * projection stream instead of asking again.
+ */
+export const readPageWorkspace = Effect.fn("PageWorkspace.read")(function* (
+  core: CoreModuleClients,
+  pageId: string,
+) {
+  const read = yield* core.workspace.read(
+    { kind: "page_workspace", page_id: pageId },
+    undefined,
+    null,
+  );
+  if (read.value.kind !== "page_workspace")
+    return yield* Effect.die(new Error("Invalid Page Workspace"));
+  return { ...read.value, storeEpoch: read.store_epoch, commitSeq: read.commit_head };
+});

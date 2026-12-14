@@ -87,6 +87,7 @@ import { inboxScopeProjectId, LIBRARY_INBOX, type InboxScope } from "../../../sh
 import { readWorkbenchAgentContext } from "@/lib/workbench-agent-context";
 import { parseDatabaseId, type DatabaseId } from "../../../shared/database-identities";
 import { useInboxCounts, useInboxInvalidation } from "@/features/inbox/use-inbox";
+import { useExecutionHoldInvalidation } from "@/lib/execution-holds-runtime";
 import { WorkbenchThreadSummaryHeader } from "./workbench-thread-summary-header";
 import { ToolbarIconButton, WindowNavigationToolbarButton } from "./workbench-panel-controls";
 import { ContentIssuesControl } from "@/components/shared/content-issues-control";
@@ -2424,6 +2425,7 @@ export function WorkbenchRuntime({
   };
   const inboxCounts = useInboxCounts();
   useInboxInvalidation();
+  useExecutionHoldInvalidation();
   useEffect(() => {
     const keymap =
       commandKeymapState ?? createCommandKeymapState({}, resolveCodexRendererCommandPlatform());

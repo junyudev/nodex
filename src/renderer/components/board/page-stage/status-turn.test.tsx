@@ -49,6 +49,7 @@ vi.mock("@/lib/members-runtime", () => ({
 vi.mock("@/lib/use-agent-runtime-providers", () => ({
   useAgentRuntimeProviders: () => ({ data: [] }),
 }));
+const agent = { kind: "agent", instance_id: "codex", model: "model", effort: null } as const;
 beforeEach(() => {
   state.reason = "ready_to_start";
   state.actor = { kind: "member", member_id: "me" };
@@ -75,29 +76,47 @@ test.each([
 ] as const)("resumes Core's selected %s hold", async (scope, label) => {
   state.reason = "paused";
   state.hold = { scope, actor: "me", revision: 1, paused_at: "now" };
-  render(<PageStatusTurn pageId="page" />);
+  render(<PageStatusTurn pageId="page" assignee={agent} />);
   expect(screen.getByText("Paused", { exact: true })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Open chat" })).toBeNull();
   await click(label);
-  await waitFor(() => expect(state.resume).toHaveBeenCalledWith(scope, false));
+  await waitFor(() => expect(state.resume).toHaveBeenCalledWith(expect.anything(), scope, false));
 });
 test("ready work says so and starts with one action, never naming a Turn", async () => {
-  const view = render(<PageStatusTurn pageId="page" />);
+  // Each start is its own episode: a started Page keeps reading as starting until Core moves on.
+  state.episode = "started";
+  const view = render(<PageStatusTurn pageId="page" assignee={agent} />);
   expect(screen.getByText("Ready to start")).toBeTruthy();
   expect(screen.getAllByRole("button", { name: "Start" })).toHaveLength(1);
   expect(view.container.textContent).not.toMatch(/Turn/u);
   await click("Start");
   await waitFor(() => expect(state.start).toHaveBeenCalledWith({ pageId: "page", again: false }));
 });
+test("a started Page reads as starting at once, and is ready again if Core declines", async () => {
+  state.episode = "declined-start";
+  let decline: (error: Error) => void = () => {};
+  state.start.mockReturnValue(new Promise((_, reject) => (decline = reject)));
+  render(<PageStatusTurn pageId="page" assignee={agent} />);
+  await click("Start");
+  // Core has not answered yet; the Agent's move shows without waiting for it.
+  expect(screen.getByText("Codex is starting")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Start" })).toBeNull();
+  await act(async () => {
+    decline(new Error("The Agent model catalog did not become ready"));
+    await Promise.resolve();
+  });
+  await waitFor(() => expect(screen.getByRole("button", { name: "Start" })).toBeTruthy());
+  expect(screen.getByText("Ready to start")).toBeTruthy();
+});
 test("Start explains why this device cannot run the work", () => {
   state.hostAvailable = false;
-  render(<PageStatusTurn pageId="page" />);
+  render(<PageStatusTurn pageId="page" assignee={agent} />);
   expect((screen.getByRole("button", { name: "Start" }) as HTMLButtonElement).disabled).toBe(true);
   expect(screen.getByLabelText(REMOTE_AGENT_REASON)).toBeTruthy();
 });
 test("accepting a review waits out its Undo, then accepts the episode the reader saw", async () => {
   state.reason = "review";
-  render(<PageStatusTurn pageId="page" />);
+  render(<PageStatusTurn pageId="page" assignee={agent} />);
   expect(screen.getByText("Ready for your review")).toBeTruthy();
   await click("Accept");
   // The review reads as decided at once; Core hears of it once Undo has passed.
@@ -113,7 +132,7 @@ test("another Member's review is accepted without holding it to an episode", asy
   state.reason = "review";
   state.episode = "episode-alice";
   state.actor = { kind: "member", member_id: "alice" };
-  render(<PageStatusTurn pageId="page" />);
+  render(<PageStatusTurn pageId="page" assignee={agent} />);
   await click("Accept");
   await act(async () => {
     flushPendingAccepts();
@@ -125,14 +144,14 @@ test("another Member's review is accepted without holding it to an episode", asy
 test("another person's move names them and offers no action", () => {
   state.reason = "question";
   state.actor = { kind: "member", member_id: "alice" };
-  render(<PageStatusTurn pageId="page" />);
+  render(<PageStatusTurn pageId="page" assignee={agent} />);
   expect(screen.getByText("Waiting for Alice’s answer")).toBeTruthy();
 });
 test("a prerequisite is a link to its Page", async () => {
   state.reason = "waiting_on_prerequisite";
   state.actor = { kind: "page", page_id: "prerequisite", key: "NODEX-2" };
   const open = vi.fn();
-  render(<PageStatusTurn pageId="page" onOpenPage={open} />);
+  render(<PageStatusTurn pageId="page" assignee={agent} onOpenPage={open} />);
   await act(async () => {
     fireEvent.click(screen.getByRole("link", { name: "Waiting for NODEX-2" }));
     await Promise.resolve();
@@ -145,7 +164,7 @@ test.each(["question", "approval", "blocked", "failed", "stalled", "working"] as
   async (reason) => {
     state.reason = reason;
     const open = vi.fn();
-    render(<PageStatusTurn pageId="page" onOpenChat={open} />);
+    render(<PageStatusTurn pageId="page" assignee={agent} onOpenChat={open} />);
     await click("Open chat");
     expect(open).toHaveBeenCalledWith("chat");
   },

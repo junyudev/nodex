@@ -51,9 +51,12 @@ export interface DatabaseNotificationPublisher {
 export class DatabaseNotifierRuntime extends Context.Service<
   DatabaseNotifierRuntime,
   DatabaseNotificationPublisher & {
+    /** Chats whose effective hold may have changed, for the Runtime and every window. */
     readonly notifyExecutionHoldInvalidation: (
       target: ExecutionHoldInvalidation,
     ) => Effect.Effect<void>;
+    /** A pause or resume changed the hold list itself, which only windows present. */
+    readonly notifyExecutionHoldPolicyChanged: () => Effect.Effect<void>;
     readonly executionHoldInvalidations: Stream.Stream<ExecutionHoldInvalidation>;
     readonly projectSessionInvalidations: Stream.Stream<ProjectSessionsChangeEvent>;
     readonly inboxInvalidations: Stream.Stream<InboxChangedEvent>;
@@ -215,9 +218,13 @@ export const layer = (sink: ProjectionNotificationSink): Layer.Layer<DatabaseNot
         notifyExecutionHoldInvalidation: (target) =>
           Effect.suspend(() =>
             accepting
-              ? PubSub.publish(executionHoldInvalidations, target).pipe(Effect.asVoid)
+              ? PubSub.publish(executionHoldInvalidations, target).pipe(
+                  Effect.andThen(broadcast("execution-holds-changed", target)),
+                )
               : Effect.void,
           ),
+        notifyExecutionHoldPolicyChanged: () =>
+          broadcast("execution-holds-changed", { kind: "all" } satisfies ExecutionHoldInvalidation),
         executionHoldInvalidations: Stream.fromPubSub(executionHoldInvalidations),
         notifyInboxChanged,
         projectSessionInvalidations: Stream.fromPubSub(projectSessionInvalidations),

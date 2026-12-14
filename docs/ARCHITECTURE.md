@@ -209,8 +209,9 @@ handoff journal. Core also owns each Page Workspace's stable repository/branch i
 [Agent Runtime behavior](product-specs/agent-runtime-behavior.md) and
 [ADR 0068](adr/0068-agent-runtime-execution-authority.md).
 
-Core owns Member-owned execution holds over Page, Project and Space scopes. Main resolves
-that union at start and delivery boundaries and supplies held roots before Runtime recovery.
+Core owns Member-owned execution holds over Page, Project and Space scopes and leaves held
+Pages out of ready work. Main resolves that union at delivery boundaries, supplies held roots
+before Runtime recovery, and forwards Core's hold invalidations to the Runtime and to windows.
 Runtime owns native retirement, the durable execution fence and episode reconciliation; monitoring
 continues to record facts. See [Pause](product-specs/nodex-coordination-behavior.md#pause).
 

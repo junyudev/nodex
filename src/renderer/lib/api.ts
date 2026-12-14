@@ -931,6 +931,12 @@ export function subscribeInboxChanges(
   return resolveRendererTransport().subscribeInboxChanges?.(callback) ?? (() => {});
 }
 
+export function subscribeExecutionHoldChanges(
+  callback: (change: import("../../shared/work-application").ExecutionHoldInvalidation) => void,
+): () => void {
+  return resolveRendererTransport().subscribeExecutionHoldChanges?.(callback) ?? (() => {});
+}
+
 export function subscribeProjectChanges(
   callback: (event: import("../../shared/ipc-api").ProjectsChangeEvent) => void,
 ): () => void {

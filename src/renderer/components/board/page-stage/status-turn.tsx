@@ -15,7 +15,8 @@ import { pageTurnPhrase } from "@/lib/page-turn-phrase";
 import { usePageTurn } from "@/lib/page-turn-runtime";
 import { acceptReviewWithUndo, useReviewAccepted } from "@/lib/page-accept-undo";
 import { useSpaceHostAvailable } from "@/lib/space-host-runtime";
-import { startWork } from "@/lib/work-graph-runtime";
+import { startPageWork, usePresentedPageTurn } from "@/lib/page-work-start";
+import type { PageAssignee } from "../../../../shared/work-graph";
 
 /** Reasons whose next step happens in the Page's active chat. */
 const CHAT_REASONS = new Set<PageTurn["reason"]>([
@@ -80,10 +81,13 @@ const statusTurnAction = (
  */
 export function PageStatusTurn({
   pageId,
+  assignee,
   onOpenChat,
   onOpenPage,
 }: {
   readonly pageId: string;
+  /** Whose move a started Page becomes, shown at once while Core starts it. */
+  readonly assignee: PageAssignee | null;
   readonly onOpenPage?: (pageId: string) => void;
   readonly onOpenChat?: (sessionId: string) => void | Promise<void>;
 }) {
@@ -92,7 +96,7 @@ export function PageStatusTurn({
   const { data } = usePageTurn(pageId);
   const [pending, setPending] = useState(false);
   const hostAvailable = useSpaceHostAvailable();
-  const turn = data?.turn;
+  const turn = usePresentedPageTurn(data?.turn);
   const holder = usePageTurnHolder(turn);
   // A review accepted here or anywhere else reads as decided while its Undo is offered.
   const accepted = useReviewAccepted(turn?.reason === "review" ? turn : null);
@@ -117,14 +121,14 @@ export function PageStatusTurn({
   const chat = data?.activeChat?.session_id;
   const action = statusTurnAction(intl, turn, Boolean(chat && onOpenChat));
   const perform = () => {
-    if (action?.kind === "resume") run(() => setExecutionHold(action.scope, false));
+    if (action?.kind === "resume") run(() => setExecutionHold(queryClient, action.scope, false));
     // A review that asks the reader is held to the episode they see; another Member's is not.
     else if (action?.kind === "accept")
       acceptReviewWithUndo(turn, {
         queryClient,
         fenced: holder.you || turn.actor.kind === "members",
       });
-    else if (action?.kind === "start") run(() => startWork({ pageId, again: false }));
+    else if (action?.kind === "start") run(() => startPageWork(turn, assignee));
     else if (action?.kind === "open_chat" && chat) void onOpenChat?.(chat);
   };
   const unavailable = action?.kind === "start" && !hostAvailable;

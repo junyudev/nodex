@@ -381,6 +381,27 @@ fn page_work_readiness_waits_for_acceptance_and_ignores_later_reports() {
     assert_eq!(done[0].readiness_epoch, ready()[0].readiness_epoch);
     report("report:ready-again", WorkReportOutcome::Ready);
     assert_eq!(done[0].readiness_epoch, ready()[0].readiness_epoch);
+    // Paused work is not ready, and resuming it returns the same readiness.
+    let project = ExecutionHoldScope::Project {
+        project_id: "project:work".into(),
+    };
+    apply(
+        &w.module,
+        "pause:project",
+        ProjectWorkspaceIntent::PauseWork {
+            scope: project.clone(),
+        },
+    );
+    assert!(
+        ready().is_empty(),
+        "a held Page waits for its scope to resume"
+    );
+    apply(
+        &w.module,
+        "resume:project",
+        ProjectWorkspaceIntent::ResumeWork { scope: project },
+    );
+    assert_eq!(done[0].readiness_epoch, ready()[0].readiness_epoch);
 }
 
 #[test]

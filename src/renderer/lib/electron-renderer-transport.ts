@@ -389,6 +389,14 @@ export function createElectronRendererTransport(bridge: ElectronRendererBridge):
         callback(payload);
       });
     },
+    subscribeExecutionHoldChanges(callback) {
+      return bridge.on("execution-holds-changed", (...args: unknown[]) => {
+        const payload = args[0] as
+          | import("../../shared/work-application").ExecutionHoldInvalidation
+          | undefined;
+        if (payload) callback(payload);
+      });
+    },
     subscribeProjectSessionChanges(callback: (event: ProjectSessionsChangeEvent) => void) {
       return bridge.on("project-sessions-changed", (...args: unknown[]) => {
         const payload = args[0] as ProjectSessionsChangeEvent | undefined;
