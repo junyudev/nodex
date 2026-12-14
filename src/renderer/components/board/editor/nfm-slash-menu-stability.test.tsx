@@ -1,14 +1,14 @@
 import { act } from "react";
-import { describe, expect, test, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 
 import type {
   ChatCatalogEntry,
-  ChatMessageSearchResult,
+  ChatSearchInput,
   ChatSearchMatch,
-  ChatSearchResult,
 } from "../../../../shared/chat-search";
 import { render } from "@/test/dom";
 import {
+  NFM_MENTION_HISTORY_DELAY_MS,
   type NfmMentionGetItemsLoaders,
   type NfmSuggestionItem,
   useNfmMentionGetItems,
@@ -56,9 +56,7 @@ function makeMessageMatch(chat: Partial<ChatCatalogEntry> = {}): ChatSearchMatch
   };
 }
 
-function messageResults(matches: readonly ChatSearchMatch[] = []): ChatMessageSearchResult {
-  return { matches, truncated: false, sources: [{ source: "runtime", state: "complete" }] };
-}
+type ChatResults = { matches: readonly ChatSearchMatch[] };
 
 function createDeferred<T>(): Deferred<T> {
   let resolve: (value: T) => void = () => undefined;
@@ -68,12 +66,30 @@ function createDeferred<T>(): Deferred<T> {
   return { promise, resolve };
 }
 
-function makeLoaders(options: Partial<NfmMentionGetItemsLoaders> = {}): NfmMentionGetItemsLoaders {
-  return {
-    searchChats: vi.fn(async () => ({ matches: [makeMatch()], complete: true })),
-    searchChatMessages: vi.fn(async () => messageResults()),
-    ...options,
+/** Each search phase answers from its own function; history follows the catalog answer. */
+function makeLoaders(
+  options: {
+    catalog?: (input: ChatSearchInput) => Promise<ChatResults>;
+    messages?: (input: ChatSearchInput) => Promise<ChatResults>;
+  } = {},
+) {
+  const catalog = vi.fn(options.catalog ?? (async () => ({ matches: [makeMatch()] })));
+  const messages = vi.fn(options.messages ?? (async () => ({ matches: [] })));
+  const signals: AbortSignal[] = [];
+  const loaders: NfmMentionGetItemsLoaders = {
+    searchChats: (input, phase, signal) => {
+      if (signal) signals.push(signal);
+      return phase === "complete" ? messages(input) : catalog(input);
+    },
   };
+  return { loaders, catalog, messages, signals };
+}
+
+/** Lets typing pause long enough for message history to start. */
+async function pauseTyping() {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(NFM_MENTION_HISTORY_DELAY_MS);
+  });
 }
 
 function MentionGetItemsHarness({
@@ -104,21 +120,28 @@ async function getMentionItems(getItems: GetItems, query: string): Promise<NfmSu
 }
 
 describe("useNfmMentionGetItems", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   test("keeps getItems stable until history refreshes and reuses the fast answer", async () => {
     const getItemsSnapshots: GetItems[] = [];
-    const catalog = createDeferred<ChatSearchResult>();
-    const messages = createDeferred<ChatMessageSearchResult>();
-    const loaders = makeLoaders({
-      searchChats: vi.fn(() => catalog.promise),
-      searchChatMessages: vi.fn(() => messages.promise),
+    const catalog = createDeferred<ChatResults>();
+    const messages = createDeferred<ChatResults>();
+    const search = makeLoaders({
+      catalog: () => catalog.promise,
+      messages: () => messages.promise,
     });
     const view = render(
-      <MentionGetItemsHarness getItemsSnapshots={getItemsSnapshots} loaders={loaders} />,
+      <MentionGetItemsHarness getItemsSnapshots={getItemsSnapshots} loaders={search.loaders} />,
     );
     const firstGetItems = getItemsSnapshots.at(-1)!;
 
     view.rerender(
-      <MentionGetItemsHarness getItemsSnapshots={getItemsSnapshots} loaders={loaders} />,
+      <MentionGetItemsHarness getItemsSnapshots={getItemsSnapshots} loaders={search.loaders} />,
     );
     expect(getItemsSnapshots.at(-1)).toBe(firstGetItems);
 
@@ -129,34 +152,33 @@ describe("useNfmMentionGetItems", () => {
       secondRequest = firstGetItems("review");
       await Promise.resolve();
     });
-    expect(loaders.searchChats).toHaveBeenCalledExactlyOnceWith({
+    const input = {
       query: "review",
       limit: 24,
       startedOnly: true,
       preferredProjectId: "project-1",
-    });
-    expect(loaders.searchChatMessages).toHaveBeenCalledExactlyOnceWith({
-      query: "review",
-      limit: 24,
-      startedOnly: true,
-      preferredProjectId: "project-1",
-    });
+    };
+    expect(search.catalog).toHaveBeenCalledExactlyOnceWith(input);
 
     await act(async () => {
-      catalog.resolve({ matches: [makeMatch()], complete: true });
+      catalog.resolve({ matches: [makeMatch()] });
       await Promise.all([firstRequest, secondRequest]);
     });
     expect((await firstRequest).map((item) => item.title)).toEqual(["Mention thread"]);
     expect((await secondRequest).map((item) => item.title)).toEqual(["Mention thread"]);
     expect(getItemsSnapshots.at(-1)).toBe(firstGetItems);
+    // History waits for typing to pause.
+    expect(search.messages).not.toHaveBeenCalled();
+    await pauseTyping();
+    expect(search.messages).toHaveBeenCalledExactlyOnceWith(input);
 
     await act(async () => {
-      messages.resolve(
-        messageResults([
+      messages.resolve({
+        matches: [
           makeMatch(),
           makeMessageMatch({ sessionId: "session-2", threadId: "thr-2", title: "History match" }),
-        ]),
-      );
+        ],
+      });
       await Promise.resolve();
     });
 
@@ -164,50 +186,50 @@ describe("useNfmMentionGetItems", () => {
     expect(refreshedGetItems).not.toBe(firstGetItems);
     const refreshedItems = await getMentionItems(refreshedGetItems, "review");
     expect(refreshedItems.map((item) => item.title)).toEqual(["Mention thread", "History match"]);
-    expect(loaders.searchChats).toHaveBeenCalledTimes(1);
-    expect(loaders.searchChatMessages).toHaveBeenCalledTimes(1);
+    expect(search.catalog).toHaveBeenCalledTimes(1);
+    expect(search.messages).toHaveBeenCalledTimes(1);
   });
 
   test("@now returns the date affordance while message history is still loading", async () => {
     const getItemsSnapshots: GetItems[] = [];
-    const messages = createDeferred<ChatMessageSearchResult>();
-    const loaders = makeLoaders({
-      searchChats: vi.fn(async () => ({ matches: [], complete: true })),
-      searchChatMessages: vi.fn(() => messages.promise),
+    const messages = createDeferred<ChatResults>();
+    const search = makeLoaders({
+      catalog: async () => ({ matches: [] }),
+      messages: () => messages.promise,
     });
-    render(<MentionGetItemsHarness getItemsSnapshots={getItemsSnapshots} loaders={loaders} />);
+    render(
+      <MentionGetItemsHarness getItemsSnapshots={getItemsSnapshots} loaders={search.loaders} />,
+    );
 
     const items = await getMentionItems(getItemsSnapshots.at(-1)!, "now");
     expect(items.map((item) => item.title)).toEqual(["Now"]);
     expect(items[0]?.group).toBe("Date");
-    expect(loaders.searchChatMessages).toHaveBeenCalledTimes(1);
+    await pauseTyping();
+    expect(search.messages).toHaveBeenCalledTimes(1);
   });
 
-  test("slow message results only supplement the latest query", async () => {
+  test("a newer query cancels the older one's searches and only it supplements", async () => {
     const getItemsSnapshots: GetItems[] = [];
-    const oldMessages = createDeferred<ChatMessageSearchResult>();
-    const nowMessages = createDeferred<ChatMessageSearchResult>();
-    const loaders = makeLoaders({
-      searchChats: vi.fn(async () => ({ matches: [], complete: true })),
-      searchChatMessages: vi.fn(({ query }) =>
-        query === "old" ? oldMessages.promise : nowMessages.promise,
-      ),
+    const nowMessages = createDeferred<ChatResults>();
+    const search = makeLoaders({
+      catalog: async () => ({ matches: [] }),
+      messages: () => nowMessages.promise,
     });
-    render(<MentionGetItemsHarness getItemsSnapshots={getItemsSnapshots} loaders={loaders} />);
+    render(
+      <MentionGetItemsHarness getItemsSnapshots={getItemsSnapshots} loaders={search.loaders} />,
+    );
     const getItems = getItemsSnapshots.at(-1)!;
 
     await getMentionItems(getItems, "old");
+    const [oldSignal] = search.signals;
     expect((await getMentionItems(getItems, "now")).map((item) => item.title)).toEqual(["Now"]);
+    expect(oldSignal?.aborted).toBe(true);
+    await pauseTyping();
+    // Typing on before the pause leaves no history search for the older text.
+    expect(search.messages.mock.calls.map(([input]) => input.query)).toEqual(["now"]);
 
     await act(async () => {
-      oldMessages.resolve(messageResults([makeMessageMatch({ title: "Old search thread" })]));
-      await Promise.resolve();
-    });
-    expect(getItemsSnapshots.at(-1)).toBe(getItems);
-    expect((await getMentionItems(getItems, "now")).map((item) => item.title)).toEqual(["Now"]);
-
-    await act(async () => {
-      nowMessages.resolve(messageResults([makeMessageMatch({ title: "Async search thread" })]));
+      nowMessages.resolve({ matches: [makeMessageMatch({ title: "Async search thread" })] });
       await Promise.resolve();
     });
     const refreshedGetItems = getItemsSnapshots.at(-1)!;
@@ -215,40 +237,41 @@ describe("useNfmMentionGetItems", () => {
       "Async search thread",
       "Now",
     ]);
-    expect(loaders.searchChats).toHaveBeenCalledTimes(2);
+    expect(search.catalog).toHaveBeenCalledTimes(2);
   });
 
   test("changing Projects invalidates the cached request and ignores the old history", async () => {
     const getItemsSnapshots: GetItems[] = [];
-    const messages = createDeferred<ChatMessageSearchResult>();
-    const loaders = makeLoaders({ searchChatMessages: vi.fn(() => messages.promise) });
+    const messages = createDeferred<ChatResults>();
+    const search = makeLoaders({ messages: () => messages.promise });
     const view = render(
-      <MentionGetItemsHarness getItemsSnapshots={getItemsSnapshots} loaders={loaders} />,
+      <MentionGetItemsHarness getItemsSnapshots={getItemsSnapshots} loaders={search.loaders} />,
     );
     const getItems = getItemsSnapshots.at(-1)!;
     await getMentionItems(getItems, "review");
+    await pauseTyping();
 
     view.rerender(
       <MentionGetItemsHarness
         getItemsSnapshots={getItemsSnapshots}
-        loaders={loaders}
+        loaders={search.loaders}
         activeProjectId="project-2"
       />,
     );
     await act(async () => {
-      messages.resolve(messageResults([makeMessageMatch({ title: "Old Project history" })]));
+      messages.resolve({ matches: [makeMessageMatch({ title: "Old Project history" })] });
       await Promise.resolve();
     });
     expect(getItemsSnapshots.at(-1)).toBe(getItems);
 
     const items = await getMentionItems(getItems, "review");
-    expect(loaders.searchChats).toHaveBeenCalledTimes(2);
+    expect(search.catalog).toHaveBeenCalledTimes(2);
     expect(items[0]?.mentionRank?.activeContext).toBe(false);
   });
 
   test("uses the ordering returned by Find", async () => {
     const getItemsSnapshots: GetItems[] = [];
-    const messages = createDeferred<ChatMessageSearchResult>();
+    const messages = createDeferred<ChatResults>();
     const match = (sessionId: string, projectId: string, threadId: string | null = sessionId) =>
       makeMatch({ sessionId, threadId, projectId, title: sessionId });
     const catalog = [
@@ -257,25 +280,28 @@ describe("useNfmMentionGetItems", () => {
       match("other-2", "project-2"),
       match("active-2", "project-1"),
     ];
-    const loaders = makeLoaders({
-      searchChats: vi.fn(async () => ({ matches: catalog, complete: true })),
-      searchChatMessages: vi.fn(() => messages.promise),
+    const search = makeLoaders({
+      catalog: async () => ({ matches: catalog }),
+      messages: () => messages.promise,
     });
-    render(<MentionGetItemsHarness getItemsSnapshots={getItemsSnapshots} loaders={loaders} />);
+    render(
+      <MentionGetItemsHarness getItemsSnapshots={getItemsSnapshots} loaders={search.loaders} />,
+    );
     const items = await getMentionItems(getItemsSnapshots.at(-1)!, "review");
     expect(items.map((item) => item.title)).toEqual(["other-1", "active-1", "other-2", "active-2"]);
 
+    await pauseTyping();
     await act(async () => {
-      messages.resolve(
-        messageResults([
+      messages.resolve({
+        matches: [
           makeMatch({ sessionId: "other-1", title: "other-1", projectId: "project-2" }),
           makeMatch({ sessionId: "active-1", title: "active-1" }),
           makeMatch({ sessionId: "other-2", title: "other-2", projectId: "project-2" }),
           makeMatch({ sessionId: "active-2", title: "active-2" }),
           makeMessageMatch({ sessionId: "other-3", title: "other-3", projectId: "project-2" }),
           makeMessageMatch({ sessionId: "active-3", title: "active-3" }),
-        ]),
-      );
+        ],
+      });
       await Promise.resolve();
     });
     const refreshedItems = await getMentionItems(getItemsSnapshots.at(-1)!, "review");
@@ -303,18 +329,21 @@ describe("useNfmMentionGetItems", () => {
     { query: "中", searchesHistory: true },
   ])("routes short and empty chat queries %j", async ({ query, searchesHistory }) => {
     const getItemsSnapshots: GetItems[] = [];
-    const loaders = makeLoaders();
-    render(<MentionGetItemsHarness getItemsSnapshots={getItemsSnapshots} loaders={loaders} />);
+    const search = makeLoaders();
+    render(
+      <MentionGetItemsHarness getItemsSnapshots={getItemsSnapshots} loaders={search.loaders} />,
+    );
 
     await getMentionItems(getItemsSnapshots.at(-1)!, query);
+    await pauseTyping();
     if (searchesHistory) {
-      expect(loaders.searchChatMessages).toHaveBeenCalledExactlyOnceWith(
+      expect(search.messages).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({ query, limit: 24 }),
       );
     } else {
-      expect(loaders.searchChatMessages).not.toHaveBeenCalled();
+      expect(search.messages).not.toHaveBeenCalled();
     }
-    expect(loaders.searchChats).toHaveBeenCalledExactlyOnceWith({
+    expect(search.catalog).toHaveBeenCalledExactlyOnceWith({
       query,
       limit: 24,
       startedOnly: true,

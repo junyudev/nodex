@@ -10,6 +10,7 @@ import type { DatabaseViewPageMenuSession } from "./database-view-page-context-m
 import { DatabaseViewPageContextMenuHost } from "./database-view-page-context-menu-host";
 
 vi.mock("@/components/board/editor/nfm-send-to-thread-menu", () => ({
+  useWarmSendToThreadMenu: () => undefined,
   NfmSendToThreadMenu: ({
     onAccept,
   }: {

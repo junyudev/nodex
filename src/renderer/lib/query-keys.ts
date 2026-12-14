@@ -246,6 +246,11 @@ export const queryKeys = {
     workspace: (threadId: string) =>
       spaceQueryKey(["threadExecution", "workspace", threadId] as const),
   },
+  chatSearch: {
+    /** The pinned and recent chats a chat picker lists before anything is typed. */
+    recents: (limit: number, startedOnly: boolean, preferredProjectId: string | null) =>
+      spaceQueryKey(["chatSearch", "recents", limit, startedOnly, preferredProjectId] as const),
+  },
   pageChats: {
     all: () => spaceQueryKey(["pageChats"] as const),
     activity: (pageIds: readonly string[]) =>

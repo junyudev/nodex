@@ -66,8 +66,9 @@ When the Page can reach a chat, the menu opens with its chat actions:
 The picker lists the chat beside the Page first as `This chat`: its live Thread,
 or a first Turn in it while it has none and may start one there. The Page's
 Linked chats follow, marked `Linked`, then recent chats with the Page's Project
-first, and `New chat` at the bottom. Typing searches every chat by title and
-history. There is one kind of send: the content goes to the chat and the Page
+first, and `New chat` at the bottom. The menus that open the picker read these
+lists ahead, and the picker opens with the ones it last showed while it refreshes
+them. Typing searches every chat by title and history. There is one kind of send: the content goes to the chat and the Page
 stays as it is.
 
 Both actions use the Blocks covered by the selection, including their

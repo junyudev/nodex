@@ -76,7 +76,7 @@ import { NfmEditorPopoverContent } from "./nfm-editor-popover-content";
 import { NfmStructuredClipboardExtension, type NfmClipboardCommand } from "./nfm-editor-extensions";
 import { NfmFloatingPopover, type NfmPopoverReference } from "./nfm-floating-popover";
 import { createNfmEditorFloatingMiddleware } from "./nfm-blocknote-floating-ui";
-import { NfmSendToThreadMenu } from "./nfm-send-to-thread-menu";
+import { NfmSendToThreadMenu, useWarmSendToThreadMenu } from "./nfm-send-to-thread-menu";
 import { reportNfmChatSendFailure } from "./nfm-chat-send-feedback";
 import {
   resolveNfmSendToThreadPreferredDestination,
@@ -1605,6 +1605,11 @@ function NfmSideMenuPopup({
     );
   }, [colorTargetBlocks, editor]);
   const runtimeSnapshot = runtime.getSnapshot();
+  useWarmSendToThreadMenu({
+    projectId: runtimeSnapshot.sendToThreadProjectId ?? runtimeSnapshot.sourceProjectId,
+    sourcePageId: runtimeSnapshot.sourcePageId,
+    enabled: Boolean(openState && runtimeSnapshot.onSendBlocksToThread),
+  });
   const selectionTitle = useMemo(
     () =>
       resolveNfmSideMenuScopeTitle(

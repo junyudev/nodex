@@ -73,7 +73,7 @@ import {
 import { NfmCreateLinkButton, type NfmCreateLinkTriggerProps } from "./nfm-link-toolbar";
 import { NfmEditorPopoverContent } from "./nfm-editor-popover-content";
 import { reportNfmChatSendFailure } from "./nfm-chat-send-feedback";
-import { NfmSendToThreadMenu } from "./nfm-send-to-thread-menu";
+import { NfmSendToThreadMenu, useWarmSendToThreadMenu } from "./nfm-send-to-thread-menu";
 import {
   describeNfmSendToThreadPreferredTarget,
   resolveNfmSendToThreadPreferredDestination,
@@ -1168,6 +1168,11 @@ function TextActionChatSection({
   const [pending, setPending] = useState(false);
   const [anchorElement, setAnchorElement] = useState<HTMLDivElement | null>(null);
   const contextualTarget = chat.contextualTarget;
+  useWarmSendToThreadMenu({
+    projectId: chat.projectId,
+    sourcePageId: chat.sourcePageId,
+    enabled: true,
+  });
   const onPickerOpenChangeRef = useRef(onPickerOpenChange);
   useLayoutEffect(() => {
     onPickerOpenChangeRef.current = onPickerOpenChange;

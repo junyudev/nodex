@@ -26,6 +26,7 @@ vi.mock("@/lib/page-prompt-context", () => ({
 }));
 
 vi.mock("@/components/board/editor/nfm-send-to-thread-menu", () => ({
+  useWarmSendToThreadMenu: () => undefined,
   NfmSendToThreadMenu: ({
     onAccept,
     preferredTarget,
