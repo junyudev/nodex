@@ -1036,6 +1036,11 @@ Electron, preload, Main, and Core workflows, window lifecycle, restart, and
 native gestures. A seeded scenario's dedicated Electron E2E spec owns its
 deterministic UI assertions.
 
+A fresh scenario Profile still accepts an operation identity without an issue window, which every
+Profile older than a week refuses. Pass `pastLegacyIdentityWindow: true` to `withCoreScenario`
+when a test proves that a Host owner's writes keep working on a long-lived Profile, as the Inbox
+real-Core tests do.
+
 Reuse these mechanisms for UI verification. Keep fixture data with its test or
 subsystem owner instead of introducing a separate component gallery or parallel
 display state model. Fixture classes and runtime commands are detailed below.

@@ -166,6 +166,10 @@ Retry uses the same frozen instructions and dispatch. Starting, retrying and
 finishing a held decision never move its recurring clock. A failure before a
 chat is reached returns the message to the Inbox with its reason and Retry.
 
+Placing a due decision in the Inbox is tried again only while Core reports a brief outage. Any
+other failure records that occurrence as failed and opens the Automation's Problem, and the
+clock moves on to the next occurrence.
+
 Mark done skips a waiting decision. Return to Inbox makes it wait again only
 while its Automation exists and has no other waiting decision. Sending it elsewhere,
 filing it, deleting it or archiving its Page withdraws it. Mark done after a run

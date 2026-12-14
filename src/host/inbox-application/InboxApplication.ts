@@ -1498,17 +1498,13 @@ export const make = Effect.gen(function* () {
     claim: AutomationClaim,
   ) {
     const capture = automationDecisionCapture(claim.dispatchId);
-    yield* apply(
-      "hold-automation-decision",
-      {
-        kind: "hold_automation_decision",
-        lease_id: claim.leaseId,
-        page_id: capture.pageId,
-        document_id: capture.documentId,
-        title: automationDecisionTitle(claim.definition.name, claim.scheduledFor),
-      },
-      capture.operationId,
-    );
+    yield* apply("hold-automation-decision", {
+      kind: "hold_automation_decision",
+      lease_id: claim.leaseId,
+      page_id: capture.pageId,
+      document_id: capture.documentId,
+      title: automationDecisionTitle(claim.definition.name, claim.scheduledFor),
+    });
   });
 
   const confirmAutomationDecision = Effect.fn("InboxApplication.confirmAutomationDecision")(

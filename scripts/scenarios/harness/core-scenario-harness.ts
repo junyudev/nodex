@@ -1,5 +1,6 @@
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 
 import {
   initializeStandaloneDataAuthority,
@@ -38,6 +39,12 @@ export interface CoreScenarioInput {
   /** Cancels the launcher and handshake; individual Core operations retain their own deadlines. */
   readonly signal?: AbortSignal;
   readonly onProgress?: (progress: CoreScenarioProgress) => void;
+  /**
+   * Runs on a Profile older than Core's legacy operation-identity window, as every long-lived
+   * Profile is. Core then refuses an identity without an issue window, which a fresh Profile
+   * still accepts, so producers that mint one fail here instead of a week after release.
+   */
+  readonly pastLegacyIdentityWindow?: boolean;
 }
 
 export interface CoreScenarioContext {
@@ -70,6 +77,18 @@ export const readCoreScenarioDiagnostics = async (nodexHome: string): Promise<st
       return "No Core logs were written.";
     }
     return `Could not read Core logs: ${error instanceof Error ? error.message : String(error)}`;
+  }
+};
+
+/** Moves only the Store's identity cutover clock; Core must be stopped. */
+const outliveLegacyIdentityWindow = (nodexHome: string) => {
+  const database = new DatabaseSync(path.join(nodexHome, "nodex.db"));
+  try {
+    database.exec(
+      "UPDATE operational_journal_state SET operation_identity_cutover_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-8 days') WHERE id = 1;",
+    );
+  } finally {
+    database.close();
   }
 };
 
@@ -121,12 +140,39 @@ export const withCoreScenario = async <Value>(
       if (!runtime) throw new Error("Scenario Core is unavailable");
       return runtime;
     };
+    const withStoppedCore = async <Result>(
+      whileStopped: () => Promise<Result>,
+    ): Promise<Result> => {
+      if (!runtime) throw new Error("Scenario Core is unavailable");
+      progress("shutdown", profile.nodexHome);
+      await runtime.rootClient.shutdown();
+      progress("runtime-removal", profile.nodexHome);
+      await waitForCoreRuntimeRemoval(profile.nodexHome);
+      try {
+        return await whileStopped();
+      } finally {
+        input.signal?.throwIfAborted();
+        progress("startup", profile.nodexHome);
+        runtime = await initializeStandaloneDataAuthority({
+          buildId: `scenario:${input.scenarioId}`,
+          isPackaged: false,
+          nodexHome: profile.nodexHome,
+          signal: input.signal,
+          onStartupEvent: (event) => progress("startup", profile.nodexHome, event),
+        });
+        seed = new CoreClientSeedAdapter(runtime);
+        progress("run", profile.nodexHome);
+      }
+    };
     input.signal?.throwIfAborted();
     progress("seed", profile.nodexHome);
     const manifest = await materializeScenario(input.scenarioId, seed, profile.projectsDirectory);
     input.signal?.throwIfAborted();
     progress("inspect", profile.nodexHome);
     const facts = await inspectScenario(manifest, seed);
+    if (input.pastLegacyIdentityWindow) {
+      await withStoppedCore(async () => outliveLegacyIdentityWindow(profile.nodexHome));
+    }
     input.signal?.throwIfAborted();
     progress("run", profile.nodexHome);
     value = await run({
@@ -142,28 +188,7 @@ export const withCoreScenario = async <Value>(
       get seed() {
         return seed;
       },
-      withStoppedCore: async (run) => {
-        if (!runtime) throw new Error("Scenario Core is unavailable");
-        progress("shutdown", profile.nodexHome);
-        await runtime.rootClient.shutdown();
-        progress("runtime-removal", profile.nodexHome);
-        await waitForCoreRuntimeRemoval(profile.nodexHome);
-        try {
-          return await run();
-        } finally {
-          input.signal?.throwIfAborted();
-          progress("startup", profile.nodexHome);
-          runtime = await initializeStandaloneDataAuthority({
-            buildId: `scenario:${input.scenarioId}`,
-            isPackaged: false,
-            nodexHome: profile.nodexHome,
-            signal: input.signal,
-            onStartupEvent: (event) => progress("startup", profile.nodexHome, event),
-          });
-          seed = new CoreClientSeedAdapter(runtime);
-          progress("run", profile.nodexHome);
-        }
-      },
+      withStoppedCore,
     });
     input.signal?.throwIfAborted();
     completed = true;

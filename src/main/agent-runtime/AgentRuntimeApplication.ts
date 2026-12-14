@@ -99,7 +99,7 @@ import {
   CoreTransportError,
   isRetryableCoreTransportError,
 } from "../core-client/local-http";
-import { CoreRuntimeError } from "../core-runtime/CoreRuntimeError";
+import { CoreRuntimeError, isTransientCoreFailure } from "../core-runtime/CoreRuntimeError";
 import { readActionableErrorMessage } from "../actionable-error-message";
 import { ProjectWorkspace } from "../project-application/ProjectWorkspace";
 import type { CodexTurnPresentation } from "../../host/TurnPresentation";
@@ -416,21 +416,11 @@ const AGENT_OPERATION_FAILED = "Agent operation could not be completed";
 // Brief Core overloads and Runtime replacement should keep an opening view connecting.
 const OPEN_READ_MAX_ATTEMPTS = 5;
 const OPEN_READ_RETRY_BASE_DELAY_MS = 750;
-const OPEN_READ_MAX_CAUSE_DEPTH = 8;
 
-const isTransientOpenReadFailure = (error: unknown): boolean => {
-  let cause = error;
-  for (let depth = 0; depth < OPEN_READ_MAX_CAUSE_DEPTH; depth += 1) {
-    if (cause instanceof CoreModuleResponseError) return cause.coreError.retryable;
-    if (cause instanceof CoreRateLimitError) return true;
-    if (cause instanceof CoreTransportError) return isRetryableCoreTransportError(cause);
-    if (Schema.is(AgentRuntimeProcessError)(cause))
-      return cause.reason === "closed" || cause.reason === "pressure";
-    if (!Schema.is(CoreRuntimeError)(cause)) return false;
-    cause = cause.cause;
-  }
-  return false;
-};
+const isTransientOpenReadFailure = (error: unknown): boolean =>
+  Schema.is(AgentRuntimeProcessError)(error)
+    ? error.reason === "closed" || error.reason === "pressure"
+    : isTransientCoreFailure(error);
 /** A Core refusal can arrive wrapped by both the Workspace and Core application owners. */
 const workspaceFailureEvidence = (error: unknown) => {
   let cause = error;

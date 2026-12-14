@@ -69,7 +69,10 @@ Exact retry history is finite. New operation identities carry a bounded issue
 and expiry window; a retry whose receipt has already crossed the durable receipt
 floor fails with a typed expiry instead of running again. A rolling cutover
 keeps existing legacy receipts replayable for one complete window before a
-missing legacy identity becomes an explicit error.
+missing legacy identity becomes an explicit error. Background owners send a refused mutation
+again only when Core marks the refusal retryable; an expired or legacy identity is permanent, so
+the owner settles its work and surfaces the failure instead of presenting the same identity on
+every poll.
 
 A child operation with a durable parent episode derives its bounded identity
 from that parent's Core-owned issue coordinate and its own semantic key. In
