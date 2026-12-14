@@ -1,6 +1,7 @@
+import { renamePath } from "@nodex/agent-runtime/windows-file-holds";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { ComputerUseRuntimeResult } from "../host-runtime/ComputerUseRuntime";
 
@@ -139,7 +140,7 @@ async function writeConfigAtomically(
   await mkdir(directory, { recursive: true });
   try {
     await writeFile(temporaryPath, `${JSON.stringify(config)}\n`, { flag: "wx" });
-    await rename(temporaryPath, configPath);
+    await renamePath(temporaryPath, configPath);
   } catch (error) {
     await unlink(temporaryPath).catch(() => undefined);
     throw error;

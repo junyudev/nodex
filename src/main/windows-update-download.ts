@@ -1,6 +1,7 @@
+import { renamePath } from "@nodex/agent-runtime/windows-file-holds";
 import { createPublicKey, verify } from "node:crypto";
 import { createWriteStream } from "node:fs";
-import { lstat, readFile, readdir, rename, rm } from "node:fs/promises";
+import { lstat, readFile, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -128,7 +129,7 @@ export async function downloadWindowsInstaller(options: {
     if (received !== item.expectedBytes) throw new Error("Installer download was truncated.");
     await verifyWindowsInstaller(temporary, item, publicKey);
     signal.throwIfAborted();
-    await rename(temporary, preparedPath);
+    await renamePath(temporary, preparedPath);
     signal.throwIfAborted();
   } catch (error) {
     await rm(temporary, { force: true });

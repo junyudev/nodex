@@ -1,3 +1,4 @@
+import { renamePath } from "@nodex/agent-runtime/windows-file-holds";
 import { createHash, randomUUID } from "node:crypto";
 import { constants, type Stats } from "node:fs";
 import * as fs from "node:fs/promises";
@@ -100,7 +101,7 @@ export async function publishRegularFile(
     }
     if (!(await checkDirectory(directory)) || !(await beforePublish())) return null;
     if (create) await fs.link(temporary, file);
-    else await fs.rename(temporary, file);
+    else await renamePath(temporary, file);
     return {
       matches: (readback) =>
         readback !== null &&

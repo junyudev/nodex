@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Layer from "effect/Layer";
 import { expect, it } from "@effect/vitest";
+import { renamesOutlastingHolds } from "@nodex/runtime-shared/windowsFileHolds";
 import * as HostProcess from "@nodex/runtime-shared/HostProcess";
 import * as Crypto from "effect/Crypto";
 import * as Deferred from "effect/Deferred";
@@ -1272,32 +1273,38 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
       const { installation } = yield* makeHarness({
         platform: "win32",
         archive,
-        fileSystem: FileSystem.FileSystem.of({
-          ...fs,
-          rename: (source, target) =>
-            Effect.suspend(() => {
-              if (
-                path.basename(path.dirname(target)) !== "versions" ||
-                releaseRenameDenials === 0
-              ) {
-                return fs.rename(source, target);
-              }
-              releaseRenameDenials -= 1;
-              return Deferred.succeed(releaseRenameDenied, undefined).pipe(
-                Effect.andThen(
-                  Effect.fail(
-                    PlatformError.systemError({
-                      _tag: "Unknown",
-                      module: "FileSystem",
-                      method: "rename",
-                      pathOrDescriptor: source,
-                      description: "EPERM: operation not permitted, rename",
-                    }),
+        // The platform FileSystem outlasts Windows file holds on every rename.
+        fileSystem: renamesOutlastingHolds(
+          FileSystem.FileSystem.of({
+            ...fs,
+            rename: (source, target) =>
+              Effect.suspend(() => {
+                if (
+                  path.basename(path.dirname(target)) !== "versions" ||
+                  releaseRenameDenials === 0
+                ) {
+                  return fs.rename(source, target);
+                }
+                releaseRenameDenials -= 1;
+                return Deferred.succeed(releaseRenameDenied, undefined).pipe(
+                  Effect.andThen(
+                    Effect.fail(
+                      PlatformError.systemError({
+                        _tag: "PermissionDenied",
+                        module: "FileSystem",
+                        method: "rename",
+                        pathOrDescriptor: source,
+                        cause: Object.assign(new Error("EPERM: operation not permitted, rename"), {
+                          code: "EPERM",
+                        }),
+                      }),
+                    ),
                   ),
-                ),
-              );
-            }),
-        }),
+                );
+              }),
+          }),
+          "win32",
+        ),
       });
       yield* installation.start;
       const terminal = yield* terminalState(installation).pipe(Effect.forkChild);

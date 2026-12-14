@@ -1,3 +1,4 @@
+import { renamePathSync } from "@nodex/agent-runtime/windows-file-holds";
 import {
   DEFAULT_MINI_SETTINGS,
   MINI_RESTING_MODES,
@@ -102,7 +103,6 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
-  renameSync,
   unlinkSync,
   writeFileSync,
 } from "fs";
@@ -396,7 +396,7 @@ function writeTomlConfig(configPath: string, nextToml: RootTomlConfig): void {
     fsyncSync(descriptor);
     closeSync(descriptor);
     descriptor = null;
-    renameSync(temporaryPath, configPath);
+    renamePathSync(temporaryPath, configPath);
     try {
       syncDirectorySync(configDirectory);
     } catch {

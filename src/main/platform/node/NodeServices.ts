@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as WindowsFileHolds from "@nodex/agent-runtime/windows-file-holds";
 import { terminateWindowsProcessTree } from "../../process-tree";
 
 export type { NodeServices } from "@effect/platform-node/NodeServices";
@@ -111,7 +112,11 @@ const supervisedSpawner = Layer.effect(
   }),
 );
 
-/** Main's process capability keeps native POSIX behavior and awaits Windows tree release. */
-export const layer: Layer.Layer<NodeServices.NodeServices> = supervisedSpawner.pipe(
-  Layer.provideMerge(NodeServices.layer),
-);
+/**
+ * Main's process capability keeps native POSIX behavior, awaits Windows tree release, and lets
+ * renames outlast Windows file holds.
+ */
+export const layer: Layer.Layer<NodeServices.NodeServices> = Layer.mergeAll(
+  supervisedSpawner,
+  WindowsFileHolds.layer,
+).pipe(Layer.provideMerge(NodeServices.layer));

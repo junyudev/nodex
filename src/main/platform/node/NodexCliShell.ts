@@ -1,6 +1,7 @@
 /* @effect-diagnostics asyncFunction:off -- Host-owned shell entrypoints are materialized at the Node filesystem boundary. */
+import { renamePath } from "@nodex/agent-runtime/windows-file-holds";
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parse as parseToml } from "smol-toml";
 import { mergeProcessEnvironments } from "./child-process-environment";
@@ -24,7 +25,7 @@ async function writeExecutable(file: string, source: string): Promise<void> {
   const temporary = `${file}.${randomUUID()}.tmp`;
   try {
     await writeFile(temporary, source, { mode: 0o700, flag: "wx" });
-    await rename(temporary, file);
+    await renamePath(temporary, file);
   } finally {
     await rm(temporary, { force: true });
   }

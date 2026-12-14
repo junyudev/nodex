@@ -13,7 +13,7 @@ import * as RuntimeHomeLease from "../platform/node/RuntimeHomeLease.ts";
 import * as Environment from "../environment/ServerEnvironment.ts";
 import * as ProviderEventIngestor from "../orchestration-v2/ProviderEventIngestor.ts";
 import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
-import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeServices from "../platform/node/NodeServices.ts";
 import type { AgentRuntimeConfiguration, AgentRuntimeNotification } from "./Interface.ts";
 
 /** One host Layer reference guarantees one SQL writer, registry and provider request queue. */

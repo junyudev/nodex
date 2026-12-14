@@ -1,3 +1,4 @@
+import { renamePathSync } from "@nodex/agent-runtime/windows-file-holds";
 import { syncDirectorySync } from "../platform/node/filesystem-durability";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -364,7 +365,7 @@ export class BrowserCredentialVault {
       } finally {
         fs.closeSync(descriptor);
       }
-      fs.renameSync(temporaryPath, this.filePath);
+      renamePathSync(temporaryPath, this.filePath);
       fs.chmodSync(this.filePath, 0o600);
       syncDirectorySync(directory);
     } finally {

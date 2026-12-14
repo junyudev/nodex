@@ -1,3 +1,4 @@
+import { renamePathSync } from "@nodex/agent-runtime/windows-file-holds";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -1052,7 +1053,7 @@ export class WindowSessionState {
     const timestamp = this.nowIso().replaceAll(/[:.]/g, "-");
     const corruptPath = `${this.statePath}.${timestamp}.corrupt`;
     try {
-      fs.renameSync(this.statePath, corruptPath);
+      renamePathSync(this.statePath, corruptPath);
       logger.warn("Preserved malformed Window Session catalog", {
         corruptFileName: path.basename(corruptPath),
         reason: error instanceof Error ? error.message.slice(0, 300) : "unknown",

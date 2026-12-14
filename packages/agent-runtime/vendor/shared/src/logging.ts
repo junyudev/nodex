@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off
+import { renamePathSync } from "@nodex/runtime-shared/windowsFileHolds";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as Schema from "effect/Schema";
@@ -119,12 +120,12 @@ export class RotatingFileSink {
         const source = this.withSuffix(index);
         const target = this.withSuffix(index + 1);
         if (NodeFS.existsSync(source)) {
-          NodeFS.renameSync(source, target);
+          renamePathSync(source, target);
         }
       }
 
       if (NodeFS.existsSync(this.filePath)) {
-        NodeFS.renameSync(this.filePath, this.withSuffix(1));
+        renamePathSync(this.filePath, this.withSuffix(1));
       }
 
       this.currentSize = 0;

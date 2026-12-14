@@ -1,4 +1,5 @@
 /* @effect-diagnostics asyncFunction:off -- Node filesystem adapter and bootstrap path authority. */
+import { renamePath } from "@nodex/agent-runtime/windows-file-holds";
 import { constants, type Dirent } from "node:fs";
 import {
   lstat,
@@ -7,13 +8,11 @@ import {
   open,
   readFile,
   readdir,
-  rename,
   rm,
   statfs,
   writeFile,
 } from "node:fs/promises";
 import path from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { APP_COMPONENT_IDS, type AppComponentId } from "../../shared/app-components";
 import {
@@ -166,25 +165,6 @@ const windowsRetries = process.platform === "win32" ? 4 : 0;
 const remove = (file: string): Promise<void> =>
   rm(file, { force: true, recursive: true, maxRetries: windowsRetries, retryDelay: 100 });
 
-async function replaceWithRetry(
-  source: string,
-  target: string,
-  signal?: AbortSignal,
-): Promise<void> {
-  for (let attempt = 0; ; attempt++) {
-    signal?.throwIfAborted();
-    try {
-      await rename(source, target);
-      return;
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (attempt >= windowsRetries || !["EPERM", "EACCES", "EBUSY"].includes(code ?? ""))
-        throw error;
-      await delay(100 * (attempt + 1), undefined, { signal });
-    }
-  }
-}
-
 async function cleanup(file: string): Promise<void> {
   await remove(file).catch((cause: unknown) => {
     getLogger().warn("Could not reclaim Component files", { file, cause: String(cause) });
@@ -265,7 +245,7 @@ async function writeNextComponents(home: string, next: NextComponents | null): P
   try {
     const staging = path.join(temporary, "next.json");
     await writeFile(staging, JSON.stringify(record), { mode: 0o600 });
-    await replaceWithRetry(staging, file);
+    await renamePath(staging, file);
   } finally {
     await cleanup(temporary);
   }
@@ -485,7 +465,7 @@ export async function installAppComponent(
   const publish = async (stage: string, size: number) => {
     const installedBytes = await writeAppComponentReceipt(stage, size);
     signal.throwIfAborted();
-    await replaceWithRetry(stage, root, signal);
+    await renamePath(stage, root, { signal });
     staging = undefined;
     await cleanup(file);
     return installedBytes;

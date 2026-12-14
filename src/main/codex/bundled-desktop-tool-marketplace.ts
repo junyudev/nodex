@@ -1,3 +1,4 @@
+import { renamePath } from "@nodex/agent-runtime/windows-file-holds";
 import { createHash, randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
@@ -214,16 +215,16 @@ async function replaceDirectoryAtomically(stagingPath: string, targetPath: strin
   const previousPath = `${targetPath}.previous-${randomUUID()}`;
   let movedPrevious = false;
   try {
-    await fs.rename(targetPath, previousPath);
+    await renamePath(targetPath, previousPath);
     movedPrevious = true;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
 
   try {
-    await fs.rename(stagingPath, targetPath);
+    await renamePath(stagingPath, targetPath);
   } catch (error) {
-    if (movedPrevious) await fs.rename(previousPath, targetPath);
+    if (movedPrevious) await renamePath(previousPath, targetPath);
     throw error;
   }
   if (movedPrevious) {
@@ -244,7 +245,7 @@ async function materializePlugin(
       ? [path.dirname(skill.sourceRelativePath), path.dirname(skill.relativePath)]
       : [skill.sourceRelativePath, skill.relativePath];
     await fs.mkdir(path.dirname(path.join(target, to)), { recursive: true });
-    await fs.rename(path.join(target, from), path.join(target, to));
+    await renamePath(path.join(target, from), path.join(target, to));
   }
   const manifestPath = path.join(target, ".codex-plugin", "plugin.json");
   const manifest = parseRecord(await readJson(manifestPath), "Bundled plugin manifest");

@@ -1,5 +1,6 @@
+import { renamePath } from "@nodex/agent-runtime/windows-file-holds";
 import { randomUUID } from "node:crypto";
-import { mkdir, open, readFile, readdir, rename, rm, lstat } from "node:fs/promises";
+import { mkdir, open, readFile, readdir, rm, lstat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -147,7 +148,7 @@ export const live = (home: string): Layer.Layer<SpaceConnectionStorage, never, S
               );
               await file.sync();
               await file.close();
-              await rename(temporary, pathFor(parsed.spaceId));
+              await renamePath(temporary, pathFor(parsed.spaceId));
             } finally {
               await file.close();
               await rm(temporary, { force: true });

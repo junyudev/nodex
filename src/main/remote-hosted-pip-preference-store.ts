@@ -1,3 +1,4 @@
+import { renamePathSync } from "@nodex/agent-runtime/windows-file-holds";
 import { syncDirectorySync } from "./platform/node/filesystem-durability";
 import fs from "node:fs";
 import path from "node:path";
@@ -136,7 +137,7 @@ export function makeRemoteHostedPipPreferences(
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT" && fs.existsSync(filePath)) {
         try {
-          fs.renameSync(filePath, `${filePath}.corrupt-${Date.now()}`);
+          renamePathSync(filePath, `${filePath}.corrupt-${Date.now()}`);
         } catch {
           // A failed quarantine must not make native visibility callbacks unsafe.
         }
@@ -166,7 +167,7 @@ export function makeRemoteHostedPipPreferences(
     } finally {
       fs.closeSync(descriptor);
     }
-    fs.renameSync(temporaryPath, filePath);
+    renamePathSync(temporaryPath, filePath);
     syncDirectorySync(directory);
     current = next;
     currentFileSignature = fileSignature();

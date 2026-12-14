@@ -1,3 +1,4 @@
+import { renamePath } from "@nodex/agent-runtime/windows-file-holds";
 import { execFileAsync } from "../node/child-stdio-errors";
 import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -187,7 +188,7 @@ const rename = (
   targetPath: string,
 ): Effect.Effect<void, ComputerUseHostPlatformError> =>
   Effect.tryPromise({
-    try: () => fs.rename(sourcePath, targetPath),
+    try: () => renamePath(sourcePath, targetPath),
     catch: (cause) => platformError("helper.rename", cause),
   });
 

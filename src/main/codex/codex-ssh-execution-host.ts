@@ -1,9 +1,10 @@
+import { renamePath } from "@nodex/agent-runtime/windows-file-holds";
 import { pipeline } from "node:stream/promises";
 import { observeChildStdioErrors } from "../platform/node/child-stdio-errors";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
-import { mkdir, readFile, rename, rm } from "node:fs/promises";
+import { mkdir, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import type { CodexSshExecutionHostConfig } from "../../shared/types";
 import type { CodexAppServerClientOptions } from "../platform/node/CodexProcessExecutionHost";
@@ -308,7 +309,7 @@ export class CodexSshExecutionHostTransport implements CodexExecutionHostFileTra
       if (size !== input.source.size || sha256 !== input.source.sha256) {
         throw new Error("SSH handoff download failed integrity verification");
       }
-      await rename(temporaryPath, input.destinationPath);
+      await renamePath(temporaryPath, input.destinationPath);
       return { path: input.destinationPath, sha256, size };
     } finally {
       input.signal?.removeEventListener("abort", abort);

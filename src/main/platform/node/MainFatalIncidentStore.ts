@@ -1,10 +1,11 @@
 /* @effect-diagnostics asyncFunction:off -- Private atomic filesystem publication is a Node Adapter. */
+import { renamePath } from "@nodex/agent-runtime/windows-file-holds";
 import { syncDirectory } from "../../durable-json-file";
 import { resolveCoreExecutable } from "../../core-client/core-launcher";
 import { makePrivatePaths } from "./private-filesystem";
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, mkdir, open, readdir, rename, rm } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, rm } from "node:fs/promises";
 import path from "node:path";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -141,7 +142,7 @@ const writeIncident = async (
     await file.writeFile(bytes);
     await file.sync();
     await file.close();
-    await rename(temporary, destination);
+    await renamePath(temporary, destination);
     const records = (await readdir(directory))
       .filter((name) => RECORD_NAME.test(name) && name !== publishedName)
       .sort();

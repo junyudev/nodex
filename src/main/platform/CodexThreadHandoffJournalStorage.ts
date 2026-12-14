@@ -1,4 +1,5 @@
-import { lstat, readFile, rename, rm } from "node:fs/promises";
+import { renamePath } from "@nodex/agent-runtime/windows-file-holds";
+import { lstat, readFile, rm } from "node:fs/promises";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { writeDurableJson } from "../durable-json-file";
@@ -40,7 +41,7 @@ export const makeCodexThreadHandoffJournalStorage = (
       catch: (cause) => new CodexThreadHandoffJournalStorageError({ operation, cause }),
     });
   const quarantine = attempt("quarantine-rename", () =>
-    rename(filePath, `${filePath}.corrupt-${now()}`),
+    renamePath(filePath, `${filePath}.corrupt-${now()}`),
   ).pipe(
     Effect.catch((error) => (isMissing(error.cause) ? Effect.void : Effect.fail(error))),
     Effect.andThen(attempt("quarantine-remove", () => rm(filePath, { force: true }))),

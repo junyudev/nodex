@@ -1,3 +1,4 @@
+import { renamePathSync } from "@nodex/agent-runtime/windows-file-holds";
 import {
   closeSync,
   fsyncSync,
@@ -7,7 +8,6 @@ import {
   openSync,
   readFileSync,
   readdirSync,
-  renameSync,
   rmdirSync,
   unlinkSync,
   writeFileSync,
@@ -257,7 +257,7 @@ const ensureNodexHomeAndRunDirectory = (paths: IsolatedRunPaths): void => {
 const publishOwner = (paths: IsolatedRunPaths, owner: IsolatedRunLeaseOwner): void => {
   const temporaryPath = writePrivateTemporaryFile(paths.leaseDirectory, "owner", owner);
   try {
-    renameSync(temporaryPath, paths.ownerPath);
+    renamePathSync(temporaryPath, paths.ownerPath);
     fsyncDirectory(paths.leaseDirectory);
   } finally {
     try {
@@ -494,7 +494,7 @@ export function markIsolatedRunClaimReady(input: {
       throw new Error("Isolated run claim ownership changed before readiness");
     }
     if (currentClaim.phase === "ready") return currentClaim;
-    renameSync(temporaryPath, paths.claimPath);
+    renamePathSync(temporaryPath, paths.claimPath);
     fsyncDirectory(paths.leaseDirectory);
     return readyClaim;
   } finally {

@@ -1,5 +1,6 @@
+import { renamePath } from "@nodex/agent-runtime/windows-file-holds";
 import { constants } from "node:fs";
-import { chmod, lstat, mkdir, open, readdir, realpath, rename, rm, rmdir } from "node:fs/promises";
+import { chmod, lstat, mkdir, open, readdir, realpath, rm, rmdir } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { basename, join, relative, resolve, sep } from "node:path";
 import {
@@ -264,7 +265,7 @@ export class FileDictationRecordingStore implements DictationRecordingStore {
         }
         await this.writeMetadata(stagingPath, metadata);
         await syncDirectory(stagingPath);
-        await rename(stagingPath, directoryPath);
+        await renamePath(stagingPath, directoryPath);
         await syncDirectory(this.requireCanonicalHistoryRoot());
         this.recordings.set(id, {
           directoryPath,
@@ -731,7 +732,7 @@ export class FileDictationRecordingStore implements DictationRecordingStore {
       } finally {
         await handle.close();
       }
-      await rename(temporaryPath, filePath);
+      await renamePath(temporaryPath, filePath);
       await chmod(filePath, 0o600);
       await syncDirectory(directoryPath);
       return { filePath, index, sizeBytes: bytes.byteLength };

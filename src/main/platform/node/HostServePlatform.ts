@@ -1,7 +1,8 @@
 /* @effect-diagnostics asyncFunction:off newPromise:off preferSchemaOverJson:off globalTimers:off -- Bounded native lifecycle/filesystem work is a Node Adapter. */
+import { renamePath } from "@nodex/agent-runtime/windows-file-holds";
 import { withoutAgentShell } from "./agent-shell-environment";
 import { spawn } from "node:child_process";
-import { lstat, open, realpath, rename, unlink } from "node:fs/promises";
+import { lstat, open, realpath, unlink } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { z } from "zod";
 import { makePrivatePaths, verifyPrivatePaths } from "./private-filesystem";
@@ -186,7 +187,7 @@ export async function writeHostStatus(
     } finally {
       await handle.close();
     }
-    await rename(pending, file);
+    await renamePath(pending, file);
   } finally {
     await unlink(pending).catch(() => undefined);
   }

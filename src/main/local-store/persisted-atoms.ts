@@ -1,8 +1,9 @@
+import { renamePath } from "@nodex/agent-runtime/windows-file-holds";
 import { migrateAcpComposerChoices } from "../../shared/agent-runtime-composer-choice-migration";
 import { migrateComposerDrafts } from "../../shared/composer-draft-migration";
 import { syncDirectory } from "../platform/node/filesystem-durability";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, open, rename, rm } from "node:fs/promises";
+import { mkdir, open, rm } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import type {
@@ -42,7 +43,7 @@ async function writePersistedAtomsFile(atomsPath: string, contents: string): Pro
     } finally {
       await handle.close();
     }
-    await rename(temporaryPath, atomsPath);
+    await renamePath(temporaryPath, atomsPath);
     await syncDirectory(parent);
   } finally {
     await rm(temporaryPath, { force: true });

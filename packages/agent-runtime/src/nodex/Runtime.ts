@@ -1,7 +1,7 @@
 import * as Delegation from "./Delegation.ts";
 import * as ModelPolicy from "./ModelPolicy.ts";
 import { DEFAULT_MODEL_POLICY } from "../../../../src/shared/model-policy.ts";
-import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeServices from "../platform/node/NodeServices.ts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";

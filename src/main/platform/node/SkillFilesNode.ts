@@ -1,3 +1,4 @@
+import { renamePath } from "@nodex/agent-runtime/windows-file-holds";
 import {
   fileIdentity,
   statIfPresent,
@@ -439,7 +440,7 @@ export async function publishSkill({ root, directory: stage, slug }: StagedSkill
     const names = await fs.readdir(stage);
     for (const name of names.filter((name) => name !== "SKILL.md")) {
       await checkDirectory(destination);
-      await fs.rename(path.join(stage, name), path.join(destination, name));
+      await renamePath(path.join(stage, name), path.join(destination, name));
     }
     await checkDirectory(destination);
     await fs.link(path.join(stage, "SKILL.md"), path.join(destination, "SKILL.md"));
@@ -538,11 +539,11 @@ export async function renameSkillDirectory(directory: string, slug: string, base
     // Windows directory renames already reject existing destinations. POSIX can
     // replace an empty directory, so reserve that name ourselves first.
     if (process.platform === "win32") {
-      await fs.rename(directory, destination);
+      await renamePath(directory, destination);
     } else {
       await fs.mkdir(destination);
       try {
-        await fs.rename(directory, destination);
+        await renamePath(directory, destination);
       } catch (cause) {
         await fs.rmdir(destination);
         throw cause;

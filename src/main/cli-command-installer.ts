@@ -1,3 +1,4 @@
+import { renamePathSync } from "@nodex/agent-runtime/windows-file-holds";
 import { randomUUID } from "node:crypto";
 import {
   accessSync,
@@ -5,7 +6,6 @@ import {
   lstatSync,
   mkdirSync,
   readlinkSync,
-  renameSync,
   rmSync,
   symlinkSync,
 } from "node:fs";
@@ -120,11 +120,11 @@ export function installCliCommand(options: InstallCliCommandOptions): CliCommand
     if (resolveSymlinkTarget(targetPath) !== existingSource) {
       throw new Error(`The existing Nodex CLI symlink changed during installation: ${targetPath}`);
     }
-    renameSync(targetPath, rollbackLink);
+    renamePathSync(targetPath, rollbackLink);
     try {
-      renameSync(stagedLink, targetPath);
+      renamePathSync(stagedLink, targetPath);
     } catch (error) {
-      renameSync(rollbackLink, targetPath);
+      renamePathSync(rollbackLink, targetPath);
       throw error;
     }
     rmSync(rollbackLink, { force: true });

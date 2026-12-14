@@ -12,6 +12,7 @@
     "./workbuddy-sites": "./vendor/provider-acp-registry/src/workBuddySites.ts",
     "./github-source": "./src/nodex/GitHubSource.ts",
     "./windows-shell": "./vendor/shared/src/windowsShell.ts",
+    "./windows-file-holds": "./vendor/shared/src/windowsFileHolds.ts",
     "./windows-pty": "./src/nodex/WindowsPty.ts",
     "./side-chat": "./src/nodex/SideChat.ts",
     "./instructions": "./src/nodex/Instructions.ts",
