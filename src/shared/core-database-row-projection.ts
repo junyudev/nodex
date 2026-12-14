@@ -56,13 +56,18 @@ export const projectCoreDatabaseQueryRow = (
     values: Object.fromEntries(
       Object.entries(row.database_values).map(([propertyId, propertyValue]) => {
         const property = propertiesById.get(propertyId as never);
+        // A present value always has a stored revision; zero would claim it is absent.
+        const revision = row.database_value_revisions[propertyId];
+        if (revision === undefined) {
+          throw new TypeError(`Core row ${row.page_id} returned ${propertyId} without a revision`);
+        }
         return [
           propertyId,
           {
             propertyId: propertyId as never,
             valueType: property?.valueType ?? "text",
             value: propertyValue as DatabaseJsonValue,
-            revision: row.database_value_revisions[propertyId] ?? 0,
+            revision,
           },
         ];
       }),
@@ -80,11 +85,6 @@ export const projectCoreDatabaseQueryRow = (
       siblingRank: row.task_sibling_rank ?? null,
       valueRevision: row.task_parent_value_revision,
     },
-    intrinsicProperties: Object.entries(row.intrinsic_properties).map(([key, propertyValue]) => ({
-      key,
-      valueType: "json",
-      value: propertyValue as DatabaseJsonValue,
-      revision: 0,
-    })),
+    intrinsicProperties: row.intrinsic_properties as Readonly<Record<string, DatabaseJsonValue>>,
   };
 };

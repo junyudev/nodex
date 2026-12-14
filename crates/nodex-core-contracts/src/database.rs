@@ -1348,6 +1348,8 @@ pub struct DatabaseRowSummary {
     pub database_values: BTreeMap<String, Value>,
     pub intrinsic_properties: BTreeMap<String, Value>,
     pub work: DatabaseWorkSummary,
+    /// The revision of every entry in `database_values`, under the same keys. Owner and
+    /// Assignee carry the revision of the Page work they project.
     pub database_value_revisions: BTreeMap<String, i64>,
     pub metadata_revision: i64,
     pub parent_revision: i64,

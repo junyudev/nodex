@@ -1,0 +1,1 @@
+Agents can read Boards, Lists and Data Sources again. Their queries failed with an internal error as soon as a View or Data Source held any Page, which also kept Automations that review a Project's Board from reading its work. Both queries now return their rows.

@@ -1053,8 +1053,9 @@ is, is not and empty filters, display-name sorting, and grouping. Reordering wit
 reassignment uses the Page picker rather than a group drop. Assignee filters
 use the typed Member or Agent value above. Owner filters use Member values. Agent
 groups combine provider and model, ignoring effort. Source schemas neither define
-nor store these values. Search facets and command palette results use the same
-Page references.
+nor store these values: rows project them from Page work with that work's revision,
+so an observed row goes stale when its Page work changes. Search facets and
+command palette results use the same Page references.
 
 The Page has one Assignee picker: People first, then Agents with their provider,
 model and effort. The Page's Assignee row, Board and List values show a small avatar

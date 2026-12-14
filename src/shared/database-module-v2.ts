@@ -193,13 +193,6 @@ export interface DataSourcePageValueV2 {
   readonly revision: number;
 }
 
-export interface PageIntrinsicPropertyValueV2 {
-  readonly key: string;
-  readonly valueType: string;
-  readonly value: DatabaseJsonValue;
-  readonly revision: number;
-}
-
 export type DatabasePageSearchEvidence = components["schemas"]["DatabasePageSearchEvidence"];
 
 export interface DataSourcePageRowV2 {
@@ -226,8 +219,11 @@ export interface DataSourcePageRowV2 {
   readonly work: WorkSummary;
   /** Exact-head Page body projection supplied by native Database authority. */
   readonly bodyMarkdown?: string;
-  /** Exact-head intrinsic values requested by complete Page projections. */
-  readonly intrinsicProperties?: readonly PageIntrinsicPropertyValueV2[];
+  /**
+   * Exact-head intrinsic values by key, as Core projects them for rows. Rows are read
+   * evidence; intrinsic write validators come from the Page detail.
+   */
+  readonly intrinsicProperties?: Readonly<Record<string, DatabaseJsonValue>>;
   /** Projection of the standard Parent Relation, independent from structural ownership. */
   readonly taskParent: {
     readonly parentPageId: string | null;

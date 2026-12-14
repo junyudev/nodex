@@ -145,37 +145,22 @@ describe("database-page-projection", () => {
       assignee: databaseValue("assignee", "assignment", { kind: "member", member_id: "Ada" }),
     },
     bodyMarkdown: "# Detail\n\nA body with **structure**.",
-    intrinsicProperties: [
-      {
-        key: "work",
-        valueType: "json",
-        value: {
-          owner: "person",
-          assignee: { kind: "member", member_id: "Ada" },
-          auto_start: false,
-        },
-        revision: 1,
+    intrinsicProperties: {
+      work: {
+        owner: "person",
+        assignee: { kind: "member", member_id: "Ada" },
+        auto_start: false,
       },
-      { key: "run.target", valueType: "string", value: "newWorktree", revision: 1 },
-      { key: "run.localPath", valueType: "string", value: "/repo/nodex", revision: 1 },
-      { key: "run.baseBranch", valueType: "string", value: "main", revision: 1 },
-      { key: "run.worktreePath", valueType: "string", value: null, revision: 1 },
-      { key: "run.environmentPath", valueType: "string", value: null, revision: 1 },
-      { key: "schedule.isAllDay", valueType: "boolean", value: false, revision: 1 },
-      { key: "schedule.timezone", valueType: "string", value: "UTC", revision: 1 },
-      {
-        key: "recurrence.config",
-        valueType: "json",
-        value: { frequency: "weekly", interval: 1, byWeekdays: [1, 3] },
-        revision: 1,
-      },
-      {
-        key: "reminders.config",
-        valueType: "json",
-        value: [{ offsetMinutes: 30 }],
-        revision: 1,
-      },
-    ],
+      "run.target": "newWorktree",
+      "run.localPath": "/repo/nodex",
+      "run.baseBranch": "main",
+      "run.worktreePath": null,
+      "run.environmentPath": null,
+      "schedule.isAllDay": false,
+      "schedule.timezone": "UTC",
+      "recurrence.config": { frequency: "weekly", interval: 1, byWeekdays: [1, 3] },
+      "reminders.config": [{ offsetMinutes: 30 }],
+    },
     work: {
       unsatisfiedCount: 0,
       blockers: [],
@@ -387,14 +372,10 @@ describe("database-page-projection", () => {
 
     test("rejects relational metadata that violates Page scheduling contracts", () => {
       const row = makeRow("page:invalid");
-      const intrinsicProperties = row.intrinsicProperties?.map((propertyValue) =>
-        propertyValue.key === "recurrence.config"
-          ? {
-              ...propertyValue,
-              value: { frequency: "weekly", interval: 1 },
-            }
-          : propertyValue,
-      );
+      const intrinsicProperties = {
+        ...row.intrinsicProperties,
+        "recurrence.config": { frequency: "weekly", interval: 1 },
+      };
 
       expect(() => projectDatabasePage({ ...row, intrinsicProperties })).toThrow(
         "invalid relational metadata",

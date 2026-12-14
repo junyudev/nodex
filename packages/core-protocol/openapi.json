@@ -10402,6 +10402,7 @@
                 },
                 "database_value_revisions": {
                   "type": "object",
+                  "description": "The revision of every entry in `database_values`, under the same keys. Owner and\nAssignee carry the revision of the Page work they project.",
                   "additionalProperties": {
                     "type": "integer",
                     "format": "int64"
@@ -17591,6 +17592,7 @@
           },
           "database_value_revisions": {
             "type": "object",
+            "description": "The revision of every entry in `database_values`, under the same keys. Owner and\nAssignee carry the revision of the Page work they project.",
             "additionalProperties": {
               "type": "integer",
               "format": "int64"

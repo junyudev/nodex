@@ -2546,6 +2546,10 @@ export interface components {
             readonly authority: components["schemas"]["CollectionWindowAuthority"];
             readonly items: readonly {
                 readonly created_at: string;
+                /**
+                 * @description The revision of every entry in `database_values`, under the same keys. Owner and
+                 *     Assignee carry the revision of the Page work they project.
+                 */
                 readonly database_value_revisions: {
                     readonly [key: string]: number;
                 };
@@ -4355,6 +4359,10 @@ export interface components {
         };
         readonly DatabaseRowSummary: {
             readonly created_at: string;
+            /**
+             * @description The revision of every entry in `database_values`, under the same keys. Owner and
+             *     Assignee carry the revision of the Page work they project.
+             */
             readonly database_value_revisions: {
                 readonly [key: string]: number;
             };

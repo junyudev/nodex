@@ -1,8 +1,14 @@
 import { describe, expect, test } from "vite-plus/test";
+import type { z } from "zod";
 import type { components } from "@nodex/core-protocol";
 import { withCoreScenario } from "../../../scripts/scenarios/harness/core-scenario-harness";
 import type { NodexAgentTurnContext } from "../../shared/nodex-agent-authority";
 import { UpdatePageV3InputSchema } from "../../shared/nodex-agent-tools/v3-write-schemas";
+import {
+  QueryDatabaseViewV3InputSchema,
+  QueryDataSourceV3InputSchema,
+} from "../../shared/nodex-agent-tools/v3-read-schemas";
+import { readNativeDatabaseQuery } from "./native-nodex-agent-query";
 import { createUuidV7 } from "../../shared/uuid-v7";
 import { CoreClient } from "./core-client";
 import {
@@ -30,141 +36,141 @@ import {
 } from "../../shared/operation-identity";
 import type { AppToolOperationRequest } from "./types";
 
-describe("native-nodex-agent-page-update", () => {
-  type CoreScenarioContext = Parameters<Parameters<typeof withCoreScenario>[1]>[0];
+type CoreScenarioContext = Parameters<Parameters<typeof withCoreScenario>[1]>[0];
 
-  /** The scenario's meeting Page with the given body, and an admitted Agent Turn that may edit it. */
-  async function agentPage(context: CoreScenarioContext, key: string, markdown: string) {
-    const { runtime, manifest } = context;
-    const projectId = manifest.projectId;
-    const pageId = manifest.pageIdsByKey.meeting;
-    const client = runtime.clientForProject(projectId);
-    const threadId = `thread:${key}`;
-    const turnId = `turn:${key}`;
-    await context.seed.replaceOwnedDocument({
-      projectId,
-      pageId,
-      markdown,
-      operationId: createUuidV7(),
-      mutationId: createUuidV7(),
-      clientSessionId: `${key}-seed`,
-    });
-    await client.workspaceApply({
-      operationId: createUuidV7(),
-      intent: {
-        kind: "create_session",
-        session_id: `session:${key}`,
+/** The scenario's meeting Page with the given body, and an admitted Agent Turn that may edit it. */
+async function agentPage(context: CoreScenarioContext, key: string, markdown: string) {
+  const { runtime, manifest } = context;
+  const projectId = manifest.projectId;
+  const pageId = manifest.pageIdsByKey.meeting;
+  const client = runtime.clientForProject(projectId);
+  const threadId = `thread:${key}`;
+  const turnId = `turn:${key}`;
+  await context.seed.replaceOwnedDocument({
+    projectId,
+    pageId,
+    markdown,
+    operationId: createUuidV7(),
+    mutationId: createUuidV7(),
+    clientSessionId: `${key}-seed`,
+  });
+  await client.workspaceApply({
+    operationId: createUuidV7(),
+    intent: {
+      kind: "create_session",
+      session_id: `session:${key}`,
+      project_id: projectId,
+      title: key,
+      initial_page_ids: [pageId],
+    },
+  });
+  await client.workspaceApply({
+    operationId: createUuidV7(),
+    intent: {
+      kind: "upsert_thread",
+      thread_id: threadId,
+      patch: {
         project_id: projectId,
-        title: key,
-        initial_page_ids: [pageId],
+        thread_name: key,
+        created_at: 1,
+        updated_at: 1,
+        linked_at: new Date().toISOString(),
       },
-    });
-    await client.workspaceApply({
-      operationId: createUuidV7(),
+    },
+  });
+  await client.workspaceApply({
+    operationId: createUuidV7(),
+    intent: {
+      kind: "mutate_session",
+      session_id: `session:${key}`,
       intent: {
-        kind: "upsert_thread",
+        kind: "link_thread",
         thread_id: threadId,
-        patch: {
-          project_id: projectId,
-          thread_name: key,
-          created_at: 1,
-          updated_at: 1,
-          linked_at: new Date().toISOString(),
-        },
+        expected_project_id: projectId,
       },
-    });
-    await client.workspaceApply({
-      operationId: createUuidV7(),
-      intent: {
-        kind: "mutate_session",
-        session_id: `session:${key}`,
-        intent: {
-          kind: "link_thread",
-          thread_id: threadId,
-          expected_project_id: projectId,
-        },
-      },
-    });
-    await client.workspaceApply({
-      operationId: createUuidV7(),
-      intent: {
-        kind: "admit_turn_authority",
+    },
+  });
+  await client.workspaceApply({
+    operationId: createUuidV7(),
+    intent: {
+      kind: "admit_turn_authority",
 
-        thread_id: threadId,
-        turn_id: turnId,
-        root_thread_id: threadId,
-        actor_project_id: projectId,
-      },
-    });
-    const frozen = await client.workspaceRead({
-      kind: "turn_authority",
       thread_id: threadId,
       turn_id: turnId,
       root_thread_id: threadId,
       actor_project_id: projectId,
-    });
-    if (frozen.value.kind !== "turn_authority" || !frozen.value.resolution.admitted_at_ms) {
-      throw new Error("Expected persisted Turn authority");
-    }
-    const authority: NodexAgentTurnContext = {
-      threadId,
-      turnId,
-      rootThreadId: threadId,
-      actorProjectId: projectId,
-      libraryId: runtime.identity.libraryId,
-      storeEpoch: runtime.identity.storeEpoch,
-      admittedAtMs: frozen.value.resolution.admitted_at_ms,
-    };
-    const content = await runtime.rootClient.libraryRead({ kind: "page_content", page_id: pageId });
-    if (content.value.kind !== "page_content") throw new Error("Expected Page content");
-    const documentId = content.value.value.document_id;
-    const read = async () => {
-      const result = await client.documentRead(`nodex-agent:${threadId}`, {
-        kind: "agent_semantic_snapshot",
-        store_epoch: authority.storeEpoch,
-        authorization: toCoreAgentExecutionAuthorization(
-          runtime.identity.profileId,
-          authority,
-          createUuidV7(),
-        ),
-        document_id: documentId,
-        target_block_id: pageId,
-        prepare_title: true,
-        prepare_body: true,
-        block_guards: [],
-      });
-      if (result.value.kind !== "agent_semantic_snapshot") {
-        throw new Error("Expected semantic Page snapshot");
-      }
-      const snapshot = result.value.snapshot;
-      if (!snapshot.body_etag || !snapshot.title_etag) throw new Error("Expected Page ETags");
-      expect(snapshot.has_more).toBe(false);
-      return { ...snapshot, body_etag: snapshot.body_etag, title_etag: snapshot.title_etag };
-    };
-    const update = async (body: unknown) => {
-      const prepared = await prepareNativeNodexAgentPageUpdate(runtime, {
-        projectId,
-        threadId,
-        callId: createUuidV7(),
-        authority,
-        tool: "update_page",
-        input: UpdatePageV3InputSchema.parse({ pageId, body }),
-      });
-      if (
-        prepared.transition.kind !== "retain" ||
-        !prepared.result.result.ok ||
-        prepared.result.result.value.kind !== "prepared"
-      )
-        throw new Error(`Expected Page preparation: ${JSON.stringify(prepared.result)}`);
-      return applyNativeNodexAgentPageUpdate(
-        runtime,
-        prepared.transition.pending,
-        prepared.result.result.value.mutation,
-      );
-    };
-    return { runtime, projectId, pageId, documentId, authority, threadId, read, update };
+    },
+  });
+  const frozen = await client.workspaceRead({
+    kind: "turn_authority",
+    thread_id: threadId,
+    turn_id: turnId,
+    root_thread_id: threadId,
+    actor_project_id: projectId,
+  });
+  if (frozen.value.kind !== "turn_authority" || !frozen.value.resolution.admitted_at_ms) {
+    throw new Error("Expected persisted Turn authority");
   }
+  const authority: NodexAgentTurnContext = {
+    threadId,
+    turnId,
+    rootThreadId: threadId,
+    actorProjectId: projectId,
+    libraryId: runtime.identity.libraryId,
+    storeEpoch: runtime.identity.storeEpoch,
+    admittedAtMs: frozen.value.resolution.admitted_at_ms,
+  };
+  const content = await runtime.rootClient.libraryRead({ kind: "page_content", page_id: pageId });
+  if (content.value.kind !== "page_content") throw new Error("Expected Page content");
+  const documentId = content.value.value.document_id;
+  const read = async () => {
+    const result = await client.documentRead(`nodex-agent:${threadId}`, {
+      kind: "agent_semantic_snapshot",
+      store_epoch: authority.storeEpoch,
+      authorization: toCoreAgentExecutionAuthorization(
+        runtime.identity.profileId,
+        authority,
+        createUuidV7(),
+      ),
+      document_id: documentId,
+      target_block_id: pageId,
+      prepare_title: true,
+      prepare_body: true,
+      block_guards: [],
+    });
+    if (result.value.kind !== "agent_semantic_snapshot") {
+      throw new Error("Expected semantic Page snapshot");
+    }
+    const snapshot = result.value.snapshot;
+    if (!snapshot.body_etag || !snapshot.title_etag) throw new Error("Expected Page ETags");
+    expect(snapshot.has_more).toBe(false);
+    return { ...snapshot, body_etag: snapshot.body_etag, title_etag: snapshot.title_etag };
+  };
+  const update = async (body: unknown) => {
+    const prepared = await prepareNativeNodexAgentPageUpdate(runtime, {
+      projectId,
+      threadId,
+      callId: createUuidV7(),
+      authority,
+      tool: "update_page",
+      input: UpdatePageV3InputSchema.parse({ pageId, body }),
+    });
+    if (
+      prepared.transition.kind !== "retain" ||
+      !prepared.result.result.ok ||
+      prepared.result.result.value.kind !== "prepared"
+    )
+      throw new Error(`Expected Page preparation: ${JSON.stringify(prepared.result)}`);
+    return applyNativeNodexAgentPageUpdate(
+      runtime,
+      prepared.transition.pending,
+      prepared.result.result.value.mutation,
+    );
+  };
+  return { runtime, projectId, pageId, documentId, authority, threadId, read, update };
+}
 
+describe("native-nodex-agent-page-update", () => {
   test("guarded Page patches preserve their observed body through native preparation and commit", async () => {
     await withCoreScenario({ scenarioId: "agent/cli-workflow" }, async (context) => {
       const { runtime, projectId, pageId, documentId, authority, threadId, read } = await agentPage(
@@ -386,6 +392,61 @@ describe("native-nodex-agent-page-update", () => {
           },
         },
       });
+    });
+  });
+});
+
+describe("native-nodex-agent-query", () => {
+  test("reads a saved Board and its Data Source whose Pages carry work and intrinsic values", async () => {
+    await withCoreScenario({ scenarioId: AGENT_CLI_SCENARIO_ID }, async (context) => {
+      const { runtime, projectId, pageId, authority } = await agentPage(
+        context,
+        "agent-database-query",
+        "# Release meeting\n",
+      );
+      const query = async (
+        request:
+          | { tool: "query_database_view"; input: z.input<typeof QueryDatabaseViewV3InputSchema> }
+          | { tool: "query_data_source"; input: z.input<typeof QueryDataSourceV3InputSchema> },
+      ) => {
+        const base = { callId: createUuidV7(), projectId, authority };
+        const result = await readNativeDatabaseQuery(
+          request.tool === "query_database_view"
+            ? {
+                ...base,
+                tool: request.tool,
+                input: QueryDatabaseViewV3InputSchema.parse(request.input),
+              }
+            : {
+                ...base,
+                tool: request.tool,
+                input: QueryDataSourceV3InputSchema.parse(request.input),
+              },
+          runtime,
+        );
+        if (!result.ok) throw new Error(result.error.message);
+        if (result.tool !== "query_database_view" && result.tool !== "query_data_source") {
+          throw new Error(`Unexpected ${result.tool} result`);
+        }
+        const data = result.output.data;
+        return { data, row: data.rows.find((candidate) => candidate.pageId === pageId) };
+      };
+
+      const view = await query({
+        tool: "query_database_view",
+        input: { viewId: context.manifest.databaseViewId },
+      });
+      expect(view.row?.values).toMatchObject({ status: "doing" });
+      // Relation Properties such as Parent and Waits for describe themselves to Agents too.
+      expect(view.data.dataSource.properties.map((property) => property.valueType)).toContain(
+        "relation",
+      );
+
+      const source = await query({
+        tool: "query_data_source",
+        input: { dataSourceId: view.data.dataSource.dataSourceId },
+      });
+      expect(source.row?.values).toMatchObject({ status: "doing" });
     });
   });
 });

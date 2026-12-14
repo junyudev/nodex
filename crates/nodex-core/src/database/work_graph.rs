@@ -165,15 +165,20 @@ pub(crate) fn hydrate_summaries(
     // bounded batch reads it even for compact Board/List rows without intrinsic hydration.
     let agents = connection
         .prepare(
-            "SELECT property.block_id, property.value_json FROM json_each(?1) selected \
+            "SELECT property.block_id, property.value_json, property.revision \
+         FROM json_each(?1) selected \
          JOIN block_properties property ON property.block_id = selected.value \
          AND property.property_key = 'work' WHERE json_type(property.value_json) <> 'null'",
         )?
         .query_map([json!(ids).to_string()], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+            ))
         })?
         .map(|row| {
-            let (id, json) = row?;
+            let (id, json, revision) = row?;
             let value = serde_json::from_str(&json).map_err(|_| {
                 StoreError::new(
                     StoreErrorCode::StoreCorrupt,
@@ -184,7 +189,7 @@ pub(crate) fn hydrate_summaries(
             let work = crate::library::parse_page_work(&value).map_err(|error| {
                 StoreError::new(StoreErrorCode::StoreCorrupt, error.message, false)
             })?;
-            Ok((id, work))
+            Ok((id, (work, revision)))
         })
         .collect::<Result<BTreeMap<_, _>, StoreError>>()?;
     let mut turns = BTreeMap::new();
@@ -197,15 +202,19 @@ pub(crate) fn hydrate_summaries(
     let prs=connection.prepare("SELECT pr.page_id,pr.workspace_id,pr.repository,pr.number,pr.url,pr.state,pr.observed_at FROM json_each(?1) selected JOIN page_pull_requests pr ON pr.page_id=selected.value")?.query_map([json!(ids).to_string()],|r|Ok(nodex_core_contracts::workspace::PagePullRequest {page_id:r.get(0)?,workspace_id:r.get(1)?,repository:r.get(2)?,number:r.get(3)?,url:r.get(4)?,state:r.get(5)?,observed_at:r.get(6)?}))?.map(|r|r.map(|pr|(pr.page_id.clone(),pr))).collect::<rusqlite::Result<BTreeMap<_,_>>>()?;
     for row in rows {
         let prerequisites = summaries.get(&row.page_id).cloned().unwrap_or_default();
-        let page_work = agents.get(&row.page_id);
-        if let Some(work) = page_work {
-            row.database_values.insert(
-                "owner".into(),
-                json!({"kind":"member","member_id":work.owner}),
-            );
-            row.database_values
-                .insert("assignee".into(), json!(work.assignee));
-        }
+        let page_work = agents.get(&row.page_id).map(|(work, revision)| {
+            // Owner and Assignee project the Page's work, so they share its revision,
+            // exactly as single-Page projections report them.
+            for (property_id, value) in [
+                ("owner", json!({"kind":"member","member_id":work.owner})),
+                ("assignee", json!(work.assignee)),
+            ] {
+                row.database_values.insert(property_id.into(), value);
+                row.database_value_revisions
+                    .insert(property_id.into(), *revision);
+            }
+            work
+        });
         row.work = DatabaseWorkSummary {
             turn: turns.remove(&row.page_id),
             pull_request: prs.get(&row.page_id).cloned(),

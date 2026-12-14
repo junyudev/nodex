@@ -25,16 +25,18 @@ const MAX_VIEW_PROPERTY_ORDER = 200;
 const UTF8_ENCODER = new TextEncoder();
 
 export type DatabaseJsonValue = BlockPropertyJsonValue;
-export type DatabasePropertyValueType =
-  | "assignment"
-  | "text"
-  | "number"
-  | "checkbox"
-  | "select"
-  | "multi_select"
-  | "date"
-  | "datetime"
-  | "relation";
+export const DATABASE_PROPERTY_VALUE_TYPES = [
+  "assignment",
+  "text",
+  "number",
+  "checkbox",
+  "select",
+  "multi_select",
+  "date",
+  "datetime",
+  "relation",
+] as const;
+export type DatabasePropertyValueType = (typeof DATABASE_PROPERTY_VALUE_TYPES)[number];
 export type DatabaseViewLayout = "board" | "list";
 
 export type DatabaseViewCompletedRange = "all" | "past_month" | "past_week" | "past_day" | "none";

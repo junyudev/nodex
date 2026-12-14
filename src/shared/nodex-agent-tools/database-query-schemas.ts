@@ -1,24 +1,19 @@
 import { z } from "zod";
-import type {
-  DatabasePropertyValueType,
-  DatabaseViewFilterClause,
-  DatabaseViewFilterGroup,
-  DatabaseViewFilterNode,
-  DatabaseViewSort,
+import {
+  DATABASE_PROPERTY_VALUE_TYPES,
+  type DatabasePropertyValueType,
+  type DatabaseViewFilterClause,
+  type DatabaseViewFilterGroup,
+  type DatabaseViewFilterNode,
+  type DatabaseViewSort,
 } from "../database-kernel";
 import { JsonValueSchema, PropertyIdSchema } from "./base-schemas";
 
 export const MAX_DATABASE_QUERY_PROPERTY_IDS = 200;
 
-export const DatabasePropertyValueTypeSchema = z.enum([
-  "text",
-  "number",
-  "checkbox",
-  "select",
-  "multi_select",
-  "date",
-  "datetime",
-]) satisfies z.ZodType<DatabasePropertyValueType>;
+export const DatabasePropertyValueTypeSchema = z.enum(
+  DATABASE_PROPERTY_VALUE_TYPES,
+) satisfies z.ZodType<DatabasePropertyValueType>;
 
 export const DatabaseViewLayoutSchema = z.enum(["board", "list"]);
 

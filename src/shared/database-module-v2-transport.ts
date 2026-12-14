@@ -62,13 +62,13 @@ import {
   type DataSourceDescriptorV2,
   type DataSourcePageRowV2,
   type DataSourcePageValueV2,
-  type PageIntrinsicPropertyValueV2,
   type DataSourcePropertyRecordV2,
   type DataSourceQueryResultV2,
   type DataSourceRecordV2,
 } from "./database-module-v2";
 import { parseLocalCommitApply } from "./local-commit-delivery";
 import {
+  DATABASE_PROPERTY_VALUE_TYPES,
   parseDatabaseViewConfigV6,
   parseDatabaseViewPreferencesOverride,
   parseDatabaseViewPresentationOverride,
@@ -236,19 +236,8 @@ const readOptionId = (
 };
 
 const readPropertyValueType = (value: unknown, label: string): DatabasePropertyValueType => {
-  if (
-    value === "assignment" ||
-    value === "text" ||
-    value === "number" ||
-    value === "checkbox" ||
-    value === "select" ||
-    value === "multi_select" ||
-    value === "date" ||
-    value === "datetime" ||
-    value === "relation"
-  ) {
-    return value;
-  }
+  const valueType = DATABASE_PROPERTY_VALUE_TYPES.find((candidate) => candidate === value);
+  if (valueType) return valueType;
   throw new TypeError(`${label} is unsupported`);
 };
 
@@ -2476,17 +2465,6 @@ const parsePageValue = (value: unknown, label: string): DataSourcePageValueV2 =>
   };
 };
 
-const parseIntrinsicProperty = (value: unknown, label: string): PageIntrinsicPropertyValueV2 => {
-  const property = readRecord(value, label);
-  assertExactKeys(property, label, ["key", "valueType", "value", "revision"]);
-  return {
-    key: readString(property.key, `${label}.key`),
-    valueType: readString(property.valueType, `${label}.valueType`),
-    value: readJsonValue(property.value, `${label}.value`),
-    revision: readPositiveRevision(property.revision, `${label}.revision`),
-  };
-};
-
 const readPageBodyMarkdown = (value: unknown, label: string): string => {
   if (typeof value === "string" && value.length <= MAX_PAGE_DESCRIPTION_LENGTH) return value;
   throw new TypeError(`${label} must be a bounded string`);
@@ -2495,11 +2473,10 @@ const readPageBodyMarkdown = (value: unknown, label: string): string => {
 const parseIntrinsicProperties = (
   value: unknown,
   label: string,
-): readonly PageIntrinsicPropertyValueV2[] => {
-  if (!Array.isArray(value)) {
-    throw new TypeError(`${label} must be an array`);
-  }
-  return value.map((entry, index) => parseIntrinsicProperty(entry, `${label}[${index}]`));
+): Readonly<Record<string, DatabaseJsonValue>> => {
+  const properties = readJsonRecord(value, label);
+  for (const key of Object.keys(properties)) readString(key, `${label} key`);
+  return properties;
 };
 
 const parsePageRow = (value: unknown, label: string): DataSourcePageRowV2 => {

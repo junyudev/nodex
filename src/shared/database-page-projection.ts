@@ -7,7 +7,6 @@ import type {
   DataSourceDescriptorV2,
   DataSourceQueryResultV2,
   DatabaseViewQueryResultV2,
-  PageIntrinsicPropertyValueV2,
 } from "./database-module-v2";
 import type {
   BoardSummary,
@@ -94,29 +93,19 @@ const requireDatabaseValue = (
   return fail(row.page.pageId, `is missing Database Property ${propertyId}`);
 };
 
-const indexIntrinsicProperties = (
+const requireIntrinsicProperties = (
   row: DataSourcePageRowV2,
-): ReadonlyMap<string, PageIntrinsicPropertyValueV2> => {
-  if (!row.intrinsicProperties) {
-    return fail(row.page.pageId, "is missing intrinsic Property evidence");
-  }
-  const indexed = new Map<string, PageIntrinsicPropertyValueV2>();
-  for (const property of row.intrinsicProperties) {
-    if (indexed.has(property.key)) {
-      return fail(row.page.pageId, `repeats intrinsic Property ${property.key}`);
-    }
-    indexed.set(property.key, property);
-  }
-  return indexed;
+): NonNullable<DataSourcePageRowV2["intrinsicProperties"]> => {
+  if (row.intrinsicProperties) return row.intrinsicProperties;
+  return fail(row.page.pageId, "is missing intrinsic Property evidence");
 };
 
 const requireIntrinsicValue = (
   row: DataSourcePageRowV2,
-  properties: ReadonlyMap<string, PageIntrinsicPropertyValueV2>,
+  properties: NonNullable<DataSourcePageRowV2["intrinsicProperties"]>,
   key: IntrinsicPropertyKey,
 ): unknown => {
-  const property = properties.get(key);
-  if (property) return property.value;
+  if (Object.hasOwn(properties, key)) return properties[key];
   return fail(row.page.pageId, `is missing intrinsic Property ${key}`);
 };
 
@@ -520,7 +509,7 @@ export const projectDatabasePage = (
   if (!isWorkflowStatus(statusValue)) {
     return fail(row.page.pageId, "has an invalid workflow status");
   }
-  const intrinsic = indexIntrinsicProperties(row);
+  const intrinsic = requireIntrinsicProperties(row);
   for (const key of INTRINSIC_PROPERTY_KEYS) {
     requireIntrinsicValue(row, intrinsic, key);
   }
@@ -560,7 +549,7 @@ export const projectDatabasePage = (
       requireIntrinsicValue(row, intrinsic, "schedule.timezone"),
     ),
     assignee: row.work.assignee,
-    owner: parsePageWork(intrinsic.get("work")?.value ?? null)?.owner,
+    owner: parsePageWork(intrinsic.work ?? null)?.owner,
     runInTarget: readRunTarget(row, requireIntrinsicValue(row, intrinsic, "run.target")),
     runInLocalPath: nullableString(
       row,
@@ -582,7 +571,7 @@ export const projectDatabasePage = (
       "intrinsic Property run.environmentPath",
       requireIntrinsicValue(row, intrinsic, "run.environmentPath"),
     ),
-    pageWork: parsePageWork(intrinsic.get("work")?.value ?? null),
+    pageWork: parsePageWork(intrinsic.work ?? null),
     work: row.work,
     revision: row.page.metadataRevision,
     created: new Date(row.page.createdAt),

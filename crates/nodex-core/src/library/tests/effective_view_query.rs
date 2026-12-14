@@ -725,6 +725,48 @@ fn observed_rows_require_the_captured_membership_document_and_value_conditions()
     row.condition
         .database_value_revisions
         .insert("p_hidden01".into(), 1);
+    // Board rows also carry the Owner and Assignee projected from Page work, each
+    // with that work's revision, so the renderer can observe them like stored values.
+    let DatabaseReadValue::ViewWindow { value: board } =
+        fixture.db_read(DatabaseRead::ViewWindow {
+            target: DatabaseViewReadTarget::View {
+                view_id: VIEW.into(),
+            },
+            search_query: None,
+            window: CollectionWindowRequest {
+                after: None,
+                first: Some(10),
+            },
+            group_scope: None,
+        })
+    else {
+        panic!("View window")
+    };
+    let board_row = board
+        .rows
+        .items
+        .iter()
+        .find(|candidate| candidate.page_id == row.page_id)
+        .unwrap();
+    assert_eq!(
+        board_row.database_values.keys().collect::<Vec<_>>(),
+        board_row
+            .database_value_revisions
+            .keys()
+            .collect::<Vec<_>>(),
+        "every projected value carries its revision"
+    );
+    let work_revision = board_row.database_value_revisions["assignee"];
+    assert!(work_revision >= 1);
+    for property_id in ["owner", "assignee"] {
+        assert_eq!(
+            board_row.database_value_revisions[property_id],
+            work_revision
+        );
+        row.condition
+            .database_value_revisions
+            .insert(property_id.into(), work_revision);
+    }
     let selection = DatabaseDisplayedViewSelection::Observed {
         occurrences: vec![row.clone()],
     };
@@ -740,13 +782,27 @@ fn observed_rows_require_the_captured_membership_document_and_value_conditions()
             .returned_count,
         1
     );
-    for field in ["membership", "document", "head", "metadata", "position"] {
+    for field in [
+        "membership",
+        "document",
+        "head",
+        "metadata",
+        "work",
+        "position",
+    ] {
         let mut stale = row.clone();
         match field {
             "membership" => stale.condition.membership_revision += 1,
             "document" => stale.condition.document_generation += 1,
             "head" => stale.condition.document_head_seq += 1,
             "metadata" => stale.condition.metadata_revision += 1,
+            "work" => {
+                *stale
+                    .condition
+                    .database_value_revisions
+                    .get_mut("assignee")
+                    .unwrap() += 1;
+            }
             _ => stale.condition.rank_key = Some("wrong".into()),
         }
         assert_eq!(
