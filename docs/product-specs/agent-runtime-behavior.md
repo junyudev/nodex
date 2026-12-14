@@ -1106,9 +1106,12 @@ offering a false navigation action. Openable tasks keep complete descriptions in
 conversation; tasks without one retain their complete descriptions in the details surface.
 
 Presentation updates in place from the task's own item and metadata events; neither grouping
-nor hover reads child history. A Claude Code subagent that another subagent started reports its
-start, its work and its end as they happen, also after the chat's own reply has ended: Claude Code
-tells only the subagent that started it, so its card never waits for the chat to reply again.
+nor hover reads child history. A Claude Code subagent working in the background reports its start,
+its work and its end as they happen, also after the chat's own reply has ended, so its card never
+waits for the chat to reply again. A subagent that another subagent started appears at once, because
+Claude Code tells only the subagent that started it. When Claude Code resumes a finished subagent on
+its own, an automatic Run of the chat takes it up; that Run ends with Claude's reply, or after two
+minutes without one while the subagent keeps reporting.
 Stop is available from the task's information surface when
 its owner permits it, shows Stopping immediately, and keeps that state until the subagent
 reports how it ended. A provider-native subagent is stopped through its owning parent Run.

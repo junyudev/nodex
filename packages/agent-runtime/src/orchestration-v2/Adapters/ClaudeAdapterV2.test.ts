@@ -12011,6 +12011,221 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
+  const subagentUpdates = (
+    events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>,
+    taskId: string,
+  ) =>
+    events.flatMap((event) =>
+      event.type === "subagent.updated" && event.subagent.nativeTaskRef?.nativeId === taskId
+        ? [event.subagent]
+        : [],
+    );
+
+  // Claude resumes a finished subagent on its own when work it started ends.
+  it.effect("follows a subagent Claude resumes while the root turn is idle", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const TASK_ID = "task-idle-resume";
+        const TOOL_USE_ID = "toolu-idle-resume";
+        const harness = yield* makeWakeHarness;
+        const now = yield* DateTime.now;
+        const turn = (attemptId: string, providerTurnOrdinal: number, wake: boolean) =>
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now,
+            attemptId: RunAttemptId.make(attemptId),
+            text: wake ? "Background task completed." : "Research in the background.",
+            attachments: [],
+            providerTurnOrdinal,
+            ...(wake
+              ? ({ messageCreatedBy: "agent", messageCreationSource: "provider" } as const)
+              : {}),
+          });
+        const updates = () => subagentUpdates(harness.events, TASK_ID);
+        yield* harness.runtime.startTurn(turn("attempt-claude-idle-resume-1", 1, false));
+        for (const frame of [
+          makeSubagentTaskStartedFrame({
+            taskId: TASK_ID,
+            toolUseId: TOOL_USE_ID,
+            uuid: "00000000-0000-4000-8000-000000000c01",
+          }),
+          makeResultFrame({ uuid: "00000000-0000-4000-8000-000000000c02", result: "Started." }),
+        ]) {
+          yield* Queue.offer(harness.sdkMessages, frame);
+        }
+        yield* awaitUntil(() => harness.terminalEvents().length === 1, "launch turn terminal");
+
+        // Its end reaches its card while the root is idle, before any wake run.
+        yield* Queue.offer(
+          harness.sdkMessages,
+          makeSubagentNotificationFrame({
+            taskId: TASK_ID,
+            toolUseId: TOOL_USE_ID,
+            summary: "FIRST_DONE",
+            uuid: "00000000-0000-4000-8000-000000000c03",
+          }),
+        );
+        yield* awaitUntil(() => updates().at(-1)?.status === "completed", "first end");
+        yield* awaitUntil(() => harness.continuationRequests.length === 1, "first wake");
+        yield* harness.runtime.startTurn(turn("attempt-claude-idle-resume-2", 2, true));
+        yield* Queue.offer(
+          harness.sdkMessages,
+          makeResultFrame({ uuid: "00000000-0000-4000-8000-000000000c04", result: "Noted." }),
+        );
+        yield* awaitUntil(() => harness.terminalEvents().length === 2, "first wake terminal");
+
+        // Claude resumes it under its launch call; only a continuation run can follow it.
+        yield* Queue.offer(
+          harness.sdkMessages,
+          makeSubagentTaskStartedFrame({
+            taskId: TASK_ID,
+            toolUseId: TOOL_USE_ID,
+            uuid: "00000000-0000-4000-8000-000000000c05",
+          }),
+        );
+        yield* awaitUntil(() => harness.continuationRequests.length === 2, "resume wake");
+        const resumed = turn("attempt-claude-idle-resume-3", 3, true);
+        yield* harness.runtime.startTurn(resumed);
+        yield* awaitUntil(
+          () => updates().at(-1)?.status === "running" && updates().at(-1)?.runId === resumed.runId,
+          "resume followed by the continuation run",
+        );
+
+        // Claude opens no wake turn while the subagent works, so the run settles
+        // and the subagent keeps reaching its card through it.
+        yield* TestClock.adjust("2 minutes");
+        yield* awaitUntil(() => harness.terminalEvents().length === 3, "resume run settles");
+        assert.equal(harness.terminalEvents()[2]?.status, "completed");
+        for (const frame of [
+          ...makeSubagentAssistantFrames({
+            parentToolUseId: TOOL_USE_ID,
+            uuid: "00000000-0000-4000-8000-000000000c06",
+            text: "RESUMED_WORK",
+          }),
+          makeSubagentNotificationFrame({
+            taskId: TASK_ID,
+            toolUseId: TOOL_USE_ID,
+            summary: "SECOND_DONE",
+            uuid: "00000000-0000-4000-8000-000000000c07",
+          }),
+        ]) {
+          yield* Queue.offer(harness.sdkMessages, frame);
+        }
+        yield* awaitUntil(
+          () => updates().at(-1)?.status === "completed" && updates().length > 3,
+          "resumed end",
+        );
+        assert.equal(updates().at(-1)?.runId, resumed.runId);
+        assert.isTrue(
+          harness.events.some(
+            (event) =>
+              event.type === "message.updated" &&
+              event.message.threadId === updates()[0]?.childThreadId &&
+              event.message.text === "RESUMED_WORK",
+          ),
+        );
+        // Its end wakes the root again.
+        yield* awaitUntil(() => harness.continuationRequests.length === 3, "second wake");
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer, NodeServices.layer),
+        ),
+      ),
+    ),
+  );
+
+  it.effect("keeps a subagent ended when its buffered resume is overtaken by its end", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const TASK_ID = "task-overtaken-resume";
+        const TOOL_USE_ID = "toolu-overtaken-resume";
+        const harness = yield* makeWakeHarness;
+        const now = yield* DateTime.now;
+        const turn = (attemptId: string, providerTurnOrdinal: number, wake: boolean) =>
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now,
+            attemptId: RunAttemptId.make(attemptId),
+            text: wake ? "Background task completed." : "Keep going.",
+            attachments: [],
+            providerTurnOrdinal,
+            ...(wake
+              ? ({ messageCreatedBy: "agent", messageCreationSource: "provider" } as const)
+              : {}),
+          });
+        const updates = () => subagentUpdates(harness.events, TASK_ID);
+        yield* harness.runtime.startTurn(turn("attempt-claude-overtaken-1", 1, false));
+        for (const frame of [
+          makeSubagentTaskStartedFrame({
+            taskId: TASK_ID,
+            toolUseId: TOOL_USE_ID,
+            uuid: "00000000-0000-4000-8000-000000000d01",
+          }),
+          makeResultFrame({ uuid: "00000000-0000-4000-8000-000000000d02", result: "Started." }),
+        ]) {
+          yield* Queue.offer(harness.sdkMessages, frame);
+        }
+        yield* awaitUntil(() => harness.terminalEvents().length === 1, "launch turn terminal");
+
+        // It ends and Claude resumes it while the root is idle; the wake run is still queued.
+        for (const frame of [
+          makeSubagentNotificationFrame({
+            taskId: TASK_ID,
+            toolUseId: TOOL_USE_ID,
+            summary: "FIRST_DONE",
+            uuid: "00000000-0000-4000-8000-000000000d03",
+          }),
+          makeSubagentTaskStartedFrame({
+            taskId: TASK_ID,
+            toolUseId: TOOL_USE_ID,
+            uuid: "00000000-0000-4000-8000-000000000d04",
+          }),
+        ]) {
+          yield* Queue.offer(harness.sdkMessages, frame);
+        }
+        yield* awaitUntil(() => harness.continuationRequests.length === 1, "wake requested");
+
+        // A person's turn runs first, and the resumed subagent ends during it.
+        yield* harness.runtime.startTurn(turn("attempt-claude-overtaken-2", 2, false));
+        for (const frame of [
+          makeSubagentNotificationFrame({
+            taskId: TASK_ID,
+            toolUseId: TOOL_USE_ID,
+            summary: "SECOND_DONE",
+            uuid: "00000000-0000-4000-8000-000000000d05",
+          }),
+          makeResultFrame({ uuid: "00000000-0000-4000-8000-000000000d06", result: "Done." }),
+        ]) {
+          yield* Queue.offer(harness.sdkMessages, frame);
+        }
+        yield* awaitUntil(() => harness.terminalEvents().length === 2, "person turn terminal");
+        assert.equal(updates().at(-1)?.status, "completed");
+        const endedAt = updates().length;
+
+        // The queued wake run drains what is left, and the resume it held is gone.
+        yield* harness.runtime.startTurn(turn("attempt-claude-overtaken-3", 3, true));
+        yield* Queue.offer(
+          harness.sdkMessages,
+          makeResultFrame({ uuid: "00000000-0000-4000-8000-000000000d07", result: "Noted." }),
+        );
+        yield* awaitUntil(() => harness.terminalEvents().length === 3, "wake terminal");
+        assert.deepEqual(
+          updates()
+            .slice(endedAt)
+            .map((subagent) => subagent.status),
+          [],
+        );
+        assert.equal(updates().at(-1)?.status, "completed");
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer, NodeServices.layer),
+        ),
+      ),
+    ),
+  );
+
   it.effect("ends a subagent's open call when the CLI exits while the root turn is idle", () =>
     Effect.scoped(
       Effect.gen(function* () {
