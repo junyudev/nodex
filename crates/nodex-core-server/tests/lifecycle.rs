@@ -572,7 +572,15 @@ fn concurrent_launchers_reuse_one_authenticated_profile_core() {
     let properties = database_read["payload"]["value"]["properties"]["items"]
         .as_array()
         .expect("Database properties");
-    assert_eq!(properties.len(), 9);
+    // Nine Source Properties, then the work-backed Assignee and Owner every Source lists.
+    assert_eq!(properties.len(), 11);
+    assert_eq!(
+        properties[9..]
+            .iter()
+            .map(|property| property["property_id"].as_str())
+            .collect::<Vec<_>>(),
+        [Some("assignee"), Some("owner")]
+    );
     assert!(properties.iter().any(|property| {
         property["property_id"] == "blocked_by"
             && property["name"] == "Waits for"

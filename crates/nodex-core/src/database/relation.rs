@@ -22,6 +22,8 @@ pub(crate) const MAX_RELATION_TARGETS: usize = 10_000;
 pub(crate) const MAX_RELATION_PATCH_TARGETS: usize = 100;
 pub(crate) const MAX_RELATION_WINDOW: usize = 100;
 pub(crate) const RELATION_PREVIEW_TARGETS: usize = 3;
+/// Agents read Relation values as data, so their rows carry more targets than a card preview.
+pub(crate) const AGENT_RELATION_TARGETS: usize = 25;
 const MAX_RELATION_CANDIDATE_QUERY_BYTES: usize = 512;
 const MAX_TASK_PARENT_RUN: usize = 4_096;
 const MAX_TASK_PARENT_ROWS: usize = 100_000;

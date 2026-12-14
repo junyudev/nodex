@@ -205,10 +205,7 @@ pub(crate) fn hydrate_summaries(
         let page_work = agents.get(&row.page_id).map(|(work, revision)| {
             // Owner and Assignee project the Page's work, so they share its revision,
             // exactly as single-Page projections report them.
-            for (property_id, value) in [
-                ("owner", json!({"kind":"member","member_id":work.owner})),
-                ("assignee", json!(work.assignee)),
-            ] {
+            for (property_id, value) in super::page_work_fields::values(work) {
                 row.database_values.insert(property_id.into(), value);
                 row.database_value_revisions
                     .insert(property_id.into(), *revision);

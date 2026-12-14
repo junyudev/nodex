@@ -1,7 +1,6 @@
 import { viewLabel } from "@/lib/database-labels";
 import { useDebouncedValue } from "@/lib/use-debounced-value";
 import { FormattedMessage, useIntl } from "@/lib/i18n";
-import { useMembers } from "@/lib/members-runtime";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { hashKey, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -203,7 +202,6 @@ export function WorkbenchDatabaseViewSurface({
 }) {
   const intl = useIntl();
   const queryClient = useQueryClient();
-  const members = useMembers();
   const searchInputRef = useRef<HTMLInputElement>(null);
   const inFlightScopesRef = useRef({
     key: null as readonly unknown[] | null,
@@ -318,13 +316,12 @@ export function WorkbenchDatabaseViewSurface({
     () =>
       mergedWindow
         ? buildDatabaseViewWindowRenderModel(mergedWindow, {
-            members: members.data,
             windowKey: JSON.stringify(
               [...windowsByScope].map(([key, windows]) => [key, windows.length]),
             ),
           })
         : undefined,
-    [mergedWindow, windowsByScope, members.data],
+    [mergedWindow, windowsByScope],
   );
   useWorkbenchDatabaseViewPresentation(workbenchPresentation, model?.databaseViewId ?? null);
   const mutationHistory = useDatabaseViewMutationHistory(model);

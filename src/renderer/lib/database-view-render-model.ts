@@ -43,7 +43,6 @@ const ESTIMATES = new Set<Estimate>(["xs", "s", "m", "l", "xl"]);
 
 export interface DatabaseViewRenderModel {
   readonly search?: DatabaseViewWindowSnapshot["search"];
-  readonly members?: readonly Member[];
   readonly boundedRead?: DatabasePromotionReadEvidence | null;
   readonly routingContext: DatabaseViewRoutingContext;
   readonly libraryId: string;
@@ -450,7 +449,7 @@ export const withEffectiveDatabaseView = (
       query,
       effective.presentation.group?.propertyId ?? null,
       true,
-      model.members,
+      [],
       intl,
     ),
     query,
@@ -506,7 +505,6 @@ export const withPublishedDatabaseViewDefinition = (
             query,
             query.view.config.presentation.group?.propertyId ?? null,
             true,
-            model.members,
           ),
         }),
     query,
@@ -558,7 +556,6 @@ export const buildDatabaseViewWindowRenderModel = (
   options: {
     readonly windowKey?: string;
     readonly boundedRead?: DatabasePromotionReadEvidence | null;
-    readonly members?: readonly Member[];
   } = {},
 ): DatabaseViewRenderModel => {
   const model = buildDatabaseViewRenderModel({
@@ -572,13 +569,11 @@ export const buildDatabaseViewWindowRenderModel = (
   });
   return {
     ...model,
-    members: options.members,
     search: window.search,
     columns: buildDatabaseViewColumns(
       model.query,
       model.query.view.config.presentation.group?.propertyId ?? null,
       model.query.view.config.presentation.display.showEmptyGroups,
-      options.members,
     ),
     boundedRead:
       options.boundedRead !== undefined

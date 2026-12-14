@@ -852,7 +852,7 @@ describe("CoreClient over a private local endpoint", () => {
       expect(agentDatabaseQuery.value).toMatchObject({
         kind: "agent_data_source_query",
         value: {
-          data_source_id: dataSourceId,
+          data_source: { data_source_id: dataSourceId },
           rows: {
             items: [
               {

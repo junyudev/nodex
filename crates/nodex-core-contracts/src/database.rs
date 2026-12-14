@@ -965,10 +965,10 @@ pub enum DatabaseReadValue {
         value: DatabaseDataSourceQueryWindow,
     },
     AgentDataSourceQuery {
-        value: DatabaseDataSourceQueryWindow,
+        value: Box<DatabaseAgentQuery>,
     },
     AgentViewQuery {
-        value: DatabaseViewWindow,
+        value: Box<DatabaseAgentQuery>,
     },
     ViewWindow {
         value: DatabaseViewWindow,
@@ -1257,6 +1257,36 @@ pub struct DatabaseViewGroupSummary {
 }
 
 pub const MAX_VIEW_GROUP_SUMMARIES: usize = 200;
+
+/// One snapshot of an Agent Database query: its rows and what an Agent needs to read them.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, ToSchema)]
+pub struct DatabaseAgentQuery {
+    pub database: DatabaseContainerRecord,
+    pub data_source: DatabaseDataSourceRecord,
+    /// The saved View a View query executed; absent for a Data Source query.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view: Option<DatabaseViewRecord>,
+    /// Exactly the projected Properties, in descriptor order.
+    pub properties: Vec<DatabaseAgentProperty>,
+    pub projection: ProjectionSnapshotAuthority,
+    /// Rows carry exactly the projected values; a Relation value holds up to 25 targets.
+    pub rows: CollectionWindow<DatabaseRowSummary>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, ToSchema)]
+pub struct DatabaseAgentProperty {
+    pub property_id: String,
+    pub name: String,
+    pub schema: DatabasePropertySchema,
+    /// A Select-like Property's options in order; empty for other kinds.
+    pub options: Vec<DatabaseAgentOption>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+pub struct DatabaseAgentOption {
+    pub id: String,
+    pub name: String,
+}
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize, ToSchema)]
 pub struct DatabaseViewContext {

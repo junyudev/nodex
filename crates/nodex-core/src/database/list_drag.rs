@@ -552,7 +552,7 @@ fn property_adoption(
         let Some((property_id, target_key)) = property_id.zip(target_key) else {
             continue;
         };
-        if matches!(property_id, "owner" | "assignee") {
+        if super::page_work_fields::is_page_work_field(property_id) {
             let stays_in_group = sources.concrete.iter().all(|occurrence| {
                 let key = if primary_axis {
                     &occurrence.group_key

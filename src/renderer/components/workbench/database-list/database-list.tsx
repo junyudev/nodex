@@ -1,7 +1,12 @@
 import { useDebouncedValue } from "@/lib/use-debounced-value";
 import { DatabaseViewSearchNotice } from "../database-view-search-evidence";
 import { defineMessages, useIntl, type IntlShape } from "@/lib/i18n";
-import { pageAssigneeFromGroupKey, pageAssigneeName } from "../../../../shared/work-graph";
+import {
+  pageAssigneeFromGroupKey,
+  pageAssigneeName,
+  type Member,
+} from "../../../../shared/work-graph";
+import { useMembers } from "@/lib/members-runtime";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
 import { useDatabasePromotionPresentation } from "@/lib/database-promotion-presentation";
 import {
@@ -324,6 +329,7 @@ const availableListFields = (
 const groupLabel = (
   intl: IntlShape,
   model: DatabaseViewRenderModel,
+  members: readonly Member[],
   propertyId: string | undefined,
   key: string | null,
 ): string => {
@@ -331,14 +337,7 @@ const groupLabel = (
     (candidate) => candidate.lifecycle === "active" && candidate.propertyId === propertyId,
   );
   if (property?.valueType === "assignment") {
-    const assignee = pageAssigneeFromGroupKey(key);
-    if (assignee?.kind === "member") {
-      return (
-        model.members?.find((member) => member.id === assignee.member_id)?.display_name ??
-        intl.formatMessage({ id: "database.databaseList.member", defaultMessage: "Member" })
-      );
-    }
-    return pageAssigneeName(assignee, model.members);
+    return pageAssigneeName(pageAssigneeFromGroupKey(key), members, intl.formatMessage);
   }
   const option = property
     ? readDatabasePropertyOptions(property).find((candidate) => candidate.id === key)
@@ -432,6 +431,8 @@ const projectListPresentation = (
   authorityRows: readonly DatabaseListProjectionRow[],
 ) => window.presentationOwner.projectRows(rows, authorityRows, window.rows);
 
+const NO_MEMBERS: readonly Member[] = [];
+
 export function DatabaseList({
   workbenchContent,
   model,
@@ -457,6 +458,7 @@ export function DatabaseList({
   onRemovePageChatRelation,
 }: DatabaseListProps) {
   const intl = useIntl();
+  const members = useMembers().data ?? NO_MEMBERS;
   const scrollStateKey = providedScrollStateKey ?? `database-view:${model.databaseViewId}:list`;
   const mutationHistory = useDatabaseViewMutationHistory(model, providedMutationHistory);
   const hiddenStructuralPageIds = useHiddenDatabasePageIds({
@@ -555,17 +557,18 @@ export function DatabaseList({
       model.query,
       presentation.group?.propertyId ?? null,
       listConfig.showEmptyGroups,
-      model.members,
+      members,
       intl,
     );
     const labeled = projected.map((column): DatabaseViewRenderColumn => ({
       ...column,
-      name: groupLabel(intl, model, presentation.group?.propertyId, column.groupKey),
+      name: groupLabel(intl, model, members, presentation.group?.propertyId, column.groupKey),
     }));
     return presentation.groupDirection === "desc" ? labeled.reverse() : labeled;
   }, [
     intl,
     listConfig.showEmptyGroups,
+    members,
     model,
     presentation.group?.propertyId,
     presentation.groupDirection,
@@ -618,13 +621,15 @@ export function DatabaseList({
         properties: model.query.properties,
         conditionalColors: presentation.conditionalColors,
         collapsedOccurrenceKeys,
-        groupLabel: (key) => groupLabel(intl, model, presentation.group?.propertyId, key),
-        subgroupLabel: (key) => groupLabel(intl, model, presentation.subgroup?.propertyId, key),
+        groupLabel: (key) => groupLabel(intl, model, members, presentation.group?.propertyId, key),
+        subgroupLabel: (key) =>
+          groupLabel(intl, model, members, presentation.subgroup?.propertyId, key),
       }),
     [
       collapsedOccurrenceKeys,
       coreWindow.rows,
       intl,
+      members,
       model,
       presentation.group?.propertyId,
       presentation.conditionalColors,
@@ -647,14 +652,17 @@ export function DatabaseList({
             properties: model.query.properties,
             conditionalColors: presentation.conditionalColors,
             collapsedOccurrenceKeys: new Set(),
-            groupLabel: (key) => groupLabel(intl, model, presentation.group?.propertyId, key),
-            subgroupLabel: (key) => groupLabel(intl, model, presentation.subgroup?.propertyId, key),
+            groupLabel: (key) =>
+              groupLabel(intl, model, members, presentation.group?.propertyId, key),
+            subgroupLabel: (key) =>
+              groupLabel(intl, model, members, presentation.subgroup?.propertyId, key),
           }).rows
         : clientProjection,
     [
       usesWindow,
       coreWindow.rows,
       intl,
+      members,
       model,
       presentation.conditionalColors,
       presentation.group?.propertyId,
@@ -2190,6 +2198,7 @@ export function DatabaseList({
                               {groupLabel(
                                 intl,
                                 model,
+                                members,
                                 presentation.subgroup?.propertyId,
                                 item.subgroupKey,
                               )}
@@ -2205,6 +2214,7 @@ export function DatabaseList({
                   const resolvedGroupLabel = groupLabel(
                     intl,
                     model,
+                    members,
                     presentation.group?.propertyId,
                     item.groupKey,
                   );

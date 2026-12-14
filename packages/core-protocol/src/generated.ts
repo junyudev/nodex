@@ -3396,6 +3396,28 @@ export interface components {
             readonly projection_property_ids?: readonly string[] | null;
             readonly sort: readonly components["schemas"]["DatabaseViewSort"][];
         };
+        readonly DatabaseAgentOption: {
+            readonly id: string;
+            readonly name: string;
+        };
+        readonly DatabaseAgentProperty: {
+            readonly name: string;
+            /** @description A Select-like Property's options in order; empty for other kinds. */
+            readonly options: readonly components["schemas"]["DatabaseAgentOption"][];
+            readonly property_id: string;
+            readonly schema: components["schemas"]["DatabasePropertySchema"];
+        };
+        /** @description One snapshot of an Agent Database query: its rows and what an Agent needs to read them. */
+        readonly DatabaseAgentQuery: {
+            readonly data_source: components["schemas"]["DatabaseDataSourceRecord"];
+            readonly database: components["schemas"]["DatabaseContainerRecord"];
+            readonly projection: components["schemas"]["ProjectionSnapshotAuthority"];
+            /** @description Exactly the projected Properties, in descriptor order. */
+            readonly properties: readonly components["schemas"]["DatabaseAgentProperty"][];
+            /** @description Rows carry exactly the projected values; a Relation value holds up to 25 targets. */
+            readonly rows: components["schemas"]["CollectionWindow_DatabaseRowSummary"];
+            readonly view?: components["schemas"]["DatabaseViewRecord"] | null;
+        };
         readonly DatabaseAgentViewQuery: {
             readonly authorization: components["schemas"]["AgentExecutionAuthorization"];
             readonly cursor?: string | null;
@@ -14943,11 +14965,11 @@ export interface components {
                 } | {
                     /** @enum {string} */
                     readonly kind: "agent_data_source_query";
-                    readonly value: components["schemas"]["DatabaseDataSourceQueryWindow"];
+                    readonly value: components["schemas"]["DatabaseAgentQuery"];
                 } | {
                     /** @enum {string} */
                     readonly kind: "agent_view_query";
-                    readonly value: components["schemas"]["DatabaseViewWindow"];
+                    readonly value: components["schemas"]["DatabaseAgentQuery"];
                 } | {
                     /** @enum {string} */
                     readonly kind: "view_window";

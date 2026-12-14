@@ -215,15 +215,26 @@ pub(super) fn view_window(
     )
 }
 
-pub(super) fn agent_view_window(
+/// Rows of one query with the exact Property set they project. Values are not hydrated yet.
+pub(super) struct ProjectedWindow {
+    pub database_id: String,
+    pub data_source_id: String,
+    pub view_id: Option<String>,
+    pub projection: ProjectionSnapshotAuthority,
+    pub property_ids: BTreeSet<String>,
+    pub rows: CollectionWindow<DatabaseRowSummary>,
+}
+
+/// A saved View's rows for an Agent, projecting the requested Properties or all of them.
+pub(super) fn agent_view_rows(
     connection: &Connection,
     library_id: &str,
     view_id: &str,
     projection_property_ids: Option<&[String]>,
     read: ViewWindowRead<'_>,
-) -> Result<DatabaseViewWindow, StoreError> {
+) -> Result<ProjectedWindow, StoreError> {
     let view = resolve_view(connection, library_id, view_id)?;
-    let projection_property_ids = resolve_agent_projection_property_ids(
+    let property_ids = resolve_agent_projection_property_ids(
         connection,
         &view.data_source_id,
         projection_property_ids,
@@ -236,29 +247,37 @@ pub(super) fn agent_view_window(
         read.project_id,
         &view,
     )?;
-    view_window_for_projecting(
+    let rows = row_window_for(
         connection,
         library_id,
         read.commit_head,
         &view,
         read.window,
         None,
+        &property_ids,
+    )?;
+    Ok(ProjectedWindow {
+        database_id: view.database_id,
+        data_source_id: view.data_source_id,
+        view_id: Some(view.view_id),
         projection,
-        &projection_property_ids,
-    )
+        property_ids,
+        rows,
+    })
 }
 
-pub(super) fn data_source_window(
+/// A transient Data Source query's rows, projecting the requested Properties or all of them.
+pub(super) fn data_source_rows(
     connection: &Connection,
     library_id: &str,
     data_source_id: &str,
     query: &DatabaseDataSourceQuery,
     read: ViewWindowRead<'_>,
-) -> Result<DatabaseDataSourceQueryWindow, StoreError> {
+) -> Result<ProjectedWindow, StoreError> {
     let project_id = read.project_id;
     let view =
         resolve_data_source_query(connection, library_id, project_id, data_source_id, query)?;
-    let projection_property_ids = resolve_agent_projection_property_ids(
+    let property_ids = resolve_agent_projection_property_ids(
         connection,
         data_source_id,
         query.projection_property_ids.as_deref(),
@@ -278,13 +297,39 @@ pub(super) fn data_source_window(
         &view,
         read.window,
         None,
-        &projection_property_ids,
+        &property_ids,
     )?;
-    Ok(DatabaseDataSourceQueryWindow {
+    Ok(ProjectedWindow {
         database_id: view.database_id,
         data_source_id: view.data_source_id,
+        view_id: None,
         projection,
+        property_ids,
         rows,
+    })
+}
+
+pub(super) fn data_source_window(
+    connection: &Connection,
+    library_id: &str,
+    data_source_id: &str,
+    query: &DatabaseDataSourceQuery,
+    read: ViewWindowRead<'_>,
+) -> Result<DatabaseDataSourceQueryWindow, StoreError> {
+    let mut window = data_source_rows(connection, library_id, data_source_id, query, read)?;
+    super::relation_projection::hydrate_projected_rows(
+        connection,
+        library_id,
+        &window.data_source_id,
+        &window.property_ids,
+        super::relation::RELATION_PREVIEW_TARGETS,
+        &mut window.rows.items,
+    )?;
+    Ok(DatabaseDataSourceQueryWindow {
+        database_id: window.database_id,
+        data_source_id: window.data_source_id,
+        projection: window.projection,
+        rows: window.rows,
     })
 }
 
@@ -780,7 +825,7 @@ fn list_group_values(
     .map_err(|_| invalid("Database List group memberships cannot be encoded"))?;
     let mut values = BTreeMap::new();
     for property_id in property_ids {
-        if matches!(property_id, "owner" | "assignee") {
+        if super::page_work_fields::is_page_work_field(property_id) {
             let expression = group_expression(
                 &ViewGroup {
                     property_id: property_id.to_owned(),
@@ -3357,7 +3402,7 @@ fn resolve_agent_projection_property_ids(
         )?
         .query_map([data_source_id], |row| row.get::<_, String>(0))?
         .collect::<rusqlite::Result<BTreeSet<_>>>()?;
-    active.extend(["owner".to_owned(), "assignee".to_owned()]);
+    active.extend(super::page_work_fields::IDS.map(str::to_owned));
     if active
         .iter()
         .any(|property_id| !super::property_semantics::is_canonical_property_id(property_id))
@@ -3381,8 +3426,16 @@ fn resolve_agent_projection_property_ids(
     {
         return Err(invalid("Agent query Property ID is not canonical"));
     }
-    if !requested.is_subset(&active) {
-        return Err(not_found("Agent query references an unavailable Property"));
+    let unavailable = requested.difference(&active).cloned().collect::<Vec<_>>();
+    if !unavailable.is_empty() {
+        return Err(StoreError::new(
+            StoreErrorCode::NotFound,
+            format!(
+                "This Data Source has no active Property {}",
+                unavailable.join(", ")
+            ),
+            false,
+        ));
     }
     Ok(requested)
 }
@@ -3414,10 +3467,8 @@ fn refresh_effective_presentation(
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    properties.extend([
-        ("owner".to_owned(), "assignment".to_owned()),
-        ("assignee".to_owned(), "assignment".to_owned()),
-    ]);
+    properties
+        .extend(super::page_work_fields::IDS.map(|id| (id.to_owned(), "assignment".to_owned())));
     if !view.task_status_capable {
         super::view_contract::remove_workflow_status(&mut view.config);
     }
@@ -4022,12 +4073,12 @@ fn grouped_property_reads(
             });
         };
         if !view.search_has_exact_heads()
-            || matches!(group.property_id.as_str(), "owner" | "assignee")
+            || super::page_work_fields::is_page_work_field(group.property_id.as_str())
         {
             let key = group_expression(group, parameters)?;
             let list_value = if !list_values {
                 "NULL".into()
-            } else if matches!(group.property_id.as_str(), "owner" | "assignee") {
+            } else if super::page_work_fields::is_page_work_field(group.property_id.as_str()) {
                 format!("json_quote({key})")
             } else {
                 canonical_property_value_json_expression(&group.property_id, parameters)?
@@ -4071,7 +4122,7 @@ fn group_expression(
 }
 
 fn group_key_expression(property_id: &str, raw_json: &str) -> String {
-    if matches!(property_id, "owner" | "assignee") {
+    if super::page_work_fields::is_page_work_field(property_id) {
         return format!(
             "CASE json_extract({raw_json},'$.kind') WHEN 'member' THEN 'member:' || json_extract({raw_json},'$.member_id') WHEN 'agent' THEN 'agent:' || json_array(json_extract({raw_json},'$.instance_id'),json_extract({raw_json},'$.model')) END"
         );
@@ -4248,7 +4299,7 @@ fn sort_components(
             ViewSortField::Created => "model.created_at".to_owned(),
             ViewSortField::Property { property_id } => {
                 let raw_json = canonical_property_value_json_expression(property_id, parameters)?;
-                if matches!(property_id.as_str(), "owner" | "assignee") {
+                if super::page_work_fields::is_page_work_field(property_id.as_str()) {
                     assignment_display_expression(&raw_json)
                 } else {
                     format!("json_extract({raw_json}, '$')")
@@ -4369,7 +4420,7 @@ fn compile_filter(
                 ),
             );
             let expected_scalar = format!("json_extract({expected}, '$')");
-            if matches!(property_id.as_str(), "owner" | "assignee") {
+            if super::page_work_fields::is_page_work_field(property_id.as_str()) {
                 let equal = format!(
                     "(json_extract({raw_json},'$.kind') IS json_extract({expected},'$.kind') AND json_extract({raw_json},'$.member_id') IS json_extract({expected},'$.member_id') AND json_extract({raw_json},'$.instance_id') IS json_extract({expected},'$.instance_id') AND json_extract({raw_json},'$.model') IS json_extract({expected},'$.model') AND json_extract({raw_json},'$.effort') IS json_extract({expected},'$.effort'))"
                 );
@@ -4580,11 +4631,8 @@ fn canonical_property_value_json_expression(
     property_id: &str,
     parameters: &mut Vec<SqlValue>,
 ) -> Result<String, StoreError> {
-    if property_id == "owner" {
-        return Ok("(SELECT json_object('kind','member','member_id',json_extract(work.value_json,'$.owner')) FROM block_properties work WHERE work.block_id=membership.page_block_id AND work.property_key='work')".to_owned());
-    }
-    if property_id == "assignee" {
-        return Ok("(SELECT json_quote(json_extract(work.value_json,'$.assignee')) FROM block_properties work WHERE work.block_id=membership.page_block_id AND work.property_key='work')".to_owned());
+    if let Some(expression) = super::page_work_fields::value_sql(property_id) {
+        return Ok(expression.to_owned());
     }
     validate_property_id(property_id)?;
     let property = bind(parameters, SqlValue::Text(property_id.to_owned()));
