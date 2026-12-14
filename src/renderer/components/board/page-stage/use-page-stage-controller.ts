@@ -1,4 +1,5 @@
 import { getIntl } from "@/lib/i18n";
+import { toast } from "@/components/ui/toast";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import {
@@ -133,6 +134,15 @@ function buildPageStageSessionSnapshot(
   };
 }
 
+function reportUnsavedMetadata(): void {
+  toast.danger(
+    getIntl().formatMessage({
+      id: "board.usePageStageProperties.saveFailed",
+      defaultMessage: "Couldn’t save this property. Try again.",
+    }),
+  );
+}
+
 /** Keep each saving claim until its command settles, including synchronous rejection. */
 async function runPageStageSavingCommand(
   beginSaving: () => () => void,
@@ -243,10 +253,21 @@ export function usePageStageController(
     }
     return result;
   };
+  /** Saves a metadata edit the Page already shows; one Core refuses returns, and says so. */
   const saveProperty = (updates: Partial<PageInput>) => {
     if (!page) return;
     const endSaving = beginSaving();
-    void runUpdate(page.id, updates).finally(endSaving);
+    void runUpdate(page.id, updates)
+      .then(
+        (result) => {
+          if (result.status !== "updated") reportUnsavedMetadata();
+        },
+        (error: unknown) => {
+          console.error("[page-metadata:save]", error);
+          reportUnsavedMetadata();
+        },
+      )
+      .finally(endSaving);
   };
 
   const schedulePage =

@@ -23,11 +23,11 @@ import { createUuidV7 } from "../../../shared/uuid-v7";
 import { PageStage } from "./workbench-page-stage";
 import { PageStageLoadingFrame } from "../board/page-stage/frame";
 import { type ReadyPageBlockDocumentDescriptor } from "../../lib/owned-block-document";
-import { projectPageDetailToStageModel } from "../../lib/page-stage-page";
 import {
-  commitPageDetailMetadataPatch,
-  commitPageDetailPropertyEdit,
-} from "../../lib/page-detail-metadata-runtime";
+  projectPageDetailToStageModel,
+  type PageStageMetadataMutationResult,
+} from "../../lib/page-stage-page";
+import { usePageDetailPresentation } from "../../lib/page-detail-presentation";
 import type { DatabaseId } from "../../../shared/database-identities";
 import { queryKeys } from "../../lib/query-keys";
 import { invalidateExactQuery } from "../../lib/query-invalidation";
@@ -162,10 +162,13 @@ export function WorkbenchPageSurface({
         }
       : undefined,
   );
+  // The Stage shows its own metadata edits at once; the detail read confirms them.
+  const presentation = usePageDetailPresentation(pageId, detail.data);
+  const presentedDetail = presentation.detail;
   const stagePage = useMemo(() => {
-    if (!detail.data) return null;
-    return projectPageDetailToStageModel(detail.data);
-  }, [detail.data]);
+    if (!presentedDetail) return null;
+    return projectPageDetailToStageModel(presentedDetail);
+  }, [presentedDetail]);
   // A Page created a moment ago opens ready to be named; reopening one never moves focus.
   const focusTitle = useConsumePageTitleFocus(pageId, Boolean(stagePage && document.data));
 
@@ -285,6 +288,11 @@ export function WorkbenchPageSurface({
       ? document.data
       : null;
   const refreshProperties = () => invalidateExactQuery(queryClient, detailQueryKey);
+  // A commit's projection refreshes the detail; an edit Core refused reads what it has instead.
+  const refreshUnlessUpdated = (result: PageStageMetadataMutationResult) => {
+    if (result.status !== "updated") void refreshProperties();
+    return result;
+  };
   const openBeside = { kind: "same-group", sourceSurfaceId: surfaceId } as const;
   return (
     <PageStage
@@ -391,27 +399,27 @@ export function WorkbenchPageSurface({
             }
           : undefined
       }
-      onUpdate={async (targetPageId, patch) => {
-        const result = await commitPageDetailMetadataPatch({
-          executionProjectId: execution.executionProjectId,
-          pageId: targetPageId,
-          operationId: createUuidV7(),
-          clientSessionId: surfaceId,
-          patch,
-        });
-        await refreshProperties();
-        return result;
-      }}
-      onUpdateProperty={async (targetPageId, propertyId, edit) => {
-        const result = await commitPageDetailPropertyEdit({
-          pageId: targetPageId,
-          propertyId,
-          edit,
-          operationId: createUuidV7(),
-        });
-        await refreshProperties();
-        return result;
-      }}
+      onUpdate={async (targetPageId, patch) =>
+        refreshUnlessUpdated(
+          await presentation.store.updateMetadata({
+            executionProjectId: execution.executionProjectId,
+            pageId: targetPageId,
+            operationId: createUuidV7(),
+            clientSessionId: surfaceId,
+            patch,
+          }),
+        )
+      }
+      onUpdateProperty={async (targetPageId, propertyId, edit) =>
+        refreshUnlessUpdated(
+          await presentation.store.editProperty({
+            pageId: targetPageId,
+            propertyId,
+            edit,
+            operationId: createUuidV7(),
+          }),
+        )
+      }
       onRefreshProperties={refreshProperties}
       onDelete={async (targetPageId) => {
         const result = await commitPageLifecycleIntent({

@@ -33,7 +33,10 @@ export interface DatabaseViewOperationProjection {
   readonly acknowledge?: (receipt: Pick<DatabaseApplyReceiptV2, "committedRevisions">) => void;
 }
 
-const inputValue = (input: DatabasePropertyValueInputV2): DatabaseJsonValue => {
+/** The stored value a Data Source value edit writes. */
+export const databasePropertyInputValue = (
+  input: DatabasePropertyValueInputV2,
+): DatabaseJsonValue => {
   if (input.kind === "empty") return null;
   if (input.kind === "select") return input.optionId;
   if (input.kind === "multi_select") return [...new Set(input.optionIds)].sort();
@@ -142,7 +145,7 @@ export const compileDatabaseViewOperationProjection = (
           supported = false;
           continue;
         }
-        values.push({ ...edit, value: inputValue(edit.edit.value) });
+        values.push({ ...edit, value: databasePropertyInputValue(edit.edit.value) });
       }
       continue;
     }
@@ -161,7 +164,7 @@ export const compileDatabaseViewOperationProjection = (
       values.push(
         ...operation.recipe.propertyStates.map((state) => ({
           ...state.address,
-          value: inputValue(state.beforeValue),
+          value: databasePropertyInputValue(state.beforeValue),
         })),
       );
       positions.push(

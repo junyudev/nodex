@@ -6,7 +6,11 @@ import type {
   BlockPropertyMutationCommandResultV2,
   LibraryBlockPropertyMutationRequestV2,
 } from "../../shared/block-property-mutations-v2";
-import { stableStringifyBlockPropertyJsonV2 } from "../../shared/block-property-mutations-v2";
+import {
+  stableStringifyBlockPropertyJsonV2,
+  type BlockPropertyMutationFieldResultV2,
+} from "../../shared/block-property-mutations-v2";
+import { createUuidV7 } from "../../shared/uuid-v7";
 import {
   parseDataSourceId,
   parseDataSourceOptionId,
@@ -62,6 +66,17 @@ export interface PageMetadataCommitCursor {
 export interface PageDetailMetadataMutationEnvelope {
   readonly result: PageStageMetadataMutationResult;
   readonly commitCursor: PageMetadataCommitCursor | null;
+  /**
+   * The revisions Core committed, keyed `value:<source>:<membership>:<property>` for Data Source
+   * values and `intrinsic:<page>:<key>` for intrinsic properties, when its receipt reports them.
+   */
+  readonly committedRevisions?: Readonly<Record<string, number>>;
+}
+
+/** What one metadata edit writes, compiled against a Page detail. */
+export interface PageDetailMetadataPlan {
+  readonly operations: readonly PagePropertyValueOperation[];
+  readonly fields: readonly BlockPropertyFieldMutationV2[];
 }
 
 export interface PageDetailMetadataRuntimeDependencies {
@@ -443,8 +458,52 @@ type MetadataCommitInput = {
   readonly operationId: string;
   readonly clientSessionId?: string;
   readonly patch: MetadataPatch;
+  /**
+   * The Page detail the window already holds. The edit compiles against it without a read; when
+   * Core reports that it trailed a newer write, the edit compiles once more against a fresh read.
+   */
+  readonly detail?: LibraryPageDetail | null;
   readonly dependencies?: PageDetailMetadataRuntimeDependencies;
 };
+
+/** Compiles a metadata patch into the Data Source edits and intrinsic writes it makes. */
+export const compilePageDetailMetadataPatch = (
+  detail: PageDetailMetadataSource,
+  input: MetadataPatch,
+): PageDetailMetadataPlan => {
+  let patch = input;
+  if (Object.hasOwn(patch, "assignee")) {
+    const current = parsePageWork(
+      detail.intrinsicProperties.find((property) => property.key === "work")?.value ?? null,
+    );
+    if (!current) throw new TypeError("Page work is absent");
+    if (Object.hasOwn(patch, "pageWork"))
+      throw new TypeError("Set Assignee through one Page work edit");
+    const { assignee, ...rest } = patch;
+    patch = {
+      ...rest,
+      pageWork: withPageAssignee(current, parsePageAssignee(assignee ?? null)),
+    };
+  }
+  return {
+    operations: compileDataSourceFields(detail, patch),
+    fields: compileIntrinsicFields(detail, patch),
+  };
+};
+
+const committedRevisionsOf = (
+  receipt:
+    | { readonly committedRevisions: Readonly<Record<string, number>> }
+    | { readonly fields: readonly BlockPropertyMutationFieldResultV2[] },
+): Readonly<Record<string, number>> =>
+  "committedRevisions" in receipt
+    ? receipt.committedRevisions
+    : Object.fromEntries(
+        receipt.fields.map((field) => [
+          `intrinsic:${field.blockId}:${field.propertyKey}`,
+          field.revision,
+        ]),
+      );
 
 export const commitPageDetailMetadataPatchWithReceipt = async (
   input: MetadataCommitInput,
@@ -460,24 +519,31 @@ export const commitPageDetailMetadataPatchWithReceipt = async (
   if (changesExecution && !executionProjectId) {
     throw new TypeError("Page execution settings require an explicit Project context");
   }
-  const detail = await dependencies.readDetail(input.pageId);
+  const held = input.detail ?? null;
+  const detail = held ?? (await dependencies.readDetail(input.pageId));
   if (!detail) return mutationEnvelope({ status: "not_found" });
-  let patch = input.patch;
-  if (Object.hasOwn(patch, "assignee")) {
-    const current = parsePageWork(
-      detail.intrinsicProperties.find((property) => property.key === "work")?.value ?? null,
-    );
-    if (!current) throw new TypeError("Page work is absent");
-    if (Object.hasOwn(patch, "pageWork"))
-      throw new TypeError("Set Assignee through one Page work edit");
-    const { assignee, ...rest } = patch;
-    patch = {
-      ...rest,
-      pageWork: withPageAssignee(current, parsePageAssignee(assignee ?? null)),
-    };
-  }
-  const operations = compileDataSourceFields(detail, patch);
-  const fields = compileIntrinsicFields(detail, patch);
+  const committed = await commitMetadataPlan(
+    detail,
+    input,
+    input.operationId,
+    executionProjectId,
+    dependencies,
+  );
+  if (!held || committed.result.status !== "conflict") return committed;
+  const fresh = await dependencies.readDetail(input.pageId);
+  if (!fresh) return mutationEnvelope({ status: "not_found" });
+  // A new operation: Core remembers the first one, with the payload that conflicted.
+  return await commitMetadataPlan(fresh, input, createUuidV7(), executionProjectId, dependencies);
+};
+
+const commitMetadataPlan = async (
+  detail: PageDetailMetadataSource,
+  input: MetadataCommitInput,
+  operationId: string,
+  executionProjectId: string | null,
+  dependencies: PageDetailMetadataRuntimeDependencies,
+): Promise<PageDetailMetadataMutationEnvelope> => {
+  const { operations, fields } = compilePageDetailMetadataPatch(detail, input.patch);
   if (operations.length === 0 && fields.length === 0) {
     return mutationEnvelope(
       { status: "updated", didMutate: false },
@@ -489,7 +555,7 @@ export const commitPageDetailMetadataPatchWithReceipt = async (
     if (operations.length > 0 && fields.length > 0) {
       return dependencies.applyMetadataProperties(
         {
-          operationId: input.operationId,
+          operationId,
           storeEpoch: detail.storeEpoch,
           operation: {
             kind: "apply_page_metadata_properties",
@@ -503,14 +569,14 @@ export const commitPageDetailMetadataPatchWithReceipt = async (
     }
     if (operations.length > 0) {
       return dependencies.applyDatabase({
-        operationId: input.operationId,
+        operationId,
         storeEpoch: detail.storeEpoch,
         operations,
       });
     }
     return dependencies.mutateProperties(
       {
-        mutationId: input.operationId,
+        mutationId: operationId,
         storeEpoch: detail.storeEpoch,
         ...(input.clientSessionId ? { clientSessionId: input.clientSessionId } : {}),
         fields,
@@ -526,13 +592,16 @@ export const commitPageDetailMetadataPatchWithReceipt = async (
     | BlockPropertyMutationCommandResultV2
   >(commit);
   if (!result.ok) return mutationEnvelope(metadataCommitFailure(result.error));
-  return mutationEnvelope(
-    {
-      status: "updated",
-      didMutate: "didMutate" in result.value ? result.value.didMutate === true : true,
-    },
-    { storeEpoch: result.value.storeEpoch, commitSeq: result.value.commitSeq },
-  );
+  return {
+    ...mutationEnvelope(
+      {
+        status: "updated",
+        didMutate: "didMutate" in result.value ? result.value.didMutate === true : true,
+      },
+      { storeEpoch: result.value.storeEpoch, commitSeq: result.value.commitSeq },
+    ),
+    committedRevisions: committedRevisionsOf(result.value),
+  };
 };
 
 function metadataCommitFailure(error: {
@@ -555,7 +624,8 @@ export const commitPageDetailMetadataPatch = async (
 ): Promise<PageStageMetadataMutationResult> =>
   (await commitPageDetailMetadataPatchWithReceipt(input)).result;
 
-const compileDirectPropertyEdit = (
+/** Compiles one Page Stage property edit into the Data Source edits it makes. */
+export const compilePageDetailPropertyEdit = (
   detail: PageDetailMetadataSource,
   propertyId: string,
   edit: PageStagePropertyEdit,
@@ -629,18 +699,28 @@ const compileDirectPropertyEdit = (
   });
 };
 
-export const commitPageDetailPropertyEdit = async (input: {
+type PropertyEditCommitInput = {
   readonly pageId: string;
   readonly propertyId: string;
   readonly operationId: string;
   readonly edit: PageStagePropertyEdit;
+  /** The Page detail the window already holds; the edit's own revision fences it. */
+  readonly detail?: LibraryPageDetail | null;
   readonly dependencies?: PageDetailMetadataRuntimeDependencies;
-}): Promise<PageStageMetadataMutationResult> => {
+};
+
+export const commitPageDetailPropertyEditWithReceipt = async (
+  input: PropertyEditCommitInput,
+): Promise<PageDetailMetadataMutationEnvelope> => {
   const dependencies = input.dependencies ?? DEFAULT_DEPENDENCIES;
-  const detail = await dependencies.readDetail(input.pageId);
-  if (!detail) return { status: "not_found" };
-  const operations = compileDirectPropertyEdit(detail, input.propertyId, input.edit);
-  if (operations.length === 0) return { status: "updated", didMutate: false };
+  const detail = input.detail ?? (await dependencies.readDetail(input.pageId));
+  if (!detail) return mutationEnvelope({ status: "not_found" });
+  const operations = compilePageDetailPropertyEdit(detail, input.propertyId, input.edit);
+  if (operations.length === 0)
+    return mutationEnvelope(
+      { status: "updated", didMutate: false },
+      { storeEpoch: detail.storeEpoch, commitSeq: detail.commitSeq },
+    );
   const result = await retryCommit(() =>
     dependencies.applyDatabase({
       operationId: input.operationId,
@@ -648,5 +728,17 @@ export const commitPageDetailPropertyEdit = async (input: {
       operations,
     }),
   );
-  return result.ok ? { status: "updated", didMutate: true } : metadataCommitFailure(result.error);
+  if (!result.ok) return mutationEnvelope(metadataCommitFailure(result.error));
+  return {
+    ...mutationEnvelope(
+      { status: "updated", didMutate: true },
+      { storeEpoch: result.value.storeEpoch, commitSeq: result.value.commitSeq },
+    ),
+    committedRevisions: result.value.committedRevisions,
+  };
 };
+
+export const commitPageDetailPropertyEdit = async (
+  input: PropertyEditCommitInput,
+): Promise<PageStageMetadataMutationResult> =>
+  (await commitPageDetailPropertyEditWithReceipt(input)).result;
