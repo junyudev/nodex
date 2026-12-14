@@ -745,7 +745,9 @@ files the message in another Project. Only the person takes work elsewhere. A
 dispatch written by hand, or a suggestion changed before it is confirmed, can
 start a chat in any Project or none and send to any chat; the message Pages
 follow the work, with the same access a move needs. The dispatch editor starts a
-new chat in the messages' own Project and lists their own Project's chats first.
+new chat in the messages' own Project and lists their own Project's chats first,
+then every other started chat, up to 50; typing searches every chat as other chat
+pickers do.
 
 Its single write records one proposal per message or group. Each proposal has
 one exact action:

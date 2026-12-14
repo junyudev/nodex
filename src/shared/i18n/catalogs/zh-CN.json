@@ -5840,7 +5840,6 @@
   "inbox.inboxDispatchEditor.forkChat": "分叉聊天",
   "inbox.inboxDispatchEditor.loadingChats": "正在加载聊天…",
   "inbox.inboxDispatchEditor.markDone": "标记为完成",
-  "inbox.inboxDispatchEditor.moreChats": "更多聊天",
   "inbox.inboxDispatchEditor.move": "移动",
   "inbox.inboxDispatchEditor.moveToProject": "移到项目",
   "inbox.inboxDispatchEditor.newChat": "新聊天",

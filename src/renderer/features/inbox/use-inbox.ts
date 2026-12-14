@@ -18,7 +18,6 @@ import { inboxScopeKey } from "../../../shared/inbox";
 import { subscribeInboxChanges } from "@/lib/api";
 import {
   readInboxCounts,
-  readInboxChatTargets,
   readInboxSettings,
   readInboxSummary,
   readInboxWindow,
@@ -158,18 +157,6 @@ export function useInboxSnooze(scope: InboxScope, enabled: boolean) {
     isFetchingNextPage: query.isFetchingNextPage,
     fetchNextPage: query.fetchNextPage,
   };
-}
-
-/** Search is applied before Core paginates eligible Sessions, so old chats remain reachable. */
-export function useInboxChatTargets(scope: InboxScope, query: string, enabled: boolean) {
-  return useInfiniteQuery({
-    queryKey: [...queryKeys.inbox.all(), "chat-targets", inboxScopeKey(scope), query],
-    queryFn: ({ pageParam }) => readInboxChatTargets({ scope, query, after: pageParam, first: 50 }),
-    initialPageParam: null as string | null,
-    getNextPageParam: (page) => page.nextCursor ?? undefined,
-    enabled,
-    staleTime: 5_000,
-  });
 }
 
 /**
