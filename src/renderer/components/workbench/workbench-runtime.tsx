@@ -3462,13 +3462,13 @@ export function WorkbenchRuntime({
   const pageChatCommands = useMemo<PageChatCommands>(
     () => ({
       candidates: pageStageRelatedChatCandidates,
-      openChat: sessionCommands.openProjectSessionById,
+      openChat: sessionCommands.openLinkedChat,
       linkPage: sessionCommands.linkPageToChat,
     }),
     [
       pageStageRelatedChatCandidates,
       sessionCommands.linkPageToChat,
-      sessionCommands.openProjectSessionById,
+      sessionCommands.openLinkedChat,
     ],
   );
   const {
@@ -5835,7 +5835,7 @@ export function WorkbenchRuntime({
           setSearchQuery={setSearchQuery}
           onOpenPageTab={openProjectScenePage}
           onOpenPageInNewChat={sessionCommands.openPageInNewChat}
-          onOpenRelatedChat={sessionCommands.openProjectSessionById}
+          onOpenRelatedChat={sessionCommands.openLinkedChat}
           onSendPageToChat={sessionCommands.sendPageToChat}
           onOpenCanvasStage={openProjectSceneCanvas}
           onSelectDatabaseView={(nextViewId, title) => {
@@ -6205,7 +6205,7 @@ export function WorkbenchRuntime({
           projects={projects}
           pageStageCloseRef={pageStageCloseRef}
           onOpenPageInNewChat={sessionCommands.openPageInNewChat}
-          onOpenRelatedChat={sessionCommands.openProjectSessionById}
+          onOpenRelatedChat={sessionCommands.openLinkedChat}
           onSendPageToChat={sessionCommands.sendPageToChat}
           onPresentationChange={({ databaseName, viewName }) => {
             publishTitle(

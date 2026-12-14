@@ -240,7 +240,7 @@ export function PageFilesRow({ baseFiles, controller, hidden = false }: PageFile
         presentation={presentation}
         onOpenChat={
           controller.onOpenRelatedChat
-            ? (sessionId) => void controller.handleOpenRelatedChat(sessionId)
+            ? (sessionId) => void controller.onOpenRelatedChat?.(sessionId)
             : undefined
         }
         className={className}

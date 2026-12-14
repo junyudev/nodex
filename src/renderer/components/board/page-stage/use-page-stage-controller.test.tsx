@@ -155,33 +155,31 @@ describe("usePageStageController", () => {
     expect(result.controller.title).toBe("Live collaborative title");
   });
 
-  test("keeps saving until overlapping chat commands settle and propagates rejection", async () => {
-    const opening = deferred<void>();
-    const removing = deferred<void>();
+  test("keeps saving until overlapping chat removals settle and propagates rejection", async () => {
+    const first = deferred<void>();
+    const second = deferred<void>();
     const failure = new Error("Could not remove chat");
+    const removals = [first.promise, second.promise];
     const result = renderController(
-      buildProps({
-        onOpenRelatedChat: () => opening.promise,
-        onRemoveRelatedChat: () => removing.promise,
-      }),
+      buildProps({ onRemoveRelatedChat: () => removals.shift() ?? Promise.resolve() }),
     );
-    let opened!: Promise<void>;
-    let removed!: Promise<void>;
+    let removedFirst!: Promise<void>;
+    let removedSecond!: Promise<void>;
     await act(async () => {
-      opened = result.controller.handleOpenRelatedChat("session-1");
-      removed = result.controller.handleRemoveRelatedChat("session-2");
+      removedFirst = result.controller.handleRemoveRelatedChat("session-1");
+      removedSecond = result.controller.handleRemoveRelatedChat("session-2");
     });
     expect(result.controller.saving).toBe(true);
 
     await act(async () => {
-      opening.resolve();
-      await opened;
+      first.resolve();
+      await removedFirst;
     });
     expect(result.controller.saving).toBe(true);
 
     await act(async () => {
-      const rejected = expect(removed).rejects.toBe(failure);
-      removing.reject(failure);
+      const rejected = expect(removedSecond).rejects.toBe(failure);
+      second.reject(failure);
       await rejected;
     });
     expect(result.controller.saving).toBe(false);

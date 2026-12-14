@@ -73,7 +73,7 @@ interface RelatedChatPropertyChipProps {
   readonly chat: PageStageRelatedChat;
   readonly current: boolean;
   readonly saving: boolean;
-  readonly onOpen?: () => Promise<void>;
+  readonly onOpen?: () => Promise<void> | void;
   readonly onRemove?: () => Promise<void>;
 }
 
@@ -89,6 +89,16 @@ export function RelatedChatPropertyChip({
 
   const activity = usePageChatItemActivity(chat);
   const title = presentSessionTitle(chat, intl);
+  // A chat the window holds opens at once; one it must read first shows that it is on its way.
+  const [opening, setOpening] = useState(false);
+  const open = onOpen
+    ? () => {
+        const pending = onOpen();
+        if (!pending) return;
+        setOpening(true);
+        void pending.finally(() => setOpening(false));
+      }
+    : undefined;
 
   return (
     <span
@@ -105,15 +115,20 @@ export function RelatedChatPropertyChip({
       <button
         type="button"
         aria-current={current ? "true" : undefined}
-        disabled={!onOpen}
-        onClick={() => void onOpen?.()}
+        aria-busy={opening || undefined}
+        disabled={!open}
+        onClick={open}
         className="flex h-full min-w-0 flex-1 items-center gap-1 px-1.5 text-left outline-none focus-visible:rounded-md focus-visible:ring-2 focus-visible:ring-token-focus-border disabled:opacity-60"
       >
-        <PageChatActivityGlyph
-          activity={activity}
-          className={cn("size-4", activity.execution === "idle" && "text-inherit")}
-          unreadRingClassName="ring-token-main-surface-primary"
-        />
+        {opening ? (
+          <ActivitySpinnerIcon className="size-4 shrink-0" />
+        ) : (
+          <PageChatActivityGlyph
+            activity={activity}
+            className={cn("size-4", activity.execution === "idle" && "text-inherit")}
+            unreadRingClassName="ring-token-main-surface-primary"
+          />
+        )}
         <span className="min-w-0 flex-1 truncate">{title}</span>
       </button>
       {onRemove ? (
@@ -137,6 +152,28 @@ export function RelatedChatPropertyChip({
   );
 }
 
+/** Stands in for the chat New chat is creating until that chat opens. */
+function CreatingRelatedChatChip() {
+  const intl = useIntl();
+  return (
+    <span
+      role="status"
+      className={cn(
+        DATABASE_PAGE_PROPERTY_OUTLINED_TOKEN_CLASS_NAME,
+        "max-w-64 gap-1 px-1.5 text-token-description-foreground",
+      )}
+    >
+      <ActivitySpinnerIcon className="size-4 shrink-0" />
+      <span className="min-w-0 truncate">
+        {intl.formatMessage({
+          id: "board.propertiesSection.newChat",
+          defaultMessage: "New chat",
+        })}
+      </span>
+    </span>
+  );
+}
+
 function RelatedChatAddControl({
   controller,
   empty,
@@ -153,6 +190,7 @@ function RelatedChatAddControl({
     currentSessionId,
     onCreateRelatedChat,
     onLinkRelatedChat,
+    handleCreateRelatedChat,
     saving,
   } = controller;
   const [open, setOpen] = useState(false);
@@ -226,7 +264,7 @@ function RelatedChatAddControl({
         <NodexDropdown.Item
           leftSlot={<PageMenuOpenNewChatIcon />}
           onSelect={() => {
-            void Promise.resolve(onCreateRelatedChat()).catch(() => {
+            void handleCreateRelatedChat().catch(() => {
               toast.danger(
                 getIntl().formatMessage({
                   id: "board.propertiesSection.createChatFailed",
@@ -349,10 +387,10 @@ function RelatedChatsPropertyRow({
     onLoadMoreRelatedChats,
     saving,
     currentSessionId,
-    handleOpenRelatedChat,
+    creatingRelatedChat,
     handleRemoveRelatedChat,
   } = controller;
-  const empty = relatedChats.length === 0;
+  const empty = relatedChats.length === 0 && !creatingRelatedChat;
   const showEmptyControl = empty && !relatedChatsLoading;
 
   return (
@@ -393,7 +431,7 @@ function RelatedChatsPropertyRow({
             <ActivitySpinnerIcon className="size-3.5" />
           </div>
         ) : null}
-        {relatedChats.length > 0 ? (
+        {!empty ? (
           <div className="flex min-h-7 flex-wrap items-center gap-1 py-0.5">
             {relatedChats.map((chat) => (
               <RelatedChatPropertyChip
@@ -401,7 +439,7 @@ function RelatedChatsPropertyRow({
                 chat={chat}
                 current={currentSessionId === chat.sessionId}
                 saving={saving}
-                onOpen={onOpenRelatedChat ? () => handleOpenRelatedChat(chat.sessionId) : undefined}
+                onOpen={onOpenRelatedChat ? () => onOpenRelatedChat(chat.sessionId) : undefined}
                 onRemove={
                   onRemoveRelatedChat ? () => handleRemoveRelatedChat(chat.sessionId) : undefined
                 }
@@ -421,6 +459,7 @@ function RelatedChatsPropertyRow({
                 })}
               </button>
             ) : null}
+            {creatingRelatedChat ? <CreatingRelatedChatChip /> : null}
             <RelatedChatAddControl controller={controller} empty={false} />
           </div>
         ) : null}

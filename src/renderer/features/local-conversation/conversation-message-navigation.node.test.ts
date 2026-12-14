@@ -29,6 +29,7 @@ describe("chat message navigation", () => {
     const openSession = vi.fn();
     const store = createChatMessageRevealStore();
     const open = createOpenChatAtMessage({
+      known: () => null,
       inspect: async () => inspection,
       openSession,
       reveal: store.request,
@@ -55,12 +56,35 @@ describe("chat message navigation", () => {
       )
       .mockRejectedValueOnce(new Error("Deleted"));
     const openSession = vi.fn();
-    const open = createOpenChatAtMessage({ inspect, openSession, reveal: vi.fn() });
+    const open = createOpenChatAtMessage({
+      known: () => null,
+      inspect,
+      openSession,
+      reveal: vi.fn(),
+    });
     const old = open({ sessionId: "old", messageId: "message" });
     expect(await open({ sessionId: "missing", messageId: "message" })).toBe(false);
     resolve(inspection);
     expect(await old).toBe(false);
     expect(openSession).not.toHaveBeenCalled();
+  });
+  it("opens a chat the window already holds at once, without asking its Runtime", async () => {
+    const inspect = vi.fn(async () => inspection);
+    const openSession = vi.fn();
+    const store = createChatMessageRevealStore();
+    const open = createOpenChatAtMessage({
+      known: (sessionId) =>
+        sessionId === "chat" ? { projectId: "project", threadId: "root" } : null,
+      inspect,
+      openSession,
+      reveal: store.request,
+    });
+    const opened = open({ sessionId: "chat", messageId: "message" });
+    // Navigation happens before the first await: the person sees the chat on the same frame.
+    expect(openSession).toHaveBeenCalledWith({ id: "chat", projectId: "project" });
+    expect(store.read()).toEqual({ sessionId: "chat", threadId: "root", messageId: "message" });
+    expect(await opened).toBe(true);
+    expect(inspect).not.toHaveBeenCalled();
   });
 });
 

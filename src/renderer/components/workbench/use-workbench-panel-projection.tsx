@@ -134,6 +134,7 @@ type SessionCommands = Pick<
   | "ensureDefaultDraftSessionForProject"
   | "openPageInNewChat"
   | "openProjectSessionById"
+  | "openLinkedChat"
   | "linkPageToChat"
   | "handOffPageToChat"
   | "resolveChatSessionForThread"
@@ -327,6 +328,7 @@ export function useWorkbenchPanelProjection({
     ensureDefaultDraftSessionForProject,
     openPageInNewChat,
     openProjectSessionById,
+    openLinkedChat,
     linkPageToChat,
     handOffPageToChat,
     resolveChatSessionForThread,
@@ -992,7 +994,7 @@ export function useWorkbenchPanelProjection({
               onPinPreviewTab={(panelId, tabId) => void pinPreviewTab(panelId, tabId)}
               onOpenPageTab={openPageTab}
               onOpenPageInNewChat={openPageInNewChat}
-              onOpenRelatedChat={openProjectSessionById}
+              onOpenRelatedChat={openLinkedChat}
               onLinkPageToChat={linkPageToChat}
               onHandOffPageToChat={handOffPageToChat}
               onResolveChatSessionForThread={resolveChatSessionForThread}
