@@ -79,6 +79,7 @@ import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as Option from "effect/Option";
 import * as RcMap from "effect/RcMap";
+import * as Result from "effect/Result";
 import * as Semaphore from "effect/Semaphore";
 import type * as Scope from "effect/Scope";
 import { stableStringifyBlockPropertyJson } from "../../shared/block-property-mutations";
@@ -1030,7 +1031,7 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
     function* (
       connection: AgentRuntimeApplicationConnection,
       binding: Binding,
-      thread: NonNullable<AgentRuntimeOperations["thread.read"]["output"]>,
+      thread: { readonly id: string; readonly sideChat?: unknown },
     ) {
       if (binding.side_chat_source_session_id || !thread.sideChat) return;
       // Core already detached the chat. Repair a Runtime write interrupted by shutdown.
@@ -1242,8 +1243,9 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
 
   /**
    * Opening a conversation proves its binding and lineage with its snapshot. The window's next
-   * reads for it, its observation and its queue, follow within moments and reuse that proof
-   * instead of reading the binding, Project and Thread again. Agent callers always prove access.
+   * reads for it, its observation, queue and prompt index, follow within moments and reuse that
+   * proof instead of reading the binding, Project and Thread again. Agent callers always prove
+   * access.
    */
   const OPENED_TARGET_MS = 5_000;
   const openedTargets = new Map<
@@ -1260,25 +1262,44 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
     return opened && Date.now() - opened.at < OPENED_TARGET_MS ? opened : undefined;
   });
 
+  /**
+   * An open reads the Session's binding, then its snapshot while Core confirms the Project, so
+   * the first content waits on two reads after the binding rather than four. The snapshot carries
+   * the Thread it proves; only a root Thread that is missing or still a side chat is read and
+   * repaired, and then the snapshot is read again.
+   */
   const load = Effect.fn("AgentRuntimeApplication.load")(function* (
     connection: AgentRuntimeApplicationConnection,
     target: AgentRuntimeSessionTarget,
-    requireActive = false,
   ) {
-    const binding = yield* readBinding(connection, target.sessionId, requireActive);
+    const binding = yield* readAuthorizedBinding(connection, target.sessionId);
     const threadId = target.threadId ?? binding.runtime_thread_id;
     if (!validId(threadId)) return yield* failure("thread", "Thread identity is invalid");
+    const readSnapshot = connection.request("thread.snapshot", { threadId });
+    const [, first] = yield* Effect.all(
+      [validateBinding(binding, false), Effect.result(readSnapshot)],
+      { concurrency: 2 },
+    );
+    let snapshot = Result.isSuccess(first) ? first.success : null;
     if (threadId === binding.runtime_thread_id) {
-      const root = yield* ensureRootThread(connection, binding);
-      if (root) yield* settleSideChatPromotion(connection, binding, root);
+      const root = snapshot
+        ? snapshot.projection.thread
+        : yield* ensureRootThread(connection, binding);
+      if (root && !binding.side_chat_source_session_id && root.sideChat) {
+        yield* settleSideChatPromotion(connection, binding, root);
+        snapshot = null;
+      }
     }
-    const snapshot = yield* connection.request("thread.snapshot", { threadId });
+    if (snapshot === null) {
+      if (Result.isFailure(first) && threadId !== binding.runtime_thread_id)
+        return yield* Effect.fail(first.failure);
+      snapshot = yield* readSnapshot;
+    }
     const thread = snapshot.projection.thread;
     if (
       thread.id !== threadId ||
       thread.lineage.rootThreadId !== binding.runtime_thread_id ||
-      thread.deletedAt !== null ||
-      (requireActive && thread.archivedAt !== null)
+      thread.deletedAt !== null
     )
       return yield* failure("thread", "Thread does not belong to this Session");
     if (!(yield* CoreApplicationAgent)) {
@@ -6422,7 +6443,7 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
         "prompt-index",
         Effect.gen(function* () {
           const connection = yield* options.connect;
-          const loaded = yield* targetInfo(connection, input);
+          const loaded = yield* followingTarget(connection, input);
           return yield* connection.request("thread.prompt-index", { threadId: loaded.threadId });
         }),
       ),

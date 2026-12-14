@@ -484,8 +484,8 @@ export const navigationRecords = () =>
 
 /**
  * The reads behind one ordinary open of a settled Runtime conversation, by boundary. The
- * snapshot read proves the Session's binding and the Thread's lineage once; the observation and
- * queue read that follow reuse that proof.
+ * snapshot read proves the Session's binding and the Thread's lineage once, without a separate
+ * Thread read; the observation and queue read that follow reuse that proof.
  */
 export const OPEN_RENDERER_REQUESTS = {
   "renderer.request:observe": 1,
@@ -498,15 +498,18 @@ export const OPEN_MAIN_WORK = {
   "renderer.delivery:event": 0,
   "runtime.reply:events.observe": 1,
   "runtime.reply:thread.queue": 1,
-  "runtime.reply:thread.read": 1,
+  "runtime.reply:thread.read": 0,
   "runtime.reply:thread.snapshot": 1,
   "runtime.request:events.observe": 1,
   "runtime.request:thread.queue": 1,
-  "runtime.request:thread.read": 1,
+  "runtime.request:thread.read": 0,
   "runtime.request:thread.snapshot": 1,
 };
-/** The serial reads before the first content can paint: the snapshot read and what it waits on. */
-export const FIRST_CONTENT_ROUND_TRIPS = 5;
+/**
+ * The requests before the first content can paint: the window's read, the binding, and the
+ * Project check that runs alongside the snapshot.
+ */
+export const FIRST_CONTENT_ROUND_TRIPS = 4;
 
 export const recorded = (reading: RuntimeWorkReading, expected: Record<string, number>) =>
   Object.fromEntries(Object.keys(expected).map((metric) => [metric, reading[metric]?.count ?? 0]));
