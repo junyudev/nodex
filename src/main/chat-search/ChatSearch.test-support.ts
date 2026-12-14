@@ -128,6 +128,7 @@ export const fact = (
 interface Options {
   readonly rows?: () => readonly ChatListingItem[];
   readonly metadata?: (id: string) => ChatRuntimeMetadata;
+  readonly sessionMetadata?: AgentRuntimeApplication["Service"]["sessionMetadata"];
   readonly read?: CoreModules["Service"]["workspace"]["read"];
   readonly invalidations?: Stream.Stream<unknown>;
   readonly activityChanges?: AgentRuntimeSessionActivity["Service"]["activityChanges"];
@@ -140,8 +141,10 @@ export const fixture = (options: Options = {}) => {
   /** The Member invocation each Core read carried, or null for the desktop's own. */
   const invocations: (string | null)[] = [];
   const runtime = {
-    sessionMetadata: ({ threadIds }: { threadIds: readonly string[] }) =>
-      Effect.succeed(threadIds.map((id) => (options.metadata ?? metadata)(id))),
+    sessionMetadata:
+      options.sessionMetadata ??
+      (({ threadIds }: { threadIds: readonly string[] }) =>
+        Effect.succeed(threadIds.map((id) => (options.metadata ?? metadata)(id)))),
     sessionSearch:
       options.search ??
       (() =>

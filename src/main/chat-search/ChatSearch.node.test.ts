@@ -349,7 +349,7 @@ describe("ChatSearch", () => {
   );
 
   it.effect(
-    "coalesces catalog builds, clears Agent provenance, and refreshes after a Session change or TTL",
+    "coalesces catalog builds, clears Agent provenance, and rereads every chat at most every five minutes",
     () =>
       Effect.scoped(
         Effect.gen(function* () {
@@ -378,7 +378,17 @@ describe("ChatSearch", () => {
             ["second"],
           );
           assert.equal(reads.length, 2);
-          yield* TestClock.adjust("16 seconds");
+          // Searching soon after a whole read reads nothing again; one five minutes on rereads it.
+          yield* TestClock.adjust("4 minutes");
+          yield* search.search({ query: "", limit: 1 });
+          yield* Effect.yieldNow;
+          assert.equal(reads.length, 2);
+          yield* TestClock.adjust("1 minute");
+          yield* Effect.all(
+            [search.search({ query: "", limit: 1 }), search.search({ query: "", limit: 1 })],
+            { concurrency: "unbounded" },
+          );
+          yield* Effect.yieldNow.pipe(Effect.repeat({ until: () => reads.length === 3 }));
           yield* search.search({ query: "", limit: 1 });
           yield* Effect.yieldNow;
           assert.equal(reads.length, 3);
@@ -426,6 +436,53 @@ describe("ChatSearch", () => {
             ["first", "second"],
             [...((read.kind === "session_window" && read.session_ids) || ["every chat"])],
           );
+      }),
+    ),
+  );
+
+  it.effect("keeps a chat's known details while they cannot be read and reads them again", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const changed = yield* PubSub.unbounded<ProjectSessionsChangeEvent>();
+        let rows = [row("first", "First plan")];
+        let details = true;
+        const { service } = fixture({
+          rows: () => rows,
+          invalidations: Stream.fromPubSub(changed),
+          sessionMetadata: ({ threadIds }) =>
+            details
+              ? Effect.succeed(
+                  threadIds.map((id) => metadata(id, { preview: `Kickoff notes for ${id}` })),
+                )
+              : (Effect.fail(new Error("Agent execution is busy")) as never),
+        });
+        const search = yield* service;
+        const found = (query: string) =>
+          search.search({ query, limit: 5 }).pipe(
+            Effect.map((result) => ({
+              ids: result.matches.map(({ chat }) => chat.sessionId),
+              complete: result.complete,
+            })),
+          );
+        assert.deepEqual(yield* found("kickoff"), { ids: ["first"], complete: true });
+
+        // Details time out: the changed chat keeps the ones read last and a new chat still joins.
+        details = false;
+        rows = [row("first", "First plan"), row("second", "Second draft")];
+        yield* PubSub.publish(changed, {
+          summaryScopes: [],
+          detailInvalidation: { kind: "sessions", sessionIds: ["first", "second"] },
+          changeType: "update",
+        });
+        yield* found("second").pipe(Effect.repeat({ until: ({ ids }) => ids.length > 0 }));
+        assert.deepEqual(yield* found("kickoff"), { ids: ["first"], complete: false });
+
+        // The next search reads them again once their details answer.
+        details = true;
+        const settled = yield* found("kickoff").pipe(
+          Effect.repeat({ until: ({ complete }) => complete }),
+        );
+        assert.deepEqual(new Set(settled.ids), new Set(["first", "second"]));
       }),
     ),
   );

@@ -226,6 +226,11 @@ searches for text that is gone. History arrives in final result order, so a sear
 reads only as much of it as the results show; history that has not answered within
 three seconds is reported as partial.
 
+The chat list behind every picker follows each chat's changes as they happen. While
+someone searches, it is also read whole at most every five minutes to recover a change
+that went unannounced; a chat whose Agent details could not be read keeps its last
+known details until they can be.
+
 ### Chat result presentation
 
 Rows show a chat icon, the title, and the Project in the same trailing location
