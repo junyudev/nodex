@@ -6,6 +6,7 @@ import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { CoreModules } from "../main/core-runtime/CoreModules";
+import { createOperationId } from "../main/core-runtime/operation-identity";
 import { DatabaseNotifierRuntime } from "../main/host-runtime/DatabaseNotifierRuntime";
 
 export type InboxSnoozeNotification = components["schemas"]["InboxSnoozeNotification"];
@@ -18,7 +19,7 @@ export const claimInboxSnoozeNotification = (
   core.workspace
     .apply(
       {
-        operationId: `inbox-snooze-notify:${forPush ? "push" : "desktop"}:${intent.id}`,
+        operationId: createOperationId(`inbox.snooze-notify.${forPush ? "push" : "desktop"}`),
         intent: { kind: "claim_inbox_snooze_notification", id: intent.id, for_push: forPush },
       },
       undefined,
@@ -87,7 +88,7 @@ export const make = Effect.gen(function* () {
         const claim = yield* core.workspace
           .apply(
             {
-              operationId: `turn-notify:${intent.member_id}:${intent.page_id}:${intent.episode}`,
+              operationId: createOperationId("inbox.turn-notify"),
               intent: {
                 kind: "claim_turn_notification",
                 page_id: intent.page_id,

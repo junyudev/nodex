@@ -1,0 +1,1 @@
+Desktop notifications arrive when a Page needs your turn or a snoozed item comes back to your Inbox, and phones are notified when a snoozed item returns. Nodex could fail to claim these notifications, so they never appeared, and it tried again on every check without telling you.

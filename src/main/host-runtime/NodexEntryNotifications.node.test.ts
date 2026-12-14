@@ -22,6 +22,7 @@ import {
 import { SystemActivity, type SystemActivitySample } from "../platform/electron/SystemActivity";
 import { make as makeUserPresence } from "./UserPresence";
 import { DESKTOP_AWAY_AFTER_MILLIS, desktopAttendanceSince } from "../../host/UserPresencePolicy";
+import { isBoundedOperationId } from "../../shared/operation-identity";
 
 describe("NodexEntryNotifications", () => {
   const occurrence = {
@@ -102,8 +103,11 @@ describe("NodexEntryNotifications", () => {
                           },
                         },
               }),
-            apply: (input: { intent: { kind: string } }) =>
+            apply: (input: { operationId: string; intent: { kind: string } }) =>
               Effect.sync(() => {
+                // Core recognizes a repeated claim from its own state, and refuses an identity
+                // whose issue window it cannot read, such as one ending in a hashed episode.
+                assert.isTrue(isBoundedOperationId(input.operationId));
                 const id =
                   input.intent.kind === "claim_inbox_snooze_notification" ? snooze.id : episode;
                 const duplicate = claimed.has(id);
