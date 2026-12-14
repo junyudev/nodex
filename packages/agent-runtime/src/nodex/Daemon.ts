@@ -15,11 +15,15 @@ import { AgentRuntime } from "./Service.ts";
 import { HostBridge } from "./HostBridge.ts";
 import { readAgentRuntimeBootstrap } from "./Bootstrap.ts";
 import { encodeJsonLine, jsonLines } from "./JsonLines.ts";
-import { isAgentRuntimeWatchedRead } from "./WatchedReads.ts";
+import { agentRuntimeRequestClass } from "./WatchedReads.ts";
 import { startRuntimeWatchdog } from "../platform/node/RuntimeWatchdog.ts";
 import * as ServerConfig from "../config.ts";
 import * as NodePathLayer from "@effect/platform-node/NodePath";
-import type { AgentRuntimeConfiguration, AgentRuntimeNotification } from "./Interface.ts";
+import type {
+  AgentRuntimeConfiguration,
+  AgentRuntimeNotification,
+  AgentRuntimeRequestClass,
+} from "./Interface.ts";
 import type { AgentRuntimeStartupFailureFrame } from "./ProcessLifecycle.ts";
 
 /** The failure's own tag, so the host can tell engine errors apart without parsing text. */
@@ -54,6 +58,7 @@ const errorIdentity = (
 };
 
 export async function runAgentRuntimeProcess(): Promise<void> {
+  /** Per request class. */
   const MAX_ACTIVE_REQUESTS = 32;
   const MAX_WAITING_REQUESTS = 128;
   const argument = (name: string): string | undefined => {
@@ -144,13 +149,14 @@ export async function runAgentRuntimeProcess(): Promise<void> {
       void dispose();
     });
     const active = new Set<Promise<void>>();
+    // Each class has its own slots, so background work never holds the ones a person needs.
+    const running: Record<AgentRuntimeRequestClass, number> = { interactive: 0, background: 0 };
     const waiting: unknown[] = [];
-    // A watched read goes first: someone is looking at a blank surface for it.
-    const nextWaiting = () => {
-      const watched = waiting.findIndex((value) =>
-        isAgentRuntimeWatchedRead((value as { readonly method?: unknown } | null)?.method),
-      );
-      return waiting.splice(watched < 0 ? 0 : watched, 1)[0];
+    const classOf = (request: unknown) =>
+      agentRuntimeRequestClass((request as { readonly class?: unknown } | null)?.class);
+    const nextWaiting = (requestClass: AgentRuntimeRequestClass) => {
+      const index = waiting.findIndex((value) => classOf(value) === requestClass);
+      return index < 0 ? undefined : waiting.splice(index, 1)[0];
     };
     // AbortSignals belong at this Node ingress; the Runtime owns scoped interruption below it.
     const utilityRequests = new Map<string, AbortController>();
@@ -220,6 +226,8 @@ export async function runAgentRuntimeProcess(): Promise<void> {
         }
       };
       const launch = (request: unknown) => {
+        const requestClass = classOf(request);
+        running[requestClass] += 1;
         const task = execute(request)
           .catch((error) => {
             process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
@@ -227,7 +235,11 @@ export async function runAgentRuntimeProcess(): Promise<void> {
           })
           .finally(() => {
             active.delete(task);
-            const next = closing || active.size >= MAX_ACTIVE_REQUESTS ? undefined : nextWaiting();
+            running[requestClass] -= 1;
+            const next =
+              closing || running[requestClass] >= MAX_ACTIVE_REQUESTS
+                ? undefined
+                : nextWaiting(requestClass);
             if (next !== undefined) launch(next);
             else watchdog.queue(active.size, waiting.length);
           });
@@ -288,7 +300,7 @@ export async function runAgentRuntimeProcess(): Promise<void> {
           });
           continue;
         }
-        if (active.size < MAX_ACTIVE_REQUESTS) {
+        if (running[classOf(request)] < MAX_ACTIVE_REQUESTS) {
           launch(request);
           continue;
         }

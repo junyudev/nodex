@@ -33,6 +33,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import type { AgentCommand } from "@nodex/agent-runtime/contracts";
 import { agentRuntimeHostEnvironment } from "../../agent-runtime/AgentRuntimeHostEnvironment";
+import { CoreRequestClass } from "../../core-runtime/CoreRequestClass";
 import { acquireAgentRuntimeProcess, AGENT_RUNTIME_NODE_FLAGS } from "./AgentRuntimeProcess";
 import { agentRuntimeSourceLaunch, sourceNodeArguments } from "./agent-runtime-source.test-support";
 
@@ -45,6 +46,10 @@ afterEach(async () => {
 });
 
 import { make as makeApplicationSettings } from "../../settings/ApplicationSettings";
+
+/** Sends work the way a window does: someone is waiting for it. */
+const interactive = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.provideService(effect, CoreRequestClass, "interactive");
 
 /** A stale option the bundled Node rejects at startup, as some machines still set globally. */
 const rejectedNodeOptions = "--no-experimental-fetch";
@@ -533,6 +538,31 @@ it.live("shutdown remains admitted with every normal request slot occupied", () 
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it.live("a person's request is admitted with every background request slot occupied", () =>
+  Effect.gen(function* () {
+    const connection = yield* acquire();
+    const notifications = yield* connection.subscribeNotifications;
+    yield* Effect.forEach(
+      Array.from({ length: 64 }, (_, index) => index),
+      (index) =>
+        connection
+          .request("project.read", { projectId: `blocked:${index}` })
+          .pipe(Effect.forkScoped({ startImmediately: true })),
+    );
+    yield* Stream.runHead(notifications).pipe(Effect.timeout(ASYNC_WAIT_TIMEOUT_MS));
+    const background = yield* connection
+      .request("runtime.identity", {})
+      .pipe(Effect.forkScoped({ startImmediately: true }));
+    assert.equal(
+      (yield* interactive(connection.request("runtime.identity", {})).pipe(
+        Effect.timeout(ASYNC_WAIT_TIMEOUT_MS),
+      )).runtimeId,
+      "fixture-runtime",
+    );
+    assert.isUndefined(background.pollUnsafe());
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it.live("an observer's release is admitted with every normal request slot occupied", () =>
   Effect.gen(function* () {
     const connection = yield* acquire();
@@ -986,9 +1016,9 @@ it.live.skipIf(process.platform === "win32")(
       const connection = yield* acquire(undefined, ANSWERING_TICK_MS);
       const states = yield* observeLiveness(connection);
       const deliveries = yield* connection.subscribeNotifications;
-      const read = yield* connection
-        .request("thread.snapshot", { threadId: "thread" })
-        .pipe(Effect.forkScoped);
+      const read = yield* interactive(
+        connection.request("thread.snapshot", { threadId: "thread" }),
+      ).pipe(Effect.forkScoped);
       yield* Stream.runHead(deliveries);
       yield* reach(connection, "unresponsive");
       // The process keeps reporting and answering other requests, and that does not clear the stall.
@@ -1015,9 +1045,9 @@ it.live.skipIf(process.platform === "win32")(
       const connection = yield* acquire(undefined, ANSWERING_TICK_MS);
       const states = yield* observeLiveness(connection);
       const deliveries = yield* connection.subscribeNotifications;
-      const read = yield* connection
-        .request("thread.snapshot", { threadId: "thread" })
-        .pipe(Effect.forkScoped);
+      const read = yield* interactive(
+        connection.request("thread.snapshot", { threadId: "thread" }),
+      ).pipe(Effect.forkScoped);
       yield* Stream.runHead(deliveries);
       yield* reach(connection, "unresponsive");
       yield* Fiber.interrupt(read);
@@ -1033,7 +1063,12 @@ it.live("work outside the watched reads may take as long as it needs", () =>
     const connection = yield* acquire(undefined, ANSWERING_TICK_MS);
     const states = yield* observeLiveness(connection);
     const deliveries = yield* connection.subscribeNotifications;
-    yield* connection.request("project.read", { projectId: "held" }).pipe(Effect.forkScoped);
+    yield* interactive(connection.request("project.read", { projectId: "held" })).pipe(
+      Effect.forkScoped,
+    );
+    yield* Stream.runHead(deliveries);
+    // A watchable read that background work asked for has nobody waiting on it either.
+    yield* connection.request("thread.snapshot", { threadId: "thread" }).pipe(Effect.forkScoped);
     yield* Stream.runHead(deliveries);
     // oxlint-disable-next-line nodex/no-real-time-wait-in-tests -- Prove the live transcript stream stays outside the pending-read watchdog.
     yield* Effect.sleep(ANSWERING_TICK_MS * (AGENT_RUNTIME_STALLED_READ_TICKS + 10));
@@ -1046,7 +1081,9 @@ it.live("a Main stall does not age a watched read", () =>
     const connection = yield* acquire(undefined, 30);
     const states = yield* observeLiveness(connection);
     const deliveries = yield* connection.subscribeNotifications;
-    yield* connection.request("thread.snapshot", { threadId: "thread" }).pipe(Effect.forkScoped);
+    yield* interactive(connection.request("thread.snapshot", { threadId: "thread" })).pipe(
+      Effect.forkScoped,
+    );
     yield* Stream.runHead(deliveries);
     yield* Effect.sync(() => {
       // Longer than the whole stalled-read budget at this tick.

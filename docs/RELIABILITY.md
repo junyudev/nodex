@@ -152,7 +152,9 @@ under an entry point where a person is waiting (a renderer invocation, a Member
 or phone request, a requested deep link), which grants `interactive` to that
 work and the fibers it forks. A mislabel therefore costs latency instead of
 competing with the person; an explicit per-call class is reserved for work that
-differs from its origin, such as Store maintenance. The desktop host also
+differs from its origin, such as Store maintenance. Requests to the Agent
+execution process carry the same class, which gives them their own capacity and
+storage lane there ([Execution process supervision](product-specs/agent-runtime-behavior.md#execution-process-supervision)). The desktop host also
 bounds its own in-flight requests per class below Core's budgets and queues the
 excess locally, so a burst waits within each request's deadline instead of
 filling Core's queue. An admission refusal means the request never started:

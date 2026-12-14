@@ -76,7 +76,7 @@ import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Fiber from "effect/Fiber";
 import * as NodeSqliteClient from "@nodex/runtime-shared/nodeSqliteClient";
-import { isAgentRuntimeWatchedRead } from "./WatchedReads.ts";
+import { agentRuntimeRequestClass, isAgentRuntimeWatchedRead } from "./WatchedReads.ts";
 import * as Scope from "effect/Scope";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -2562,6 +2562,8 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
               message: String(cause),
             }),
           ),
+          // Deliveries outlive the read that opened them, so they never hold its foreground lane.
+          NodeSqliteClient.backgroundReads,
           Effect.forkIn(processScope),
         );
         yield* Ref.update(subscriptions, (current) => new Map(current).set(input.id, fiber));
@@ -2577,20 +2579,20 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
   return {
     identity,
     handle: Effect.fn("AgentRuntime.request")(function* (value: unknown) {
-      const method =
-        value !== null && typeof value === "object" && "method" in value ? value.method : null;
-      const work = isAgentRuntimeWatchedRead(method)
+      const envelope =
+        value !== null && typeof value === "object"
+          ? (value as { readonly method?: unknown; readonly class?: unknown })
+          : {};
+      const work = isAgentRuntimeWatchedRead(
+        envelope.method,
+        agentRuntimeRequestClass(envelope.class),
+      )
         ? NodeSqliteClient.foregroundReads(handle(value))
         : handle(value);
       const task = yield* work.pipe(Effect.forkIn(processScope));
       const result = Fiber.join(task);
       // Utilities follow both request and process lifetimes; durable commands survive client loss.
-      if (
-        value !== null &&
-        typeof value === "object" &&
-        "method" in value &&
-        value.method === "text.generate-structured"
-      )
+      if (envelope.method === "text.generate-structured")
         return yield* result.pipe(Effect.onInterrupt(() => Fiber.interrupt(task)));
       return yield* result;
     }),

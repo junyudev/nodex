@@ -74,6 +74,10 @@ const ReadLane = Context.Reference<ReadLaneName>("@nodex/runtime-shared/nodeSqli
 export const foregroundReads = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
   Effect.provideService(effect, ReadLane, "foreground");
 
+/** Returns work forked under `foregroundReads` that outlives that read to the background lane. */
+export const backgroundReads = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+  Effect.provideService(effect, ReadLane, "background");
+
 const writerLocks = new WeakMap<Client.SqlClient, Semaphore.Semaphore>();
 
 /** Let a separate SQLite connection publish without making this client's writers block in SQLite. */

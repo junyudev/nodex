@@ -7752,25 +7752,35 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         return yield* decodeMessagePayload(rows[0].payload_json);
       }).pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })));
 
+    // Walks Runs newest first and stops at the first that replied, so its cost follows the Runs it
+    // passes, not the conversation's length. A plan that sorts every reply instead rebuilds the
+    // text of each one first, which made a long conversation's preview take seconds.
     const getLatestReplies: ProjectionStoreV2Shape["getLatestReplies"] = (threadIds) =>
       Effect.forEach(threadIds, (threadId) =>
         sql<{ run_id: string; text: string; completed_at: string | null }>`
-          SELECT item.run_id, substr(json_extract(${sql.literal(turnItemTextPayloadSql("item"))}, '$.text'), 1, ${LATEST_REPLY_TEXT_LIMIT}) AS text,
+          SELECT run.run_id, substr(json_extract(${sql.literal(turnItemTextPayloadSql("item"))}, '$.text'), 1, ${LATEST_REPLY_TEXT_LIMIT}) AS text,
             run.completed_at
-          FROM orchestration_v2_projection_turn_items item
-          JOIN orchestration_v2_projection_runs run
-            ON run.run_id = item.run_id AND run.thread_id = item.thread_id
-          WHERE item.thread_id = ${threadId} AND item.type = 'assistant_message'
-            AND COALESCE(json_extract(item.payload_json, '$.responseKind'), 'final') != 'commentary'
-            AND (item.text_length > 0 OR COALESCE(json_extract(item.payload_json, '$.text'), '') != '')
-            AND run.status IN ${sql.in(REPLY_RUN_STATUSES)}
-            AND EXISTS (
-              SELECT 1 FROM orchestration_v2_projection_nodes node
-              WHERE node.node_id = item.node_id AND node.thread_id = run.thread_id
-                AND node.run_id = run.run_id
-                AND node.root_node_id = json_extract(run.payload_json, '$.rootNodeId')
+          FROM orchestration_v2_projection_runs run
+            INDEXED BY orchestration_v2_projection_runs_thread_ordinal_idx
+          CROSS JOIN orchestration_v2_projection_turn_items item
+          WHERE run.thread_id = ${threadId} AND run.status IN ${sql.in(REPLY_RUN_STATUSES)}
+            AND item.turn_item_id = (
+              SELECT reply.turn_item_id
+              FROM orchestration_v2_projection_turn_items reply
+                INDEXED BY orchestration_v2_items_run_type_idx
+              WHERE reply.thread_id = run.thread_id AND reply.run_id = run.run_id
+                AND reply.type = 'assistant_message'
+                AND COALESCE(json_extract(reply.payload_json, '$.responseKind'), 'final') != 'commentary'
+                AND (reply.text_length > 0 OR COALESCE(json_extract(reply.payload_json, '$.text'), '') != '')
+                AND EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_nodes node
+                  WHERE node.node_id = reply.node_id AND node.thread_id = run.thread_id
+                    AND node.run_id = run.run_id
+                    AND node.root_node_id = json_extract(run.payload_json, '$.rootNodeId')
+                )
+              ORDER BY reply.ordinal DESC, reply.turn_item_id DESC LIMIT 1
             )
-          ORDER BY run.ordinal DESC, item.ordinal DESC, item.turn_item_id DESC LIMIT 1
+          ORDER BY run.ordinal DESC LIMIT 1
         `.pipe(
           Effect.map((rows) =>
             rows[0] === undefined
