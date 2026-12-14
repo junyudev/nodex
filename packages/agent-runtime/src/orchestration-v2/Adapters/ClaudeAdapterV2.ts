@@ -285,6 +285,9 @@ const DEFAULT_CLAUDE_SETTINGS = Schema.decodeSync(ClaudeSettings)({});
 // Entry extensions the Claude SDK runs through node instead of executing.
 const CLAUDE_SCRIPT_EXTENSIONS = [".js", ".mjs", ".tsx", ".ts", ".jsx"];
 const CLAUDE_INITIALIZE_TIMEOUT = "90 seconds";
+// How long a continuation run waits for Claude to open the wake turn it was
+// offered for before it settles on its own.
+const CLAUDE_WAKE_TURN_START_DEADLINE = "2 minutes";
 
 export const ClaudeProviderCapabilitiesV2 = {
   sessions: {
@@ -2388,6 +2391,15 @@ function isClaudeTurnStartMessage(message: SDKMessage): boolean {
   return message.type === "system" && message.subtype === "init";
 }
 
+// A frame only a root turn produces: its start, or its own model output.
+function isClaudeRootTurnFrame(message: SDKMessage): boolean {
+  return (
+    isClaudeTurnStartMessage(message) ||
+    ((message.type === "user" || message.type === "assistant" || message.type === "stream_event") &&
+      message.parent_tool_use_id == null)
+  );
+}
+
 function claudePendingBackgroundTasksFromRoster(
   roster: ReadonlyMap<string, OrchestrationV2PendingBackgroundTask>,
 ): ReadonlyArray<OrchestrationV2PendingBackgroundTask> {
@@ -3425,6 +3437,8 @@ interface ActiveClaudeTurnContext {
   // Root frames seen before the echo; held only when the CLI echoes early.
   gatedFramesBeforeEcho: number;
   readonly heldRootFrames: Array<SDKMessage>;
+  // On a continuation run: Claude has opened the wake turn it attaches to.
+  nativeWakeStarted: boolean;
 }
 
 interface ActiveClaudeProviderRetry {
@@ -5500,6 +5514,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         // the turn that launched the subagent (wake drain, later turns) resolve
         // their subagent through this index into sessionSubagentsByTaskId.
         const sessionSubagentTaskIdsByToolUseId = yield* Ref.make(new Map<string, string>());
+        // Ends already applied while the root was idle. A drain that replays
+        // one for the root's wake must not settle the subagent again: it may
+        // have been resumed since.
+        const appliedSubagentOutcomes = new WeakSet<SDKMessage>();
         // A subagent's tool calls can outlive the turn that started them, so
         // they live here rather than on a turn context: a turn that ends while
         // one runs neither fails it nor hides it from the turn that follows.
@@ -6510,6 +6528,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           >;
           readonly reopen?: boolean;
           readonly onlyIfRunningInRun?: RunId | null;
+          /** The notification that reports this end; an accepted end marks it applied. */
+          readonly outcome?: SDKMessage;
         }) {
           // The session registry lets a wake-replay turn (fresh context maps)
           // hydrate a subagent that was created by an earlier, settled turn.
@@ -6757,6 +6777,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             return [true, new Map(current).set(input.taskId, subagent)] as const;
           });
           if (!accepted) return;
+          if (input.outcome !== undefined) appliedSubagentOutcomes.add(input.outcome);
           // A call the subagent left open never returns once it ends. It ends
           // first, while the run that owns the child thread still takes its
           // events.
@@ -7089,6 +7110,31 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               : (yield* Ref.get(sessionSubagentsByTaskId)).get(taskId);
           return registered ?? context.subagentsByToolUseId.get(toolUseId);
         });
+        // A subagent's end supersedes its start and progress still waiting in
+        // the wake buffer from before it: a later drain must not reopen the
+        // subagent it just ended.
+        const discardBufferedSubagentStarts = (
+          nativeThreadId: string,
+          taskId: string,
+          outcome: SDKMessage,
+        ) =>
+          Ref.update(wakeBuffers, (current) => {
+            const entry = current.get(nativeThreadId);
+            if (entry === undefined) return current;
+            const outcomeIndex = entry.messages.indexOf(outcome);
+            const messages = entry.messages.filter(
+              (buffered, index) =>
+                !(
+                  (outcomeIndex === -1 || index < outcomeIndex) &&
+                  buffered.type === "system" &&
+                  (buffered.subtype === "task_started" || buffered.subtype === "task_progress") &&
+                  buffered.task_id === taskId
+                ),
+            );
+            return messages.length === entry.messages.length
+              ? current
+              : new Map(current).set(nativeThreadId, { ...entry, messages });
+          });
         /** The subagent whose own Agent call is launching a subagent through this call. */
         const pendingSubagentLaunchOwner = Effect.fnUntraced(function* (
           toolUseId: string | undefined,
@@ -8022,36 +8068,44 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           // task_started with the same task id). Re-open the registry entry
           // so the resumed run pins idle and its eventual notification counts
           // as wake evidence again, and buffer the frame so the continuation
-          // drain re-opens the projection row; it does not itself offer a
-          // continuation.
+          // drain re-opens the projection row.
           const isKnownSubagentTaskStarted =
             message.type === "system" &&
             message.subtype === "task_started" &&
             (yield* Ref.get(sessionSubagentsByTaskId)).has(message.task_id);
+          // A finished subagent that Claude resumes on its own, under its launch
+          // call (a subagent it started has ended), has no run left to follow
+          // it while the root is idle: it offers a continuation that does.
+          let isResumedSubagentTaskStarted = false;
           if (
             isKnownSubagentTaskStarted &&
             message.type === "system" &&
             message.subtype === "task_started"
           ) {
             const now = yield* DateTime.now;
-            yield* Ref.update(sessionSubagentsByTaskId, (current) => {
+            const reopened = yield* Ref.modify(sessionSubagentsByTaskId, (current) => {
               const registered = current.get(message.task_id);
               if (registered === undefined || registered.task.status === "running") {
-                return current;
+                return [undefined, current] as const;
               }
               const { progress: _staleProgress, ...priorTask } = registered.task;
-              return new Map(current).set(message.task_id, {
-                ...registered,
-                task: {
-                  ...priorTask,
-                  status: "running",
-                  result: null,
-                  startedAt: now,
-                  completedAt: null,
-                  updatedAt: now,
-                },
-              });
+              return [
+                registered,
+                new Map(current).set(message.task_id, {
+                  ...registered,
+                  task: {
+                    ...priorTask,
+                    status: "running",
+                    result: null,
+                    startedAt: now,
+                    completedAt: null,
+                    updatedAt: now,
+                  },
+                }),
+              ] as const;
             });
+            isResumedSubagentTaskStarted =
+              reopened !== undefined && reopened.runToolUseId === message.tool_use_id;
           }
           // Rate-limit frames park with the wake output so the drain can
           // replay them to the turn that was still starting when they
@@ -8141,6 +8195,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             parentToolUseIdFromSdkMessage(message) === null;
           if (
             !isPendingSubagentNotification &&
+            !isResumedSubagentTaskStarted &&
             !isNativeOpaqueWakeFrame &&
             !isWakeTurnStart &&
             message.type !== "result"
@@ -8328,32 +8383,65 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           return true;
         });
 
-        // A nested subagent is its owner's work: Claude reports its start and its
-        // end to the subagent that launched it, never to the root, so no wake of
-        // the root ever carries them. They go through at once while there is a
-        // run to follow them: the subagent's own run for its end, its running
-        // owner's run for a start. Anything of it already waiting in the wake
-        // buffer keeps them behind it.
-        const nestedSubagentLifecycleGoesAtOnce = Effect.fnUntraced(function* (
+        /** Whether a subagent's start, or an end no drain has applied, waits in the wake buffer. */
+        const lifecycleWaits = Effect.fnUntraced(function* (
           nativeThreadId: string,
-          message: Extract<SDKMessage, { readonly subtype: "task_started" | "task_notification" }>,
+          taskId: string | null | undefined,
+          subtypes: ReadonlyArray<"task_started" | "task_notification">,
         ) {
-          if (!(yield* isNestedSubagentTask(message.task_id))) return false;
+          if (taskId == null) return false;
           const buffered = (yield* Ref.get(wakeBuffers)).get(nativeThreadId)?.messages ?? [];
-          const waits = (taskId: string | null | undefined) =>
-            taskId != null &&
-            buffered.some(
-              (entry) =>
-                entry.type === "system" &&
-                (entry.subtype === "task_started" || entry.subtype === "task_notification") &&
-                entry.task_id === taskId,
-            );
-          if (waits(message.task_id)) return false;
+          return buffered.some(
+            (entry) =>
+              entry.type === "system" &&
+              (entry.subtype === "task_started" || entry.subtype === "task_notification") &&
+              subtypes.includes(entry.subtype) &&
+              entry.task_id === taskId &&
+              !appliedSubagentOutcomes.has(entry),
+          );
+        });
+
+        // A subagent that ends while the root is idle reaches its card at once,
+        // through the turn that settled last and the run that follows the
+        // subagent. An end behind its start in the wake buffer waits for the
+        // drain that registers it, and a workflow settles there with its last
+        // telemetry.
+        const subagentEndingWhileIdle = Effect.fnUntraced(function* (
+          nativeThreadId: string,
+          message: Extract<SDKMessage, { readonly subtype: "task_notification" }>,
+        ) {
+          const settled = settledTurnByNativeThread.get(nativeThreadId);
+          const registered = (yield* Ref.get(sessionSubagentsByTaskId)).get(message.task_id);
+          if (
+            settled === undefined ||
+            registered?.task.status !== "running" ||
+            registered.task.workflow !== undefined ||
+            registered.task.runId === null ||
+            (yield* lifecycleWaits(nativeThreadId, message.task_id, ["task_started"]))
+          ) {
+            return undefined;
+          }
+          return { settled, runId: registered.task.runId };
+        });
+
+        // A nested subagent is its owner's work: Claude reports its start to the
+        // subagent that launched or resumes it, never to the root, so no wake of
+        // the root ever carries it. It goes through at once while its owner runs
+        // here, followed by the run that follows that owner, unless anything of
+        // either still waits in the wake buffer.
+        const nestedSubagentStartGoesAtOnce = Effect.fnUntraced(function* (
+          nativeThreadId: string,
+          message: Extract<SDKMessage, { readonly subtype: "task_started" }>,
+        ) {
+          const both = ["task_started", "task_notification"] as const;
+          if (
+            !(yield* isNestedSubagentTask(message.task_id)) ||
+            (yield* lifecycleWaits(nativeThreadId, message.task_id, both))
+          ) {
+            return false;
+          }
           const registry = yield* Ref.get(sessionSubagentsByTaskId);
           const registered = registry.get(message.task_id);
-          if (message.subtype === "task_notification") {
-            return registered?.task.status === "running";
-          }
           const owner =
             registered === undefined
               ? yield* pendingSubagentLaunchOwner(message.tool_use_id)
@@ -8361,7 +8449,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           return (
             owner?.task.status === "running" &&
             owner.task.runId !== null &&
-            !waits(owner.task.nativeTaskRef?.nativeId)
+            !(yield* lifecycleWaits(nativeThreadId, owner.task.nativeTaskRef?.nativeId, both))
           );
         });
 
@@ -8377,14 +8465,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           if (settled === undefined) {
             return null;
           }
-          if (
-            message.type === "system" &&
-            (message.subtype === "task_started" || message.subtype === "task_notification")
-          ) {
-            return (yield* nestedSubagentLifecycleGoesAtOnce(nativeThreadId, message))
-              ? settled
-              : null;
+          // A start goes through here only for a nested subagent; every end
+          // takes the idle path, which also keeps what wakes the root.
+          if (message.type === "system" && message.subtype === "task_started") {
+            return (yield* nestedSubagentStartGoesAtOnce(nativeThreadId, message)) ? settled : null;
           }
+          if (message.type === "system" && message.subtype === "task_notification") return null;
           // A tracked call's result only updates its own row, so it never waits.
           // A Workflow acknowledgement attaches handles to the coordinator's row.
           const userResults = claudeToolResultBlocksFromUserMessage(message);
@@ -8794,12 +8880,34 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             // task_notification must buffer wake evidence while still tracked
             // on the roster; clearing first would drop the wake pin.
             if (message.type === "system" && message.subtype === "task_notification") {
-              yield* bufferWakeMessage({ nativeThreadId: liveQuery.nativeThreadId, message });
+              const ending = yield* subagentEndingWhileIdle(liveQuery.nativeThreadId, message);
+              // A nested subagent's end never wakes the root, so one that ends
+              // here leaves nothing for a drain.
+              if (ending === undefined || !(yield* isNestedSubagentTask(message.task_id))) {
+                yield* bufferWakeMessage({ nativeThreadId: liveQuery.nativeThreadId, message });
+              }
               yield* applyBackgroundTaskRosterMessage({
                 nativeThreadId: liveQuery.nativeThreadId,
                 message,
                 activeContext: null,
               });
+              if (ending !== undefined) {
+                yield* discardBufferedSubagentStarts(
+                  liveQuery.nativeThreadId,
+                  message.task_id,
+                  message,
+                );
+                yield* updateClaudeSubagentNode({
+                  context: ending.settled,
+                  taskId: message.task_id,
+                  ...(message.tool_use_id === undefined ? {} : { toolUseId: message.tool_use_id }),
+                  workflowFrame: message,
+                  outcome: message,
+                  result: message.summary,
+                  status: claudeTaskOutcome(message.status),
+                  onlyIfRunningInRun: ending.runId,
+                });
+              }
             } else {
               yield* applyBackgroundTaskRosterMessage({
                 nativeThreadId: liveQuery.nativeThreadId,
@@ -9298,6 +9406,38 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
 
           if (message.type === "system" && message.subtype === "task_notification") {
+            const isRegistered = (yield* Ref.get(sessionSubagentsByTaskId)).has(message.task_id);
+            const applied = appliedSubagentOutcomes.has(message);
+            if (!isRegistered) {
+              // A subagent whose start still waits in the wake buffer has no
+              // node to end yet: its end waits behind that start, or the drain
+              // would register the subagent and leave it running.
+              yield* Ref.update(wakeBuffers, (current) => {
+                const entry = current.get(liveQuery.nativeThreadId);
+                if (
+                  entry === undefined ||
+                  entry.messages.includes(message) ||
+                  !entry.messages.some(
+                    (buffered) =>
+                      buffered.type === "system" &&
+                      buffered.subtype === "task_started" &&
+                      buffered.task_id === message.task_id,
+                  )
+                ) {
+                  return current;
+                }
+                return new Map(current).set(liveQuery.nativeThreadId, {
+                  ...entry,
+                  messages: [...entry.messages, message],
+                });
+              });
+            } else if (!applied) {
+              yield* discardBufferedSubagentStarts(
+                liveQuery.nativeThreadId,
+                message.task_id,
+                message,
+              );
+            }
             // A wake-replay turn has empty ignoredTaskIds, so opaque-task
             // tracking (live roster, wake eligibility, or the short-lived
             // post-buffer replay tombstone) classifies local_bash before any
@@ -9336,20 +9476,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               message,
               activeContext: context,
             });
-            if (!wasBackgroundTask && !context.ignoredTaskIds.has(message.task_id)) {
+            if (!wasBackgroundTask && !applied && !context.ignoredTaskIds.has(message.task_id)) {
               yield* updateClaudeSubagentNode({
                 context,
                 taskId: message.task_id,
                 ...(message.tool_use_id === undefined ? {} : { toolUseId: message.tool_use_id }),
                 // Terminal usage totals arrive here, after the last snapshot.
                 workflowFrame: message,
+                outcome: message,
                 result: message.summary,
-                status:
-                  message.status === "completed"
-                    ? "completed"
-                    : message.status === "stopped"
-                      ? "cancelled"
-                      : "failed",
+                status: claudeTaskOutcome(message.status),
               });
             }
             // Replay tombstone only needs to outlive buffering until this
@@ -9752,6 +9888,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const liveQuery = yield* Ref.get(queryContext);
           if (liveQuery?.query === input.query) {
             yield* recordBoundarySteerReceipts(liveQuery, message);
+            if (context?.promptUuid === null && isClaudeRootTurnFrame(message)) {
+              context.nativeWakeStarted = true;
+            }
           }
           // A merged notice never replaces the prompt owner. If its UUID appears
           // only after that prompt's result, the normal idle/prompt-echo gate routes
@@ -11209,6 +11348,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               promptStarted: false,
               gatedFramesBeforeEcho: 0,
               heldRootFrames: [],
+              nativeWakeStarted: false,
             };
             // A wake turn attaches to the output the CLI already produced instead
             // of prompting it again: drain the buffered wake messages into this
@@ -11423,6 +11563,36 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 if (hasOpaqueTaskNotification && !hasNativeWakeFrame) {
                   const completedAt = yield* DateTime.now;
                   yield* finalizeActiveTurn({ context, status: "completed", completedAt });
+                } else if (!context.nativeWakeStarted) {
+                  // Claude may never open the wake turn this run waits for: it can
+                  // fold a subagent's end into the turn that launched it, and a
+                  // subagent it resumed opens one only once that subagent ends. A
+                  // run whose wake has not begun by the deadline settles; the
+                  // subagents it follows keep reaching their cards through it.
+                  yield* Effect.sleep(CLAUDE_WAKE_TURN_START_DEADLINE).pipe(
+                    Effect.andThen(
+                      sdkMessageLock.withPermits(1)(
+                        Effect.gen(function* () {
+                          if (
+                            (yield* Ref.get(activeTurn)) !== context ||
+                            (yield* Ref.get(queryContext))?.query !== querySession.query ||
+                            querySession.stopping ||
+                            context.nativeWakeStarted ||
+                            (yield* Ref.get(interruptedTurns)).has(context.providerTurnId)
+                          ) {
+                            return;
+                          }
+                          yield* Effect.logInfo("orchestration-v2.claude-wake-turn-never-opened", {
+                            providerTurnId: context.providerTurnId,
+                            nativeThreadId,
+                          });
+                          const completedAt = yield* DateTime.now;
+                          yield* finalizeActiveTurn({ context, status: "completed", completedAt });
+                        }),
+                      ),
+                    ),
+                    Effect.forkIn(sessionScope),
+                  );
                 }
               }),
             );
@@ -11792,7 +11962,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   (message) =>
                     message.type === "user" ||
                     message.type === "assistant" ||
-                    message.type === "result",
+                    message.type === "result" ||
+                    // An end that reached its card while the root was idle
+                    // still owes the root the wake a drain delivers.
+                    appliedSubagentOutcomes.has(message),
                 )
               ) {
                 return true;
