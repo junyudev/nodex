@@ -37,8 +37,11 @@ export const AgentRuntimeWorkflowRunSchema = AgentRuntimeTargetSchema.required({
 export const AgentRuntimeThreadIdentitySchema = z.object({ threadId: id }).strict();
 export const AgentRuntimePromptTurnsSchema = z
   .object({
-    sessionId: id,
-    messageIds: z.array(id).min(1).max(PROMPT_TURN_READ_LIMIT),
+    targets: z
+      .array(z.object({ sessionId: id, messageId: id, reply: z.boolean().optional() }).strict())
+      .min(1)
+      .max(PROMPT_TURN_READ_LIMIT),
+    start: z.boolean().optional(),
   })
   .strict();
 export const AgentRuntimeControlSchema = AgentRuntimeTargetSchema.extend({

@@ -633,7 +633,7 @@ export interface AgentRuntimeIpcApi {
   };
   "agent-runtime:session:prompt-turns": {
     args: [input: import("./prompt-turn").PromptTurnsInput];
-    result: readonly import("./prompt-turn").PromptTurnEntry[];
+    result: import("./prompt-turn").PromptTurnsOutput;
   };
   "agent-runtime:session:prompt-index": {
     args: [input: AgentRuntimeSessionTarget];

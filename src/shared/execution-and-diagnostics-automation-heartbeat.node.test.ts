@@ -507,7 +507,7 @@ describe("opencode install log", () => {
 });
 
 describe("prompt turn", () => {
-  type Outcome = NonNullable<AgentRuntimeOperations["thread.message-turn"]["output"]>;
+  type Outcome = NonNullable<AgentRuntimeOperations["run.outcome"]["output"]>;
   describe("Prompt Turn projection", () => {
     it.each([
       ["queued", "queued"],
@@ -528,11 +528,10 @@ describe("prompt turn", () => {
         completedAt: null,
         finalAssistantItemId: "answer",
       };
-      const turn = projectPromptTurn(outcome, "**Final** answer");
-      expect(turn).toEqual({
+      expect(projectPromptTurn(outcome)).toEqual({
         phase,
         runId: "original",
-        reply: phase === "done" ? "**Final** answer" : null,
+        replyItemId: phase === "done" ? "answer" : null,
       });
     });
     it("returns unknown for a missing, legacy, or unavailable message", () => {

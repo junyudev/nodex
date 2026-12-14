@@ -1,6 +1,7 @@
 import { canSteerWithCapabilities } from "../orchestration-v2/CommandPolicy.ts";
 import { requiresRuntimeMessageAdmission } from "@nodex/runtime-contracts";
 import {
+  MESSAGE_TURNS_READ_LIMIT,
   SUBAGENT_OVERVIEW_BATCH_LIMIT,
   SUBAGENT_OVERVIEW_MAX_PAGE_SIZE,
 } from "./ActivityLimits.ts";
@@ -655,7 +656,13 @@ const AgentRequest = Schema.Union([
     Schema.Struct({ threadId: ThreadId, cursor: Schema.optional(Schema.String) }),
   ),
   request("thread.queued-preview", Schema.Struct({ threadId: ThreadId, runId: RunId })),
-  request("thread.message-turn", Schema.Struct({ threadId: ThreadId, messageId: MessageId })),
+  request(
+    "thread.message-turns",
+    Schema.Struct({
+      threadId: ThreadId,
+      messageIds: Schema.Array(MessageId).check(Schema.isMaxLength(MESSAGE_TURNS_READ_LIMIT)),
+    }),
+  ),
   request("thread.run-message", Schema.Struct({ threadId: ThreadId, runId: RunId })),
   request("thread.opening-request", Schema.Struct({ threadId: ThreadId })),
   request(
@@ -1477,11 +1484,14 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
         } while (cursor !== undefined);
         return { closedBindings };
       }
-      case "thread.message-turn":
-        return yield* projections.getMessageTurnOutcome(
-          input.input.threadId,
-          input.input.messageId,
+      case "thread.message-turns": {
+        const { threadId, messageIds } = input.input;
+        return yield* Effect.forEach(messageIds, (messageId) =>
+          projections
+            .getMessageTurnOutcome(threadId, messageId)
+            .pipe(Effect.map((outcome) => ({ messageId, outcome }))),
         );
+      }
       case "run.outcome":
         return yield* projections.getRunOutcome(input.input);
       case "project.activity":

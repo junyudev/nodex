@@ -38,8 +38,8 @@ import {
 } from "../../shared/model-policy";
 import { make as makeSessionOrdering } from "./AgentRuntimeSessionOrdering";
 import { ApplicationSettings } from "../settings/ApplicationSettings";
-import { readPromptTurns } from "./AgentRuntimePromptTurns";
-import { UNKNOWN_PROMPT_TURN, type PromptTurnsInput } from "../../shared/prompt-turn";
+import { readMessageTurn, readPromptTurns } from "./AgentRuntimePromptTurns";
+import type { PromptTurnsInput } from "../../shared/prompt-turn";
 import { AgentRuntimeProcessError } from "../platform/node/AgentRuntimeProcess";
 import type { AcpConversationImportResult } from "../../shared/acp-api";
 import { createHash } from "node:crypto";
@@ -5630,10 +5630,7 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
                     }),
                   });
                   if (receipt?.status !== "accepted") return null;
-                  const carrying = yield* connection.request("thread.message-turn", {
-                    threadId,
-                    messageId: scope.id,
-                  });
+                  const carrying = yield* readMessageTurn(connection, threadId, scope.id);
                   addressed = { runId: carrying?.runId ?? answerRunId };
                 }
                 const execution = yield* connection.request("thread.execution", {
@@ -5855,13 +5852,12 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
             return yield* failure("run-outcome", "Message identity is invalid");
           const connection = yield* options.connect;
           const loaded = yield* targetInfo(connection, input);
-          return yield* connection.request(
-            input.carryingRun ? "thread.message-turn" : "run.outcome",
-            {
-              threadId: loaded.threadId,
-              messageId: input.messageId,
-            },
-          );
+          return yield* input.carryingRun
+            ? readMessageTurn(connection, loaded.threadId, input.messageId)
+            : connection.request("run.outcome", {
+                threadId: loaded.threadId,
+                messageId: input.messageId,
+              });
         }),
       ),
     prewarm,
@@ -6400,22 +6396,26 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
           });
         }),
       ),
+    /**
+     * Prompt status for a glance at a Page: it reads only while execution runs unless the caller
+     * asks to start it, and reads each chat's root Thread without opening or repairing it.
+     */
     promptTurns: (input: PromptTurnsInput) =>
       owned(
         "prompt-turns",
         Effect.gen(function* () {
-          const connection = yield* options.connect;
-          const loaded = yield* targetInfo(connection, input);
-          return yield* readPromptTurns(connection, loaded.threadId, [
-            ...new Set(input.messageIds),
-          ]);
-        }).pipe(
-          Effect.catchCause(() =>
-            Effect.succeed(
-              input.messageIds.map((messageId) => ({ messageId, ...UNKNOWN_PROMPT_TURN })),
+          const connection = input.start
+            ? yield* options.connect
+            : yield* options.currentConnection;
+          if (!connection) return null;
+          return yield* readPromptTurns(connection, input.targets, (sessionId) =>
+            readAuthorizedBinding(connection, sessionId).pipe(
+              Effect.map((binding): string | null => binding.runtime_thread_id),
+              // A chat this caller cannot read, or that runs elsewhere, has no Turn to show.
+              Effect.catchTag("AgentRuntimeApplicationError", () => Effect.succeed(null)),
             ),
-          ),
-        ),
+          );
+        }),
       ),
     promptIndex: (input: AgentRuntimeSessionTarget) =>
       owned(

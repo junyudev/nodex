@@ -150,19 +150,25 @@ describe("Composer draft intents", () => {
 describe("prompt turn", () => {
   it("updates one anchored Prompt without turning an earlier completed Prompt back into working", async () => {
     let entries: readonly PromptTurnEntry[] = [
-      { messageId: "first", phase: "done", runId: "old", reply: "Reply" },
+      { sessionId: "chat", messageId: "first", phase: "done", runId: "old", replyItemId: "answer" },
     ];
-    const subscribe = vi.fn(async () => () => {});
-    const store = createPromptTurnStore({ read: async () => entries, subscribe });
+    const subscribe = vi.fn(() => () => {});
+    const store = createPromptTurnStore({
+      read: async () => entries,
+      subscribe,
+      subscribeExecution: () => () => {},
+    });
     const view = renderHook(
       ({ messageId }) => usePromptTurn({ sessionId: "chat", messageId }, store),
       { initialProps: { messageId: "first" } },
     );
     await waitFor(() =>
-      expect(view.result.current).toMatchObject({ phase: "done", reply: "Reply" }),
+      expect(view.result.current).toMatchObject({ phase: "done", replyItemId: "answer" }),
     );
     expect(subscribe).toHaveBeenCalledTimes(1);
-    entries = [{ messageId: "second", phase: "working", runId: "new", reply: null }];
+    entries = [
+      { sessionId: "chat", messageId: "second", phase: "working", runId: "new", replyItemId: null },
+    ];
     await act(async () => {
       view.rerender({ messageId: "second" });
       await Promise.resolve();
