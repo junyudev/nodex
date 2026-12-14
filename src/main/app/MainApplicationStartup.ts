@@ -119,7 +119,7 @@ const startupFailureLive = (
             return Effect.void;
           return revealFailure;
         },
-        prepareShutdown: Effect.void,
+        prepareShutdown: () => Effect.void,
         readiness: "startup-failed",
       });
     }),

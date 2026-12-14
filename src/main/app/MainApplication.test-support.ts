@@ -11,7 +11,7 @@ export interface MainApplicationTestHooks {
     event: BootstrapRuntimeEvent,
   ) => Effect.Effect<void, MainApplicationError>;
   readonly readiness?: MainApplication["Service"]["readiness"];
-  readonly prepareShutdown?: Effect.Effect<void>;
+  readonly prepareShutdown?: MainApplication["Service"]["prepareShutdown"];
   readonly completeShutdown?: Effect.Effect<void>;
   readonly release?: Effect.Effect<void>;
 }
@@ -28,7 +28,7 @@ export const mainApplicationTestLayer = (
         activate: hooks.activate ?? Effect.void,
         confirmQuit: hooks.confirmQuit,
         handleBootstrapEvent: hooks.handleBootstrapEvent,
-        prepareShutdown: hooks.prepareShutdown ?? Effect.void,
+        prepareShutdown: hooks.prepareShutdown ?? (() => Effect.void),
         completeShutdown: hooks.completeShutdown,
         readiness: hooks.readiness ?? "ready",
       });

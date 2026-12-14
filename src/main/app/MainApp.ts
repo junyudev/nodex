@@ -42,13 +42,12 @@ const runApplication = <R, E>(
         onAcquired(application);
         yield* Effect.addFinalizer(() =>
           Effect.gen(function* () {
-            if (!(yield* shutdown.isRequested)) return yield* application.prepareShutdown;
-            const reason = yield* shutdown.awaitRequest;
-            if (reason._tag !== "UserQuit" && reason._tag !== "UpdateInstall")
-              return yield* application.prepareShutdown;
-            yield* application.prepareShutdown.pipe(
-              Effect.provideService(CoreRequestClass, "interactive"),
-            );
+            // A failure closes the application without a request; waiting for one would hang.
+            const reason = (yield* shutdown.isRequested) ? yield* shutdown.awaitRequest : null;
+            const prepare = application.prepareShutdown(reason);
+            if (reason?._tag !== "UserQuit" && reason?._tag !== "UpdateInstall")
+              return yield* prepare;
+            yield* prepare.pipe(Effect.provideService(CoreRequestClass, "interactive"));
           }).pipe(Effect.ensuring(Effect.sync(() => onAcquired(null)))),
         );
         yield* replayActivation(application);

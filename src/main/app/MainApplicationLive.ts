@@ -523,13 +523,13 @@ export const live: Layer.Layer<
               Effect.asVoid,
             );
           },
-          prepareShutdown: Effect.gen(function* () {
-            yield* applicationWindows.prepareQuit;
-            const reason = yield* shutdown.awaitRequest;
-            if (reason._tag === "UserQuit" || reason._tag === "UpdateInstall") {
-              finishUpdate = yield* appUpdates.prepareQuit;
-            }
-          }),
+          prepareShutdown: (reason) =>
+            Effect.gen(function* () {
+              yield* applicationWindows.prepareQuit;
+              if (reason?._tag === "UserQuit" || reason?._tag === "UpdateInstall") {
+                finishUpdate = yield* appUpdates.prepareQuit;
+              }
+            }),
           completeShutdown: Effect.promise(async () => {
             try {
               await finishUpdate?.();
