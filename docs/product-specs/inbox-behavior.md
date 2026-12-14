@@ -481,6 +481,25 @@ Turn still defers it.
   half, `Choose another time`, confirms the suggestion with a different time. The row offers no
   second Snooze. A suggested time that has passed disables the decision and says to choose another.
 
+## Settle
+
+A reply or failed Turn says only that the Page's Active chat stopped: the Agent finished
+without reporting, or its Run failed. Once the reader has read it and has nothing to add for
+now, the chat and its Turn rest together, as a snooze holds both until a time. Settle holds them
+until the chat asks again.
+
+- Settling the Page's Active chat anywhere sets its reply or failed Turn aside: `Settle chat` on
+  the row, the chat's own [Settle](./workbench-shell.md#layout) and `⌥⌘E`, `Settle N read chats`
+  and idle settlement. The row leaves the reader's Inbox and badge at once.
+- `Settle chat` acts at the episode the row shows. A toast confirms it with `Undo`, which reopens
+  the chat and brings the row back. A selection of such Turns offers `Settle chats` with one Undo.
+- Settling decides nothing. The Page keeps its Status and its Turn, so its Board card and Status
+  row still say whose move it is. To end the work, choose `Mark done`.
+- Whatever reopens the chat brings the Turn back: the Agent stopping again, the reader's own
+  message, marking it unread, pinning it, or `Reopen`.
+- Questions, approvals, reviews and blocked reports ask for their own decisions, so they keep
+  their rows while the chat is settled and offer no Settle.
+
 ## Turns and answers
 
 Core returns one mixed window of `intake`, `turn` and `answer` rows. All share
@@ -497,7 +516,8 @@ create person attention. Ready-to-start appears only for a Page with
 Prerequisites that are all now Done. Backlog cards without Prerequisites and
 paused Pages stay out. The row is ordered by the current episode's start time;
 a new episode enters at its own time. It has no dismissed or done state and
-leaves as soon as the Turn belongs elsewhere. Activity retains handled messages
+leaves as soon as the Turn belongs elsewhere, or while the reader keeps the chat that
+raised it [settled](#settle). Activity retains handled messages
 and answered conversations, never the complement of all Page Turns.
 
 A Turn is one card, as a message is: what it says on top and, joined beneath,
@@ -519,7 +539,10 @@ Open PR icon before these buttons. For Agent-reported work, these actions appear
 once the execution tree is quiet and the ready report is still current. A later
 round in the active chat returns report-driven review to In Progress unless the
 person has since chosen a Status.
-Reply, blocked, failed and stalled Turns offer Reply. Newly ready work offers Start. All
+Reply, blocked, failed and stalled Turns offer Reply. Reply and failed Turns also offer
+`Settle chat`, the check beside Snooze, and a reply Turn offers an outlined `Mark done`
+after Reply, which accepts the work behind the same Undo as Accept: a chat that finished
+without reporting can still be the end of it. Newly ready work offers Start. All
 other Turns offer Open chat, which opens the Page's active chat or the Page when
 it has none. Questions with options show Open chat as an icon. Approval, reply,
 blocked, failed, stalled and questions without options show it as a filled
@@ -1216,7 +1239,8 @@ gutters stay reserved. The bar's actions are icon buttons:
 - **Clear selection**
 
 A selection with Turns offers only what applies to every row in it: Suggest, Tell Nodex,
-Snooze and Confirm. Grouped suggestions and dispatches accept at most 16 messages.
+Snooze and Confirm, and `Settle chats` when every row is a reply or failed Turn. Grouped
+suggestions and dispatches accept at most 16 messages.
 
 ## Tidying up
 

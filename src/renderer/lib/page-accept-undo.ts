@@ -198,7 +198,11 @@ export function acceptReviewWithUndo(
     queryClient,
     fenced = true,
     adviceId = null,
-  }: Pick<ScheduleAcceptOptions, "queryClient" | "fenced" | "adviceId">,
+    confirmation,
+  }: Pick<ScheduleAcceptOptions, "queryClient" | "fenced" | "adviceId"> & {
+    /** What the toast says was done, when the move was not named Accept. */
+    readonly confirmation?: string;
+  },
 ): void {
   const intl = getIntl();
   const accept = scheduleAccept(turn, {
@@ -215,8 +219,9 @@ export function acceptReviewWithUndo(
       );
     },
   });
-  const confirmation = toast.success(
-    intl.formatMessage({ id: "lib.pageAcceptUndo.accepted", defaultMessage: "Accepted" }),
+  const toastHandle = toast.success(
+    confirmation ??
+      intl.formatMessage({ id: "lib.pageAcceptUndo.accepted", defaultMessage: "Accepted" }),
     {
       id: `accept-review-${reviewKey(turn)}`,
       duration: ACCEPT_UNDO_WINDOW_MS,
@@ -230,5 +235,5 @@ export function acceptReviewWithUndo(
   );
   // The toast leaves when the accept is sent, even while hovered, so its Undo never outlives
   // the window.
-  setTimeout(() => confirmation.close(), ACCEPT_UNDO_WINDOW_MS);
+  setTimeout(() => toastHandle.close(), ACCEPT_UNDO_WINDOW_MS);
 }

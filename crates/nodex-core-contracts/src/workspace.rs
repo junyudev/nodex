@@ -16,7 +16,7 @@ use crate::inbox::{
 };
 use crate::{ModuleMutationReceipt, ModuleName, VersionedModuleContract};
 
-pub const PROJECT_WORKSPACE_CONTRACT_VERSION: u32 = 97;
+pub const PROJECT_WORKSPACE_CONTRACT_VERSION: u32 = 98;
 
 /// Retry-key admission shared by the application tools and native CLI.
 pub const RETRY_KEY_MAX_SCALARS: usize = 128;
@@ -2915,6 +2915,12 @@ pub enum ProjectWorkspaceIntent {
         page_id: String,
         episode: Option<String>,
         until: String,
+    },
+    /// Settle, for the requesting Member, the Active chat whose finished or failed Run is the exact
+    /// Turn they reviewed. The Turn leaves their Inbox until the chat asks for them again.
+    SettleInboxTurn {
+        page_id: String,
+        episode: String,
     },
     WakeInboxEntries {
         page_ids: Vec<String>,

@@ -97,6 +97,7 @@ const actions = (): InboxActions => ({
   retryDispatch: vi.fn(async () => true),
   requestTidy: vi.fn(async () => null),
   decideTurn: vi.fn(async () => true),
+  settleTurns: vi.fn(async () => true),
   confirmMoves: vi.fn(async () => ({ failed: [] })),
 });
 

@@ -2,6 +2,7 @@ import { agentDefinition } from "./agents/registry";
 import { defaultPurposeModel } from "./agent-purpose-model.ts";
 import { legacyAgentInstanceId } from "./agents/legacy-identity";
 import type { AgentSelection } from "./work-graph";
+import type { TurnReason } from "./page-turn";
 import { modelIsOn, spendsNodexCredit } from "./model-policy";
 import type { CodexThreadActiveFlag, CodexThreadStatusType } from "./types";
 import type { components } from "@nodex/core-protocol";
@@ -634,7 +635,16 @@ export type InboxTurnDecision =
   | { readonly type: "reply"; readonly body: string }
   | { readonly type: "accept" }
   | { readonly type: "start" }
-  | { readonly type: "snooze"; readonly until: string };
+  | { readonly type: "snooze"; readonly until: string }
+  /** Settles the Turn's Active chat: a finished or failed chat waits until it asks again. */
+  | { readonly type: "settle" };
+
+/**
+ * Turns a Member can settle: their chat finished or failed without asking anything of its own.
+ * Core admits the same reasons.
+ */
+export const isSettleableTurnReason = (reason: TurnReason | null | undefined): boolean =>
+  reason === "reply" || reason === "failed";
 
 /**
  * Takes a move on a Turn at the episode the reader saw. `adviceId` names the advice it confirms,

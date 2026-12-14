@@ -955,6 +955,7 @@ pub enum InboxDecisionKind {
     Reply,
     Accept,
     Start,
+    Settle,
 }
 
 #[derive(Clone, Debug, Args, PartialEq, serde::Serialize)]

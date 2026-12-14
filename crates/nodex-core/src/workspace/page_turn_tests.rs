@@ -674,6 +674,153 @@ fn completed_chat_needs_its_owner_to_reply_and_projects_the_reply_body() {
     assert_eq!(intents[0].episode, next.episode);
 }
 
+/// Settling a chat sets aside the Turn its Run raised by stopping, from either surface, until the
+/// chat asks for its Member again. Explicit asks keep their rows.
+#[test]
+fn settling_the_chat_sets_its_finished_or_failed_turn_aside_until_the_chat_asks_again() {
+    use nodex_core_contracts::collection::CollectionWindowRequest;
+    use nodex_core_contracts::inbox::{
+        InboxRowKind, ProjectWorkspaceInboxScope, ProjectWorkspaceInboxWindowFilter,
+    };
+    let w = setup();
+    let waiting = || {
+        let ProjectWorkspaceReadValue::InboxWindow { items } = read(
+            &w.module,
+            ProjectWorkspaceRead::InboxWindow {
+                scope: ProjectWorkspaceInboxScope::All,
+                filter: ProjectWorkspaceInboxWindowFilter::Inbox,
+                window: CollectionWindowRequest {
+                    first: Some(50),
+                    after: None,
+                },
+            },
+        ) else {
+            panic!("Inbox window")
+        };
+        items
+            .items
+            .into_iter()
+            .filter(|item| item.row_kind == InboxRowKind::Turn)
+            .map(|item| item.page_id)
+            .collect::<Vec<_>>()
+    };
+    let apply_settled = |operation: &str, settled: bool| {
+        w.module
+            .apply(
+                &context(),
+                request(
+                    operation,
+                    ProjectWorkspaceIntent::SetSessionsSettled {
+                        session_ids: vec!["chat".into()],
+                        settled,
+                    },
+                ),
+            )
+            .expect("chat settlement")
+    };
+    let settle_turn = |operation: &str, episode: &str| {
+        w.module.apply(
+            &context(),
+            request(
+                operation,
+                ProjectWorkspaceIntent::SettleInboxTurn {
+                    page_id: PAGE.into(),
+                    episode: episode.into(),
+                },
+            ),
+        )
+    };
+    let chat_settled = || {
+        w.kernel
+            .readers()
+            .read_default(|c| {
+                Ok(c.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM member_session_settled WHERE session_id='chat')",
+                    [],
+                    |r| r.get::<_, bool>(0),
+                )?)
+            })
+            .unwrap()
+    };
+    let selected_ms: i64 = w.kernel.readers().read_default(|c| Ok(c.query_row(
+        "SELECT CAST(round(unixepoch(set_at,'subsec')*1000) AS INTEGER) FROM page_active_chats WHERE page_id=?1",
+        [PAGE], |r| r.get(0),
+    )?)).unwrap();
+    let mut completed = observation(SessionExecutionState::Idle);
+    completed.terminal_status = Some(SessionExecutionTerminalStatus::Completed);
+    completed.run_started_at = Some(selected_ms + 1);
+    capture(&w, 0, completed);
+    let reply = turn(&w);
+    assert_eq!(reply.reason, Some(TurnReason::Reply));
+    assert_eq!(waiting(), [PAGE]);
+
+    // The chat's own Settle answers the Turn and refreshes the Inbox; the Page still waits.
+    let settled = apply_settled("settle-chat", true);
+    assert!(waiting().is_empty());
+    let packet = crate::infrastructure::event_log::CoreEventLog::new(w.kernel.readers())
+        .authorized_packet(settled.committed.commit_seq, &context(), None, false)
+        .unwrap()
+        .unwrap();
+    assert!(
+        packet.atoms.iter().any(|atom| matches!(
+            &atom.payload,
+            nodex_core_contracts::events::DeliveryAtomPayload::ProjectWorkspace { event, .. }
+                if event.inbox_changed
+        )),
+        "the Inbox refreshes when the Member settles a Page's Active chat"
+    );
+    assert_eq!(turn(&w), reply);
+    apply_settled("reopen-chat", false);
+    assert_eq!(waiting(), [PAGE]);
+
+    // From the Inbox, Settle settles the chat at the episode the reader saw.
+    let stale = settle_turn("settle-stale", "stale").unwrap_err();
+    assert_eq!(stale.code, CoreErrorCode::Conflict);
+    assert!(!chat_settled());
+    settle_turn("settle-turn", &reply.episode).expect("settle the Turn");
+    assert!(chat_settled());
+    assert!(waiting().is_empty());
+
+    // A failed Run asks again: the chat reopens and its Turn is back.
+    let mut failed = observation(SessionExecutionState::Failed);
+    failed.run_id = Some("next".into());
+    failed.run_started_at = Some(selected_ms + 2);
+    capture(&w, 1, failed);
+    assert_eq!(turn(&w).reason, Some(TurnReason::Failed));
+    apply(
+        &w.module,
+        "asks-again",
+        ProjectWorkspaceIntent::MutateSession {
+            session_id: "chat".into(),
+            intent: ProjectSessionIntent::RecordAttention {
+                seen: false,
+                asked_at: None,
+                source_seen: false,
+            },
+        },
+    );
+    assert!(!chat_settled());
+    assert_eq!(waiting(), [PAGE]);
+
+    // A question waits for its answer even in a settled chat.
+    let mut question = observation(SessionExecutionState::Idle);
+    question.run_id = Some("third".into());
+    question.pending_request_ids.push("question".into());
+    question.pending_requests.push(SessionExecutionRequest {
+        id: "question".into(),
+        kind: SessionExecutionRequestKind::Question,
+        question: Some("Which option?".into()),
+        options: vec![],
+    });
+    capture(&w, 2, question);
+    let asking = turn(&w);
+    assert_eq!(asking.reason, Some(TurnReason::Question));
+    apply_settled("settle-asking-chat", true);
+    assert_eq!(waiting(), [PAGE]);
+    let refused = settle_turn("settle-question", &asking.episode).unwrap_err();
+    assert_eq!(refused.code, CoreErrorCode::InvalidInput);
+}
+
 #[test]
 fn notification_intents_follow_the_current_member_turn() {
     let w = setup();

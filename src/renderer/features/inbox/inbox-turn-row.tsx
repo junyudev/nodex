@@ -3,7 +3,12 @@ import { FormattedMessage, useIntl, defineMessage } from "@/lib/i18n";
 import { useState, type ReactNode } from "react";
 import { useSpaceHostAvailable } from "@/lib/space-host-runtime";
 import { SPACE_ACTION_REASON_MESSAGES } from "../../../shared/space-connection";
-import type { InboxItem, InboxTurnAdvice, InboxTurnDecision } from "../../../shared/inbox";
+import {
+  isSettleableTurnReason,
+  type InboxItem,
+  type InboxTurnAdvice,
+  type InboxTurnDecision,
+} from "../../../shared/inbox";
 import { PageTurnChip } from "@/components/workbench/page-turn-chip";
 import {
   ChatIcon,
@@ -183,6 +188,20 @@ export function InboxTurnRow({
     decision?.type === "snooze" ? null : (
       <SnoozeMenu onChoose={(until) => decide({ type: "snooze", until }, false)} />
     );
+  // A chat that only stopped asks nothing of its own: settling it sets the Turn aside with it
+  // until the chat asks again, as the chat's own Settle does.
+  const settleIcon =
+    isSettleableTurnReason(reason) && data.active_chat ? (
+      <InboxIconAction
+        label={intl.formatMessage({
+          id: "inbox.inboxTurnRow.settleChat",
+          defaultMessage: "Settle chat",
+        })}
+        icon={CheckmarkIcon}
+        disabled={pending}
+        onClick={() => decide({ type: "settle" }, false)}
+      />
+    ) : null;
   const suggestIcon =
     !suggestionsOffered || adviceFailed ? null : advising ? (
       onStopSuggestion ? (
@@ -298,6 +317,7 @@ export function InboxTurnRow({
               <InboxIconActions>
                 {suggestIcon}
                 {snoozeIcon}
+                {settleIcon}
                 {reason === "review" && data.pull_request_url ? (
                   <InboxIconAction
                     label={intl.formatMessage({
@@ -333,6 +353,17 @@ export function InboxTurnRow({
                 >
                   <Reply className="icon-xs shrink-0" />
                   <FormattedMessage id="inbox.inboxTurnRow.reply" defaultMessage="Reply" />
+                </NodexButton>
+              ) : null}
+              {/* A chat that finished without reporting can still be the end of the work. */}
+              {reason === "reply" && decision?.type !== "accept" ? (
+                <NodexButton
+                  size="xs"
+                  variant="outline"
+                  disabled={pending}
+                  onClick={() => decide({ type: "accept" }, false)}
+                >
+                  <FormattedMessage id="inbox.inboxTurnRow.markDone" defaultMessage="Mark done" />
                 </NodexButton>
               ) : null}
               {reason !== "ready_to_start" && !openChatAsIcon ? (

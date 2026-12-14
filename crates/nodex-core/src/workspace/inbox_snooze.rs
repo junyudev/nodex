@@ -253,6 +253,39 @@ pub(in crate::workspace) fn push_owner(
         .optional()?)
 }
 
+/// Settling sets a Turn aside until its chat asks for the Member again, as a snooze does until a
+/// time. Only a Turn that says the chat stopped can be settled: the Agent's explicit asks and
+/// reports wait for their own decisions.
+fn settle_turn(
+    connection: &Connection,
+    context: &BoundModuleContext,
+    library_id: &str,
+    page_id: &str,
+    episode: &str,
+    now: &str,
+) -> Result<(), StoreError> {
+    use nodex_core_contracts::workspace::TurnReason;
+    let turn = super::super::inbox_projection::require_member_turn(
+        connection,
+        context,
+        library_id,
+        page_id,
+        Some(episode),
+    )?;
+    if !matches!(turn.reason, Some(TurnReason::Reply | TurnReason::Failed)) {
+        return Err(invalid(
+            "Only a Turn whose chat finished or failed can be settled",
+        ));
+    }
+    let chat = super::super::page_chat::active_chat(connection, page_id)?
+        .ok_or_else(|| conflict("This Turn has no chat to settle"))?
+        .session_id;
+    let member = crate::infrastructure::actors::requesting_member(connection, context)?;
+    let at = super::super::session_mutation::store_clock_ms(connection, now)?;
+    member_attention::settle_for_member(connection, &member, &chat, at, now)?;
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(in crate::workspace) fn apply(
     connection: &Connection,
@@ -299,6 +332,12 @@ pub(in crate::workspace) fn apply(
                         None => require_member_waiting(connection, library_id, context, &pages)?,
                     }
                     set_entries(connection, context, &pages, until, &now)?;
+                    effects.page_ids = pages;
+                }
+                ProjectWorkspaceIntent::SettleInboxTurn { page_id, episode } => {
+                    require_decision_authority(context)?;
+                    let pages = unique_page_ids(std::slice::from_ref(page_id), MAX_BULK_PAGES)?;
+                    settle_turn(connection, context, library_id, page_id, episode, &now)?;
                     effects.page_ids = pages;
                 }
                 ProjectWorkspaceIntent::WakeInboxEntries { page_ids } => {

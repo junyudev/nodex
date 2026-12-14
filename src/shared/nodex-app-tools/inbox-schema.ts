@@ -79,7 +79,7 @@ const inboxDecision = z.union([
     episode: episode.optional().describe("Required for a Turn."),
   }),
   z.strictObject({ type: z.literal("reply"), body: reply, episode }),
-  z.strictObject({ type: z.enum(["accept", "start"]), episode }),
+  z.strictObject({ type: z.enum(["accept", "start", "settle"]), episode }),
 ]);
 
 export const inboxDecideSchema = z.strictObject({
@@ -104,7 +104,7 @@ export const inboxReadTool: Tool = {
 export const inboxDecideTool: Tool = {
   name: "inbox_decide",
   description:
-    "Act on Inbox messages or Turns when the person asks. Read the Inbox first and use the returned proposal revision or Turn episode. Only take the decisions they asked for, and never accept work unless they told you to.",
+    "Act on Inbox messages or Turns when the person asks. Read the Inbox first and use the returned proposal revision or Turn episode. Settle sets a reply or failed Turn aside with its chat until the chat asks again. Only take the decisions they asked for, and never accept work unless they told you to.",
   inputSchema: toolInputSchema(inboxDecideSchema),
   annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
 };

@@ -77,6 +77,7 @@ pub(super) fn admit<'a>(
             | ProjectWorkspaceIntent::KeepInboxEntries { .. }
             | ProjectWorkspaceIntent::MarkInboxMessagesDone { .. }
             | ProjectWorkspaceIntent::SnoozeInboxRow { .. }
+            | ProjectWorkspaceIntent::SettleInboxTurn { .. }
             | ProjectWorkspaceIntent::WakeInboxEntries { .. }
             | ProjectWorkspaceIntent::ReplyToPageTurn { .. }
             | ProjectWorkspaceIntent::AcceptPageWork {

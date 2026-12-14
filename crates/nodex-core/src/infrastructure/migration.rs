@@ -580,6 +580,11 @@ const MIGRATION_STEPS: &[MigrationStep] = &[
         to_revision: INLINE_COLOR_TEXT_STORE_REVISION,
         apply: migrate_inline_color_projections,
     },
+    MigrationStep {
+        from_revision: INLINE_COLOR_TEXT_STORE_REVISION,
+        to_revision: 233,
+        apply: migrate_v232_to_v233,
+    },
 ];
 
 fn resolve_migration_path(
@@ -2991,6 +2996,21 @@ fn migrate_inline_color_projections(
     Ok(())
 }
 
+fn migrate_v232_to_v233(
+    connection: &Connection,
+    context: &MigrationContext,
+) -> Result<(), StoreError> {
+    connection.execute_batch(include_str!("../../schema/migrations/v232_to_v233.sql"))?;
+    connection.execute(
+        "INSERT INTO core_store_migration_history(source_revision,target_revision,source_schema_fingerprint,target_schema_fingerprint,backup_name,completed_at_unix_ms,evidence_json) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        params![context.source_revision, context.target_revision, context.source_schema_fingerprint,
+            context.target_schema_fingerprint, context.backup_name, context.completed_at_unix_ms,
+            r#"{"inbox_turn_settlement":true}"#],
+    )?;
+    connection.pragma_update(None, "user_version", context.target_revision)?;
+    Ok(())
+}
+
 fn migrate_v230_to_v231(
     connection: &Connection,
     context: &MigrationContext,
@@ -4663,6 +4683,7 @@ fn prepare_current_inbox_capture_columns(connection: &Connection) -> Result<(), 
         "inbox_routing_deliveries",
         "inbox_start_requests",
         "page_active_chats",
+        "member_session_settled",
         "inbox_answers",
         "sources",
         "problems",
@@ -4698,6 +4719,7 @@ fn finish_current_inbox_capture_columns(connection: &Connection) -> Result<(), S
         DROP VIEW inbox_rows;
         DROP TABLE automation_execution_runs;
         DROP TABLE automations;
+        DROP TABLE member_session_settled;
         DROP VIEW inbox_intake;
         DROP VIEW activity_page_scopes;
         DROP TABLE inbox_snooze_notifications;
@@ -4738,6 +4760,20 @@ fn finish_current_inbox_capture_columns(connection: &Connection) -> Result<(), S
 }
 
 #[cfg(test)]
+fn rewind_inbox_turn_settlement_to_v232(connection: &Connection) -> Result<(), StoreError> {
+    connection.execute_batch(include_str!("../../tests/fixtures/rewind-v233-to-v232.sql"))?;
+    Ok(())
+}
+
+/// Rewinds the current schema to v229.
+#[cfg(test)]
+fn rewind_current_to_v229(connection: &Connection) -> Result<(), StoreError> {
+    rewind_inbox_turn_settlement_to_v232(connection)?;
+    rewind_inbox_tidy_to_v229(connection)
+}
+
+/// Rewinds a v231 or v232 schema to v229.
+#[cfg(test)]
 fn rewind_inbox_tidy_to_v229(connection: &Connection) -> Result<(), StoreError> {
     let foreign_keys =
         connection.query_row("PRAGMA foreign_keys", [], |row| row.get::<_, bool>(0))?;
@@ -4751,7 +4787,7 @@ fn rewind_inbox_tidy_to_v229(connection: &Connection) -> Result<(), StoreError> 
 
 #[cfg(test)]
 fn rewind_optional_status_to_v227(connection: &Connection) -> Result<(), StoreError> {
-    rewind_inbox_tidy_to_v229(connection)?;
+    rewind_current_to_v229(connection)?;
     // These fixtures use unchanged document content but must carry the predecessor derivation.
     connection.execute(
         "UPDATE document_materializations SET materialization_derivation_version=?1",
@@ -9801,6 +9837,7 @@ mod tests {
         let mut c = open_writer(&profile.path().join("nodex.db")).unwrap();
         prepare_profile_store(&mut c, profile.path()).unwrap();
         with_schema_rebuild_transaction(&mut c, |c| {
+            rewind_inbox_turn_settlement_to_v232(c)?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v231-to-v230.sql"))?;
             c.pragma_update(None, "user_version", 230)?;
             validate_schema_identity(c, 230)
@@ -9852,7 +9889,7 @@ mod tests {
         let profile = tempdir().unwrap();
         let mut connection = open_writer(&profile.path().join("nodex.db")).unwrap();
         prepare_profile_store(&mut connection, profile.path()).unwrap();
-        rewind_inbox_tidy_to_v229(&connection).unwrap();
+        rewind_current_to_v229(&connection).unwrap();
         connection.pragma_update(None, "user_version", 229).unwrap();
         connection.execute_batch(ONE_SPACE).unwrap();
         connection.execute_batch(
@@ -9916,7 +9953,8 @@ mod tests {
                 (228, 229),
                 (229, 230),
                 (230, 231),
-                (231, 232)
+                (231, 232),
+                (232, 233)
             ]
         );
     }

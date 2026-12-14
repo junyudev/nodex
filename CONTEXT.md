@@ -253,7 +253,9 @@ current Page Turn, a single snooze or wake applies to both the chat and the Inbo
 A Settled chat is one a Member has finished with. It moves from their open chats to
 their Settled shelf. Settling clears their pin, unread mark and snooze. The chat
 reopens when that Member sends a message, marks it unread or pins it, or when its
-Agent stops and asks for them. Archiving removes a chat from every list until it is
+Agent stops and asks for them. While a Member keeps a Page's Active chat settled, the
+reply or failed [Turn](#inbox) its Run raised stays out of their Inbox; settling that
+Turn from the Inbox settles the chat. Archiving removes a chat from every list until it is
 restored.
 Chats also settle automatically when they go idle or when their Page's Status
 becomes Done while they are its Active chat. Both rules leave each Member's pinned,
@@ -972,9 +974,10 @@ every Project and Pages without a Project. A Project Inbox follows each Page's
 current Project. Core owns the windows, cursors, counts and badge eligibility.
 
 A Page appears once. Triage and delivery recovery show the captured message.
-Question, approval, review, blocked, failed, stalled and newly ready work show
+Question, approval, review, reply, blocked, failed, stalled and newly ready work show
 the Page's Turn. Newly ready work has Prerequisites that are all Done. Todo
-backlog and paused Pages stay out. Quiet answers do not increase the badge.
+backlog and paused Pages stay out, as do reply and failed Turns whose Active chat the
+Member has [settled](#settled-chat). Quiet answers do not increase the badge.
 
 ### Inbox entry
 

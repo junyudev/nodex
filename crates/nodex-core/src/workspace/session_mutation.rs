@@ -612,17 +612,13 @@ pub(super) fn set_sessions_settled(
         let authority = require_session(connection, library_id, id)?;
         super::decision_run::require_chat(connection, id)?;
         let changed = if settled {
-            !authority.archived && member_attention::settle_chat(connection, &member, id, at_ms)?
+            !authority.archived
+                && member_attention::settle_for_member(connection, &member, id, at_ms, &now)?
         } else {
             member_attention::reopen(connection, &member, id)?
         };
         if !changed {
             continue;
-        }
-        if settled {
-            super::sidebar_pins::unpin(connection, &member, id, &now)?;
-            member_attention::cancel_snooze(connection, &member, id)?;
-            member_attention::set_unread(connection, &member, id, false)?;
         }
         let scope = project_session_scope(authority.project_id.as_deref());
         if !scopes.contains(&scope) {

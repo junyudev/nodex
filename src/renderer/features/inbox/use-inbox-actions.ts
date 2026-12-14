@@ -2,21 +2,22 @@ import { getIntl, useIntl } from "@/lib/i18n";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
 import { useLayoutEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import type {
-  InboxChat,
-  InboxConfirmationDraft,
-  InboxDispatchAction,
-  InboxEntryKind,
-  InboxExecutionSelection,
-  InboxPageBasis,
-  InboxProposal,
-  InboxPreparedConfirmation,
-  InboxScope,
-  InboxSendInput,
-  InboxSendResult,
-  InboxItem,
-  InboxTidyResult,
-  InboxTurnDecision,
+import {
+  isSettleableTurnReason,
+  type InboxChat,
+  type InboxConfirmationDraft,
+  type InboxDispatchAction,
+  type InboxEntryKind,
+  type InboxExecutionSelection,
+  type InboxPageBasis,
+  type InboxProposal,
+  type InboxPreparedConfirmation,
+  type InboxScope,
+  type InboxSendInput,
+  type InboxSendResult,
+  type InboxItem,
+  type InboxTidyResult,
+  type InboxTurnDecision,
 } from "../../../shared/inbox";
 import type { Project } from "../../../shared/types";
 import { createBoundedOperationId } from "../../../shared/operation-identity";
@@ -43,6 +44,7 @@ import {
   undoInboxDecision,
 } from "@/lib/inbox-runtime";
 import { CoreApiError } from "@/lib/core-api-error";
+import { workspaceSessionCommands } from "@/lib/workspace-catalog-commands";
 import { readableIpcError } from "@/lib/ipc-error-message";
 import { RendererCommandRejectedError } from "@/lib/renderer-command";
 import { inboxReceiptNeedsReview, type InboxDecision } from "./inbox-presentation";
@@ -132,6 +134,11 @@ export interface InboxActions {
     decision: InboxTurnDecision,
     adviceId?: string | null,
   ) => Promise<boolean>;
+  /**
+   * Settles the Active chat of each reply or failed Turn at the episode its row shows, so the
+   * rows leave until their chats ask again. One Undo reopens the chats.
+   */
+  readonly settleTurns: (items: readonly InboxItem[]) => Promise<boolean>;
   /**
    * Carries out every move as the reader reviewed it, then confirms them together with one Undo
    * for what can be taken back. `actionOf` supplies a suggestion as its row edited it.
@@ -304,6 +311,69 @@ export function useInboxActions(
           }
         : undefined,
     );
+
+  const settleTurns = async (items: readonly InboxItem[]) => {
+    const turns = items.flatMap((item) => {
+      const turn = item.turn?.turn;
+      const chat = item.turn?.active_chat;
+      return turn && chat && isSettleableTurnReason(turn.reason)
+        ? [{ pageId: item.pageId, episode: turn.episode, sessionId: chat.session_id }]
+        : [];
+    });
+    if (turns.length === 0) return false;
+    const settled = new Set<string>();
+    const done = await run(
+      intl.formatMessage(
+        {
+          id: "inbox.useInboxActions.settleFailed",
+          defaultMessage:
+            "{count, plural, one {Couldn’t settle the chat} other {Couldn’t settle the chats}}",
+        },
+        { count: turns.length },
+      ),
+      async () => {
+        const results = await Promise.allSettled(
+          turns.map(async ({ pageId, episode, sessionId }) => {
+            await decideInboxTurn({
+              operationId: createBoundedOperationId("inbox.turn-decision"),
+              pageId,
+              episode,
+              adviceId: null,
+              decision: { type: "settle" },
+            });
+            settled.add(sessionId);
+          }),
+        );
+        const failure = results.find((result) => result.status === "rejected");
+        if (failure) throw failure.reason;
+      },
+    );
+    if (settled.size === 0) return done;
+    const sessionIds = [...settled];
+    toast.success(
+      intl.formatMessage(
+        {
+          id: "inbox.useInboxActions.settled",
+          defaultMessage: "{count, plural, one {Settled} other {Settled # chats}}",
+        },
+        { count: sessionIds.length },
+      ),
+      {
+        action: {
+          label: intl.formatMessage({ id: "inbox.useInboxActions.undo", defaultMessage: "Undo" }),
+          onClick: () =>
+            void run(
+              intl.formatMessage({
+                id: "inbox.useInboxActions.reopenFailed",
+                defaultMessage: "Couldn’t reopen the chat",
+              }),
+              () => workspaceSessionCommands.setSettled({ sessionIds, settled: false }),
+            ),
+        },
+      },
+    );
+    return done;
+  };
 
   const submitPrepared = (prepared: InboxPreparedConfirmation) => {
     if (prepared.kind === "proposal") {
@@ -819,12 +889,18 @@ export function useInboxActions(
       );
       return tidied;
     },
+    settleTurns,
     decideTurn: (item, decision, adviceId = null) => {
       const turn = item.turn?.turn;
       if (!turn) return Promise.resolve(false);
+      if (decision.type === "settle") return settleTurns([item]);
       // An accept finishes the work, so it waits out its Undo window before Core hears of it.
       if (decision.type === "accept") {
-        acceptReviewWithUndo(turn, { queryClient, adviceId });
+        acceptReviewWithUndo(turn, {
+          queryClient,
+          adviceId,
+          ...(turn.reason === "reply" ? { confirmation: clearedLabel("done", 1) } : {}),
+        });
         return Promise.resolve(true);
       }
       return run(

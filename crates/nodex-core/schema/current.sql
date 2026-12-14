@@ -5917,7 +5917,11 @@ LEFT JOIN inbox_answers answer ON answer.page_id=rows.page_id
 LEFT JOIN page_turn_episodes episode ON episode.page_id=rows.page_id
 LEFT JOIN inbox_entries entry ON entry.page_id=rows.page_id
 LEFT JOIN block_properties work ON work.block_id=rows.page_id AND work.property_key='work'
-WHERE (rows.row_kind='turn' AND member.id=json_extract(episode.signature,'$[0].member_id'))
+WHERE (rows.row_kind='turn' AND member.id=json_extract(episode.signature,'$[0].member_id')
+   AND NOT (json_extract(episode.signature,'$[1]') IN ('reply','failed') AND EXISTS(
+     SELECT 1 FROM page_active_chats active JOIN member_session_settled settled
+       ON settled.session_id=active.session_id AND settled.member_id=member.id
+     WHERE active.page_id=rows.page_id)))
  OR (rows.row_kind='answer' AND member.id=answer.member_id)
  OR (rows.row_kind='intake' AND CASE WHEN rows.in_inbox THEN
         json_extract(episode.signature,'$[0].kind')='members' OR member.id=json_extract(episode.signature,'$[0].member_id')
@@ -6084,6 +6088,13 @@ CREATE TABLE member_session_settled (
  PRIMARY KEY(member_id,session_id)
 ) WITHOUT ROWID, STRICT;
 CREATE INDEX member_session_settled_order ON member_session_settled(member_id,settled_at DESC,session_id);
+CREATE TRIGGER inbox_turn_chat_settled AFTER INSERT ON member_session_settled
+WHEN EXISTS(SELECT 1 FROM page_active_chats WHERE session_id=NEW.session_id)
+BEGIN INSERT OR REPLACE INTO session_attention_dirty(session_id,inbox_changed) VALUES(NEW.session_id,1); END;
+CREATE TRIGGER inbox_turn_chat_reopened AFTER DELETE ON member_session_settled
+WHEN EXISTS(SELECT 1 FROM page_active_chats WHERE session_id=OLD.session_id)
+ AND EXISTS(SELECT 1 FROM project_sessions WHERE id=OLD.session_id)
+BEGIN INSERT OR REPLACE INTO session_attention_dirty(session_id,inbox_changed) VALUES(OLD.session_id,1); END;
 CREATE TRIGGER member_session_pin_clears_manual_rank AFTER INSERT ON member_session_pins
 BEGIN
   UPDATE project_sessions SET manual_rank = NULL WHERE id = NEW.session_id;
@@ -6239,4 +6250,4 @@ CREATE INDEX library_import_items_by_parent ON library_import_items(import_id, p
 CREATE UNIQUE INDEX library_import_items_by_dependency ON library_import_items(import_id, dependency_key)
   WHERE dependency_key IS NOT NULL;
 
-PRAGMA user_version=232;
+PRAGMA user_version=233;

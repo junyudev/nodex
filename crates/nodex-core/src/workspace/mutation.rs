@@ -439,7 +439,7 @@ pub(super) fn apply(
                         &request_hash, intent.clone(), &assets_root),
                 ProjectWorkspaceIntent::HoldAutomationDecision {lease_id,page_id,document_id,title} => super::inbox::hold_automation_decision(transaction, &library_id, &context, &store_epoch, &request.operation_id, &request_hash, lease_id, page_id, document_id, title),
                 ProjectWorkspaceIntent::RefreshAutomationDecision {dispatch_id} => super::inbox::refresh_automation_decision(transaction, &library_id, &context, &store_epoch, &request.operation_id, &request_hash, dispatch_id),
-                intent @ (ProjectWorkspaceIntent::SetInboxSnooze { .. } | ProjectWorkspaceIntent::SnoozeInboxRow { .. } | ProjectWorkspaceIntent::WakeInboxEntries { .. } | ProjectWorkspaceIntent::PublishDueInboxSnooze { .. }
+                intent @ (ProjectWorkspaceIntent::SetInboxSnooze { .. } | ProjectWorkspaceIntent::SnoozeInboxRow { .. } | ProjectWorkspaceIntent::SettleInboxTurn { .. } | ProjectWorkspaceIntent::WakeInboxEntries { .. } | ProjectWorkspaceIntent::PublishDueInboxSnooze { .. }
                     | ProjectWorkspaceIntent::ClaimInboxSnoozeNotification { .. }) => super::inbox::snooze::apply(
                         transaction, &library_id, &context, &store_epoch, &request.operation_id,
                         &request_hash, intent,

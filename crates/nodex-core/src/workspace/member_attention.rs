@@ -195,6 +195,24 @@ pub(super) fn settle_chat(
     )? > 0)
 }
 
+/// Settles the chat for `member` and ends what they kept of it in view: their pin, snooze and
+/// unread mark. Returns whether it was open.
+pub(super) fn settle_for_member(
+    c: &Connection,
+    member: &str,
+    session: &str,
+    settled_at: i64,
+    now: &str,
+) -> Result<bool, StoreError> {
+    if !settle_chat(c, member, session, settled_at)? {
+        return Ok(false);
+    }
+    super::sidebar_pins::unpin(c, member, session, now)?;
+    cancel_snooze(c, member, session)?;
+    set_unread(c, member, session, false)?;
+    Ok(true)
+}
+
 /// Reopens a settled chat for `member`. Returns whether it was settled.
 pub(super) fn reopen(c: &Connection, member: &str, session: &str) -> Result<bool, StoreError> {
     Ok(c.execute(

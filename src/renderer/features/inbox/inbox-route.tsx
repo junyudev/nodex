@@ -19,6 +19,7 @@ import {
   inboxRowKey,
   inboxScopeKey,
   inboxScopeProjectId,
+  isSettleableTurnReason,
   type InboxItem,
   type InboxScope,
   type ActivityFilter,
@@ -644,9 +645,14 @@ export function InboxRoute({
       (item.rowKind === "intake" || item.rowKind === "turn") && selected.has(inboxRowKey(item)),
   );
   // Messages can be filed, kept and deleted together; a selection with Turns can only be
-  // confirmed, set aside or advised.
+  // confirmed, set aside or advised, and settled when each one's chat only stopped.
   const selectedMessages = selectedItems.filter((item) => item.rowKind === "intake");
   const selectionIsMessages = selectedMessages.length === selectedItems.length;
+  const selectionSettles =
+    selectedItems.length > 0 &&
+    selectedItems.every(
+      (item) => isSettleableTurnReason(item.turn?.turn.reason) && item.turn?.active_chat,
+    );
   const selectedMoves = inboxConfirmableMoves(selectedItems, nowMs);
   // What Nodex's line offers: every move the Inbox's advice holds, and the rows it has not seen.
   const inboxMoves = inboxConfirmableMoves(inboxItems, nowMs);
@@ -1401,6 +1407,20 @@ export function InboxRoute({
                       })
                     }
                   />
+                  {selectionSettles ? (
+                    <InboxIconAction
+                      label={intl.formatMessage({
+                        id: "inbox.inboxRoute.settleChats",
+                        defaultMessage: "Settle chats",
+                      })}
+                      icon={CheckmarkIcon}
+                      onClick={() =>
+                        void actions.settleTurns(selectedItems).then((done) => {
+                          if (done) clearSelection();
+                        })
+                      }
+                    />
+                  ) : null}
                   {selectionIsMessages ? (
                     <>
                       <InboxIconAction

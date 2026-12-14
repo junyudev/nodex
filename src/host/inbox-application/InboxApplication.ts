@@ -1074,6 +1074,14 @@ export const make = Effect.gen(function* () {
         .pipe(Effect.mapError(fail("decide-turn")));
       return { value: { sessionId: started.value.sessionId }, apply: started.apply };
     }
+    if (decision.type === "settle") {
+      const settled = yield* apply(
+        "turn-settle",
+        { kind: "settle_inbox_turn", page_id: pageId, episode },
+        operationId,
+      );
+      return { value: { sessionId: null }, apply: settled };
+    }
     const snoozed = yield* setSnooze({ pageIds: [pageId], until: decision.until }, operationId, {
       pageId,
       episode,

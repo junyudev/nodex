@@ -34,6 +34,34 @@ test.each([
         : expect(handlers.onOpenChat).toHaveBeenCalledOnce(),
   );
 });
+test.each([
+  ["reply", true, true],
+  ["failed", true, false],
+  ["review", false, false],
+  ["question", false, false],
+  ["stalled", false, false],
+] as const)(
+  "a %s turn offers Settle chat: %s, Mark done: %s",
+  async (reason, settles, marksDone) => {
+    const handlers = props();
+    renderWithAppMaitai(<InboxTurnRow item={row(reason)} {...handlers} />);
+    const settle = screen.queryByRole("button", { name: "Settle chat" });
+    const done = screen.queryByRole("button", { name: "Mark done" });
+    expect(settle !== null).toBe(settles);
+    expect(done !== null).toBe(marksDone);
+    for (const [button, decision] of [
+      [settle, { type: "settle" }],
+      [done, { type: "accept" }],
+    ] as const) {
+      if (!button) continue;
+      await act(async () => {
+        fireEvent.click(button);
+        await Promise.resolve();
+      });
+      await waitFor(() => expect(handlers.onDecide).toHaveBeenCalledWith(decision, null));
+    }
+  },
+);
 test("answers exact labels and puts only extra options in More", async () => {
   const handlers = props();
   renderWithAppMaitai(

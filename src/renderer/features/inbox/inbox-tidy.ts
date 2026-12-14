@@ -168,6 +168,9 @@ export function inboxConfirmableMove(item: InboxItem, nowMs: number): InboxConfi
         decision,
         verb: "snooze",
       };
+    // Advice names no Settle.
+    case "settle":
+      return null;
   }
 }
 

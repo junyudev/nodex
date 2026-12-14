@@ -352,6 +352,7 @@ export const InboxDecideTurnInputSchema = z.strictObject({
     z.strictObject({ type: z.literal("accept") }),
     z.strictObject({ type: z.literal("start") }),
     z.strictObject({ type: z.literal("snooze"), until: InboxSnoozedUntilSchema }),
+    z.strictObject({ type: z.literal("settle") }),
   ]),
 }) satisfies z.ZodType<InboxDecideTurnInput>;
 
