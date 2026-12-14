@@ -42,6 +42,9 @@ export const executionHoldScopeSchema = z.discriminatedUnion("kind", [
 export type ExecutionHoldScope =
   import("@nodex/core-protocol").components["schemas"]["ExecutionHoldScope"];
 export type ExecutionHold = import("@nodex/core-protocol").components["schemas"]["ExecutionHold"];
+/** Chats whose effective hold may have changed, or every hold when policy itself changed. */
+export type ExecutionHoldInvalidation =
+  import("@nodex/core-protocol").components["schemas"]["ExecutionHoldInvalidation"];
 export type ExecutionHoldTarget =
   import("@nodex/core-protocol").components["schemas"]["ExecutionHoldTarget"];
 export const setExecutionHoldInputSchema = z.strictObject({

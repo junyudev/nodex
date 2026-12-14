@@ -42,6 +42,7 @@ it.effect(
             inboxEvents.push(event);
           }),
         notifyExecutionHoldInvalidation: () => Effect.void,
+        notifyExecutionHoldPolicyChanged: () => Effect.void,
         executionHoldInvalidations: Stream.empty,
         projectSessionInvalidations: Stream.empty,
         inboxInvalidations: Stream.empty,

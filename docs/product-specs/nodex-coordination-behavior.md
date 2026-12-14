@@ -315,7 +315,9 @@ again` opens another attempt and selects its chat as the Page's active chat. Ord
 related links do not select an active chat. Archiving or unlinking that chat clears the
 selection; restoring it does not take work back from a newer attempt. Replies and follow-ups
 use the active chat. The brief names that chat as the work destination and lists its followed GitHub
-threads.
+threads. The Page reads as starting, such as `Codex is starting`, the moment the person presses
+Start, while Nodex prepares the chat and its brief; it reads `Ready to start` again if the start
+is declined.
 
 In a git Project, starting a Page's work creates its own Workspace on an attached
 branch based on the default branch's current commit. Work starts, Inbox new-chat
@@ -365,8 +367,9 @@ Threads stop, while queued inputs, retry intent and delegated results stay durab
 Holds survive application and Runtime restarts. Paused time does not spend a pending
 routing request’s deadline, including overlapping holds.
 
-Automatic starts, Inbox automatic confirmation and chat delivery wait behind the effective
-hold. A Space hold also holds new decision runs and their follow-ups. Monitoring continues to
+A pause or resume shows at once where the person made it and in every open window as soon as
+it commits, including whether a Composer may send. Automatic starts, Inbox automatic
+confirmation and chat delivery wait behind the effective hold. A Space hold also holds new decision runs and their follow-ups. Monitoring continues to
 record facts. On resume, current facts reconcile and held work proceeds once. Already accepted
 input stays with Runtime.
 

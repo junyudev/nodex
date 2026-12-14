@@ -126,6 +126,8 @@ export const live: Layer.Layer<
         return;
       }
       const workspaceEvent = projected.value;
+      if (workspaceEvent.operationKind === "execution_hold")
+        yield* notifications.notifyExecutionHoldPolicyChanged();
       const planned = planCoreWorkspaceNotifications(workspaceEvent);
       if (planned.project) {
         yield* notifications.notifyProjectsChanged(

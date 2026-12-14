@@ -65,6 +65,16 @@ export const live = (spaceRenamed: Effect.Effect<void>) =>
               return;
             }
             if (projected.kind !== "project-workspace") return;
+            // Holds are rare and decide whether this desktop's Composers may send.
+            if (
+              atom.payload.module === "project_workspace" &&
+              atom.payload.event.execution_hold_invalidation
+            )
+              return yield* notifier.notifyExecutionHoldInvalidation(
+                atom.payload.event.execution_hold_invalidation,
+              );
+            if (projected.value.operationKind === "execution_hold")
+              yield* notifier.notifyExecutionHoldPolicyChanged();
             const planned = planCoreWorkspaceNotifications(projected.value);
             if (planned.sessions) {
               const kind = planned.sessions.catalog?.kind ?? "structure";
@@ -85,6 +95,7 @@ export const live = (spaceRenamed: Effect.Effect<void>) =>
           }),
         publishResync: ({ commitSeq }) =>
           notifier.notifyProjectsChanged("update").pipe(
+            Effect.andThen(notifier.notifyExecutionHoldPolicyChanged()),
             Effect.andThen(
               Effect.sync(() => {
                 sessions.clear();

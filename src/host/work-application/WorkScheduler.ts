@@ -1,4 +1,3 @@
-import { effectiveHolds } from "./execution-holds";
 import { createHash } from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -9,6 +8,9 @@ import { CoreModules } from "../../main/core-runtime/CoreModules";
 import { DatabaseNotifierRuntime } from "../../main/host-runtime/DatabaseNotifierRuntime";
 import { getLogger } from "../../main/logging/logger";
 import { WorkApplication } from "./WorkApplication";
+
+/** Starts share Core and the Runtime with interactive work, so a large pass starts a few at a time. */
+const STARTS_IN_FLIGHT = 4;
 
 export const make = Effect.gen(function* () {
   const core = yield* CoreModules;
@@ -24,26 +26,29 @@ export const make = Effect.gen(function* () {
       );
       if (ready.value.kind !== "ready_work") return;
       afterPageId = ready.value.pages.length === 100 ? ready.value.pages.at(-1)!.page_id : null;
-      for (const page of ready.value.pages) {
-        if (!page.page_work.auto_start) continue;
-        if ((yield* effectiveHolds(core, { kind: "page", page_id: page.page_id })).length) continue;
-        const epoch = createHash("sha256")
-          .update(JSON.stringify([page.page_id, page.readiness_epoch]))
-          .digest("hex");
-        yield* work
-          .startWork({
-            pageId: page.page_id,
-            launchId: `work:${epoch}`,
-            readinessEpoch: page.readiness_epoch,
-          })
-          .pipe(
-            Effect.catchCause(() =>
-              Effect.sync(() =>
-                logger.warn("Page work awaits a later readiness pass", { pageId: page.page_id }),
+      // Core lists only Pages whose work may start now, so paused work is never read here.
+      yield* Effect.forEach(
+        ready.value.pages.filter((page) => page.page_work.auto_start),
+        (page) => {
+          const epoch = createHash("sha256")
+            .update(JSON.stringify([page.page_id, page.readiness_epoch]))
+            .digest("hex");
+          return work
+            .startWork({
+              pageId: page.page_id,
+              launchId: `work:${epoch}`,
+              readinessEpoch: page.readiness_epoch,
+            })
+            .pipe(
+              Effect.catchCause(() =>
+                Effect.sync(() =>
+                  logger.warn("Page work awaits a later readiness pass", { pageId: page.page_id }),
+                ),
               ),
-            ),
-          );
-      }
+            );
+        },
+        { concurrency: STARTS_IN_FLIGHT, discard: true },
+      );
     }).pipe(Effect.catchCause(() => Effect.sync(() => logger.warn("Work readiness pass failed")))),
   );
   return { sweep };

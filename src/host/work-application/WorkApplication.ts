@@ -3,6 +3,7 @@ import { HostInvocation } from "../HostInvocation";
 import { createHash } from "node:crypto";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import type { components } from "@nodex/core-protocol";
@@ -75,14 +76,109 @@ export const briefOwnerName = (
   return members.find((member) => member.id === ownerId)?.display_name ?? null;
 };
 
+type FrozenLaunch = Pick<
+  Launch,
+  "page_id" | "session_id" | "launch_id" | "message_id" | "brief" | "selection" | "again"
+>;
+
 export const make = Effect.gen(function* () {
   const core = yield* CoreModules;
   const runtime = yield* AgentRuntimeApplication;
+  // Validate availability now; the durable outbox retains the explicit model and effort.
+  const validateModel = (selection: AgentSelection) =>
+    resolveInboxModel(runtime, {
+      ...selection,
+      reasoningEffort: selection.effort,
+      serviceTier: null,
+    });
+  const readFollows = Effect.fnUntraced(function* (pageId: string) {
+    const follows: components["schemas"]["PageThreadFollow"][] = [];
+    let after: string | null = null;
+    while (true) {
+      const snapshot: import("../../main/core-client/types").ProjectWorkspaceReadSnapshot =
+        yield* core.workspace.read(
+          {
+            kind: "sources",
+            read: { kind: "page_follows", page_id: pageId, after_thread_id: after, limit: 100 },
+          },
+          undefined,
+          null,
+        );
+      if (snapshot.value.kind !== "sources" || snapshot.value.value.kind !== "page_follows")
+        return yield* new WorkApplicationError({ message: "Invalid Page follows read" });
+      follows.push(...snapshot.value.value.follows);
+      if (snapshot.value.value.follows.length < 100) return follows;
+      after = snapshot.value.value.follows.at(-1)!.thread.id;
+    }
+  });
+  /**
+   * Freezes a new launch's brief and Agent. Its reads are independent, so they run side by side;
+   * an explicit Agent is validated alongside them, an assigned one as soon as the Page names it.
+   */
+  const prepareLaunch = Effect.fnUntraced(function* (input: StartWorkInput, launchId: string) {
+    const { work, content, follows, members } = yield* Effect.all(
+      {
+        work: Effect.gen(function* () {
+          const context = yield* core.database.read(
+            { kind: "work_context", page_id: input.pageId },
+            null,
+          );
+          if (context.value.kind !== "work_context")
+            return yield* new WorkApplicationError({ message: "Invalid Page work context" });
+          const work = context.value.value;
+          const selection = input.selection ?? agentSelectionOf(work.page_work?.assignee);
+          if (!selection)
+            return yield* new WorkApplicationError({
+              message: "Assign this Page to an Agent before starting work",
+            });
+          if (!input.selection) yield* validateModel(selection);
+          return { context: work, selection };
+        }),
+        explicitModel: input.selection ? validateModel(input.selection) : Effect.void,
+        content: Effect.gen(function* () {
+          const content = yield* core.library.read(
+            { kind: "page_content", page_id: input.pageId },
+            undefined,
+            null,
+          );
+          if (content.value.kind !== "page_content")
+            return yield* new WorkApplicationError({ message: "Invalid Page content read" });
+          return content.value.value.body_markdown;
+        }),
+        follows: readFollows(input.pageId),
+        members: Effect.gen(function* () {
+          const memberRead = yield* core.library.read({ kind: "members" }, undefined, null);
+          if (memberRead.value.kind !== "members")
+            return yield* new WorkApplicationError({ message: "Invalid Member read" });
+          return memberRead.value.items;
+        }),
+      },
+      { concurrency: "unbounded" },
+    );
+    const frozen: FrozenLaunch = {
+      page_id: input.pageId,
+      session_id: workIdentity(launchId, "session"),
+      launch_id: launchId,
+      message_id: workIdentity(launchId, "message"),
+      selection: work.selection,
+      brief: renderWorkBrief(
+        work.context,
+        content,
+        follows,
+        briefOwnerName(members, work.context.page_work?.owner),
+      ),
+      again: input.again ?? false,
+    };
+    return frozen;
+  });
   const startWork = Effect.fn("WorkApplication.startWork")(function* (
     input: StartWorkInput & { readonly launchId?: string; readonly readinessEpoch?: string },
   ) {
     const operationId = input.operationId ?? createOperationId("work.start");
     const launchId = input.launchId ?? workIdentity(operationId, "launch");
+    // A replay reuses its frozen launch. A new start is the common case, so its preparation
+    // runs while Core answers which one this is.
+    const preparing = yield* Effect.forkChild(prepareLaunch(input, launchId));
     const existing = yield* core.workspace.read(
       { kind: "page_work_launch", launch_id: launchId },
       undefined,
@@ -91,11 +187,9 @@ export const make = Effect.gen(function* () {
     if (existing.value.kind !== "page_work_launch")
       return yield* new WorkApplicationError({ message: "Invalid work launch read" });
     const retained = existing.value.launch;
-    let frozen: Pick<
-      Launch,
-      "page_id" | "session_id" | "launch_id" | "message_id" | "brief" | "selection" | "again"
-    >;
+    let frozen: FrozenLaunch;
     if (retained) {
+      yield* Fiber.interrupt(preparing);
       if (
         retained.page_id !== input.pageId ||
         retained.again !== (input.again ?? false) ||
@@ -117,74 +211,7 @@ export const make = Effect.gen(function* () {
         again: retained.again,
       };
     } else {
-      const context = yield* core.database.read(
-        { kind: "work_context", page_id: input.pageId },
-        null,
-      );
-      if (context.value.kind !== "work_context")
-        return yield* new WorkApplicationError({ message: "Invalid Page work context" });
-      const work = context.value.value;
-      const content = yield* core.library.read(
-        { kind: "page_content", page_id: input.pageId },
-        undefined,
-        null,
-      );
-      if (content.value.kind !== "page_content")
-        return yield* new WorkApplicationError({ message: "Invalid Page content read" });
-      const selection: AgentSelection | null =
-        input.selection ?? agentSelectionOf(work.page_work?.assignee);
-      if (!selection)
-        return yield* new WorkApplicationError({
-          message: "Assign this Page to an Agent before starting work",
-        });
-      // Validate availability now; the durable outbox retains the explicit model and effort.
-      yield* resolveInboxModel(runtime, {
-        ...selection,
-        reasoningEffort: selection.effort,
-        serviceTier: null,
-      });
-      const follows: import("@nodex/core-protocol").components["schemas"]["PageThreadFollow"][] =
-        [];
-      let after: string | null = null;
-      while (true) {
-        const snapshot: import("../../main/core-client/types").ProjectWorkspaceReadSnapshot =
-          yield* core.workspace.read(
-            {
-              kind: "sources",
-              read: {
-                kind: "page_follows",
-                page_id: input.pageId,
-                after_thread_id: after,
-                limit: 100,
-              },
-            },
-            undefined,
-            null,
-          );
-        if (snapshot.value.kind !== "sources" || snapshot.value.value.kind !== "page_follows")
-          return yield* new WorkApplicationError({ message: "Invalid Page follows read" });
-        follows.push(...snapshot.value.value.follows);
-        if (snapshot.value.value.follows.length < 100) break;
-        after = snapshot.value.value.follows.at(-1)!.thread.id;
-      }
-      const memberRead = yield* core.library.read({ kind: "members" }, undefined, null);
-      if (memberRead.value.kind !== "members")
-        return yield* new WorkApplicationError({ message: "Invalid Member read" });
-      const members = memberRead.value.items;
-      frozen = {
-        page_id: input.pageId,
-        session_id: workIdentity(launchId, "session"),
-        launch_id: launchId,
-        message_id: workIdentity(launchId, "message"),
-        selection,
-        brief: renderWorkBrief(
-          work,
-          content.value.value.body_markdown,
-          follows,
-          briefOwnerName(members, work.page_work?.owner),
-        ),
-        again: input.again ?? false,
-      };
+      frozen = yield* Fiber.join(preparing);
     }
     const apply = yield* core.workspace.apply(
       {
