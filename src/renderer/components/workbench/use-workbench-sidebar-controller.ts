@@ -112,6 +112,7 @@ import {
 import { isCodexAgentBackendBinding } from "../../../shared/agent-backend";
 import { resolveSidebarThreadMutationAuthority } from "./sidebar-thread-backend-routing";
 import { moveSidebarSession, resolveSidebarDropSession } from "./sidebar-session-drop";
+import { chooseSession, readChosenSessionId } from "./session-choice";
 
 import { beginWorkbenchFocus, type WorkbenchFocusAttempt } from "@/lib/workbench-focus-landing";
 import type { WorkbenchWindowOwner } from "@/lib/workbench-window-owner";
@@ -139,7 +140,7 @@ interface WorkbenchSidebarControllerInput {
   readonly catalog: WorkbenchSessionCatalog;
   readonly sidebarCollections: WorkbenchSessionCollections;
   readonly window: WorkbenchSessionCatalogWindowPort &
-    Pick<WorkbenchWindowOwner, "holdPlace" | "landOnScene">;
+    Pick<WorkbenchWindowOwner, "holdPlace" | "landOnScene" | "read">;
   /** Home's scope, which a chat's menu can narrow to the chat's place. */
   readonly homeScope: HomeScope;
   readonly everyHomeMember: readonly HomeScopeMember[];
@@ -521,8 +522,14 @@ export function useWorkbenchSidebarController({
 
   const selectSessionAndFocus = useCallback(
     (session: ProjectSessionDomain | ProjectSession, focus = beginWorkbenchFocus()) => {
-      selectSession(session);
-      workbenchWindow.landOnScene("composer", focus);
+      chooseSession({
+        sessionId: session.id,
+        location: () => workbenchWindow.read().windowState.location,
+        show: () => {
+          selectSession(session);
+          workbenchWindow.landOnScene("composer", focus);
+        },
+      });
     },
     [selectSession, workbenchWindow],
   );
@@ -914,7 +921,7 @@ export function useWorkbenchSidebarController({
       openChatById(
         stepSidebarChat(
           visibleChatsRef.current.map((chat) => chat.sessionId),
-          activeSessionId,
+          readChosenSessionId() ?? activeSessionId,
           direction,
         ),
       ),
@@ -930,7 +937,7 @@ export function useWorkbenchSidebarController({
             id: chat.sessionId,
             needsReader: chat.needsReader,
           })),
-          activeSessionId,
+          readChosenSessionId() ?? activeSessionId,
         ),
       ),
     [activeSessionId, openChatById],

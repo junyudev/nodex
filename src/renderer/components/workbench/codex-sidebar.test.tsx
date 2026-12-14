@@ -17,6 +17,8 @@ import { EMPTY_COMPOSER_DRAFT } from "../../../shared/saved-composer-draft";
 import type { CodexSidebarThreadItem } from "@/lib/types";
 import { chatSnoozePresetTime } from "@/lib/chat-snooze";
 import { CodexSidebarSection, CodexSidebarThreadRow } from "./codex-sidebar";
+import { chooseSession, readChosenSessionId } from "./session-choice";
+import type { WorkbenchLocation } from "../../../shared/workbench-layout";
 import { createAgentRuntimeActivityStore } from "@/lib/agent-runtime-session-activity";
 import { queryKeys } from "@/lib/query-keys";
 import { createTestQueryClient, TestQueryProvider } from "@/test/query";
@@ -845,6 +847,72 @@ describe("codex sidebar section", () => {
     const status = view.getByTestId("section-status");
     expect(toggle.contains(status)).toBe(false);
     expect(toggle.compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+  });
+});
+
+describe("choosing a chat", () => {
+  const sessionLocation = (sessionId: string): WorkbenchLocation => ({
+    kind: "session",
+    sessionId,
+    projectContextId: "nodex",
+  });
+  const useChoiceClock = () => {
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout", "requestAnimationFrame", "cancelAnimationFrame"],
+    });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+  };
+
+  test("marks the chat at once, shows it after that frame, and shows only the last of quick choices", () => {
+    useChoiceClock();
+    let location = sessionLocation("a");
+    const shown: string[] = [];
+    const choose = (sessionId: string) =>
+      chooseSession({
+        sessionId,
+        location: () => location,
+        show: () => {
+          shown.push(sessionId);
+          location = sessionLocation(sessionId);
+        },
+      });
+
+    choose("b");
+    expect(readChosenSessionId()).toBe("b");
+    expect(shown).toEqual([]);
+    choose("c");
+    expect(readChosenSessionId()).toBe("c");
+    vi.advanceTimersToNextFrame();
+    expect(shown).toEqual([]);
+    vi.runOnlyPendingTimers();
+    expect(shown).toEqual(["c"]);
+    expect(readChosenSessionId()).toBeNull();
+    vi.runAllTimers();
+    expect(shown).toEqual(["c"]);
+  });
+
+  test("gives way to a navigation that happens before the chat shows", () => {
+    useChoiceClock();
+    let location = sessionLocation("a");
+    const show = vi.fn();
+    chooseSession({ sessionId: "b", location: () => location, show });
+    location = { kind: "project", projectId: "nodex" };
+    vi.runAllTimers();
+    expect(show).not.toHaveBeenCalled();
+    expect(readChosenSessionId()).toBeNull();
+  });
+
+  test("shows the chat at once in a window that is not painting", () => {
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    onTestFinished(() => {
+      visibility.mockRestore();
+    });
+    const show = vi.fn();
+    chooseSession({ sessionId: "b", location: () => sessionLocation("a"), show });
+    expect(show).toHaveBeenCalledOnce();
+    expect(readChosenSessionId()).toBeNull();
   });
 });
 

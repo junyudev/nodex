@@ -161,6 +161,7 @@ import { decisionOnTurn } from "@/lib/review-decision";
 import { sidebarSectionChatIds } from "@/lib/sidebar-section-navigation";
 import { SidebarChatsSectionMenu } from "./sidebar-chats-section-menu";
 import { SidebarAttentionViewToggle, SidebarLaneViewMenu } from "./sidebar-view-menu";
+import { useChosenSessionId } from "./session-choice";
 import {
   HomeScopeContext,
   PROJECTLESS_PLACE,
@@ -2825,8 +2826,8 @@ export function ProjectSessionSidebar({
   floating = false,
   header,
   activeProjectId,
-  activeSessionId,
-  activePendingClientThreadId,
+  activeSessionId: routeSessionId,
+  activePendingClientThreadId: routePendingClientThreadId,
   contextMenuSessionId,
   sessionCollectionsByProject,
   projectlessSessionCollection,
@@ -2896,6 +2897,10 @@ export function ProjectSessionSidebar({
   onLoadMoreProjects,
 }: ProjectSessionSidebarProps) {
   const intl = useIntl();
+  // A chat the person just chose shows selected before its route renders.
+  const chosenSessionId = useChosenSessionId();
+  const activeSessionId = chosenSessionId ?? routeSessionId;
+  const activePendingClientThreadId = chosenSessionId ? null : routePendingClientThreadId;
   const homeTitle = useHomeTitle();
   const queryClient = useQueryClient();
   const sectionCatalog = useSidebarSectionsCatalog();
