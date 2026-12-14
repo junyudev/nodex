@@ -51,6 +51,8 @@ export const serveChatSearchWorker = (port: ChatSearchWorkerPort, epoch: number)
           histories.set(id, reply);
           port.post({ type: "history", id, request });
           return Deferred.await(reply).pipe(
+            // A search that times out or is cancelled stops its Runtime request too.
+            Effect.onInterrupt(() => Effect.sync(() => port.post({ type: "history-cancel", id }))),
             Effect.ensuring(Effect.sync(() => histories.delete(id))),
           );
         }),

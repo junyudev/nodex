@@ -13,6 +13,7 @@ import * as FiberSet from "effect/FiberSet";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
 import { AgentRuntimeApplication } from "../agent-runtime/AgentRuntimeApplication";
+import { CoreRequestClass } from "../core-runtime/CoreRequestClass";
 import { serveChatSearchWorker } from "../chat-search-worker/chat-search-worker-module";
 import type { ChatSearchWorkerHostMessage } from "../chat-search-worker/chat-search-worker-protocol";
 import { projectChat } from "./ChatCatalogProjection";
@@ -72,6 +73,10 @@ const harness = Effect.gen(function* () {
   const histories: SessionSearchRequest[] = [];
   /** Opens when the worker asks Main for history it will never receive. */
   const stalled = yield* Deferred.make<void>();
+  /** Opens when Main stops that history request. */
+  const abandoned = yield* Deferred.make<void>();
+  /** The request class each history request carried. */
+  const classes: string[] = [];
   const scope = yield* Scope.make();
   const spawn = yield* FiberSet.runtime(yield* FiberSet.make())();
   const context = yield* Layer.buildWithScope(
@@ -103,18 +108,30 @@ const harness = Effect.gen(function* () {
       Layer.provide(
         Layer.succeed(AgentRuntimeApplication, {
           sessionSearch: (request: SessionSearchRequest) =>
-            request.query === "stall"
-              ? Deferred.succeed(stalled, undefined).pipe(Effect.andThen(Effect.never))
-              : Effect.sync(() => {
-                  histories.push(request);
-                  return page(request.threadIds?.find((id) => id === "chat-1") ?? "missing");
-                }),
+            Effect.gen(function* () {
+              classes.push(yield* CoreRequestClass);
+              if (request.query === "stall")
+                return yield* Deferred.succeed(stalled, undefined).pipe(
+                  Effect.andThen(Effect.never),
+                  Effect.onInterrupt(() => Deferred.succeed(abandoned, undefined)),
+                );
+              histories.push(request);
+              return page(request.threadIds?.find((id) => id === "chat-1") ?? "missing");
+            }),
         } as unknown as AgentRuntimeApplication["Service"]),
       ),
     ),
     scope,
   );
-  return { engine: Context.get(context, ChatSearchEngine), workers, histories, stalled, scope };
+  return {
+    engine: Context.get(context, ChatSearchEngine),
+    workers,
+    histories,
+    stalled,
+    abandoned,
+    classes,
+    scope,
+  };
 });
 
 it.effect("ranks the shared catalog and merges Runtime history in one worker", () =>
@@ -152,6 +169,22 @@ it.effect("ranks the shared catalog and merges Runtime history in one worker", (
     assert.lengthOf(workers, 1);
     yield* Scope.close(scope, Exit.void);
     assert.deepEqual(workers[0]!.sent.at(-1), { type: "shutdown" });
+  }),
+);
+
+it.effect("stops a search's Runtime history when the search stops, as background work", () =>
+  Effect.gen(function* () {
+    const { engine, stalled, abandoned, classes, scope } = yield* harness;
+    yield* engine.publish(chats);
+    // Even a search someone waits for leaves history to background work.
+    const pending = yield* engine
+      .searchMessages({ catalog: { kind: "shared" }, input: { query: "stall", limit: 5 }, now })
+      .pipe(Effect.provideService(CoreRequestClass, "interactive"), Effect.forkChild);
+    yield* Deferred.await(stalled);
+    yield* Fiber.interrupt(pending);
+    yield* Deferred.await(abandoned);
+    assert.deepEqual(classes, ["background"]);
+    yield* Scope.close(scope, Exit.void);
   }),
 );
 

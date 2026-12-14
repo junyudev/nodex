@@ -10,6 +10,7 @@ import {
 import * as Exit from "effect/Exit";
 import {
   decodeAgentAcpFailure,
+  isAgentRuntimeCancellableRequest,
   isAgentRuntimeWatchedRead,
   type AgentAcpFailure,
 } from "@nodex/agent-runtime/contracts";
@@ -1112,17 +1113,16 @@ export const acquireAgentRuntimeProcess = Effect.fn("AgentRuntimeProcess.acquire
           Effect.onInterrupt(() => {
             if (!sent) return Effect.void;
             if (method === "events.observe") attribution?.observations.delete(id);
-            const abandon =
-              method === "text.generate-structured"
-                ? send({ type: "request.cancel", id })
-                : method === "events.observe"
-                  ? // An observer's subscription is its request ID, known even without the reply.
-                    send({
-                      id: randomUUID(),
-                      method: "events.unobserve",
-                      input: { subscriptionId: id },
-                    })
-                  : null;
+            const abandon = isAgentRuntimeCancellableRequest(method)
+              ? send({ type: "request.cancel", id })
+              : method === "events.observe"
+                ? // An observer's subscription is its request ID, known even without the reply.
+                  send({
+                    id: randomUUID(),
+                    method: "events.unobserve",
+                    input: { subscriptionId: id },
+                  })
+                : null;
             return abandon
               ? abandon.pipe(
                   Effect.catchCause(() => Effect.void),

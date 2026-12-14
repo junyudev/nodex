@@ -980,6 +980,72 @@ it.effect("orders the picker window by hit frequency before hydrating the first 
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect(
+  "places active and preferred chats before rank and continues a search from its cursor alone",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      yield* f.thread("thread:two");
+      yield* f.thread("thread:three");
+      for (const [id, threadId] of [
+        ["one-a", "thread:one"],
+        ["one-b", "thread:one"],
+        ["two", "thread:two"],
+        ["three-a", "thread:three"],
+        ["three-b", "thread:three"],
+      ] as const)
+        yield* f.message(id, "checkpoint", 0, { threadId });
+      const subject = (threadId: string, placement: { archived?: true; preferred?: true }) => ({
+        threadId,
+        sessionId: threadId,
+        activityAt: 0,
+        opens: null,
+        ...placement,
+      });
+      const input = {
+        query: "checkpoint",
+        limit: 1,
+        threadIds: ["thread:one", "thread:two", "thread:three"],
+        picker: {
+          now: 0,
+          subjects: [
+            subject("thread:one", {}),
+            subject("thread:two", { preferred: true }),
+            // More hits, but archived: it follows every equally strong active chat.
+            subject("thread:three", { archived: true, preferred: true }),
+          ],
+        },
+      };
+      const found = [];
+      let page = yield* readSessionSearch(input);
+      found.push(...page.items.map((item) => item.threadId));
+      while (page.nextCursor !== null) {
+        page = yield* readSessionSearch({
+          query: input.query,
+          limit: 1,
+          cursor: page.nextCursor,
+        });
+        // A continuation keeps the order its search started with.
+        assert.isTrue("pickerOrdered" in page && page.pickerOrdered);
+        found.push(...page.items.map((item) => item.threadId));
+      }
+      assert.deepEqual(found, ["thread:two", "thread:one", "thread:three"]);
+
+      const first = yield* readSessionSearch(input);
+      const changed = yield* readSessionSearch({
+        ...input,
+        threadIds: ["thread:one"],
+        cursor: first.nextCursor!,
+      }).pipe(Effect.flip);
+      assert.equal((changed as SessionSearchError).reason, "invalid_cursor");
+      const otherQuery = yield* readSessionSearch({
+        query: "other",
+        cursor: first.nextCursor!,
+      }).pipe(Effect.flip);
+      assert.equal((otherQuery as SessionSearchError).reason, "invalid_cursor");
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 /** The index a rebuild would produce: one row per item, every term listed, exact chat facts. */
 const assertIndexConsistent = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;

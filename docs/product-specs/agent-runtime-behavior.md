@@ -1719,7 +1719,11 @@ A slow process is not a failed one. A request to the process ends only with its 
 the process itself, however long that takes, so a busy computer delays a chat or the Subagents
 panel instead of failing it, and a command is never reported as failed while it may still
 commit. Work with its own deadline, such as generating structured text, enforces it inside the
-process and answers with the outcome. A request has the class of the work that sends it, as a
+process and answers with the outcome. Generating structured text and searching chat history only
+compute an answer for their caller, so a caller that stops waiting cancels them: one still
+waiting for a slot is dropped and a running one stops, which keeps a search overtaken by further
+typing from holding a slot or the store's read lane. Chat history search is background work, and
+continuing a search sends only its cursor. A request has the class of the work that sends it, as a
 Core request does: interactive under someone's own action, such as opening a chat or sending a
 message, and background for what Nodex does on its own, such as watching managed chats or
 reconciling Sessions. Each class has its own 64 requests in flight from Main and its own slots
