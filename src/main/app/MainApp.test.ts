@@ -94,7 +94,7 @@ describe("MainApp", () => {
         handleBootstrapEvent: (event) =>
           Effect.sync(() => events.push(event.type === "open-url" ? `url:${event.url}` : "argv")),
         release: Effect.sync(() => events.push("release")),
-        prepareShutdown: Effect.sync(() => events.push("prepare-update")),
+        prepareShutdown: () => Effect.sync(() => events.push("prepare-update")),
         completeShutdown: Effect.sync(() => events.push("handoff-update")),
       });
 
@@ -196,6 +196,38 @@ describe("MainApp", () => {
         assert.notInclude(events, "quit");
         yield* Scope.close(foundationScope, Exit.void);
       }
+    }),
+  );
+
+  it.effect("reports a failure after acquisition instead of waiting for a shutdown request", () =>
+    Effect.gen(function* () {
+      const foundationScope = yield* Scope.make();
+      const context = yield* Layer.buildWithScope(
+        Layer.mergeAll(shutdownLayer, cleanupLayer, fakeElectronLayer([]), configLayer()),
+        foundationScope,
+      );
+      const shutdown = Context.get(context, MainShutdown);
+      const reasons: Array<string | null> = [];
+      const defect = new Error("EBUSY: resource busy or locked, rename host claim");
+      const result = yield* program({
+        initialEvents: [],
+        applicationLayer: mainApplicationTestLayer({
+          acquire: Effect.void,
+          handleBootstrapEvent: () => Effect.void,
+          prepareShutdown: (reason) => Effect.sync(() => reasons.push(reason?._tag ?? null)),
+        }),
+        runStartupGate: Effect.succeed("continue" as const),
+        onApplicationReady: () => Effect.die(defect),
+      }).pipe(Effect.provide(context));
+
+      assert.strictEqual(result._tag, "Failure");
+      if (result._tag === "Failure") {
+        assert.strictEqual(result.phase, "startup");
+        assert.strictEqual(Cause.squash(result.cause), defect);
+      }
+      assert.deepEqual(reasons, [null]);
+      assert.isFalse(yield* shutdown.isRequested);
+      yield* Scope.close(foundationScope, Exit.void);
     }),
   );
 
@@ -645,13 +677,14 @@ describe("MainApp", () => {
             return true;
           }),
         ),
-        prepareShutdown: Effect.gen(function* () {
-          assert.strictEqual(yield* CoreRequestClass, "interactive");
-          events.push("flush");
-          yield* Effect.yieldNow;
-          assert.deepEqual(events, ["flush"]);
-          events.push("persisted");
-        }),
+        prepareShutdown: () =>
+          Effect.gen(function* () {
+            assert.strictEqual(yield* CoreRequestClass, "interactive");
+            events.push("flush");
+            yield* Effect.yieldNow;
+            assert.deepEqual(events, ["flush"]);
+            events.push("persisted");
+          }),
         release: Effect.sync(() => events.push("release")),
       });
       const fiber = yield* program({
@@ -708,9 +741,10 @@ describe("MainApp", () => {
               events.push("confirm");
               return approved;
             }),
-            prepareShutdown: Effect.sync(() => {
-              events.push("flush");
-            }),
+            prepareShutdown: () =>
+              Effect.sync(() => {
+                events.push("flush");
+              }),
             release: Effect.sync(() => {
               events.push("release");
             }),

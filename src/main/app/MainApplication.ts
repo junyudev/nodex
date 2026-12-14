@@ -2,6 +2,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type { BootstrapRuntimeEvent } from "../bootstrap-events";
 import type { MainApplicationError } from "./MainExit";
+import type { MainShutdownReason } from "./MainShutdown";
 
 export { MainApplicationError } from "./MainExit";
 
@@ -14,8 +15,11 @@ export class MainApplication extends Context.Service<
     readonly handleBootstrapEvent: (
       event: BootstrapRuntimeEvent,
     ) => Effect.Effect<void, MainApplicationError>;
-    /** Finish renderer persistence while its application services are still admitted. */
-    readonly prepareShutdown: Effect.Effect<void>;
+    /**
+     * Finish renderer persistence while its application services are still admitted. The reason
+     * is null when the application closes because it failed: nothing will ever request a shutdown.
+     */
+    readonly prepareShutdown: (reason: MainShutdownReason | null) => Effect.Effect<void>;
     /** Optional OS handoff, invoked only after the entire application Scope has closed. */
     readonly completeShutdown?: Effect.Effect<void>;
     readonly readiness: "ready" | "startup-failed";
