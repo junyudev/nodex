@@ -71,8 +71,11 @@ history. There is one kind of send: the content goes to the chat and the Page
 stays as it is.
 
 Both actions use the Blocks covered by the selection, including their
-descendants. A completed send collapses the selection, so the menu closes, and
-confirms with a toast; a failure reports its reason without changing the Page.
+descendants. As with a Composer send, the message appears in its chat the moment it
+is sent, where that chat takes it: as its next message, inside its current Turn, or
+in its queue. A completed send collapses the selection, so the menu closes, and
+confirms with a toast; a failure reports its reason without changing the Page and
+leaves the message in the chat marked Not sent.
 Selected [Prompt](nfm-editor-prompt-block-behavior.md) Blocks record the send.
 Library image references are captured through the source Page before a chat is
 created or a message is submitted; see

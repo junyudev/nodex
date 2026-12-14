@@ -10,7 +10,11 @@ import {
 } from "@/features/content-search/content-search-context";
 import { CONTENT_SEARCH_INPUT_ID } from "@/features/content-search/content-search-model";
 import { createPageContentSearchSource } from "./page-content-search-source";
-import type { PageChatSendResult } from "@/lib/page-chat-send";
+import type {
+  PageChatLaunchInput,
+  PageChatSendResult,
+  PageChatThreadSendInput,
+} from "@/lib/page-chat-send";
 import {
   createPageEditorSelectionObservation,
   readPageEditorSelectedBlockIds,
@@ -18,7 +22,6 @@ import {
 import { markdownBlocksForEditor } from "../../../../shared/nodex-markdown/blocknote";
 import { NfmStructuralRemovalPresentation } from "./nfm-structural-removal-presentation";
 import { readCodexSubmissionPresentation } from "@/lib/codex-turn-presentation";
-import type { WorkbenchSubmitPresentation } from "../../../../shared/nodex-app-tools/workbench";
 import { useWorkbenchWindowOwner } from "@/lib/use-workbench-window-state";
 import type { DocumentWaitOptions } from "@/lib/document-wait";
 import { registerPageEditorObservationParticipant } from "@/lib/page-editor-observation-registry";
@@ -282,20 +285,8 @@ interface NfmEditorCommonProps {
   onOpenCanvas?: (input: ContentCanvasNavigationTarget) => void | Promise<void>;
   openSkill?: OpenSkillMention;
   onOpenPageFile?: BlockReferenceHostRuntime["openPageFile"];
-  onStartNewSessionThreadFromEditor?: (input: {
-    projectId: string | null;
-    targetSessionId?: string;
-    prompt: string;
-    promptInput?: CodexPromptInput;
-    submittedPresentation?: WorkbenchSubmitPresentation;
-    threadName?: string;
-  }) => Promise<PageChatSendResult>;
-  onSendPagePrompt?: (input: {
-    threadId: string;
-    prompt: string;
-    promptInput?: CodexPromptInput;
-    submittedPresentation?: WorkbenchSubmitPresentation;
-  }) => Promise<PageChatSendResult>;
+  onStartNewSessionThreadFromEditor?: (input: PageChatLaunchInput) => Promise<PageChatSendResult>;
+  onSendPagePrompt?: (input: PageChatThreadSendInput) => Promise<PageChatSendResult>;
   /** Present when the Page is shown beside a chat: appends Page content to that chat's draft. */
   onAddPromptToChatComposer?: (promptInput: CodexPromptInput) => Promise<void>;
   isActivePanelTab?: boolean;
@@ -1645,7 +1636,10 @@ function NfmEditorInstance({
       promptInput: CodexPromptInput,
     ): Promise<PageChatSendResult> => {
       const submittedPresentation = readCodexSubmissionPresentation(workbenchOwner);
-      await surfaceMutationBarrier?.flushAndFence();
+      // The Page's edits become durable while the message already stands in its chat.
+      const ready = Promise.resolve(surfaceMutationBarrier?.flushAndFence()).then(() => {});
+      ready.catch(() => {});
+      const content = { prompt: promptInput.text, promptInput, submittedPresentation, ready };
       if (target.kind === "thread") {
         if (!onSendPagePrompt)
           throw new Error(
@@ -1654,12 +1648,7 @@ function NfmEditorInstance({
               defaultMessage: "Chat sending is not available.",
             }),
           );
-        return onSendPagePrompt({
-          threadId: target.threadId,
-          prompt: promptInput.text,
-          promptInput,
-          submittedPresentation,
-        });
+        return onSendPagePrompt({ threadId: target.threadId, ...content });
       }
       if (!onStartNewSessionThreadFromEditor) {
         throw new Error(
@@ -1673,9 +1662,7 @@ function NfmEditorInstance({
         projectId:
           target.sessionId && chatProjectId !== undefined ? chatProjectId : launchProjectId,
         targetSessionId: target.sessionId,
-        prompt: promptInput.text,
-        promptInput,
-        submittedPresentation,
+        ...content,
       });
     },
     [

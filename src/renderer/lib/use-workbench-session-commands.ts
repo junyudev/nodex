@@ -549,12 +549,13 @@ export function useWorkbenchSessionCommands({
     [queryClient],
   );
 
+  /** Resolves once the hand-off commits; the Page's chat lists catch up behind a send. */
   const handOffPageToChat = useCallback(
     async (input: { readonly pageId: string; readonly sessionId: string }): Promise<void> => {
       await handOffPageChat(input.sessionId, {
         pageId: input.pageId,
       });
-      await invalidatePageChatScope(queryClient, input.pageId);
+      void invalidatePageChatScope(queryClient, input.pageId);
     },
     [queryClient],
   );

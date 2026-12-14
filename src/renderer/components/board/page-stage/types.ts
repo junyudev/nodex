@@ -1,5 +1,8 @@
-import type { PageChatSendResult } from "@/lib/page-chat-send";
-import type { WorkbenchSubmitPresentation } from "../../../../shared/nodex-app-tools/workbench";
+import type {
+  PageChatLaunchInput,
+  PageChatSendResult,
+  PageChatThreadSendInput,
+} from "@/lib/page-chat-send";
 import type { MutableRefObject } from "react";
 import type { PageInput, CodexPromptInput, CodexThreadSummary, PageChatItem } from "@/lib/types";
 import type { ReadyPageBlockDocumentDescriptor } from "@/lib/owned-block-document";
@@ -122,20 +125,8 @@ export interface PageStageProps {
   onOpenPage?: (input: ContentPageNavigationTarget) => void | Promise<void>;
   onOpenDatabase?: (databaseId: DatabaseId) => void | Promise<void>;
   onOpenCanvas?: (input: ContentCanvasNavigationTarget) => void | Promise<void>;
-  onStartNewSessionThreadFromEditor?: (input: {
-    projectId: string | null;
-    targetSessionId?: string;
-    prompt: string;
-    promptInput?: CodexPromptInput;
-    submittedPresentation?: WorkbenchSubmitPresentation;
-    threadName?: string;
-  }) => Promise<PageChatSendResult>;
-  onSendPagePrompt?: (input: {
-    threadId: string;
-    prompt: string;
-    promptInput?: CodexPromptInput;
-    submittedPresentation?: WorkbenchSubmitPresentation;
-  }) => Promise<PageChatSendResult>;
+  onStartNewSessionThreadFromEditor?: (input: PageChatLaunchInput) => Promise<PageChatSendResult>;
+  onSendPagePrompt?: (input: PageChatThreadSendInput) => Promise<PageChatSendResult>;
   /** Present when the Page is shown beside a chat: appends Page content to that chat's draft. */
   onAddPromptToChatComposer?: (promptInput: CodexPromptInput) => Promise<void>;
   historyPanelActive?: boolean;
