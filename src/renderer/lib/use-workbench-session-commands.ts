@@ -93,7 +93,8 @@ import {
   type SendPageToChatInput,
   type ShowPagesInChatInput,
 } from "./page-chat-actions";
-import { handOffPageChat, linkPageChat } from "./page-chat-runtime";
+import { handOffPageChat } from "./page-chat-runtime";
+import { relatePageChat } from "./page-chat-cache";
 import { subscribeCodexEvents } from "./api";
 import { invalidatePageChatScope, seedProjectSessionDetail } from "./project-session-query-cache";
 import {
@@ -598,13 +599,20 @@ export function useWorkbenchSessionCommands({
   );
 
   const linkPageToChat = useCallback(
-    async (input: { readonly pageId: string; readonly sessionId: string }): Promise<void> => {
-      await linkPageChat(input.sessionId, {
-        pageId: input.pageId,
+    (input: { readonly pageId: string; readonly sessionId: string }): Promise<void> => {
+      const session = knownSessions.find((candidate) => candidate.id === input.sessionId);
+      return relatePageChat(queryClient, {
+        ...input,
+        linked: true,
+        ...(session && {
+          chat: {
+            session,
+            projectName: projects.find((project) => project.id === session.projectId)?.name ?? null,
+          },
+        }),
       });
-      await invalidatePageChatScope(queryClient, input.pageId);
     },
-    [queryClient],
+    [knownSessions, projects, queryClient],
   );
 
   /** Resolves once the hand-off commits; the Page's chat lists catch up behind a send. */

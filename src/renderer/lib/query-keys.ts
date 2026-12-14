@@ -15,7 +15,6 @@ import type {
   WorkspaceFileRequest,
   WorkspaceFileTextReadInput,
 } from "./types";
-import { normalizePageChatPageIds } from "./page-chat-queries";
 
 function normalizeHostId(hostId: string | undefined): string {
   return hostId ?? "local";
@@ -253,8 +252,7 @@ export const queryKeys = {
   },
   pageChats: {
     all: () => spaceQueryKey(["pageChats"] as const),
-    activity: (pageIds: readonly string[]) =>
-      spaceQueryKey(["pageChats", "activity", ...normalizePageChatPageIds(pageIds)] as const),
+    activity: (pageId: string) => spaceQueryKey(["pageChats", "activity", pageId] as const),
     detail: (pageId: string, includeArchived = false, first = 50) =>
       spaceQueryKey(["pageChats", "detail", pageId, includeArchived, first] as const),
   },

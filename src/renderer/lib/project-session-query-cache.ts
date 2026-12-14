@@ -1,7 +1,7 @@
 import type { InfiniteData, QueryClient, QueryKey } from "@tanstack/react-query";
 import { mergeProjectSessionChanges } from "../../shared/project-session-invalidation";
 import type {
-  PageChatActivitySummaryResult,
+  PageChatActivitySummary,
   PageChatWindow,
   ProjectSessionCatalogRows,
   ProjectSessionSummaryWindowInput,
@@ -26,11 +26,19 @@ import {
 } from "./project-session-summary-window";
 import { librarySessionSummaryLaneInput, readSessionSummaryLane } from "./session-summary-lanes";
 import {
+  activityNamesSession,
+  pageChatQueryCoordinates,
+  patchPageChatWindows,
+  windowListsSession,
+} from "./page-chat-cache";
+import {
   decisionOnTurn,
   settlesWhenAccepted,
   type ReviewDecisions,
   type ReviewTurn,
 } from "./review-decision";
+
+type PageChatWindows = InfiniteData<PageChatWindow>;
 
 export function sortProjectSessionSummariesForSidebar(
   summaries: readonly ProjectSessionSummary[],
@@ -537,8 +545,23 @@ export async function invalidateProjectSessionScope(
     .map((query) => ({ key: query.queryKey, lane: catalogLane(query.queryKey) }))
     .filter(({ lane }) => everyScope || changedPlaces.some((id) => laneIncludesProject(lane, id)));
   const sidePrefix = [...queryKeys.projectSessions.all(), "sideChats"];
+  const pageChats = catalog.findAll({ queryKey: queryKeys.pageChats.all() }).flatMap((query) => {
+    const coordinates = pageChatQueryCoordinates(query.queryKey);
+    return coordinates ? [{ query, ...coordinates }] : [];
+  });
+  // A commit names the Pages whose chats or work it changed. Rows serve the lists shown elsewhere:
+  // a Page's chats patched in place, and, unless only execution changed, the counts of the Pages
+  // a chat is linked to.
+  const changedPages = new Set(change.pageIds);
   const wantsRelations =
-    catalog.findAll({ queryKey: queryKeys.pageChats.all(), type: "active" }).length > 0 ||
+    pageChats.some(
+      ({ query, family, pageId }) =>
+        query.isActive() &&
+        !changedPages.has(pageId) &&
+        (family === "activity"
+          ? !observation
+          : windowListsSession(query.state.data as PageChatWindows | undefined, sessionIds)),
+    ) ||
     (!observation && catalog.findAll({ queryKey: sidePrefix, type: "active" }).length > 0);
   const wantsTail = lanes.some(
     ({ key, lane }) =>
@@ -579,10 +602,12 @@ export async function invalidateProjectSessionScope(
     }
   }
 
-  const pending: Array<Promise<unknown> | undefined> = [];
+  // Lists keep their order of changes, so the next batch waits for these. Every other read below
+  // refreshes in the background and never holds a later change back.
+  const catalogWork: Array<Promise<unknown> | undefined> = [];
   const structuralRows = structural && rows && { ids: sessionIds, rows: rows.rows };
   for (const { key, lane } of lanes) {
-    pending.push(
+    catalogWork.push(
       structural || !rows
         ? refreshCatalogHead(
             client,
@@ -596,41 +621,47 @@ export async function invalidateProjectSessionScope(
     );
   }
 
-  const pageIds = new Set([...change.pageIds, ...(rows?.rows.flatMap((row) => row.pageIds) ?? [])]);
-  const needsPageFallback =
+  const everyPage =
     everyId ||
     (unversioned && event.changeType === "link") ||
-    (readRows && !rows) ||
-    rows?.rows.some((row) => row.hasMorePages) ||
     (structural && sessionIds.size === 0 && event.summaryScopes.length > 0);
+  // Without complete rows, any Page's counts may include a changed chat.
+  const unknownPages = (readRows && !rows) || rows?.rows.some((row) => row.hasMorePages);
+  const linkedPages = new Set(rows?.rows.flatMap((row) => row.pageIds) ?? []);
+  const rowsById = new Map(rows?.rows.map((row) => [row.summary.id, row]) ?? []);
   const linkedIn = (item: { sessionId: string }) => sessionIds.has(item.sessionId);
-  const pagePrefix = queryKeys.pageChats.all();
-  pending.push(
-    client.invalidateQueries({
-      queryKey: pagePrefix,
-      predicate: (query) => {
-        if (needsPageFallback) return true;
-        const [family, ...ids] = query.queryKey.slice(pagePrefix.length);
-        if (family === "activity") {
-          const data = query.state.data as PageChatActivitySummaryResult | undefined;
-          return (
-            ids.some((id) => typeof id === "string" && pageIds.has(id)) ||
-            (data?.summaries.some(
-              (page) =>
-                page.runtimeSessionIds.some((id) => sessionIds.has(id)) ||
-                (page.soleSessionId !== null && sessionIds.has(page.soleSessionId)),
-            ) ??
-              false)
-          );
-        }
-        const data = query.state.data as InfiniteData<PageChatWindow> | undefined;
-        return (
-          (typeof ids[0] === "string" && pageIds.has(ids[0])) ||
-          (data?.pages.some((page) => page.items.some(linkedIn)) ?? false)
-        );
-      },
-    }),
-  );
+  const stalePageChats = new Set<string>();
+  for (const { query, family, pageId } of pageChats) {
+    if (everyPage || changedPages.has(pageId)) {
+      stalePageChats.add(query.queryHash);
+    } else if (family === "activity") {
+      const summary = query.state.data as PageChatActivitySummary | undefined;
+      if (
+        !observation &&
+        (unknownPages || linkedPages.has(pageId) || activityNamesSession(summary, sessionIds))
+      )
+        stalePageChats.add(query.queryHash);
+    } else {
+      const windows = query.state.data as PageChatWindows | undefined;
+      if (windows && windowListsSession(windows, sessionIds)) {
+        const includeArchived = query.queryKey.at(-2) === true;
+        // A read already on its way may predate this change, so it is read again instead.
+        const patched =
+          rows &&
+          query.state.fetchStatus === "idle" &&
+          patchPageChatWindows(windows, pageId, includeArchived, sessionIds, rowsById);
+        if (!patched) stalePageChats.add(query.queryHash);
+        else if (patched !== windows) client.setQueryData(query.queryKey, patched);
+      } else if (!observation && linkedPages.has(pageId)) {
+        stalePageChats.add(query.queryHash);
+      }
+    }
+  }
+  if (stalePageChats.size > 0)
+    void client.invalidateQueries({
+      queryKey: queryKeys.pageChats.all(),
+      predicate: (query) => stalePageChats.has(query.queryHash),
+    });
 
   if (!observation) {
     const projectPrefix = queryKeys.projectActivity.all();
@@ -646,29 +677,27 @@ export async function invalidateProjectSessionScope(
       ),
     );
     const sideSources = new Set([...sideRows.values()].map(({ sideChat }) => sideChat.sourceId));
-    pending.push(
-      client.invalidateQueries({
-        queryKey: projectPrefix,
-        predicate: (query) =>
-          everyScope ||
-          projectIds.has(null) ||
-          query.queryKey
-            .slice(projectPrefix.length + 1)
-            .some((id) => typeof id === "string" && projectIds.has(id)),
-      }),
-      client.invalidateQueries({
-        queryKey: identityPrefix,
-        predicate: (query) => {
-          const data = query.state.data as ConversationIdentity | null | undefined;
-          const threadId = query.queryKey[identityPrefix.length];
-          return (
-            everyId ||
-            (typeof threadId === "string" && threadIds.has(threadId)) ||
-            (data?.sessionId != null && sessionIds.has(data.sessionId))
-          );
-        },
-      }),
-    );
+    void client.invalidateQueries({
+      queryKey: projectPrefix,
+      predicate: (query) =>
+        everyScope ||
+        projectIds.has(null) ||
+        query.queryKey
+          .slice(projectPrefix.length + 1)
+          .some((id) => typeof id === "string" && projectIds.has(id)),
+    });
+    void client.invalidateQueries({
+      queryKey: identityPrefix,
+      predicate: (query) => {
+        const data = query.state.data as ConversationIdentity | null | undefined;
+        const threadId = query.queryKey[identityPrefix.length];
+        return (
+          everyId ||
+          (typeof threadId === "string" && threadIds.has(threadId)) ||
+          (data?.sessionId != null && sessionIds.has(data.sessionId))
+        );
+      },
+    });
     for (const query of catalog.findAll({ queryKey: sidePrefix })) {
       const data = query.state.data as InfiniteData<SessionSideChatWindow> | undefined;
       const sourceId = query.queryKey[sidePrefix.length] as string;
@@ -677,7 +706,7 @@ export async function invalidateProjectSessionScope(
         everyId ||
         (structural && (sessionIds.has(sourceId) || sideSources.has(sourceId) || hasChangedChild))
       ) {
-        pending.push(client.invalidateQueries({ queryKey: query.queryKey, exact: true }));
+        void client.invalidateQueries({ queryKey: query.queryKey, exact: true });
         continue;
       }
       if (!hasChangedChild || !data) continue;
@@ -688,7 +717,7 @@ export async function invalidateProjectSessionScope(
           page.items.some((item) => linkedIn(item) && !sideRows.has(item.sessionId)),
         )
       ) {
-        pending.push(client.invalidateQueries({ queryKey: query.queryKey, exact: true }));
+        void client.invalidateQueries({ queryKey: query.queryKey, exact: true });
         continue;
       }
       client.setQueryData<InfiniteData<SessionSideChatWindow>>(query.queryKey, {
@@ -714,7 +743,7 @@ export async function invalidateProjectSessionScope(
   for (const id of sessionIds) {
     const key = queryKeys.projectSessions.detail(id);
     const current = client.getQueryData<ProjectSession | null>(key);
-    const summary = rows?.rows.find((row) => row.summary.id === id)?.summary;
+    const summary = rowsById.get(id)?.summary;
     if (
       current &&
       summary &&
@@ -727,27 +756,24 @@ export async function invalidateProjectSessionScope(
         thread: current.thread && summary.thread ? { ...current.thread, ...summary.thread } : null,
       });
     } else if (!observation || !rows) {
-      pending.push(client.invalidateQueries({ queryKey: key, exact: true }));
+      void client.invalidateQueries({ queryKey: key, exact: true });
     }
-    pending.push(
-      client.invalidateQueries({ queryKey: queryKeys.agentRuntime.memberActionsOf(id) }),
-    );
+    void client.invalidateQueries({ queryKey: queryKeys.agentRuntime.memberActionsOf(id) });
     if (!observation) {
-      pending.push(
-        client.invalidateQueries({ queryKey: queryKeys.projectSessions.start(id), exact: true }),
-      );
+      void client.invalidateQueries({
+        queryKey: queryKeys.projectSessions.start(id),
+        exact: true,
+      });
     }
   }
 
   if (everyId) {
     for (const family of ["detail", "start"]) {
-      pending.push(
-        client.invalidateQueries({ queryKey: [...queryKeys.projectSessions.all(), family] }),
-      );
+      void client.invalidateQueries({ queryKey: [...queryKeys.projectSessions.all(), family] });
     }
-    pending.push(client.invalidateQueries({ queryKey: queryKeys.agentRuntime.memberActionsAll() }));
+    void client.invalidateQueries({ queryKey: queryKeys.agentRuntime.memberActionsAll() });
   }
-  await Promise.all(pending);
+  await Promise.all(catalogWork);
 }
 
 /** Window notifications can arrive in bursts. Keep structural scopes separate from row work. */
