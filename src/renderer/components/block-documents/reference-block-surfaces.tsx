@@ -291,7 +291,7 @@ const ReferenceMessage = ({
 }) => (
   <div
     className={cn(
-      "flex min-h-8 items-center gap-2 py-1 text-sm",
+      "flex min-h-8 min-w-0 items-center gap-2 py-1 text-sm",
       tone === "danger" ? "text-token-error-foreground" : "text-token-description-foreground",
     )}
   >
@@ -347,11 +347,10 @@ export function DatabaseViewReferenceSurface({
         tone="danger"
         icon={<TriangleAlert aria-hidden="true" className="size-3.5 shrink-0" />}
       >
-        {error.message ||
-          intl.formatMessage({
-            id: "components.referenceBlockSurfaces.loadViewError",
-            defaultMessage: "Couldn’t load this Database view",
-          })}
+        {intl.formatMessage({
+          id: "components.referenceBlockSurfaces.loadViewError",
+          defaultMessage: "Couldn’t load this Database view",
+        })}
       </ReferenceMessage>
     );
   }

@@ -1,7 +1,6 @@
 import { readDatabasePropertyOptions } from "../../shared/database-property-options";
 import { projectCoreDatabaseQueryRow } from "../../shared/core-database-row-projection";
 import {
-  projectDatabaseViewReference,
   projectCoreDatabaseRowSummaries,
   projectCoreDatabaseViewBoard,
   projectCoreDatabaseViewQuery,
@@ -19,10 +18,8 @@ import type {
   DatabaseListWindowSnapshot,
   DatabaseViewGroupsInput,
   DatabaseViewGroupsSnapshot,
-  DatabaseViewReadModel,
   DatabaseViewWindowInput,
   DatabaseViewWindowSnapshot,
-  ReadDatabaseViewReferenceInput,
 } from "../../shared/database-views";
 import {
   parseDatabaseId,
@@ -305,16 +302,6 @@ export const projectDatabaseViewGroups = <ProjectScope extends string | null>(in
     })),
   };
 };
-
-export const projectDatabaseViewReferenceModel = (
-  window: DatabaseViewWindowSnapshot<string | null>,
-  input: ReadDatabaseViewReferenceInput,
-): DatabaseViewReadModel =>
-  projectDatabaseViewReference(window.query, input, {
-    libraryId: window.libraryId,
-    storeEpoch: window.storeEpoch,
-    commitSeq: window.commitSeq,
-  });
 
 export const viewDescriptorReads = (snapshot: DatabaseReadSnapshot) => {
   if (snapshot.value.kind !== "view_window") {

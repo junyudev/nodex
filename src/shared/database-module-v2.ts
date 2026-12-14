@@ -217,13 +217,6 @@ export interface DataSourcePageRowV2 {
   readonly effectiveSubgroupKey: string | null;
   /** Bounded work facts, independent of the View's selected Properties. */
   readonly work: WorkSummary;
-  /** Exact-head Page body projection supplied by native Database authority. */
-  readonly bodyMarkdown?: string;
-  /**
-   * Exact-head intrinsic values by key, as Core projects them for rows. Rows are read
-   * evidence; intrinsic write validators come from the Page detail.
-   */
-  readonly intrinsicProperties?: Readonly<Record<string, DatabaseJsonValue>>;
   /** Projection of the standard Parent Relation, independent from structural ownership. */
   readonly taskParent: {
     readonly parentPageId: string | null;
@@ -236,13 +229,6 @@ export interface DatabaseViewQueryResultV2 {
   readonly database: DatabaseContainerRecordV2;
   readonly dataSource: DataSourceRecordV2;
   readonly view: DatabaseViewRecordV2;
-  readonly properties: readonly DataSourcePropertyRecordV2[];
-  readonly rows: readonly DataSourcePageRowV2[];
-}
-
-export interface DataSourceQueryResultV2 {
-  readonly database: DatabaseContainerRecordV2;
-  readonly dataSource: DataSourceRecordV2;
   readonly properties: readonly DataSourcePropertyRecordV2[];
   readonly rows: readonly DataSourcePageRowV2[];
 }
@@ -465,10 +451,6 @@ export type DatabaseReadValueV2 =
       readonly value: DatabaseViewCollapsedOccurrencesV2;
     }
   | { readonly kind: "query"; readonly value: DatabaseViewQueryResultV2 }
-  | {
-      readonly kind: "data_source_query";
-      readonly value: DataSourceQueryResultV2;
-    }
   | {
       readonly kind: "relation_target_window";
       readonly value: DatabaseRelationTargetWindowV2;

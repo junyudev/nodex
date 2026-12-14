@@ -27,7 +27,10 @@ import type {
 import type { ProjectionCursor } from "../../shared/projection-stream";
 import type { DatabasePage } from "../../shared/types";
 import { parseDatabaseViewId } from "../../shared/database-identities";
-import { projectCoreDatabaseRowDetail } from "../../shared/database-page-projection";
+import {
+  projectCoreDatabaseRowDetail,
+  projectDatabaseViewReference,
+} from "../../shared/database-page-projection";
 import {
   createCoreDatabaseModuleAdapter,
   createCoreLibraryDatabaseModuleAdapter,
@@ -51,7 +54,6 @@ import {
   minimumCommitSeqForDatabaseProjection,
   projectDatabaseListWindow,
   projectDatabaseViewGroups,
-  projectDatabaseViewReferenceModel,
   projectDatabaseViewWindow,
   viewDescriptorReads,
 } from "./DatabaseProjection";
@@ -362,7 +364,7 @@ export const live: Layer.Layer<DatabaseModule, never, CoreAuthority | CoreSessio
           return viewWindow(input.routingContext, { databaseViewId: viewId, first: 50 }).pipe(
             Effect.flatMap((window) =>
               evaluate("database.resolveDatabaseViewReference.project", () =>
-                projectDatabaseViewReferenceModel(window, input),
+                projectDatabaseViewReference(window, input),
               ),
             ),
             Effect.catch((error) =>
