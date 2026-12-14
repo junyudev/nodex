@@ -1,14 +1,15 @@
 import { getMainIntl } from "../i18n/main-intl";
 import { CoreAuthority } from "../core-runtime/CoreAuthority";
 import { CoreRequestClass } from "../core-runtime/CoreRequestClass";
+import { createOperationId } from "../core-runtime/operation-identity";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import { randomUUID } from "node:crypto";
 import { buildSessionDeepLink } from "../../shared/nodex-deeplink";
 import { rendererSpaceParameter } from "../../shared/space-ipc-policy";
 import { getWorkbenchSceneReturnLocation } from "../../shared/workbench-layout";
+import { createUuidV7 } from "../../shared/uuid-v7";
 import { AgentRuntimeSessionActivity } from "../agent-runtime/AgentRuntimeSessionActivity";
 import { MainConfig } from "../app/MainConfig";
 import { AutomationApplication } from "../../host/automation-application/AutomationApplication";
@@ -130,8 +131,8 @@ export const live = Layer.effect(
                   ? location.projectContextId
                   : null;
             const { value } = yield* workspace.ensureDefaultDraftProjectSession({
-              operationId: randomUUID(),
-              payload: { candidateSessionId: randomUUID(), projectId },
+              operationId: createOperationId("tray.new-chat"),
+              payload: { candidateSessionId: createUuidV7(), projectId },
             });
             yield* openChat(value.id);
             return;

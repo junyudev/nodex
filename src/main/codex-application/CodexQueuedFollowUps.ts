@@ -528,7 +528,6 @@ export const make = Effect.gen(function* () {
       const hostId = yield* hosts.resolve(input.threadId);
       const prompt = yield* assets.retainCaptured(
         input.threadId,
-        id,
         input.promptInput ?? { text: input.prompt },
         hostId === CODEX_APP_LOCAL_HOST_ID,
       );

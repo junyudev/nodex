@@ -30,6 +30,7 @@ import { createUuidV7 } from "../../shared/uuid-v7";
 
 import { parseCodexDynamicCreateThreadInput } from "../codex/codex-dynamic-thread-create";
 import { CoreModules } from "../core-runtime/CoreModules";
+import { createOperationId } from "../core-runtime/operation-identity";
 import type { ProjectWorkspaceIntent, ProjectWorkspaceReadSnapshot } from "../core-client/types";
 import { TerminalSessions } from "../terminal-runtime/TerminalSessions";
 import { CodexConversationFork } from "./CodexConversationFork";
@@ -318,7 +319,7 @@ export const make: Effect.Effect<
   ) {
     return yield* core.workspace
       .apply({
-        operationId: `codex-app:${operation}:${params.callId}`,
+        operationId: createOperationId(`codex-app.${operation}`),
         intent,
       })
       .pipe(Effect.tap(() => sectionSync.request("agent-mutation")));

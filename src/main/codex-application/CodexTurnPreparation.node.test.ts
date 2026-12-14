@@ -73,7 +73,7 @@ const prepare = (canonical: CodexCanonicalConversationState | null) =>
     Effect.provideService(CodexThreadSettingsRuntime, {} as CodexThreadSettingsRuntime["Service"]),
     Effect.provideService(TemporaryAssets, {} as TemporaryAssets["Service"]),
     Effect.provideService(CodexInputAssets, {
-      retainPrepared: (_threadId, _id, prepared) => Effect.succeed(prepared),
+      retainPrepared: (_threadId, prepared) => Effect.succeed(prepared),
       retainCaptured: () => Effect.die("Unused captured input"),
     }),
     Effect.provideService(CodexThreadHostResolver, { resolve: () => Effect.succeed("local") }),

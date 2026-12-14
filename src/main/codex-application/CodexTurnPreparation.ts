@@ -167,7 +167,6 @@ export class CodexTurnPreparation extends Context.Service<
   {
     readonly prepareCaptured: (
       threadId: string,
-      submissionId: string,
       prompt: string,
       promptInput: CodexPromptInput,
     ) => Effect.Effect<CodexPreparedPrompt, CodexTurnPreparationError>;
@@ -565,7 +564,6 @@ export const make: Effect.Effect<
       const clientUserMessageId = input.overrides?.clientUserMessageId ?? randomUUID();
       prepared = yield* inputAssets.retainPrepared(
         input.threadId,
-        clientUserMessageId,
         prepared,
         executionHostId === CODEX_APP_LOCAL_HOST_ID,
       );
@@ -864,7 +862,6 @@ export const make: Effect.Effect<
       }
       prepared = yield* inputAssets.retainPrepared(
         threadId,
-        input.recoveryRow.clientUserMessageId,
         prepared,
         (yield* hosts.resolve(threadId)) === CODEX_APP_LOCAL_HOST_ID,
       );
@@ -913,12 +910,11 @@ export const make: Effect.Effect<
   return CodexTurnPreparation.of({
     start,
     steer,
-    prepareCaptured: (threadId, submissionId, prompt, promptInput) =>
+    prepareCaptured: (threadId, prompt, promptInput) =>
       Effect.gen(function* () {
         const prepared = yield* preparePrompt(prompt, promptInput);
         return yield* inputAssets.retainPrepared(
           threadId,
-          submissionId,
           prepared,
           (yield* hosts.resolve(threadId)) === CODEX_APP_LOCAL_HOST_ID,
         );
