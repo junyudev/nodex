@@ -1,12 +1,10 @@
-import type { AgentRuntimeMethod } from "./Interface.ts";
+import type { AgentRuntimeMethod, AgentRuntimeRequestClass } from "./Interface.ts";
 
 /**
- * Reads someone is looking at a blank surface for, answered from the execution store alone. They
- * are admitted ahead of other requests on both sides of the process boundary and read on the
- * store's foreground lane. Work that is slow by nature, such as generating text or importing
- * history, is deliberately absent.
+ * Reads quick by nature, answered from the execution store alone. Work that is slow by nature,
+ * such as generating text, importing history or searching, is deliberately absent.
  */
-export const AGENT_RUNTIME_WATCHED_READS: ReadonlySet<AgentRuntimeMethod> =
+export const AGENT_RUNTIME_WATCHABLE_READS: ReadonlySet<AgentRuntimeMethod> =
   new Set<AgentRuntimeMethod>([
     "thread.read",
     "thread.snapshot",
@@ -30,5 +28,20 @@ export const AGENT_RUNTIME_WATCHED_READS: ReadonlySet<AgentRuntimeMethod> =
     "events.observe",
   ]);
 
-export const isAgentRuntimeWatchedRead = (method: unknown): boolean =>
-  typeof method === "string" && AGENT_RUNTIME_WATCHED_READS.has(method as AgentRuntimeMethod);
+/** A request frame's class; anything but `interactive` is background. */
+export const agentRuntimeRequestClass = (value: unknown): AgentRuntimeRequestClass =>
+  value === "interactive" ? "interactive" : "background";
+
+/**
+ * A read someone is looking at a blank surface for: a watchable read that interactive work asked
+ * for. It reads on the store's foreground lane, and Main judges the process by how long it takes.
+ * Background work asking for the same read, such as a monitor or a reconciliation, reads on the
+ * background lane, so it never queues ahead of a person on the lane kept for them.
+ */
+export const isAgentRuntimeWatchedRead = (
+  method: unknown,
+  requestClass: AgentRuntimeRequestClass,
+): boolean =>
+  requestClass === "interactive" &&
+  typeof method === "string" &&
+  AGENT_RUNTIME_WATCHABLE_READS.has(method as AgentRuntimeMethod);

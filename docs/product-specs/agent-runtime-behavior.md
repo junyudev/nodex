@@ -1716,12 +1716,17 @@ A slow process is not a failed one. A request to the process ends only with its 
 the process itself, however long that takes, so a busy computer delays a chat or the Subagents
 panel instead of failing it, and a command is never reported as failed while it may still
 commit. Work with its own deadline, such as generating structured text, enforces it inside the
-process and answers with the outcome. At most 64 requests are in flight and later ones wait
-their turn; only a backlog past 1,024 waiting requests is refused. A read someone is waiting to
-see, such as opening a chat, goes ahead of other waiting requests both in Main and inside the
-process, and reads the execution store on a lane of its own, so it never queues behind
-maintenance, search or other background reads. A start, including the work
-that follows readiness, fails after ten minutes and follows the failed-start path above.
+process and answers with the outcome. A request has the class of the work that sends it, as a
+Core request does: interactive under someone's own action, such as opening a chat or sending a
+message, and background for what Nodex does on its own, such as watching managed chats or
+reconciling Sessions. Each class has its own 64 requests in flight from Main and its own slots
+inside the process, so background work never holds the capacity a person's request needs; later
+requests wait their turn within their class, and only a backlog past 1,024 waiting requests is
+refused. An interactive read answered from the execution store alone, such as opening a chat,
+reads on a lane of its own, so it never queues behind maintenance, search or background work.
+Background work asking for the same read, as monitors do, reads with the other background reads.
+A start, including the work that follows readiness, fails after ten minutes and follows the
+failed-start path above.
 
 Opening a chat or the Subagents panel stays in its loading state through a temporary failure, such
 as Nodex Core being too busy to answer or the process being replaced. Nodex tries up to five times,
@@ -1734,7 +1739,7 @@ replies, how long that loop has gone without running. Main judges the process on
 request waits, in checks every five seconds:
 
 - Busy: the loop has gone two seconds or more without running, no report has arrived for about
-  ten seconds, or a read someone is waiting to see has taken about ten seconds. Busy is still
+  ten seconds, or an interactive read on that lane has taken about ten seconds. Busy is still
   ready. No window says anything about it; a chat that is still connecting says that the computer
   is busy and that it opens when Nodex catches up.
 - Unresponsive: the loop has made no progress for a minute, no report has arrived for about a

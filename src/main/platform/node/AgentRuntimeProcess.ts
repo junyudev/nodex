@@ -9,8 +9,8 @@ import {
 } from "@nodex/agent-runtime/process-lifecycle";
 import * as Exit from "effect/Exit";
 import {
-  AGENT_RUNTIME_WATCHED_READS,
   decodeAgentAcpFailure,
+  isAgentRuntimeWatchedRead,
   type AgentAcpFailure,
 } from "@nodex/agent-runtime/contracts";
 import { randomUUID } from "node:crypto";
@@ -23,6 +23,7 @@ import {
   type AgentRuntimeMethod,
   type AgentRuntimeNotification,
   type AgentRuntimeOperations,
+  type AgentRuntimeRequestClass,
 } from "@nodex/agent-runtime/contracts";
 import * as Clock from "effect/Clock";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -50,6 +51,7 @@ import { desktopToolAttachmentSchema } from "../../../shared/desktop-tool-attach
 import { createAgentRuntimeFrameDecoder } from "./agent-runtime-framing";
 import { classifyRuntimeFrame } from "../../../shared/diagnostics/runtime-work";
 import { AgentRuntimeWorkId, AgentRuntimeWorkLedger } from "../../agent-runtime/AgentRuntimeWork";
+import { CoreRequestClass } from "../../core-runtime/CoreRequestClass";
 import { MainStreamBursts } from "../../diagnostics/stream-bursts";
 import { processRoles } from "../../process-telemetry/process-roles";
 import { appToolsHostCallTimeoutMs } from "@nodex/app-tools-mcp/manifest";
@@ -77,6 +79,7 @@ const MAXIMUM_FRAME_BYTES = 16 * 1024 * 1024;
  * measurable streaming cost; smaller spaces double scavenge CPU under sustained deltas.
  */
 export const AGENT_RUNTIME_NODE_FLAGS = ["--max-semi-space-size=8"] as const;
+/** Per request class, so background work never holds the slots a person's request needs. */
 const MAXIMUM_PENDING_REQUESTS = 64;
 const MAXIMUM_WAITING_REQUESTS = 1024;
 const LIVENESS_TICK_MS = 5_000;
@@ -480,7 +483,7 @@ export const acquireAgentRuntimeProcess = Effect.fn("AgentRuntimeProcess.acquire
     readonly reply: Deferred.Deferred<unknown, AgentRuntimeProcessError>;
     readonly admitted: Deferred.Deferred<void, AgentRuntimeProcessError>;
     readonly bypass: boolean;
-    readonly watched: boolean;
+    readonly requestClass: AgentRuntimeRequestClass;
     /**
      * The tick a watched read began, including its time waiting for admission. Cleared when its
      * caller stops waiting: its slot stays until the reply, but nobody is looking at it anymore.
@@ -679,11 +682,10 @@ export const acquireAgentRuntimeProcess = Effect.fn("AgentRuntimeProcess.acquire
         const waiting = new Map(current.waiting);
         pending.delete(id);
         waiting.delete(id);
-        // A watched read goes first: someone is looking at a blank surface for it.
+        // The freed slot belongs to its class, whose next request takes it.
         const next =
           entry && !entry.bypass
-            ? ([...waiting].find(([, candidate]) => candidate.watched) ??
-              waiting.entries().next().value)
+            ? [...waiting].find(([, candidate]) => candidate.requestClass === entry.requestClass)
             : undefined;
         if (next) {
           waiting.delete(next[0]);
@@ -1035,6 +1037,10 @@ export const acquireAgentRuntimeProcess = Effect.fn("AgentRuntimeProcess.acquire
   ) {
     const startedAt = yield* Clock.currentTimeMillis;
     const id = yield* Effect.sync(randomUUID);
+    // Requests take the class of the work that sends them, as Core requests do.
+    const requestClass: AgentRuntimeRequestClass =
+      (yield* CoreRequestClass) === "interactive" ? "interactive" : "background";
+    const watched = isAgentRuntimeWatchedRead(method, requestClass);
     const requestWork = attribution ? yield* AgentRuntimeWorkId : null;
     const reply = yield* Deferred.make<unknown, AgentRuntimeProcessError>();
     const admitted = yield* Deferred.make<void, AgentRuntimeProcessError>();
@@ -1043,8 +1049,8 @@ export const acquireAgentRuntimeProcess = Effect.fn("AgentRuntimeProcess.acquire
       admitted,
       // Releasing an observer frees engine work, so it must not wait behind that work.
       bypass: method === "shutdown" || method === "events.unobserve",
-      watched: AGENT_RUNTIME_WATCHED_READS.has(method),
-      readStartedTick: AGENT_RUNTIME_WATCHED_READS.has(method) ? tick : null,
+      requestClass,
+      readStartedTick: watched ? tick : null,
     };
     let sent = false;
     return yield* Effect.uninterruptibleMask((restore) =>
@@ -1053,7 +1059,9 @@ export const acquireAgentRuntimeProcess = Effect.fn("AgentRuntimeProcess.acquire
           state,
           (current): readonly [boolean | AgentRuntimeProcessError, ProcessState] => {
             if (current.closed) return [current.closed, current] as const;
-            const active = [...current.pending.values()].filter((value) => !value.bypass).length;
+            const active = [...current.pending.values()].filter(
+              (value) => !value.bypass && value.requestClass === requestClass,
+            ).length;
             if (entry.bypass || active < MAXIMUM_PENDING_REQUESTS)
               return [
                 true,
@@ -1078,7 +1086,7 @@ export const acquireAgentRuntimeProcess = Effect.fn("AgentRuntimeProcess.acquire
           Effect.gen(function* () {
             if (!admission) yield* resume(Deferred.await(admitted));
             // Queue admission and the sent flag are atomic with respect to caller interruption.
-            yield* resume(send({ id, method, input: payload })).pipe(
+            yield* resume(send({ id, method, input: payload, class: requestClass })).pipe(
               Effect.flatMap((bytes) =>
                 Effect.sync(() => {
                   sent = true;

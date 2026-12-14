@@ -1166,11 +1166,21 @@ export interface AgentRuntimeOperations
 }
 
 export type AgentRuntimeMethod = keyof AgentRuntimeOperations;
+
+/**
+ * Whether a person waits for a request. It follows where the sending work began: `interactive`
+ * under someone's own action, such as opening a chat or sending a message, and `background`
+ * for everything Nodex does on its own, such as monitors and reconciliation.
+ */
+export type AgentRuntimeRequestClass = "interactive" | "background";
+
 export type AgentRuntimeRequest = {
   readonly [M in AgentRuntimeMethod]: {
     readonly id: string;
     readonly method: M;
     readonly input: AgentRuntimeOperations[M]["input"];
+    /** Absent means background. */
+    readonly class?: AgentRuntimeRequestClass;
   };
 }[AgentRuntimeMethod];
 
