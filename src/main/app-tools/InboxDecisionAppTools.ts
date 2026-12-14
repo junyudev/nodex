@@ -1,7 +1,11 @@
 import type { components } from "@nodex/core-protocol";
 import * as Effect from "effect/Effect";
 import { InboxApplication } from "../../host/inbox-application/InboxApplication";
-import type { InboxDispatchAction, InboxTurnDecision } from "../../shared/inbox";
+import {
+  isSettleableTurnReason,
+  type InboxDispatchAction,
+  type InboxTurnDecision,
+} from "../../shared/inbox";
 import type { InboxDecisionItem } from "../../shared/nodex-app-tools/inbox-schema";
 import { CoreResponseError } from "../core-client/core-response-error";
 import { inboxDecisionFromCore } from "../core-client/inbox-adapter";
@@ -186,6 +190,10 @@ export const makeInboxDecisions = Effect.gen(function* () {
             "invalid_decision",
             "Only review and reply Turns can be accepted.",
           ),
+        );
+      if (choice.type === "settle" && !isSettleableTurnReason(reason))
+        return yield* Effect.fail(
+          new InboxDecisionError("invalid_decision", "Only reply and failed Turns can be settled."),
         );
       if (choice.type === "start" && reason !== "ready_to_start")
         return yield* Effect.fail(

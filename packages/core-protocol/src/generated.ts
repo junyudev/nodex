@@ -9533,6 +9533,11 @@ export interface components {
                 readonly page_id: string;
                 readonly until: string;
             } | {
+                readonly episode: string;
+                /** @enum {string} */
+                readonly kind: "settle_inbox_turn";
+                readonly page_id: string;
+            } | {
                 /** @enum {string} */
                 readonly kind: "wake_inbox_entries";
                 readonly page_ids: readonly string[];
@@ -13119,6 +13124,11 @@ export interface components {
             readonly kind: "snooze_inbox_row";
             readonly page_id: string;
             readonly until: string;
+        } | {
+            readonly episode: string;
+            /** @enum {string} */
+            readonly kind: "settle_inbox_turn";
+            readonly page_id: string;
         } | {
             /** @enum {string} */
             readonly kind: "wake_inbox_entries";

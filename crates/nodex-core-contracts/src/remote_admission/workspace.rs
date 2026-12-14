@@ -203,6 +203,7 @@ impl RemoteAdmission for ProjectWorkspaceIntent {
             | Self::KeepInboxEntries { .. }
             | Self::SetInboxSnooze { .. }
             | Self::SnoozeInboxRow { .. }
+            | Self::SettleInboxTurn { .. }
             | Self::WakeInboxEntries { .. }
             | Self::MarkInboxMessagesDone { .. }
             | Self::ReturnInboxMessages { .. }

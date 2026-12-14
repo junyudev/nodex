@@ -443,8 +443,8 @@ revision, or the Turn episode, available question options and any advice.
 `inbox_decide` applies up to 16 decisions for that Member, with one result per
 item in input order. Message decisions can confirm a proposal, dispatch to a
 new, existing or forked chat, file to Todo, Notes or a Project, mark Done,
-snooze or wake. Turn decisions can reply or answer, accept, start, snooze or
-confirm advice. Use the observed proposal ID and revision for a proposal.
+snooze or wake. Turn decisions can reply or answer, accept, start, snooze, settle
+a reply or failed Turn's chat, or confirm advice. Use the observed proposal ID and revision for a proposal.
 Use the observed episode for a Turn and its advice ID when confirming advice.
 An `idempotencyKey` with identical input replays committed items.
 Activity records the calling Agent. Consent and confirmation as Nodex belong

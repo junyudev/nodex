@@ -39566,6 +39566,29 @@
               },
               {
                 "type": "object",
+                "description": "Settle, for the requesting Member, the Active chat whose finished or failed Run is the exact\nTurn they reviewed. The Turn leaves their Inbox until the chat asks for them again.",
+                "required": [
+                  "page_id",
+                  "episode",
+                  "kind"
+                ],
+                "properties": {
+                  "episode": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "settle_inbox_turn"
+                    ]
+                  },
+                  "page_id": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "object",
                 "required": [
                   "page_ids",
                   "kind"
@@ -54955,6 +54978,29 @@
                 "type": "string"
               },
               "until": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Settle, for the requesting Member, the Active chat whose finished or failed Run is the exact\nTurn they reviewed. The Turn leaves their Inbox until the chat asks for them again.",
+            "required": [
+              "page_id",
+              "episode",
+              "kind"
+            ],
+            "properties": {
+              "episode": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "settle_inbox_turn"
+                ]
+              },
+              "page_id": {
                 "type": "string"
               }
             }

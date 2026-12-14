@@ -21,7 +21,7 @@ export const CORE_CLIENT_REQUIREMENTS = {
     },
     {
       "module": "project_workspace",
-      "contract_version": 97
+      "contract_version": 98
     },
     {
       "module": "automation",
@@ -39,8 +39,8 @@ export const CORE_CLIENT_REQUIREMENTS = {
   "accepted_store_formats": [
     {
       "lineage": "nodex-rust-core",
-      "version": 232,
-      "schema_fingerprint": "95f6328613b0f10171f1250d17f824bd20fb892affd3b1d4994d3c75997555db"
+      "version": 233,
+      "schema_fingerprint": "93e7a25352cfa6cedc2d99d83bf3c616ffff8ee508a67af8374587ff100f95fc"
     }
   ]
 } as const satisfies components["schemas"]["CoreClientRequirements"];
