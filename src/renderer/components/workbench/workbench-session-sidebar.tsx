@@ -1076,14 +1076,17 @@ function SidebarThreadOrganizerSections({
   const hiddenShelves = lifecycle.hiddenShelves;
   const homeScope = lifecycle.homeScope;
   const visitingSession = lifecycle.visitingSession;
+  // The Project whose own Scene is on screen; its row shows selected.
+  const sceneProjectId = activeSessionId === null ? activeProjectId : null;
   // Where the person is keeps its place when the scope leaves it out: the chat on screen, or the
   // Project whose Scene is open. Lanes list the chat itself; the tree lists its Project or Chats.
   const visitingSceneProjectId =
-    activeSessionId === null &&
-    activeProjectId !== null &&
-    !homeScopeIncludes(homeScope, activeProjectId)
-      ? activeProjectId
+    sceneProjectId !== null && !homeScopeIncludes(homeScope, sceneProjectId)
+      ? sceneProjectId
       : null;
+  // Where the person is also keeps its place past Show more. The tree lists the Project holding the
+  // chat on screen; Attention view lists that chat in its lane, so only an open Scene's Project.
+  const forcedVisibleProjectId = arrangedByAttention ? sceneProjectId : activeProjectId;
   // Undefined while no chat visits; null when the visiting chat has no Project.
   const visitingChatMember: HomeScopeMember | undefined = visitingSession
     ? visitingSession.projectId
@@ -2132,7 +2135,7 @@ function SidebarThreadOrganizerSections({
               ? null
               : (projectActivityById.get(project.id) ?? null)
         }
-        active={activeSessionId === null && activeProjectId === project.id}
+        active={sceneProjectId === project.id}
         expanded={expanded}
         disclosure={!arrangedByAttention && !hidden}
         dnd={dnd}
@@ -2223,7 +2226,7 @@ function SidebarThreadOrganizerSections({
       maxItems={CODEX_SIDEBAR_PROJECT_GROUP_MAX_GROUPS}
       extraPages={options.extraPages}
       onExtraPagesChange={options.onExtraPagesChange}
-      forcedVisibleKey={activeProjectId}
+      forcedVisibleKey={forcedVisibleProjectId}
       source={
         options.readsProjectWindow && onLoadMoreProjects
           ? {
