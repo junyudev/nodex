@@ -45,7 +45,10 @@ import {
 import { NodexDropdown } from "@/components/ui/dropdown";
 import { NodexPopover, NodexPopoverAnchor, NodexPopoverContent } from "@/components/ui/popover";
 import { toast } from "@/components/ui/toast";
-import { NfmSendToThreadMenu } from "@/components/board/editor/nfm-send-to-thread-menu";
+import {
+  NfmSendToThreadMenu,
+  useWarmSendToThreadMenu,
+} from "@/components/board/editor/nfm-send-to-thread-menu";
 import { loadPageDocumentMaterialization } from "@/lib/page-prompt-context";
 import { usePresentedPageTitle } from "@/lib/page-title-projection-context";
 import { useDevelopmentFeature } from "@/lib/development-features-context";
@@ -225,6 +228,7 @@ export interface DatabaseViewPageMenuSession {
 const EMPTY_PAGE_ACTION_PORT: DatabaseViewPageActionPort = {};
 
 export function DatabaseViewPageContextMenuOverlay({
+  menuOpen,
   onMenuOpenChange,
   returnFocusRef,
   page,
@@ -248,6 +252,11 @@ export function DatabaseViewPageContextMenuOverlay({
   const contentRef = useRef<HTMLDivElement | null>(null);
   const redirectedInitialFocusRef = useRef(false);
   const presentedTitle = usePresentedPageTitle(page.pageId, page.titleSnapshot, page.libraryId);
+  useWarmSendToThreadMenu({
+    projectId: page.projectId ?? null,
+    sourcePageId: page.pageId,
+    enabled: menuOpen && Boolean(page.projectId && actionPort.sendToChat),
+  });
   const showReorder = useDevelopmentFeature("database-page-reorder-menu");
   const actions = filterDatabaseViewPageMenuEntries(
     buildDatabaseViewPageMenuEntries(

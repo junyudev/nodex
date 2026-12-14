@@ -49,7 +49,7 @@ import {
 import { NodexTooltip } from "@/components/ui/tooltip";
 import { NodexFloatingLayerProvider } from "@/components/ui/floating-layer";
 import { cn } from "@/lib/utils";
-import { chatHighlightSegments, searchChats, completeChatSearch } from "@/lib/chat-search";
+import { chatHighlightSegments, searchChats } from "@/lib/chat-search";
 import type { ChatCatalogEntry, ChatSearchMatch } from "../../../../shared/chat-search";
 import {
   NFM_SUGGESTION_MENU_FLOATING_OPTIONS,
@@ -1767,8 +1767,7 @@ export function resolveNfmPageMentionCompletion(
 }
 
 export interface NfmMentionGetItemsLoaders {
-  searchChats: (input: ChatSearchInput) => ReturnType<typeof searchChats>;
-  searchChatMessages: typeof completeChatSearch;
+  searchChats: typeof searchChats;
 }
 
 interface NfmMentionGetItemsInput {
@@ -1777,15 +1776,35 @@ interface NfmMentionGetItemsInput {
   loaders?: NfmMentionGetItemsLoaders;
 }
 
-const DEFAULT_NFM_MENTION_GET_ITEMS_LOADERS: NfmMentionGetItemsLoaders = {
-  searchChats,
-  searchChatMessages: completeChatSearch,
-};
+const DEFAULT_NFM_MENTION_GET_ITEMS_LOADERS: NfmMentionGetItemsLoaders = { searchChats };
 
+/** Message history joins once typing pauses, as in every chat picker. */
+export const NFM_MENTION_HISTORY_DELAY_MS = 150;
+
+/**
+ * One typed query's chat search. A newer query cancels it, so typing never leaves searches
+ * running for text that is gone.
+ */
 interface NfmMentionChatSearchRequest {
   readonly key: string;
+  readonly input: ChatSearchInput;
+  readonly controller: AbortController;
+  readonly requestId: string;
   readonly catalog: Promise<readonly ChatSearchMatch[]>;
 }
+
+const pause = (milliseconds: number, signal: AbortSignal) =>
+  new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(resolve, milliseconds);
+    signal.addEventListener(
+      "abort",
+      () => {
+        clearTimeout(timer);
+        reject(signal.reason);
+      },
+      { once: true },
+    );
+  });
 
 export function useNfmMentionGetItems({
   editor,
@@ -1810,29 +1829,28 @@ export function useNfmMentionGetItems({
 
   useLayoutEffect(
     () => () => {
+      requestRef.current?.controller.abort();
       requestRef.current = null;
     },
     [],
   );
 
   const searchMessages = useCallback(
-    (request: NfmMentionChatSearchRequest, query: string, activeProjectId: string | null) => {
-      if (!query) return;
-      void loadersRef.current
-        .searchChatMessages({
-          query,
-          limit: CHAT_MENTION_LIMIT,
-          startedOnly: true,
-          preferredProjectId: activeProjectId ?? undefined,
-        })
-        .then(({ matches }) => matches)
-        .catch(() => [])
-        .then((matches) => {
+    (request: NfmMentionChatSearchRequest, activeProjectId: string | null) => {
+      if (!request.input.query) return;
+      const { signal } = request.controller;
+      void request.catalog
+        .then(() => pause(NFM_MENTION_HISTORY_DELAY_MS, signal))
+        .then(() =>
+          loadersRef.current.searchChats(request.input, "complete", signal, request.requestId),
+        )
+        .then(({ matches }) => {
           if (requestRef.current !== request || activeProjectIdRef.current !== activeProjectId) {
             return;
           }
           startTransition(() => setAsyncResults({ request, matches }));
-        });
+        })
+        .catch(() => undefined);
     },
     [],
   );
@@ -1844,21 +1862,27 @@ export function useNfmMentionGetItems({
       const requestKey = JSON.stringify([activeProjectId, queryText]);
       let request = requestRef.current;
       if (request?.key !== requestKey) {
-        const currentLoaders = loadersRef.current;
+        request?.controller.abort();
+        const controller = new AbortController();
+        const requestId = globalThis.crypto.randomUUID();
+        const input: ChatSearchInput = {
+          query: queryText,
+          limit: CHAT_MENTION_LIMIT,
+          startedOnly: true,
+          preferredProjectId: activeProjectId ?? undefined,
+        };
         request = {
           key: requestKey,
-          catalog: currentLoaders
-            .searchChats({
-              query: queryText,
-              limit: CHAT_MENTION_LIMIT,
-              startedOnly: true,
-              preferredProjectId: activeProjectId ?? undefined,
-            })
+          input,
+          controller,
+          requestId,
+          catalog: loadersRef.current
+            .searchChats(input, "instant", controller.signal, requestId)
             .then(({ matches }) => matches)
             .catch(() => []),
         };
         requestRef.current = request;
-        searchMessages(request, queryText, activeProjectId);
+        searchMessages(request, activeProjectId);
       }
 
       const catalog = await request.catalog;

@@ -6,7 +6,7 @@ export async function findContent(
   request: FindRequest,
   phase: FindPhase = "complete",
   signal?: AbortSignal,
-  requestId = signal ? globalThis.crypto.randomUUID() : undefined,
+  requestId: string | undefined = signal ? globalThis.crypto.randomUUID() : undefined,
 ) {
   signal?.throwIfAborted();
   const cancel = () => {

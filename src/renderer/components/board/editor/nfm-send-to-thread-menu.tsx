@@ -10,9 +10,14 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { ActivitySpinnerIcon, PlusIcon, SearchIcon, ChatIcon } from "@/components/shared/icons";
-import { chatHighlightSegments, useChatSearch } from "@/lib/chat-search";
+import {
+  chatHighlightSegments,
+  prefetchChatRecents,
+  useChatSearch,
+  type ChatRecentsInput,
+} from "@/lib/chat-search";
 import type { CommandPaletteHighlightSegment } from "@/lib/command-palette-highlight";
 import { pageChatWindowQueryOptions } from "@/lib/query-options";
 import { normalizeSearchText as normalizeCommandPaletteSearchText } from "@/lib/search-text";
@@ -50,6 +55,40 @@ const SEND_TO_THREAD_ERROR = defineMessage({
 });
 const SEND_TO_THREAD_RESULT_LIMIT = 24;
 const LINKED_CHAT_LIMIT = 20;
+
+// Sending targets a Thread, so only started chats are destinations.
+const destinationChats = (projectId: string | null): ChatRecentsInput => ({
+  limit: SEND_TO_THREAD_RESULT_LIMIT,
+  startedOnly: true,
+  preferredProjectId: projectId ?? undefined,
+});
+const linkedChatWindowOptions = (sourcePageId: string) =>
+  pageChatWindowQueryOptions({
+    pageId: sourcePageId,
+    includeArchived: false,
+    first: LINKED_CHAT_LIMIT,
+  });
+
+/**
+ * Reads the picker's recent and Linked chats while a menu that opens it shows, so the picker
+ * opens with its rows instead of waiting for them.
+ */
+export function useWarmSendToThreadMenu({
+  projectId,
+  sourcePageId = null,
+  enabled,
+}: {
+  readonly projectId: string | null;
+  readonly sourcePageId?: string | null;
+  readonly enabled: boolean;
+}) {
+  const client = useQueryClient();
+  useEffect(() => {
+    if (!enabled) return;
+    void prefetchChatRecents(client, destinationChats(projectId));
+    if (sourcePageId) void client.prefetchInfiniteQuery(linkedChatWindowOptions(sourcePageId));
+  }, [client, enabled, projectId, sourcePageId]);
+}
 
 function getSendToThreadRowDomId(listboxId: string, index: number) {
   return `${listboxId}-option-${index}`;
@@ -195,20 +234,9 @@ export function NfmSendToThreadMenu({
   const acceptingRowId = immediateAcceptingRowId ?? readyRow?.id ?? null;
   const [acceptError, setAcceptError] = useState<string | null>(null);
   const [pendingAcceptQuery, setPendingAcceptQuery] = useState<string | null>(null);
-  // Sending targets a Thread, so only started chats are destinations.
-  const chatSearch = useChatSearch({
-    enabled: true,
-    query,
-    limit: SEND_TO_THREAD_RESULT_LIMIT,
-    startedOnly: true,
-    preferredProjectId: projectId ?? undefined,
-  });
+  const chatSearch = useChatSearch({ ...destinationChats(projectId), enabled: true, query });
   const linkedChatWindows = useInfiniteQuery({
-    ...pageChatWindowQueryOptions({
-      pageId: sourcePageId ?? "",
-      includeArchived: false,
-      first: LINKED_CHAT_LIMIT,
-    }),
+    ...linkedChatWindowOptions(sourcePageId ?? ""),
     enabled: Boolean(sourcePageId),
   });
   const linkedChats = useMemo(

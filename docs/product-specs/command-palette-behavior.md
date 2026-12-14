@@ -200,7 +200,9 @@ and two in Pages. A settled search that reaches its search budget shows
 Chat pickers cover readable root chats from every Provider, including projectless
 and archived chats. Pickers that target a Thread, such as Page chat mentions
 and Send to chat, list started chats. Empty queries show pinned and recent chats.
-Empty queries put active chats before archived chats.
+Empty queries put active chats before archived chats. A picker keeps that list
+between openings: it opens with the list it last showed and refreshes it behind,
+and a menu that opens a picker reads the list ahead.
 For typed queries, strong matches come before loose matches. Within each class,
 active chats precede archived chats and the active Project is preferred within
 each archive group. This order applies before the result limit.
