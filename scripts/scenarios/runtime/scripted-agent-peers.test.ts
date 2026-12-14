@@ -25,9 +25,14 @@ const reportedVersion = (executable: string, peer: ScriptedAgentPeer) =>
     }),
   );
 
+// Scripted peers are shebang executables for the POSIX hosts that run scenarios; Windows cannot
+// execute them directly.
+const onWindows = process.platform === "win32";
+
 // Manual Electron specs drive these peers; a compatibility floor that left them behind would
 // otherwise surface only as a model picker with nothing to choose, long after the floor moved.
-describe("scripted Agent peers stand in for releases this Nodex runs", () => {
+// Skipped on Windows: the peers are POSIX shebang executables.
+describe.skipIf(onWindows)("scripted Agent peers stand in for releases this Nodex runs", () => {
   test.each([
     ["claude", "scripted-claude-agent.mjs"],
     ["claude-cross-provider", "cross-provider-peer.mjs"],
@@ -61,7 +66,8 @@ describe("scripted Agent peers stand in for releases this Nodex runs", () => {
 
 // The Agent SDK holds a session's first prompt until Claude Code confirms the launch fields it read
 // from initialize, such as the MCP servers that carry Nodex's tools, and ends it otherwise.
-describe("the Agent SDK Nodex ships runs the scripted Claude peers", () => {
+// Skipped on Windows: the peers are POSIX shebang executables.
+describe.skipIf(onWindows)("the Agent SDK Nodex ships runs the scripted Claude peers", () => {
   test.each(["scripted-claude-agent.mjs", "cross-provider-peer.mjs"] as const)(
     "%s takes a prompt sent with MCP servers and hooks",
     async (peer) => {
