@@ -15,7 +15,7 @@ import { AgentRuntime } from "./Service.ts";
 import { HostBridge } from "./HostBridge.ts";
 import { readAgentRuntimeBootstrap } from "./Bootstrap.ts";
 import { encodeJsonLine, jsonLines } from "./JsonLines.ts";
-import { agentRuntimeRequestClass } from "./WatchedReads.ts";
+import { agentRuntimeRequestClass, isAgentRuntimeCancellableRequest } from "./WatchedReads.ts";
 import { startRuntimeWatchdog } from "../platform/node/RuntimeWatchdog.ts";
 import * as ServerConfig from "../config.ts";
 import * as NodePathLayer from "@effect/platform-node/NodePath";
@@ -159,7 +159,7 @@ export async function runAgentRuntimeProcess(): Promise<void> {
       return index < 0 ? undefined : waiting.splice(index, 1)[0];
     };
     // AbortSignals belong at this Node ingress; the Runtime owns scoped interruption below it.
-    const utilityRequests = new Map<string, AbortController>();
+    const cancellableRequests = new Map<string, AbortController>();
     try {
       const service = await runtime.runPromise(AgentRuntime);
       const bridge = await runtime.runPromise(HostBridge);
@@ -175,10 +175,10 @@ export async function runAgentRuntimeProcess(): Promise<void> {
           readonly input?: { readonly subscriptionId?: unknown };
         };
         const abort =
-          envelope?.method === "text.generate-structured" && typeof envelope.id === "string"
+          isAgentRuntimeCancellableRequest(envelope?.method) && typeof envelope.id === "string"
             ? new AbortController()
             : undefined;
-        if (abort) utilityRequests.set(envelope.id!, abort);
+        if (abort) cancellableRequests.set(envelope.id!, abort);
         try {
           const subscriptionId = envelope?.input?.subscriptionId;
           if (envelope?.method === "events.unobserve" && typeof subscriptionId === "string") {
@@ -221,8 +221,8 @@ export async function runAgentRuntimeProcess(): Promise<void> {
             },
           });
         } finally {
-          if (abort && utilityRequests.get(envelope.id!) === abort)
-            utilityRequests.delete(envelope.id!);
+          if (abort && cancellableRequests.get(envelope.id!) === abort)
+            cancellableRequests.delete(envelope.id!);
         }
       };
       const launch = (request: unknown) => {
@@ -267,17 +267,17 @@ export async function runAgentRuntimeProcess(): Promise<void> {
         }
         // Cancellation bypasses the queue, including when every active slot is occupied.
         if (request?.type === "request.cancel" && typeof request.id === "string") {
-          utilityRequests.get(request.id)?.abort();
+          cancellableRequests.get(request.id)?.abort();
           const index = waiting.findIndex((value) => {
             const queued = value as { readonly id?: string; readonly method?: string } | null;
-            return queued?.id === request.id && queued?.method === "text.generate-structured";
+            return queued?.id === request.id && isAgentRuntimeCancellableRequest(queued?.method);
           });
           if (index >= 0) {
             waiting.splice(index, 1);
             await write({
               id: request.id,
               success: false,
-              error: { message: "Text generation cancelled" },
+              error: { message: "Request cancelled" },
             });
           }
           continue;

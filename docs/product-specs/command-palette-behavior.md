@@ -221,7 +221,10 @@ one field, use, hit frequency, and recency break ties. Each chat appears once.
 
 Strong metadata matches appear as the user types. Opening prompts, loose matches,
 and history follow after a short pause while rows already shown retain their relative order. Hits from available sources stay usable
-while another source loads or reports incomplete coverage.
+while another source loads or reports incomplete coverage. Typing on cancels the
+searches for text that is gone. History arrives in final result order, so a search
+reads only as much of it as the results show; history that has not answered within
+three seconds is reported as partial.
 
 ### Chat result presentation
 

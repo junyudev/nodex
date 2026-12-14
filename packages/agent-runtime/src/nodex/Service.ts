@@ -76,7 +76,11 @@ import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Fiber from "effect/Fiber";
 import * as NodeSqliteClient from "@nodex/runtime-shared/nodeSqliteClient";
-import { agentRuntimeRequestClass, isAgentRuntimeWatchedRead } from "./WatchedReads.ts";
+import {
+  agentRuntimeRequestClass,
+  isAgentRuntimeCancellableRequest,
+  isAgentRuntimeWatchedRead,
+} from "./WatchedReads.ts";
 import * as Scope from "effect/Scope";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -858,6 +862,8 @@ const AgentRequest = Schema.Union([
               opens: Schema.NullOr(
                 Schema.Struct({ openedAt: Schema.Number, score: Schema.Number }),
               ),
+              archived: Schema.optional(Schema.Boolean),
+              preferred: Schema.optional(Schema.Boolean),
             }),
           ).check(Schema.isMaxLength(10_000)),
         }),
@@ -2591,8 +2597,9 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
         : handle(value);
       const task = yield* work.pipe(Effect.forkIn(processScope));
       const result = Fiber.join(task);
-      // Utilities follow both request and process lifetimes; durable commands survive client loss.
-      if (envelope.method === "text.generate-structured")
+      // Cancellable requests follow both request and process lifetimes; durable commands survive
+      // client loss.
+      if (isAgentRuntimeCancellableRequest(envelope.method))
         return yield* result.pipe(Effect.onInterrupt(() => Fiber.interrupt(task)));
       return yield* result;
     }),

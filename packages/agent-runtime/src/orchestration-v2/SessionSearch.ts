@@ -1,7 +1,7 @@
 import { isNativeSearchThreadId } from "./NativeSearchHistory.ts";
 import { compileSearchQuery, type SearchTextQuery } from "@nodex/search-kernel/node";
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { compareMessageSearchRank, scoreMessageSearch } from "@nodex/runtime-shared/paletteSearch";
+import { compareChatPlacement, scoreMessageSearch } from "@nodex/runtime-shared/paletteSearch";
 import * as NodeSqliteClient from "@nodex/runtime-shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -29,6 +29,10 @@ import {
   searchableThread,
 } from "../persistence/SessionSearchSources.ts";
 
+/**
+ * A search's scope is fixed by its first page. A continuation names that search by its cursor and
+ * may omit the scope; scope it does send must be the scope the search started with.
+ */
 export interface SessionSearchInput {
   readonly query: string;
   /** Core-admitted root executions; an empty set admits no history work. */
@@ -36,7 +40,11 @@ export interface SessionSearchInput {
   /** Best catalog evidence per required query word, in query order. */
   readonly metadata?: readonly CatalogWordRanks[] | undefined;
   readonly strongWords?: readonly boolean[] | undefined;
-  /** Desktop history order, including usage and the visible Session identity for ties. */
+  /**
+   * Desktop result order: placement lane, preferred Project, then rank with usage, and the
+   * visible Session identity for ties. Pages then arrive in final order, so a caller can stop
+   * once it has enough chats.
+   */
   readonly picker?:
     | {
         readonly now: number;
@@ -52,6 +60,9 @@ interface PickerSearchSubject {
   readonly sessionId: string;
   readonly activityAt: number;
   readonly opens: { readonly openedAt: number; readonly score: number } | null;
+  readonly archived?: boolean | undefined;
+  /** In the Project the desktop prefers, which leads each placement lane. */
+  readonly preferred?: boolean | undefined;
 }
 
 export type SessionSearchItemSource = "user" | "assistant" | "command_execution" | "file_change";
@@ -85,7 +96,9 @@ export interface SessionSearchPage {
 }
 type Fact = Omit<SessionMessageMatch, "cursor">;
 type Snapshot = RankedHistory & {
+  readonly query: string;
   readonly scope: string;
+  readonly pickerOrdered: boolean;
   readonly selected: Map<string, IndexedHit | null>;
 };
 const searchStates = new WeakMap<
@@ -281,13 +294,17 @@ const orderPickerHistory = Effect.fn("SessionSearch.orderPickerHistory")(functio
         subject,
         picker.now,
       );
-      candidates.push({ thread, rank, sessionId: subject.sessionId });
+      candidates.push({
+        thread,
+        rank,
+        archived: subject.archived === true,
+        preferred: subject.preferred === true,
+        sessionId: subject.sessionId,
+      });
     }
     yield* Effect.yieldNow;
   }
-  candidates.sort(
-    (a, b) => compareMessageSearchRank(a.rank, b.rank) || a.sessionId.localeCompare(b.sessionId),
-  );
+  candidates.sort((a, b) => compareChatPlacement(a, b) || a.sessionId.localeCompare(b.sessionId));
   return {
     ...ranked,
     threads: candidates.map(({ thread }) => thread),
@@ -308,9 +325,15 @@ export const readSessionSearch = Effect.fn("SessionSearch.read")(function* (
   const query = input.query.trim();
   const threadIds =
     input.threadIds === undefined ? undefined : [...new Set(input.threadIds)].sort();
-  const scope = createHash("sha256")
-    .update(JSON.stringify([query, threadIds, input.metadata, input.strongWords, input.picker]))
-    .digest("base64url");
+  const scoped =
+    input.threadIds !== undefined ||
+    input.metadata !== undefined ||
+    input.strongWords !== undefined ||
+    input.picker !== undefined;
+  const scopeOf = () =>
+    createHash("sha256")
+      .update(JSON.stringify([query, threadIds, input.metadata, input.strongWords, input.picker]))
+      .digest("base64url");
   using prepared = compileSearchQuery(query);
   if (
     !query ||
@@ -354,7 +377,14 @@ export const readSessionSearch = Effect.fn("SessionSearch.read")(function* (
   let snapshot = state.snapshots.get(id);
   if (position && !snapshot)
     return yield* failure("cursor_stale", "Message search snapshot expired");
-  if (snapshot && (snapshot.scope !== scope || offset < 0 || offset > snapshot.threads.length))
+  // A continuation's scope is its snapshot's; hashing a re-sent scope only verifies it.
+  if (
+    snapshot &&
+    (snapshot.query !== query ||
+      (scoped && snapshot.scope !== scopeOf()) ||
+      offset < 0 ||
+      offset > snapshot.threads.length)
+  )
     return yield* failure("invalid_cursor", "Message search scope or position changed");
   const limit = Math.min(100, Math.max(1, input.limit ?? 50));
   if (!snapshot) yield* refreshSessionSearch(threadIds);
@@ -370,7 +400,13 @@ export const readSessionSearch = Effect.fn("SessionSearch.read")(function* (
             input.metadata ?? [],
             input.strongWords ?? [],
           );
-          ranked = { ...indexed, scope, selected: new Map() };
+          ranked = {
+            ...indexed,
+            query,
+            scope: scopeOf(),
+            pickerOrdered: input.picker !== undefined,
+            selected: new Map(),
+          };
           if (input.picker) ranked = yield* orderPickerHistory(sql, prepared, ranked, input.picker);
         }
         state.snapshots.delete(id);
@@ -408,7 +444,7 @@ export const readSessionSearch = Effect.fn("SessionSearch.read")(function* (
           startCursor: encode(id, 0),
           nextCursor: end < ranked.threads.length ? encode(id, end) : null,
           coverage: "indexed",
-          ...(input.picker ? { pickerOrdered: true as const } : {}),
+          ...(ranked.pickerOrdered ? { pickerOrdered: true as const } : {}),
           strongWords: ranked.strongWords,
           truncated: ranked.truncated || facts.length !== items.length,
         } satisfies SessionSearchPage;

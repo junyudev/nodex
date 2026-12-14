@@ -38,7 +38,9 @@ export type ChatSearchWorkerThreadMessage =
   | { readonly type: "ready"; readonly epoch: number }
   | { readonly type: "result"; readonly id: number; readonly outcome: ChatSearchWorkerOutcome }
   /** Runtime history is reached through Main, which owns the Runtime connection. */
-  | { readonly type: "history"; readonly id: number; readonly request: SessionSearchRequest };
+  | { readonly type: "history"; readonly id: number; readonly request: SessionSearchRequest }
+  /** The search that asked for this history stopped, so Main cancels its Runtime request. */
+  | { readonly type: "history-cancel"; readonly id: number };
 
 const isId = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
@@ -84,6 +86,8 @@ export function isChatSearchWorkerThreadMessage(
       return isId(value.id) && isOutcome(value.outcome);
     case "history":
       return isId(value.id) && Predicate.isObject(value.request);
+    case "history-cancel":
+      return isId(value.id);
     default:
       return false;
   }

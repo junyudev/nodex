@@ -1,7 +1,7 @@
 import type { LibraryReadSnapshot } from "../core-client/types";
 import type { CoreModules } from "../core-runtime/CoreModules";
 import { createHash } from "node:crypto";
-import { splitSearchText } from "@nodex/agent-runtime/palette-search";
+import { chatArchiveTier, splitSearchText } from "@nodex/agent-runtime/palette-search";
 import { STRONG_RANK_LIMIT } from "@nodex/agent-runtime/orchestration/SessionSearchText";
 import * as Effect from "effect/Effect";
 import { z } from "zod";
@@ -15,7 +15,6 @@ import type {
   FindResponse,
 } from "../../shared/find";
 import type { PageSearchResult } from "../../shared/types";
-import { chatArchiveTier } from "../chat-search/ChatSearchRanking";
 import type { ChatSearch } from "../chat-search/ChatSearch";
 import type { LibraryModule } from "../library-application/LibraryModule";
 

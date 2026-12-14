@@ -2,11 +2,13 @@ import { Worker } from "node:worker_threads";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FiberMap from "effect/FiberMap";
 import * as FiberSet from "effect/FiberSet";
 import * as Layer from "effect/Layer";
 import * as Semaphore from "effect/Semaphore";
 import { AgentRuntimeApplication } from "../agent-runtime/AgentRuntimeApplication";
 import { CoreApplicationAgent } from "../core-runtime/CoreApplicationAgent";
+import { CoreRequestClass } from "../core-runtime/CoreRequestClass";
 import {
   isChatSearchWorkerThreadMessage,
   type ChatSearchWorkerCall,
@@ -102,6 +104,9 @@ export const live = (
       const startLock = yield* Semaphore.make(1);
       const callbacks = yield* FiberSet.make();
       const runCallback = yield* FiberSet.runtime(callbacks)();
+      /** Runtime history requests in flight, by worker generation and the worker's id. */
+      const histories = yield* FiberMap.make<string>();
+      const historyKey = (worker: WorkerSession, id: number) => `${worker.epoch}:${id}`;
       const calls = new Map<number, PendingCall>();
       let latest: readonly ChatCatalogItem[] | null = null;
       let current: WorkerSession | null = null;
@@ -124,6 +129,10 @@ export const live = (
             error: error.message,
           });
           // The next search starts another worker, which receives the latest catalog first.
+          const stopped = [...histories].flatMap(([key]) =>
+            key.startsWith(`${worker.epoch}:`) ? [key] : [],
+          );
+          for (const key of stopped) yield* FiberMap.remove(histories, key);
           for (const [id, call] of calls) {
             if (call.worker !== worker) continue;
             calls.delete(id);
@@ -152,9 +161,12 @@ export const live = (
           worker.catalog = entries;
         });
 
+      // History search is background work: it never takes capacity kept for what a person
+      // opens, and the worker cancels it once its search stops.
       const answerHistory = (worker: WorkerSession, id: number, request: SessionSearchRequest) =>
         runtime.sessionSearch(request).pipe(
           Effect.provideService(CoreApplicationAgent, null),
+          Effect.provideService(CoreRequestClass, "background"),
           Effect.exit,
           Effect.flatMap((exit) =>
             current === worker
@@ -186,7 +198,16 @@ export const live = (
               "protocol",
             );
           }
-          if (raw.type === "history") return yield* answerHistory(worker, raw.id, raw.request);
+          if (raw.type === "history") {
+            yield* FiberMap.run(
+              histories,
+              historyKey(worker, raw.id),
+              answerHistory(worker, raw.id, raw.request),
+            );
+            return;
+          }
+          if (raw.type === "history-cancel")
+            return yield* FiberMap.remove(histories, historyKey(worker, raw.id));
           const call = calls.get(raw.id);
           if (!call || call.worker !== worker) return;
           calls.delete(raw.id);

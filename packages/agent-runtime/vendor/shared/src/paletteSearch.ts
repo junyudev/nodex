@@ -69,3 +69,22 @@ export const compareMessageSearchRank = (left: MessageSearchRank, right: Message
   right.quality - left.quality ||
   right.score - left.score ||
   right.authoredAt.localeCompare(left.authoredAt);
+
+/**
+ * A chat result's placement lane: strong and loose matches each have an active lane followed by an
+ * archived lane. Without a match strength, active chats lead archived ones.
+ */
+export const chatArchiveTier = (archived: boolean, strong?: boolean): number => {
+  if (strong === false) return archived ? 3 : 2;
+  if (strong === true && archived) return 1;
+  return archived ? 3 : 0;
+};
+
+/** Where a chat's match sits among chat results: its lane, then the preferred Project, then rank. */
+export const compareChatPlacement = (
+  left: { readonly archived: boolean; readonly preferred: boolean; readonly rank: MessageSearchRank },
+  right: { readonly archived: boolean; readonly preferred: boolean; readonly rank: MessageSearchRank },
+): number =>
+  chatArchiveTier(left.archived, left.rank.word) - chatArchiveTier(right.archived, right.rank.word) ||
+  Number(right.preferred) - Number(left.preferred) ||
+  compareMessageSearchRank(left.rank, right.rank);

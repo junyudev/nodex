@@ -45,3 +45,13 @@ export const isAgentRuntimeWatchedRead = (
   requestClass === "interactive" &&
   typeof method === "string" &&
   AGENT_RUNTIME_WATCHABLE_READS.has(method as AgentRuntimeMethod);
+
+/**
+ * Requests a caller may abandon: `request.cancel` with the request's id drops one still waiting
+ * for a slot and interrupts one that is running. Each only computes an answer for its caller and
+ * changes nothing a later request relies on, so an abandoned one stops instead of holding a slot
+ * or the store's read lane for a result nobody will read. Every other request runs to its end
+ * once sent.
+ */
+export const isAgentRuntimeCancellableRequest = (method: unknown): boolean =>
+  method === "text.generate-structured" || method === "sessions.search";

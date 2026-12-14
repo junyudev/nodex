@@ -8,7 +8,11 @@ import type { AgentRuntimeOperations } from "@nodex/agent-runtime/contracts";
 import { nativeSearchThreadId } from "@nodex/agent-runtime/orchestration/NativeSearchHistory";
 import type { CatalogWordRanks } from "@nodex/agent-runtime/orchestration/SessionSearchIndex";
 import { corpusHighlights } from "@nodex/agent-runtime/orchestration/SessionSearchText";
-import { compareMessageSearchRank, scoreMessageSearch } from "@nodex/agent-runtime/palette-search";
+import {
+  chatArchiveTier,
+  compareChatPlacement,
+  scoreMessageSearch,
+} from "@nodex/agent-runtime/palette-search";
 import { compileSearchQuery } from "@nodex/search-kernel/node";
 import { projectAutomationHeartbeatExcerpt } from "../../shared/automation-heartbeat";
 import type {
@@ -23,7 +27,6 @@ import type {
 import type { ChatCatalogItem } from "./ChatCatalogProjection";
 import { prepareChatMetadataIndex } from "./ChatMetadataIndex";
 import {
-  chatArchiveTier,
   chatSearchSubject,
   chatWireEntry,
   prepareChatCatalog,
@@ -33,6 +36,7 @@ import {
 
 export type ChatMessageSearchInput = Omit<ChatSearchInput, "instant">;
 export type SessionSearchRequest = AgentRuntimeOperations["sessions.search"]["input"];
+type HistorySubject = NonNullable<SessionSearchRequest["picker"]>["subjects"][number];
 /** One Runtime history page, with the identity of the Runtime that answered it. */
 export type SessionSearchPage = AgentRuntimeOperations["sessions.search"]["output"] & {
   readonly runtimeId: string | null;
@@ -120,13 +124,13 @@ const indexId = (chat: ChatCatalogItem) =>
   chat.binding?.kind === "native"
     ? nativeSearchThreadId(chat.binding.hostId, chat.binding.threadId)
     : chat.threadId;
+const preferred = (chat: ChatCatalogEntry, input: Pick<ChatSearchInput, "preferredProjectId">) =>
+  input.preferredProjectId !== undefined && chat.projectId === input.preferredProjectId;
 const preferredProjectOrder = (
   a: ChatCatalogEntry,
   b: ChatCatalogEntry,
   input: Pick<ChatSearchInput, "preferredProjectId">,
-) =>
-  Number(input.preferredProjectId !== undefined && b.projectId === input.preferredProjectId) -
-  Number(input.preferredProjectId !== undefined && a.projectId === input.preferredProjectId);
+) => Number(preferred(b, input)) - Number(preferred(a, input));
 
 /** The engine itself, with Runtime history reached through `sessionSearch`. */
 export const makeChatSearchEngine = (
@@ -171,43 +175,48 @@ export const makeChatSearchEngine = (
       const { metadata, strongWords, observedStrong, now, suppressHistory } = options;
       const nativeChats = new Map<string, ChatCatalogItem>();
       const runtimeChats = new Map<string, ChatCatalogItem>();
-      const scope = new Set<string>();
-      const subjects = [];
+      // Each history carries its chat's placement, so the Runtime hands pages over in the order
+      // the results take: lane, preferred Project, then rank.
+      const subjects = new Map<string, HistorySubject>();
       for (const chat of admitted.entries) {
         const id = indexId(chat);
         if (!chat.binding || !id) continue;
-        scope.add(id);
-        subjects.push({
+        subjects.set(id, {
           threadId: id,
           sessionId: chat.sessionId,
           activityAt: chat.recencyAt,
           opens: chat.opens,
+          ...(chat.archived ? { archived: true } : {}),
+          ...(preferred(chat, input) ? { preferred: true } : {}),
         });
         if (chat.binding.kind === "native") nativeChats.set(id, chat);
         else runtimeChats.set(`${chat.binding.runtimeId}\0${id}`, chat);
       }
-      const threadIds = [...scope];
-      const picker =
-        input.preferredProjectId === undefined &&
-        !admitted.entries.some((chat) => chat.archived) &&
-        subjects.length === scope.size
-          ? { now, subjects }
-          : undefined;
+      const shown = () =>
+        new Set(
+          matches
+            .filter(({ chat }) => !suppressHistory(chat.sessionId))
+            .map(({ chat }) => chat.sessionId),
+        ).size;
       const cursors = new Set<string>();
       let cursor: string | null = null;
       let incomplete = false;
       let boundRuntime: string | null = null;
       do {
-        const page: SessionSearchPage = yield* sessionSearch({
-          query: input.query,
-          threadIds,
-          ...(metadata.length ? { metadata } : {}),
-          strongWords,
-          ...(picker ? { picker } : {}),
-          limit: picker ? input.limit : 100,
-          ...(cursor ? { cursor } : {}),
-        });
-        if (page.runtimeId === null && threadIds.length === 0)
+        // The first page fixes the search's scope and order; a later page names it by cursor.
+        const page: SessionSearchPage = yield* sessionSearch(
+          cursor === null
+            ? {
+                query: input.query,
+                threadIds: [...subjects.keys()],
+                ...(metadata.length ? { metadata } : {}),
+                strongWords,
+                picker: { now, subjects: [...subjects.values()] },
+                limit: input.limit,
+              }
+            : { query: input.query, cursor, limit: input.limit },
+        );
+        if (page.runtimeId === null && subjects.size === 0)
           return { incomplete: false, hasMore: false };
         if (page.runtimeId === null || (boundRuntime !== null && page.runtimeId !== boundRuntime))
           return yield* Effect.fail(new Error("Runtime identity changed or is unavailable"));
@@ -241,15 +250,9 @@ export const makeChatSearchEngine = (
         incomplete ||= page.truncated;
         cursor = page.nextCursor;
         if (cursor === null) return { incomplete, hasMore: false };
-        if (
-          page.pickerOrdered &&
-          new Set(
-            matches
-              .filter(({ chat }) => !suppressHistory(chat.sessionId))
-              .map(({ chat }) => chat.sessionId),
-          ).size >= input.limit
-        )
-          return { incomplete, hasMore: true };
+        // Pages arrive in result order, so once they hold enough chats no later page can place
+        // one among the results.
+        if (page.pickerOrdered && shown() >= input.limit) return { incomplete, hasMore: true };
         if (cursors.has(cursor))
           return yield* Effect.fail(new Error("Runtime search cursor did not advance"));
         cursors.add(cursor);
@@ -377,12 +380,15 @@ export const makeChatSearchEngine = (
           (match) => input.includeArchived || match.kind !== "metadata" || !match.rank.word,
         ),
       );
+      // The order the Runtime gave history pages, so stopping early never drops a result.
+      const placement = ({ entry, rank }: (typeof ranked)[number]) => ({
+        archived: Boolean(entry.archived),
+        preferred: preferred(entry, input),
+        rank,
+      });
       ranked.sort(
         (a, b) =>
-          chatArchiveTier(Boolean(a.entry.archived), a.rank.word) -
-            chatArchiveTier(Boolean(b.entry.archived), b.rank.word) ||
-          preferredProjectOrder(a.entry, b.entry, input) ||
-          compareMessageSearchRank(a.rank, b.rank) ||
+          compareChatPlacement(placement(a), placement(b)) ||
           a.entry.sessionId.localeCompare(b.entry.sessionId),
       );
       const seen = new Set<string>();
