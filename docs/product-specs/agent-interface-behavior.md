@@ -915,14 +915,24 @@ a typed filter and at most four non-manual sort rules, and never inherits a save
 View's filter, grouping, completion policy, or positions. With no sort rules,
 rows use stable Page-identity order.
 
-Both tools may select up to 200 active canonical Property identities. Selection
-controls both the returned Property descriptors and each row's values, including
-Properties that are not displayed by a saved View. An omitted selection returns
-all active Properties. Core validates filter and sort capabilities against the
-current Data Source schema; Relation operands additionally require current target Data Source and Page
-lifecycle. Pagination cursors are bound to the
-exact source or View, query rules, and selected Property set and cannot be reused
-after changing those coordinates.
+Both tools may select up to 200 active canonical Property identities, including
+the built-in Owner and Assignee. Selection controls both the returned Property
+descriptors and each row's values, including Properties that are not displayed by
+a saved View. An omitted selection returns all active Properties; selecting a
+Property the Source does not have fails as `not_found` and names it. Core
+validates filter and sort capabilities against the current Data Source schema;
+Relation operands additionally require current target Data Source and Page
+lifecycle. Pagination cursors are bound to the exact source or View, query rules,
+and selected Property set and cannot be reused after changing those coordinates.
+
+One snapshot answers each query, with everything needed to read its rows. Every
+row carries every selected Property, empty ones as `null` or `[]`. A Select-like
+descriptor lists its options as `{ id, name }` and values name them by id, the
+spelling `set_page_properties` and filters accept. A Relation descriptor names
+its `targetDataSourceId`, and a Relation value is `{ pages, total }`: up to 25
+`{ pageId, title }` targets, with `lifecycle` only for a target that is not
+active, and the count of all targets. Owner and Assignee carry the assignment
+objects the Page's work stores.
 
 ## Profile access and execution lifecycle
 

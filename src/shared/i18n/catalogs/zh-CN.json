@@ -4193,7 +4193,6 @@
   "database.databaseList.loadNextWindowFailed": "无法加载列表的下一批页面。",
   "database.databaseList.loadingMore": "正在加载更多…",
   "database.databaseList.loadingPages": "正在加载页面…",
-  "database.databaseList.member": "成员",
   "database.databaseList.movePagesFailed": "无法移动这些页面。请查看最新层级结构后重试。",
   "database.databaseList.moveSelectionFailed": "无法移动所选页面。请重试。",
   "database.databaseList.moveSelectionTogetherFailed": "无法一次移动所有所选页面。",

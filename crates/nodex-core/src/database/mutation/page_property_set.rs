@@ -12,6 +12,12 @@ fn unique_selectors<'a, T>(
     items
         .into_iter()
         .map(|(selector, value)| {
+            if super::super::page_work_fields::IDS.iter().any(|id| {
+                super::super::page_work_fields::presentation(id)
+                    .is_some_and(|(name, _)| selector == *id || selector.eq_ignore_ascii_case(name))
+            }) {
+                return Err(invalid(super::super::page_work_fields::WRITE_GUIDANCE));
+            }
             let id = configuration::property_id(connection, source_id, selector)?;
             if let Some(previous) = spellings.insert(id.clone(), selector) {
                 return Err(invalid(format!(

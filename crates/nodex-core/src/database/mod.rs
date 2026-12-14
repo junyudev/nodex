@@ -1,9 +1,11 @@
+mod agent_query;
 mod genesis;
 mod list_drag;
 mod manual_order;
 mod mutation;
 mod order_read;
 pub(crate) mod page_key;
+pub(crate) mod page_work_fields;
 pub(crate) mod project_default;
 mod projection_delta;
 pub(crate) mod property_semantics;
@@ -1191,14 +1193,9 @@ mod tests {
             panic!("native query result");
         };
         assert_eq!(native.rows.items.len(), 1);
-        assert_eq!(
-            native.rows.items[0]
-                .database_values
-                .keys()
-                .map(String::as_str)
-                .collect::<Vec<_>>(),
-            vec!["assignee", "owner"]
-        );
+        // An empty projection returns no values, not the work-backed fields.
+        assert!(native.rows.items[0].database_values.is_empty());
+        assert!(native.rows.items[0].database_value_revisions.is_empty());
         let next = module
             .read(
                 &context(),
@@ -1453,6 +1450,27 @@ mod tests {
             value.rows.items[0].database_values.get("p_agent000"),
             Some(&json!("alpha"))
         );
+        // One snapshot answers with exactly the projected Properties and their descriptors.
+        assert_eq!(
+            value.rows.items[0]
+                .database_values
+                .keys()
+                .collect::<Vec<_>>(),
+            ["p_agent000"]
+        );
+        assert_eq!(
+            value
+                .properties
+                .iter()
+                .map(|property| property.property_id.as_str())
+                .collect::<Vec<_>>(),
+            ["p_agent000"]
+        );
+        assert_eq!(
+            value.view.as_ref().map(|view| view.view_id.as_str()),
+            Some(VIEW_ID)
+        );
+        assert_eq!(value.data_source.data_source_id, SOURCE_ID);
 
         let mut filtered_authorization = agent_authorization.clone();
         filtered_authorization.call_id = "call:database-agent-filtered".to_owned();
@@ -1953,7 +1971,8 @@ mod tests {
         let DatabaseReadValue::PropertyWindow { properties } = properties.value else {
             panic!("Property window");
         };
-        assert_eq!(properties.items.len(), 11);
+        // Eleven Source Properties and the work-backed Owner and Assignee.
+        assert_eq!(properties.items.len(), 13);
         assert!(
             properties
                 .items
@@ -3310,7 +3329,46 @@ mod tests {
         let DatabaseReadValue::PropertyWindow { properties } = properties.value else {
             panic!("Property window");
         };
-        assert_eq!(properties.items.last().unwrap().property_id, "p_life0000");
+        let ids = properties
+            .items
+            .iter()
+            .map(|property| property.property_id.as_str())
+            .collect::<Vec<_>>();
+        // Every Source lists the work-backed Owner and Assignee after its own Properties.
+        assert_eq!(ids[ids.len() - 3..], ["p_life0000", "assignee", "owner"]);
+        let mut paged = Vec::new();
+        let mut after = None;
+        loop {
+            let page = module
+                .read(
+                    &context(),
+                    ModuleReadRequest {
+                        contract_version: DATABASE_CONTRACT_VERSION,
+                        read: DatabaseRead::PropertyWindow {
+                            data_source_id: SOURCE_ID.to_owned(),
+                            window: CollectionWindowRequest {
+                                after: after.clone(),
+                                first: Some(1),
+                            },
+                        },
+                    },
+                )
+                .expect("page through Properties");
+            let DatabaseReadValue::PropertyWindow { properties } = page.value else {
+                panic!("Property window page");
+            };
+            paged.extend(
+                properties
+                    .items
+                    .into_iter()
+                    .map(|property| property.property_id),
+            );
+            if properties.next_cursor.is_none() {
+                break;
+            }
+            after = properties.next_cursor;
+        }
+        assert_eq!(paged, ids);
 
         for (operation_id, intent) in [
             (
@@ -9157,7 +9215,7 @@ mod tests {
             vec![graph_patch("page:a", &["page:b"], &[])],
         )
         .unwrap();
-        let read = || {
+        let read_projecting = |projection: &[&str]| {
             let DatabaseReadValue::DataSourceQuery { value } = graph_read(
                 &module,
                 DatabaseRead::DataSourceQuery {
@@ -9165,7 +9223,9 @@ mod tests {
                     query: nodex_core_contracts::database::DatabaseDataSourceQuery {
                         cursor: None,
                         limit: Some(10),
-                        projection_property_ids: Some(Vec::new()),
+                        projection_property_ids: Some(
+                            projection.iter().map(|id| (*id).to_owned()).collect(),
+                        ),
                         filter: DatabaseViewFilter::Group {
                             operator: DatabaseViewFilterGroupOperator::And,
                             children: Vec::new(),
@@ -9183,8 +9243,10 @@ mod tests {
                 .find(|row| row.page_id == "page:a")
                 .unwrap()
         };
+        let read = || read_projecting(&[]);
         let initial = read();
-        assert!(initial.database_values.contains_key("owner"));
+        assert!(initial.database_values.is_empty());
+        assert!(initial.work.owner.is_some());
         assert_eq!(initial.work.unsatisfied_count, 1);
         assert_eq!(initial.work.blockers[0].page_id, "page:b");
         assert!(initial.work.assignee.is_none());
@@ -9236,7 +9298,24 @@ mod tests {
                     );
                 }
             }
-            assert!(row.database_values.contains_key("owner"));
+            assert!(row.database_values.is_empty());
+            // A query projects exactly its Properties: a projected Assignee joins the stored
+            // values with its Page work revision, whatever else the rows hold.
+            let projected = read_projecting(&["status", "assignee"]);
+            for keys in [
+                projected.database_values.keys().collect::<Vec<_>>(),
+                projected
+                    .database_value_revisions
+                    .keys()
+                    .collect::<Vec<_>>(),
+            ] {
+                assert_eq!(keys, ["assignee", "status"]);
+            }
+            assert_eq!(
+                projected.database_values["assignee"],
+                json!(row.work.assignee)
+            );
+            assert_eq!(projected.database_value_revisions["assignee"], index + 2);
             assert!(row.metadata_revision > initial.metadata_revision);
             assert_eq!(row.work.unsatisfied_count, 1);
             assert_eq!(

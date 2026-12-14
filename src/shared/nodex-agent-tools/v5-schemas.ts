@@ -118,22 +118,13 @@ export const checkQueryV5Output = (
     if (!propertyId) return;
     propertyTypes.set(propertyId, property.valueType);
 
-    if (property.valueType !== "select" && property.valueType !== "multi_select") {
-      return;
-    }
-    const options = property.config.options;
-    if (!Array.isArray(options)) return;
-    options.forEach((option, optionIndex) => {
-      if (typeof option !== "object" || option === null || Array.isArray(option)) {
-        return;
-      }
-      const optionId = (option as Readonly<Record<string, unknown>>).id;
+    property.options?.forEach((option, optionIndex) => {
       try {
-        parseDataSourceOptionId({ propertyId, value: optionId });
+        parseDataSourceOptionId({ propertyId, value: option.id });
       } catch (error) {
         addIdentityIssue(
           context,
-          ["data", "dataSource", "properties", index, "config", "options", optionIndex, "id"],
+          ["data", "dataSource", "properties", index, "options", optionIndex, "id"],
           error instanceof Error ? error.message : "Invalid Data Source option identity",
         );
       }

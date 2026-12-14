@@ -6997,7 +6997,7 @@ pub(super) fn validate_view_definition(
             },
         );
     }
-    for id in ["owner", "assignee"] {
+    for id in super::page_work_fields::IDS {
         let schema = DatabasePropertySchema::Assignment;
         property_semantics.insert(
             id.to_owned(),
@@ -8492,6 +8492,9 @@ pub(crate) fn active_property(
         _ if property_id == super::property_semantics::STATUS_PROPERTY_ID => Err(invalid(
             "This Data Source does not track work because it has no Status Property",
         )),
+        _ if super::page_work_fields::is_page_work_field(property_id) => {
+            Err(invalid(super::page_work_fields::WRITE_GUIDANCE))
+        }
         Some(_) => Err(not_found("Property is not active")),
         None => Err(not_found("Property is unavailable")),
     }

@@ -67,7 +67,10 @@ describe("result budgets", () => {
                 propertyId: "status",
                 name: "Status",
                 valueType: "select",
-                config: {},
+                options: [
+                  { id: "Todo", name: "Todo" },
+                  { id: "Done", name: "Done" },
+                ],
               },
             ],
           },
@@ -674,9 +677,7 @@ describe("nodex_app@5 contracts", () => {
               propertyId: "tags",
               name: "Tags",
               valueType: "multi_select",
-              config: {
-                options: [{ id: "o_AAAAAAAA", name: "Release" }],
-              },
+              options: [{ id: "o_AAAAAAAA", name: "Release" }],
             },
           ],
         },

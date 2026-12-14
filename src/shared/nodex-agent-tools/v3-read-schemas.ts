@@ -335,7 +335,10 @@ export const QueryDatabaseV3DataSchema = z.strictObject({
         propertyId: PropertyIdSchema,
         name: z.string(),
         valueType: DatabasePropertyValueTypeSchema,
-        config: z.record(z.string(), JsonValueSchema),
+        /** A Select-like Property's options; row values name them by id. */
+        options: z.array(z.strictObject({ id: z.string(), name: z.string() })).optional(),
+        /** The Data Source a Relation's Pages belong to. */
+        targetDataSourceId: DataSourceIdSchema.optional(),
       }),
     ),
   }),

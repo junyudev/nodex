@@ -157,7 +157,9 @@ pub(crate) fn schema_matches_canonical_property(
         "scheduled_start" | "scheduled_end" => {
             matches!(schema, DatabasePropertySchema::Datetime { .. })
         }
-        "owner" | "assignee" => matches!(schema, DatabasePropertySchema::Assignment),
+        super::page_work_fields::OWNER | super::page_work_fields::ASSIGNEE => {
+            matches!(schema, DatabasePropertySchema::Assignment)
+        }
         TASK_PARENT_PROPERTY_ID => matches!(
             schema,
             DatabasePropertySchema::Relation {

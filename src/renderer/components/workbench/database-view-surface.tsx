@@ -2,6 +2,12 @@ import { propertyLabel, displayOptions } from "@/lib/database-labels";
 import { DatabaseViewSearchNotice } from "./database-view-search-evidence";
 import { getIntl, useIntl } from "@/lib/i18n";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
+import { useMembers } from "@/lib/members-runtime";
+import {
+  pageAssigneeFromGroupKey,
+  pageAssigneeName,
+  type Member,
+} from "../../../shared/work-graph";
 import { useDatabasePromotionPresentation } from "@/lib/database-promotion-presentation";
 import {
   localStructuralTransactionPresentation,
@@ -256,6 +262,8 @@ export const databaseViewMutationErrorMessage = (error: unknown, pageMutation: b
       });
 };
 
+const NO_MEMBERS: readonly Member[] = [];
+
 export function DatabaseViewSurface(props: DatabaseViewSurfaceProps) {
   return (
     <DatabasePageChatActivityBoundary model={props.model}>
@@ -439,6 +447,7 @@ function BoardDatabaseViewSurface({
     canonicalModel ?? model,
   );
   const mutationModel = presentationOwner.model;
+  const members = useMembers().data ?? NO_MEMBERS;
   const hiddenStructuralPageIds = useHiddenDatabasePageIds({
     storeEpoch: model.storeEpoch,
     dataSourceId: model.dataSourceId,
@@ -486,14 +495,14 @@ function BoardDatabaseViewSurface({
       mutationModel.query,
       presentation.group?.propertyId ?? null,
       true,
-      mutationModel.members,
+      members,
       intl,
     );
     return projected.map((column): DatabaseViewRenderColumn => ({
       ...column,
       rows: column.rows.filter((row) => !hiddenStructuralPageIds.has(row.pageId)),
     }));
-  }, [hiddenStructuralPageIds, intl, mutationModel, presentation]);
+  }, [hiddenStructuralPageIds, intl, members, mutationModel, presentation]);
   const groupProperty =
     model.query.properties.find(
       (property) => property.lifecycle === "active" && property.propertyId === groupPropertyId,
@@ -611,25 +620,27 @@ function BoardDatabaseViewSurface({
                     },
                     { property: propertyLabel(property, intl) },
                   )
-                : (optionNames.get(key) ??
-                  (key === "true"
-                    ? intl.formatMessage({
-                        id: "database.databaseViewSurface.checked",
-                        defaultMessage: "Checked",
-                      })
-                    : key === "false"
+                : property.valueType === "assignment"
+                  ? pageAssigneeName(pageAssigneeFromGroupKey(key), members, intl.formatMessage)
+                  : (optionNames.get(key) ??
+                    (key === "true"
                       ? intl.formatMessage({
-                          id: "database.databaseViewSurface.unchecked",
-                          defaultMessage: "Unchecked",
+                          id: "database.databaseViewSurface.checked",
+                          defaultMessage: "Checked",
                         })
-                      : key)),
+                      : key === "false"
+                        ? intl.formatMessage({
+                            id: "database.databaseViewSurface.unchecked",
+                            defaultMessage: "Unchecked",
+                          })
+                        : key)),
             scopeKey: groupScopeKeyForPath(column.groupKey, key),
             rows: column.rows.filter((row) => row.subgroupKey === key),
           })),
         ] as const;
       }),
     );
-  }, [columns, intl, model.query.properties, presentation]);
+  }, [columns, intl, members, model.query.properties, presentation]);
   const boardSubgroups = useMemo(() => {
     const entries = columns.flatMap((column) => subgroupsByColumn.get(column.id) ?? []);
     const unique = new Map<string, { key: string | null; name: string | null }>();

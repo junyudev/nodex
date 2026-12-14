@@ -13768,6 +13768,92 @@
         },
         "additionalProperties": false
       },
+      "DatabaseAgentOption": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "DatabaseAgentProperty": {
+        "type": "object",
+        "required": [
+          "property_id",
+          "name",
+          "schema",
+          "options"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DatabaseAgentOption"
+            },
+            "description": "A Select-like Property's options in order; empty for other kinds."
+          },
+          "property_id": {
+            "type": "string"
+          },
+          "schema": {
+            "$ref": "#/components/schemas/DatabasePropertySchema"
+          }
+        }
+      },
+      "DatabaseAgentQuery": {
+        "type": "object",
+        "description": "One snapshot of an Agent Database query: its rows and what an Agent needs to read them.",
+        "required": [
+          "database",
+          "data_source",
+          "properties",
+          "projection",
+          "rows"
+        ],
+        "properties": {
+          "data_source": {
+            "$ref": "#/components/schemas/DatabaseDataSourceRecord"
+          },
+          "database": {
+            "$ref": "#/components/schemas/DatabaseContainerRecord"
+          },
+          "projection": {
+            "$ref": "#/components/schemas/ProjectionSnapshotAuthority"
+          },
+          "properties": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DatabaseAgentProperty"
+            },
+            "description": "Exactly the projected Properties, in descriptor order."
+          },
+          "rows": {
+            "$ref": "#/components/schemas/CollectionWindow_DatabaseRowSummary",
+            "description": "Rows carry exactly the projected values; a Relation value holds up to 25 targets."
+          },
+          "view": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DatabaseViewRecord",
+                "description": "The saved View a View query executed; absent for a Data Source query."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "DatabaseAgentViewQuery": {
         "type": "object",
         "required": [
@@ -63462,7 +63548,7 @@
                             ]
                           },
                           "value": {
-                            "$ref": "#/components/schemas/DatabaseDataSourceQueryWindow"
+                            "$ref": "#/components/schemas/DatabaseAgentQuery"
                           }
                         }
                       },
@@ -63480,7 +63566,7 @@
                             ]
                           },
                           "value": {
-                            "$ref": "#/components/schemas/DatabaseViewWindow"
+                            "$ref": "#/components/schemas/DatabaseAgentQuery"
                           }
                         }
                       },

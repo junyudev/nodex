@@ -397,20 +397,20 @@ describe("native-nodex-agent-page-update", () => {
 });
 
 describe("native-nodex-agent-query", () => {
-  test("reads a saved Board and its Data Source whose Pages carry work and intrinsic values", async () => {
+  test("reads a Board and its Data Source as complete, self-describing rows", async () => {
     await withCoreScenario({ scenarioId: AGENT_CLI_SCENARIO_ID }, async (context) => {
       const { runtime, projectId, pageId, authority } = await agentPage(
         context,
         "agent-database-query",
         "# Release meeting\n",
       );
-      const query = async (
+      const read = (
         request:
           | { tool: "query_database_view"; input: z.input<typeof QueryDatabaseViewV3InputSchema> }
           | { tool: "query_data_source"; input: z.input<typeof QueryDataSourceV3InputSchema> },
       ) => {
         const base = { callId: createUuidV7(), projectId, authority };
-        const result = await readNativeDatabaseQuery(
+        return readNativeDatabaseQuery(
           request.tool === "query_database_view"
             ? {
                 ...base,
@@ -424,6 +424,9 @@ describe("native-nodex-agent-query", () => {
               },
           runtime,
         );
+      };
+      const query = async (request: Parameters<typeof read>[0]) => {
+        const result = await read(request);
         if (!result.ok) throw new Error(result.error.message);
         if (result.tool !== "query_database_view" && result.tool !== "query_data_source") {
           throw new Error(`Unexpected ${result.tool} result`);
@@ -436,17 +439,81 @@ describe("native-nodex-agent-query", () => {
         tool: "query_database_view",
         input: { viewId: context.manifest.databaseViewId },
       });
-      expect(view.row?.values).toMatchObject({ status: "doing" });
-      // Relation Properties such as Parent and Waits for describe themselves to Agents too.
-      expect(view.data.dataSource.properties.map((property) => property.valueType)).toContain(
-        "relation",
+      const dataSourceId = view.data.dataSource.dataSourceId;
+      const property = (id: string) =>
+        view.data.dataSource.properties.find((candidate) => candidate.propertyId === id);
+      // Every selected Property is on every row, Owner and Assignee included.
+      expect(Object.keys(view.row?.values ?? {}).sort()).toEqual(
+        view.data.dataSource.properties.map(({ propertyId }) => propertyId).sort(),
       );
+      expect(view.row?.values).toMatchObject({
+        status: "doing",
+        tags: [],
+        owner: { kind: "member", member_id: expect.any(String) },
+        assignee: null,
+        blocked_by: { pages: [], total: 0 },
+      });
+      // Option names travel with the descriptor; Relations name their target Source.
+      expect(property("status")?.options).toContainEqual({ id: "doing", name: "In Progress" });
+      expect(property("assignee")).toMatchObject({ valueType: "assignment" });
+      expect(property("blocked_by")).toMatchObject({ targetDataSourceId: dataSourceId });
 
+      const prerequisite = createUuidV7();
+      const client = runtime.clientForProject(projectId);
+      await client.workspaceApply({
+        operationId: createUuidV7(),
+        intent: {
+          kind: "create_page_for",
+          for: { kind: "project", project_id: projectId },
+          page_id: prerequisite,
+          document_id: createUuidV7(),
+          title: "Rollback checklist",
+        },
+      });
+      await client.databaseApply({
+        operationId: createUuidV7(),
+        intent: [
+          {
+            kind: "edit_property_values",
+            edits: [
+              {
+                address: {
+                  page_id: pageId,
+                  data_source_id: dataSourceId,
+                  property_id: "blocked_by",
+                },
+                edit: {
+                  kind: "patch_set",
+                  delta: { kind: "relation", add_page_ids: [prerequisite], remove_edge_ids: [] },
+                },
+              },
+            ],
+          },
+        ],
+      });
       const source = await query({
         tool: "query_data_source",
-        input: { dataSourceId: view.data.dataSource.dataSourceId },
+        input: { dataSourceId, select: { propertyIds: ["status", "assignee", "blocked_by"] } },
       });
-      expect(source.row?.values).toMatchObject({ status: "doing" });
+      expect(source.data.dataSource.properties.map(({ propertyId }) => propertyId)).toEqual([
+        "status",
+        "blocked_by",
+        "assignee",
+      ]);
+      expect(source.row?.values).toEqual({
+        status: "doing",
+        assignee: null,
+        blocked_by: { pages: [{ pageId: prerequisite, title: "Rollback checklist" }], total: 1 },
+      });
+
+      const missing = await read({
+        tool: "query_data_source",
+        input: { dataSourceId, select: { propertyIds: ["p_missing0"] } },
+      });
+      expect(missing).toMatchObject({
+        ok: false,
+        error: { code: "not_found", message: expect.stringContaining("p_missing0") },
+      });
     });
   });
 });

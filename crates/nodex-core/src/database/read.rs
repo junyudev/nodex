@@ -91,13 +91,13 @@ fn property_descriptor(
         super::property_semantics::TASK_PARENT_PROPERTY_ID => {
             Some(DatabasePropertySystemRole::TaskParent)
         }
-        "owner" => Some(DatabasePropertySystemRole::PageOwner),
-        "assignee" => Some(DatabasePropertySystemRole::PageAssignee),
+        super::page_work_fields::OWNER => Some(DatabasePropertySystemRole::PageOwner),
+        super::page_work_fields::ASSIGNEE => Some(DatabasePropertySystemRole::PageAssignee),
         _ => None,
     };
     let active = row.lifecycle == "active";
     let custom = super::property_semantics::is_custom_property_id(&row.property_id);
-    let virtual_field = matches!(row.property_id.as_str(), "owner" | "assignee");
+    let virtual_field = super::page_work_fields::is_page_work_field(&row.property_id);
     let removable =
         !virtual_field && !super::property_semantics::is_required_property_id(&row.property_id);
     let option_backed = matches!(row.value_type.as_str(), "select" | "multi_select");
@@ -882,27 +882,30 @@ pub(super) fn read_at_commit_head_with_search(
                 after: query.cursor.clone(),
                 first: query.limit,
             };
+            let rows = super::window::data_source_rows(
+                connection,
+                library_id,
+                &data_source_id,
+                &nodex_core_contracts::database::DatabaseDataSourceQuery {
+                    cursor: query.cursor.clone(),
+                    limit: query.limit,
+                    projection_property_ids: query.projection_property_ids.clone(),
+                    filter: query.filter.clone(),
+                    sort: query.sort.clone(),
+                },
+                super::window::ViewWindowRead {
+                    search: None,
+                    commit_head,
+                    project_id,
+                    store_epoch: &store_epoch,
+                    window: &window,
+                    group_scope: None,
+                },
+            )?;
             DatabaseReadValue::AgentDataSourceQuery {
-                value: super::window::data_source_window(
-                    connection,
-                    library_id,
-                    &data_source_id,
-                    &nodex_core_contracts::database::DatabaseDataSourceQuery {
-                        cursor: query.cursor.clone(),
-                        limit: query.limit,
-                        projection_property_ids: query.projection_property_ids.clone(),
-                        filter: query.filter.clone(),
-                        sort: query.sort.clone(),
-                    },
-                    super::window::ViewWindowRead {
-                        search: None,
-                        commit_head,
-                        project_id,
-                        store_epoch: &store_epoch,
-                        window: &window,
-                        group_scope: None,
-                    },
-                )?,
+                value: Box::new(super::agent_query::bundle(
+                    connection, library_id, project_id, rows,
+                )?),
             }
         }
         DatabaseRead::AgentViewQuery { view_id, query } => {
@@ -917,21 +920,24 @@ pub(super) fn read_at_commit_head_with_search(
                 after: query.cursor,
                 first: query.limit,
             };
+            let rows = super::window::agent_view_rows(
+                connection,
+                library_id,
+                &view_id,
+                query.projection_property_ids.as_deref(),
+                super::window::ViewWindowRead {
+                    search: None,
+                    commit_head,
+                    project_id,
+                    store_epoch: &store_epoch,
+                    window: &window,
+                    group_scope: None,
+                },
+            )?;
             DatabaseReadValue::AgentViewQuery {
-                value: super::window::agent_view_window(
-                    connection,
-                    library_id,
-                    &view_id,
-                    query.projection_property_ids.as_deref(),
-                    super::window::ViewWindowRead {
-                        search: None,
-                        commit_head,
-                        project_id,
-                        store_epoch: &store_epoch,
-                        window: &window,
-                        group_scope: None,
-                    },
-                )?,
+                value: Box::new(super::agent_query::bundle(
+                    connection, library_id, project_id, rows,
+                )?),
             }
         }
         DatabaseRead::ReadyWork {
@@ -1146,7 +1152,7 @@ fn hydrate_relation_previews(
     value: &mut DatabaseReadValue,
 ) -> Result<(), StoreError> {
     match value {
-        DatabaseReadValue::ViewWindow { value } | DatabaseReadValue::AgentViewQuery { value } => {
+        DatabaseReadValue::ViewWindow { value } => {
             super::relation_projection::hydrate_row_previews(
                 connection,
                 library_id,
@@ -1155,36 +1161,7 @@ fn hydrate_relation_previews(
                 &mut value.rows.items,
             )
         }
-        DatabaseReadValue::DataSourceQuery { value }
-        | DatabaseReadValue::AgentDataSourceQuery { value } => {
-            let selected = value
-                .rows
-                .items
-                .iter()
-                .map(|row| {
-                    row.database_values
-                        .keys()
-                        .cloned()
-                        .collect::<std::collections::BTreeSet<_>>()
-                })
-                .collect::<Vec<_>>();
-            if selected.iter().all(std::collections::BTreeSet::is_empty) {
-                return super::work_graph::hydrate_summaries(connection, &mut value.rows.items);
-            }
-            super::relation_projection::hydrate_row_previews(
-                connection,
-                library_id,
-                project_id,
-                &value.data_source_id,
-                &mut value.rows.items,
-            )?;
-            for (row, selected) in value.rows.items.iter_mut().zip(selected) {
-                row.database_values.retain(|id, _| selected.contains(id));
-                row.database_value_revisions
-                    .retain(|id, _| selected.contains(id));
-            }
-            Ok(())
-        }
+        // Data Source and Agent queries hydrate exactly their projection when they read.
         DatabaseReadValue::ListWindow { value } => {
             let mut summaries = value
                 .rows
@@ -1555,7 +1532,7 @@ fn property_window(
             },
         )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    let candidates = candidate_rows
+    let mut candidates = candidate_rows
         .into_iter()
         .map(|(row, coordinate)| {
             Ok(WindowCandidate {
@@ -1564,12 +1541,48 @@ fn property_window(
             })
         })
         .collect::<Result<Vec<_>, StoreError>>()?;
+    // Owner and Assignee are active fields of every Source; they share its keyset order.
+    let after = after_bucket
+        .zip(after_rank.as_deref())
+        .zip(after_id.as_deref());
+    for id in super::page_work_fields::IDS {
+        let descriptor = page_work_descriptor(connection, data_source_id, id)?;
+        let key = (0, descriptor.rank_key.as_str(), id);
+        if after.is_some_and(|((bucket, rank), stable_id)| key <= (bucket, rank, stable_id)) {
+            continue;
+        }
+        candidates.push(WindowCandidate {
+            coordinate: KeysetCoordinate {
+                values: vec![
+                    cursor::KeysetValue::Integer { value: 0 },
+                    cursor::KeysetValue::Text {
+                        value: descriptor.rank_key.clone(),
+                    },
+                ],
+                stable_id: id.to_owned(),
+            },
+            item: descriptor,
+        });
+    }
+    candidates.sort_by(|left, right| {
+        property_order_key(&left.item).cmp(&property_order_key(&right.item))
+    });
+    candidates.truncate(normalized.first.saturating_add(1));
     assemble_database_window(
         connection,
         subject,
         commit_head,
         normalized.first,
         candidates,
+    )
+}
+
+/// Active Properties first, then rank and identity: the order every descriptor read uses.
+fn property_order_key(property: &DatabasePropertyDescriptor) -> (u8, &str, &str) {
+    (
+        u8::from(property.lifecycle != "active"),
+        property.rank_key.as_str(),
+        property.property_id.as_str(),
     )
 }
 
@@ -1843,7 +1856,7 @@ fn data_source_descriptor(
     })
 }
 
-fn container_record(
+pub(super) fn container_record(
     connection: &Connection,
     library_id: &str,
     database_id: &str,
@@ -1871,7 +1884,7 @@ fn container_record(
         .ok_or_else(|| not_found("Database is unavailable in this Library"))
 }
 
-fn source_record(
+pub(super) fn source_record(
     connection: &Connection,
     library_id: &str,
     data_source_id: &str,
@@ -1993,9 +2006,10 @@ fn property_records(
         .into_iter()
         .map(|row| property_descriptor(connection, row))
         .collect::<Result<Vec<_>, _>>()?;
-    for id in ["owner", "assignee"] {
+    for id in super::page_work_fields::IDS {
         descriptors.push(page_work_descriptor(connection, data_source_id, id)?);
     }
+    descriptors.sort_by(|left, right| property_order_key(left).cmp(&property_order_key(right)));
     Ok(descriptors)
 }
 
@@ -2016,8 +2030,9 @@ fn read_property_configs(
         })?
         .collect::<rusqlite::Result<BTreeMap<_, _>>>()
         .map(|mut configs| {
-            configs.insert("owner".into(), json!({}));
-            configs.insert("assignee".into(), json!({}));
+            for id in super::page_work_fields::IDS {
+                configs.insert(id.into(), json!({}));
+            }
             configs
         })
         .map_err(StoreError::from)
@@ -2028,7 +2043,7 @@ fn property_record(
     data_source_id: &str,
     property_id: &str,
 ) -> Result<DatabasePropertyDescriptor, StoreError> {
-    if matches!(property_id, "owner" | "assignee") {
+    if super::page_work_fields::is_page_work_field(property_id) {
         return page_work_descriptor(connection, data_source_id, property_id);
     }
     let row = connection
@@ -2059,7 +2074,7 @@ fn property_record(
     property_descriptor(connection, row)
 }
 
-fn view_record(
+pub(super) fn view_record(
     connection: &Connection,
     library_id: &str,
     project_id: Option<&str>,
@@ -2265,8 +2280,12 @@ fn read_values(
     let work=connection.query_row("SELECT work.value_json,work.revision FROM data_source_page_memberships membership JOIN block_properties work ON work.block_id=membership.page_block_id AND work.property_key='work' WHERE membership.id=?1",[membership_id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?))).optional()?;
     if let Some((encoded, revision)) = work {
         let work = crate::library::parse_page_work(&parse_json(encoded, "Page work")?)?;
-        values.push(("owner".into(),json!({"propertyId":"owner","valueType":"assignment","value":{"kind":"member","member_id":work.owner},"revision":revision})));
-        values.push(("assignee".into(),json!({"propertyId":"assignee","valueType":"assignment","value":work.assignee,"revision":revision})));
+        for (property_id, value) in super::page_work_fields::values(&work) {
+            values.push((
+                property_id.to_owned(),
+                json!({"propertyId": property_id, "valueType": "assignment", "value": value, "revision": revision}),
+            ));
+        }
     }
     Ok(values.into_iter().collect())
 }
@@ -2359,20 +2378,17 @@ fn page_work_descriptor(
         [source],
         |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
     )?;
+    let (name, rank_key) = super::page_work_fields::presentation(id)
+        .ok_or_else(|| invalid("Page work field is unknown"))?;
     property_descriptor(
         connection,
         PropertyDescriptorRow {
             property_id: id.into(),
             data_source_id: source.into(),
-            name: if id == "owner" { "Owner" } else { "Assignee" }.into(),
+            name: name.into(),
             value_type: "assignment".into(),
             config_json: "{}".into(),
-            rank_key: if id == "owner" {
-                "zz-owner"
-            } else {
-                "zz-assignee"
-            }
-            .into(),
+            rank_key: rank_key.into(),
             lifecycle: "active".into(),
             revision: 1,
             created_at,

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use nodex_core_contracts::database::{
     DatabaseRelationTargetItem, DatabaseRelationValuePreview, DatabaseRowSummary,
@@ -196,7 +196,13 @@ fn previews_for_memberships(
     data_source_id: &str,
     membership_ids: &[&str],
 ) -> Result<ProjectionBatch, StoreError> {
-    previews_for_selected_memberships(connection, library_id, data_source_id, membership_ids)
+    previews_for_selected_memberships(
+        connection,
+        library_id,
+        data_source_id,
+        membership_ids,
+        RELATION_PREVIEW_TARGETS,
+    )
 }
 
 fn previews_for_selected_memberships(
@@ -204,6 +210,7 @@ fn previews_for_selected_memberships(
     library_id: &str,
     data_source_id: &str,
     membership_ids: &[&str],
+    target_limit: usize,
 ) -> Result<ProjectionBatch, StoreError> {
     if membership_ids.is_empty() {
         return Ok(ProjectionBatch {
@@ -216,8 +223,8 @@ fn previews_for_selected_memberships(
     }
     let membership_ids_json = serde_json::to_string(membership_ids)
         .map_err(|_| internal("Relation preview memberships cannot encode"))?;
-    let preview_limit = i64::try_from(RELATION_PREVIEW_TARGETS)
-        .map_err(|_| internal("Relation preview bound is invalid"))?;
+    let preview_limit =
+        i64::try_from(target_limit).map_err(|_| internal("Relation preview bound is invalid"))?;
     let encoded_rows = connection
         .prepare(BOUNDED_RELATION_PROJECTION_SQL)?
         .query_map(
@@ -333,6 +340,44 @@ pub(crate) fn hydrate_row_previews(
     super::work_graph::hydrate_summaries(connection, rows)
 }
 
+/// Hydrates rows that project exactly `projection`: Relation values with up to
+/// `relation_targets` targets each and the work-backed Owner and Assignee join the stored
+/// values, and every unprojected value is dropped with its revision.
+pub(crate) fn hydrate_projected_rows(
+    connection: &Connection,
+    library_id: &str,
+    data_source_id: &str,
+    projection: &BTreeSet<String>,
+    relation_targets: usize,
+    rows: &mut [DatabaseRowSummary],
+) -> Result<(), StoreError> {
+    if rows.is_empty() {
+        return Ok(());
+    }
+    if !projection.is_empty() {
+        let memberships = rows
+            .iter()
+            .map(|row| row.membership_id.as_str())
+            .collect::<Vec<_>>();
+        let previews = previews_for_selected_memberships(
+            connection,
+            library_id,
+            data_source_id,
+            &memberships,
+            relation_targets,
+        )?
+        .previews;
+        hydrate_rows(rows, previews)?;
+    }
+    super::work_graph::hydrate_summaries(connection, rows)?;
+    for row in rows {
+        row.database_values.retain(|id, _| projection.contains(id));
+        row.database_value_revisions
+            .retain(|id, _| projection.contains(id));
+    }
+    Ok(())
+}
+
 /// Hydrates bounded Relation previews from the current Library for the selected rows.
 pub(crate) fn hydrate_agent_row_previews(
     connection: &Connection,
@@ -366,9 +411,14 @@ pub(crate) fn hydrate_agent_row_previews(
             false,
         ));
     }
-    let previews =
-        previews_for_selected_memberships(connection, library_id, data_source_id, &memberships)?
-            .previews;
+    let previews = previews_for_selected_memberships(
+        connection,
+        library_id,
+        data_source_id,
+        &memberships,
+        RELATION_PREVIEW_TARGETS,
+    )?
+    .previews;
     hydrate_rows(rows, previews)?;
     super::work_graph::hydrate_summaries(connection, rows)?;
     Ok(targets.len())
