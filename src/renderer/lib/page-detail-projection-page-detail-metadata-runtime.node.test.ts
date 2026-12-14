@@ -28,6 +28,7 @@ import {
   commitPageDetailPropertyEdit,
   type PageDetailMetadataRuntimeDependencies,
 } from "./page-detail-metadata-runtime";
+import { PageDetailPresentationStore } from "./page-detail-presentation";
 import { buildPageDetailFixtureResult } from "@/test/page-detail-fixture";
 import { buildPageStageFixturePage } from "@/test/page-stage-fixture";
 import {
@@ -720,6 +721,174 @@ describe("page detail metadata runtime", () => {
       expect(requests).toHaveLength(0);
       expect(databaseRequests).toHaveLength(2);
       expect(databaseRequests[1]).toEqual(databaseRequests[0]);
+    });
+
+    test("compiles against the detail the Stage holds and reads afresh only after a conflict", async () => {
+      const databaseRequests: LibraryDatabaseApplyV2[] = [];
+      const databaseResults: LibraryDatabaseApplyResultV2[] = [];
+      const base = dependencies({ databaseRequests, databaseResults });
+      let reads = 0;
+      const counted: PageDetailMetadataRuntimeDependencies = {
+        ...base,
+        readDetail: async (pageId) => {
+          reads += 1;
+          return await base.readDetail(pageId);
+        },
+      };
+      const commit = (operationId: string) =>
+        commitPageDetailMetadataPatchWithReceipt({
+          pageId: "page-1",
+          operationId,
+          patch: { priority: "p1-high" },
+          detail: libraryDetail(),
+          dependencies: counted,
+        });
+
+      expect((await commit("held-priority-1")).result).toEqual({
+        status: "updated",
+        didMutate: true,
+      });
+      expect(reads).toBe(0);
+
+      databaseResults.push({
+        ok: false,
+        error: {
+          code: "revision_conflict",
+          message: "Priority changed",
+          retryable: false,
+          operationId: "held-priority-2",
+        },
+      });
+      expect((await commit("held-priority-2")).result).toEqual({
+        status: "updated",
+        didMutate: true,
+      });
+      expect(reads).toBe(1);
+      expect(databaseRequests.map((request) => request.operationId)).toEqual([
+        "held-priority-1",
+        "held-priority-2",
+        // A new operation: Core remembers the first with the payload that conflicted.
+        expect.not.stringMatching(/^held-priority/),
+      ]);
+    });
+  });
+
+  describe("Page Stage metadata presentation", () => {
+    const priorityOf = (detail: LibraryPageDetail | undefined) =>
+      detail?.dataSourceContext.kind === "member"
+        ? detail.dataSourceContext.values.priority
+        : undefined;
+    const editPriority = (store: PageDetailPresentationStore) =>
+      store.editProperty({
+        pageId: "page-1",
+        propertyId: "priority",
+        operationId: "set-priority",
+        edit: { kind: "replace", value: "p1-high", expectedValueRevision: 7 },
+      });
+    const settle = (result: LibraryDatabaseApplyResultV2) => {
+      let resolve!: (value: LibraryDatabaseApplyResultV2) => void;
+      const pending = new Promise<LibraryDatabaseApplyResultV2>((done) => {
+        resolve = done;
+      });
+      return { pending, commit: () => resolve(result) };
+    };
+
+    test("shows an edit at once and keeps it, fenced by its committed revision, until the read reaches it", async () => {
+      const canonical = libraryDetail();
+      const committed = settle({
+        ok: true,
+        localCommit: noOpLocalCommit("epoch-1"),
+        value: {
+          operationId: "set-priority",
+          routingContext: { kind: "library" },
+          libraryId: "library-1",
+          storeEpoch: "epoch-1",
+          duplicate: false,
+          operationKinds: ["edit_property_values"],
+          operationOutcomes: [],
+          affectedDatabaseIds: [databaseId],
+          affectedDataSourceIds: [dataSourceId],
+          affectedPageIds: ["page-1"],
+          affectedViewIds: [],
+          committedRevisions: { [`value:${dataSourceId}:membership-1:priority`]: 8 },
+          commitSeq: 5,
+          committedAt: timestamp,
+        },
+      });
+      let reads = 0;
+      const store = new PageDetailPresentationStore({
+        ...dependencies(),
+        readDetail: async () => {
+          reads += 1;
+          return canonical;
+        },
+        applyDatabase: () => committed.pending,
+      });
+      store.project(canonical);
+
+      const saving = editPriority(store);
+      expect(priorityOf(store.project(canonical).model)).toMatchObject({
+        value: "p1-high",
+        revision: 7,
+      });
+
+      committed.commit();
+      expect(await saving).toEqual({ status: "updated", didMutate: true });
+      expect(reads).toBe(0);
+      // Until the read reaches the commit, the next edit is fenced against the committed write.
+      expect(priorityOf(store.project(canonical).model)).toMatchObject({
+        value: "p1-high",
+        revision: 8,
+      });
+
+      const caughtUp: LibraryPageDetail = {
+        ...canonical,
+        commitSeq: 5,
+        dataSourceContext:
+          canonical.dataSourceContext.kind === "member"
+            ? {
+                ...canonical.dataSourceContext,
+                values: {
+                  ...canonical.dataSourceContext.values,
+                  priority: {
+                    propertyId: priorityPropertyId,
+                    valueType: "select",
+                    value: "p1-high",
+                    revision: 8,
+                  },
+                },
+              }
+            : canonical.dataSourceContext,
+      };
+      const settled = store.project(caughtUp);
+      expect(settled.model).toBe(caughtUp);
+      if (settled.renderToken !== null) store.markRendered(settled.renderToken);
+      expect(store.project(canonical).model).toBe(canonical);
+    });
+
+    test("returns to Core's value when it refuses the edit", async () => {
+      const canonical = libraryDetail();
+      const refused = settle({
+        ok: false,
+        error: {
+          code: "unknown",
+          message: "Priority is locked",
+          retryable: false,
+          operationId: "set-priority",
+        },
+      });
+      const store = new PageDetailPresentationStore({
+        ...dependencies(),
+        applyDatabase: () => refused.pending,
+      });
+      store.project(canonical);
+
+      const saving = editPriority(store);
+      expect(priorityOf(store.project(canonical).model)?.value).toBe("p1-high");
+
+      refused.commit();
+      expect(await saving).toEqual({ status: "error", error: "Priority is locked" });
+      expect(store.project(canonical).model).toBe(canonical);
     });
   });
 });

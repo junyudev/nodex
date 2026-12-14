@@ -986,6 +986,13 @@ it is not translated into a Board move or manual-position write. Conflicts and
 collection failures stay on the control or popover that owns the action and do
 not hide unaffected fields.
 
+A Page Stage edit, Status, Assignee, Owner and other metadata alike, shows its
+value the moment it is chosen. It commits against the Page Detail the Stage
+already holds, without reading the Page first, and stays shown until Page Detail
+reaches that commit, carrying the revision Core committed so a following edit is
+fenced against it. An edit Core refuses returns to Core's value and says so; a
+metadata edit that met a newer write compiles once more against a fresh read.
+
 Any mutation that advances a Page Block's metadata or lifecycle also refreshes
 its existing schedule index in the same transaction, even when the operation
 does not change schedule values. A Page detail read rejects stale schedule
