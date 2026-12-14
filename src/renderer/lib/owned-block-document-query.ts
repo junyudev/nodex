@@ -11,17 +11,23 @@ import {
   type OwnedBlockDocumentRequest,
   type RegisteredOwnedBlockDocumentModel,
 } from "./owned-block-document";
+import { afterPageCreation } from "./page-creation-gate";
 import { queryKeys } from "./query-keys";
 
 export interface OwnedBlockDocumentQueryDependencies {
   readonly fetchDescriptor?: OwnedDocumentDescriptorFetcher;
 }
 
-const defaultFetcher: OwnedDocumentDescriptorFetcher = (routingContext, ownerBlockId, signal) =>
-  prepareOwnedBlockDocumentForContentRouting(routingContext, ownerBlockId).then((result) => {
-    if (signal?.aborted) throw signal.reason;
-    return unwrapOwnedBlockDocumentPreparationResult(result);
-  });
+const defaultFetcher: OwnedDocumentDescriptorFetcher = async (
+  routingContext,
+  ownerBlockId,
+  signal,
+) => {
+  await afterPageCreation(ownerBlockId);
+  const result = await prepareOwnedBlockDocumentForContentRouting(routingContext, ownerBlockId);
+  if (signal?.aborted) throw signal.reason;
+  return unwrapOwnedBlockDocumentPreparationResult(result);
+};
 
 const retryOwnedDocumentRead = (failureCount: number, error: unknown): boolean =>
   failureCount < 2 && error instanceof Error && "retryable" in error && error.retryable === true;

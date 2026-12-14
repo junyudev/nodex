@@ -254,6 +254,7 @@ import {
 } from "@/lib/desktop-notification-action";
 import { agentRuntimeRuntime } from "@/lib/agent-runtime-runtime";
 import { createUuidV7 } from "../../../shared/uuid-v7";
+import { trackPageCreation } from "@/lib/page-creation-gate";
 import type { Readback } from "../../../shared/readback";
 import { ReadbackHost } from "@/features/readback/readback-stack";
 import type { DesktopNotificationActionInvocation } from "../../../shared/types";
@@ -2656,18 +2657,17 @@ export function WorkbenchRuntime({
                 getCachedProjectSessionDetail(queryClient, owner.sessionId),
             )
           : DEFAULT_NEW_PAGE_TITLE;
-      let created: { readonly pageId: string; readonly projectId: string | null };
+      // The Page opens at once under the id it is created with; its reads wait for that commit.
+      let created: { readonly pageId: string };
       if (owner.kind === "project" || owner.kind === "session") {
         const pageOwner =
           owner.kind === "project"
             ? { kind: "project" as const, projectId: owner.projectId }
             : { kind: "session" as const, sessionId: owner.sessionId };
-        try {
-          created = await createPageFor({
-            for: pageOwner,
-            title,
-          });
-        } catch (error) {
+        created = { pageId: createUuidV7() };
+        const creation = createPageFor({ for: pageOwner, title }, created.pageId);
+        trackPageCreation(created.pageId, creation);
+        void creation.catch((error: unknown) => {
           toast.danger(
             error instanceof Error
               ? error.message
@@ -2676,13 +2676,10 @@ export function WorkbenchRuntime({
                   defaultMessage: "Could not create Page",
                 }),
           );
-          return false;
-        }
+        });
       } else {
         // Space and the Library Inbox hold Library content, so their Pages enter Space.
-        const target = await createSpacePage();
-        if (target?.kind !== "page") return false;
-        created = { pageId: target.pageId, projectId: null };
+        created = createSpacePage();
       }
       // The Page stays where it was created when the user moved on in the meantime.
       if (placement.isCurrent?.() === false) return false;

@@ -24,6 +24,7 @@ import { createUuidV7 } from "../../shared/uuid-v7";
 import type { FileReadAuthority } from "./library-file-resources";
 import { queryKeys } from "./query-keys";
 import { invalidateQueryFamilyExactly, queryFamilyProjectionCursor } from "./query-invalidation";
+import { afterPageCreation } from "./page-creation-gate";
 import { useProjectionRegistration } from "./projection-invalidation-context";
 import { libraryCommandFor } from "./core-projection-commands";
 import { beginRendererOwnerTrace, recordRendererOwnerTrace } from "./renderer-causal-trace";
@@ -164,13 +165,10 @@ export const libraryPageRelocationDestinationsQueryOptions = (
 export const libraryPathQueryOptions = (target: LibraryRouteTarget) =>
   queryOptions({
     queryKey: queryKeys.library.path(target),
-    queryFn: () =>
-      requireReadValue(
-        {
-          read: { mode: "path", target },
-        },
-        "path",
-      ),
+    queryFn: async () => {
+      if (target.kind === "page") await afterPageCreation(target.pageId);
+      return await requireReadValue({ read: { mode: "path", target } }, "path");
+    },
     staleTime: 30_000,
   });
 
@@ -241,7 +239,6 @@ export function useLibraryFileReadAuthority(): FileReadAuthority | null {
 }
 
 export const useApplyLibraryOperation = () => {
-  const queryClient = useQueryClient();
   const metadata = useLibraryMetadata();
   const mutation = useMutation({
     mutationFn: async (operation: LibraryApplyOperation) => {
@@ -261,9 +258,10 @@ export const useApplyLibraryOperation = () => {
         scopeKind: "library",
       });
       recordRendererOwnerTrace(trace, { kind: "local_intent", reason: "local_intent" });
+      // The admitted commit's projection effects refresh every Library read; the caller never
+      // waits for them.
       const result = await applyLibraryModule(libraryContentRoute, request);
       if (!result.ok) throw new Error(result.error.message);
-      await queryClient.invalidateQueries({ queryKey: libraryModuleQueryKey });
       recordRendererOwnerTrace(trace, { kind: "result", reason: "terminal_result" });
       recordRendererOwnerTrace(trace, { kind: "settled", reason: "proof_complete" });
       return result.value;
@@ -278,7 +276,6 @@ export const useApplyLibraryOperation = () => {
  * Library metadata observer.
  */
 export const useUndoLibraryPageRelocation = () => {
-  const queryClient = useQueryClient();
   return async (token: LibraryPageRelocationUndoToken) => {
     const operationId = createUuidV7();
     const request = {
@@ -297,7 +294,6 @@ export const useUndoLibraryPageRelocation = () => {
     recordRendererOwnerTrace(trace, { kind: "local_intent", reason: "local_intent" });
     const result = await applyLibraryModule(libraryContentRoute, request);
     if (!result.ok) throw new Error(result.error.message);
-    await queryClient.invalidateQueries({ queryKey: libraryModuleQueryKey });
     recordRendererOwnerTrace(trace, { kind: "result", reason: "terminal_result" });
     recordRendererOwnerTrace(trace, { kind: "settled", reason: "proof_complete" });
     return result.value;

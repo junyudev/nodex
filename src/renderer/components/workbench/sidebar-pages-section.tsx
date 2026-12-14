@@ -1,4 +1,5 @@
 import { toast } from "@/components/ui/toast";
+import { isPageCreatedHere } from "@/lib/page-creation-gate";
 import { useLibraryImportLauncher } from "@/features/library-import/library-import-launcher";
 import { useLibraryImportSourceDrop } from "@/features/library-import/use-library-import-source-drop";
 import { isEventWithinCurrentTarget } from "@/lib/react-event-ownership";
@@ -314,11 +315,14 @@ export function SidebarPagesSection({
   const selectedRoot = dataSource.useSelectedRoot(
     activeRoot && !activeRootLoaded && query.hasNextPage ? activeRoot : null,
   );
-  // Every loaded row precedes a selected root that is not loaded yet, so it joins last.
-  const roots = useMemo(
-    () => (selectedRoot ? [...loadedRoots, selectedRoot] : loadedRoots),
-    [loadedRoots, selectedRoot],
-  );
+  // Every loaded row precedes a selected root that is not loaded yet, so it joins last; a Page
+  // this window just created joins first, where new content enters, until Content reads it.
+  const roots = useMemo(() => {
+    if (!selectedRoot) return loadedRoots;
+    return selectedRoot.kind === "page" && isPageCreatedHere(selectedRoot.pageId)
+      ? [selectedRoot, ...loadedRoots]
+      : [...loadedRoots, selectedRoot];
+  }, [loadedRoots, selectedRoot]);
   const { setNodeRef: setRootNode, isOver: rootIsOver } = useSidebarLibraryRootDropTarget();
   const libraryImport = useLibraryImportLauncher();
   const importDrop = useLibraryImportSourceDrop(
