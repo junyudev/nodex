@@ -83,7 +83,11 @@ in the same transaction; a Page already in In Progress, In Review, Done, or Canc
 stage.
 `Send to chat` hands off to a Window-owned chooser after the context menu
 closes. The chooser retains the selected Page and remains usable if its source
-View unmounts. In a chat's Scene it lists that chat first, labeled `This chat`. Page image inputs follow the verified exact-version byte-snapshot contract
+View unmounts. In a chat's Scene it lists that chat first, labeled `This chat`.
+Choosing a chat sends the Page the same way a Page's own content is sent: the chooser
+closes at once, the message appears in that chat headed by the Page's title and fills
+with the Page's content as it loads, and it is delivered once that content is read; a
+failure is reported and leaves the message there marked Not sent. Page image inputs follow the verified exact-version byte-snapshot contract
 in [Page prompt image inputs](./nfm-page-prompt-image-inputs.md).
 
 Each Board or List surface owns one short-lived Page menu session. Right-click

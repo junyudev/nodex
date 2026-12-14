@@ -222,7 +222,8 @@ respect_system_proxy = false
         await expect(destination.getByRole("button", { name: "Send & wrap" })).toHaveCount(0);
         await page.screenshot({ path: testInfo.outputPath("send-to-chat-side-menu.png") });
         await destination.locator('[data-nfm-send-to-thread-row-kind="thread"]').click();
-        await expect(page.getByText("Sent to chat", { exact: true })).toBeVisible();
+        // A repeated toast replaces the last one, which may still be leaving.
+        await expect(page.getByText("Sent to chat", { exact: true }).last()).toBeVisible();
         await expect(sideMenu).toHaveCount(0);
         await page.locator("[data-app-action-sidebar-thread-id]").first().click();
         await expect(

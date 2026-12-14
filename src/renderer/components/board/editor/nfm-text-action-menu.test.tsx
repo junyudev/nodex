@@ -339,6 +339,7 @@ describe("markdown text action menu surface", () => {
           kind: "thread",
           threadId: "thread-existing",
           sessionId: "session-preferred",
+          projectId: "default",
         },
       },
     ]);
@@ -372,7 +373,12 @@ describe("markdown text action menu surface", () => {
     await waitFor(() =>
       expect(actions.sendRequests).toEqual([
         {
-          target: { kind: "thread", threadId: "thread-other", sessionId: "session-other" },
+          target: {
+            kind: "thread",
+            threadId: "thread-other",
+            sessionId: "session-other",
+            projectId: "default",
+          },
         },
       ]),
     );
@@ -449,7 +455,12 @@ describe("markdown text action menu surface", () => {
     await waitFor(() =>
       expect(actions.sendRequests).toEqual([
         {
-          target: { kind: "thread", threadId: "thread-linked", sessionId: "session-linked" },
+          target: {
+            kind: "thread",
+            threadId: "thread-linked",
+            sessionId: "session-linked",
+            projectId: "default",
+          },
         },
       ]),
     );
@@ -535,7 +546,12 @@ describe("markdown text action menu surface", () => {
     await view.findByRole("option", { name: /^Build flow\s*Default$/ });
     await waitFor(() =>
       expect(onAccept).toHaveBeenCalledExactlyOnceWith({
-        target: { kind: "thread", threadId: "thread-build", sessionId: "session-build" },
+        target: {
+          kind: "thread",
+          threadId: "thread-build",
+          sessionId: "session-build",
+          projectId: "default",
+        },
       }),
     );
     expect(view.queryByRole("option", { name: /^Previous destination\s*Default$/ })).toBeNull();
@@ -600,7 +616,12 @@ describe("markdown text action menu surface", () => {
     });
     await waitFor(() =>
       expect(onAccept).toHaveBeenCalledExactlyOnceWith({
-        target: { kind: "thread", threadId: "thread-release", sessionId: "session-release" },
+        target: {
+          kind: "thread",
+          threadId: "thread-release",
+          sessionId: "session-release",
+          projectId: "default",
+        },
       }),
     );
   });

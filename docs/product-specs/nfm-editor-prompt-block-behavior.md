@@ -30,12 +30,12 @@ Blocks, inside one hairline-bounded surface.
   When that line has no room for it, the button takes a row of its own beneath the
   text. It appears while the pointer is over the Prompt or the caret is inside it,
   and stays visible while a send is in flight. An empty Prompt has no send button.
-- After a send, a status chip sits at the Prompt's trailing edge. It follows the Turn
-  that this Prompt's message started, or was delivered into, and nothing else the
-  chat does: `Queued`, `Working…`, `Needs you`, `Answered`, `Failed` or `Stopped`.
-  A send record without a known message only says `Sent 5m ago`, as does one whose Turn
-  this window has not learned while Agent execution is stopped: looking at a Page never
-  starts execution.
+- After a send, a status chip sits at the Prompt's trailing edge. It says `Sending…`
+  until the send is delivered, then follows the Turn that this Prompt's message
+  started, or was delivered into, and nothing else the chat does: `Queued`,
+  `Working…`, `Needs you`, `Answered`, `Failed` or `Stopped`. A send record without a
+  known message only says `Sent 5m ago`, as does one whose Turn this window has not
+  learned while Agent execution is stopped: looking at a Page never starts execution.
 
 Read-only previews and lightweight renderers show the marker, first line and
 children without the send button.
@@ -75,9 +75,13 @@ Steer default. While the chat beside the Page is in a Turn, the send button's
 tooltip adds which of the two will happen. Like any Page send, it hands the Page
 to that chat, so a Page still in Triage or Todo attempts its guarded move to In Progress.
 
-After the chat accepts the Prompt, Nodex records the receiving Session, accepted user message ID and the
-send time on the Block and folds a Prompt that has children. Sending again
-replaces the record. Failures leave the Prompt unchanged and report the reason.
+The moment the chat takes the Prompt — its message appears there at once, as any
+Page send's does — Nodex records the receiving Session, the message ID and the send
+time on the Block and folds a Prompt that has children. Sending again replaces the
+record. Activating a Prompt again while its send is still on its way sends nothing
+more. A send that cannot start reports its reason and leaves the Prompt unchanged; a
+delivery that fails afterwards reports its reason and puts back the record it
+replaced.
 The record is history: it never sends anything by itself, stays editable and
 copyable when that chat is later archived or deleted, and Agents must not write
 one.

@@ -13,6 +13,7 @@ import { NodexTooltip } from "@/components/ui/tooltip";
 import { NodexButton } from "@/components/ui/button";
 import { NodexPopover, NodexPopoverTrigger } from "@/components/ui/popover";
 import { useOpenChatAtMessage } from "@/features/local-conversation/chat-message-navigation";
+import { usePageChatDeliveryPending } from "@/lib/page-chat-deliveries";
 import { promptTurnStore, usePromptReply, usePromptTurn } from "@/lib/prompt-turn";
 import { pageChatWindowQueryOptions } from "@/lib/query-options";
 import { useInfiniteQuery } from "@tanstack/react-query";
@@ -27,6 +28,7 @@ import {
   describeNfmPromptSentAt,
   findNfmPromptBlockAtCaret,
   nfmPromptStartsNewTurn,
+  resolveNfmPromptPhase,
   resolveNfmPromptSentPresentation,
   type NfmPromptSendAnchor,
 } from "./nfm-prompt-block-model";
@@ -120,8 +122,11 @@ function PromptSentRecord({
 }) {
   const intl = useIntl();
   const runtime = useNfmPromptRuntime();
-  const turn = usePromptTurn({ sessionId, messageId });
-  const replyState = usePromptReply({ sessionId, messageId });
+  // A send on its way has no Turn to follow yet; its record follows one once the chat has it.
+  const sending = usePageChatDeliveryPending(messageId);
+  const turnTarget = { sessionId, messageId: sending ? "" : messageId };
+  const turn = usePromptTurn(turnTarget);
+  const replyState = usePromptReply(turnTarget);
   const openChatAtMessage = useOpenChatAtMessage();
   const mentions = useThreadMentionRuntime();
   const referenceRouter = useNodexReferenceRouter();
@@ -150,11 +155,11 @@ function PromptSentRecord({
   }, [resolveSession, sessionId, titleMissing]);
   // A glance at the status reads the reply only while execution runs; opening it may start it.
   const loadReply = (start: boolean) => {
-    if (messageId) promptTurnStore.loadReply({ sessionId, messageId }, { start });
+    if (turnTarget.messageId) promptTurnStore.loadReply(turnTarget, { start });
   };
 
   // A record that names its message follows that message's own Turn; older ones only tell time.
-  const phase = messageId ? turn.phase : null;
+  const phase = messageId ? resolveNfmPromptPhase(turn.phase, sending) : null;
   const presentation = resolveNfmPromptSentPresentation({ phase, sentAt, nowMs: now, intl });
   const title =
     linkedTitle !== undefined
@@ -198,7 +203,12 @@ function PromptSentRecord({
         >
           <PageChatActivityGlyph
             activity={{
-              execution: phase === "working" ? "working" : phase === "waiting" ? "input" : "idle",
+              execution:
+                phase === "working" || phase === "sending"
+                  ? "working"
+                  : phase === "waiting"
+                    ? "input"
+                    : "idle",
               unread: false,
             }}
           />

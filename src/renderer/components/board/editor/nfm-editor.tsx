@@ -12,7 +12,7 @@ import { CONTENT_SEARCH_INPUT_ID } from "@/features/content-search/content-searc
 import { createPageContentSearchSource } from "./page-content-search-source";
 import type {
   PageChatLaunchInput,
-  PageChatSendResult,
+  PageChatSend,
   PageChatThreadSendInput,
 } from "@/lib/page-chat-send";
 import {
@@ -137,7 +137,11 @@ import {
   NfmPromptRuntimeProvider,
   type NfmPromptRuntimeValue,
 } from "./nfm-prompt-runtime";
-import { findNfmPromptBlockAtCaret } from "./nfm-prompt-block-model";
+import {
+  findNfmPromptBlockAtCaret,
+  readNfmPromptSentRecord,
+  type NfmPromptSentRecord,
+} from "./nfm-prompt-block-model";
 import { writeNfmPromptCollapsed } from "./nfm-prompt-collapse-store";
 import { NfmSideMenuRuntimeProvider } from "./nfm-side-menu-runtime";
 import { NfmChatSendShortcutController } from "./nfm-chat-send-shortcut-controller";
@@ -285,8 +289,8 @@ interface NfmEditorCommonProps {
   onOpenCanvas?: (input: ContentCanvasNavigationTarget) => void | Promise<void>;
   openSkill?: OpenSkillMention;
   onOpenPageFile?: BlockReferenceHostRuntime["openPageFile"];
-  onStartNewSessionThreadFromEditor?: (input: PageChatLaunchInput) => Promise<PageChatSendResult>;
-  onSendPagePrompt?: (input: PageChatThreadSendInput) => Promise<PageChatSendResult>;
+  onStartNewSessionThreadFromEditor?: (input: PageChatLaunchInput) => Promise<PageChatSend>;
+  onSendPagePrompt?: (input: PageChatThreadSendInput) => Promise<PageChatSend>;
   /** Present when the Page is shown beside a chat: appends Page content to that chat's draft. */
   onAddPromptToChatComposer?: (promptInput: CodexPromptInput) => Promise<void>;
   isActivePanelTab?: boolean;
@@ -509,6 +513,45 @@ function bindNfmSourcePageContext(
 }
 
 /** Focus only a live Block and tolerate non-text or detached editor targets. */
+type NfmPromptSendBlock = { id: string; type: string; children?: readonly unknown[] };
+
+/** Records a send on the Prompts among `blocks`, folding those with children; returns what it replaced. */
+function recordNfmPromptSends(
+  editor: NfmEditorOwner["editor"],
+  blocks: readonly NfmPromptSendBlock[],
+  sent: PageChatSend,
+): ReadonlyMap<string, NfmPromptSentRecord> {
+  const sentAt = new Date().toISOString();
+  const replaced = new Map<string, NfmPromptSentRecord>();
+  for (const block of blocks) {
+    const current = editor.getBlock(block.id);
+    if (current?.type !== "prompt") continue;
+    replaced.set(block.id, readNfmPromptSentRecord(current.props));
+    editor.updateBlock(block.id, {
+      props: { sentSessionId: sent.sessionId, sentAt, sentMessageId: sent.messageId },
+    });
+    if ((block.children?.length ?? 0) > 0) writeNfmPromptCollapsed(block.id, true);
+  }
+  return replaced;
+}
+
+/** Puts back the records a failed send replaced, unless a newer send has replaced them since. */
+function restoreNfmPromptSends(
+  editor: NfmEditorOwner["editor"],
+  replaced: ReadonlyMap<string, NfmPromptSentRecord>,
+  messageId: string,
+): void {
+  try {
+    for (const [blockId, record] of replaced) {
+      const current = editor.getBlock(blockId);
+      if (current?.type === "prompt" && current.props.sentMessageId === messageId)
+        editor.updateBlock(blockId, { props: record });
+    }
+  } catch {
+    // A Page closed meanwhile keeps the record; its chat shows the message as Not sent.
+  }
+}
+
 function focusNfmEditorBlock(editor: NfmEditorOwner["editor"], blockId: string): boolean {
   if (!editor.getBlock(blockId)) return false;
   try {
@@ -1629,17 +1672,17 @@ function NfmEditorInstance({
     restoreEditorFocus();
   };
 
-  /** Sends a compiled Page prompt to one chat; resolves to the accepted message. */
+  /** Sends a compiled Page prompt to one chat; resolves once the chat has taken it. */
   const sendPromptInputToChat = useCallback(
     async (
       target: NfmSendToThreadRequest["target"],
       promptInput: CodexPromptInput,
-    ): Promise<PageChatSendResult> => {
+    ): Promise<PageChatSend> => {
       const submittedPresentation = readCodexSubmissionPresentation(workbenchOwner);
       // The Page's edits become durable while the message already stands in its chat.
       const ready = Promise.resolve(surfaceMutationBarrier?.flushAndFence()).then(() => {});
       ready.catch(() => {});
-      const content = { prompt: promptInput.text, promptInput, submittedPresentation, ready };
+      const content = { promptInput, submittedPresentation, ready };
       if (target.kind === "thread") {
         if (!onSendPagePrompt)
           throw new Error(
@@ -1648,7 +1691,12 @@ function NfmEditorInstance({
               defaultMessage: "Chat sending is not available.",
             }),
           );
-        return onSendPagePrompt({ threadId: target.threadId, ...content });
+        return onSendPagePrompt({
+          threadId: target.threadId,
+          sessionId: target.sessionId,
+          projectId: target.projectId,
+          ...content,
+        });
       }
       if (!onStartNewSessionThreadFromEditor) {
         throw new Error(
@@ -1731,20 +1779,18 @@ function NfmEditorInstance({
     Boolean(onSendPagePrompt || onStartNewSessionThreadFromEditor),
   );
 
-  /** A Prompt keeps its exact last accepted message; a folded Prompt leaves room for the next. */
-  const recordPromptSends = useCallback(
-    (
-      blocks: readonly { id: string; type: string; children?: readonly unknown[] }[],
-      accepted: PageChatSendResult,
-    ) => {
-      const sentAt = new Date().toISOString();
-      for (const block of blocks) {
-        if (block.type !== "prompt" || !editor.getBlock(block.id)) continue;
-        editor.updateBlock(block.id, {
-          props: { sentSessionId: accepted.sessionId, sentAt, sentMessageId: accepted.messageId },
-        });
-        if ((block.children?.length ?? 0) > 0) writeNfmPromptCollapsed(block.id, true);
-      }
+  /**
+   * A send its chat took: Prompts record their exact message at once, and a folded Prompt leaves
+   * room for the next. A failed delivery is reported and puts back the records it replaced, so
+   * the Page stays as it was.
+   */
+  const acceptPageChatSend = useCallback(
+    (blocks: readonly NfmPromptSendBlock[], sent: PageChatSend) => {
+      const replaced = recordNfmPromptSends(editor, blocks, sent);
+      void sent.delivered.catch((error: unknown) => {
+        reportNfmChatSendFailure("send", error);
+        restoreNfmPromptSends(editor, replaced, sent.messageId);
+      });
     },
     [editor],
   );
@@ -1757,10 +1803,13 @@ function NfmEditorInstance({
     return { kind: "new-thread" };
   }, [blockActionCapabilities.canSendBlocksToThread, sessionSendToThreadPreferredTarget]);
 
+  /** Prompts on their way; activating one again before its delivery settles sends nothing more. */
+  const promptsSendingRef = useRef(new Set<string>());
   const sendPromptBlock = useCallback(
     async (promptBlockId: string) => {
       const block = editor.getBlock(promptBlockId);
       if (!block || block.type !== "prompt" || !promptDestinationTarget) return;
+      if (promptsSendingRef.current.has(promptBlockId)) return;
       const promptInput = projectMessageBlocks([block]);
       if (promptInput.text.length === 0 && (promptInput.images?.length ?? 0) === 0) {
         toast.info(
@@ -1772,10 +1821,18 @@ function NfmEditorInstance({
         );
         return;
       }
-      const accepted = await sendPromptInputToChat(promptDestinationTarget, promptInput);
-      recordPromptSends([block], accepted);
+      const sending = promptsSendingRef.current;
+      sending.add(promptBlockId);
+      try {
+        const sent = await sendPromptInputToChat(promptDestinationTarget, promptInput);
+        acceptPageChatSend([block], sent);
+        void sent.delivered.catch(() => {}).finally(() => sending.delete(promptBlockId));
+      } catch (error) {
+        sending.delete(promptBlockId);
+        throw error;
+      }
     },
-    [editor, promptDestinationTarget, recordPromptSends, sendPromptInputToChat],
+    [acceptPageChatSend, editor, promptDestinationTarget, sendPromptInputToChat],
   );
 
   /** A reply lands as a Reply toggle after its Prompt, outside what the Prompt sends next time. */
@@ -1844,8 +1901,8 @@ function NfmEditorInstance({
     ) => {
       const compiled = compileSendBlocksPrompt(fallbackBlockId, retainedBlockIds);
       if (!compiled) return;
-      const accepted = await sendPromptInputToChat(request.target, compiled.promptInput);
-      recordPromptSends(compiled.selection.blocks, accepted);
+      const sent = await sendPromptInputToChat(request.target, compiled.promptInput);
+      acceptPageChatSend(compiled.selection.blocks, sent);
       toast.success(
         request.target.kind === "thread"
           ? getIntl().formatMessage({
@@ -1862,7 +1919,7 @@ function NfmEditorInstance({
       );
       settleHandedOffSelection(compiled.selection.blockIds, "page");
     },
-    [compileSendBlocksPrompt, recordPromptSends, sendPromptInputToChat, settleHandedOffSelection],
+    [acceptPageChatSend, compileSendBlocksPrompt, sendPromptInputToChat, settleHandedOffSelection],
   );
 
   const addBlocksToComposer = useCallback(

@@ -1,6 +1,6 @@
 import type {
   PageChatLaunchInput,
-  PageChatSendResult,
+  PageChatSend,
   PageChatThreadSendInput,
 } from "@/lib/page-chat-send";
 import type { MutableRefObject } from "react";
@@ -125,8 +125,8 @@ export interface PageStageProps {
   onOpenPage?: (input: ContentPageNavigationTarget) => void | Promise<void>;
   onOpenDatabase?: (databaseId: DatabaseId) => void | Promise<void>;
   onOpenCanvas?: (input: ContentCanvasNavigationTarget) => void | Promise<void>;
-  onStartNewSessionThreadFromEditor?: (input: PageChatLaunchInput) => Promise<PageChatSendResult>;
-  onSendPagePrompt?: (input: PageChatThreadSendInput) => Promise<PageChatSendResult>;
+  onStartNewSessionThreadFromEditor?: (input: PageChatLaunchInput) => Promise<PageChatSend>;
+  onSendPagePrompt?: (input: PageChatThreadSendInput) => Promise<PageChatSend>;
   /** Present when the Page is shown beside a chat: appends Page content to that chat's draft. */
   onAddPromptToChatComposer?: (promptInput: CodexPromptInput) => Promise<void>;
   historyPanelActive?: boolean;
