@@ -55,29 +55,27 @@ export const projectCoreDatabaseQueryRow = (
     },
     values: Object.fromEntries(
       Object.entries(row.database_values).map(([propertyId, propertyValue]) => {
+        // Every value Core returns has a descriptor and a stored revision; inventing either
+        // would mislabel the value or claim it is absent.
         const property = propertiesById.get(propertyId as never);
-        // A present value always has a stored revision; zero would claim it is absent.
         const revision = row.database_value_revisions[propertyId];
-        if (revision === undefined) {
-          throw new TypeError(`Core row ${row.page_id} returned ${propertyId} without a revision`);
+        if (!property || revision === undefined) {
+          throw new TypeError(
+            `Core row ${row.page_id} returned ${propertyId} without its descriptor and revision`,
+          );
         }
         return [
           propertyId,
           {
-            propertyId: propertyId as never,
-            valueType: property?.valueType ?? "text",
+            propertyId: property.propertyId,
+            valueType: property.valueType,
             value: propertyValue as DatabaseJsonValue,
             revision,
           },
         ];
       }),
     ),
-    position: row.rank_key
-      ? {
-          rankKey: row.rank_key,
-          revision: row.position_revision ?? 0,
-        }
-      : null,
+    position: projectPosition(row),
     effectiveGroupKey: row.effective_group_key ?? null,
     effectiveSubgroupKey: row.effective_subgroup_key ?? null,
     taskParent: {
@@ -85,6 +83,14 @@ export const projectCoreDatabaseQueryRow = (
       siblingRank: row.task_sibling_rank ?? null,
       valueRevision: row.task_parent_value_revision,
     },
-    intrinsicProperties: row.intrinsic_properties as Readonly<Record<string, DatabaseJsonValue>>,
   };
+};
+
+/** Core reads a position's rank and revision from one stored row. */
+const projectPosition = (row: CoreDatabaseRowSummary): DataSourcePageRowV2["position"] => {
+  if (!row.rank_key) return null;
+  if (row.position_revision == null) {
+    throw new TypeError(`Core row ${row.page_id} returned a position without its revision`);
+  }
+  return { rankKey: row.rank_key, revision: row.position_revision };
 };

@@ -63,7 +63,6 @@ import {
   type DataSourcePageRowV2,
   type DataSourcePageValueV2,
   type DataSourcePropertyRecordV2,
-  type DataSourceQueryResultV2,
   type DataSourceRecordV2,
 } from "./database-module-v2";
 import { parseLocalCommitApply } from "./local-commit-delivery";
@@ -80,7 +79,6 @@ import {
   type DatabaseViewLayout,
 } from "./database-kernel";
 import { parsePage } from "./page";
-import { MAX_PAGE_DESCRIPTION_LENGTH } from "./page-limits";
 
 const MAX_ID_LENGTH = 512;
 const MAX_NAME_LENGTH = 256;
@@ -2465,38 +2463,19 @@ const parsePageValue = (value: unknown, label: string): DataSourcePageValueV2 =>
   };
 };
 
-const readPageBodyMarkdown = (value: unknown, label: string): string => {
-  if (typeof value === "string" && value.length <= MAX_PAGE_DESCRIPTION_LENGTH) return value;
-  throw new TypeError(`${label} must be a bounded string`);
-};
-
-const parseIntrinsicProperties = (
-  value: unknown,
-  label: string,
-): Readonly<Record<string, DatabaseJsonValue>> => {
-  const properties = readJsonRecord(value, label);
-  for (const key of Object.keys(properties)) readString(key, `${label} key`);
-  return properties;
-};
-
 const parsePageRow = (value: unknown, label: string): DataSourcePageRowV2 => {
   const row = readRecord(value, label);
-  assertExactKeys(
-    row,
-    label,
-    [
-      "pageKey",
-      "page",
-      "membership",
-      "values",
-      "position",
-      "effectiveGroupKey",
-      "effectiveSubgroupKey",
-      "taskParent",
-      "work",
-    ],
-    ["bodyMarkdown", "intrinsicProperties"],
-  );
+  assertExactKeys(row, label, [
+    "pageKey",
+    "page",
+    "membership",
+    "values",
+    "position",
+    "effectiveGroupKey",
+    "effectiveSubgroupKey",
+    "taskParent",
+    "work",
+  ]);
   const page = parsePage(row.page);
   const membership = readRecord(row.membership, `${label}.membership`);
   assertExactKeys(membership, `${label}.membership`, [
@@ -2516,14 +2495,6 @@ const parsePageRow = (value: unknown, label: string): DataSourcePageRowV2 => {
       return [propertyId, parsed] as const;
     }),
   );
-  const bodyMarkdown =
-    row.bodyMarkdown === undefined
-      ? undefined
-      : readPageBodyMarkdown(row.bodyMarkdown, `${label}.bodyMarkdown`);
-  const intrinsicProperties =
-    row.intrinsicProperties === undefined
-      ? undefined
-      : parseIntrinsicProperties(row.intrinsicProperties, `${label}.intrinsicProperties`);
   let position: DataSourcePageRowV2["position"] = null;
   if (row.position !== null) {
     const candidate = readRecord(row.position, `${label}.position`);
@@ -2559,8 +2530,6 @@ const parsePageRow = (value: unknown, label: string): DataSourcePageRowV2 => {
       createdAt: readTimestamp(membership.createdAt, `${label}.membership.createdAt`),
     },
     values,
-    ...(bodyMarkdown === undefined ? {} : { bodyMarkdown }),
-    ...(intrinsicProperties === undefined ? {} : { intrinsicProperties }),
     taskParent,
     work: parseWorkSummary(row.work),
     position,
@@ -2617,12 +2586,6 @@ const parseViewQueryResult = (value: unknown, label: string): DatabaseViewQueryR
     throw new TypeError(`${label} View has inconsistent ownership`);
   }
   return { ...common, view };
-};
-
-const parseDataSourceQueryResult = (value: unknown, label: string): DataSourceQueryResultV2 => {
-  const result = readRecord(value, label);
-  assertExactKeys(result, label, ["database", "dataSource", "properties", "rows"]);
-  return parseQueryCollections(result, label);
 };
 
 const parseReadValue = (value: unknown): DatabaseReadValueV2 => {
@@ -2821,12 +2784,6 @@ const parseReadValue = (value: unknown): DatabaseReadValueV2 => {
     return {
       kind: "query",
       value: parseViewQueryResult(result.value, "databaseModuleReadV2.value.value"),
-    };
-  }
-  if (result.kind === "data_source_query") {
-    return {
-      kind: "data_source_query",
-      value: parseDataSourceQueryResult(result.value, "databaseModuleReadV2.value.value"),
     };
   }
   if (result.kind === "relation_target_window") {
