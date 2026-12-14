@@ -1,6 +1,7 @@
+import { renamePath } from "@nodex/agent-runtime/windows-file-holds";
 import { Buffer } from "node:buffer";
 import { createHash, randomUUID } from "node:crypto";
-import { lstat, mkdir, open, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import * as Effect from "effect/Effect";
 import { z } from "zod";
@@ -137,7 +138,7 @@ export function linkFaviconDiskCache(root: string) {
         try {
           await mkdir(root, { recursive: true, mode: 0o700 });
           await writeFile(temporary, JSON.stringify(entry), { flag: "wx", mode: 0o600 });
-          await rename(temporary, file);
+          await renamePath(temporary, file);
         } catch {
           await rm(temporary, { force: true }).catch(() => undefined);
         }

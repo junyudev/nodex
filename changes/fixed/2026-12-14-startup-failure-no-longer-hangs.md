@@ -1,0 +1,1 @@
+When something goes wrong just as Nodex finishes starting, it now reports the failure and restarts instead of staying open with a window that never becomes ready. A failure at that moment used to leave Nodex waiting for a quit that never came, with nothing in its logs.

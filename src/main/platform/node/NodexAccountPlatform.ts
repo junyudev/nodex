@@ -1,6 +1,7 @@
 /* @effect-diagnostics asyncFunction:off -- HTTP and encrypted filesystem access are Node platform boundaries. */
+import { renamePath } from "@nodex/agent-runtime/windows-file-holds";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { chmod, lstat, mkdir, open, rename, rm } from "node:fs/promises";
+import { chmod, lstat, mkdir, open, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join, resolve } from "node:path";
 import * as Clock from "effect/Clock";
@@ -380,7 +381,7 @@ export const make = Effect.fn("NodexAccountPlatform.make")(function* (host: Node
             await file.writeFile(ciphertext);
             await file.sync();
             await file.close();
-            await rename(temporary, path);
+            await renamePath(temporary, path);
           } finally {
             await file.close();
             await rm(temporary, { force: true });

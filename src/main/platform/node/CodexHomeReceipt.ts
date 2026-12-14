@@ -1,3 +1,4 @@
+import { renamePathSync } from "@nodex/agent-runtime/windows-file-holds";
 import { randomUUID } from "node:crypto";
 import {
   existsSync,
@@ -9,7 +10,6 @@ import {
   openSync,
   readSync,
   realpathSync,
-  renameSync,
   rmSync,
   writeFileSync,
   statSync,
@@ -82,7 +82,7 @@ export function writeCodexHomeReceipt(input: {
   const temporary = join(directory, `codex-home-${randomUUID()}.tmp`);
   try {
     writeFileSync(temporary, `${JSON.stringify({ version: 1, codexHome })}\n`, { mode: 0o600 });
-    renameSync(temporary, receiptPath(input.profileHome));
+    renamePathSync(temporary, receiptPath(input.profileHome));
   } finally {
     rmSync(temporary, { force: true });
   }

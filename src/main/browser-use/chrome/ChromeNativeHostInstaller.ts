@@ -1,3 +1,4 @@
+import { renamePath } from "@nodex/agent-runtime/windows-file-holds";
 import { createHash, randomUUID } from "node:crypto";
 import { execFile, spawnSync } from "node:child_process";
 import { constants as fsConstants, promises as fs } from "node:fs";
@@ -287,7 +288,7 @@ export async function writeAtomically(
     await handle.sync();
     await handle.close();
     handle = null;
-    await fs.rename(temporaryPath, filePath);
+    await renamePath(temporaryPath, filePath);
     if (!windows) {
       await fs.chmod(filePath, mode);
       await syncDirectory(directory);

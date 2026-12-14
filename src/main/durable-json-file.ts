@@ -1,7 +1,8 @@
+import { renamePath } from "@nodex/agent-runtime/windows-file-holds";
 import { syncDirectory } from "./platform/node/filesystem-durability";
 export { syncDirectory };
 import { randomUUID } from "node:crypto";
-import { mkdir, open, rename, rm } from "node:fs/promises";
+import { mkdir, open, rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
 export function serializeDurableJson(value: unknown): string {
@@ -38,7 +39,7 @@ export async function writeDurableText(
     } finally {
       await handle.close();
     }
-    await rename(temporaryPath, filePath);
+    await renamePath(temporaryPath, filePath);
     await syncDirectory(dirname(filePath));
   } finally {
     await rm(temporaryPath, { force: true });

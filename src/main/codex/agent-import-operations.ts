@@ -1,3 +1,4 @@
+import { renamePath } from "@nodex/agent-runtime/windows-file-holds";
 import { randomUUID } from "node:crypto";
 import { constants as fsConstants, existsSync } from "node:fs";
 import {
@@ -8,7 +9,6 @@ import {
   readFile,
   readdir,
   realpath,
-  rename,
   rm,
   stat,
 } from "node:fs/promises";
@@ -430,7 +430,7 @@ async function copyImportCandidate(
     try {
       await copyDirectoryTreeExclusive(candidate.sourcePath, temporaryPath);
       if (existsSync(candidate.targetPath)) return "skipped";
-      await rename(temporaryPath, candidate.targetPath);
+      await renamePath(temporaryPath, candidate.targetPath);
       return "imported";
     } finally {
       await rm(temporaryPath, { recursive: true, force: true });

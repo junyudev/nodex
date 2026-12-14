@@ -62,6 +62,7 @@
     "./inlineSkills": "./src/inlineSkills.ts",
     "./mcpApp": "./src/mcpApp.ts",
     "./atomicWrite": "./src/atomicWrite.ts",
+    "./windowsFileHolds": "./src/windowsFileHolds.ts",
     "./mcpResponsePayloads": "./src/mcpResponsePayloads.ts",
     "./PtyAdapter": "./src/PtyAdapter.ts",
     "./BoundedQueue": "./src/BoundedQueue.ts",

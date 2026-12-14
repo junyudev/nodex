@@ -12,6 +12,7 @@ import noNativeTitleTooltip from "./rules/no-native-title-tooltip.ts";
 import noAmbientProfileAuthority from "./rules/no-ambient-profile-authority.ts";
 import noCastRuntimeSnapshotFixtures from "./rules/no-cast-runtime-snapshot-fixtures.ts";
 import noTestingLibraryWaitInAct from "./rules/no-testing-library-wait-in-act.ts";
+import noBareRename from "./rules/no-bare-rename.ts";
 
 export default definePlugin({
   meta: {
@@ -31,5 +32,6 @@ export default definePlugin({
     "no-native-title-tooltip": noNativeTitleTooltip,
     "no-testing-library-wait-in-act": noTestingLibraryWaitInAct,
     "no-view-query-callbacks": noViewQueryCallbacks,
+    "no-bare-rename": noBareRename,
   },
 });

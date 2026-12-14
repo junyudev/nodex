@@ -1,3 +1,4 @@
+import { renamePath } from "@nodex/agent-runtime/windows-file-holds";
 import { execFileAsync } from "../platform/node/child-stdio-errors";
 import { hostCapabilities } from "../../shared/host-capabilities";
 import { randomUUID } from "node:crypto";
@@ -195,7 +196,7 @@ const writeJsonFileAtomically = (
         catch: (cause) => settingsError("write-settings", cause),
       });
       yield* Effect.tryPromise({
-        try: () => fs.rename(temporaryPath, filePath),
+        try: () => renamePath(temporaryPath, filePath),
         catch: (cause) => settingsError("commit-settings", cause),
       });
     }).pipe(

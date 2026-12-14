@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- owns the POSIX Desktop Tool process boundary
+import { renamePathSync } from "@nodex/runtime-shared/windowsFileHolds";
 import {
   execFile,
   execFileSync,
@@ -6,7 +7,7 @@ import {
   type ChildProcessWithoutNullStreams,
 } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { readFile, readdir, realpath, rm } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -273,7 +274,7 @@ export function spawnDesktopReplProcess(home: string, sessionId: string, launch:
         ...(codexHome && isAbsolute(codexHome) ? { codexHome } : {}),
       };
       writeFileSync(path + ".tmp", JSON.stringify(receipt), { mode: 0o600 });
-      renameSync(path + ".tmp", path);
+      renamePathSync(path + ".tmp", path);
       record = receipt;
       // Commit the receipt first so a crash during provisioning can never orphan scratch.
       if (scratchRoot) mkdirSync(scratchRoot, { mode: 0o700 });

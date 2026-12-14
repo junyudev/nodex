@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off
+import { renamePath } from "@nodex/runtime-shared/windowsFileHolds";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -116,7 +117,7 @@ async function describe(directory: string): Promise<void> {
   const pending = path.join(directory, `${OWNER_FILE}.${process.pid}.tmp`);
   try {
     await fs.writeFile(pending, JSON.stringify(owner), { mode: 0o600 });
-    await fs.rename(pending, path.join(directory, OWNER_FILE));
+    await renamePath(pending, path.join(directory, OWNER_FILE));
   } catch {
     await fs.rm(pending, { force: true }).catch(() => undefined);
     await fs.rm(path.join(directory, OWNER_FILE), { force: true }).catch(() => undefined);

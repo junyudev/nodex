@@ -1,5 +1,6 @@
+import { renamePath } from "@nodex/agent-runtime/windows-file-holds";
 import { createHash, randomUUID, type Hash } from "node:crypto";
-import { open, rename, unlink, type FileHandle } from "node:fs/promises";
+import { open, unlink, type FileHandle } from "node:fs/promises";
 import path from "node:path";
 import * as Effect from "effect/Effect";
 import * as Clock from "effect/Clock";
@@ -121,7 +122,7 @@ export const makeDocumentRecoveryExportSink = Effect.gen(function* () {
           return yield* invalid("Recovery export failed its completeness check");
         yield* io(() => sink.handle.sync());
         yield* io(() => sink.handle.close());
-        yield* io(() => rename(sink.temporary, sink.destination));
+        yield* io(() => renamePath(sink.temporary, sink.destination));
         sinks.delete(id);
       }),
     );

@@ -1,3 +1,4 @@
+import { renamePath } from "@nodex/agent-runtime/windows-file-holds";
 import * as asyncFs from "node:fs/promises";
 import * as fs from "fs";
 import * as path from "path";
@@ -142,7 +143,7 @@ async function writeAssetBytesAtRoot(
     await handle.writeFile(bytes);
     await handle.sync();
     await handle.close();
-    await asyncFs.rename(temporaryPath, absolutePath);
+    await renamePath(temporaryPath, absolutePath);
   } finally {
     await handle.close();
     await asyncFs.rm(temporaryPath, { force: true });

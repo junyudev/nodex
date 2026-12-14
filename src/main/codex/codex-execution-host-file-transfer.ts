@@ -1,6 +1,7 @@
+import { renamePath } from "@nodex/agent-runtime/windows-file-holds";
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
-import { lstat, mkdir, rename, rm } from "node:fs/promises";
+import { lstat, mkdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 
@@ -113,7 +114,7 @@ export class CodexLocalExecutionHostFileTransfer implements CodexExecutionHostFi
       if (copied.sha256 !== source.sha256 || copied.size !== source.size) {
         throw new Error("Handoff transfer failed integrity verification");
       }
-      await rename(temporaryPath, input.destinationPath);
+      await renamePath(temporaryPath, input.destinationPath);
       return { ...copied, path: input.destinationPath };
     } finally {
       await rm(temporaryPath, { force: true });
