@@ -45,12 +45,18 @@ const createPageForCommand = defineRendererCommand({
   protocol: { kind: "pending_operation" },
 });
 
-/** Core resolves the content home and links the new Page to its Session in one commit. */
-export async function createPageFor(input: CreatePageForInput): Promise<CreatePageForResult> {
+/**
+ * Core resolves the content home and links the new Page to its Session in one commit. The Page
+ * id is the caller's, so the Page can open before that commit lands.
+ */
+export async function createPageFor(
+  input: CreatePageForInput,
+  pageId: string = createUuidV7(),
+): Promise<CreatePageForResult> {
   return await invokePlainCommand(createPageForCommand, {
     ...input,
     operationId: createBoundedOperationId("workspace.page.create-for"),
-    pageId: createUuidV7(),
+    pageId,
     documentId: createUuidV7(),
   });
 }

@@ -11,6 +11,7 @@ import {
 import { toast } from "@/components/ui/toast";
 import { useApplyLibraryOperation } from "@/lib/use-library-navigation";
 import { requestPageTitleFocus } from "@/lib/page-title-focus-intent";
+import { trackPageCreation } from "@/lib/page-creation-gate";
 import {
   parseDatabaseId,
   parseDatabaseViewId,
@@ -90,35 +91,30 @@ export function useLibraryCreateCommands({
   const intl = useIntl();
   const { mutation } = useApplyLibraryOperation();
 
-  const createPage = async (): Promise<LibraryRouteTarget | null> => {
-    return await runWithCleanup(
-      async () => {
-        const receipt = await mutation.mutateAsync({
-          kind: "create_page",
-          pageId: createUuidV7(),
-          documentId: createUuidV7(),
-          title: "Untitled",
-          parent,
-        });
-        if (receipt.createdTarget?.kind !== "page") return null;
-        requestPageTitleFocus(receipt.createdTarget.pageId);
-        onCreated?.(receipt.createdTarget);
-        return receipt.createdTarget;
-      },
-      {
-        onError: async (error: unknown) => {
-          toast.danger(
-            error instanceof Error
-              ? error.message
-              : intl.formatMessage({
-                  id: "components.libraryNewMenu.createPageFailed",
-                  defaultMessage: "Could not create Page",
-                }),
-          );
-          return null;
-        },
-      },
-    );
+  /** Opens the new Page at once; its reads wait for the commit that creates it. */
+  const createPage = (): Extract<LibraryRouteTarget, { readonly kind: "page" }> => {
+    const target = { kind: "page", pageId: createUuidV7() } as const;
+    const creation = mutation.mutateAsync({
+      kind: "create_page",
+      pageId: target.pageId,
+      documentId: createUuidV7(),
+      title: "Untitled",
+      parent,
+    });
+    trackPageCreation(target.pageId, creation);
+    void creation.catch((error: unknown) => {
+      toast.danger(
+        error instanceof Error
+          ? error.message
+          : intl.formatMessage({
+              id: "components.libraryNewMenu.createPageFailed",
+              defaultMessage: "Could not create Page",
+            }),
+      );
+    });
+    requestPageTitleFocus(target.pageId);
+    onCreated?.(target);
+    return target;
   };
 
   const createDatabase = async () => {

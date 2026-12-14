@@ -15,6 +15,7 @@ import type { ReferenceQueryResult } from "./block-reference-queries";
 import { useProjectionRegistration } from "./projection-invalidation-context";
 import type { ProjectionDependencies } from "./projection-invalidation-registry";
 import { invalidateQueryFamilyExactly, queryFamilyProjectionCursor } from "./query-invalidation";
+import { afterPageCreation } from "./page-creation-gate";
 import { queryKeys } from "./query-keys";
 import { useLibraryMetadata } from "./use-library-navigation";
 
@@ -57,7 +58,10 @@ function useResourceLocationQueries(targets: readonly LibraryRouteTarget[]) {
   const queries = useQueries({
     queries: entries.map(([key, target]) => ({
       queryKey: queryKeys.resourceLocations.byTarget(key),
-      queryFn: () => resolveResourceLocation(target),
+      queryFn: async () => {
+        if (target.kind === "page") await afterPageCreation(target.pageId);
+        return await resolveResourceLocation(target);
+      },
       staleTime: 5_000,
     })),
   });

@@ -199,6 +199,10 @@ export interface WorkbenchSessionCatalog {
   readonly rename: (session: ProjectSession, title: string) => Promise<ProjectSession>;
   readonly archive: (session: ProjectSession) => Promise<readonly WorkbenchSessionPresentation[]>;
   readonly unarchive: (session: ProjectSession) => Promise<void>;
+  /*
+   * Creating a chat resolves once its commit lands, with its detail seeded for selection. Chat
+   * lists catch up through Core's Session change events instead of a read the creator waits on.
+   */
   readonly ensureThreadSession: (threadId: string) => Promise<ProjectSession | null>;
   readonly ensureDefaultDraft: (projectId: string | null) => Promise<WorkbenchSessionPresentation>;
   readonly claimDraft: (sessionId: string, title: string) => Promise<WorkbenchSessionPresentation>;
@@ -835,31 +839,28 @@ export function useWorkbenchSessionCatalog({
       const ensured = await ensureWorkbenchThreadSession(threadId);
       if (!ensured) return null;
       seedProjectSessionDetail(queryClient, ensured);
-      await refresh(ensured.projectId);
       return ensured;
     },
-    [queryClient, refresh],
+    [queryClient],
   );
   const ensureDefaultDraft = useCallback(
     async (projectId: string | null): Promise<WorkbenchSessionPresentation> => {
       const domain = await workspaceSessionCommands.ensureDefaultDraft(projectId);
       seedProjectSessionDetail(queryClient, domain);
-      await refresh(projectId);
       return {
         domain,
         scene: resolveScene(domain),
       };
     },
-    [queryClient, refresh, resolveScene],
+    [queryClient, resolveScene],
   );
   const claimDraft = useCallback(
     async (sessionId: string, title: string): Promise<WorkbenchSessionPresentation> => {
       const domain = await workspaceSessionCommands.claimDraft(sessionId, title);
       seedProjectSessionDetail(queryClient, domain);
-      await refresh(domain.projectId);
       return { domain, scene: resolveScene(domain) };
     },
-    [queryClient, refresh, resolveScene],
+    [queryClient, resolveScene],
   );
   const createOrdinarySession = useCallback(
     async (
@@ -873,13 +874,12 @@ export function useWorkbenchSessionCatalog({
         initialPageIds: [...initialPageIds],
       });
       seedProjectSessionDetail(queryClient, domain);
-      await refresh(projectId);
       return {
         domain,
         scene: resolveScene(domain),
       };
     },
-    [queryClient, refresh, resolveScene],
+    [queryClient, resolveScene],
   );
   const fork = useCallback(
     async (
@@ -910,7 +910,6 @@ export function useWorkbenchSessionCatalog({
           relocation: result.relocation,
         });
         seedProjectSessionDetail(queryClient, forked);
-        await refresh(result.projectId);
         return {
           session: forked,
           threadId: result.threadId,
@@ -949,10 +948,9 @@ export function useWorkbenchSessionCatalog({
         relocation: null,
       });
       seedProjectSessionDetail(queryClient, result.session);
-      await refresh(result.session.projectId);
       return result;
     },
-    [queryClient, refresh, window],
+    [queryClient, window],
   );
   const findById = useCallback(
     (sessionId: string) => known.find((candidate) => candidate.domain.id === sessionId) ?? null,
