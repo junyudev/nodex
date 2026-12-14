@@ -1,5 +1,3 @@
-import { findContent } from "./find";
-import type { FindRequest } from "../../shared/find";
 import type { ActivityWindowInput, RetryProblemInput } from "../../shared/inbox";
 import type {
   InboxConfirmInput,
@@ -11,7 +9,6 @@ import type {
   InboxSuggestionRequestInput,
   InboxSuggestionStopInput,
   InboxUndoInput,
-  InboxChatTargetsInput,
   InboxDispatchInput,
   InboxEditInput,
   InboxEnsureNotesInput,
@@ -167,90 +164,6 @@ export const prepareInboxConfirmation = (input: InboxConfirmationDraft) =>
   invokeRendererQuery("inbox:prepare-confirmation", input);
 export const undoInboxDecision = (input: InboxUndoInput) =>
   invokeLocalCommitCommand(undoCommand, input);
-
-/** One window of started chats that chat search finds in `place`. */
-async function searchStartedChats(
-  query: string,
-  place: FindRequest["place"],
-  limit: number,
-  cursor: string | undefined,
-) {
-  const result = await findContent({
-    query,
-    kinds: ["chat"],
-    place,
-    limit,
-    cursor,
-    startedChatsOnly: true,
-  });
-  if (
-    result.coverage.some(
-      (source) => source.source === "chat_catalog" && source.state === "unavailable",
-    )
-  )
-    throw new Error("Chat search is unavailable");
-  const items = result.hits.flatMap((hit): import("../../shared/inbox").InboxChat[] => {
-    if (hit.kind !== "chat" || hit.archived) return [];
-    const { chat } = hit.chatMatch;
-    return [
-      {
-        sessionId: chat.sessionId,
-        projectId: chat.projectId,
-        projectName: chat.projectName,
-        displayTitle: chat.title,
-        threadId: chat.threadId,
-        archived: hit.archived,
-        unread: chat.unread,
-        executionRef: null,
-        status: null,
-      },
-    ];
-  });
-  return { items, nextCursor: result.nextCursor };
-}
-
-const OWN_CHATS = "own:";
-const OTHER_CHATS = "other:";
-
-/** Fills `room` with chats outside the Project, reading past the Project's own as needed. */
-async function chatsOutside(
-  projectId: string,
-  query: string,
-  room: number,
-  cursor: string | undefined,
-): Promise<Awaited<ReturnType<typeof searchStartedChats>>> {
-  const page = await searchStartedChats(query, { kind: "everywhere" }, room, cursor);
-  const items = page.items.filter((chat) => chat.projectId !== projectId);
-  if (!page.nextCursor || items.length >= room) return { items, nextCursor: page.nextCursor };
-  const more = await chatsOutside(projectId, query, room - items.length, page.nextCursor);
-  return { items: [...items, ...more.items], nextCursor: more.nextCursor };
-}
-
-/**
- * Every started chat can take an Inbox message. A Project's Inbox lists that Project's chats
- * first and then everyone else's, each in search order; the cursor names the run it continues,
- * and a page that finishes the Project's chats fills up with the others.
- */
-export async function readInboxChatTargets(input: InboxChatTargetsInput) {
-  const limit = input.first ?? 50;
-  const after = input.after ?? undefined;
-  if (input.scope.kind !== "project")
-    return searchStartedChats(input.query, { kind: "everywhere" }, limit, after);
-  const projectId = input.scope.projectId;
-  const othersAfter = after?.startsWith(OTHER_CHATS) ? after.slice(OTHER_CHATS.length) : null;
-  const own =
-    othersAfter === null
-      ? await searchStartedChats(input.query, input.scope, limit, after?.slice(OWN_CHATS.length))
-      : { items: [], nextCursor: null };
-  if (own.nextCursor) return { items: own.items, nextCursor: OWN_CHATS + own.nextCursor };
-  const room = limit - own.items.length;
-  if (room <= 0) return { items: own.items, nextCursor: OTHER_CHATS };
-  const others = await chatsOutside(projectId, input.query, room, othersAfter || undefined);
-  return {
-    items: [...own.items, ...others.items],
-    nextCursor: others.nextCursor ? OTHER_CHATS + others.nextCursor : null,
-  };
-}
 
 export const readInboxEntry = (pageId: string) => invokeRendererQuery("inbox:entry", pageId);
 

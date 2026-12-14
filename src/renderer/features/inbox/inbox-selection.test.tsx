@@ -5,7 +5,9 @@ import type { ReactNode } from "react";
 import { render, settleAsyncRender } from "@/test/dom";
 import { DEFAULT_INBOX_SETTINGS, type InboxChat } from "../../../shared/inbox";
 import type { Project } from "../../../shared/types";
-import { readInboxChatTargets, readInboxSettings, updateInboxSettings } from "@/lib/inbox-runtime";
+import { readInboxSettings, updateInboxSettings } from "@/lib/inbox-runtime";
+import type { FindPhase, FindRequest, FindResponse } from "../../../shared/find";
+import { chatFindHit, findFixture } from "@/test/find-fixture";
 import { agentRuntimeRuntime } from "@/lib/agent-runtime-runtime";
 import { agentRuntimeProvidersQueryOptions } from "@/lib/use-agent-runtime-providers";
 import { InboxDispatchEditor, draftFromAction } from "./inbox-dispatch-editor";
@@ -19,10 +21,23 @@ import {
 } from "./inbox-agents.test-support";
 
 vi.mock("@/lib/inbox-runtime", () => ({
-  readInboxChatTargets: vi.fn(),
   readInboxSettings: vi.fn(),
   updateInboxSettings: vi.fn(),
 }));
+const { findSearch } = vi.hoisted(() => ({
+  findSearch: vi.fn<(request: FindRequest, phase: FindPhase) => Promise<FindResponse>>(),
+}));
+vi.mock("@/lib/renderer-command", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@/lib/renderer-command")>();
+  const invoke = original.invokeRendererQuery as (...args: unknown[]) => Promise<unknown>;
+  return {
+    ...original,
+    invokeRendererQuery: (channel: string, ...args: unknown[]) =>
+      channel === "find:search"
+        ? findSearch(args[0] as FindRequest, args[1] as FindPhase)
+        : invoke(channel, ...args),
+  };
+});
 
 const { agentSettingsListeners } = vi.hoisted(() => ({
   agentSettingsListeners: new Set<() => void>(),
@@ -124,7 +139,7 @@ beforeEach(() => {
   agentSettingsListeners.clear();
   vi.mocked(readInboxSettings).mockResolvedValue(DEFAULT_INBOX_SETTINGS);
   vi.mocked(agentRuntimeRuntime.catalog).mockResolvedValue([]);
-  vi.mocked(readInboxChatTargets).mockResolvedValue({ items: [], nextCursor: null });
+  findSearch.mockImplementation(async (_request, phase) => findFixture(phase));
   vi.mocked(updateInboxSettings).mockImplementation(async (input) => ({
     ...DEFAULT_INBOX_SETTINGS,
     ...input,
@@ -132,7 +147,7 @@ beforeEach(() => {
 });
 
 describe("Inbox destination and Agent selection", () => {
-  test("a new decision retains the canonical chat title before opening search", () => {
+  test("a new decision retains the canonical chat title before opening search", async () => {
     renderQuery(
       <InboxDispatchEditor
         initial={{
@@ -149,17 +164,47 @@ describe("Inbox destination and Agent selection", () => {
       />,
     );
     expect(screen.getByText("Earlier research")).toBeTruthy();
-    expect(readInboxChatTargets).not.toHaveBeenCalled();
+    // Only the chat list is read ahead; the title needs no search.
+    await waitFor(() =>
+      expect(findSearch.mock.calls.map(([request, phase]) => [request.query, phase])).toEqual([
+        ["", "complete"],
+      ]),
+    );
   });
 
-  test("searches the owning scope before pagination and keeps a selected older chat visible", async () => {
-    vi.mocked(readInboxChatTargets).mockImplementation(async (input) => ({
-      items:
-        input.query === "old research"
-          ? [chat("session:old", "Research findings")]
-          : [chat("session:new", "Today")],
-      nextCursor: null,
-    }));
+  test("searches every chat once with its own Project's first and keeps a chosen chat visible", async () => {
+    const match = (sessionId: string, title: string) =>
+      chatFindHit({
+        chat: {
+          sessionId,
+          threadId: `thread:${sessionId}`,
+          projectId: "project:A",
+          projectName: "Alpha",
+          title,
+          cwd: null,
+          branch: null,
+          pullRequests: [],
+          pinned: false,
+          pinnedOrder: null,
+          unread: false,
+          activity: "idle",
+          createdAt: 1,
+          recencyAt: 1,
+        },
+        titleRanges: [],
+        hint: null,
+        excerpt: null,
+      });
+    findSearch.mockImplementation(async (request, phase) =>
+      findFixture(
+        phase,
+        request.query !== "old research"
+          ? [match("session:new", "Today")]
+          : phase === "instant"
+            ? [match("session:old", "Research findings")]
+            : [match("session:old", "Research findings"), match("session:history", "In history")],
+      ),
+    );
     const onSubmit = vi.fn(async () => true);
     renderQuery(
       <InboxDispatchEditor
@@ -182,13 +227,20 @@ describe("Inbox destination and Agent selection", () => {
       });
       await Promise.resolve();
     });
-    const option = await screen.findByRole("option", { name: /Research findings/ });
-    expect(readInboxChatTargets).toHaveBeenLastCalledWith({
-      scope: { kind: "project", projectId: "project:A" },
-      query: "old research",
-      first: 50,
-      after: null,
-    });
+    // Message history follows the title matches once typing pauses.
+    await screen.findByRole("option", { name: /In history/ });
+    const option = screen.getByRole("option", { name: /Research findings/ });
+    expect(findSearch.mock.calls.map(([request, phase]) => [request.query, phase])).toEqual([
+      ["", "complete"],
+      ["old research", "instant"],
+      ["old research", "complete"],
+    ]);
+    for (const [request] of findSearch.mock.calls)
+      expect(request).toMatchObject({
+        place: { kind: "everywhere" },
+        preferredProjectId: "project:A",
+        startedChatsOnly: true,
+      });
     await act(async () => {
       fireEvent.click(option);
       await settleAsyncRender();

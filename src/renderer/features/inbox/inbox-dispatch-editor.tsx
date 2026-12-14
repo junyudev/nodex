@@ -1,9 +1,9 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { projectSessionDetailQueryOptions } from "@/lib/query-options";
 import { presentSessionTitle } from "@/lib/session-title-presentation";
 import { FormattedMessage, defineMessage, useIntl, type MessageDescriptor } from "@/lib/i18n";
 import { useInboxSkillAvailability, InboxSkillToggles } from "./inbox-skill-review";
-import { useMemo, useState, type ReactNode, type ComponentProps } from "react";
+import { useEffect, useMemo, useState, type ReactNode, type ComponentProps } from "react";
 import type {
   InboxDispatchAction,
   InboxChat,
@@ -20,14 +20,13 @@ import { NodexOptionPicker } from "@/components/ui/dropdown";
 import { CompactChevronDownIcon } from "@/components/shared/icons";
 import type { AgentSelection } from "../../../shared/work-graph";
 import {
-  LIBRARY_INBOX,
   inboxActionSkills,
   inboxNewChatAction,
   inboxPromptWithAdditions,
-  projectInbox,
 } from "../../../shared/inbox";
 import { inboxAgentChoiceOf } from "../../../shared/inbox-assignment";
-import { useInboxChatTargets } from "./use-inbox";
+import { prefetchChatRecents, useChatSearch } from "@/lib/chat-search";
+import type { ChatCatalogEntry } from "../../../shared/chat-search";
 import { cn } from "@/lib/utils";
 import { INBOX_ACTION_ICONS } from "./inbox-icon-action";
 import { InboxAgentPicker, type InboxAgents } from "./inbox-agent-picker";
@@ -36,6 +35,21 @@ import { useInboxChatWorktree } from "./inbox-chat-location";
 import { sameInboxAgentChoice } from "./inbox-agent-model";
 
 type ActionType = InboxDispatchAction["type"];
+
+const INBOX_CHAT_LIMIT = 50;
+
+/** A chat search result as an Inbox destination. */
+const inboxChatOf = (chat: ChatCatalogEntry): InboxChat => ({
+  sessionId: chat.sessionId,
+  projectId: chat.projectId,
+  projectName: chat.projectName,
+  displayTitle: chat.title,
+  threadId: chat.threadId,
+  archived: false,
+  unread: chat.unread,
+  executionRef: null,
+  status: null,
+});
 
 const ACTION_LABELS: Readonly<Record<ActionType, MessageDescriptor>> = {
   plan: defineMessage({ id: "inbox.inboxDispatchEditor.plan", defaultMessage: "Plan" }),
@@ -393,13 +407,28 @@ export function InboxDispatchEditor({
   const [chatQuery, setChatQuery] = useState("");
   const [chatOpen, setChatOpen] = useState(false);
   const [selectedChat, setSelectedChat] = useState(initial.chat ?? initial.proposal?.chat ?? null);
-  // Every chat can take the messages; their own Project's chats are listed first.
-  const chatTargets = useInboxChatTargets(
-    inboxProjectId === null ? LIBRARY_INBOX : projectInbox(inboxProjectId),
-    chatQuery,
-    chatOpen,
+  // Every started chat can take the messages; their own Project's chats are listed first.
+  const chatSearch = useChatSearch({
+    enabled: chatOpen,
+    query: chatQuery,
+    limit: INBOX_CHAT_LIMIT,
+    startedOnly: true,
+    preferredProjectId: inboxProjectId ?? undefined,
+  });
+  // A send names its chat, so the chat list is read while the action shows, before it opens.
+  const queryClient = useQueryClient();
+  const sendsToChat = draft.type === "send_to_chat";
+  useEffect(() => {
+    if (!sendsToChat) return;
+    void prefetchChatRecents(queryClient, {
+      limit: INBOX_CHAT_LIMIT,
+      startedOnly: true,
+      preferredProjectId: inboxProjectId ?? undefined,
+    });
+  }, [inboxProjectId, queryClient, sendsToChat]);
+  const chats = chatSearch.matches.flatMap(({ chat }) =>
+    chat.archived ? [] : [inboxChatOf(chat)],
   );
-  const chats = (chatTargets.data?.pages ?? []).flatMap((page) => page.items);
   const choosableProjects =
     draft.type === "move_to_project" && inboxProjectId !== null
       ? activeProjects.filter((project) => project.id !== inboxProjectId)
@@ -597,15 +626,15 @@ export function InboxDispatchEditor({
                 : [],
             )}
             emptyMessage={
-              chatTargets.isPending
+              chatSearch.failed
                 ? intl.formatMessage({
-                    id: "inbox.inboxDispatchEditor.loadingChats",
-                    defaultMessage: "Loading chats…",
+                    id: "inbox.inboxDispatchEditor.couldnTLoadChats",
+                    defaultMessage: "Couldn’t load chats",
                   })
-                : chatTargets.error
+                : !chatSearch.settled || chatSearch.pending
                   ? intl.formatMessage({
-                      id: "inbox.inboxDispatchEditor.couldnTLoadChats",
-                      defaultMessage: "Couldn’t load chats",
+                      id: "inbox.inboxDispatchEditor.loadingChats",
+                      defaultMessage: "Loading chats…",
                     })
                   : intl.formatMessage({
                       id: "inbox.inboxDispatchEditor.noMatchingChats",
@@ -613,21 +642,9 @@ export function InboxDispatchEditor({
                     })
             }
             footer={
-              chatTargets.error ? (
-                <NodexButton size="xs" variant="ghost" onClick={() => void chatTargets.refetch()}>
+              chatSearch.failed ? (
+                <NodexButton size="xs" variant="ghost" onClick={chatSearch.retry}>
                   <FormattedMessage id="inbox.inboxDispatchEditor.retry" defaultMessage="Retry" />
-                </NodexButton>
-              ) : chatTargets.hasNextPage ? (
-                <NodexButton
-                  size="xs"
-                  variant="ghost"
-                  disabled={chatTargets.isFetchingNextPage}
-                  onClick={() => void chatTargets.fetchNextPage()}
-                >
-                  <FormattedMessage
-                    id="inbox.inboxDispatchEditor.moreChats"
-                    defaultMessage="More chats"
-                  />
                 </NodexButton>
               ) : null
             }
