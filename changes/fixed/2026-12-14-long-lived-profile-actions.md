@@ -1,1 +1,0 @@
-Sending images or files in a Codex chat works again on Profiles that have been in use for more than a week. The same failure also stopped **New chat** in the Windows notification area and stopped Agents from organizing sidebar Sections.

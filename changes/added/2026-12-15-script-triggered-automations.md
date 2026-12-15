@@ -1,1 +1,0 @@
-An Automation can start when a local script reports something new. Print one JSON object with an `id` per line, or plain text for a single record. Nodex skips repeats and leaves the Agent idle when there is no output. The script runs with your permissions even in **Ask first**, which asks before starting the Agent.

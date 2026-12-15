@@ -1,1 +1,0 @@
-Pages with sent Prompts open quickly again and no longer start Agent execution or keep it running just to show each Prompt's status. A Prompt's reply is read when you point at or open its status, and a status that could not be read is read again instead of staying stuck on `Working…`.

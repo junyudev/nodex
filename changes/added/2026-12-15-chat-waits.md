@@ -1,1 +1,0 @@
-Chats waiting for CI, a review, a merge, a time or a script stay in **Working** with an hourglass. See what a chat is waiting for or stop the wait from its summary. Nodex wakes the Agent when the result arrives, the deadline passes or the check stops working.
