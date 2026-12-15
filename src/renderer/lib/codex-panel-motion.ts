@@ -208,86 +208,45 @@ export function useCodexAnimatedPanelState({
   animateLayout?: boolean;
   resetKey?: string | number | null;
 }): CodexAnimatedPanelState {
-  const initialProgress = open ? 1 : 0;
-  const progress = useMotionValue(initialProgress);
+  // A Scene starts at its own size. Only toggles within the same Scene animate.
+  // Subscribe to that decision, so even a pair of closed panels can change owners
+  // without restarting the Workbench render.
+  const target = open ? 1 : 0;
+  const snap = shouldSnapCodexMotion(reducedMotion, animateLayout);
+  const position = useMotionValue<number>(target);
+  const panel = useMotionValue<{ owner: typeof resetKey; open: boolean | "moving" }>({
+    owner: resetKey,
+    open,
+  });
+  const subscribe = useCallback((listener: () => void) => panel.on("change", listener), [panel]);
+  const animating = useSyncExternalStore(subscribe, () => {
+    const previous = panel.get();
+    return !snap && previous.owner === resetKey && previous.open !== open;
+  });
+
+  // Children measure in their first layout effect, before we can reset the spring.
+  const progress = useTransform(position, (value) => (animating ? value : target));
   const opacity = useTransform(progress, clampCodexPanelProgress);
   const animatedSize = useTransform([progress, targetSize], ([latestProgress, latestTargetSize]) =>
     resolveCodexAnimatedPanelSize(Number(latestProgress), Number(latestTargetSize)),
   );
-  const mountedActivity = useMotionValue(open);
-  const subscribeMounted = useCallback(
-    (listener: () => void) => mountedActivity.on("change", listener),
-    [mountedActivity],
-  );
-  const mounted = useSyncExternalStore(subscribeMounted, () => mountedActivity.get());
-  const animationActivity = useMotionValue(false);
-  const subscribeActivity = useCallback(
-    (listener: () => void) => animationActivity.on("change", listener),
-    [animationActivity],
-  );
-  const animating = useSyncExternalStore(subscribeActivity, () => animationActivity.get());
-  const openRef = useRef(open);
-  const resetKeyRef = useRef(resetKey);
-  const animationRef = useRef<ReturnType<typeof animate> | null>(null);
-  const animationGenerationRef = useRef(0);
 
-  useMotionValueEvent(progress, "change", (latestProgress) => {
-    mountedActivity.set(openRef.current || clampCodexPanelProgress(latestProgress) > 0);
-  });
-
-  useEffect(() => {
-    openRef.current = open;
-  }, [open]);
-
-  useEffect(() => {
-    const nextProgress = open ? 1 : 0;
-    const resetChanged = resetKeyRef.current !== resetKey;
-    animationGenerationRef.current += 1;
-    const generation = animationGenerationRef.current;
-    resetKeyRef.current = resetKey;
-    animationRef.current?.stop();
-    animationRef.current = null;
-
-    if (resetChanged || shouldSnapCodexMotion(reducedMotion, animateLayout)) {
-      animationActivity.set(false);
-      progress.set(nextProgress);
-      mountedActivity.set(open);
-      return undefined;
+  useLayoutEffect(() => {
+    const finish = () => panel.set({ owner: resetKey, open });
+    if (!animating || position.get() === target) {
+      position.jump(target);
+      finish();
+      return;
     }
 
-    if (clampCodexPanelProgress(progress.get()) === nextProgress) {
-      animationActivity.set(false);
-      mountedActivity.set(open || nextProgress > 0);
-      return undefined;
-    }
-
-    if (open) mountedActivity.set(true);
-    animationActivity.set(true);
-    const controls = animate(progress, nextProgress, {
+    // A reversal during a spring still has distance to travel in either direction.
+    panel.set({ owner: resetKey, open: "moving" });
+    const controls = animate(position, target, {
       ...CODEX_SHELL_PANEL_TRANSITION,
-      onComplete: () => {
-        if (animationGenerationRef.current === generation) {
-          animationActivity.set(false);
-        }
-        if (!open && clampCodexPanelProgress(progress.get()) === 0) {
-          mountedActivity.set(false);
-        }
-      },
+      onComplete: finish,
     });
-    animationRef.current = controls;
+    return () => controls.stop();
+  }, [animating, open, panel, position, resetKey, target]);
 
-    return () => {
-      controls.stop();
-    };
-  }, [animateLayout, animationActivity, open, progress, reducedMotion, resetKey, mountedActivity]);
-
-  return {
-    progress,
-    opacity,
-    animatedSize,
-    targetSize,
-    // Opening content belongs to this commit; state only retains it while closing.
-    mounted: open || mounted,
-    animating,
-  };
+  return { progress, opacity, animatedSize, targetSize, mounted: open || animating, animating };
 }

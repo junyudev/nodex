@@ -4,7 +4,7 @@ import {
   synchronizeWindowAppearance,
 } from "@/lib/application-menu";
 import { readThemePreference } from "@/lib/theme-preferences";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type RefObject } from "react";
 import {
   resolveWindowContentCaptionClearance,
   measureWorkbenchWindowControlsOverlay,
@@ -18,11 +18,10 @@ import {
   WORKBENCH_NAVIGATION_RAIL_WIDTH_PX,
   WORKBENCH_TITLEBAR_HEIGHT_PX,
 } from "../../../shared/workbench-window-chrome";
-import { useMotionValue, useTransform, type MotionValue } from "motion/react";
+import { motionValue, useMotionValue, useTransform, type MotionValue } from "motion/react";
 import {
   CODEX_SHELL_MEDIUM_WIDTH_PX,
   CODEX_SHELL_NARROW_WIDTH_PX,
-  resolveCodexAnimatedPanelSize,
   resolveCodexHeaderEdgeScroll,
   resolveCodexMainContentTargetWidth,
   resolveCodexSummaryPanelLayoutMode,
@@ -37,7 +36,6 @@ import {
 import {
   useElementSizeMotionValues,
   useMotionValueState,
-  useSyncedMotionValue,
 } from "@/lib/resize-observer-motion-values";
 
 const LEFT_HEADER_COLLAPSED_RAIL_FALLBACK_WIDTH_PX = 126;
@@ -51,7 +49,8 @@ interface SidebarMotion {
 }
 
 interface WorkbenchChromeLayoutInput {
-  readonly activeSessionId: string | null;
+  readonly panelOwnerKey: string | null;
+  readonly hasActiveSession: boolean;
   readonly destinationRouteOpen: boolean;
   readonly bottomPanelOpen: boolean;
   readonly bottomPanelRequestedHeight: number | null;
@@ -136,7 +135,8 @@ function readShellBodyFallbackSize(applicationMenuBarEnabled: boolean, root: HTM
  * its MotionValues, while React consumers only observe settled layout modes.
  */
 export function useWorkbenchChromeLayout({
-  activeSessionId,
+  panelOwnerKey,
+  hasActiveSession,
   destinationRouteOpen,
   bottomPanelOpen,
   bottomPanelRequestedHeight: persistedBottomPanelHeight,
@@ -189,44 +189,23 @@ export function useWorkbenchChromeLayout({
   const [windowZoom, setWindowZoom] = useState(1);
   const [windowControlsOverlay, setWindowControlsOverlay] =
     useState<WorkbenchNativeControlInsets | null>(null);
-  const rightPanelRequestedWidth = useMotionValue(
-    persistedRightPanelWidth ?? RIGHT_PANEL_DEFAULT_WIDTH,
+  // A drag owns only the size it started from. A late cancel must not resize the next Scene.
+  const rightPanelSize = useMemo(
+    () => ({
+      owner: panelOwnerKey,
+      requested: motionValue(persistedRightPanelWidth ?? RIGHT_PANEL_DEFAULT_WIDTH),
+    }),
+    [panelOwnerKey, persistedRightPanelWidth],
   );
-  const bottomPanelRequestedHeight = useMotionValue(
-    persistedBottomPanelHeight ?? BOTTOM_PANEL_DEFAULT_HEIGHT,
+  const bottomPanelSize = useMemo(
+    () => ({
+      owner: panelOwnerKey,
+      requested: motionValue(persistedBottomPanelHeight ?? BOTTOM_PANEL_DEFAULT_HEIGHT),
+    }),
+    [panelOwnerKey, persistedBottomPanelHeight],
   );
-
-  const appliedPanelSizes = useRef<{
-    sessionId: string | null;
-    rightWidth: number | null;
-    bottomHeight: number | null;
-  } | null>(null);
-  useLayoutEffect(() => {
-    const previous = appliedPanelSizes.current;
-    if (
-      previous?.sessionId !== activeSessionId ||
-      previous.rightWidth !== persistedRightPanelWidth
-    ) {
-      rightPanelRequestedWidth.set(persistedRightPanelWidth ?? RIGHT_PANEL_DEFAULT_WIDTH);
-    }
-    if (
-      previous?.sessionId !== activeSessionId ||
-      previous.bottomHeight !== persistedBottomPanelHeight
-    ) {
-      bottomPanelRequestedHeight.set(persistedBottomPanelHeight ?? BOTTOM_PANEL_DEFAULT_HEIGHT);
-    }
-    appliedPanelSizes.current = {
-      sessionId: activeSessionId,
-      rightWidth: persistedRightPanelWidth,
-      bottomHeight: persistedBottomPanelHeight,
-    };
-  }, [
-    activeSessionId,
-    persistedRightPanelWidth,
-    persistedBottomPanelHeight,
-    rightPanelRequestedWidth,
-    bottomPanelRequestedHeight,
-  ]);
+  const rightPanelRequestedWidth = rightPanelSize.requested;
+  const bottomPanelRequestedHeight = bottomPanelSize.requested;
 
   useEffect(() => {
     if (!applicationMenuBarEnabled) return;
@@ -304,19 +283,10 @@ export function useWorkbenchChromeLayout({
     };
   }, [applicationMenuBarEnabled, fullscreen, rootFontSize, rootRef]);
 
-  const rightPanelFullWidthValue = useSyncedMotionValue(rightPanelFullWidth ? 1 : 0);
-  const rightPanelFullViewValue = useSyncedMotionValue(rightPanelFullView ? 1 : 0);
-  const rightPanelOnLeftValue = useSyncedMotionValue(rightPanelSide === "left" ? 1 : 0);
-  const rightPanelOpenValue = useSyncedMotionValue(rightPanelOpen ? 1 : 0);
-  const sidebarOpenValue = useSyncedMotionValue(sidebarOpen ? 1 : 0);
-  const activeSessionValue = useSyncedMotionValue(activeSessionId ? 1 : 0);
   const shellMainContentWidth = useTransform(
-    [shellBodySize.width, sidebarMotion.targetWidth, sidebarOpenValue],
-    ([latestShellWidth, latestSidebarWidth, latestSidebarOpen]) =>
-      Math.max(
-        0,
-        Number(latestShellWidth) - (Number(latestSidebarOpen) > 0 ? Number(latestSidebarWidth) : 0),
-      ),
+    [shellBodySize.width, sidebarMotion.targetWidth],
+    ([latestShellWidth, latestSidebarWidth]) =>
+      Math.max(0, Number(latestShellWidth) - (sidebarOpen ? Number(latestSidebarWidth) : 0)),
   );
   const regularRightPanelWidth = useTransform(
     [rightPanelRequestedWidth, shellMainContentWidth],
@@ -329,9 +299,9 @@ export function useWorkbenchChromeLayout({
       clampBottomPanelHeight(Number(latestRequestedHeight), Number(latestShellHeight)),
   );
   const rightPanelTargetWidth = useTransform(
-    [shellMainContentWidth, regularRightPanelWidth, rightPanelFullViewValue],
-    ([latestSizingWidth, latestRegularWidth, latestFullWidth]) =>
-      Number(latestFullWidth) > 0
+    [shellMainContentWidth, regularRightPanelWidth],
+    ([latestSizingWidth, latestRegularWidth]) =>
+      rightPanelFullView
         ? Math.max(Number(latestSizingWidth), Number(latestRegularWidth))
         : Number(latestRegularWidth),
   );
@@ -339,78 +309,48 @@ export function useWorkbenchChromeLayout({
     open: rightPanelOpen || rightPanelFullView,
     targetSize: rightPanelTargetWidth,
     reducedMotion,
-    resetKey: activeSessionId,
+    resetKey: rightPanelSize.owner,
   });
   const bottomPanelMotion = useCodexAnimatedPanelState({
     open: bottomPanelOpen,
     targetSize: bottomPanelHeight,
     reducedMotion,
-    resetKey: activeSessionId,
+    resetKey: bottomPanelSize.owner,
   });
-  const rightPanelAnimatedWidth = useTransform(
-    [rightPanelMotion.progress, rightPanelMotion.targetSize, rightPanelFullViewValue],
-    ([latestProgress, latestTargetSize, latestFullWidth]) =>
-      Number(latestFullWidth) > 0
-        ? 0
-        : resolveCodexAnimatedPanelSize(Number(latestProgress), Number(latestTargetSize)),
+  const showPanelHeader = !rightPanelFullView && !destinationRouteOpen;
+  const rightHeaderShellSlotWidth = useTransform(rightPanelMotion.animatedSize, (width) =>
+    showPanelHeader && rightPanelSide === "right" ? width : 0,
   );
-  const destinationRouteHeaderSlotSuppressed = useSyncedMotionValue(destinationRouteOpen ? 1 : 0);
-  // The titlebar row above the content panel belongs to its tab strip, on the panel's side.
-  const rightHeaderShellSlotWidth = useTransform(
-    [rightPanelAnimatedWidth, destinationRouteHeaderSlotSuppressed, rightPanelOnLeftValue],
-    ([latestRightPanelWidth, latestSuppressed, latestOnLeft]) =>
-      Number(latestSuppressed) > 0 || Number(latestOnLeft) > 0 ? 0 : Number(latestRightPanelWidth),
-  );
-  const leftHeaderContentWidth = useTransform(
-    [rightPanelAnimatedWidth, destinationRouteHeaderSlotSuppressed, rightPanelOnLeftValue],
-    ([latestRightPanelWidth, latestSuppressed, latestOnLeft]) =>
-      Number(latestSuppressed) > 0 || Number(latestOnLeft) === 0
-        ? 0
-        : Number(latestRightPanelWidth),
+  const leftHeaderContentWidth = useTransform(rightPanelMotion.animatedSize, (width) =>
+    showPanelHeader && rightPanelSide === "left" ? width : 0,
   );
   const bottomPanelAnimatedHeightCss = useTransform(
     bottomPanelMotion.animatedSize,
     (latestHeight) => `${latestHeight}px`,
   );
   const mainContentTargetWidth = useTransform(
-    [
-      shellBodySize.width,
-      sidebarMotion.targetWidth,
-      sidebarOpenValue,
-      regularRightPanelWidth,
-      rightPanelOpenValue,
-      rightPanelFullWidthValue,
-      activeSessionValue,
-    ],
-    ([
-      latestShellWidth,
-      latestSidebarWidth,
-      latestSidebarOpen,
-      latestRightPanelWidth,
-      latestRightPanelOpen,
-      latestRightPanelFullWidth,
-      latestActiveSession,
-    ]) =>
-      Number(latestActiveSession) > 0
+    [shellBodySize.width, sidebarMotion.targetWidth, regularRightPanelWidth],
+    ([latestShellWidth, latestSidebarWidth, latestRightPanelWidth]) =>
+      hasActiveSession
         ? resolveCodexMainContentTargetWidth({
             shellWidth: Number(latestShellWidth),
-            leftSidebarOpen: Number(latestSidebarOpen) > 0,
+            leftSidebarOpen: sidebarOpen,
             leftSidebarWidth: Number(latestSidebarWidth),
-            rightPanelOpen: Number(latestRightPanelOpen) > 0,
+            rightPanelOpen,
             rightPanelWidth: Number(latestRightPanelWidth),
-            rightPanelFullWidth: Number(latestRightPanelFullWidth) > 0,
+            rightPanelFullWidth,
           })
         : 0,
   );
   const appShellMainContentLayout = "thread-edge-scroll" as const;
   const appShellHeaderEdgeScrollValue = useTransform(
-    [mainContentTargetWidth, rootFontSize, rightPanelFullWidthValue],
-    ([latestMainContentWidth, latestRootFontSize, latestRightPanelFullWidth]) =>
+    [mainContentTargetWidth, rootFontSize],
+    ([latestMainContentWidth, latestRootFontSize]) =>
       resolveCodexHeaderEdgeScroll({
         layout: appShellMainContentLayout,
         mainContentWidth: Number(latestMainContentWidth),
         rootFontSizePx: Number(latestRootFontSize),
-        rightPanelFullWidth: Number(latestRightPanelFullWidth) > 0,
+        rightPanelFullWidth,
       })
         ? 1
         : 0,

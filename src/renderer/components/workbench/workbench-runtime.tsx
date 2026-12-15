@@ -2037,7 +2037,8 @@ export function WorkbenchRuntime({
     shellWidthClass,
     threadSummaryPanelLayoutMode,
   } = useWorkbenchChromeLayout({
-    activeSessionId: activeSession?.id ?? null,
+    panelOwnerKey: activePanelOwnerKey,
+    hasActiveSession: Boolean(activeSession),
     destinationRouteOpen: Boolean(activePlugin ?? automationsPath ?? insightsPath ?? settledPath),
     bottomPanelOpen,
     bottomPanelRequestedHeight: bottomPanel?.size.heightPx ?? null,

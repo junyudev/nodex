@@ -19,22 +19,29 @@ describe("codex panel motion", () => {
   interface PanelCommit {
     open: boolean;
     contentPresent: boolean;
+    size: number;
   }
 
   function Panel({
     open,
+    resetKey,
     reducedMotion = false,
     onCommit,
   }: {
     open: boolean;
+    resetKey?: string;
     reducedMotion?: boolean;
     onCommit: (commit: PanelCommit) => void;
   }) {
     const root = useRef<HTMLDivElement>(null);
     const targetSize = useMotionValue(300);
-    const panel = useCodexAnimatedPanelState({ open, targetSize, reducedMotion });
+    const panel = useCodexAnimatedPanelState({ open, targetSize, reducedMotion, resetKey });
     useLayoutEffect(() => {
-      onCommit({ open, contentPresent: Boolean(root.current?.firstElementChild) });
+      onCommit({
+        open,
+        contentPresent: Boolean(root.current?.firstElementChild),
+        size: panel.animatedSize.get(),
+      });
     });
     return <div ref={root}>{panel.mounted ? <button>Panel content</button> : null}</div>;
   }
@@ -54,15 +61,33 @@ describe("codex panel motion", () => {
       rerender({ open: false, reducedMotion: false, resetKey: 1 });
       expect(result.current.mounted).toBe(false);
       expect(result.current.animating).toBe(false);
-      rerender({ open: true, reducedMotion: true, resetKey: 1 });
+      // Even when consecutive Scenes are both closed, the next toggle belongs to the new one.
+      rerender({ open: false, reducedMotion: false, resetKey: 2 });
+      rerender({ open: true, reducedMotion: false, resetKey: 2 });
+      expect(result.current.animating).toBe(true);
+      rerender({ open: true, reducedMotion: true, resetKey: 2 });
       expect(result.current.mounted).toBe(true);
       expect(result.current.animating).toBe(false);
-      rerender({ open: false, reducedMotion: true, resetKey: 1 });
+      rerender({ open: false, reducedMotion: true, resetKey: 2 });
       expect(result.current.mounted).toBe(false);
       await act(async () => {
         await Promise.resolve();
       });
       expect(result.current.animating).toBe(false);
+    });
+
+    test("a new Scene measures its own panel on the first commit in either direction", () => {
+      const commits: PanelCommit[] = [];
+      const onCommit = (commit: PanelCommit) => commits.push(commit);
+      const view = render(<Panel open resetKey="inbox" onCommit={onCommit} />);
+
+      commits.length = 0;
+      view.rerender(<Panel open={false} resetKey="chat" onCommit={onCommit} />);
+      expect(commits[0]).toEqual({ open: false, contentPresent: false, size: 0 });
+
+      commits.length = 0;
+      view.rerender(<Panel open resetKey="split" onCommit={onCommit} />);
+      expect(commits[0]).toEqual({ open: true, contentPresent: true, size: 300 });
     });
 
     test.each([false, true])(
@@ -79,7 +104,7 @@ describe("codex panel motion", () => {
           view.rerender(<Panel open reducedMotion={reducedMotion} onCommit={onCommit} />);
         });
 
-        expect(commits.find((commit) => commit.open)).toEqual({
+        expect(commits.find((commit) => commit.open)).toMatchObject({
           open: true,
           contentPresent: true,
         });
@@ -96,7 +121,7 @@ describe("codex panel motion", () => {
         view.rerender(<Panel open={false} onCommit={onCommit} />);
       });
 
-      expect(commits.find((commit) => !commit.open)).toEqual({
+      expect(commits.find((commit) => !commit.open)).toMatchObject({
         open: false,
         contentPresent: true,
       });
