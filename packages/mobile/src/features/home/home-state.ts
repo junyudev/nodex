@@ -39,8 +39,6 @@ interface HomeState {
   readonly setReplyTo: (target: ReplyTarget | null) => void;
   /** The chat search, while it is open. */
   readonly search: string | null;
-  /** Whether the Chats list shows archived chats instead of the rest. */
-  readonly chatsArchived: boolean;
   readonly noteCaptureSent: () => void;
   readonly setMode: (mode: HomeMode) => void;
   readonly setScope: (spaceKey: string, scope: InboxScope) => void;
@@ -50,7 +48,6 @@ interface HomeState {
   readonly enterSpace: (spaceKey: string | null) => void;
   readonly setFilter: (filter: InboxFilter) => void;
   readonly setSearch: (search: string | null) => void;
-  readonly setChatsArchived: (archived: boolean) => void;
   readonly setDraft: (key: string, patch: Partial<ComposerDraft>) => void;
   readonly clearDraft: (key: string) => void;
   /** Null returns the chat to the effort its host reports. */
@@ -84,7 +81,6 @@ export const useHomeState = createLocalStore<HomeState>({
   replyTo: null,
   setReplyTo: (replyTo) => useHomeState.setState({ replyTo }),
   search: null,
-  chatsArchived: false,
   noteCaptureSent: () =>
     useHomeState.setState(({ capturesSent }) => ({ capturesSent: capturesSent + 1 })),
   setMode: (mode) => useHomeState.setState({ mode }),
@@ -97,11 +93,10 @@ export const useHomeState = createLocalStore<HomeState>({
   space: null,
   enterSpace: (space) =>
     useHomeState.setState((current) =>
-      current.space === space ? {} : { space, filter: "inbox", search: null, chatsArchived: false },
+      current.space === space ? {} : { space, filter: "inbox", search: null },
     ),
   setFilter: (filter) => useHomeState.setState({ filter }),
   setSearch: (search) => useHomeState.setState({ search }),
-  setChatsArchived: (chatsArchived) => useHomeState.setState({ chatsArchived }),
   setDraft: (key, patch) =>
     useHomeState.setState(({ drafts }) => ({
       drafts: { ...drafts, [key]: { ...(drafts[key] ?? EMPTY_DRAFT), ...patch } },

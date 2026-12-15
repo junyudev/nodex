@@ -16,7 +16,7 @@ use crate::inbox::{
 };
 use crate::{ModuleMutationReceipt, ModuleName, VersionedModuleContract};
 
-pub const PROJECT_WORKSPACE_CONTRACT_VERSION: u32 = 98;
+pub const PROJECT_WORKSPACE_CONTRACT_VERSION: u32 = 99;
 
 /// Retry-key admission shared by the application tools and native CLI.
 pub const RETRY_KEY_MAX_SCALARS: usize = 128;
@@ -55,6 +55,8 @@ pub enum ProjectWorkspaceSessionOrder {
     #[default]
     Conversation,
     Identity,
+    /// Most recently settled first, within the requesting Member’s settled chats.
+    Settlement,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
@@ -261,6 +263,8 @@ pub enum ProjectWorkspaceRead {
         provenance: Option<Box<crate::agent::AgentTurnProvenance>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         order: Option<ProjectWorkspaceSessionOrder>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lifecycle: Option<ProjectWorkspaceTaskLifecycle>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         projectless_only: Option<bool>,
         /// Leave out each Member's new chat until its first message starts it.

@@ -71,6 +71,7 @@ const notStarted = "This chat hasn't started yet.";
 const stewardship = (row: ProjectSession) => ({
   stopBlockedReason: row.canStop ? null : CHAT_STOP_RESERVED_REASON,
   archived: row.archived,
+  settledAt: row.settledAt ?? null,
   canManage: row.canManage,
 });
 

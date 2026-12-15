@@ -63,6 +63,7 @@ const snapshot = (items: ChatItem[]): ChatSnapshot => ({
     sendBlockedReason: null,
     stopBlockedReason: null,
     archived: false,
+    settledAt: null,
     canManage: true,
   },
 });

@@ -170,7 +170,7 @@ Inbox that Space has, the other linked Spaces, and Settings.
   includes a time. When that time has passed, the Member can confirm with a new one.
 
 The stream contains four distinct row kinds: intake, Turn, answer and Problem.
-Only intake offers Keep, Later, Done, Delete, Important, advice and reviewed routing.
+Only intake offers Keep, Later, Delete, Important, advice and reviewed routing.
 Turns say whose move it is in the desktop's words, such as `Needs your answer` or
 `Ready for your review`. Questions
 have option buttons and Reply to the active chat; review offers Accept and
@@ -182,8 +182,18 @@ subject chat. Problems use the Problem id and its one fix; Reconnect and Open
 Page visibly require the desktop on this channel. Work, Automations, Sources and
 Member attention changes invalidate the same Core-projected stream.
 
+A finished or failed Turn with an Active chat offers `Settle`, even when only the desktop can
+reply. It acts on the episode shown. The Turn leaves this Member’s Inbox and count until the chat
+reopens. A reply Turn also offers `Mark done` under More to finish the Page. Questions, approvals,
+reviews and blocked reports still need their own decision. See [Settle](./inbox-behavior.md#settle).
+
 ### Chats
 
+- Chats always opens on the Member’s open chats. History beside Search opens `Settled` or `Archived`
+  over the list, each with its own search. Back returns to the same place in Chats. Settled shows
+  the Member’s most recently settled chats first, with the time they were set aside. Each opens for
+  reading without reopening it. Choose `Reopen` to return one to Chats. Archived chats appear only
+  in Archived.
 - The list covers every Project. Chats asking for something come first under `Needs you` with the
   question itself, then `Working`, then `Recent`. An empty section has no heading, and a list with
   only recent chats has none at all. A new chat open on a desktop joins the list once its first
@@ -194,11 +204,14 @@ Member attention changes invalidate the same Core-projected stream.
   indicator when it begins.
 - A row previews its chat by the opening message of the chat's current history: after an edit
   rewinds past that message, the row shows the message written in its place.
-- Pressing and holding a chat you may manage offers `Archive`: in a team Space, a chat you started or
+- Press and hold an open chat to settle it, or a settled chat to reopen it. The same actions are
+  available in the chat header without leaving the reading position. Settling offers `Undo` to reopen
+  the chat. It changes only your attention to the chat, even in a shared Space. New activity that
+  reopens the chat on desktop brings it back on the phone too.
+- Pressing and holding a chat you may manage also offers `Archive`: in a team Space, a chat you started or
   any chat when you own the Space, as Core tells the phone. See
   [Team Space Behavior](./team-space-behavior.md).
-- `Archived`, above the list, switches it to the Space's archived chats, newest first and without
-  sections; search then looks among them, and `Chats` returns. Each opens to read, and `Restore`
+- Archived lists the Space’s archived chats newest first, without sections. Each opens to read, and `Restore`
   appears beside those you may manage, as Archived chats in a desktop's Settings lists them.
 - Starting a chat chooses a Project, a location (the checkout or a new worktree, offered as soon as
   a Project that can use one is chosen) and an Agent, and remembers them per Space and Member. An Agent that cannot run says why rather than disappearing. An

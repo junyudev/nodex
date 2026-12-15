@@ -104,6 +104,17 @@ pub(super) const TASK_SUMMARY_COLUMNS: &str = "session.id AS session_id, session
              EXISTS(SELECT 1 FROM managed_chats managed WHERE managed.session_id = session.id) AS managed, \
              {settled_at} AS settled_at, {attention_at} AS attention_at";
 
+pub(super) fn lifecycle_predicate(
+    lifecycle: ProjectWorkspaceTaskLifecycle,
+    settled_at: &str,
+) -> String {
+    match lifecycle {
+        ProjectWorkspaceTaskLifecycle::All => String::new(),
+        ProjectWorkspaceTaskLifecycle::Open => format!("AND {settled_at} IS NULL"),
+        ProjectWorkspaceTaskLifecycle::Settled => format!("AND {settled_at} IS NOT NULL"),
+    }
+}
+
 /// Task columns as one reader sees them: their own attention and whether they may manage the chat
 /// or stop its work.
 pub(super) fn summary_columns(member_parameter: usize) -> String {
@@ -472,11 +483,7 @@ fn read_task_window_in_scope(
         }
         .to_owned()
     };
-    let lifecycle_predicate = match lifecycle {
-        ProjectWorkspaceTaskLifecycle::All => String::new(),
-        ProjectWorkspaceTaskLifecycle::Open => format!("AND {settled_at} IS NULL"),
-        ProjectWorkspaceTaskLifecycle::Settled => format!("AND {settled_at} IS NOT NULL"),
-    };
+    let lifecycle_predicate = lifecycle_predicate(lifecycle, &settled_at);
     let own_draft = super::chat_stewardship::visible_draft_sql("session", member_parameter);
     let pinned_order = super::member_attention::pinned_order_sql("session.id", member_parameter);
     let pinned_first = format!("CASE WHEN {pinned} THEN 0 ELSE 1 END");

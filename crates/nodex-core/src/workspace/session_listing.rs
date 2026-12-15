@@ -11,7 +11,7 @@ use nodex_core_contracts::collection::{
 };
 use nodex_core_contracts::workspace::{
     ProjectWorkspaceSessionExecutionRef, ProjectWorkspaceSessionListingItem,
-    ProjectWorkspaceSessionOpenStats, ProjectWorkspaceSessionOrder,
+    ProjectWorkspaceSessionOpenStats, ProjectWorkspaceSessionOrder, ProjectWorkspaceTaskLifecycle,
 };
 use rusqlite::types::Value as SqlValue;
 use rusqlite::{Connection, params_from_iter};
@@ -46,6 +46,7 @@ pub(super) fn read_unread_chat_count(
 pub(super) struct SessionListingFilter<'a> {
     pub archived: bool,
     pub order: ProjectWorkspaceSessionOrder,
+    pub lifecycle: ProjectWorkspaceTaskLifecycle,
     pub projectless_only: bool,
     pub exclude_drafts: bool,
     pub chat_list_only: bool,
@@ -67,6 +68,7 @@ pub(super) fn read_session_window(
     let SessionListingFilter {
         archived,
         order,
+        lifecycle,
         projectless_only,
         exclude_drafts,
         chat_list_only,
@@ -110,9 +112,10 @@ pub(super) fn read_session_window(
         .map_err(|_| invalid("Session execution references are invalid"))?;
     let normalized = normalize_request(request)?;
     let fingerprint = cursor::query_fingerprint(&(
-        "workspace_session_listing_v9",
+        "workspace_session_listing_v10",
         member,
         order,
+        lifecycle,
         archived,
         projectless_only,
         exclude_drafts,
@@ -193,18 +196,26 @@ pub(super) fn read_session_window(
     } else {
         String::new()
     };
+    let lifecycle_predicate = super::task_window::lifecycle_predicate(lifecycle, "settled_at");
     let order_expression = match order {
         ProjectWorkspaceSessionOrder::Identity => "0",
-        ProjectWorkspaceSessionOrder::Conversation => "-session.activity_at",
+        ProjectWorkspaceSessionOrder::Conversation => "-activity_at",
+        ProjectWorkspaceSessionOrder::Settlement
+            if lifecycle == ProjectWorkspaceTaskLifecycle::Settled =>
+        {
+            "-settled_at"
+        }
+        ProjectWorkspaceSessionOrder::Settlement => {
+            return Err(invalid("Settlement order requires settled chats"));
+        }
     };
     let sql = format!(
-        "WITH task_rows AS (SELECT {task_columns},
+        "WITH candidates AS (SELECT {task_columns},
            project.name AS project_name,
            usage.opened_at AS opened_at, usage.score AS open_score,
            direct_section.section_id AS direct_section_id,
            project_section.section_id AS project_section_id,
-           pinned_project.project_id IS NOT NULL AS project_pinned,
-           {order_expression} AS lane_order
+           pinned_project.project_id IS NOT NULL AS project_pinned
          FROM project_sessions session
          LEFT JOIN project_session_usage usage ON usage.session_id = session.id
          LEFT JOIN project_session_threads link ON link.session_id = session.id
@@ -229,6 +240,8 @@ pub(super) fn read_session_window(
              WHERE execution.session_id = session.id))
            AND (?7 IS NULL OR session.id IN (SELECT value FROM json_each(?7)))
            {execution_predicate} {projectless_predicate} {draft_predicate} {chat_list_predicate}
+         ), task_rows AS (
+           SELECT *, {order_expression} AS lane_order FROM candidates WHERE 1 {lifecycle_predicate}
          ), window_rows AS MATERIALIZED (
            SELECT * FROM task_rows {cursor_predicate}
            ORDER BY lane_order, session_id LIMIT ?{limit_parameter}
@@ -436,6 +449,7 @@ mod tests {
                     order: None,
                     projectless_only: None,
                     exclude_drafts: None,
+                    lifecycle: Default::default(),
                     chat_list_only: None,
                     archived: false,
                     project_id: None,
@@ -579,6 +593,7 @@ mod tests {
                     order: None,
                     projectless_only: None,
                     exclude_drafts,
+                    lifecycle: Default::default(),
                     chat_list_only: None,
                     project_id: None,
                     query: None,
@@ -686,6 +701,7 @@ mod tests {
                     order: None,
                     projectless_only: None,
                     exclude_drafts: None,
+                    lifecycle: Default::default(),
                     chat_list_only: None,
                     archived,
                     project_id: None,
@@ -741,6 +757,7 @@ mod tests {
                 order: None,
                 projectless_only: Some(true),
                 exclude_drafts: None,
+                lifecycle: Default::default(),
                 chat_list_only: None,
                 archived: false,
                 project_id: None,
@@ -776,6 +793,7 @@ mod tests {
                         order: ProjectWorkspaceSessionOrder::Conversation,
                         projectless_only: false,
                         exclude_drafts: false,
+                        lifecycle: Default::default(),
                         chat_list_only: false,
                         archived: true,
                         project_id: None,
@@ -848,6 +866,7 @@ mod tests {
                     order: None,
                     projectless_only: None,
                     exclude_drafts: None,
+                    lifecycle: Default::default(),
                     chat_list_only: None,
                     archived: false,
                     project_id: Some("project:default".into()),
@@ -898,6 +917,7 @@ mod tests {
                 order: None,
                 projectless_only: None,
                 exclude_drafts: None,
+                lifecycle: Default::default(),
                 chat_list_only: None,
                 archived: false,
                 project_id: Some("project:default".into()),
@@ -941,6 +961,7 @@ mod tests {
                     archived: false,
                     projectless_only: None,
                     exclude_drafts: None,
+                    lifecycle: Default::default(),
                     chat_list_only: None,
                     project_id: None,
                     query: None,

@@ -10759,6 +10759,7 @@ export interface components {
                 readonly execution_refs?: readonly components["schemas"]["ProjectWorkspaceSessionExecutionRef"][] | null;
                 /** @enum {string} */
                 readonly kind: "session_window";
+                readonly lifecycle?: components["schemas"]["ProjectWorkspaceTaskLifecycle"] | null;
                 readonly native_only?: boolean | null;
                 readonly order?: components["schemas"]["ProjectWorkspaceSessionOrder"] | null;
                 readonly project_id?: string | null;
@@ -13473,7 +13474,7 @@ export interface components {
             readonly score: number;
         };
         /** @enum {string} */
-        readonly ProjectWorkspaceSessionOrder: "conversation" | "identity";
+        readonly ProjectWorkspaceSessionOrder: "conversation" | "identity" | "settlement";
         readonly ProjectWorkspaceSessionPlacement: {
             /** @enum {string} */
             readonly kind: "before";

@@ -399,6 +399,7 @@ mod tests {
                     order: None,
                     projectless_only: None,
                     exclude_drafts: Some(true),
+                    lifecycle: Default::default(),
                     chat_list_only: Some(true),
                     project_id: None,
                     query: None,

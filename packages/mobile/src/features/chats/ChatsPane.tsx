@@ -1,17 +1,25 @@
-import type { ChatSummary } from "@nodex/mobile-protocol";
-import { useMemo } from "react";
+import type { ChatShelf, ChatSummary } from "@nodex/mobile-protocol";
+import { useEffect, useMemo, useState } from "react";
 import { LegendList } from "@legendapp/list/react-native";
-import { Alert, RefreshControl, View } from "react-native";
+import { RefreshControl, View } from "react-native";
 
 import { useRootNavigation } from "../../navigation/types";
-import { useChats } from "../../runtime";
+import { useChats, useConnection } from "../../runtime";
+import { useChatSettlement } from "../chat/chat-settlement";
+import { showActions } from "../../ui/action-sheet";
 import { setArchived } from "../chat/chat-archive";
-import { useHomeState } from "../home/home-state";
 import { cn } from "../../ui/cn";
 import { insetPadding, type ContentInsets } from "../../ui/ComposerLayout";
 import { formatAge } from "../../ui/format";
-import { Icon } from "../../ui/icons";
-import { Button, EmptyState, SectionLabel, StatusDot, Tap, Txt } from "../../ui/primitives";
+import {
+  Button,
+  EmptyState,
+  IconButton,
+  SectionLabel,
+  StatusDot,
+  Tap,
+  Txt,
+} from "../../ui/primitives";
 import { useColor } from "../../ui/tokens";
 import { useNow } from "../../ui/use-now";
 import { chatListRows, chatStatusTone, type ChatListRow } from "./chat-sections";
@@ -29,25 +37,38 @@ const ChatRow = ({ chat, now }: { readonly chat: ChatSummary; readonly now: numb
   const line = asking
     ? (chat.attention ?? "Waiting for you")
     : (STATUS_WORDS[chat.status] ?? chat.preview);
-  // Whoever may manage a chat archives it from the list as well as from the chat.
-  const offerArchive = () =>
-    Alert.alert(chat.title, undefined, [
-      { text: "Archive", onPress: () => setArchived(chat.sessionId, true) },
-      { text: "Cancel", style: "cancel" },
+  const changeSettlement = useChatSettlement();
+  const settled = chat.settledAt !== null;
+  const when = settled && !chat.archived ? chat.settledAt : chat.activityAt;
+  const toggle = () => void changeSettlement(chat.sessionId, { settled: !settled });
+  const archive = () => setArchived(chat.sessionId, true);
+  const label = settled ? "Reopen chat" : "Settle chat";
+  const offerActions = () =>
+    showActions(chat.title, [
+      { text: label, onPress: toggle },
+      ...(chat.canManage ? [{ text: "Archive", onPress: archive }] : []),
     ]);
+  const live = useConnection().status === "connected";
   const restorable = chat.archived && chat.canManage;
   return (
     <Tap
       className="flex-row gap-2.5 px-4 py-3"
       pressedClassName="active:bg-surface-2"
       onPress={() => navigation.navigate("Chat", { sessionId: chat.sessionId, title: chat.title })}
-      {...(chat.canManage && !chat.archived
-        ? {
-            onLongPress: offerArchive,
-            accessibilityActions: [{ name: "archive", label: "Archive" }],
-            onAccessibilityAction: offerArchive,
-          }
-        : {})}
+      onLongPress={live && !chat.archived ? offerActions : undefined}
+      accessibilityActions={
+        live && !chat.archived
+          ? [
+              { name: "settlement", label },
+              ...(chat.canManage ? [{ name: "archive", label: "Archive" }] : []),
+            ]
+          : undefined
+      }
+      onAccessibilityAction={({ nativeEvent }) => {
+        if (!live || chat.archived) return;
+        if (nativeEvent.actionName === "settlement") toggle();
+        if (nativeEvent.actionName === "archive" && chat.canManage) archive();
+      }}
     >
       <View className="h-[23px] w-2 items-center justify-center">
         {tone ? <StatusDot tone={tone} /> : chat.unread ? <StatusDot tone="accent" /> : null}
@@ -57,14 +78,21 @@ const ChatRow = ({ chat, now }: { readonly chat: ChatSummary; readonly now: numb
           <Txt className={cn("flex-1", chat.unread && "font-semibold")} numberOfLines={1}>
             {chat.title}
           </Txt>
-          {chat.activityAt ? (
-            <Txt className="text-xs text-ink-3">{formatAge(chat.activityAt, now)}</Txt>
-          ) : null}
+          {when ? <Txt className="text-xs text-ink-3">{formatAge(when, now)}</Txt> : null}
         </View>
         <Txt className={cn("text-sm", asking ? "text-warning" : "text-ink-3")} numberOfLines={2}>
           {chat.projectName && !asking ? `${chat.projectName} · ${line}` : line}
         </Txt>
       </View>
+      {live && settled && !chat.archived ? (
+        <IconButton
+          className="self-center"
+          name="undo"
+          size={18}
+          label={`Reopen ${chat.title}`}
+          onPress={toggle}
+        />
+      ) : null}
       {restorable ? (
         <Button
           compact
@@ -78,28 +106,6 @@ const ChatRow = ({ chat, now }: { readonly chat: ChatSummary; readonly now: numb
   );
 };
 
-/** Opens the archived chats, or returns from them to the rest. */
-const ArchivedToggle = ({ archived }: { readonly archived: boolean }) => {
-  const setChatsArchived = useHomeState((state) => state.setChatsArchived);
-  return (
-    <View>
-      <Tap
-        className="flex-row items-center gap-2.5 px-4 py-3"
-        pressedClassName="active:bg-surface-2"
-        accessibilityLabel={archived ? "Back to chats" : "Archived chats"}
-        onPress={() => setChatsArchived(!archived)}
-      >
-        <View className="w-2 items-center">
-          <Icon name={archived ? "chevronLeft" : "archive"} size={16} color="ink-3" />
-        </View>
-        <Txt className="flex-1 text-sm text-ink-2">{archived ? "Chats" : "Archived"}</Txt>
-        {archived ? null : <Icon name="chevronRight" size={16} color="ink-3" />}
-      </Tap>
-      {archived ? <SectionLabel className="px-4 pb-0.5 pt-1">Archived</SectionLabel> : null}
-    </View>
-  );
-};
-
 const rowKey = (row: ChatListRow): string =>
   row.type === "header" ? `header:${row.id}` : row.chat.sessionId;
 
@@ -107,23 +113,31 @@ const rowKey = (row: ChatListRow): string =>
 export const ChatsPane = ({
   query,
   insets,
+  shelf = "open",
 }: {
   readonly query: string;
+  readonly shelf?: ChatShelf;
   readonly insets: ContentInsets;
 }) => {
-  const archived = useHomeState((state) => state.chatsArchived);
-  const chats = useChats({ ...(query ? { query } : {}), ...(archived ? { archived } : {}) });
-  const rows = useMemo(() => chatListRows(chats.items, { archived }), [archived, chats.items]);
+  const [debounced, setDebounced] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => setDebounced(query.trim()), 200);
+    return () => clearTimeout(timer);
+  }, [query]);
+  const chats = useChats({ query: debounced || undefined, shelf });
+  const rows = useMemo(() => chatListRows(chats.items, shelf), [shelf, chats.items]);
   const refreshColor = useColor("ink-3");
   const now = useNow();
   if (rows.length === 0) {
-    if (chats.loading) return <View className="flex-1" />;
     return (
       <View className="flex-1" style={insetPadding(insets)}>
-        <ArchivedToggle archived={archived} />
-        {query ? (
+        {chats.loading ? null : chats.error ? (
+          <EmptyState icon="warning" title="Couldn’t load chats" detail={chats.error} />
+        ) : query ? (
           <EmptyState icon="search" title="No chats match" />
-        ) : archived ? (
+        ) : shelf === "settled" ? (
+          <EmptyState icon="check" title="No settled chats" />
+        ) : shelf === "archived" ? (
           <EmptyState icon="archive" title="No archived chats" />
         ) : (
           <EmptyState icon="chat" title="No chats yet" detail="Chats in this Space appear here." />
@@ -139,7 +153,6 @@ export const ChatsPane = ({
       estimatedItemSize={64}
       getItemType={(row) => row.type}
       keyExtractor={rowKey}
-      ListHeaderComponent={<ArchivedToggle archived={archived} />}
       keyboardDismissMode="on-drag"
       keyboardShouldPersistTaps="handled"
       onEndReached={chats.hasMore ? chats.loadMore : undefined}

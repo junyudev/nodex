@@ -1,4 +1,4 @@
-import type { ChatStatus, ChatSummary } from "@nodex/mobile-protocol";
+import type { ChatShelf, ChatStatus, ChatSummary } from "@nodex/mobile-protocol";
 
 export type ChatSectionId = "attention" | "working" | "recent";
 
@@ -23,13 +23,13 @@ const sectionOf = (chat: ChatSummary): ChatSectionId => {
 /**
  * Orders the list by what the person should look at first. Within a section the Host's recency order
  * stands, and an empty section has no header; a list with only recent chats needs no header at all.
- * Archived chats wait for no one, so their list is one run in the Host's order.
+ * History keeps the Host’s order, including the Member’s own settlement times.
  */
 export const chatListRows = (
   chats: readonly ChatSummary[],
-  { archived = false }: { readonly archived?: boolean } = {},
+  shelf: ChatShelf = "open",
 ): readonly ChatListRow[] => {
-  if (archived) return chats.map((chat) => ({ type: "chat", chat }));
+  if (shelf !== "open") return chats.map((chat) => ({ type: "chat", chat }));
   const sections: Record<ChatSectionId, ChatSummary[]> = { attention: [], working: [], recent: [] };
   for (const chat of chats) sections[sectionOf(chat)].push(chat);
   const onlyRecent = sections.attention.length === 0 && sections.working.length === 0;

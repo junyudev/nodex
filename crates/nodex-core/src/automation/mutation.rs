@@ -3617,6 +3617,7 @@ mod tests {
                     order: None,
                     projectless_only: None,
                     exclude_drafts: Some(true),
+                    lifecycle: None,
                     chat_list_only,
                     project_id: None,
                     query: None,

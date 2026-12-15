@@ -36,14 +36,14 @@ describe("enterSpace", () => {
   beforeEach(() => useHomeState.setState({ space: "space-a" }));
 
   it("drops the search and filters that narrowed the last Space's lists", () => {
-    useHomeState.setState({ filter: "processed", search: "export", chatsArchived: true });
+    useHomeState.setState({ filter: "processed", search: "export" });
     state().enterSpace("space-b");
-    expect(state()).toMatchObject({ filter: "inbox", search: null, chatsArchived: false });
+    expect(state()).toMatchObject({ filter: "inbox", search: null });
   });
 
   it("keeps them while the Space stays the same", () => {
-    useHomeState.setState({ filter: "processed", search: "export", chatsArchived: true });
+    useHomeState.setState({ filter: "processed", search: "export" });
     state().enterSpace("space-a");
-    expect(state()).toMatchObject({ filter: "processed", search: "export", chatsArchived: true });
+    expect(state()).toMatchObject({ filter: "processed", search: "export" });
   });
 });

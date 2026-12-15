@@ -126,6 +126,7 @@ export const projectChatRow = (
     unread: row.task.session.unread,
     pinned: row.task.session.pinned,
     archived: entry.archived,
+    settledAt: row.task.session.settled_at ?? null,
     activityAt: row.task.session.activity_at,
     canSend: entry.binding?.kind === "runtime" && !entry.archived,
     canManage: row.task.session.can_manage,
@@ -335,13 +336,14 @@ export const makeMobileCatalog = Effect.gen(function* () {
       const query = input.query?.trim();
       if ((query?.length ?? 0) > 200 || (input.after?.length ?? 0) > 4096)
         return yield* Effect.fail(invalid("The chat search or cursor is too long."));
-      const archived = input.archived ?? false;
+      const archived = input.shelf === "archived";
+      const lifecycle = input.shelf === "archived" ? undefined : input.shelf;
       const first = input.first ?? 50;
       const ranked = yield* Effect.gen(function* () {
         if (!query) return null;
         const scope = JSON.stringify([
           query,
-          archived,
+          input.shelf,
           input.projectId ?? null,
           input.projectId === null,
         ]);
@@ -350,7 +352,7 @@ export const makeMobileCatalog = Effect.gen(function* () {
             capabilityUnavailable("Chat search is unavailable on this Host."),
           );
         const ids = yield* search.value
-          .rankSessionIds({ query, archived, projectId: input.projectId })
+          .rankSessionIds({ query, archived, lifecycle, projectId: input.projectId })
           .pipe(Effect.mapError(listUnavailable));
         const page = rankedChatPage(ids, scope, input.after, first);
         if (!page)
@@ -365,7 +367,8 @@ export const makeMobileCatalog = Effect.gen(function* () {
           .read({
             kind: "session_window",
             archived,
-            order: "conversation",
+            lifecycle,
+            order: lifecycle === "settled" ? "settlement" : "conversation",
             // A new chat no message has started yet is a Composer on a desktop, not a conversation.
             exclude_drafts: true,
             chat_list_only: ranked === null,

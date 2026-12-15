@@ -15,6 +15,7 @@ import {
   useProjects,
   type LocalImage,
 } from "../../runtime";
+import { showActions } from "../../ui/action-sheet";
 import { BarControl } from "../../ui/BarControl";
 import { cn } from "../../ui/cn";
 import { ComposerLayout } from "../../ui/ComposerLayout";
@@ -149,7 +150,7 @@ const HomeTitle = () => {
   );
 };
 
-/** The one control the current pane adds: its history, or searching it. */
+/** History opens over Home so going back always returns to the same open chats. */
 const HomeTrailing = () => {
   const mode = useHomeState((state) => state.mode);
   const filter = useHomeState((state) => state.filter);
@@ -169,7 +170,35 @@ const HomeTrailing = () => {
       onPress={() => navigation.navigate("InboxViewPicker")}
     />
   ) : (
-    <IconButton color="ink" label="Search chats" name="search" onPress={() => setSearch("")} />
+    <View className="flex-row">
+      <IconButton
+        color="ink"
+        label="Chat history"
+        name="history"
+        hitSlop={0}
+        className="h-11 w-11"
+        onPress={() =>
+          showActions("Chat history", [
+            {
+              text: "Settled",
+              onPress: () => navigation.navigate("ChatHistory", { shelf: "settled" }),
+            },
+            {
+              text: "Archived",
+              onPress: () => navigation.navigate("ChatHistory", { shelf: "archived" }),
+            },
+          ])
+        }
+      />
+      <IconButton
+        color="ink"
+        label="Search chats"
+        name="search"
+        hitSlop={0}
+        className="h-11 w-11"
+        onPress={() => setSearch("")}
+      />
+    </View>
   );
 };
 
@@ -218,14 +247,8 @@ export const HomeScreen = () => {
   // At the Inbox the pager cannot move for a drag to the right, yet would still claim it. The
   // menu's drag runs beside the pager's, so the pager can never take it away.
   const paging = useNativeGesture({ simultaneousWith: menu.drag, disableReanimated: true });
-  const [debouncedQuery, setDebouncedQuery] = useState("");
   const [starting, setStarting] = useState(false);
   const pager = useRef<ComponentRef<typeof ScrollView>>(null);
-
-  useEffect(() => {
-    const timer = setTimeout(() => setDebouncedQuery((search ?? "").trim()), 200);
-    return () => clearTimeout(timer);
-  }, [search]);
 
   useEffect(() => {
     pager.current?.scrollTo({ x: mode === "inbox" ? 0 : width, animated: true });
@@ -360,7 +383,7 @@ export const HomeScreen = () => {
               <InboxPane insets={insets} />
             </View>
             <View style={{ width }}>
-              <ChatsPane query={debouncedQuery} insets={insets} />
+              <ChatsPane query={search ?? ""} insets={insets} />
             </View>
           </ScrollView>
         </GestureDetector>

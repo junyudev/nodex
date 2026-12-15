@@ -28,6 +28,7 @@ import { Composer } from "../composer/Composer";
 import { ConnectionNotice, spaceUnreachable } from "../home/ConnectionNotice";
 import { EffortPills } from "../pickers/EffortPills";
 import { useChatEffort } from "../pickers/use-chat-effort";
+import { useChatSettlement } from "./chat-settlement";
 import { setArchived } from "./chat-archive";
 import { ChatGallery, ImageStrip, UnavailablePictures, useOpenPicture } from "./ChatImages";
 import { galleryImages, workImagePreview } from "./chat-images";
@@ -269,6 +270,9 @@ export const ChatScreen = ({ route, navigation }: ScreenProps<"Chat">) => {
   const title = chat?.title ?? route.params.title ?? "";
   const subtitle = [chat?.projectName, chat?.state.agentLabel].filter(Boolean).join(" · ");
   // Whoever may manage the chat archives it from here; an archived chat offers its restore below.
+  const changeSettlement = useChatSettlement();
+  const canSettle = live && !!chat && !chat.state.archived && !chat.state.start;
+  const settled = chat?.state.settledAt != null;
   const archivable = live && chat?.state.canManage === true && !chat.state.archived;
 
   useEffect(() => clearChatNotifications(sessionId), [sessionId]);
@@ -279,7 +283,7 @@ export const ChatScreen = ({ route, navigation }: ScreenProps<"Chat">) => {
       // Glass of its own, since the transcript passes right beneath it.
       headerTitle: () => (
         <Glass radius={22}>
-          <View className="h-11 max-w-60 items-center justify-center px-4">
+          <View className="h-11 max-w-48 items-center justify-center px-4">
             <Txt className="text-sm leading-[19px] font-semibold" numberOfLines={1}>
               {title}
             </Txt>
@@ -291,20 +295,37 @@ export const ChatScreen = ({ route, navigation }: ScreenProps<"Chat">) => {
           </View>
         </Glass>
       ),
-      headerRight: archivable
-        ? () => (
-            <BarControl>
-              <IconButton
-                color="ink"
-                label="Archive chat"
-                name="archive"
-                onPress={() => setArchived(sessionId, true)}
-              />
-            </BarControl>
-          )
-        : undefined,
+      headerRight:
+        canSettle || archivable
+          ? () => (
+              <BarControl>
+                <View className="flex-row">
+                  {canSettle ? (
+                    <IconButton
+                      color="ink"
+                      className="h-11 w-11"
+                      hitSlop={0}
+                      label={settled ? "Reopen chat" : "Settle chat"}
+                      name={settled ? "undo" : "check"}
+                      onPress={() => void changeSettlement(sessionId, { settled: !settled })}
+                    />
+                  ) : null}
+                  {archivable ? (
+                    <IconButton
+                      className="h-11 w-11"
+                      hitSlop={0}
+                      color="ink"
+                      label="Archive chat"
+                      name="archive"
+                      onPress={() => setArchived(sessionId, true)}
+                    />
+                  ) : null}
+                </View>
+              </BarControl>
+            )
+          : undefined,
     });
-  }, [archivable, navigation, sessionId, subtitle, title]);
+  }, [archivable, canSettle, changeSettlement, navigation, sessionId, settled, subtitle, title]);
 
   const rows = useMemo(
     () => transcriptRows(chat?.items ?? EMPTY_ITEMS, chat?.state ?? null, live, outbox),

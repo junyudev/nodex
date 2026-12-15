@@ -466,14 +466,14 @@ export const makeMobileInbox = Effect.fn("MobileInbox.make")(function* (
       if (!operationId) return yield* Effect.fail(invalid("The decision identity is invalid."));
       // Core remains the authority for episode admission and receipt replay. Intake commands
       // cannot be used to dismiss a Turn or to treat a Problem id as a Page id.
-      if (decision.type === "turn_accept") {
+      if (decision.type === "turn_accept" || decision.type === "turn_settle") {
         yield* inbox
           .decideTurn({
             operationId,
             pageId,
             episode: decision.episode,
             adviceId: null,
-            decision: { type: "accept" },
+            decision: { type: decision.type === "turn_accept" ? "accept" : "settle" },
           })
           .pipe(refused);
         return { undoToken: null, sessionId: null };

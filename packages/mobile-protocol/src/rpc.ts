@@ -7,6 +7,7 @@ import {
   ChatListSchema,
   ChatPatchOpSchema,
   ChatResponseSchema,
+  ChatShelfSchema,
   ChatSnapshotSchema,
   FileRefSchema,
   HelloSchema,
@@ -20,7 +21,7 @@ import {
 import { PushRegistrationSchema } from "./push";
 
 /** Increment on any change an older peer cannot ignore. A mismatch asks the person to update. */
-export const MOBILE_PROTOCOL_REVISION = 5;
+export const MOBILE_PROTOCOL_REVISION = 6;
 /** Core and native adapters reject a complete frame above this bound. */
 export const MOBILE_MAX_MESSAGE_BYTES = 1024 * 1024;
 
@@ -105,7 +106,8 @@ export const mobileMethods = {
     z.looseObject({
       query: z.string().optional(),
       projectId: z.string().nullable().optional(),
-      archived: z.boolean().optional(),
+      /** Omitted for clients that list every unarchived conversation together. */
+      shelf: ChatShelfSchema.optional(),
       after: cursor,
       first: z.number().int().min(1).max(100).optional(),
     }),
@@ -172,6 +174,10 @@ export const mobileMethods = {
     z.looseObject({}),
   ),
   "chat.markRead": define(z.looseObject({ sessionId: z.string() }), z.looseObject({})),
+  "chat.setSettled": define(
+    z.looseObject({ operationId: z.string(), sessionId: z.string().min(1), settled: z.boolean() }),
+    z.looseObject({}),
+  ),
   "chat.setArchived": define(
     z.looseObject({ sessionId: z.string(), archived: z.boolean() }),
     z.looseObject({}),

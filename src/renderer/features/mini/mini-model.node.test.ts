@@ -30,6 +30,7 @@ const chat = (sessionId: string, fields: Partial<ChatSummary>): ChatSummary => (
   unread: false,
   pinned: false,
   archived: false,
+  settledAt: null,
   activityAt: 1,
   canSend: true,
   canManage: true,

@@ -20,7 +20,9 @@ import { insetPadding, type ContentInsets } from "../../ui/ComposerLayout";
 import { formatStreamTime } from "../../ui/format";
 import { Icon } from "../../ui/icons";
 import { cn } from "../../ui/cn";
-import { Button, Chip, EmptyState, Tap, Txt, lightTap } from "../../ui/primitives";
+import { useChatSettlement } from "../chat/chat-settlement";
+import { showActions } from "../../ui/action-sheet";
+import { Button, Chip, EmptyState, IconButton, Tap, Txt, lightTap } from "../../ui/primitives";
 import { useNow } from "../../ui/use-now";
 import { spaceUnreachable } from "../home/ConnectionNotice";
 import { useHomeState, type ReplyTarget } from "../home/home-state";
@@ -85,46 +87,58 @@ const MessageRow = ({ message, now }: { readonly message: InboxEntry; readonly n
   const { activeHostId } = useHosts();
   const time = formatStreamTime(Date.parse(message.submittedAt), now);
   const chatSessionId = entryChatSession(message);
-  // The row reads as one button, so its decision is also offered as that button's action.
+  // Keep Turn actions outside the row’s navigation button so screen readers can focus each one.
   const view = suggestionView(message);
   const offer =
     view.kind === "offer" && !view.proposal.outdated && proposalSkills(view.proposal).length === 0
       ? view.proposal
       : null;
   const intake = message.rowKind === "intake";
-  const snooze = snoozeLabel(message, new Date(now));
+  const deferred = intake && message.snooze && Date.parse(message.snooze.until) > now;
+  const metadata = [
+    snoozeLabel(message, new Date(now)),
+    intake && !deferred ? time : null,
+    sourceLabel(message),
+    outcomeLabel(message),
+    !brief && (preview.cut || message.bodyTruncated) ? "More" : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   return (
-    <Tap
-      accessibilityActions={
-        offer ? [{ name: "decide", label: proposalAction(offer.action).label }] : undefined
-      }
-      accessibilityHint={chatSessionId ? "Opens its chat" : "Opens the message"}
-      onAccessibilityAction={() => {
-        if (offer) void accept(message.id, offer);
-      }}
-      className="gap-2 px-4 py-3"
-      pressedClassName="active:bg-surface-2"
-      onPress={() =>
-        chatSessionId
-          ? navigation.navigate("Chat", { sessionId: chatSessionId })
-          : navigation.navigate("Message", { pageId: message.id, initial: message })
-      }
-    >
-      <SignatureLine entry={message} time={intake ? null : time} />
-      {headline ? <Txt className="font-medium text-ink">{headline}</Txt> : null}
-      {brief ? (
-        excerpt ? (
-          <Txt className={headline ? "text-ink-2" : "text-ink"} numberOfLines={3}>
-            {excerpt}
-          </Txt>
-        ) : null
-      ) : preview.text ? (
-        <Markdown
-          text={preview.text}
-          selectable={false}
-          actions={{ onOpenChat: (sessionId) => navigation.navigate("Chat", { sessionId }) }}
-        />
-      ) : null}
+    <View className="gap-2 px-4 py-3">
+      <Tap
+        accessibilityActions={
+          offer ? [{ name: "decide", label: proposalAction(offer.action).label }] : undefined
+        }
+        accessibilityHint={chatSessionId ? "Opens its chat" : "Opens the message"}
+        onAccessibilityAction={() => {
+          if (offer) void accept(message.id, offer);
+        }}
+        className="gap-2"
+        pressedClassName="active:bg-surface-2"
+        onPress={() =>
+          chatSessionId
+            ? navigation.navigate("Chat", { sessionId: chatSessionId })
+            : navigation.navigate("Message", { pageId: message.id, initial: message })
+        }
+      >
+        <SignatureLine entry={message} time={intake ? null : time} />
+        {headline ? <Txt className="font-medium text-ink">{headline}</Txt> : null}
+        {brief ? (
+          excerpt ? (
+            <Txt className={headline ? "text-ink-2" : "text-ink"} numberOfLines={3}>
+              {excerpt}
+            </Txt>
+          ) : null
+        ) : preview.text ? (
+          <Markdown
+            text={preview.text}
+            selectable={false}
+            actions={{ onOpenChat: (sessionId) => navigation.navigate("Chat", { sessionId }) }}
+          />
+        ) : null}
+        <SuggestionCard message={message} />
+      </Tap>
       <EntryActions
         entry={message}
         now={now}
@@ -133,26 +147,15 @@ const MessageRow = ({ message, now }: { readonly message: InboxEntry; readonly n
           setReplyTo({ ...target, spaceKey: activeHostId });
         }}
       />
-      <SuggestionCard message={message} />
-      <View className="flex-row items-center gap-1.5">
-        {message.important ? <Icon name="starFilled" size={12} color="warning" /> : null}
-        <Txt className="text-xs text-ink-3" numberOfLines={1}>
-          {[
-            snooze,
-            (message.rowKind === "intake" || message.rowKind === "turn") &&
-            message.snooze &&
-            Date.parse(message.snooze.until) > now
-              ? null
-              : time,
-            sourceLabel(message),
-            outcomeLabel(message),
-            !brief && (preview.cut || message.bodyTruncated) ? "More" : null,
-          ]
-            .filter(Boolean)
-            .join(" · ")}
-        </Txt>
-      </View>
-    </Tap>
+      {message.important || metadata ? (
+        <View className="flex-row items-center gap-1.5">
+          {message.important ? <Icon name="starFilled" size={12} color="warning" /> : null}
+          <Txt className="text-xs text-ink-3" numberOfLines={1}>
+            {metadata}
+          </Txt>
+        </View>
+      ) : null}
+    </View>
   );
 };
 
@@ -285,13 +288,16 @@ export const EntryActions = ({
   entry,
   now,
   onReply,
+  onHandled,
 }: {
   readonly entry: InboxEntry;
   readonly now: number;
   readonly onReply?: (target: ReplyTarget) => void;
+  readonly onHandled?: () => void;
 }) => {
   const navigation = useRootNavigation();
   const decide = useDecide();
+  const changeSettlement = useChatSettlement();
   if (entry.rowKind === "intake" || entry.rowKind === "answer") return null;
   if (entry.rowKind === "problem") {
     const { problem } = entry;
@@ -323,6 +329,21 @@ export const EntryActions = ({
     : null;
   const deferred = entry.snooze !== null && Date.parse(entry.snooze.until) > now;
   const actions = [
+    view.settle && chatSessionId ? (
+      <Chip
+        key="settle"
+        icon="check"
+        label="Settle"
+        accessibilityLabel="Settle chat"
+        onPress={async () => {
+          const done = await changeSettlement(chatSessionId, {
+            settled: true,
+            turn: { pageId: entry.pageId, episode },
+          });
+          if (done) onHandled?.();
+        }}
+      />
+    ) : null,
     deferred ? (
       <Chip
         key="return"
@@ -368,11 +389,36 @@ export const EntryActions = ({
       />
     )),
     reply ? <Chip key="reply" icon="undo" label="Reply" onPress={reply} /> : null,
+    view.markDone ? (
+      <IconButton
+        key="more"
+        name="more"
+        label="More actions"
+        className="h-8 w-8"
+        onPress={() =>
+          showActions(entry.title, [
+            {
+              text: "Mark done",
+              onPress: async () => {
+                const done = await decide(
+                  entry.id,
+                  { type: "turn_accept", episode },
+                  "Marked done",
+                );
+                if (done) onHandled?.();
+              },
+            },
+          ])
+        }
+      />
+    ) : null,
   ].filter(Boolean);
   if (actions.length === 0 && !entry.turn.deliveryError && !view.unavailableReason) return null;
   return (
     <View className="gap-1.5">
-      {actions.length > 0 ? <View className="flex-row flex-wrap gap-2">{actions}</View> : null}
+      {actions.length > 0 ? (
+        <View className="flex-row flex-wrap items-center gap-2">{actions}</View>
+      ) : null}
       {view.unavailableReason ? (
         <Txt className="text-sm text-ink-3">{view.unavailableReason}</Txt>
       ) : null}
