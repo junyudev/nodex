@@ -49,7 +49,6 @@ import {
   OrchestrationV2StoredEvent,
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2ThreadShellSnapshot,
-  OrchestrationV2ThreadStreamItem,
   OrchestrationV2TurnItem,
   OrchestrationV2ProjectedTurnItem,
   ProjectId,
@@ -74,8 +73,8 @@ import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import * as Ref from "effect/Ref";
 import * as Fiber from "effect/Fiber";
+import * as FiberMap from "effect/FiberMap";
 import * as NodeSqliteClient from "@nodex/runtime-shared/nodeSqliteClient";
 import {
   agentRuntimeRequestClass,
@@ -174,8 +173,12 @@ import {
 import { resolveClaudeHomePath } from "../provider/Drivers/ClaudeHome.ts";
 import { mergeProviderInstanceEnvironment } from "@nodex/provider-core/server/instanceEnvironment";
 import * as Environment from "../environment/ServerEnvironment.ts";
-import { buildBoundedThreadStreamSnapshot } from "../orchestration-v2/ThreadStream.ts";
+import {
+  buildBoundedThreadStreamSnapshot,
+  encodeBoundedThreadStreamSnapshot,
+} from "../orchestration-v2/ThreadStream.ts";
 import { makeObservedEventDelivery } from "./ObservedEvents.ts";
+import { Readers } from "./Readers.ts";
 import {
   assertPublicWirePayloadBudget,
   projectTurnItemForDetail,
@@ -932,6 +935,16 @@ const AgentRequest = Schema.Union([
     }),
   ),
   request("events.unobserve", Schema.Struct({ subscriptionId: Schema.String })),
+  request(
+    "readers.grant",
+    Schema.Struct({
+      grantId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128)),
+      tokenHash: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)),
+      origin: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
+    }),
+  ),
+  request("readers.revoke", Schema.Struct({ grantId: Schema.String })),
+  request("readers.activity", Schema.Struct({})),
   request("runtime.identity", Schema.Struct({})),
   request("shutdown", Schema.Struct({})),
 ]);
@@ -952,11 +965,6 @@ const encodeThreadShell = Schema.encodeEffect(
     ),
   ),
 );
-const encodeSnapshotJson = Schema.encodeEffect(Schema.toCodecJson(OrchestrationV2ThreadStreamItem));
-const encodeSnapshot = (snapshot: OrchestrationV2ThreadStreamItem) =>
-  encodeSnapshotJson(snapshot).pipe(
-    Effect.flatMap((encoded) => Effect.try(() => assertPublicWirePayloadBudget(encoded))),
-  );
 const encodeHistory = Schema.encodeEffect(Schema.toCodecJson(OrchestrationV2ThreadHistoryPage));
 const encodeItem = Schema.encodeEffect(Schema.toCodecJson(Schema.NullOr(OrchestrationV2TurnItem)));
 const encodeTimeline = Schema.encodeEffect(
@@ -1025,6 +1033,16 @@ export const readIdentity = Effect.gen(function* () {
     lastSequence: yield* eventSink.latestSequence(),
   } satisfies AgentRuntimeIdentity;
 });
+
+/**
+ * Who sent a request: the Host over its private pipe, or a window over its reader. Observations
+ * a request opens deliver only to its client and end when the client's observations close.
+ */
+export interface AgentRuntimeClient {
+  readonly notify: (notification: AgentRuntimeNotification) => Effect.Effect<void>;
+  /** Open observations by the request id that opened them. */
+  readonly observations: FiberMap.FiberMap<string>;
+}
 
 /** Validates commands once at the transport boundary and only exposes bounded reads. */
 export const make = Effect.fn("AgentRuntime.makeService")(function* (
@@ -1199,15 +1217,12 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
       ...(nativeSessionId === undefined ? {} : { nativeSessionId }),
     });
   });
-  const subscriptions = yield* Ref.make<ReadonlyMap<string, Fiber.Fiber<void>>>(new Map());
-  const unobserve = Effect.fn("AgentRuntime.unobserve")(function* (id: string) {
-    const fiber = yield* Ref.modify(subscriptions, (current) => {
-      const next = new Map(current);
-      next.delete(id);
-      return [current.get(id), next];
-    });
-    if (fiber !== undefined) yield* Fiber.interrupt(fiber);
-  });
+  // Host observations live as long as the process.
+  const hostClient: AgentRuntimeClient = {
+    notify,
+    observations: yield* FiberMap.make<string>().pipe(Scope.provide(processScope)),
+  };
+  const readers = yield* Readers;
 
   const readThreadAttachment = yield* makeThreadAttachmentReader;
 
@@ -1282,6 +1297,7 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
 
   const execute = Effect.fn("AgentRuntime.executeRequest")(function* (
     input: typeof AgentRequest.Type,
+    client: AgentRuntimeClient,
   ) {
     switch (input.method) {
       case "thread.message-admit":
@@ -2155,7 +2171,7 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
           requiredRequestId: input.method === "thread.control" ? input.input.requestId : undefined,
           userTurnLimit: THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
         });
-        return yield* encodeSnapshot(
+        return yield* encodeBoundedThreadStreamSnapshot(
           buildBoundedThreadStreamSnapshot({
             ...snapshot,
             compactTurnItems: true,
@@ -2421,13 +2437,19 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
         return yield* readRootActivity(input.input).pipe(
           Effect.provideService(SqlClient.SqlClient, sql),
         );
+      case "readers.grant":
+        return yield* readers.grant(input.input);
+      case "readers.revoke":
+        return { revoked: yield* readers.revoke(input.input.grantId) };
+      case "readers.activity":
+        return { open: yield* readers.open };
       case "events.unobserve": {
-        yield* unobserve(input.input.subscriptionId);
+        yield* FiberMap.remove(client.observations, input.input.subscriptionId);
         return { unsubscribed: true };
       }
       case "execution.observe":
       case "events.observe": {
-        yield* unobserve(input.id);
+        yield* FiberMap.remove(client.observations, input.id);
         const afterSequence = input.input.afterSequence ?? (yield* eventSink.latestSequence());
         const treeLead =
           input.method === "events.observe" && input.input.subagentTree
@@ -2478,7 +2500,7 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
             const changedRoots = new Map<string, number>();
             for (const event of events) {
               if (event.event.type === "run.updated" || event.event.type === "thread.deleted")
-                yield* notify({
+                yield* client.notify({
                   type: "execution.lifecycle",
                   subscriptionId: input.id,
                   runtimeGeneration: identity.runtimeGeneration,
@@ -2502,7 +2524,7 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
             }
             // One compact change per root and burst; readers point-read the root's activity.
             for (const [rootThreadId, sequence] of changedRoots)
-              yield* notify({ type: "activity", rootThreadId, sequence });
+              yield* client.notify({ type: "activity", rootThreadId, sequence });
           });
         const observe = makeObservedEventDelivery(
           input.id,
@@ -2543,7 +2565,7 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
                       (event.type === "thread.metadata-updated" && event.threadId === treeLead)
                     ) {
                       const notification = yield* observe(stored);
-                      if (notification !== null) yield* notify(notification);
+                      if (notification !== null) yield* client.notify(notification);
                       return;
                     }
                     // Queue controls update the carrying Run while the task stays pending.
@@ -2566,13 +2588,13 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
                       stored,
                       (yield* encodeOverviewItem(subagent)) as AgentSubagentOverviewItem,
                     );
-                    if (notification !== null) yield* notify(notification);
+                    if (notification !== null) yield* client.notify(notification);
                   }),
                 ),
               );
-        const fiber = yield* consume.pipe(
+        yield* consume.pipe(
           Effect.catchCause((cause) =>
-            notify({
+            client.notify({
               type: "event.error",
               subscriptionId: input.id,
               message: String(cause),
@@ -2580,21 +2602,27 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
           ),
           // Deliveries outlive the read that opened them, so they never hold its foreground lane.
           NodeSqliteClient.backgroundReads,
-          Effect.forkIn(processScope),
+          FiberMap.run(client.observations, input.id, { startImmediately: false }),
         );
-        yield* Ref.update(subscriptions, (current) => new Map(current).set(input.id, fiber));
         return { subscribed: true, subscriptionId: input.id, afterSequence };
       }
     }
   });
 
-  const handle = Effect.fn("AgentRuntime.handleRequest")(function* (value: unknown) {
+  const handle = Effect.fn("AgentRuntime.handleRequest")(function* (
+    value: unknown,
+    client: AgentRuntimeClient,
+  ) {
     const input = yield* decodeRequest(value);
-    return yield* execute(input);
+    return yield* execute(input, client);
   });
   return {
     identity,
-    handle: Effect.fn("AgentRuntime.request")(function* (value: unknown) {
+    /** Requests without a client come from the Host. */
+    handle: Effect.fn("AgentRuntime.request")(function* (
+      value: unknown,
+      client: AgentRuntimeClient = hostClient,
+    ) {
       const envelope =
         value !== null && typeof value === "object"
           ? (value as { readonly method?: unknown; readonly class?: unknown })
@@ -2603,8 +2631,8 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
         envelope.method,
         agentRuntimeRequestClass(envelope.class),
       )
-        ? NodeSqliteClient.foregroundReads(handle(value))
-        : handle(value);
+        ? NodeSqliteClient.foregroundReads(handle(value, client))
+        : handle(value, client);
       const task = yield* work.pipe(Effect.forkIn(processScope));
       const result = Fiber.join(task);
       // Cancellable requests follow both request and process lifetimes; durable commands survive

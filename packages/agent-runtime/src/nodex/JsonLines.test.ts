@@ -1,6 +1,6 @@
 import { Readable } from "node:stream";
 import { describe, expect, it } from "vitest";
-import { jsonLines } from "./JsonLines.ts";
+import { encodeJsonLine, encodePayloadJson, jsonLines } from "./JsonLines.ts";
 
 const collect = async (chunks: ReadonlyArray<Uint8Array | string>) => {
   const lines: string[] = [];
@@ -20,5 +20,18 @@ describe("JSON Lines", () => {
     const bytes = new TextEncoder().encode('{"a":"é"}\r\n{"b":1}\n{"c":2}');
     const split = [bytes.slice(0, 7), bytes.slice(7, 14), bytes.slice(14)];
     expect(await collect(split)).toEqual(['{"a":"é"}', '{"b":1}', '{"c":2}']);
+  });
+
+  it("writes a frame carrying an encoded payload exactly as it serializes", () => {
+    const payload = { text: 'a\u2028b "é"', nested: [{ at: new Date(0) }], skipped: undefined };
+    const frame = { id: "7", success: true, missing: undefined, output: payload };
+    const expected = `${JSON.stringify(frame)}\n`;
+    expect(Buffer.byteLength(encodePayloadJson(payload))).toBe(
+      Buffer.byteLength(JSON.stringify(payload)),
+    );
+    expect(encodeJsonLine(frame)).toBe(expected);
+    expect(encodeJsonLine({ ...frame, output: [payload] })).toBe(
+      `${JSON.stringify({ ...frame, output: [payload] })}\n`,
+    );
   });
 });

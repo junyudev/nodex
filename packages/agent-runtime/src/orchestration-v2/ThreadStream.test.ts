@@ -7,14 +7,18 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
 } from "@nodex/runtime-contracts";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@effect/vitest";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import { boundedSnapshotProjection } from "@nodex/runtime-shared/orchestrationV2BoundedSnapshot";
 
 import {
   buildBoundedThreadStreamSnapshot,
   decideThreadResume,
+  encodeBoundedThreadStreamSnapshot,
   isThreadReplayRawPayloadSafe,
   threadReplayEncodedBytes,
   THREAD_RESUME_MAX_RAW_PAYLOAD_BYTES,
@@ -71,7 +75,7 @@ function timelineProjection(itemCount: number): OrchestrationV2ThreadProjection 
       projectId: "project-stream-test",
       title: "Thread stream test",
       providerInstanceId: "codex",
-      modelSelection: null,
+      modelSelection: { instanceId: "codex", model: "gpt-5" },
       runtimeMode: "full-access",
       interactionMode: "default",
       branch: null,
@@ -113,23 +117,27 @@ function timelineProjection(itemCount: number): OrchestrationV2ThreadProjection 
 }
 
 describe("decideThreadResume", () => {
-  it.each([false, true])(
+  it.effect.each([false, true])(
     "refuses an oversized control envelope instead of bypassing the public budget (compact %s)",
-    (compactTurnItems) => {
-      const projection = timelineProjection(1);
-      const source = {
-        ...projection,
-        thread: { ...projection.thread, title: "x".repeat(2 * 1_048_576) },
-      };
-      expect(() =>
-        buildBoundedThreadStreamSnapshot({
-          snapshotSequence: 1,
-          projection: source,
-          compactTurnItems,
-        }),
-      ).toThrow("snapshot transport budget");
-      expect(source.thread.title.length).toBe(2 * 1_048_576);
-    },
+    (compactTurnItems) =>
+      Effect.gen(function* () {
+        const projection = timelineProjection(1);
+        const source = {
+          ...projection,
+          thread: { ...projection.thread, title: "x".repeat(2 * 1_048_576) },
+        };
+        const refused = yield* encodeBoundedThreadStreamSnapshot(
+          buildBoundedThreadStreamSnapshot({
+            snapshotSequence: 1,
+            projection: source,
+            compactTurnItems,
+          }),
+        ).pipe(Effect.exit);
+        expect(Exit.isFailure(refused) ? String(Cause.squash(refused.cause)) : "").toContain(
+          "snapshot transport budget",
+        );
+        expect(source.thread.title.length).toBe(2 * 1_048_576);
+      }),
   );
   it("replays when the gap is zero", () => {
     expect(

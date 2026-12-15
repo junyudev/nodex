@@ -22,14 +22,28 @@ notifications to stdout. Diagnostics use stderr. The public contract is
 its persisted identity, process generation, database path and credential-protected loopback MCP
 endpoint. Recovery completes before readiness and command admission.
 
+Windows of the Host's personal Space read chats over the reader route `/reader` on the same
+loopback HTTP server; [`src/nodex/ReaderProtocol.ts`](src/nodex/ReaderProtocol.ts) is its
+contract. The Host grants a window with `readers.grant`: a grant id, the SHA-256 of a 256-bit
+token and the window's exact origin, answered with the reader's address. `readers.revoke` ends a
+grant and closes its readers; grants live in memory and end with the process. A reader presents
+its token in its first frame within five seconds, from the granted `Origin`, and is welcomed with
+the Runtime identity. It may then request only the reads `READER_METHODS` lists. They default to
+`interactive`, share each class's running slots with the Host's requests and wait in the
+reader's own bounded queue, so readers never crowd the Host's commands out of theirs. Any other
+frame closes the reader. Observations a reader opens deliver only to it and end when it closes.
+`readers.activity` counts connected readers; the Host treats a connected reader as work and keeps
+the process running.
+
 `thread.snapshot` reads the bounded SQL history window and emits a compact wire
 projection with cursor and omission markers. `thread.history` follows an opaque
 cursor. `thread.item` hydrates one item's bounded detail, verifying captured ancestry for inherited
 fork items. `thread.item.full` returns the explicitly requested canonical item for copy/export,
 up to the single-response budget of 15 MiB. Event observations carry
 wire-projected updates, so large tool output is fetched on demand. File changes keep each file's
-diff and measured line counts on the wire; a diff past the per-item budget is withheld whole. There is no
-public full-transcript snapshot operation.
+path, operation and measured line counts on the wire and mark `outputOmitted` when they withhold
+diffs; `thread.item` returns the diffs, withholding whole any diff past the per-item budget. There
+is no public full-transcript snapshot operation.
 
 Tool-result pictures and typed audio are read through `thread.attachment` at
 `tool-result:<contentIndex>`. The timeline withholds the output body. Bounded detail

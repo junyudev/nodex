@@ -6,6 +6,7 @@ import { HttpRouter } from "effect/http";
 import * as DesktopToolsHttp from "../desktopTools/Http.ts";
 import * as Mcp from "./Mcp.ts";
 import * as Runtime from "./Runtime.ts";
+import { Readers } from "./Readers.ts";
 import * as HostTools from "./HostTools.ts";
 import * as Projection from "../orchestration-v2/ProjectionStore.ts";
 import * as Sessions from "../mcp/McpSessionRegistry.ts";
@@ -18,9 +19,10 @@ import type { AgentRuntimeConfiguration } from "./Interface.ts";
 /** Loopback transport and session credentials share one process Scope with the engine. */
 export const layer = (configuration: AgentRuntimeConfiguration) => {
   const engine = Runtime.layerEngine(configuration);
-  const routes = Layer.merge(
+  const routes = Layer.mergeAll(
     HostTools.layer(configuration).pipe(Layer.provide(Mcp.layer)),
     DesktopToolsHttp.layer,
+    Readers.routes,
   ).pipe(
     Layer.provide(Projection.layer),
     Layer.provide(engine),
@@ -28,6 +30,7 @@ export const layer = (configuration: AgentRuntimeConfiguration) => {
     Layer.provide(ProviderAdapters.layerFromProviderInstanceRegistry.pipe(Layer.provide(engine))),
   );
   return HttpRouter.serve(routes, { disableLogger: true }).pipe(
+    Layer.provideMerge(Readers.layer),
     Layer.provideMerge(engine),
     Layer.provideMerge(
       Sessions.layerWithToolNames([
@@ -43,6 +46,8 @@ export const layer = (configuration: AgentRuntimeConfiguration) => {
         host: "127.0.0.1",
         port: 0,
         gracefulShutdownTimeout: 0,
+        // Only window readers upgrade, and they send small read requests.
+        websocket: { maxPayload: 1024 * 1024 },
       }),
     ),
   );

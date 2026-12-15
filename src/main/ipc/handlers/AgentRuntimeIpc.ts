@@ -28,7 +28,11 @@ import {
   safeSendToWebContents,
 } from "../../ipc-safe-send";
 import { ElectronIpc } from "../../platform/electron/ElectronIpc";
-import { isTrustedAppRendererIpcSender } from "../../app-renderer-ipc-authorization";
+import {
+  isTrustedAppRendererIpcSender,
+  trustedAppRendererOrigin,
+} from "../../app-renderer-ipc-authorization";
+import * as ReaderGrants from "../../agent-runtime/AgentRuntimeReaderGrants";
 import { WindowRuntime } from "../../window-runtime/WindowRuntime";
 import {
   AgentRuntimeWorkId,
@@ -70,6 +74,7 @@ export const live = Layer.effectDiscard(
     const callbacks = yield* ScopedCallbackRuntime;
     const ownerScope = yield* Effect.scope;
     const ledger = yield* AgentRuntimeWorkLedger;
+    const readers = yield* ReaderGrants.make;
     const watchers = new Map<
       string,
       { readonly sender: IpcMainInvokeEvent["sender"]; readonly scope: Scope.Closeable }
@@ -189,6 +194,23 @@ export const live = Layer.effectDiscard(
     );
     yield* ipc.handleQuery("agent-runtime:connection:read", (event) =>
       authorize(event).pipe(Effect.andThen(activity.connection)),
+    );
+    // Space routing reaches this only from personal Space windows; a team Space's Host has none.
+    yield* ipc.handleQuery("agent-runtime:reader:grant", (event) =>
+      authorize(event).pipe(
+        Effect.andThen(
+          Effect.gen(function* () {
+            const origin = trustedAppRendererOrigin(
+              event.senderFrame?.url ?? "",
+              config.rendererUrl,
+            );
+            // The outgoing document must not reacquire a grant while its replacement loads.
+            if (origin === null || windows.resolveRendererGeneration(event.sender.id) === null)
+              return yield* new AgentRuntimeIpcError({ operation: "reader-origin" });
+            return yield* readers.grant(event.sender, origin);
+          }),
+        ),
+      ),
     );
     yield* ipc.handlePlainCommand("agent-runtime:session:launch", (event, value) =>
       handle(event, Inputs.AgentRuntimeLaunchSchema, value, application.launch),

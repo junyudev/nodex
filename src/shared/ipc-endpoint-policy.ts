@@ -107,6 +107,7 @@ type QueryEndpointPolicy =
   | "agent-runtime:activity:read"
   | "work:host-status"
   | "agent-runtime:connection:read"
+  | "agent-runtime:reader:grant"
   | "agent-runtime:session:read"
   | "agent-runtime:session:control"
   | "agent-runtime:session:inspect"

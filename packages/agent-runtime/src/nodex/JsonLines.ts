@@ -23,5 +23,40 @@ export async function* jsonLines(
   if (pending.length > 0) yield pending.endsWith("\r") ? pending.slice(0, -1) : pending;
 }
 
+// Payloads are immutable once encoded, so the text measured for a budget is the text sent.
+const encodedPayloads = new WeakMap<object, string>();
+
+const rememberedJson = (value: unknown): string | undefined =>
+  value !== null && typeof value === "object" ? encodedPayloads.get(value) : undefined;
+
+/**
+ * Compact JSON for a payload a frame will carry as one of its fields. The text is remembered, so
+ * `encodeJsonLine` splices it into the frame rather than serializing the payload again; the
+ * payload must not change afterwards.
+ */
+export function encodePayloadJson(value: unknown): string {
+  const remembered = rememberedJson(value);
+  if (remembered !== undefined) return remembered;
+  const text = JSON.stringify(value);
+  if (value !== null && typeof value === "object") encodedPayloads.set(value, text);
+  return text;
+}
+
 /** One record as the Runtime writes it to its host: compact JSON and a line feed. */
-export const encodeJsonLine = (value: unknown): string => `${JSON.stringify(value)}\n`;
+export const encodeJsonLine = (value: unknown): string => {
+  if (
+    value === null ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    "toJSON" in value ||
+    !Object.values(value).some((field) => rememberedJson(field) !== undefined)
+  )
+    return `${JSON.stringify(value)}\n`;
+  // The same members JSON.stringify writes, in its order, with encoded payloads spliced in.
+  const members: string[] = [];
+  for (const [key, field] of Object.entries(value)) {
+    const text = rememberedJson(field) ?? (JSON.stringify(field) as string | undefined);
+    if (text !== undefined) members.push(`${JSON.stringify(key)}:${text}`);
+  }
+  return `{${members.join(",")}}\n`;
+};

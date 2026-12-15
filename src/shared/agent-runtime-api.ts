@@ -499,6 +499,15 @@ export interface AgentRuntimeIpcApi {
     args: [];
     result: AgentRuntimeConnectionState;
   };
+  /**
+   * This window's direct reader for chats of its personal Space, started on demand. One grant
+   * serves the window's document for one Runtime generation; ask again after the connection
+   * changes. Windows of other Spaces are refused.
+   */
+  "agent-runtime:reader:grant": {
+    args: [];
+    result: import("@nodex/agent-runtime/reader-protocol").ReaderGrant;
+  };
   "agent-runtime:session:launch": {
     args: [input: AgentRuntimeLaunch];
     result: AgentRuntimeLaunchResult;
