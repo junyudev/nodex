@@ -5,7 +5,14 @@ import { createCommandKeymapState } from "../../../shared/command-keybindings";
 import { customizeItemKey, type CustomizeItem } from "@/features/plugins/customize-navigation";
 import { CustomizeItemOpenerContext } from "./customize-item-opener-context";
 import type { FileSearchScope, FileSearchMatch } from "../../../shared/file-search";
-import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  type ComponentProps,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   NodexDialog as Dialog,
   NodexDialogContent as DialogContent,
@@ -96,32 +103,16 @@ function isMacPlatform(): boolean {
   return typeof navigator !== "undefined" && navigator.platform.toUpperCase().includes("MAC");
 }
 
-export function CommandPalette({
-  open,
-  openTriggerTick,
-  initialMode = "root",
-  initialQuery,
-  projects,
-  activeProjectId,
-  recentPageSessions,
-  commandContext,
-  commandHandlers,
-  customizeResults,
-  spaceCommands,
-  onOpenChange,
-  onOpenPage,
-  onOpenChat,
-  fileSearchScope = null,
-  onOpenFile,
-  onOpenTextMatch,
-  priorityFolders,
-  onOpenSettingsSection,
-}: CommandPaletteProps) {
-  const intl = useIntl();
-  const openCustomizeItem = useContext(CustomizeItemOpenerContext);
-  const offeredComponents = useOfferedAppComponentIds(open && onOpenSettingsSection !== undefined);
-  const isMac = isMacPlatform();
-  const theme = useCommandPaletteTheme();
+export function CommandPalette(props: CommandPaletteProps) {
+  const {
+    open,
+    openTriggerTick,
+    initialMode = "root",
+    initialQuery,
+    onOpenChange,
+    fileSearchScope = null,
+  } = props;
+  useEffect(() => configureInteractivePageSearch(), []);
   const [mode, setMode] = useState<CommandMenuMode>(initialMode);
   const contextScopeKey = JSON.stringify([fileSearchScope?.hostId, fileSearchScope?.roots]);
   const [workspaceSelection, setWorkspaceSelection] = useState<{
@@ -177,8 +168,96 @@ export function CommandPalette({
     flushSync(() => onOpenChange(false));
     snapshot?.restore();
   };
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen, details) => {
+        if (!nextOpen && details.reason === "escape" && surfaceRef.current?.isComposing()) {
+          details.cancel();
+          return;
+        }
+        if (!nextOpen && surfaceRef.current?.dismissNested()) {
+          details.cancel();
+          return;
+        }
+        if (nextOpen) onOpenChange(true);
+        else close();
+      }}
+    >
+      <DialogContent
+        unstyledContent
+        showCloseButton={false}
+        overlayClassName="bg-black/[0.1333]"
+        initialFocus={false}
+        finalFocus={false}
+        className="command-menu-dialog top-[max(calc(16px/var(--codex-window-zoom,1)),calc((100vh/var(--codex-window-zoom,1)-var(--command-menu-height))/2))] w-[min(768px,calc(92vw/var(--codex-window-zoom,1)))] max-w-none translate-y-0 border-none bg-transparent p-0 shadow-none [--command-menu-height:calc(min(440px,max(120px,90vh/var(--codex-window-zoom,1)-64px))+64px)]"
+      >
+        <DialogTitle className="sr-only">
+          <FormattedMessage
+            id="workbench.commandPalette.title"
+            defaultMessage={"Command palette"}
+          />
+        </DialogTitle>
+        <CommandPaletteContents
+          palette={props}
+          ref={surfaceRef}
+          mode={mode}
+          initialQuery={openingQuery}
+          onQueryChange={(query) => {
+            lastQuery.current = query;
+          }}
+          workspaceSelection={workspaceSelectionForContext}
+          onWorkspaceSelectionChange={(selection) =>
+            setWorkspaceSelection((current) => ({
+              ...current,
+              override:
+                selection.kind === "context"
+                  ? null
+                  : { contextKey: contextScopeKey, scope: selection.scope },
+            }))
+          }
+          onChangeMode={setMode}
+          onRequestClose={close}
+        />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Keep the query and focus in the host. The mounted dialog owns its searchable commands. */
+function CommandPaletteContents({
+  palette,
+  ...surface
+}: { palette: CommandPaletteProps } & Pick<
+  ComponentProps<typeof CommandPaletteSurface>,
+  | "ref"
+  | "mode"
+  | "initialQuery"
+  | "onQueryChange"
+  | "workspaceSelection"
+  | "onWorkspaceSelectionChange"
+  | "onChangeMode"
+  | "onRequestClose"
+>) {
+  const {
+    open,
+    recentPageSessions,
+    commandContext,
+    commandHandlers,
+    customizeResults,
+    spaceCommands,
+    onOpenPage,
+    onOpenChat,
+    onOpenFile,
+    onOpenTextMatch,
+    onOpenSettingsSection,
+  } = palette;
+  const intl = useIntl();
+  const openCustomizeItem = useContext(CustomizeItemOpenerContext);
+  const offeredComponents = useOfferedAppComponentIds(open && onOpenSettingsSection !== undefined);
+  const isMac = isMacPlatform();
+  const theme = useCommandPaletteTheme();
   const recentPageIds = [...new Set(recentPageSessions.map((session) => session.pageId))];
-  useEffect(() => configureInteractivePageSearch(), []);
   const commandKeymapState =
     commandContext.commandKeymapState ?? createCommandKeymapState({}, isMac ? "macOS" : "windows");
   const customizeResultsById = new Map(
@@ -225,10 +304,6 @@ export function CommandPalette({
     ...(spaceCommands?.commands ?? []),
   ];
 
-  const handleChangeMode = (nextMode: CommandMenuMode) => {
-    setMode(nextMode);
-  };
-
   const handleExecute = (item: PaletteItem, query: string) => {
     if (item.kind === "file") {
       onOpenFile?.(item.file, item.hostId);
@@ -266,65 +341,17 @@ export function CommandPalette({
   };
 
   return (
-    <Dialog
+    <CommandPaletteSurface
+      {...surface}
       open={open}
-      onOpenChange={(nextOpen, details) => {
-        if (!nextOpen && details.reason === "escape" && surfaceRef.current?.isComposing()) {
-          details.cancel();
-          return;
-        }
-        if (!nextOpen && surfaceRef.current?.dismissNested()) {
-          details.cancel();
-          return;
-        }
-        if (nextOpen) onOpenChange(true);
-        else close();
-      }}
-    >
-      <DialogContent
-        unstyledContent
-        showCloseButton={false}
-        overlayClassName="bg-black/[0.1333]"
-        initialFocus={false}
-        finalFocus={false}
-        className="command-menu-dialog top-[max(calc(16px/var(--codex-window-zoom,1)),calc((100vh/var(--codex-window-zoom,1)-var(--command-menu-height))/2))] w-[min(768px,calc(92vw/var(--codex-window-zoom,1)))] max-w-none translate-y-0 border-none bg-transparent p-0 shadow-none [--command-menu-height:calc(min(440px,max(120px,90vh/var(--codex-window-zoom,1)-64px))+64px)]"
-      >
-        <DialogTitle className="sr-only">
-          <FormattedMessage
-            id="workbench.commandPalette.title"
-            defaultMessage={"Command palette"}
-          />
-        </DialogTitle>
-        <CommandPaletteSurface
-          ref={surfaceRef}
-          open={open}
-          openTriggerTick={openTriggerTick}
-          mode={mode}
-          initialQuery={openingQuery}
-          onQueryChange={(query) => {
-            lastQuery.current = query;
-          }}
-          fileSearchScope={fileSearchScope}
-          workspaceSelection={workspaceSelectionForContext}
-          onWorkspaceSelectionChange={(selection) =>
-            setWorkspaceSelection((current) => ({
-              ...current,
-              override:
-                selection.kind === "context"
-                  ? null
-                  : { contextKey: contextScopeKey, scope: selection.scope },
-            }))
-          }
-          priorityFolders={priorityFolders}
-          commands={[...commands, theme.parentCommand]}
-          projects={projects}
-          activeProjectId={activeProjectId}
-          recentPageIds={recentPageIds}
-          onChangeMode={handleChangeMode}
-          onRequestClose={close}
-          onExecute={handleExecute}
-        />
-      </DialogContent>
-    </Dialog>
+      openTriggerTick={palette.openTriggerTick}
+      projects={palette.projects}
+      activeProjectId={palette.activeProjectId}
+      priorityFolders={palette.priorityFolders}
+      fileSearchScope={palette.fileSearchScope}
+      commands={[...commands, theme.parentCommand]}
+      recentPageIds={recentPageIds}
+      onExecute={handleExecute}
+    />
   );
 }

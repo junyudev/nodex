@@ -67,8 +67,6 @@ const CHAT_TAB_ACTIONS_TRIGGER_CLASS =
 function ThreadStageHeaderComponent({ model, actions, provider }: ThreadStageHeaderProps) {
   const intl = useIntl();
   const { variant, paneMove } = useThreadStageHeaderSlot();
-  const router = useNodexReferenceRouter();
-  const keymap = useResolvedCommandKeymapState();
   const [menuOpen, setMenuOpen] = useState(false);
   // Reminder presets are relative to when the menu opens.
   const [menuOpenedAt, setMenuOpenedAt] = useState(() => new Date());
@@ -82,30 +80,14 @@ function ThreadStageHeaderComponent({ model, actions, provider }: ThreadStageHea
   const [forking, setForking] = useState(false);
   const forkInFlight = useRef(false);
   const pendingModal = useRef<(() => void) | null>(null);
-  const canRenameThread = Boolean(model.threadId && actions.onRequestRenameThread);
-  const canArchiveThread = Boolean(model.threadId && actions.onArchiveThread);
-  const canTogglePin = Boolean(model.threadId && actions.onToggleThreadPin);
-  const canSetSnooze = Boolean(model.threadId && actions.onSetThreadSnooze);
-  const canForkThread = Boolean(model.threadId && actions.onForkThread);
-  const canClearContext = Boolean(model.threadId && actions.onClearContext);
-  const opensSubagents = provider?.controls?.subagents === true;
-  const canOpenNativeTasks = Boolean(
-    model.threadId &&
-    (provider?.controls?.nativeTaskDetails || opensSubagents) &&
-    actions.onOpenSubagentsPanel,
-  );
-  const hasRuntimeActions = canOpenNativeTasks || Boolean(provider?.diagnostics);
-
-  const handleAction = useCallback(
-    async (action: (() => void | Promise<void>) | undefined, failureTitle: string) => {
-      if (!action) return;
-      try {
-        await action();
-      } catch (error) {
-        toastFailure(failureTitle, error);
-      }
-    },
-    [],
+  // Each identifier or working directory supplies a Copy action, even in read-only Chats.
+  const showThreadActions = Boolean(
+    model.threadId ||
+    model.sessionId ||
+    model.cwd ||
+    (model.showSideChatAction && actions.onOpenSideChat) ||
+    provider?.diagnostics ||
+    paneMove,
   );
   const snoozeChat = (snoozedUntil: string) =>
     void handleAction(
@@ -117,6 +99,167 @@ function ThreadStageHeaderComponent({ model, actions, provider }: ThreadStageHea
     );
   const customSnooze = useCustomSnoozeHandoff(snoozeChat);
 
+  const forkThread = (target: "local" | "newWorktree") => {
+    if (forkInFlight.current) return;
+    forkInFlight.current = true;
+    setForking(true);
+    void handleAction(
+      () =>
+        runWithCleanup(
+          async () => {
+            await actions.onForkThread?.(target);
+          },
+          {
+            cleanup: () => {
+              forkInFlight.current = false;
+              setForking(false);
+            },
+          },
+        ),
+      intl.formatMessage({
+        id: "conversation.stageHeader.forkFailed",
+        defaultMessage: "Couldn’t fork the conversation",
+      }),
+    );
+  };
+  const actionsMenu = showThreadActions ? (
+    <NodexDropdownMenu
+      open={menuOpen}
+      onOpenChange={handleMenuOpenChange}
+      finalFocus={() => {
+        if (customSnooze.handOff()) return true;
+        if (!pendingModal.current) return true;
+        const showDiagnostics = pendingModal.current;
+        pendingModal.current = null;
+        showDiagnostics();
+        return false;
+      }}
+      align="start"
+      sideOffset={2}
+      contentWidth="menu"
+      motion="none"
+      triggerTooltipContent={intl.formatMessage({
+        id: "conversation.stageHeader.actions",
+        defaultMessage: "Chat actions",
+      })}
+      triggerButton={
+        <button
+          type="button"
+          data-state={menuOpen ? "open" : "closed"}
+          className={
+            variant === "chat-tab"
+              ? CHAT_TAB_ACTIONS_TRIGGER_CLASS
+              : cn(
+                  TOOLBAR_BUTTON_BASE_CLASS,
+                  TOOLBAR_BUTTON_GHOST_CLASS,
+                  CONVERSATION_HEADER_CONTROL_CLASS,
+                  "shrink-0",
+                )
+          }
+          aria-label={intl.formatMessage({
+            id: "conversation.stageHeader.actions",
+            defaultMessage: "Chat actions",
+          })}
+        >
+          <ChatActionsIcon className={variant === "chat-tab" ? "icon-2xs" : undefined} />
+        </button>
+      }
+    >
+      <ChatActionItems
+        model={model}
+        actions={actions}
+        provider={provider}
+        menuOpenedAt={menuOpenedAt}
+        forking={forking}
+        forkThread={forkThread}
+        snoozeChat={snoozeChat}
+        onCustomSnooze={customSnooze.request}
+        afterClose={(show) => {
+          pendingModal.current = show;
+        }}
+      />
+    </NodexDropdownMenu>
+  ) : null;
+
+  const queueLabel = provider?.admissionQueue ? (
+    <QueuedRunStatus queue={provider.admissionQueue} />
+  ) : null;
+  if (variant === "chat-tab")
+    return (
+      <>
+        {queueLabel}
+        {actionsMenu}
+      </>
+    );
+
+  return (
+    <div className="flex w-full min-w-0 items-center gap-2 electron:h-toolbar extension:py-row-y">
+      <span
+        data-testid="thread-stage-title"
+        className="inline-flex min-w-[2ch] flex-1 items-center overflow-hidden px-1.75 font-sans text-sm leading-5 text-token-foreground electron:font-[510]"
+      >
+        <span className="min-w-0 truncate">{presentSessionTitle(model.title, intl)}</span>
+        {model.threadId && model.subagentName ? (
+          <span className="ms-1 inline-flex min-w-0 max-w-1/2 shrink-0 items-center gap-1 font-medium">
+            <SubagentAvatar seed={model.threadId} className="icon-2xs" />
+            <span className="truncate">{model.subagentName}</span>
+          </span>
+        ) : null}
+      </span>
+      {queueLabel}
+      {actionsMenu}
+    </div>
+  );
+}
+
+async function handleAction(
+  action: (() => void | Promise<void>) | undefined,
+  failureTitle: string,
+) {
+  if (!action) return;
+  try {
+    await action();
+  } catch (error) {
+    toastFailure(failureTitle, error);
+  }
+}
+
+/** Build shortcuts and time-relative actions only while the menu is mounted. */
+function ChatActionItems({
+  model,
+  actions,
+  provider,
+  menuOpenedAt,
+  forking,
+  forkThread,
+  snoozeChat,
+  onCustomSnooze,
+  afterClose,
+}: ThreadStageHeaderProps & {
+  menuOpenedAt: Date;
+  forking: boolean;
+  forkThread: (target: "local" | "newWorktree") => void;
+  snoozeChat: (until: string) => void;
+  onCustomSnooze: () => void;
+  afterClose: (show: () => void) => void;
+}) {
+  const intl = useIntl();
+  const { paneMove } = useThreadStageHeaderSlot();
+  const router = useNodexReferenceRouter();
+  const keymap = useResolvedCommandKeymapState();
+  const opensSubagents = provider?.controls?.subagents === true;
+  const canOpenNativeTasks = Boolean(
+    model.threadId &&
+    (provider?.controls?.nativeTaskDetails || opensSubagents) &&
+    actions.onOpenSubagentsPanel,
+  );
+  const hasRuntimeActions = canOpenNativeTasks || Boolean(provider?.diagnostics);
+  const canRenameThread = Boolean(model.threadId && actions.onRequestRenameThread);
+  const canArchiveThread = Boolean(model.threadId && actions.onArchiveThread);
+  const canTogglePin = Boolean(model.threadId && actions.onToggleThreadPin);
+  const canSetSnooze = Boolean(model.threadId && actions.onSetThreadSnooze);
+  const canForkThread = Boolean(model.threadId && actions.onForkThread);
+  const canClearContext = Boolean(model.threadId && actions.onClearContext);
   const handleCopyText = useCallback(async (value: string | null, successMessage: string) => {
     if (!value) return;
     try {
@@ -171,29 +314,6 @@ function ThreadStageHeaderComponent({ model, actions, provider }: ThreadStageHea
     canArchive: canArchiveThread,
   });
 
-  const forkThread = (target: "local" | "newWorktree") => {
-    if (forkInFlight.current) return;
-    forkInFlight.current = true;
-    setForking(true);
-    void handleAction(
-      () =>
-        runWithCleanup(
-          async () => {
-            await actions.onForkThread?.(target);
-          },
-          {
-            cleanup: () => {
-              forkInFlight.current = false;
-              setForking(false);
-            },
-          },
-        ),
-      intl.formatMessage({
-        id: "conversation.stageHeader.forkFailed",
-        defaultMessage: "Couldn’t fork the conversation",
-      }),
-    );
-  };
   const handlers: Record<string, () => void> = {
     [actionIds.rename]: () => actions.onRequestRenameThread?.(),
     [actionIds.togglePin]: () =>
@@ -315,11 +435,7 @@ function ThreadStageHeaderComponent({ model, actions, provider }: ThreadStageHea
             value={shortcut}
           >
             {model.snoozedUntil ? item.submenu.slice(0, 3).map(renderItem) : null}
-            <SnoozeMenuItems
-              now={menuOpenedAt}
-              onChoose={snoozeChat}
-              onCustom={customSnooze.request}
-            />
+            <SnoozeMenuItems now={menuOpenedAt} onChoose={snoozeChat} onCustom={onCustomSnooze} />
           </NodexDropdownSummarySubmenuItem>
         );
       }
@@ -353,52 +469,8 @@ function ThreadStageHeaderComponent({ model, actions, provider }: ThreadStageHea
   const actionGroups = [identity, newWork, organization, copy, windows].filter(
     (group) => group.length,
   );
-  const showThreadActions =
-    actionGroups.length > 0 || archive.length > 0 || hasRuntimeActions || Boolean(paneMove);
-
-  const actionsMenu = showThreadActions ? (
-    <NodexDropdownMenu
-      open={menuOpen}
-      onOpenChange={handleMenuOpenChange}
-      finalFocus={() => {
-        if (customSnooze.handOff()) return true;
-        if (!pendingModal.current) return true;
-        const showDiagnostics = pendingModal.current;
-        pendingModal.current = null;
-        showDiagnostics();
-        return false;
-      }}
-      align="start"
-      sideOffset={2}
-      contentWidth="menu"
-      motion="none"
-      triggerTooltipContent={intl.formatMessage({
-        id: "conversation.stageHeader.actions",
-        defaultMessage: "Chat actions",
-      })}
-      triggerButton={
-        <button
-          type="button"
-          data-state={menuOpen ? "open" : "closed"}
-          className={
-            variant === "chat-tab"
-              ? CHAT_TAB_ACTIONS_TRIGGER_CLASS
-              : cn(
-                  TOOLBAR_BUTTON_BASE_CLASS,
-                  TOOLBAR_BUTTON_GHOST_CLASS,
-                  CONVERSATION_HEADER_CONTROL_CLASS,
-                  "shrink-0",
-                )
-          }
-          aria-label={intl.formatMessage({
-            id: "conversation.stageHeader.actions",
-            defaultMessage: "Chat actions",
-          })}
-        >
-          <ChatActionsIcon className={variant === "chat-tab" ? "icon-2xs" : undefined} />
-        </button>
-      }
-    >
+  return (
+    <>
       {actionGroups.map((group, index) => (
         <Fragment key={group[0]?.id}>
           {index > 0 ? <NodexDropdownSeparator /> : null}
@@ -437,7 +509,7 @@ function ThreadStageHeaderComponent({ model, actions, provider }: ThreadStageHea
         <NodexDropdownItem
           leftSlot={<ChatIcon className={menuIconClassName} />}
           onSelect={() => {
-            pendingModal.current = () => {
+            afterClose(() => {
               void handleAction(
                 actions.onOpenSubagentsPanel,
                 opensSubagents
@@ -450,7 +522,7 @@ function ThreadStageHeaderComponent({ model, actions, provider }: ThreadStageHea
                       defaultMessage: "Couldn’t open tasks",
                     }),
               );
-            };
+            });
           }}
         >
           {opensSubagents
@@ -462,12 +534,7 @@ function ThreadStageHeaderComponent({ model, actions, provider }: ThreadStageHea
         </NodexDropdownItem>
       ) : null}
       {provider?.diagnostics ? (
-        <NativeStatusMenuItem
-          read={provider.diagnostics}
-          onSelect={(show) => {
-            pendingModal.current = show;
-          }}
-        />
+        <NativeStatusMenuItem read={provider.diagnostics} onSelect={afterClose} />
       ) : null}
       {archive.length > 0 ? (
         <>
@@ -477,37 +544,7 @@ function ThreadStageHeaderComponent({ model, actions, provider }: ThreadStageHea
           {archive.map(renderItem)}
         </>
       ) : null}
-    </NodexDropdownMenu>
-  ) : null;
-
-  const queueLabel = provider?.admissionQueue ? (
-    <QueuedRunStatus queue={provider.admissionQueue} />
-  ) : null;
-  if (variant === "chat-tab")
-    return (
-      <>
-        {queueLabel}
-        {actionsMenu}
-      </>
-    );
-
-  return (
-    <div className="flex w-full min-w-0 items-center gap-2 electron:h-toolbar extension:py-row-y">
-      <span
-        data-testid="thread-stage-title"
-        className="inline-flex min-w-[2ch] flex-1 items-center overflow-hidden px-1.75 font-sans text-sm leading-5 text-token-foreground electron:font-[510]"
-      >
-        <span className="min-w-0 truncate">{presentSessionTitle(model.title, intl)}</span>
-        {model.threadId && model.subagentName ? (
-          <span className="ms-1 inline-flex min-w-0 max-w-1/2 shrink-0 items-center gap-1 font-medium">
-            <SubagentAvatar seed={model.threadId} className="icon-2xs" />
-            <span className="truncate">{model.subagentName}</span>
-          </span>
-        ) : null}
-      </span>
-      {queueLabel}
-      {actionsMenu}
-    </div>
+    </>
   );
 }
 
