@@ -728,6 +728,83 @@ fn a_changed_automation_requeues_the_same_trigger_with_a_new_generation_and_poli
             .is_err()
     );
 }
+
+fn latest_occurrence(module: &AutomationModule, id: &str) -> AutomationOccurrence {
+    let history = module
+        .read(
+            &context(),
+            ModuleReadRequest {
+                contract_version: AUTOMATION_CONTRACT_VERSION,
+                read: AutomationRead::AutomationHistory {
+                    automation_id: id.into(),
+                    include_archived: false,
+                    window: Default::default(),
+                },
+            },
+        )
+        .unwrap();
+    let AutomationReadValue::AutomationHistory { mut window } = history.value else {
+        panic!("event history")
+    };
+    window.items.remove(0)
+}
+
+#[test]
+fn a_shared_event_without_an_execution_record_keeps_its_match_but_is_not_live() {
+    let w = setup();
+    automation(&w, "one", AutomationMode::Run);
+    automation(&w, "two", AutomationMode::Run);
+    event(&w, 1);
+    let request = pending(&w).remove(0);
+    begin(&w, &request);
+    apply(&w.module, "submit", submit(&request, true));
+
+    let module = AutomationModule::new("profile-1", "library-1", &w.kernel);
+    let assert_running = |running| {
+        let AutomationReadValue::AutomationAttention { items, .. } = module
+            .read(
+                &context(),
+                ModuleReadRequest {
+                    contract_version: AUTOMATION_CONTRACT_VERSION,
+                    read: AutomationRead::AutomationAttention,
+                },
+            )
+            .unwrap()
+            .value
+        else {
+            panic!("automation attention")
+        };
+        assert_eq!(items.len(), 2);
+        assert!(items.iter().all(|item| item.running == running));
+    };
+    let starting = latest_occurrence(&module, "two");
+    assert_eq!(starting.outcome, AutomationOccurrenceOutcome::Starting);
+    assert_running(true);
+
+    // Earlier event decisions started Page work without recording an Automation run.
+    module
+        .apply(
+            &context(),
+            ModuleApplyRequest {
+                contract_version: AUTOMATION_CONTRACT_VERSION,
+                operation_id: "remove-execution-record".into(),
+                store_epoch: StoreEpoch("epoch-1".into()),
+                intent: AutomationIntent::DeleteRun {
+                    run_id: starting.runs[0].run_id.clone(),
+                    expected_revision: 1,
+                },
+            },
+        )
+        .unwrap();
+    for id in ["one", "two"] {
+        let item = latest_occurrence(&module, id);
+        assert_eq!(item.outcome, AutomationOccurrenceOutcome::Matched);
+        assert_eq!(item.reason.as_deref(), Some("CI failed on this Project"));
+        assert_eq!(item.page_id, starting.page_id);
+    }
+    assert_running(false);
+}
+
 #[test]
 fn equivalent_matched_actions_start_once_and_later_followed_events_are_never_assessed() {
     let w = setup();
@@ -1260,25 +1337,8 @@ fn follow_updates_wait_for_automation_launch_admission_and_cannot_wake_a_rejecte
         }
         assert!(settle("settle-start").problem_opened.is_none());
         assert!(settle("repeat-settlement").problem_opened.is_none());
-        let history = || {
-            AutomationModule::new("profile-1", "library-1", &w.kernel)
-                .read(
-                    &context(),
-                    ModuleReadRequest {
-                        contract_version: AUTOMATION_CONTRACT_VERSION,
-                        read: AutomationRead::AutomationHistory {
-                            automation_id: "automation".into(),
-                            include_archived: false,
-                            window: Default::default(),
-                        },
-                    },
-                )
-                .unwrap()
-        };
-        let AutomationReadValue::AutomationHistory { window } = history().value else {
-            panic!("event history")
-        };
-        let item = &window.items[0];
+        let module = AutomationModule::new("profile-1", "library-1", &w.kernel);
+        let item = latest_occurrence(&module, "automation");
         assert_eq!(item.trigger, AutomationTriggerKind::Event);
         assert_eq!(item.matched, Some(true));
         assert_eq!(item.runs[0].session_id.as_ref(), Some(&launch.session_id));
@@ -1312,10 +1372,7 @@ fn follow_updates_wait_for_automation_launch_admission_and_cannot_wake_a_rejecte
                     "personStopped":false,"stalled":false,"progressFingerprint":null,"progressSince":0
                 })).unwrap(),
             });
-            let AutomationReadValue::AutomationHistory { window } = history().value else {
-                panic!("event settlement")
-            };
-            let item = &window.items[0];
+            let item = latest_occurrence(&module, "automation");
             assert_eq!(item.outcome, AutomationOccurrenceOutcome::Failed);
             assert_eq!(
                 item.failure.as_ref().unwrap().code,

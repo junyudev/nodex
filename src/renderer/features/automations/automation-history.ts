@@ -57,6 +57,7 @@ export const AUTOMATION_OUTCOME_LABELS: Record<AutomationOccurrenceOutcome, Mess
       id: "automations.automationHistory.outcomeWithdrawn",
       defaultMessage: "Withdrawn",
     },
+    matched: { id: "automations.automationHistory.outcomeMatched", defaultMessage: "Matched" },
     not_matched: {
       id: "automations.automationHistory.outcomeNotMatched",
       defaultMessage: "Not matched",
@@ -255,8 +256,12 @@ function formatOutcomeDetail(
       return intl.formatMessage(DETAILS.stoppedByYou);
     case "withdrawn":
       return intl.formatMessage(DETAILS.withdrawn);
+    case "matched":
     case "not_matched":
-      return occurrence.reason?.trim() || intl.formatMessage(AUTOMATION_OUTCOME_LABELS.not_matched);
+      return (
+        occurrence.reason?.trim() ||
+        intl.formatMessage(AUTOMATION_OUTCOME_LABELS[occurrence.outcome])
+      );
     case "dry_run":
       return occurrence.reason?.trim() || intl.formatMessage(DETAILS.wouldHaveStarted);
   }

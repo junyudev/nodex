@@ -1108,6 +1108,11 @@ fn occurrence_outcome(
         "held" => Waiting,
         "withdrawn" => Withdrawn,
         "skipped" => Skipped,
+        // Event admission creates its run atomically. Older Page launches recorded
+        // only the match, whereas a clock dispatch can still be awaiting its lease.
+        "admitted" if item.trigger == AutomationTriggerKind::Event && item.runs.is_empty() => {
+            Matched
+        }
         "admitted" if has(AutomationRunState::Running) => Running,
         "admitted" if has(AutomationRunState::Starting) => Starting,
         "admitted" if has(AutomationRunState::Stopped) => Stopped,
@@ -1148,7 +1153,10 @@ fn read_attention(
   SELECT a.automation_id,COALESCE(u.runs,'[]'),
    EXISTS(SELECT 1 FROM automation_decisions d JOIN automation_decisions action
       ON action.dispatch_id=CASE WHEN d.mode='dry_run' THEN d.dispatch_id ELSE COALESCE(json_extract(d.assessment_json,'$.action_decision_id'),d.dispatch_id) END
-      WHERE d.automation_id=a.automation_id AND action.status='admitted')
+      WHERE d.automation_id=a.automation_id AND action.status='admitted'
+        AND (action.trigger<>'event' OR EXISTS(
+          SELECT 1 FROM automation_execution_runs r WHERE r.dispatch_id=action.dispatch_id
+            AND r.state IN ('starting','running'))))
     OR EXISTS(SELECT 1 FROM automation_execution_runs r WHERE r.automation_id=a.automation_id AND r.state IN ('starting','running')),
    p.id,json_extract(p.evidence_json,'$.failure'),p.consecutive_failures,p.last_failure_at_ms,
    sum(COALESCE(json_array_length(u.runs),0)) OVER ()

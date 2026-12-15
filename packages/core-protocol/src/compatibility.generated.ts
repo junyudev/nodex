@@ -25,7 +25,7 @@ export const CORE_CLIENT_REQUIREMENTS = {
     },
     {
       "module": "automation",
-      "contract_version": 19
+      "contract_version": 20
     },
     {
       "module": "store_administration",

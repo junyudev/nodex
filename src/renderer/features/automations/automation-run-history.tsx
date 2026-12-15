@@ -111,6 +111,7 @@ const OUTCOME_TONE: Record<AutomationOccurrenceOutcome, string> = {
   failed: "text-danger",
   skipped: "text-token-text-tertiary",
   withdrawn: "text-token-text-tertiary",
+  matched: "text-token-text-secondary",
   not_matched: "text-token-text-tertiary",
   dry_run: "text-token-text-secondary",
 };
@@ -130,6 +131,7 @@ export function OccurrenceGlyph({
     case "did_not_start":
     case "failed":
       return <DeniedCircleIcon className={glyph} />;
+    case "matched":
     case "reported":
       return <CircleDotIcon className={glyph} />;
     case "waiting":

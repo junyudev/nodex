@@ -2500,6 +2500,7 @@ export type AutomationOccurrenceOutcome =
   | "failed"
   | "skipped"
   | "withdrawn"
+  | "matched"
   | "not_matched"
   | "dry_run";
 

@@ -379,8 +379,10 @@ The selected Automation shows its condition, action, schedule, target, its readi
 and its Runs: one row per occurrence, newest first, with time, how it began (the record's title
 for a script-started run), its outcome and a line saying why it failed, what it reported, or what
 it did. Outcomes are waiting, starting,
-running, reported, quiet, stopped, didn't start, failed, skipped, withdrawn, not matched and
-dry run. A failed row opens in place with its stage, whether a chat began, attempts, the
+running, reported, quiet, stopped, didn't start, failed, skipped, withdrawn, matched, not matched
+and dry run. When an admitted GitHub event has no execution record, history shows **Matched**
+and the reason for the match. It does not count as running. A failed row opens in place with
+its stage, whether a chat began, attempts, the
 original error and the fix, plus Run again; the newest failure starts open. A scheduled run
 Nodex only reached after its time says it caught up. Streaks of quiet runs or unmatched events
 fold into one row, except the newest run. All, Reported and Failed filter the list. Cron runs
