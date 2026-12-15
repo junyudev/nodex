@@ -1979,7 +1979,7 @@ export interface components {
             readonly trigger: components["schemas"]["AutomationTriggerKind"];
         };
         /** @enum {string} */
-        readonly AutomationOccurrenceOutcome: "waiting" | "starting" | "running" | "reported" | "quiet" | "stopped" | "did_not_start" | "failed" | "skipped" | "withdrawn" | "not_matched" | "dry_run";
+        readonly AutomationOccurrenceOutcome: "waiting" | "starting" | "running" | "reported" | "quiet" | "stopped" | "did_not_start" | "failed" | "skipped" | "withdrawn" | "matched" | "not_matched" | "dry_run";
         /** @description The record a script-triggered occurrence began with. */
         readonly AutomationOccurrenceRecord: {
             readonly id: string;

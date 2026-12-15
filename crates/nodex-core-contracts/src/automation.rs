@@ -6,7 +6,7 @@ use crate::agent::AgentBackendBinding;
 use crate::collection::{CollectionWindow, CollectionWindowRequest};
 use crate::{ModuleMutationReceipt, ModuleName, VersionedModuleContract};
 
-pub const AUTOMATION_CONTRACT_VERSION: u32 = 19;
+pub const AUTOMATION_CONTRACT_VERSION: u32 = 20;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -417,6 +417,8 @@ pub enum AutomationOccurrenceOutcome {
     Failed,
     Skipped,
     Withdrawn,
+    /// The event matched, but no execution record survives to establish its outcome.
+    Matched,
     NotMatched,
     DryRun,
 }

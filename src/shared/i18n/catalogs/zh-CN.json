@@ -602,6 +602,7 @@
   "automations.automationHistory.outcomeDidNotStart": "没能开始",
   "automations.automationHistory.outcomeDryRun": "试运行",
   "automations.automationHistory.outcomeFailed": "运行失败",
+  "automations.automationHistory.outcomeMatched": "条件匹配",
   "automations.automationHistory.outcomeNotMatched": "条件不匹配",
   "automations.automationHistory.outcomeQuiet": "静默完成",
   "automations.automationHistory.outcomeReported": "有报告",
