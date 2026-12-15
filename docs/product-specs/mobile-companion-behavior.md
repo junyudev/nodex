@@ -155,6 +155,7 @@ Inbox that Space has, the other linked Spaces, and Settings.
   applies to that message alone and takes the message along. `Snoozed` offers one hour, three hours, the next
   9:00 AM at least three hours away, and Monday at 9:00 AM of the following week.
   Duplicate times appear once. Decisions that can be undone offer `Undo` for a few seconds.
+  At the end of the Inbox or a chat, the newest message and its actions stay above the Undo prompt.
   On a team Space, its host starts the chat with your authority, even while your laptop is closed.
 - A chat started from a message opens once its host has started it. Until then the message shows
   it starting. If it cannot start, the message keeps its reason in the Inbox, on every Device:

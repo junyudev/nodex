@@ -1,8 +1,7 @@
 import type { AgentEffort } from "@nodex/mobile-protocol";
 import { ScrollView } from "react-native";
 
-import { cn } from "../../ui/cn";
-import { Tap, Txt, lightTap } from "../../ui/primitives";
+import { Chip, lightTap } from "../../ui/primitives";
 
 /**
  * How hard a model reasons, as one line of choices beside whatever they belong to: a Composer's
@@ -23,35 +22,24 @@ export const EffortPills = ({
     accessibilityLabel="Reasoning effort"
     accessibilityRole="radiogroup"
     className="shrink grow-0"
-    contentContainerClassName="gap-1"
+    contentContainerClassName="gap-1.5"
     keyboardShouldPersistTaps="handled"
     showsHorizontalScrollIndicator={false}
   >
     {efforts.map((effort) => {
       const chosen = effort.id === selected;
       return (
-        <Tap
+        <Chip
           key={effort.id}
+          label={effort.label}
+          selected={chosen}
           accessibilityRole="radio"
           accessibilityState={{ checked: chosen }}
-          className={cn(
-            "h-8 items-center justify-center rounded-full px-3",
-            chosen ? "bg-ink" : "bg-fill",
-          )}
           onPress={() => {
             lightTap();
             onChoose(effort.id);
           }}
-        >
-          <Txt
-            className={cn(
-              "text-[14px] leading-[18px]",
-              chosen ? "font-medium text-surface" : "text-ink-2",
-            )}
-          >
-            {effort.label}
-          </Txt>
-        </Tap>
+        />
       );
     })}
   </ScrollView>

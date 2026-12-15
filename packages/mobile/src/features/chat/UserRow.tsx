@@ -75,7 +75,7 @@ export const UserRow = memo(function UserRow({
       {"kind" in content ? <UnavailablePictures pictures={content.unavailableImages} /> : null}
       {content.text ? (
         // A message reads as its desktop shows it: a Page or chat it mentions by its name.
-        <View className="rounded-[22px] bg-surface-3 px-4 py-2.5">
+        <View className="rounded-[20px] bg-message px-4 py-2.5">
           <Markdown text={content.text} />
         </View>
       ) : null}

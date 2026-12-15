@@ -54,11 +54,18 @@ const Segment = ({
     <Tap
       accessibilityRole="tab"
       accessibilityState={{ selected: active }}
-      className={cn("h-9 flex-row items-center gap-1 rounded-full px-3.5", active && "bg-fill")}
+      className={cn(
+        "h-9 flex-row items-center gap-1 rounded-full px-3.5",
+        active && "bg-accent-soft",
+      )}
       pressedClassName=""
       onPress={() => setMode(mode)}
     >
-      <Txt className={cn("text-sm font-medium", active ? "text-ink" : "text-ink-2")}>{label}</Txt>
+      <Txt
+        className={cn("text-sm", active ? "font-semibold text-accent" : "font-medium text-ink-2")}
+      >
+        {label}
+      </Txt>
       {count > 0 ? (
         <Txt
           className={cn(

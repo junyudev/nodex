@@ -188,7 +188,7 @@ export const Composer = ({
       hitSlop={6}
       className={cn(
         "h-10 w-10 items-center justify-center rounded-full",
-        !ready ? "bg-fill" : stopping ? "bg-ink" : "bg-accent",
+        !ready ? "border-[0.5px] border-line" : stopping ? "bg-ink" : "bg-accent-solid",
       )}
       onLongPress={
         onSendLongPress && ready && !stopping ? () => submit(onSendLongPress) : undefined

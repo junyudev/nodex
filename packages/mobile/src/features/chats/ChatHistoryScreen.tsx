@@ -23,7 +23,7 @@ export const ChatHistoryScreen = ({ route }: ScreenProps<"ChatHistory">) => {
       keyboardVerticalOffset={LIQUID_GLASS ? 0 : header}
       style={{ paddingTop: LIQUID_GLASS ? header : 0 }}
     >
-      <View className="mx-4 my-2 h-10 flex-row items-center gap-2 rounded-full bg-fill px-3.5">
+      <View className="mx-4 my-2 h-10 flex-row items-center gap-2 rounded-xl border-[0.5px] border-outline px-3.5">
         <Icon name="search" size={16} color="ink-3" />
         <Field
           accessibilityLabel={`Search ${shelf} chats`}

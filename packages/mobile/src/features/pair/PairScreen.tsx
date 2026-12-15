@@ -2,7 +2,7 @@ import { parseDeviceLinkUri } from "@nodex/mobile-protocol";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import * as Clipboard from "expo-clipboard";
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
-import { Alert, Linking, Platform, View } from "react-native";
+import { Alert, Linking, Platform, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { navigationRef, type ScreenProps } from "../../navigation/types";
@@ -12,9 +12,9 @@ import { Button, Spinner, Tap, Txt, lightTap } from "../../ui/primitives";
 import { pairingFailureMessage, pairingFailureReason } from "./pairing-copy";
 
 const STEPS = [
-  "Open the Space’s settings on your computer.",
-  "Turn on Remote access, then choose Link a device.",
-  "Scan its code or paste the device link.",
+  "On your computer, open the Space’s settings.",
+  "Under Devices, choose Link a device.",
+  "Scan the code or paste the device link.",
 ];
 
 /**
@@ -92,17 +92,20 @@ export const PairScreen = ({ route, navigation }: ScreenProps<"Pair" | "Welcome"
   const cameraBlocked = permission !== null && !permission.granted && !permission.canAskAgain;
 
   return (
-    <View
-      className="flex-1 gap-5 bg-surface px-5"
-      style={{
+    <ScrollView
+      className="flex-1 bg-surface"
+      contentContainerClassName="grow gap-6 px-6"
+      contentContainerStyle={{
         // An iOS sheet already sits below the status bar; an Android modal fills the screen.
         paddingTop: Platform.OS === "ios" && navigation.canGoBack() ? 20 : insets.top + 12,
         paddingBottom: Math.max(insets.bottom, 16),
       }}
     >
       <View className="flex-row items-center gap-2.5">
-        <NodexMark size={28} />
-        <Txt className="flex-1 text-xl font-semibold">Link a Space</Txt>
+        <NodexMark size={32} />
+        <Txt accessibilityRole="header" className="flex-1 text-xl font-semibold">
+          Link a Space
+        </Txt>
         {hosts.length > 0 ? (
           <Tap accessibilityLabel="Close" hitSlop={8} onPress={() => navigation.goBack()}>
             <Icon name="close" />
@@ -110,7 +113,7 @@ export const PairScreen = ({ route, navigation }: ScreenProps<"Pair" | "Welcome"
         ) : null}
       </View>
 
-      <View className="aspect-square w-full items-center justify-center overflow-hidden rounded-3xl border-[0.5px] border-line bg-surface-2">
+      <View className="aspect-square w-full max-w-[380px] items-center justify-center self-center overflow-hidden rounded-3xl border-[0.5px] border-line">
         {permission?.granted ? (
           <CameraView
             active={!pairing}
@@ -121,14 +124,14 @@ export const PairScreen = ({ route, navigation }: ScreenProps<"Pair" | "Welcome"
           />
         ) : (
           <View className="items-center gap-3 px-8">
-            <Icon name="scan" size={30} color="ink-3" />
-            <Txt className="text-center text-sm text-ink-3">
+            <Icon name="scan" size={48} color="accent" />
+            <Txt className="text-center text-sm text-ink-2">
               {cameraBlocked
                 ? "Camera access is off for Nodex."
-                : "Nodex uses the camera only to read this code."}
+                : "Nodex uses the camera only to scan the code."}
             </Txt>
             <Button
-              compact
+              tone="primary"
               label={cameraBlocked ? "Open Settings" : "Allow camera"}
               onPress={() => {
                 if (cameraBlocked) void Linking.openSettings();
@@ -163,23 +166,23 @@ export const PairScreen = ({ route, navigation }: ScreenProps<"Pair" | "Welcome"
           </View>
         </View>
       ) : (
-        <View className="gap-1.5">
+        <View className="gap-3">
           {STEPS.map((step, index) => (
             <View key={step} className="flex-row gap-2">
-              <Txt className="w-4 text-sm text-ink-3">{index + 1}</Txt>
-              <Txt className="flex-1 text-sm text-ink-2">{step}</Txt>
+              <Txt className="w-4 text-sm font-semibold text-accent">{index + 1}</Txt>
+              <Txt className="flex-1 text-sm">{step}</Txt>
             </View>
           ))}
         </View>
       )}
 
-      <View className="flex-1" />
+      <View className="grow" />
       <Button
         icon="link"
         label="Paste a device link"
         disabled={pairing}
         onPress={() => void pasteLink()}
       />
-    </View>
+    </ScrollView>
   );
 };

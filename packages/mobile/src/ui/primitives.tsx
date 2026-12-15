@@ -27,7 +27,7 @@ export const Txt = ({ className, ...props }: TextProps) => (
  */
 export const Tap = ({
   className,
-  pressedClassName = "active:opacity-50",
+  pressedClassName = "active:opacity-70",
   ...props
 }: Omit<PressableProps, "className"> & {
   readonly className?: string;
@@ -78,40 +78,48 @@ export const IconButton = ({
   </Tap>
 );
 
-/**
- * A neutral reference or picker, on a wash so it holds together on glass as well as a surface.
- * Its mark says what kind of thing it holds, and its words which one.
- */
+/** A compact picker in the Composer or a sheet. Only the active choice has a fill. */
 export const Chip = ({
   icon,
   label,
+  selected = false,
   className,
   ...props
 }: Omit<PressableProps, "children" | "className"> & {
   readonly icon?: IconName;
   readonly label: string;
+  readonly selected?: boolean;
   readonly className?: string;
 }) => (
   <Tap
-    className={cn("h-8 shrink flex-row items-center gap-1 rounded-full bg-fill px-2.5", className)}
-    pressedClassName="active:opacity-50"
+    hitSlop={{ top: 5, bottom: 5 }}
+    className={cn(
+      "min-h-8 shrink flex-row items-center justify-center gap-1.5 rounded-[10px] border-[0.5px] px-2.5 py-1.5",
+      selected ? "border-accent bg-accent-soft" : "border-outline",
+      className,
+    )}
+    pressedClassName="active:bg-fill"
     {...props}
   >
-    {icon ? <Icon name={icon} size={14} /> : null}
-    <Txt className="shrink text-[14px] leading-[18px] text-ink-2" numberOfLines={1}>
+    {icon ? <Icon name={icon} size={15} color={selected ? "accent" : "ink-2"} /> : null}
+    <Txt
+      className={cn("shrink text-[14px] font-medium leading-[18px]", selected && "text-accent")}
+      numberOfLines={1}
+    >
       {label}
     </Txt>
   </Tap>
 );
 
-export type ButtonTone = "primary" | "default" | "danger";
+export type ButtonTone = "primary" | "default" | "danger" | "accent" | "ghost";
 
-const BUTTON_TONES: Readonly<Record<ButtonTone, { readonly box: string; readonly text: string }>> =
-  {
-    primary: { box: "bg-ink", text: "text-surface" },
-    default: { box: "bg-fill", text: "text-ink" },
-    danger: { box: "bg-danger-soft", text: "text-danger" },
-  };
+const BUTTON_TONES = {
+  primary: { box: "bg-ink", text: "text-surface", icon: "surface" },
+  default: { box: "border-[0.5px] border-outline", text: "text-ink", icon: "ink" },
+  danger: { box: "bg-danger-soft", text: "text-danger", icon: "danger" },
+  accent: { box: "bg-accent-soft", text: "text-accent", icon: "accent" },
+  ghost: { box: "px-2", text: "text-ink-2", icon: "ink-2" },
+} as const satisfies Record<ButtonTone, { box: string; text: string; icon: IconColor }>;
 
 export const Button = ({
   label,
@@ -127,33 +135,37 @@ export const Button = ({
   readonly tone?: ButtonTone;
   readonly compact?: boolean;
   readonly className?: string;
-}) => (
-  <Tap
-    disabled={disabled}
-    className={cn(
-      "flex-row items-center justify-center gap-1.5 rounded-full",
-      compact ? "h-9 px-3.5" : "h-12 px-5",
-      BUTTON_TONES[tone].box,
-      disabled && "opacity-40",
-      className,
-    )}
-    {...props}
-  >
-    {icon ? (
-      <Icon
-        name={icon}
-        size={compact ? 15 : 17}
-        color={tone === "primary" ? "surface" : tone === "danger" ? "danger" : "ink"}
-      />
-    ) : null}
-    <Txt
-      className={cn(compact ? "text-sm" : "text-base", "font-medium", BUTTON_TONES[tone].text)}
-      numberOfLines={1}
+}) => {
+  const colors = BUTTON_TONES[tone];
+  return (
+    <Tap
+      disabled={disabled}
+      hitSlop={compact ? { top: 3, bottom: 3 } : undefined}
+      className={cn(
+        "max-w-full flex-row items-center justify-center gap-1.5",
+        compact ? "min-h-9 rounded-[10px] px-3 py-1.5" : "min-h-12 rounded-[14px] px-5 py-2",
+        colors.box,
+        disabled && "opacity-40",
+        className,
+      )}
+      pressedClassName={
+        tone === "default" || tone === "ghost" ? "active:bg-fill" : "active:opacity-70"
+      }
+      {...props}
     >
-      {label}
-    </Txt>
-  </Tap>
-);
+      {icon ? <Icon name={icon} size={compact ? 16 : 18} color={colors.icon} /> : null}
+      <Txt
+        className={cn(
+          compact ? "text-[14px] leading-[19px]" : "text-base",
+          "shrink text-center font-medium",
+          colors.text,
+        )}
+      >
+        {label}
+      </Txt>
+    </Tap>
+  );
+};
 
 /** A row in a grouped list or a sheet. */
 export const Row = ({
@@ -202,13 +214,16 @@ export const Row = ({
 
 /** One flat grouped surface for rows that belong together. */
 export const RowGroup = ({ className, children, ...props }: ViewProps) => (
-  <View className={cn("overflow-hidden rounded-[20px] bg-fill", className)} {...props}>
+  <View
+    className={cn("overflow-hidden rounded-2xl border-[0.5px] border-line", className)}
+    {...props}
+  >
     {children}
   </View>
 );
 
 export const SectionLabel = ({ children, className, ...props }: TextProps) => (
-  <Txt className={cn("px-1 pb-1.5 text-xs font-medium text-ink-3", className)} {...props}>
+  <Txt className={cn("px-1 pb-2 text-xs font-semibold text-ink-2", className)} {...props}>
     {children}
   </Txt>
 );
