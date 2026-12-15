@@ -460,10 +460,11 @@ controls continue observing metadata until their last reader releases. Captured 
 
 File changes record every file a tool changed, whichever Agent made them: its operation
 (create, edit, delete or move), its diff and the line counts measured from the complete diff.
-Diffs travel with the transcript, so patch rows, their expanded diffs and Review need no
-further read. A diff past the transport budget is withheld whole; its row keeps the measured
-counts and says the change is too large to preview. A failed edit keeps the Agent's error in
-place of a diff. A file whose counts were never measured shows no counts rather than `+0 -0`.
+The transcript carries each file's path, operation and counts, so a patch row shows them at once;
+expanding the row reads its diffs, as opening a command reads its output, and Review reads the
+diffs of the Turns it shows. A diff past the per-item budget is withheld whole; its row keeps the
+measured counts and says the change is too large to preview. A failed edit keeps the Agent's error
+in place of a diff. A file whose counts were never measured shows no counts rather than `+0 -0`.
 
 Prompt navigation indexes each of the chat's own Runs with bounded previews of its opening
 prompt and latest reply, read without loading their history; the index lists the newest 1,000
@@ -624,12 +625,30 @@ observers receive whole events. A provider republishes an item's execution node 
 streamed flush; the Runtime records a node only when it changes, so an unchanged node is
 never stored, projected or delivered.
 
-Opening a conversation proves its Session binding and its Thread's lineage once, with the
-snapshot read; the window's observation and queue read that follow within five seconds reuse
-that proof. An Agent caller always proves its access. A window keeps the ten conversations it
-most recently showed current for ten minutes after it leaves them, so returning to one shows it
-at once, with no reads, however busy Core and the Runtime are; after that, or when an eleventh is
-left, the oldest releases its transcript and observation.
+Opening a conversation through the Host proves its Session binding and its Thread's lineage once,
+with the snapshot read; the window's observation and queue read that follow within five seconds
+reuse that proof. An Agent caller always proves its access. A personal-Space window reads chats and
+observes their transcripts over its own reader, straight from the Runtime: its chat lists already
+name each chat's Thread and Project, and a chat whose Thread the Runtime cannot serve as it is, or
+whose Project the window does not know, reads and observes through the Host instead. Choosing a chat
+never waits on a busy Runtime when the window already holds it:
+
+- A window keeps the ten conversations it most recently showed current for ten minutes after it
+  leaves them; after that, or when an eleventh is left, the oldest releases its transcript and
+  observation.
+- It keeps every chat whose Agent is working current, up to 32, those waiting on the person first,
+  whether anyone looks at it or not. A chat that stops working stays as one just left, so the chat
+  that has just finished is already current.
+- It stores the latest snapshot it read of each chat it shows, up to 400 chats, the least recently
+  shown leaving first, and one fresh snapshot after each of its Runs settles. Opening a chat it
+  does not hold shows that stored copy at once and observes from the copy's sequence, which brings
+  it exactly up to date. A copy the Runtime cannot resume from, such as one older than its retained
+  events or from a database since replaced, stays on screen while the chat is read again. Copies
+  belong to the window's personal Space and are only ever replaced by a newer one; team Space
+  chats are not stored.
+
+Reads for a chat nobody is looking at wait behind those someone is. A transcript that must still be
+read shows its loading indicator only after 400 ms.
 
 Agent Session and Task reads share one independent metadata-only timeline window and canonical
 text or JSON slices, rather than the renderer's bounded initial window. Each content slice
@@ -1729,11 +1748,12 @@ typing from holding a slot or the store's read lane. Chat history search is back
 continuing a search sends only its cursor. A request has the class of the work that sends it, as a
 Core request does: interactive under someone's own action, such as opening a chat or sending a
 message, and background for what Nodex does on its own, such as watching managed chats or
-reconciling Sessions. Each class has its own 64 requests in flight from Main and its own slots
-inside the process, so background work never holds the capacity a person's request needs; later
-requests wait their turn within their class, and only a backlog past 1,024 waiting requests is
-refused. An interactive read answered from the execution store alone, such as opening a chat,
-reads on a lane of its own, so it never queues behind maintenance, search or background work.
+reconciling Sessions. Each class has its own 64 requests in flight from Main and 32 execution
+slots shared by Main and window readers. Main can queue up to 1,024 further requests. Inside
+the Runtime each connection can queue 128 requests, so one busy window cannot fill another
+window's queue. Releasing an observation or revoking a reader bypasses the queue.
+Interactive reads of the execution store use up to three foreground readers, so opening one
+chat can overlap another and never queues behind maintenance, search or background work.
 Background work asking for the same read, as monitors do, reads with the other background reads.
 A start, including the work that follows readiness, fails after ten minutes and follows the
 failed-start path above.
@@ -1760,9 +1780,12 @@ request waits, in checks every five seconds:
 A report showing progress or the stuck read's answer, or nobody waiting for it anymore, restores
 ready at once. Nodex counts checks rather than elapsed time, so a pause in Nodex itself or a
 sleeping computer counts only once, and an idle process is never judged. Gaps of two seconds or
-more in the process's loop are recorded with the process's CPU time, page faults and context
-switches and the computer's load in a small rotating `event-loop-stalls.log` beside the
-process's other logs, which tells CPU starvation, paging and long synchronous work apart. While
+more in the process's loop go to a small rotating `event-loop-stalls.log` beside the process's
+other logs. Each entry covers the gap from the last heartbeat, with process CPU time, page faults,
+context switches, system load and the queue at detection. On recovery it includes the control
+thread's own CPU time. A fixed operation name, when available, identifies what was in progress
+when the gap was detected without logging arguments or content. That sample alone cannot
+establish why the loop stalled. While
 unresponsive, other requests are still sent, passive reads such as Session rows pause, and
 surfaces read again and retry what failed once the process answers. Neither lag nor silence ever
 ends the process, because the Agents it serves may still be working. Every window shows "Agent
@@ -1772,7 +1795,7 @@ recover as they do when any shared process stops, and spends none of the recover
 
 The process runs only while needed. It stops after three quiet minutes once it reports no
 active Run, pending question, live delegated or background task, delegated result waiting to
-wake a root, or execution handoff hold, and while no request, Host call, Session or voice
+wake a root, execution handoff hold or window connected to read chats, and while no request, Host call, Session or voice
 observer or product write is using it. An idle stop is not a crash and the
 next Agent action starts the process again. After such a stop, and after quitting while the
 process reports no work and no product write is in flight (reads and observers do not count),

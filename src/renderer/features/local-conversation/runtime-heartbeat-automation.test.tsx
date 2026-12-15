@@ -115,10 +115,10 @@ describe("Heartbeat execution observation", () => {
           expect.objectContaining({ sessionId: "session:heartbeat", isEligible: true }),
         ),
       );
-      expect(control).toHaveBeenCalledExactlyOnceWith({
-        sessionId: "session:heartbeat",
-        threadId: "engine:root",
-      });
+      expect(control).toHaveBeenCalledExactlyOnceWith(
+        { sessionId: "session:heartbeat", threadId: "engine:root" },
+        { background: true },
+      );
       expect(read).not.toHaveBeenCalled();
     } finally {
       await act(async () => {

@@ -721,6 +721,23 @@ provides attribution, and removing it drops Agent authorship.
   release instead of being fetched or cached from a remote source. It never writes Git refs or
   commits into a user's repository for its own bookkeeping.
 
+- Windows of the personal Space read chats from the Agent Runtime over its loopback reader,
+  a WebSocket at `ws://127.0.0.1:<port>/reader` on the Runtime's own HTTP server. Main grants
+  each trusted window document a 256-bit token for the current Runtime generation and registers
+  over the private pipe only its SHA-256 hash, bound to that document's exact renderer origin.
+  The Runtime holds grants in memory, compares hashes in constant time and admits a reader only
+  when its WebSocket `Origin` matches the grant. The token travels in the reader's first frame
+  within five seconds, never in the address, and stays out of logs and diagnostics. A reader may
+  make only the chat reads the reader protocol lists and observe what it opened; commands, Host
+  frames and anything that needs Core stay on Main's typed IPC. Closing the window or replacing
+  its document, as switching Space or reloading does, revokes the grant and closes its readers,
+  and grants end with the Runtime process. Team Space windows receive no grant. The renderer
+  CSP admits `ws://127.0.0.1:*/reader` for this reader and no other WebSocket outside development.
+  Those windows also keep the Runtime's latest snapshot of each chat they show in the renderer's
+  own IndexedDB, under the Profile's session data and named for the Space and Member, so chat
+  text rests there as it does in the Runtime's database. A deleted chat's copy is removed, the
+  oldest leave past 400 chats, and team Space chats are never stored.
+
 - Native Claude Code instances run user-managed executables through the official Agent SDK.
   Inherited user/project/local settings may execute hooks, skills, subagents, and MCP servers as the
   current user. Nodex starts Claude Code in the permission mode of the chat and routes native
@@ -809,7 +826,8 @@ provides attribution, and removing it drops Agent authorship.
   BrowserWindow is sandboxed with context isolation and no Node integration.
   Its preload has no Node imports, and privileged IPC requires both an owned
   top-level window and the exact app origin.
-- Electron preload bridge limits renderer access to a typed API surface.
+- Electron preload bridge limits renderer access to a typed API surface. A personal Space
+  window's only other channel is its granted Agent Runtime reader, described above.
 - The canonical application BrowserWindow uses its final sandboxed preload from first paint, but
   preload presence does not confer authority. Before Core acquisition, Main registers only
   initialization wait/replay, renderer-ready reporting, close-flush acknowledgement, and restart;

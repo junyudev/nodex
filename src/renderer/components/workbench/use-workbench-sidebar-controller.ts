@@ -1,4 +1,5 @@
 import { presentSessionTitle } from "@/lib/session-title-presentation";
+import { prefetchAgentRuntimeConversation } from "../../features/local-conversation/agent-runtime-conversation-owner";
 import type { HomeScope, HomeScopeMember } from "../../../shared/home-scope";
 import { applyHomeScopeMenuAction, buildHomeScopeMenuItems } from "@/lib/home-scope-view";
 import { getIntl, defineMessage } from "@/lib/i18n";
@@ -382,6 +383,9 @@ export function useWorkbenchSidebarController({
         : (knownSessions.find((candidate) => candidate.thread?.threadId === item.threadId) ?? null);
       const sessionId = item.sessionId ?? session?.id ?? null;
       if (!sessionId) return;
+      const runtimeThreadId = session?.executionRef?.threadId;
+      if (runtimeThreadId)
+        prefetchAgentRuntimeConversation({ sessionId, threadId: runtimeThreadId });
 
       void catalog
         .prefetch(sessionId)

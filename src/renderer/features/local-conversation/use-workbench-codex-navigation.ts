@@ -7,7 +7,10 @@ import type { WorkbenchWindowOwner } from "../../lib/workbench-window-owner";
 import { areWorkbenchLocationsEqual } from "../../lib/workbench-window-state";
 import { readLocalConversation } from "./local-conversation-store";
 import { codexThreadNavigation } from "./codex-thread-navigation";
-import { isAgentRuntimeConversationResident } from "./agent-runtime-conversation-owner";
+import {
+  isAgentRuntimeConversationResident,
+  openAgentRuntimeConversation,
+} from "./agent-runtime-conversation-owner";
 import { runtimeConversationNavigation } from "./runtime-conversation-navigation";
 
 /** A known native Thread starts before its Session route is committed or mounted. */
@@ -46,6 +49,8 @@ export function useWorkbenchCodexNavigation(
       runtimeConversationNavigation.dispatch(target, {
         resident: isAgentRuntimeConversationResident(target),
       });
+      // The chat starts opening now, while its route commits and its view mounts.
+      openAgentRuntimeConversation(target);
       return;
     }
     runtimeConversationNavigation.routeChanged(null);

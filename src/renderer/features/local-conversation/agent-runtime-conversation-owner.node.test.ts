@@ -19,6 +19,8 @@ import {
 import { hasDurableCanonicalOutgoingMessage } from "../conversation-launch/outgoing-message-owner";
 import { prepareAgentMessage } from "../../../shared/agent-prompt";
 import { agentRuntimeRow } from "../../../shared/testing/agent-runtime-snapshot";
+import { IDBFactory } from "fake-indexeddb";
+import { createConversationSnapshotStore } from "./conversation-snapshot-store";
 import type { CodexHistoryBoundaryRef } from "../../../shared/codex-conversation-state/codex-history-topology";
 
 const target = { sessionId: "session", threadId: "thread" };
@@ -325,6 +327,264 @@ test("rebuilds from a snapshot when a patch does not fit the copy it holds", asy
     release();
     owner.dispose();
   }
+});
+
+describe("Agent Runtime stored conversations", () => {
+  const storedAt = (items: readonly AgentTurnItem[], sequence: number) => {
+    const value = conversation(items);
+    return { ...value, snapshot: { ...value.snapshot, snapshotSequence: sequence } };
+  };
+  function memoryStore(initial: AgentRuntimeConversation | null = null) {
+    const copies = new Map<string, AgentRuntimeConversation>();
+    if (initial) copies.set(initial.threadId, initial);
+    return {
+      copies,
+      store: {
+        read: vi.fn(async (key: { readonly threadId: string }) => copies.get(key.threadId) ?? null),
+        write: vi.fn((value: AgentRuntimeConversation) => void copies.set(value.threadId, value)),
+        forget: vi.fn((key: { readonly threadId: string }) => void copies.delete(key.threadId)),
+        prefetch: vi.fn(),
+        mayHave: () => true,
+        // Copies here sit in storage; a test that holds one in memory says so.
+        peek: vi.fn((_key: { readonly threadId: string }): AgentRuntimeConversation | null => null),
+      },
+    };
+  }
+  const settledRun = (status: "running" | "completed") => ({
+    ...conversation([]).snapshot.projection.runs[0]!,
+    status,
+    completedAt: status === "completed" ? at : null,
+  });
+  const runEvent = (status: "running" | "completed", sequence: number): AgentEvent => ({
+    sequence,
+    commandId: null,
+    event: {
+      id: `event:${sequence}`,
+      threadId: target.threadId,
+      occurredAt: at,
+      type: "run.updated",
+      payload: settledRun(status),
+    },
+  });
+
+  const snapshotFor = (threadId: string, sequence: number) => {
+    const value = storedAt([assistant(threadId)], sequence);
+    const { projection } = value.snapshot;
+    return {
+      ...value,
+      threadId,
+      snapshot: {
+        ...value.snapshot,
+        projection: { ...projection, thread: { ...projection.thread, id: threadId } },
+      },
+    };
+  };
+
+  test("a restarted window knows which chats to open from storage and keeps the newest copies", async () => {
+    let clock = 0;
+    const factory = new IDBFactory();
+    const windowStore = () =>
+      createConversationSnapshotStore(factory, "conversations", { limit: 2, now: () => ++clock });
+    const store = windowStore();
+    const first = snapshotFor("a", 5);
+    const second = snapshotFor("b", 1);
+    const third = snapshotFor("c", 1);
+    store.write(first);
+    store.write(second);
+    await vi.waitFor(async () => expect(await windowStore().read(first)).toEqual(first));
+
+    // Even after an idle batch has flushed, a late read from before it cannot take its place.
+    store.write(snapshotFor("a", 4));
+    expect(store.peek(first)).toEqual(first);
+    store.write(third);
+    await vi.waitFor(async () => expect(await windowStore().read(third)).toEqual(third));
+
+    const reopened = windowStore();
+    await vi.waitFor(() => expect(reopened.mayHave(second)).toBe(false));
+    expect(reopened.mayHave(first)).toBe(true);
+    expect(reopened.peek(first)).toBeNull();
+    reopened.prefetch(first);
+    await vi.waitFor(() => expect(reopened.peek(first)).toEqual(first));
+    expect(await reopened.read(second)).toBeNull();
+  });
+
+  test("deleting a Session drops all of its chats, including in-flight reads and late writes", async () => {
+    const factory = new IDBFactory();
+    const windowStore = () => createConversationSnapshotStore(factory, "conversations");
+    const store = windowStore();
+    const root = snapshotFor("root", 5);
+    const child = snapshotFor("child", 6);
+    const unrelated = { ...root, sessionId: root.sessionId + "-another" };
+    store.write(root);
+    store.write(child);
+    store.write(unrelated);
+    await vi.waitFor(async () => expect(await windowStore().read(child)).toEqual(child));
+
+    const reopened = windowStore();
+    const loading = reopened.read(root);
+    reopened.prefetch(child);
+    reopened.forgetSession(root.sessionId);
+    reopened.write(child);
+    expect(await loading).toBeNull();
+    expect(reopened.peek(child)).toBeNull();
+    const next = windowStore();
+    expect(await next.read(root)).toBeNull();
+    expect(await next.read(child)).toBeNull();
+    expect(await next.read(unrelated)).toEqual(unrelated);
+  });
+
+  test("a held transcript reads only the transcript, and letting it go reads nothing", async () => {
+    const wire = transport(conversation([assistant()]));
+    const owner = new AgentRuntimeConversationOwner(target, wire.port, null);
+    const release = owner.holdTranscript({ attended: true });
+    await owner.resume();
+    expect(wire.port.read).toHaveBeenCalledExactlyOnceWith(target, { background: false });
+    release();
+    await owner.resume();
+    expect(wire.port.control).not.toHaveBeenCalled();
+    expect(wire.port.read).toHaveBeenCalledOnce();
+    owner.dispose();
+  });
+
+  test("opens from its stored copy without a read and observes from the copy's sequence", async () => {
+    const { store } = memoryStore(storedAt([assistant("Stored reply")], 7));
+    const wire = transport(conversation([assistant("Fresh reply")]));
+    const owner = new AgentRuntimeConversationOwner(target, wire.port, store);
+    const release = owner.readOwner.subscribeStructure(() => {});
+    try {
+      await owner.resume();
+      expect(wire.port.read).not.toHaveBeenCalled();
+      expect(wire.port.subscribe).toHaveBeenCalledWith(
+        expect.objectContaining({ afterSequence: 7, delivery: "transcript" }),
+        expect.any(Function),
+        { background: true },
+      );
+      const entityKey = owner.readOwner.readStructure()!.turnEntityKeys[0]!;
+      expect(owner.readOwner.readItem(entityKey, "assistant")).toMatchObject({
+        text: "Stored reply",
+      });
+      // What changed after the stored sequence arrives as ordinary observation.
+      wire.emit(event(assistant("Stored reply, continued"), 8));
+      expect(owner.readOwner.readItem(entityKey, "assistant")).toMatchObject({
+        text: "Stored reply, continued",
+      });
+      expect(store.write).not.toHaveBeenCalled();
+    } finally {
+      release();
+      owner.dispose();
+    }
+  });
+
+  test("a known miss starts the interactive read in the selecting turn without awaiting storage", async () => {
+    const { store } = memoryStore();
+    const wire = transport(conversation([assistant("Fresh reply")]));
+    const owner = new AgentRuntimeConversationOwner(target, wire.port, {
+      ...store,
+      mayHave: () => false,
+    });
+    const release = owner.holdTranscript({ attended: true });
+    try {
+      expect(wire.port.read).toHaveBeenCalledExactlyOnceWith(target, { background: false });
+      await owner.resume();
+      expect(owner.readOwner.readStructure()?.turnEntityKeys).toHaveLength(1);
+    } finally {
+      release();
+      owner.dispose();
+    }
+  });
+
+  test("a copy held in memory shows in the same moment the chat is opened", async () => {
+    const copy = storedAt([assistant("Held reply")], 9);
+    const { store } = memoryStore(copy);
+    store.peek.mockReturnValue(copy);
+    const wire = transport(conversation([assistant("Fresh reply")]));
+    const owner = new AgentRuntimeConversationOwner(target, wire.port, store);
+    const release = owner.holdTranscript({ attended: true });
+    try {
+      // Nothing has been awaited: the transcript is already installed.
+      const entityKey = owner.readOwner.readStructure()!.turnEntityKeys[0]!;
+      expect(owner.readOwner.readItem(entityKey, "assistant")).toMatchObject({
+        text: "Held reply",
+      });
+      await owner.resume();
+      expect(store.read).not.toHaveBeenCalled();
+      expect(wire.port.read).not.toHaveBeenCalled();
+      expect(wire.port.subscribe).toHaveBeenCalledWith(
+        expect.objectContaining({ afterSequence: 9 }),
+        expect.any(Function),
+        { background: false },
+      );
+    } finally {
+      release();
+      owner.dispose();
+    }
+  });
+
+  test("a copy the Runtime cannot resume stays on screen while the chat reads afresh", async () => {
+    const { store } = memoryStore(storedAt([assistant("Stored reply")], 7));
+    const wire = transport(conversation([assistant("Fresh reply")]));
+    const owner = new AgentRuntimeConversationOwner(target, wire.port, store);
+    const release = owner.readOwner.subscribeStructure(() => {});
+    try {
+      await owner.resume();
+      let finishRead!: (value: AgentRuntimeConversation) => void;
+      vi.mocked(wire.port.read).mockReturnValueOnce(
+        new Promise((resolve) => {
+          finishRead = resolve;
+        }),
+      );
+      wire.reset();
+      await vi.waitFor(() => expect(wire.port.read).toHaveBeenCalledOnce());
+      const entityKey = owner.readOwner.readStructure()!.turnEntityKeys[0]!;
+      expect(owner.getSnapshot().connection).toBe("ready");
+      expect(owner.readOwner.readItem(entityKey, "assistant")).toMatchObject({
+        text: "Stored reply",
+      });
+      finishRead(conversation([assistant("Fresh reply")]));
+      await vi.waitFor(() =>
+        expect(
+          owner.readOwner.readItem(
+            owner.readOwner.readStructure()!.turnEntityKeys[0]!,
+            "assistant",
+          ),
+        ).toMatchObject({ text: "Fresh reply" }),
+      );
+      // An older sequence in a replacement database must be able to supersede the copy.
+      expect(store.forget).toHaveBeenCalledWith(target);
+      expect(store.write).toHaveBeenCalledWith(
+        expect.objectContaining({ threadId: target.threadId }),
+      );
+    } finally {
+      release();
+      owner.dispose();
+    }
+  });
+
+  test("stores each snapshot it reads, and one fresh snapshot once a Run settles", async () => {
+    vi.useFakeTimers();
+    const { store } = memoryStore();
+    const wire = transport(conversation([assistant()]));
+    const owner = new AgentRuntimeConversationOwner(target, wire.port, store);
+    const release = owner.readOwner.subscribeStructure(() => {});
+    try {
+      await owner.resume();
+      expect(store.write).toHaveBeenCalledOnce();
+      wire.emit(runEvent("completed", 3));
+      wire.emit({
+        ...runEvent("completed", 4),
+        event: { ...runEvent("completed", 4).event, id: "again" },
+      });
+      expect(wire.port.read).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(wire.port.read).toHaveBeenCalledTimes(2);
+      expect(vi.mocked(wire.port.read).mock.calls[1]![1]).toEqual({ background: true });
+      await vi.waitFor(() => expect(store.write).toHaveBeenCalledTimes(2));
+    } finally {
+      release();
+      owner.dispose();
+      vi.useRealTimers();
+    }
+  });
 });
 
 test("a failed reset read backs off, manual resume resets the delay, and final release stops retries", async () => {

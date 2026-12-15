@@ -1273,8 +1273,15 @@ const layerBase: Layer.Layer<
       const matches = (stored: OrchestrationV2StoredEvent) =>
         (input?.threadId === undefined || stored.event.threadId === input.threadId) &&
         (input?.eventType === undefined || stored.event.type === input.eventType);
-      // A cursor at its thread's newest event missed nothing, however old it is.
+      // A cursor at its thread's newest event missed nothing, however old it is. One past the
+      // log's head came from another database, such as a reader's stored copy of a reset one.
       const assertRetainedHistory = Effect.gen(function* () {
+        if (afterSequence > (yield* eventStore.latestSequence()))
+          return yield* new EventSinkStreamError({
+            afterSequence,
+            ...(input?.threadId === undefined ? {} : { threadId: input.threadId }),
+            cause: "This cursor is ahead of the event log; reload a snapshot.",
+          });
         if (afterSequence >= (yield* eventStore.prunedThroughSequence)) return;
         const head = yield* eventStore.latestSequence(
           input?.threadId === undefined ? undefined : { threadId: input.threadId },
