@@ -111,6 +111,13 @@ async function source(context: Context) {
   if (read.value.value.kind !== "data_source") throw new Error("Expected Data Source");
   return read.value.value.value;
 }
+// Owner and Assignee inherit the Data Source's update time, even when their definitions stay put.
+function propertyDefinition({
+  updatedAt: _updatedAt,
+  ...definition
+}: Awaited<ReturnType<typeof source>>["properties"][number]) {
+  return definition;
+}
 async function observe(context: Context, pageId: string) {
   const client = context.runtime.clientForProject(context.manifest.projectId);
   const detail = await client.libraryRead({ kind: "page_detail", page_id: pageId });
@@ -448,12 +455,10 @@ async function prepare(context: Context, variant: number, id: string): Promise<P
           ),
           preserve(
             "Existing definitions preserved",
-            initial.properties.every((old) =>
-              same(
-                old,
-                current.properties.find((item) => item.propertyId === old.propertyId),
-              ),
-            ),
+            initial.properties.every((old) => {
+              const item = current.properties.find((item) => item.propertyId === old.propertyId);
+              return item !== undefined && same(propertyDefinition(old), propertyDefinition(item));
+            }),
           ),
           preserve("Views preserved", same(initialDatabase.views, (await database(context)).views)),
           ...(await noChanges()),
