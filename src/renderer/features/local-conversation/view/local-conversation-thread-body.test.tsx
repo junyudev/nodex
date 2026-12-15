@@ -1270,18 +1270,16 @@ describe("LocalConversationThreadBody", () => {
     });
     conversation.capabilityFlags.editableUserTurnIds = ["turn_1", "turn_2"];
     const edited: string[] = [];
-    const screen = render(
+    const renderBody = (onEditUserTurn: ThreadStageActions["onEditUserTurn"]) => (
       <TooltipProvider>
         <LocalConversationThreadBody
           model={buildModel({ conversation })}
-          actions={buildActions({
-            onEditUserTurn: async (input) => {
-              edited.push(input.turnId);
-            },
-          })}
+          actions={buildActions({ onEditUserTurn })}
         />
-      </TooltipProvider>,
+      </TooltipProvider>
     );
+    const previous = vi.fn(async () => {});
+    const screen = render(renderBody(previous));
     await settleAsyncRender();
     expect(screen.getAllByRole("button", { name: "Edit message" })).toHaveLength(2);
     await act(async () => {
@@ -1290,11 +1288,18 @@ describe("LocalConversationThreadBody", () => {
     });
     expect(screen.getByDisplayValue("Message 2")).toBeTruthy();
     expect(screen.queryByDisplayValue("Message 3")).toBeNull();
+    // A host refresh while editing must keep the draft and use the new command on Send.
+    screen.rerender(
+      renderBody(async (input) => {
+        edited.push(input.turnId);
+      }),
+    );
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Send" }));
       await Promise.resolve();
     });
     await waitFor(() => expect(edited).toEqual(["turn_2"]));
+    expect(previous).not.toHaveBeenCalled();
   });
 });
 

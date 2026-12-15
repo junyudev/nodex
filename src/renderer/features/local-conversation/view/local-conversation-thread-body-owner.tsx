@@ -632,6 +632,27 @@ function LocalConversationRestoredTurnList({
   );
 }
 
+/**
+ * A transcript is keyed to one conversation. Its rows care whether a command is
+ * available, but dispatch through the latest committed host for that conversation.
+ */
+function useTurnCommand<Args extends unknown[], Result extends void | Promise<void>>(
+  command: ((...args: Args) => Result) | undefined,
+) {
+  const target = useRef(command);
+  useInsertionEffect(() => {
+    target.current = command;
+    return () => {
+      target.current = undefined;
+    };
+  }, [command]);
+  const invoke = useCallback((...args: Args) => {
+    const run = target.current;
+    return run ? run(...args) : Promise.resolve();
+  }, []);
+  return command ? invoke : undefined;
+}
+
 /** Floating viewports have no restore lifecycle, including list teardown callbacks. */
 function LocalConversationPresentedTurnList({
   presentation,
@@ -641,10 +662,19 @@ function LocalConversationPresentedTurnList({
   onLatestTurnRestoreStateChange,
   ...props
 }: LocalConversationRestoredTurnListProps & { readonly presentation: ThreadBodyPresentation }) {
+  const turns = {
+    ...props,
+    onEditUserTurn: useTurnCommand(props.onEditUserTurn),
+    onForkTurnMessage: useTurnCommand(props.onForkTurnMessage),
+    onOpenTurnDiffFileInSidePanel: useTurnCommand(props.onOpenTurnDiffFileInSidePanel),
+    onOpenSideChat: useTurnCommand(props.onOpenSideChat),
+    onOpenSubagentsPanel: useTurnCommand(props.onOpenSubagentsPanel),
+    onOpenSummaryAutomation: useTurnCommand(props.onOpenSummaryAutomation),
+  };
   if (presentation === "floating")
     return (
       <LocalConversationVirtualizedTurnList
-        {...props}
+        {...turns}
         initialScrollOffset={0}
         submitPlacementEnabled={false}
       />
@@ -652,7 +682,7 @@ function LocalConversationPresentedTurnList({
 
   return (
     <LocalConversationRestoredTurnList
-      {...props}
+      {...turns}
       readRestoreSnapshot={readRestoreSnapshot}
       onRestoreSnapshotChange={onRestoreSnapshotChange}
       onRestoreStateChange={onRestoreStateChange}
