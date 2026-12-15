@@ -5628,10 +5628,12 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             assert.equal(copy?.type, "image");
             return Buffer.from(
               yield* fs.readFile(
-                resolveAttachmentPathById({
-                  attachmentsDir: serverConfig.attachmentsDir,
-                  attachmentId: copy!.id,
-                })!,
+                (yield* Effect.promise(() =>
+                  resolveAttachmentPathById({
+                    attachmentsDir: serverConfig.attachmentsDir,
+                    attachmentId: copy!.id,
+                  }),
+                ))!,
               ),
             );
           });
@@ -11555,10 +11557,12 @@ describe("CodexAdapterV2 post-settle continuation", () => {
 
         const fileSystem = yield* FileSystem.FileSystem;
         const stored = yield* fileSystem.readFileString(
-          resolveAttachmentPathById({
-            attachmentsDir: harness.serverConfig.attachmentsDir,
-            attachmentId: reference!.attachmentId,
-          })!,
+          (yield* Effect.promise(() =>
+            resolveAttachmentPathById({
+              attachmentsDir: harness.serverConfig.attachmentsDir,
+              attachmentId: reference!.attachmentId,
+            }),
+          ))!,
         );
         // Stored with the app's declared policy ahead of its scripts.
         assert.include(stored, "connect-src https://api.weather.test");

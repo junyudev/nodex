@@ -1,8 +1,23 @@
 // @effect-diagnostics nodeBuiltinImport:off -- A Node platform adapter: a worker thread watching shared memory.
+import { tracingChannel } from "node:diagnostics_channel";
 import * as NodeWorkerThreads from "node:worker_threads";
 
 /** How often the control loop proves it ran. */
 const BEAT_MS = 250;
+
+// All synchronous work in this isolate shares one stack. Only a fixed label crosses to the
+// watchdog, never arguments, file names, or chat content. An uninstrumented step stays unknown.
+const steps = [null, "chat.project", "chat.encode", "command.compress", "search.index"] as const;
+const step = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
+
+export function duringRuntimeStep<T>(name: NonNullable<(typeof steps)[number]>, run: () => T): T {
+  const previous = Atomics.exchange(step, 0, steps.indexOf(name));
+  try {
+    return run();
+  } finally {
+    Atomics.store(step, 0, previous);
+  }
+}
 
 /**
  * Reports, from its own thread, how far this process's control loop has fallen behind, so the
@@ -13,7 +28,7 @@ const BEAT_MS = 250;
  * happens rather than after the loop recovers. At the interval the Host asks for, it writes one
  * `health` line to the Host's dedicated descriptor, independent of stdout and its backpressure.
  * Gaps of two seconds or more are appended to a small rotating log with what the process and the
- * computer were doing, which tells CPU starvation, paging and long synchronous work apart.
+ * computer were doing. These are observations, not a diagnosis of why a step stalled.
  */
 // Inline worker source also runs in bundles and single-executable builds without module files.
 const watchdogSource = `
@@ -22,6 +37,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const shared = new Int32Array(workerData.shared);
+const step = new Int32Array(workerData.step);
 const FRAME_MS = workerData.intervalMs;
 const CHECK_MS = Math.min(250, FRAME_MS);
 const STALL_MS = 2000;
@@ -41,6 +57,9 @@ const usage = () => {
     involuntarySwitches: value.involuntaryContextSwitches,
   };
 };
+// Sample at the last beat so a two-second gap includes the first two seconds.
+let lastUsage = usage();
+let lastControlCpu = Atomics.load(shared, 3);
 const queue = () => ({ active: Atomics.load(shared, 1), waiting: Atomics.load(shared, 2) });
 const append = (record) => {
   const file = workerData.stallLogPath;
@@ -60,14 +79,16 @@ const describe = (gapMs, phase) => {
     at: new Date(Date.now() - gapMs).toISOString(),
     phase,
     gapMs: Math.round(gapMs),
-    // Low CPU with many involuntary switches is starvation; major faults are paging.
-    cpuMs: now.cpuMs - stall.usage.cpuMs,
-    majorFaults: now.majorFaults - stall.usage.majorFaults,
-    involuntarySwitches: now.involuntarySwitches - stall.usage.involuntarySwitches,
+    stepAtDetection: stall.step,
+    // Only a new beat can tell us how much CPU the control thread itself has used.
+    controlCpuMs: phase === "ended" ? (Atomics.load(shared, 3) - lastControlCpu) >>> 0 : null,
+    cpuMs: now.cpuMs - lastUsage.cpuMs,
+    majorFaults: now.majorFaults - lastUsage.majorFaults,
+    involuntarySwitches: now.involuntarySwitches - lastUsage.involuntarySwitches,
     rssBytes: process.memoryUsage.rss(),
     loadAverage: os.platform() === "win32" ? null : os.loadavg()[0],
     cpus: os.availableParallelism(),
-    ...queue(),
+    ...stall.queue,
   };
 };
 const report = (lagMs) => {
@@ -91,10 +112,18 @@ setInterval(() => {
       stall = null;
     }
     progressedAt = now;
+    lastUsage = usage();
+    lastControlCpu = Atomics.load(shared, 3);
   }
   const gap = now - progressedAt;
   periodLag = Math.max(periodLag, gap);
-  if (gap >= STALL_MS && stall === null) stall = { usage: usage(), ongoingLogged: false };
+  if (gap >= STALL_MS && stall === null) {
+    stall = {
+      step: Atomics.load(shared, 4) ? "child_process.spawn" : workerData.steps[Atomics.load(step, 0)],
+      queue: queue(),
+      ongoingLogged: false,
+    };
+  }
   if (stall !== null && gap >= ONGOING_STALL_MS && !stall.ongoingLogged) {
     stall.ongoingLogged = true;
     append(describe(gap, "ongoing"));
@@ -121,15 +150,28 @@ export const startRuntimeWatchdog = (options: {
   readonly intervalMs: number;
   readonly stallLogPath: string | null;
 }): RuntimeWatchdog => {
-  // [beat, active requests, waiting requests]
-  const shared = new Int32Array(new SharedArrayBuffer(3 * Int32Array.BYTES_PER_ELEMENT));
-  const beat = setInterval(() => Atomics.add(shared, 0, 1), BEAT_MS);
+  // [beat, active requests, waiting requests, control CPU in ms, synchronous spawn in progress]
+  const shared = new Int32Array(new SharedArrayBuffer(5 * Int32Array.BYTES_PER_ELEMENT));
+  const pulse = () => {
+    const { user, system } = process.threadCpuUsage();
+    Atomics.store(shared, 3, Math.round((user + system) / 1000));
+    Atomics.add(shared, 0, 1);
+  };
+  pulse();
+  const beat = setInterval(pulse, BEAT_MS);
   beat.unref();
   const worker = new NodeWorkerThreads.Worker(watchdogSource, {
     eval: true,
     name: "runtime-watchdog",
-    workerData: { shared: shared.buffer, ...options },
+    workerData: { shared: shared.buffer, step: step.buffer, steps, ...options },
   });
+  // Node brackets the synchronous part of child creation, including third-party providers.
+  const spawn = tracingChannel("child_process.spawn");
+  const entering = () => Atomics.store(shared, 4, 1);
+  const leaving = () => Atomics.store(shared, 4, 0);
+  spawn.start.subscribe(entering);
+  spawn.end.subscribe(leaving);
+  spawn.error.subscribe(leaving);
   // The watchdog never keeps the process alive, and its failure costs only its reports.
   worker.unref();
   worker.on("error", (error) => {
@@ -142,6 +184,9 @@ export const startRuntimeWatchdog = (options: {
     },
     stop: () => {
       clearInterval(beat);
+      spawn.start.unsubscribe(entering);
+      spawn.end.unsubscribe(leaving);
+      spawn.error.unsubscribe(leaving);
       void worker.terminate();
     },
   };

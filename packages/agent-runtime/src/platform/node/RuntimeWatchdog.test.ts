@@ -2,7 +2,11 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { afterEach, expect, it, vi } from "vite-plus/test";
-import { startRuntimeWatchdog, type RuntimeWatchdog } from "./RuntimeWatchdog.ts";
+import {
+  duringRuntimeStep,
+  startRuntimeWatchdog,
+  type RuntimeWatchdog,
+} from "./RuntimeWatchdog.ts";
 
 let directory: string;
 let watchdog: RuntimeWatchdog | undefined;
@@ -32,10 +36,13 @@ it("reports a blocked control loop while it is blocked and records the stall aft
     await vi.waitFor(() => expect(lines(healthPath).length).toBeGreaterThan(0));
 
     // Block this thread the way a long synchronous step would.
-    const until = performance.now() + 2_300;
-    while (performance.now() < until) {
-      /* The watchdog thread keeps reporting meanwhile. */
-    }
+    duringRuntimeStep("chat.project", () => {
+      const until = performance.now() + 2_500;
+      while (performance.now() < until) {
+        /* The watchdog thread keeps reporting meanwhile. */
+      }
+    });
+    watchdog.queue(0, 0);
     await vi.waitFor(() =>
       expect(
         lines(healthPath).some(
@@ -50,7 +57,9 @@ it("reports a blocked control loop while it is blocked and records the stall aft
     );
     const [stall] = lines(stallLogPath);
     expect(Number(stall!.gapMs)).toBeGreaterThanOrEqual(2_000);
-    expect(stall).toHaveProperty("cpuMs");
+    expect(stall?.stepAtDetection).toBe("chat.project");
+    expect(Number(stall?.controlCpuMs)).toBeGreaterThan(0);
+    expect(Number(stall?.cpuMs)).toBeGreaterThan(0);
     expect(stall).toHaveProperty("majorFaults");
   } finally {
     NodeFS.closeSync(healthFd);

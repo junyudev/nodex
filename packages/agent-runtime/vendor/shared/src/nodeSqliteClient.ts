@@ -34,9 +34,10 @@ const ATTR_DB_SYSTEM_NAME = "db.system.name";
 export interface SqliteClientConfig {
   readonly filename: string;
   /**
-   * File databases only. The writer and two read lanes each run on their own worker thread, so
-   * SQLite I/O, commits and checkpoints never block the calling thread. Reads require WAL and fall
-   * back to the writer if a reader cannot start.
+   * File databases only. The writer and every reader run on their own worker thread, so SQLite
+   * I/O, commits and checkpoints never block the calling thread. Background reads share one
+   * reader; foreground reads lease any of a few. Reads require WAL and fall back to the writer if
+   * a reader cannot start.
    */
   readonly workerConnections?: boolean;
   readonly workerStartupTimeout?: Duration.Input;
@@ -298,6 +299,13 @@ parentPort.on("message", (message) => {
  */
 const CACHE_KIB = { writer: 16 * 1024, reader: 8 * 1024 } as const;
 
+/**
+ * Readers kept for what a person is waiting to see. A read holds its reader for its whole
+ * transaction, including decoding on the calling thread, so one reader would queue each chat
+ * opening behind another's decoding. Readers past the first start only when reads overlap.
+ */
+const FOREGROUND_READERS = 3;
+
 type WorkerRole = keyof typeof CACHE_KIB;
 
 interface WorkerRequest {
@@ -537,6 +545,9 @@ const makeWriter = Effect.fnUntraced(function* (options: SqliteClientConfig) {
   return writer.connection;
 });
 
+/** One reader connection, started on first use; undefined once it cannot start. */
+type Reader = Effect.Effect<Connection | undefined>;
+
 // Bind transactions to one worker; fail after its exit instead of resuming outside the transaction on a replacement.
 const makeReader = Effect.fnUntraced(function* (options: SqliteClientConfig) {
   let current: ConnectionWorker | undefined;
@@ -775,46 +786,58 @@ const make = Effect.fn("makeWithDatabase")(function* (
   const fileDatabase = options.filename !== ":memory:" && options.filename !== "";
   const threaded = options.workerConnections === true && fileDatabase && options.readonly !== true;
   const connection = threaded ? yield* makeWriter(options) : yield* makeConnection;
-  /** A connection and its lease; a reader lane yields undefined once its reader cannot start. */
+  /** Readers leased one at a time each; a reader yields undefined once it cannot start. */
   interface Lane {
-    readonly lock: Semaphore.Semaphore;
-    readonly acquire: Effect.Effect<Connection | undefined>;
+    readonly permits: Semaphore.Semaphore;
+    readonly idle: Array<Reader>;
   }
-  const writer: Lane = { lock: semaphore, acquire: Effect.succeed(connection) };
-  const makeLane = Effect.gen(function* () {
-    if (!threaded) return writer;
-    return { lock: yield* Semaphore.make(1), acquire: yield* makeReader(options) };
+  const makeLane = (readers: number) => Effect.gen(function* () {
+    const idle: Array<Reader> = [];
+    for (let index = 0; index < readers; index += 1) idle.push(yield* makeReader(options));
+    return { permits: yield* Semaphore.make(readers), idle } satisfies Lane;
   });
-  const lanes: Readonly<Record<ReadLaneName, Lane>> = {
-    foreground: yield* makeLane,
-    background: yield* makeLane,
-  };
-  // Bind a reader generation only after taking its lease; waiters must not retain retired workers.
+  // A permit always finds an idle reader, because each reader returns before its permit does.
+  // The most recently returned reader goes first, so more start only for overlapping reads.
+  const claim = (lane: Lane) => Effect.sync(() => lane.idle.pop()!);
+  const release = (lane: Lane, reader: Reader) =>
+    Effect.andThen(Effect.sync(() => { lane.idle.push(reader); }), lane.permits.release(1));
+  const lanes: Readonly<Record<ReadLaneName, Lane>> | undefined = threaded
+    ? { foreground: yield* makeLane(FOREGROUND_READERS), background: yield* makeLane(1) }
+    : undefined;
+  // Without a lane, reads share the writer. Bind a reader generation only after taking its lease;
+  // waiters must not retain retired workers.
   const route = Effect.withFiber((fiber) =>
     Effect.succeed(
-      Context.get(fiber.context, ReadOnly) ? lanes[Context.get(fiber.context, ReadLane)] : writer,
+      lanes !== undefined && Context.get(fiber.context, ReadOnly)
+        ? lanes[Context.get(fiber.context, ReadLane)]
+        : undefined,
     ),
   );
   const writerLeases = Client.makeSqliteAcquirers({ connection: Effect.succeed(connection), semaphore });
-  const acquire = Effect.flatMap(route, (target) => {
-    if (target === writer) return Effect.withFiber((fiber) => (Context.get(fiber.context, ReadOnly) ?? identity)(writerLeases.acquirer));
+  const acquire = Effect.flatMap(route, (lane) => {
+    if (lane === undefined) return Effect.withFiber((fiber) => (Context.get(fiber.context, ReadOnly) ?? identity)(writerLeases.acquirer));
     return Effect.uninterruptibleMask((restore) => Effect.withFiber((fiber) => {
       const scope = Context.getUnsafe(fiber.context, Scope.Scope);
       const interruptible = Context.get(fiber.context, ReadOnly) ?? restore;
-      const lease = Effect.andThen(interruptible(target.lock.take(1)),
-        Scope.addFinalizer(scope, target.lock.release(1)));
-      return Effect.andThen(
+      const lease = Effect.andThen(interruptible(lane.permits.take(1)), claim(lane)).pipe(
+        Effect.tap((reader) => Scope.addFinalizer(scope, release(lane, reader))));
+      return Effect.flatMap(
         Effect.provideService(lease, Scheduler.PreventSchedulerYield, true),
-        Effect.flatMap(target.acquire, (conn) => conn === undefined
+        (reader) => Effect.flatMap(reader, (conn) => conn === undefined
           ? interruptible(writerLeases.acquirer)
           : Effect.succeed(conn)),
       );
     }));
   });
-  const borrower: Borrower = (use) => Effect.flatMap(route, (target) =>
-    target.lock.withPermits(1)(Effect.flatMap(target.acquire, (conn) => conn === undefined
+  const borrower: Borrower = (use) => Effect.flatMap(route, (lane) =>
+    lane === undefined
       ? semaphore.withPermits(1)(use(connection))
-      : use(conn))),
+      : Effect.uninterruptibleMask((restore) => Effect.flatMap(
+        Effect.andThen(restore(lane.permits.take(1)), claim(lane)),
+        (reader) => restore(Effect.flatMap(reader, (conn) => conn === undefined
+          ? semaphore.withPermits(1)(use(connection))
+          : use(conn))).pipe(Effect.ensuring(release(lane, reader))),
+      )),
   );
 
   const client = yield* Client.make({

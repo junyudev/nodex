@@ -5049,10 +5049,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               // that already ended badly took the capture and settled its item.
               if (!(yield* takePendingMcpAppCapture(nativeTurnId, item.id))) {
                 if (reference !== undefined) {
-                  const filePath = resolveAttachmentPathById({
-                    attachmentsDir: serverConfig.attachmentsDir,
-                    attachmentId: reference.attachmentId,
-                  });
+                  const filePath = yield* Effect.promise(() =>
+                    resolveAttachmentPathById({
+                      attachmentsDir: serverConfig.attachmentsDir,
+                      attachmentId: reference.attachmentId,
+                    }),
+                  );
                   if (filePath !== null) {
                     yield* fileSystem.remove(filePath, { force: true }).pipe(Effect.ignore);
                   }
