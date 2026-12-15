@@ -2892,6 +2892,8 @@
   "conversation.fileChangeToolCall.editedFile": "已编辑文件",
   "conversation.fileChangeToolCall.editing": "正在编辑",
   "conversation.fileChangeToolCall.editingFiles": "正在编辑文件",
+  "conversation.fileChangeToolCall.loadError": "无法加载差异",
+  "conversation.fileChangeToolCall.loadingDiff": "正在加载差异…",
   "conversation.fileChangeToolCall.rejected": "已拒绝",
   "conversation.fileChangeToolCall.stoppedCreating": "已停止创建",
   "conversation.fileChangeToolCall.stoppedDeleting": "已停止删除",

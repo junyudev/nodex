@@ -773,6 +773,7 @@ function projectFileChange(
   const projectedFileChange: CodexFileChangeView = {
     ...fileChange,
     success: activity.success,
+    ...(item.outputOmitted ? { outputOmitted: true } : {}),
   };
   return [
     {

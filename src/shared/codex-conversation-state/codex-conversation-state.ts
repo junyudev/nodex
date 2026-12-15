@@ -657,6 +657,8 @@ export type CodexCanonicalFileChangeItem = Omit<
   "changes"
 > & {
   changes: Array<CodexCanonicalFileUpdateChange>;
+  /** The execution owner withheld every diff until the item is read. */
+  readonly outputOmitted?: boolean;
 };
 
 /**

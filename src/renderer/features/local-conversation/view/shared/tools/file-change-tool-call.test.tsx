@@ -22,6 +22,10 @@ import {
 } from "../../../../../../shared/codex-file-change";
 import { projectCodexItemViewToTranscriptEntry } from "../../../../../../shared/codex-transcript-entry-projection";
 import { FileChangeToolCall, fileChangeToolCallTestHelpers } from "./file-change-tool-call";
+import {
+  ConversationRuntimeContext,
+  type ConversationRuntime,
+} from "../../../conversation-runtime";
 
 const parsePatchFilesCall = vi.hoisted(() => vi.fn());
 
@@ -102,6 +106,7 @@ function buildFileChangeEntry(overrides?: Partial<CodexTranscriptEntry>): CodexT
 function buildNormalizedFileChangeEntry(input: {
   status?: "inProgress" | "completed" | "failed" | "declined";
   changes: CodexCanonicalFileUpdateChange[];
+  outputOmitted?: boolean;
 }): CodexTranscriptEntry {
   const item = projectCodexCanonicalTurnItemViews({
     threadId: "thread-1",
@@ -114,6 +119,7 @@ function buildNormalizedFileChangeEntry(input: {
         type: "fileChange",
         status: input.status ?? "completed",
         changes: input.changes,
+        ...(input.outputOmitted ? { outputOmitted: true } : {}),
       },
     ],
   })[0];
@@ -341,6 +347,47 @@ describe("FileChangeToolCall", () => {
 
     expect(textContent(container)).toContain("Change is too large to preview");
     expect(container.querySelector('button[aria-label="Copy diff"]')).toBeNull();
+  });
+
+  test("reads a diff its timeline withheld only when the change opens", async () => {
+    const readItemDetail = vi.fn(async () => undefined);
+    const runtime = { readItemDetail } as unknown as ConversationRuntime;
+    const change = (diff: string | null): CodexCanonicalFileUpdateChange => ({
+      path: "src/app.ts",
+      kind: { type: "update", move_path: null },
+      lineCounts: { additions: 1, deletions: 1 },
+      ...(diff === null ? { diff: "", diffWithheld: true } : { diff }),
+    });
+    const card = (item: CodexTranscriptEntry) => (
+      <TooltipProvider>
+        <ConversationRuntimeContext.Provider value={runtime}>
+          <FileChangeToolCall item={item} threadCwd="/tmp/project" />
+        </ConversationRuntimeContext.Provider>
+      </TooltipProvider>
+    );
+    const view = render(
+      card(buildNormalizedFileChangeEntry({ changes: [change(null)], outputOmitted: true })),
+    );
+    expect(textContent(view.container)).toContain("+1");
+    await settleAsyncRender();
+    expect(readItemDetail).not.toHaveBeenCalled();
+
+    fireEvent.click(fileChangeHeaders(view.container)[0] as HTMLElement);
+    await settleAsyncRender();
+    expect(readItemDetail).toHaveBeenCalledWith("thread-1", "item-file-change");
+    expect(textContent(view.container)).toContain("Loading diff…");
+    expect(textContent(view.container)).not.toContain("too large");
+
+    view.rerender(
+      card(
+        buildNormalizedFileChangeEntry({
+          changes: [change("@@ -1 +1 @@\n-export const a = 1;\n+export const a = 2;")],
+        }),
+      ),
+    );
+    await settleAsyncRender();
+    expect(textContent(view.container)).not.toContain("Loading diff…");
+    expect(readItemDetail).toHaveBeenCalledTimes(1);
   });
 
   test("never presents an unmeasured change as an empty +0 -0 edit", async () => {

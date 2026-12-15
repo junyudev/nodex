@@ -164,46 +164,25 @@ function canReuseReviewProjection(input: {
     return false;
   }
 
-  if (
-    current.turns.length >= previous.turns.length &&
-    previous.turns.every((turn, index) => current.turns[index] === turn) &&
-    current.turns
-      .slice(previous.turns.length)
-      .every(
-        (turn) =>
-          (!turn.diff || turn.diff.trim().length === 0) &&
-          !turn.items.some(itemMayAffectReviewProjection),
-      )
-  ) {
-    return true;
-  }
-
-  const previousTurn = previous.turns.at(-1) ?? null;
-  const currentTurn = current.turns.at(-1) ?? null;
-  if (!previousTurn || !currentTurn) return previousTurn === currentTurn;
-  if (previousTurn.turnId !== currentTurn.turnId || previousTurn.diff !== currentTurn.diff) {
-    return false;
-  }
-  if (previousTurn.items === currentTurn.items) return true;
-
-  const previousItems = previousTurn.items;
-  const currentItems = currentTurn.items;
-  const sharedLength = Math.min(previousItems.length, currentItems.length);
-  for (let index = 0; index < sharedLength; index += 1) {
-    const previousItem = previousItems[index];
-    const currentItem = currentItems[index];
-    if (previousItem === currentItem) continue;
-    if (itemMayAffectReviewProjection(previousItem) || itemMayAffectReviewProjection(currentItem)) {
-      return false;
+  // An older Turn's diff can arrive after a newer, prose-only Turn. Compare every changed
+  // resident Turn, while keeping ordinary prose appends out of the Review projection.
+  if (current.turns.length < previous.turns.length) return false;
+  return current.turns.every((turn, index) => {
+    const prior = previous.turns[index];
+    if (prior === turn) return true;
+    if (!prior) return !turn.diff?.trim() && !turn.items.some(itemMayAffectReviewProjection);
+    if (prior.turnId !== turn.turnId || prior.diff !== turn.diff) return false;
+    if (prior.items === turn.items) return true;
+    const length = Math.max(prior.items.length, turn.items.length);
+    for (let itemIndex = 0; itemIndex < length; itemIndex++) {
+      const before = prior.items[itemIndex];
+      const after = turn.items[itemIndex];
+      if (before === after) continue;
+      if (itemMayAffectReviewProjection(before) || itemMayAffectReviewProjection(after))
+        return false;
     }
-  }
-  for (let index = sharedLength; index < currentItems.length; index += 1) {
-    if (itemMayAffectReviewProjection(currentItems[index])) return false;
-  }
-  for (let index = sharedLength; index < previousItems.length; index += 1) {
-    if (itemMayAffectReviewProjection(previousItems[index])) return false;
-  }
-  return true;
+    return true;
+  });
 }
 
 export function createReviewConversationProjectionSelector(): (

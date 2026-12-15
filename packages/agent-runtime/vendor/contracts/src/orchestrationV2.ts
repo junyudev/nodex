@@ -2148,6 +2148,8 @@ export const OrchestrationV2TurnItem = Schema.Union([
     deletions: Schema.optional(NonNegativeInt),
     diffStr: Schema.optional(Schema.String),
     changes: Schema.optional(Schema.Array(OrchestrationV2FileChangeDetail)),
+    /** Set on the wire when diffs were withheld; fetch them with getTurnItem. */
+    outputOmitted: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
@@ -3036,6 +3038,8 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     deletions: Schema.optional(NonNegativeInt),
     diffStr: Schema.optional(Schema.String),
     changes: Schema.optional(Schema.Array(OrchestrationV2FileChangeDetail)),
+    /** Set on the wire when diffs were withheld; fetch them with getTurnItem. */
+    outputOmitted: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,

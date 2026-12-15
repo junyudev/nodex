@@ -13,6 +13,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@nodex/runtime-contracts";
+import { fileChangeDetail, fileChangeItemFields } from "@nodex/runtime-shared/fileChanges";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -22,6 +23,8 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { buildBoundedThreadStreamSnapshot } from "./ThreadStream.ts";
+import { projectTurnItemForDetail } from "./WireProjection.ts";
 
 const database = SqlitePersistence.layerMemory;
 const stores = Layer.mergeAll(
@@ -136,6 +139,79 @@ it.effect("stores command output compressed and reads it back whole", () =>
     });
     assert.equal(point?.type === "command_execution" ? point.output : null, output);
   }).pipe(Effect.provide(Layer.fresh(layerTest))),
+);
+
+it.effect("reopens a multi-file edit with counts and reads both diffs on demand", () =>
+  Effect.gen(function* () {
+    const directory = yield* Effect.acquireRelease(
+      Effect.sync(() => mkdtempSync(join(tmpdir(), "nodex-file-changes-"))),
+      (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
+    );
+    const database = SqlitePersistence.layerFromPathWithoutSearch(
+      join(directory, "runtime.sqlite"),
+    );
+    const open = () => Layer.fresh(ProjectionStore.layer.pipe(Layer.provide(database)));
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("thread:changes");
+    const itemId = TurnItemId.make("item:changes");
+    const changes = [
+      fileChangeDetail({
+        operation: "modify",
+        path: "src/app.ts",
+        diff: "@@ -1 +1,2 @@\n-old\n+new\n+more\n",
+      })!,
+      fileChangeDetail({ operation: "add", path: "src/helper.ts", diff: "one\ntwo\n" })!,
+    ];
+    yield* Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      yield* store.apply(threadCreated(makeThread(threadId, now), now));
+      yield* store.apply({
+        id: EventId.make("event:changes"),
+        type: "turn-item.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          type: "file_change",
+          id: itemId,
+          threadId,
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status: "completed",
+          title: null,
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          ...fileChangeItemFields(changes)!,
+        },
+      });
+    }).pipe(Effect.provide(open()));
+
+    yield* Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const window = yield* store.getThreadSnapshotWindow(threadId, { rowLimit: 5 });
+      const snapshot = buildBoundedThreadStreamSnapshot({ ...window, compactTurnItems: true });
+      const row = snapshot.projection.visibleTurnItems[0]!;
+      assert.ok(row.item.type === "file_change" && row.item.outputOmitted);
+      assert.deepEqual(row.item.changes, [
+        { operation: "modify", path: "src/app.ts", additions: 2, deletions: 1 },
+        { operation: "add", path: "src/helper.ts", additions: 2, deletions: 0 },
+      ]);
+      const found = yield* store.getVisibleTurnItem({
+        threadId,
+        sourceThreadId: row.sourceThreadId,
+        itemId: row.sourceItemId,
+      });
+      assert.ok(found);
+      const detail = projectTurnItemForDetail(found);
+      assert.ok(detail.type === "file_change");
+      assert.deepEqual(detail.changes, changes);
+    }).pipe(Effect.provide(open()));
+  }).pipe(Effect.scoped),
 );
 
 it.effect("keeps stored output when a later snapshot of the item omits it", () =>

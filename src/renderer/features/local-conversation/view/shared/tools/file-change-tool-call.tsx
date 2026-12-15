@@ -49,6 +49,7 @@ import {
 } from "./diff-file-shared";
 import { InlineFileDiff } from "./inline-file-diff";
 import { semanticToolIcon, ToolActivityIcon } from "./tool-call-icons";
+import { useToolCallOutputDetail } from "./use-tool-call-output-detail";
 import { wasToolExecutionDeclinedByAutomaticReview } from "../../../projection/tool-metadata/automatic-approval-review";
 
 interface FileChangeToolCallProps {
@@ -90,6 +91,8 @@ interface FileChangeRowModel {
   summary: CodexUnifiedDiffSummary | null;
   openLine?: number;
   canExpand: boolean;
+  /** The execution owner withheld this diff until the item is read. */
+  diffPending: boolean;
   preview: FileChangeRowPreview;
   change: CodexFileChange;
   automaticApprovalReviews: readonly CodexTranscriptEntry[];
@@ -326,6 +329,8 @@ function buildFileChangeRow(
     summary: showDiffDetails ? patchRow.summary : null,
     openLine: showDiffDetails ? patchRow.openLine : undefined,
     canExpand: showDiffDetails,
+    diffPending:
+      item.fileChange?.outputOmitted === true && patchRow.change.type === "nonRenderable",
     preview,
     change: patchRow.change,
     automaticApprovalReviews,
@@ -381,7 +386,13 @@ function nonRenderableChangeMessage(intl: IntlShape, skipReason: ReviewSkipReaso
   });
 }
 
-function SemanticChangePreview({ row }: { row: FileChangeRowModel }) {
+function SemanticChangePreview({
+  row,
+  detailFailed,
+}: {
+  row: FileChangeRowModel;
+  detailFailed: boolean;
+}) {
   const intl = useIntl();
   if (row.change.type === "add") {
     return <FileChangeCodePreview content={row.change.content} />;
@@ -393,12 +404,28 @@ function SemanticChangePreview({ row }: { row: FileChangeRowModel }) {
 
   return (
     <div className="text-token-description-foreground/80 bg-token-editor-background flex w-full items-center justify-center px-2 pt-7 pb-8 text-size-chat">
-      {row.change.type === "delete"
-        ? intl.formatMessage({
-            id: "conversation.fileChangeToolCall.contentsDeleted",
-            defaultMessage: "Contents deleted",
+      {row.diffPending ? (
+        detailFailed ? (
+          intl.formatMessage({
+            id: "conversation.fileChangeToolCall.loadError",
+            defaultMessage: "Unable to load diff",
           })
-        : nonRenderableChangeMessage(intl, row.change.safety.skipReason)}
+        ) : (
+          <CodexShimmerText>
+            {intl.formatMessage({
+              id: "conversation.fileChangeToolCall.loadingDiff",
+              defaultMessage: "Loading diff…",
+            })}
+          </CodexShimmerText>
+        )
+      ) : row.change.type === "delete" ? (
+        intl.formatMessage({
+          id: "conversation.fileChangeToolCall.contentsDeleted",
+          defaultMessage: "Contents deleted",
+        })
+      ) : (
+        nonRenderableChangeMessage(intl, row.change.safety.skipReason)
+      )}
     </div>
   );
 }
@@ -410,6 +437,7 @@ function PatchFrame({
   diffOptions,
   onOpenFile,
   isShortView,
+  detailFailed,
 }: {
   row: FileChangeRowModel;
   diffHostClassName: string;
@@ -417,6 +445,7 @@ function PatchFrame({
   diffOptions: ReturnType<typeof getNodexDiffOptions>;
   onOpenFile: ((intent?: FilenameOpenIntent) => void) | null;
   isShortView: boolean;
+  detailFailed: boolean;
 }) {
   const intl = useIntl();
   const preview =
@@ -429,7 +458,7 @@ function PatchFrame({
         displayPath={row.displayPath}
       />
     ) : (
-      <SemanticChangePreview row={row} />
+      <SemanticChangePreview row={row} detailFailed={detailFailed} />
     );
 
   return (
@@ -570,6 +599,7 @@ function PatchPathLink({
 }
 
 function FileChangeRow({
+  item,
   row,
   diffHostClassName,
   diffHostStyle,
@@ -577,6 +607,7 @@ function FileChangeRow({
   onOpenFileInSidePanel,
   summaryIcon,
 }: {
+  item: CodexTranscriptEntry;
   row: FileChangeRowModel;
   diffHostClassName: string;
   diffHostStyle: CSSProperties;
@@ -586,6 +617,8 @@ function FileChangeRow({
 }) {
   const intl = useIntl();
   const [isExpanded, setIsExpanded] = useState(false);
+  // Opening a change reads the diffs its timeline withheld, once per open.
+  const detail = useToolCallOutputDetail(item, isExpanded, row.diffPending);
   const fileReferenceRouter = useFileReferenceRouter();
 
   function openExternalFile() {
@@ -688,6 +721,7 @@ function FileChangeRow({
         diffOptions={diffOptions}
         onOpenFile={row.openPath ? (intent) => openCollapsedFile(intent) : null}
         isShortView={row.state === "pending"}
+        detailFailed={detail.error !== null}
       />
     </div>
   );
@@ -866,6 +900,7 @@ export function FileChangeToolCall({
       {rows.map((row) => (
         <FileChangeRow
           key={row.key}
+          item={item}
           row={row}
           diffHostClassName={diffHostClassName}
           diffHostStyle={diffHostStyle}

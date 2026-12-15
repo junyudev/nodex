@@ -413,6 +413,7 @@ export const runtimeItemProjector =
           item.title ?? item.fileName,
           item.fileName,
           item.diffStr ?? json(item.changes),
+          item.outputOmitted,
         );
       case "file_search":
         return work("search", "Search files", item.pattern ?? null, json(item.results));

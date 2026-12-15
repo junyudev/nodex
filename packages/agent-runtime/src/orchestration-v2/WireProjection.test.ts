@@ -803,7 +803,7 @@ describe("orchestration V2 wire projection", () => {
     });
   });
 
-  it("carries each file's diff with its counts and withholds only what exceeds the budget", () => {
+  it("leaves file diffs to the item read, which withholds only what exceeds its budget", () => {
     const large = `@@ -1 +1 @@\n-${"a".repeat(200 * 1024)}\n+${"b".repeat(200 * 1024)}\n`;
     const item = {
       ...base,
@@ -820,19 +820,44 @@ describe("orchestration V2 wire projection", () => {
           additions: 2,
           deletions: 1,
         },
-        { operation: "modify", path: "src/large.ts", diff: large, additions: 1, deletions: 1 },
-        { operation: "add", path: "src/small.ts", diff: "small\n", additions: 1, deletions: 0 },
+        // Older changes keep measured counts even if the detail read also withheld the diff.
+        { operation: "modify", path: "src/large.ts", diff: large },
+        { operation: "add", path: "src/small.ts", diff: "small\nfile\n" },
+        { operation: "add", path: "src/empty.ts", diff: "" },
       ],
     };
     const projected = projectTurnItemForWire(item);
     expect(projected).not.toHaveProperty("diffStr");
-    expect(projected).toMatchObject({ fileName: "src/main.ts", additions: 3, deletions: 2 });
+    expect(projected).toMatchObject({
+      fileName: "src/main.ts",
+      additions: 3,
+      deletions: 2,
+      outputOmitted: true,
+    });
     expect(projected.type === "file_change" ? projected.changes : null).toEqual([
+      { operation: "modify", path: "src/main.ts", additions: 2, deletions: 1 },
+      { operation: "modify", path: "src/large.ts", additions: 1, deletions: 1 },
+      { operation: "add", path: "src/small.ts", additions: 2, deletions: 0 },
+      item.changes[3],
+    ]);
+    expect(projectTurnItemForWire(projected)).toEqual(projected);
+    const event = {
+      id: EventId.make("file-change-event"),
+      type: "turn-item.updated" as const,
+      threadId: base.threadId,
+      occurredAt: base.updatedAt,
+      payload: item,
+    };
+    expect(projectDomainEventForWire(event).payload).toEqual(projected);
+
+    const detail = projectTurnItemForDetail(item);
+    expect(detail).not.toHaveProperty("outputOmitted");
+    expect(detail.type === "file_change" ? detail.changes : null).toEqual([
       item.changes[0],
       { operation: "modify", path: "src/large.ts", additions: 1, deletions: 1 },
       item.changes[2],
+      item.changes[3],
     ]);
-    expect(projectTurnItemForDetail(item)).toEqual(projected);
     expect(item.changes[1]?.diff).toBe(large);
     // A failed edit keeps the provider's error so expanding the row can show it.
     const failed = projectTurnItemForWire({

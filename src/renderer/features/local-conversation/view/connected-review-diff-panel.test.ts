@@ -203,6 +203,84 @@ describe("connected review diff panel", () => {
     reader.dispose();
   });
 
+  test("reads withheld diffs only for the Turns Review shows", () => {
+    const turnIds = ["turn-1", "turn-2", "turn-3"];
+    const state = createCodexCanonicalHydratedConversationState(
+      {
+        ...buildAgentActivityV2CorpusThread([]),
+        id: "thread-1",
+        turns: turnIds.map((id) => ({
+          id,
+          clientTurnId: null,
+          rootTurnId: null,
+          status: "completed" as const,
+          items: [],
+          itemsView: "full" as const,
+          error: null,
+          startedAt: 1,
+          completedAt: 2,
+          durationMs: 1000,
+        })),
+      },
+      {
+        hostId: "local",
+        model: "model",
+        reasoningEffort: null,
+        cwd: "/workspace/nodex",
+        approvalPolicy: "never",
+        approvalsReviewer: "user",
+        sandboxPolicy: { type: "dangerFullAccess" },
+        activePermissionProfile: null,
+        runtimeWorkspaceRoots: ["/workspace/nodex"],
+      },
+    );
+    // The latest edit arrived live with its diff; earlier ones came from a snapshot without.
+    const edit = (turnId: string) => ({
+      type: "fileChange" as const,
+      id: `${turnId}-edit`,
+      status: "completed" as const,
+      changes: [
+        {
+          path: "/workspace/nodex/app.ts",
+          kind: { type: "update" as const, move_path: null },
+          ...(turnId === "turn-3"
+            ? { diff: "@@ -1 +1 @@\n-old\n+new" }
+            : { diff: "", diffWithheld: true as const }),
+        },
+      ],
+      ...(turnId === "turn-3" ? {} : { outputOmitted: true }),
+    });
+    const reader = new CodexTranscriptReadOwner({ hostId: "local", threadId: "thread-1" });
+    reader.applyEvent({
+      type: "reset",
+      value: projectCodexTranscript({
+        ...state,
+        turns: state.turns.map((turn) => ({
+          ...turn,
+          diff: null,
+          items: [edit(turn.turnId ?? "")],
+        })),
+      }),
+    });
+    const runtime = {
+      read: (id: string | null) =>
+        id === "thread-1" ? { ...buildConversation(""), turns: [] } : null,
+      transcriptReadOwner: () => reader,
+    } as unknown as ConversationRuntime;
+    const resident = connectedReviewDiffPanelTestHelpers.readReviewConversation(
+      runtime,
+      "thread-1",
+    );
+    const omitted = (selectedTurnId: string | null) =>
+      connectedReviewDiffPanelTestHelpers
+        .reviewedOmittedFileChanges(resident, selectedTurnId)
+        .map((change) => change.itemId);
+
+    expect(omitted(null)).toEqual([]);
+    expect(omitted("turn-1")).toEqual(["turn-1-edit"]);
+    reader.dispose();
+  });
+
   test("keeps the Review projection stable across unrelated agent prose", () => {
     const patch = "--- a/src/app.ts\n+++ b/src/app.ts\n@@ -1 +1 @@\n-old\n+new";
     const before = buildConversation(patch);
@@ -299,6 +377,21 @@ describe("connected review diff panel", () => {
     expect(selector(nextConversation)).toBe(initial);
     expect(initial.lastTurnId).toBe("turn-1");
     expect(initial.lastTurnPatch).toContain("+new");
+  });
+
+  test("publishes the last edit when its diff arrives after a prose-only Turn", () => {
+    const selector = createReviewConversationProjectionSelector();
+    const base = buildConversation("");
+    const edit = { ...base.turns[0]!, items: [], itemIds: [], diff: "" };
+    const prose = { ...edit, turnId: "turn-2" };
+    const before = selector({ ...base, turns: [edit, prose] });
+    expect(before.lastTurnId).toBeNull();
+
+    const diff = "--- a/app.ts\n+++ b/app.ts\n@@ -1 +1 @@\n-old\n+new";
+    expect(selector({ ...base, turns: [{ ...edit, diff }, prose] })).toMatchObject({
+      lastTurnId: edit.turnId,
+      lastTurnPatch: diff,
+    });
   });
 
   test("refreshes the selected turn diff when the underlying patch changes", () => {
