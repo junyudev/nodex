@@ -1,8 +1,8 @@
 /*
  * Nodex Mobile's semantic tokens: a pure surface that content rests on directly, neighboring
- * surfaces close in value, three levels of text, and one accent for the action that sends.
- * `fill` is a translucent wash for controls that may sit on glass, and `glass` tints that glass so
- * text passing beneath it never competes with text on it. Components use only these.
+ * surfaces close in value and three levels of text. A hairline defines an idle control.
+ * A wash marks a press, selection or message. Accent ink and solid actions have separate
+ * contrast requirements on dark surfaces.
  */
 @theme {
   --text-xs: 13px;
@@ -19,33 +19,41 @@
   :root {
     @variant light {
       --color-surface: #ffffff;
-      --color-surface-2: #f5f5f5;
-      --color-surface-3: #ececec;
-      --color-fill: rgba(0, 0, 0, 0.06);
+      --color-surface-2: #f7f8fa;
+      --color-surface-3: #eef0f3;
+      --color-fill: rgba(19, 29, 46, 0.055);
       --color-glass: rgba(255, 255, 255, 0.55);
-      --color-ink: #0d0d0d;
-      --color-ink-2: #5d5d5d;
-      --color-ink-3: #8f8f8f;
-      --color-line: rgba(0, 0, 0, 0.1);
-      --color-accent: #3560e0;
+      --color-ink: #17191c;
+      --color-ink-2: #505660;
+      --color-ink-3: #6b727d;
+      --color-line: rgba(28, 39, 56, 0.19);
+      --color-outline: rgba(28, 39, 56, 0.32);
+      --color-accent: #175ebf;
+      --color-accent-solid: #2268da;
+      --color-accent-soft: #eaf3ff;
+      --color-message: #e9f3fd;
       --color-on-accent: #ffffff;
-      --color-danger: #d13a30;
+      --color-danger: #bf362e;
       --color-danger-soft: #fbecea;
-      --color-warning: #b8801b;
-      --color-success: #2f8a3f;
+      --color-warning: #9d610e;
+      --color-success: #277644;
     }
 
     @variant dark {
-      --color-surface: #000000;
-      --color-surface-2: #171717;
-      --color-surface-3: #2a2a2a;
-      --color-fill: rgba(255, 255, 255, 0.1);
+      --color-surface: #111214;
+      --color-surface-2: #1a1c20;
+      --color-surface-3: #282b30;
+      --color-fill: rgba(232, 239, 255, 0.09);
       --color-glass: rgba(28, 28, 28, 0.68);
       --color-ink: #ffffff;
-      --color-ink-2: #b0b0b0;
-      --color-ink-3: #868686;
-      --color-line: rgba(255, 255, 255, 0.14);
-      --color-accent: #4d72ee;
+      --color-ink-2: #c0c4cb;
+      --color-ink-3: #979ea9;
+      --color-line: rgba(232, 239, 255, 0.21);
+      --color-outline: rgba(232, 239, 255, 0.35);
+      --color-accent: #86bcff;
+      --color-accent-solid: #346bd1;
+      --color-accent-soft: #1b3351;
+      --color-message: #1e344c;
       --color-on-accent: #ffffff;
       --color-danger: #f0776c;
       --color-danger-soft: #3a1f1c;

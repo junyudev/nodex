@@ -34,8 +34,8 @@ const MenuRow = ({
     accessibilityLabel={accessibilityLabel}
     accessibilityState={{ selected }}
     className={cn(
-      "mx-2.5 min-h-12 flex-row items-center gap-3 rounded-2xl px-2.5",
-      selected && "bg-fill",
+      "mx-2.5 min-h-12 flex-row items-center gap-3 rounded-xl px-2.5",
+      selected && "bg-accent-soft",
     )}
     pressedClassName="active:bg-fill"
     onPress={onPress}
@@ -94,7 +94,7 @@ export const HomeMenu = () => {
           </Txt>
         </View>
         <IconButton
-          className="h-10 w-10 bg-fill"
+          className="h-10 w-10"
           color="ink"
           label="Settings"
           name="settings"

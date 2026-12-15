@@ -6,6 +6,7 @@ import type { ContentInsets } from "./ComposerLayout";
 import { Glass } from "./glass";
 import { Icon } from "./icons";
 import { Tap } from "./primitives";
+import { useSnackbarInset } from "./snackbar";
 
 /** How far from the end, in viewports, before the way back is offered. */
 const AWAY_VIEWPORTS = 0.75;
@@ -17,13 +18,15 @@ const AWAY_VIEWPORTS = 0.75;
  */
 export const BottomAnchoredList = <Item,>({
   sentCount = 0,
-  insets,
+  insets: bars,
   ...props
 }: LegendListProps<Item> & {
   /** How many things the person has sent from here. Sending always returns to the end. */
   readonly sentCount?: number;
   readonly insets: ContentInsets;
 }) => {
+  const snack = useSnackbarInset();
+  const insets = { top: bars.top, bottom: Math.max(bars.bottom, snack) };
   const list = useRef<LegendListRef>(null);
   const [away, setAway] = useState(false);
   // A send can arrive in the same render or after its list has updated.

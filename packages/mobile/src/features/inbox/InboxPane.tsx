@@ -22,7 +22,7 @@ import { Icon } from "../../ui/icons";
 import { cn } from "../../ui/cn";
 import { useChatSettlement } from "../chat/chat-settlement";
 import { showActions } from "../../ui/action-sheet";
-import { Button, Chip, EmptyState, IconButton, Tap, Txt, lightTap } from "../../ui/primitives";
+import { Button, EmptyState, IconButton, Tap, Txt, lightTap } from "../../ui/primitives";
 import { useNow } from "../../ui/use-now";
 import { spaceUnreachable } from "../home/ConnectionNotice";
 import { useHomeState, type ReplyTarget } from "../home/home-state";
@@ -63,7 +63,7 @@ export const SignatureLine = ({
   if (!signature) return null;
   return (
     <View className="flex-row items-center gap-1.5">
-      <Icon name={signature.icon} size={13} color={signature.tone} />
+      <Icon name={signature.icon} size={15} color={signature.tone} />
       <Txt
         className={cn("flex-1 text-xs font-medium", SIGNATURE_TEXT[signature.tone])}
         numberOfLines={1}
@@ -105,7 +105,7 @@ const MessageRow = ({ message, now }: { readonly message: InboxEntry; readonly n
     .filter(Boolean)
     .join(" · ");
   return (
-    <View className="gap-2 px-4 py-3">
+    <View className="gap-2 px-4 py-3.5">
       <Tap
         accessibilityActions={
           offer ? [{ name: "decide", label: proposalAction(offer.action).label }] : undefined
@@ -114,7 +114,7 @@ const MessageRow = ({ message, now }: { readonly message: InboxEntry; readonly n
         onAccessibilityAction={() => {
           if (offer) void accept(message.id, offer);
         }}
-        className="gap-2"
+        className="gap-1"
         pressedClassName="active:bg-surface-2"
         onPress={() =>
           chatSessionId
@@ -123,7 +123,7 @@ const MessageRow = ({ message, now }: { readonly message: InboxEntry; readonly n
         }
       >
         <SignatureLine entry={message} time={intake ? null : time} />
-        {headline ? <Txt className="font-medium text-ink">{headline}</Txt> : null}
+        {headline ? <Txt className="font-semibold leading-[22px]">{headline}</Txt> : null}
         {brief ? (
           excerpt ? (
             <Txt className={headline ? "text-ink-2" : "text-ink"} numberOfLines={3}>
@@ -187,6 +187,8 @@ const PendingRow = ({ capture }: { readonly capture: PendingCapture }) => (
   </View>
 );
 
+const Divider = () => <View className="mx-4 h-[0.5px] bg-line" />;
+
 const rowKey = (row: InboxRow): string =>
   row.type === "message" ? inboxEntryKey(row.message) : row.capture.captureId;
 
@@ -239,6 +241,7 @@ export const InboxPane = ({ insets }: { readonly insets: ContentInsets }) => {
         contentContainerStyle={{ paddingTop: insets.top + 4, paddingBottom: insets.bottom + 8 }}
         contentInsetAdjustmentBehavior="never"
         data={inbox.rows}
+        ItemSeparatorComponent={Divider}
         estimatedItemSize={120}
         keyboardShouldPersistTaps="handled"
         keyExtractor={rowKey}
@@ -255,6 +258,7 @@ export const InboxPane = ({ insets }: { readonly insets: ContentInsets }) => {
       insets={insets}
       sentCount={capturesSent}
       data={inbox.rows}
+      ItemSeparatorComponent={Divider}
       getItemType={(row) => row.type}
       keyExtractor={rowKey}
       onStartReached={inbox.hasMore ? inbox.loadMore : undefined}
@@ -330,7 +334,9 @@ export const EntryActions = ({
   const deferred = entry.snooze !== null && Date.parse(entry.snooze.until) > now;
   const actions = [
     view.settle && chatSessionId ? (
-      <Chip
+      <Button
+        compact
+        tone="accent"
         key="settle"
         icon="check"
         label="Settle"
@@ -344,20 +350,6 @@ export const EntryActions = ({
         }}
       />
     ) : null,
-    deferred ? (
-      <Chip
-        key="return"
-        icon="undo"
-        label="Return to Inbox"
-        onPress={() => void decide(entry.id, { type: "wake" }, "Back in the Inbox")}
-      />
-    ) : null,
-    <Chip
-      key="snoozed"
-      icon="clock"
-      label={deferred ? "Change time" : "Snooze"}
-      onPress={() => navigation.navigate("InboxSnoozePicker", { pageId: entry.pageId })}
-    />,
     view.accept ? (
       <Button
         key="accept"
@@ -388,13 +380,32 @@ export const EntryActions = ({
         onPress={() => void decide(entry.id, { type: "turn_reply", episode, text }, "Answered")}
       />
     )),
-    reply ? <Chip key="reply" icon="undo" label="Reply" onPress={reply} /> : null,
+    reply ? (
+      <Button compact tone="ghost" key="reply" icon="undo" label="Reply" onPress={reply} />
+    ) : null,
+    deferred ? (
+      <Button
+        compact
+        key="return"
+        icon="undo"
+        label="Return to Inbox"
+        onPress={() => void decide(entry.id, { type: "wake" }, "Back in the Inbox")}
+      />
+    ) : null,
+    <Button
+      compact
+      tone="ghost"
+      key="snoozed"
+      icon="clock"
+      label={deferred ? "Change time" : "Snooze"}
+      onPress={() => navigation.navigate("InboxSnoozePicker", { pageId: entry.pageId })}
+    />,
     view.markDone ? (
       <IconButton
         key="more"
         name="more"
         label="More actions"
-        className="h-8 w-8"
+        className="h-9 w-9"
         onPress={() =>
           showActions(entry.title, [
             {
@@ -417,7 +428,7 @@ export const EntryActions = ({
   return (
     <View className="gap-1.5">
       {actions.length > 0 ? (
-        <View className="flex-row flex-wrap items-center gap-2">{actions}</View>
+        <View className="flex-row flex-wrap items-center gap-1.5">{actions}</View>
       ) : null}
       {view.unavailableReason ? (
         <Txt className="text-sm text-ink-3">{view.unavailableReason}</Txt>

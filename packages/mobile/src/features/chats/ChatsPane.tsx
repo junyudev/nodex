@@ -73,14 +73,17 @@ const ChatRow = ({ chat, now }: { readonly chat: ChatSummary; readonly now: numb
       <View className="h-[23px] w-2 items-center justify-center">
         {tone ? <StatusDot tone={tone} /> : chat.unread ? <StatusDot tone="accent" /> : null}
       </View>
-      <View className="flex-1">
+      <View className="flex-1 gap-0.5">
         <View className="flex-row items-baseline gap-2">
-          <Txt className={cn("flex-1", chat.unread && "font-semibold")} numberOfLines={1}>
+          <Txt
+            className={cn("flex-1 leading-[22px]", chat.unread ? "font-semibold" : "font-medium")}
+            numberOfLines={1}
+          >
             {chat.title}
           </Txt>
           {when ? <Txt className="text-xs text-ink-3">{formatAge(when, now)}</Txt> : null}
         </View>
-        <Txt className={cn("text-sm", asking ? "text-warning" : "text-ink-3")} numberOfLines={2}>
+        <Txt className={cn("text-sm", asking ? "text-warning" : "text-ink-2")} numberOfLines={2}>
           {chat.projectName && !asking ? `${chat.projectName} · ${line}` : line}
         </Txt>
       </View>
@@ -169,7 +172,7 @@ export const ChatsPane = ({
       scrollIndicatorInsets={{ top: insets.top, bottom: insets.bottom }}
       renderItem={({ item }) =>
         item.type === "header" ? (
-          <SectionLabel className="px-4 pb-0.5 pt-3">{item.label}</SectionLabel>
+          <SectionLabel className="px-4 pb-0.5 pt-4">{item.label}</SectionLabel>
         ) : (
           <ChatRow chat={item.chat} now={now} />
         )

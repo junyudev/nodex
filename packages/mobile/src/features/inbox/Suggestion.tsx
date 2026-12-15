@@ -188,7 +188,7 @@ export const SuggestionCard = ({ message }: { readonly message: InboxEntry }) =>
   return (
     <Tap
       accessibilityHint="Shows the whole suggestion"
-      className="gap-2 rounded-[20px] bg-fill p-3"
+      className="gap-2 rounded-2xl border-[0.5px] border-line p-3"
       onPress={() => navigation.navigate("Suggestion", { pageId: message.id, initial: message })}
     >
       <Txt className="text-sm" numberOfLines={3}>
@@ -259,7 +259,7 @@ const SuggestionDetail = ({
       ) : null}
       {chatAction ? (
         <Section label={action.type === "new_chat" ? "The chat starts with" : "What it sends"}>
-          <View className="rounded-[18px] bg-fill px-3.5 py-3">
+          <View className="rounded-xl bg-surface-2 px-3.5 py-3">
             <Markdown
               text={chatAction.prompt}
               actions={{ onOpenChat: (sessionId) => navigation.push("Chat", { sessionId }) }}
@@ -363,7 +363,7 @@ export const SuggestionPanel = ({ message }: { readonly message: InboxEntry }) =
   const skills = useReviewedSkills(view.kind === "offer" ? view.proposal : undefined);
   if (view.kind !== "offer") return <SuggestionStatus message={message} />;
   return (
-    <View className="gap-4 rounded-[24px] bg-fill p-4">
+    <View className="gap-4 rounded-2xl border-[0.5px] border-line p-4">
       <SuggestionDetail proposal={view.proposal} {...skills} />
       {view.proposal.outdated ? null : (
         <AcceptButton

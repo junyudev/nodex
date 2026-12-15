@@ -33,7 +33,7 @@ const ApprovalDetail = ({ detail }: { readonly detail: string }) => {
   return (
     <View className="items-start gap-1">
       <ScrollView
-        className={cn("w-full rounded-2xl bg-fill", whole ? "max-h-96" : "max-h-36")}
+        className={cn("w-full rounded-xl bg-surface-2", whole ? "max-h-96" : "max-h-36")}
         nestedScrollEnabled
       >
         <Mono selectable className="p-3 text-xs leading-[17px]">
@@ -114,10 +114,10 @@ const QuestionBlock = ({
             accessibilityRole={question.multiSelect ? "checkbox" : "radio"}
             accessibilityState={{ checked: isSelected }}
             className={cn(
-              "flex-row items-center gap-2 rounded-2xl bg-fill px-3.5 py-2.5",
-              isSelected && "bg-surface-3",
+              "min-h-11 flex-row items-center gap-2 rounded-xl border-[0.5px] px-3.5 py-2.5",
+              isSelected ? "border-accent bg-accent-soft" : "border-outline",
             )}
-            pressedClassName="active:opacity-50"
+            pressedClassName="active:bg-fill"
             onPress={() => onToggle(option.id)}
           >
             <View className="flex-1">
@@ -133,7 +133,7 @@ const QuestionBlock = ({
       {question.allowsText ? (
         <Field
           accessibilityLabel={question.prompt}
-          className="min-h-10 rounded-2xl bg-fill px-3.5 py-2.5 text-sm text-ink"
+          className="min-h-11 rounded-xl border-[0.5px] border-outline px-3.5 py-2.5 text-sm text-ink"
           multiline
           onChangeText={onText}
           placeholder={question.options.length > 0 ? "Or answer in your words" : "Your answer"}
