@@ -1,14 +1,8 @@
 // @effect-diagnostics nodeBuiltinImport:off -- owns the POSIX Desktop Tool process boundary
-import { renamePathSync } from "@nodex/runtime-shared/windowsFileHolds";
-import {
-  execFile,
-  execFileSync,
-  spawn,
-  type ChildProcessWithoutNullStreams,
-} from "node:child_process";
+import { renamePath } from "@nodex/runtime-shared/windowsFileHolds";
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
-import { readFile, readdir, realpath, rm } from "node:fs/promises";
+import { mkdir, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
@@ -207,8 +201,35 @@ interface Launch {
   readonly env: NodeJS.ProcessEnv;
 }
 
+/**
+ * A launched Desktop Tool process. `spawned` and `exit` settle with the child's own events, which
+ * may fire while the launch is still being recorded.
+ */
+interface LaunchedRepl {
+  readonly child: ChildProcessWithoutNullStreams;
+  readonly scratchRoot: string | undefined;
+  readonly spawned: Promise<void>;
+  readonly exit: Promise<void>;
+  readonly stop: () => Promise<void>;
+}
+
+function childEvents(child: ChildProcessWithoutNullStreams) {
+  const spawned = new Promise<void>((resolve, reject) => {
+    child.once("spawn", resolve);
+    child.once("error", reject);
+  });
+  // A failed spawn is reported to whoever awaits it, never as an unhandled rejection.
+  spawned.catch(() => {});
+  const exit = new Promise<void>((resolve) => child.once("exit", () => resolve()));
+  return { spawned, exit };
+}
+
 /** Own the launcher transport and its physical lifetime at the same boundary. */
-export function spawnDesktopReplProcess(home: string, sessionId: string, launch: Launch) {
+export async function spawnDesktopReplProcess(
+  home: string,
+  sessionId: string,
+  launch: Launch,
+): Promise<LaunchedRepl> {
   const stdio = ["pipe", "pipe", "pipe"] as const;
   // The Windows launcher holds the only handle of a kill-on-close job, so the REPL and every
   // kernel end with it, and with this Runtime: the job also follows the launcher's parent.
@@ -226,6 +247,7 @@ export function spawnDesktopReplProcess(home: string, sessionId: string, launch:
     return {
       child,
       scratchRoot: undefined,
+      ...childEvents(child),
       async stop() {
         child.kill();
         await exited;
@@ -235,14 +257,15 @@ export function spawnDesktopReplProcess(home: string, sessionId: string, launch:
 
   const token = randomUUID();
   const directory = recordDirectory(home);
-  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  await mkdir(directory, { recursive: true, mode: 0o700 });
   const scratchRoot =
-    process.platform === "darwin" ? scratchDirectory(realpathSync(home), token) : undefined;
+    process.platform === "darwin" ? scratchDirectory(await realpath(home), token) : undefined;
   const child = spawn(process.execPath, ["-e", watchdogSource, "--", watchdogPrefix + token], {
     detached: true,
     env: {},
     stdio: [...stdio, "ipc"],
   }) as ChildProcessWithoutNullStreams; // The spawn overload cannot express a fourth IPC fd.
+  const events = childEvents(child);
   const exited = new Promise<void>((resolve) => {
     child.once("exit", () => resolve());
     child.once("error", () => resolve());
@@ -260,11 +283,9 @@ export function spawnDesktopReplProcess(home: string, sessionId: string, launch:
   if (child.pid) {
     try {
       // The watchdog can create a launcher only after the record is committed.
-      const started = execFileSync(
-        "/bin/ps",
-        ["-p", String(child.pid), "-o", "lstart="],
-        psOptions,
-      ).trim();
+      const started = (
+        await exec("/bin/ps", ["-p", String(child.pid), "-o", "lstart="], psOptions)
+      ).stdout.trim();
       if (!startPattern.test(started)) throw new Error("Could not identify Desktop Tool watchdog");
       const receipt: ReplRecord = {
         token,
@@ -273,11 +294,11 @@ export function spawnDesktopReplProcess(home: string, sessionId: string, launch:
         sessionId,
         ...(codexHome && isAbsolute(codexHome) ? { codexHome } : {}),
       };
-      writeFileSync(path + ".tmp", JSON.stringify(receipt), { mode: 0o600 });
-      renamePathSync(path + ".tmp", path);
+      await writeFile(path + ".tmp", JSON.stringify(receipt), { mode: 0o600 });
+      await renamePath(path + ".tmp", path);
       record = receipt;
       // Commit the receipt first so a crash during provisioning can never orphan scratch.
-      if (scratchRoot) mkdirSync(scratchRoot, { mode: 0o700 });
+      if (scratchRoot) await mkdir(scratchRoot, { mode: 0o700 });
       const env = scratchRoot ? { ...launch.env, TMPDIR: scratchRoot } : launch.env;
       child.send({ ...launch, env }, (error) => {
         if (error && child.connected) child.disconnect();
@@ -288,5 +309,5 @@ export function spawnDesktopReplProcess(home: string, sessionId: string, launch:
       throw error;
     }
   }
-  return { child, scratchRoot, stop };
+  return { child, scratchRoot, ...events, stop };
 }

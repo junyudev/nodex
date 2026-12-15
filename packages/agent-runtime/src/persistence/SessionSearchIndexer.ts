@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off
+import { duringRuntimeStep } from "../platform/node/RuntimeWatchdog.ts";
 import { isNativeSearchThreadId } from "../orchestration-v2/NativeSearchHistory.ts";
 import { hash } from "node:crypto";
 import { constants, zstdCompressSync, zstdDecompressSync } from "node:zlib";
@@ -303,8 +304,9 @@ export const prepareSearchIndexSlice = Effect.fn("SessionSearch.prepareIndex")(f
             upserts.push({ ...stored, ...facts, existed: true });
           return;
         }
-        const segments = searchKernel().indexText(
-          key.lane === 0 ? searchableMessageText(row.text) : row.text,
+        const source = row.text;
+        const segments = duringRuntimeStep("search.index", () =>
+          searchKernel().indexText(key.lane === 0 ? searchableMessageText(source) : source),
         );
         if (!segments) {
           if (stored) remove(stored);

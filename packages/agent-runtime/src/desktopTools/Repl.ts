@@ -56,13 +56,18 @@ function desktopToolTransport(
       return scratchRoot;
     },
     async start() {
-      const launched = spawnDesktopReplProcess(options.home, options.sessionId, {
+      const launched = await spawnDesktopReplProcess(options.home, options.sessionId, {
         command: options.server.command,
         args: options.server.args,
         cwd: options.cwd ?? undefined,
         // Windows launches in a closed environment: only what the host declared.
         env: windows ? options.server.env : { ...options.environment, ...options.server.env },
       });
+      // A close that arrived during the launch found nothing to stop.
+      if (closing) {
+        await launched.stop();
+        throw new Error("Desktop Tool transport closed");
+      }
       child = launched.child;
       stop = launched.stop;
       scratchRoot = launched.scratchRoot;
@@ -93,14 +98,11 @@ function desktopToolTransport(
           void transport.close();
         }
       });
-      child.once("exit", () => {
+      void launched.exit.then(() => {
         notifyClosed();
         void transport.close();
       });
-      await new Promise<void>((resolve, reject) => {
-        child!.once("spawn", resolve);
-        child!.once("error", reject);
-      });
+      await launched.spawned;
     },
     send(message: JSONRPCMessage) {
       return new Promise<void>((resolve, reject) => {

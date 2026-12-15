@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off
+import { duringRuntimeStep } from "../platform/node/RuntimeWatchdog.ts";
 import * as NodeZlib from "node:zlib";
 
 import type { OrchestrationV2TurnItem } from "@nodex/runtime-contracts";
@@ -42,7 +43,12 @@ export interface CompressedCommandOutput {
 
 export function compressCommandOutput(output: string): CompressedCommandOutput {
   const bytes = Buffer.from(output, "utf8");
-  return { zstd: NodeZlib.zstdCompressSync(bytes, COMPRESSION), bytes: bytes.length };
+  return {
+    zstd: duringRuntimeStep("command.compress", () =>
+      NodeZlib.zstdCompressSync(bytes, COMPRESSION),
+    ),
+    bytes: bytes.length,
+  };
 }
 
 /**

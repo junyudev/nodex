@@ -309,6 +309,39 @@ it.effect("answers a foreground read while a background read is still executing"
   ),
 );
 
+it.effect("answers foreground reads while another foreground read holds its snapshot", () =>
+  withReaderClient((sql) =>
+    Effect.gen(function* () {
+      const snapshotTaken = yield* Deferred.make<void>();
+      const finish = yield* Deferred.make<void>();
+      // A chat opening holds its reader through decoding; others must not queue behind it.
+      const holder = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const before = yield* countEntries(sql);
+            yield* Deferred.succeed(snapshotTaken, undefined);
+            yield* Deferred.await(finish);
+            return [before, yield* countEntries(sql)];
+          }),
+        )
+        .pipe(SqliteClient.readOnly, SqliteClient.foregroundReads, Effect.forkChild);
+      yield* Deferred.await(snapshotTaken);
+      yield* sql`INSERT INTO entries VALUES ('second')`;
+      const read = (effect: Effect.Effect<number | undefined, unknown>) =>
+        effect.pipe(SqliteClient.readOnly, SqliteClient.foregroundReads);
+      const [statement, transaction] = yield* Effect.all(
+        [read(countEntries(sql)), read(sql.withTransaction(countEntries(sql)))],
+        { concurrency: "unbounded" },
+      );
+      assert.deepEqual([statement, transaction], [2, 2]);
+      assert.isUndefined(holder.pollUnsafe());
+      yield* Deferred.succeed(finish, undefined);
+      // The held read keeps one snapshot from start to finish.
+      assert.deepEqual(yield* Fiber.join(holder), [1, 1]);
+    }),
+  ),
+);
+
 it.effect("finishes an interrupted write before the next statement runs", () =>
   withReaderClient((sql) =>
     Effect.gen(function* () {

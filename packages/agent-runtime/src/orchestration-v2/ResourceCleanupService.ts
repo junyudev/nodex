@@ -76,30 +76,33 @@ export const layer = Layer.effect(
           );
           yield* Effect.forEach(
             attachmentIds.filter((attachmentId) => !live.has(attachmentId)),
-            (attachmentId) => {
-              const path = resolveAttachmentPathById({
-                attachmentsDir: config.attachmentsDir,
-                attachmentId,
-              });
-              const keptPaths = resolveKeptOriginalPathsById({
-                attachmentsDir: config.attachmentsDir,
-                attachmentId,
-              });
-              return Effect.forEach(
-                path === null ? keptPaths : [path, ...keptPaths],
-                (file) => fileSystem.remove(file, { force: true }),
-                { discard: true },
-              ).pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new ResourceCleanupError({
-                      operation: "attachment",
-                      attachmentId,
-                      cause,
-                    }),
-                ),
-              );
-            },
+            (attachmentId) =>
+              Effect.gen(function* () {
+                const path = yield* Effect.promise(() =>
+                  resolveAttachmentPathById({
+                    attachmentsDir: config.attachmentsDir,
+                    attachmentId,
+                  }),
+                );
+                const keptPaths = resolveKeptOriginalPathsById({
+                  attachmentsDir: config.attachmentsDir,
+                  attachmentId,
+                });
+                yield* Effect.forEach(
+                  path === null ? keptPaths : [path, ...keptPaths],
+                  (file) => fileSystem.remove(file, { force: true }),
+                  { discard: true },
+                ).pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new ResourceCleanupError({
+                        operation: "attachment",
+                        attachmentId,
+                        cause,
+                      }),
+                  ),
+                );
+              }),
             { discard: true, concurrency: 4 },
           );
         }),
