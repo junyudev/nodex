@@ -57,10 +57,5 @@ export const live = Layer.effectDiscard(
         };
       }),
     );
-    yield* handlers.handlePlainCommand("sources:retry", (_, sourceId) => {
-      if (typeof sourceId !== "string" || sourceId.length > 512)
-        return Effect.fail(new SourceSupervisorError({ message: "Invalid Source" }));
-      return sources.retry(sourceId);
-    });
   }),
 );

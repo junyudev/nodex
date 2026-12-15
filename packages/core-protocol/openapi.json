@@ -68964,6 +68964,7 @@
           },
           {
             "type": "object",
+            "description": "One transport-bounded part of a read. A read too large for one request commits its facts in\nseveral batches; only the last one carries `next_position`, which moves the position and\nsettles health, so an interrupted read leaves the position where it was.",
             "required": [
               "source_id",
               "config_revision",
@@ -68972,9 +68973,9 @@
               "lease_token",
               "threads",
               "triggers",
-              "next_position",
               "next_poll_at_ms",
               "quarantine",
+              "thread_failures",
               "kind"
             ],
             "properties": {
@@ -69000,7 +69001,14 @@
                 "format": "int64"
               },
               "next_position": {
-                "$ref": "#/components/schemas/SourceCursor"
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/SourceCursor"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "partition": {
                 "type": "string"
@@ -69011,6 +69019,13 @@
               },
               "source_id": {
                 "type": "string"
+              },
+              "thread_failures": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/SourceThreadFailure"
+                },
+                "description": "Threads the read could not observe. Only the last batch carries them; a thread absent\nfrom that list has recovered."
               },
               "threads": {
                 "type": "array",
@@ -69598,6 +69613,21 @@
                 "format": "int32",
                 "minimum": 0
               },
+              "numbers": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "description": "Only these thread numbers, when present."
+              },
+              "polled_only": {
+                "type": "boolean",
+                "description": "Only threads a poll still reads: open, or followed by unfinished work. Closed threads\nwhose work is finished retire until discovery or a new follow reaches them again."
+              },
               "repository_id": {
                 "type": "string"
               }
@@ -69958,6 +69988,26 @@
             "type": "string"
           },
           "name": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "SourceThreadFailure": {
+        "type": "object",
+        "description": "A thread one read could not observe. The rest of its repository still commits.",
+        "required": [
+          "number",
+          "reason",
+          "evidence"
+        ],
+        "properties": {
+          "evidence": {},
+          "number": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "reason": {
             "type": "string"
           }
         },

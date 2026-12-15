@@ -139,6 +139,8 @@ fn ingest(w: &TestWorkspace, revision: i64, token: &str) -> SourceCommand {
             repository_id: "10".into(),
             after_id: None,
             limit: 1,
+            polled_only: false,
+            numbers: None,
         },
     ) else {
         panic!()
@@ -162,9 +164,10 @@ fn ingest(w: &TestWorkspace, revision: i64, token: &str) -> SourceCommand {
             metadata: json!({}),
             url: thread().url,
         }],
-        next_position: p.cursor,
+        next_position: Some(p.cursor),
         next_poll_at_ms: 0,
         quarantine: vec![],
+        thread_failures: vec![],
     }
 }
 #[test]
@@ -385,7 +388,7 @@ fn sources_share_semantic_deduplication_across_overlapping_connections() {
     } = &mut first
     {
         triggers[0].occurred_at_ms = boundary + 1;
-        next_position.watermark_ms = boundary;
+        next_position.as_mut().unwrap().watermark_ms = boundary;
     }
     apply(&w.module, "first", command(first));
     let mut batch = ingest(&w, 0, "second-token");
@@ -398,7 +401,7 @@ fn sources_share_semantic_deduplication_across_overlapping_connections() {
     {
         *source_id = "second".into();
         triggers[0].occurred_at_ms = boundary + 1;
-        *next_position = positions[0].cursor.clone();
+        *next_position = Some(positions[0].cursor.clone());
     }
     apply(&w.module, "second-ingest", command(batch));
     let SourceReadValue::Triggers { triggers } = query(
@@ -521,6 +524,8 @@ fn sources_lease_expiry_and_transaction_rollback_preserve_position() {
             repository_id: "10".into(),
             after_id: None,
             limit: 10,
+            polled_only: false,
+            numbers: None,
         },
     ) else {
         panic!()
@@ -578,6 +583,122 @@ fn sources_ingestion_resolves_poll_health_before_lease_release() {
     assert_eq!(cursor(&w).consecutive_failures, 0);
     assert!(problems().is_empty());
     assert_eq!(cursor(&w).lease_token.as_deref(), Some("recovered"));
+}
+
+fn open_problems(w: &TestWorkspace) -> Vec<SourceProblem> {
+    let SourceReadValue::OpenProblems { problems } = query(
+        w,
+        SourceRead::OpenProblems {
+            source_id: None,
+            after_id: None,
+            limit: 100,
+        },
+    ) else {
+        panic!()
+    };
+    problems
+}
+#[test]
+fn sources_commit_a_large_read_in_parts_and_isolate_failing_threads() {
+    let w = setup();
+    let mut part = ingest(&w, 0, "lease");
+    if let SourceCommand::IngestSourceBatch { next_position, .. } = &mut part {
+        *next_position = None;
+    }
+    apply(&w.module, "part", command(part));
+    // Facts from an unfinished read commit; the position and health wait for its last part.
+    let SourceReadValue::Triggers { triggers } = query(
+        &w,
+        SourceRead::Triggers {
+            thread_url: thread().url,
+            before_id: None,
+            limit: 10,
+        },
+    ) else {
+        panic!()
+    };
+    assert_eq!(triggers.len(), 1);
+    assert_eq!(cursor(&w).revision, 1);
+    assert!(!cursor(&w).baseline);
+    assert!(cursor(&w).last_success_at_ms.is_none());
+    for revision in 1..=4 {
+        let mut last = ingest(&w, revision, "lease");
+        if let SourceCommand::IngestSourceBatch {
+            thread_failures, ..
+        } = &mut last
+            && revision < 4
+        {
+            thread_failures.push(SourceThreadFailure {
+                number: 7,
+                reason: "not_found".into(),
+                evidence: json!({"status":404}),
+            });
+        }
+        apply(&w.module, &format!("last-{revision}"), command(last));
+        // One unreadable thread opens its own Problem without holding back the repository.
+        assert!(cursor(&w).baseline);
+        assert_eq!(cursor(&w).consecutive_failures, 0);
+        let problems = open_problems(&w);
+        assert_eq!(problems.len(), usize::from(revision == 3));
+        if revision == 3 {
+            assert_eq!(problems[0].summary, "GitHub could not check alice/repo #7");
+            assert_eq!(problems[0].fix, ProblemFix::Retry);
+        }
+    }
+}
+#[test]
+fn sources_record_failures_after_a_lapsed_lease_and_retry_rearms_a_wedged_partition() {
+    let w = setup();
+    let boundary = cursor(&w).cursor.baseline_at_ms;
+    let deadline = cursor(&w).cursor.watermark_ms + 600_000;
+    // The read that held this lease stopped; its failures still count.
+    w.kernel
+        .writer()
+        .call(|c| {
+            c.execute("UPDATE source_positions SET lease_expires_at_ms=0", [])?;
+            Ok(())
+        })
+        .unwrap();
+    let failure = |token: &str| SourceCommand::RecordSourceFailure {
+        source_id: "github".into(),
+        config_revision: 1,
+        partition: Some("repo:10".into()),
+        lease_token: Some(token.into()),
+        problem_kind: "github_read".into(),
+        evidence: json!({"reason":"github_read"}),
+        retry_at_ms: deadline,
+    };
+    for attempt in 0..3 {
+        apply(
+            &w.module,
+            &format!("failure-{attempt}"),
+            command(failure("lease")),
+        );
+    }
+    assert_eq!(cursor(&w).consecutive_failures, 3);
+    assert_eq!(cursor(&w).next_poll_at_ms, deadline);
+    assert!(cursor(&w).lease_token.is_none());
+    let problem = open_problems(&w).remove(0);
+    assert_eq!(problem.summary, "GitHub could not check alice/repo");
+    assert_eq!(problem.fix, ProblemFix::Retry);
+    // A poll that holds the partition now is newer than a late failure.
+    claim(&w, "live");
+    assert!(
+        w.module
+            .apply(&context(), request("late", command(failure("lease"))))
+            .is_err()
+    );
+    apply(
+        &w.module,
+        "retry",
+        command(SourceCommand::RetryProblem {
+            problem_id: problem.id,
+        }),
+    );
+    // Retry polls now from the saved position, so earlier history never becomes new Triggers.
+    assert!(cursor(&w).next_poll_at_ms < deadline);
+    assert_eq!(cursor(&w).cursor.baseline_at_ms, boundary);
+    assert_eq!(open_problems(&w).len(), 1);
 }
 
 #[test]
@@ -652,6 +773,8 @@ fn sources_fence_shared_thread_observations_before_recording_or_advancing() {
             repository_id: "10".into(),
             after_id: None,
             limit: 1,
+            polled_only: false,
+            numbers: None,
         },
     ) else {
         panic!()
@@ -752,7 +875,7 @@ fn sources_new_repositories_get_an_immutable_first_enable_boundary() {
     } = &mut batch
     {
         *config_revision = 2;
-        next_position.baseline_at_ms = first - 1;
+        next_position.as_mut().unwrap().baseline_at_ms = first - 1;
     }
     apply(
         &w.module,

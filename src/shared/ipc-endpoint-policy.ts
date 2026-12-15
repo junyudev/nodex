@@ -598,7 +598,6 @@ type PlainResultCommandEndpointPolicy =
   | "spaces:leave"
   | "spaces:switch"
   | "spaces:open-link"
-  | "sources:retry"
   | "work:refresh-workspace"
   | "settings:open-at-login:set"
   | "settings:open-at-login:open-system-settings"
