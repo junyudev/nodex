@@ -3,6 +3,9 @@ import { getIntl, useIntl } from "@/lib/i18n";
 import { localProjectSourceRoots } from "../../../shared/project-sources";
 import {
   Fragment,
+  memo,
+  useLayoutEffect,
+  type ComponentProps,
   useCallback,
   useEffect,
   useMemo,
@@ -161,7 +164,8 @@ import { decisionOnTurn } from "@/lib/review-decision";
 import { sidebarSectionChatIds } from "@/lib/sidebar-section-navigation";
 import { SidebarChatsSectionMenu } from "./sidebar-chats-section-menu";
 import { SidebarAttentionViewToggle, SidebarLaneViewMenu } from "./sidebar-view-menu";
-import { useChosenSessionId } from "./session-choice";
+import { useChoiceOutsideSession, useSessionSelected } from "./session-choice";
+import { replaceEqualDeep } from "@/lib/structural-sharing";
 import {
   HomeScopeContext,
   PROJECTLESS_PLACE,
@@ -911,6 +915,153 @@ function SidebarProjectThreadRowsContent({
     </SidebarPaginatedItems>
   );
 }
+
+type SessionRowActions = Pick<
+  SidebarChatLifecycle,
+  "onToggleSessionSettled" | "onSnoozeSession" | "onAcceptSessionWork"
+> &
+  Pick<
+    ProjectSessionSidebarProps,
+    | "onSelectSession"
+    | "onSelectSidebarThread"
+    | "onPreviewSidebarThread"
+    | "onOpenSessionContextMenu"
+    | "onSessionTitleDoubleClick"
+    | "onPendingWorktreeTitleDoubleClick"
+    | "onArchiveSidebarThread"
+    | "onToggleSessionPinned"
+    | "onToggleSidebarThreadPinned"
+    | "onSelectProject"
+    | "onOpenSessionLinkedPage"
+    | "onCreateSessionPage"
+  > & { setSidebarHoverSurfaceOpen: (key: string, open: boolean) => void };
+
+type SessionRowProps = Omit<
+  ComponentProps<typeof CodexSidebarThreadRow>,
+  `on${string}` | "runtime" | "activityStore" | "linkedPageStore"
+> & {
+  session: ProjectSession | null;
+  canAccept: boolean;
+  actions: SessionRowActions;
+};
+
+// Rows keep the same action across navigation but act on the latest committed workbench.
+// Availability is part of the row's presentation and still changes with permissions.
+function useRowAction<A extends unknown[], R>(action: (...args: A) => R): (...args: A) => R;
+function useRowAction<A extends unknown[], R>(
+  action: ((...args: A) => R) | undefined,
+): ((...args: A) => R) | undefined;
+function useRowAction<A extends unknown[], R>(action: ((...args: A) => R) | undefined) {
+  const current = useRef(action);
+  useLayoutEffect(() => {
+    current.current = action;
+  }, [action]);
+  const run = useCallback((...args: A) => current.current?.(...args), []);
+  return action && run;
+}
+
+// When the route catches up with the click, the highlight is already correct.
+function SessionRow(props: SessionRowProps) {
+  const active = useSessionSelected(
+    props.item.sessionId ?? props.session?.id ?? null,
+    props.active,
+  );
+  return <SessionRowContent {...props} active={active} />;
+}
+
+// The sidebar projects fresh summaries when the route changes. Compare their data and every
+// capability, so a live status, changed title or revoked action always reaches its row.
+const SessionRowContent = memo(
+  function SessionRowContent({ actions, session, canAccept, ...row }: SessionRowProps) {
+    const { item } = row;
+    const projectId = session?.projectId ?? item.projectId ?? null;
+    const manageable = session?.canManage ?? true;
+    const {
+      onToggleSessionSettled,
+      onSnoozeSession,
+      onAcceptSessionWork,
+      setSidebarHoverSurfaceOpen,
+      onSelectSession,
+      onSelectSidebarThread,
+      onPreviewSidebarThread,
+      onOpenSessionContextMenu,
+      onSessionTitleDoubleClick,
+      onPendingWorktreeTitleDoubleClick,
+      onArchiveSidebarThread,
+      onToggleSessionPinned,
+      onToggleSidebarThreadPinned,
+      onSelectProject,
+      onOpenSessionLinkedPage,
+      onCreateSessionPage,
+    } = actions;
+    return (
+      <CodexSidebarThreadRow
+        {...row}
+        runtime={runtimeSessionTarget(session)}
+        // A draft has no conversation to finish; it waits as the next New chat.
+        onToggleSettled={
+          session && !session.archived && hasSessionConversation(session)
+            ? () => onToggleSessionSettled(session)
+            : undefined
+        }
+        onSnooze={
+          session && !session.archived && hasSessionConversation(session)
+            ? (_item, snoozedUntil) => onSnoozeSession(session, snoozedUntil)
+            : undefined
+        }
+        onWake={session ? () => onSnoozeSession(session, null) : undefined}
+        onAccept={session && canAccept ? () => onAcceptSessionWork(session) : undefined}
+        onHoverCardOpenChange={(open) => {
+          setSidebarHoverSurfaceOpen(`thread:${item.key}`, open);
+        }}
+        onSelect={() => {
+          if (session) {
+            onSelectSession(session);
+            return;
+          }
+          void onSelectSidebarThread(item);
+        }}
+        onPreview={() => onPreviewSidebarThread?.(item)}
+        onOpenContextMenu={
+          session && onOpenSessionContextMenu
+            ? (_item, event) => onOpenSessionContextMenu(session, event)
+            : undefined
+        }
+        onRenameFromTitleDoubleClick={
+          !manageable
+            ? undefined
+            : session && onSessionTitleDoubleClick
+              ? (_item, event) => onSessionTitleDoubleClick(session, event)
+              : item.kind === "pending-worktree" && onPendingWorktreeTitleDoubleClick
+                ? (_item, event) => onPendingWorktreeTitleDoubleClick(item, event)
+                : undefined
+        }
+        onArchive={
+          manageable && onArchiveSidebarThread
+            ? (rowItem) => onArchiveSidebarThread(rowItem, session ?? undefined)
+            : undefined
+        }
+        onTogglePinned={
+          session && onToggleSessionPinned
+            ? () => onToggleSessionPinned(session)
+            : onToggleSidebarThreadPinned
+        }
+        onOpenProject={projectId ? () => onSelectProject(projectId) : undefined}
+        onOpenLinkedPage={
+          session && onOpenSessionLinkedPage
+            ? (page) => onOpenSessionLinkedPage(session, page)
+            : undefined
+        }
+        onCreateLinkedPage={
+          session && !session.archived && onCreateSessionPage
+            ? () => onCreateSessionPage(session)
+            : undefined
+        }
+      />
+    );
+  },
+  (previous, next) => replaceEqualDeep(previous, next) === previous,
+);
 
 function SidebarThreadOrganizerSections({
   laneHolding,
@@ -1774,150 +1925,75 @@ function SidebarThreadOrganizerSections({
     [sessionsById, sessionsByThreadId],
   );
 
-  const renderThreadRow = useCallback(
-    (
-      threadKey: string,
-      options: {
-        hoverCardProjectLabel?: string | null;
-        grouped?: boolean;
-        /** A list spanning Projects names each chat's own on its row. */
-        showProject?: boolean;
-        /** Rows in Attention view say what each chat is about under their title. */
-        previewLines?: 1 | 2;
-        /** A snoozed row names when its chat returns. */
-        wakeLabel?: string | null;
-        /** The row steps back: its chat returns later than the ones around it. */
-        quiet?: boolean;
-      } = {},
-    ) => {
-      const item = sidebarThreadItemsByKey.get(threadKey);
-      if (!item) return null;
-      const session = resolveSessionForItem(item);
-      const sessionId = item.sessionId ?? session?.id ?? null;
-      const projectId = session?.projectId ?? item.projectId ?? null;
-      // Only the chat's owner or a Space Owner renames or archives a chat every Member shares.
-      const manageable = session?.canManage ?? true;
-      const hoverCardProjectLabel =
-        options.hoverCardProjectLabel ??
-        (projectId ? (projectLabelById.get(projectId) ?? null) : null);
-      const turn = readerTurn(session);
+  const rowActions: SessionRowActions = {
+    onToggleSessionSettled: useRowAction(onToggleSessionSettled),
+    onSnoozeSession: useRowAction(onSnoozeSession),
+    onAcceptSessionWork: useRowAction(onAcceptSessionWork),
+    setSidebarHoverSurfaceOpen: useRowAction(setSidebarHoverSurfaceOpen),
+    onSelectSession: useRowAction(onSelectSession),
+    onSelectSidebarThread: useRowAction(onSelectSidebarThread),
+    onPreviewSidebarThread: useRowAction(onPreviewSidebarThread),
+    onOpenSessionContextMenu: useRowAction(onOpenSessionContextMenu),
+    onSessionTitleDoubleClick: useRowAction(onSessionTitleDoubleClick),
+    onPendingWorktreeTitleDoubleClick: useRowAction(onPendingWorktreeTitleDoubleClick),
+    onArchiveSidebarThread: useRowAction(onArchiveSidebarThread),
+    onToggleSessionPinned: useRowAction(onToggleSessionPinned),
+    onToggleSidebarThreadPinned: useRowAction(onToggleSidebarThreadPinned),
+    onSelectProject: useRowAction(onSelectProject),
+    onOpenSessionLinkedPage: useRowAction(onOpenSessionLinkedPage),
+    onCreateSessionPage: useRowAction(onCreateSessionPage),
+  };
+  const renderThreadRow = (
+    threadKey: string,
+    options: {
+      hoverCardProjectLabel?: string | null;
+      grouped?: boolean;
+      /** A list spanning Projects names each chat's own on its row. */
+      showProject?: boolean;
+      /** Rows in Attention view say what each chat is about under their title. */
+      previewLines?: 1 | 2;
+      /** A snoozed row names when its chat returns. */
+      wakeLabel?: string | null;
+      /** The row steps back: its chat returns later than the ones around it. */
+      quiet?: boolean;
+    } = {},
+  ) => {
+    const item = sidebarThreadItemsByKey.get(threadKey);
+    if (!item) return null;
+    const session = resolveSessionForItem(item);
+    const sessionId = item.sessionId ?? session?.id ?? null;
+    const projectId = session?.projectId ?? item.projectId ?? null;
+    const hoverCardProjectLabel =
+      options.hoverCardProjectLabel ??
+      (projectId ? (projectLabelById.get(projectId) ?? null) : null);
+    const turn = readerTurn(session);
 
-      return (
-        <CodexSidebarThreadRow
-          key={item.key}
-          item={item}
-          runtime={runtimeSessionTarget(session)}
-          grouped={options.grouped}
-          active={
-            (item.clientThreadId ?? item.threadId) === activePendingClientThreadId ||
-            Boolean(sessionId && activeSessionId === sessionId)
-          }
-          contextMenuOpen={Boolean(sessionId && contextMenuSessionId === sessionId)}
-          hoverCardProjectLabel={hoverCardProjectLabel}
-          trailingLabel={options.showProject ? hoverCardProjectLabel : null}
-          previewLines={options.previewLines}
-          wakeLabel={options.wakeLabel}
-          quiet={options.quiet}
-          // A draft has no conversation to finish; it waits as the next New chat.
-          onToggleSettled={
-            session && !session.archived && hasSessionConversation(session)
-              ? () => onToggleSessionSettled(session)
-              : undefined
-          }
-          onSnooze={
-            session && !session.archived && hasSessionConversation(session)
-              ? (_item, snoozedUntil) => onSnoozeSession(session, snoozedUntil)
-              : undefined
-          }
-          onWake={session ? () => onSnoozeSession(session, null) : undefined}
-          snoozeShortcutLabel={snoozeShortcutLabel}
-          settleShortcutLabel={settleShortcutLabel}
-          // The Page this chat works on speaks first when it waits on the reader.
-          turnLead={turn ? pageTurnPhrase(turn, READER) : null}
-          onAccept={
-            session && turn?.reason === "review" ? () => onAcceptSessionWork(session) : undefined
-          }
-          onHoverCardOpenChange={(open) => {
-            setSidebarHoverSurfaceOpen(`thread:${item.key}`, open);
-          }}
-          onSelect={() => {
-            if (session) {
-              onSelectSession(session);
-              return;
-            }
-            void onSelectSidebarThread(item);
-          }}
-          onPreview={() => onPreviewSidebarThread?.(item)}
-          onOpenContextMenu={
-            session && onOpenSessionContextMenu
-              ? (_item, event) => onOpenSessionContextMenu(session, event)
-              : undefined
-          }
-          onRenameFromTitleDoubleClick={
-            !manageable
-              ? undefined
-              : session && onSessionTitleDoubleClick
-                ? (_item, event) => onSessionTitleDoubleClick(session, event)
-                : item.kind === "pending-worktree" && onPendingWorktreeTitleDoubleClick
-                  ? (_item, event) => onPendingWorktreeTitleDoubleClick(item, event)
-                  : undefined
-          }
-          archivePending={sidebarArchivePendingKeys.has(item.key)}
-          onArchive={
-            manageable && onArchiveSidebarThread
-              ? (rowItem) => onArchiveSidebarThread(rowItem, session ?? undefined)
-              : undefined
-          }
-          onTogglePinned={
-            session && onToggleSessionPinned
-              ? () => onToggleSessionPinned(session)
-              : onToggleSidebarThreadPinned
-          }
-          onOpenProject={projectId ? () => onSelectProject(projectId) : undefined}
-          onOpenLinkedPage={
-            session && onOpenSessionLinkedPage
-              ? (page) => onOpenSessionLinkedPage(session, page)
-              : undefined
-          }
-          onCreateLinkedPage={
-            session && !session.archived && onCreateSessionPage
-              ? () => onCreateSessionPage(session)
-              : undefined
-          }
-          linkedPageStatus={linkedPageStatus}
-        />
-      );
-    },
-    [
-      activeSessionId,
-      activePendingClientThreadId,
-      contextMenuSessionId,
-      onToggleSessionSettled,
-      onSnoozeSession,
-      onAcceptSessionWork,
-      snoozeShortcutLabel,
-      settleShortcutLabel,
-      onOpenSessionContextMenu,
-      onOpenSessionLinkedPage,
-      onCreateSessionPage,
-      linkedPageStatus,
-      onArchiveSidebarThread,
-      onSelectProject,
-      onSelectSession,
-      onSelectSidebarThread,
-      onPreviewSidebarThread,
-      onSessionTitleDoubleClick,
-      onPendingWorktreeTitleDoubleClick,
-      onToggleSessionPinned,
-      onToggleSidebarThreadPinned,
-      projectLabelById,
-      readerTurn,
-      resolveSessionForItem,
-      setSidebarHoverSurfaceOpen,
-      sidebarArchivePendingKeys,
-      sidebarThreadItemsByKey,
-    ],
-  );
+    return (
+      <SessionRow
+        key={item.key}
+        item={item}
+        session={session}
+        actions={rowActions}
+        grouped={options.grouped}
+        active={
+          (item.clientThreadId ?? item.threadId) === activePendingClientThreadId ||
+          Boolean(sessionId && activeSessionId === sessionId)
+        }
+        contextMenuOpen={Boolean(sessionId && contextMenuSessionId === sessionId)}
+        hoverCardProjectLabel={hoverCardProjectLabel}
+        trailingLabel={options.showProject ? hoverCardProjectLabel : null}
+        previewLines={options.previewLines}
+        wakeLabel={options.wakeLabel}
+        quiet={options.quiet}
+        archivePending={sidebarArchivePendingKeys.has(item.key)}
+        snoozeShortcutLabel={snoozeShortcutLabel}
+        settleShortcutLabel={settleShortcutLabel}
+        turnLead={turn ? pageTurnPhrase(turn, READER) : null}
+        canAccept={turn?.reason === "review"}
+        linkedPageStatus={linkedPageStatus}
+      />
+    );
+  };
 
   // A row's lane follows the same live status its glyph shows, so the two never disagree. A side
   // chat at work leaves its chat in place: the lane follows the chat's own conversation.
@@ -2901,8 +2977,7 @@ export function ProjectSessionSidebar({
   onLoadMoreProjects,
 }: ProjectSessionSidebarProps) {
   const intl = useIntl();
-  // A chat the person just chose shows selected before its route renders.
-  const chosenSessionId = useChosenSessionId();
+  const chosenSessionId = useChoiceOutsideSession(routeSessionId);
   const activeSessionId = chosenSessionId ?? routeSessionId;
   const activePendingClientThreadId = chosenSessionId ? null : routePendingClientThreadId;
   const homeTitle = useHomeTitle();

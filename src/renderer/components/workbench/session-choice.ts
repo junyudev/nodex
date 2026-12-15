@@ -73,7 +73,20 @@ const subscribe = (listener: () => void) => {
   };
 };
 
-/** The chat a person chose that has not rendered yet; the sidebar marks it selected meanwhile. */
-export function useChosenSessionId(): string | null {
-  return useSyncExternalStore(subscribe, readChosenSessionId, () => null);
+/** Only the rows gaining or losing the highlight change between clicks. */
+export function useSessionSelected(sessionId: string | null, routeActive: boolean): boolean {
+  return useSyncExternalStore(
+    subscribe,
+    () => (chosen === null ? routeActive : chosen === sessionId),
+    () => routeActive,
+  );
+}
+
+/** When leaving a Project or a pending chat, its own highlight also has to give way. */
+export function useChoiceOutsideSession(routeSessionId: string | null): string | null {
+  return useSyncExternalStore(
+    subscribe,
+    () => (routeSessionId === null ? chosen : null),
+    () => null,
+  );
 }
