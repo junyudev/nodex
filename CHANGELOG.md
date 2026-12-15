@@ -2,6 +2,20 @@
 
 The notes of every Nodex release, newest first. Changes that have not been released yet are files in [`changes/`](changes/).
 
+## [0.6.8] - 2026-12-15
+
+Faster chats and quieter GitHub updates
+
+### Changed
+
+- Chats in your personal Space reopen faster, even after restarting Nodex. Switching chats highlights the new chat immediately and gets the composer ready for typing sooner. Long chats open at the right width when you return from the Inbox. Nodex shows a saved copy of recent chats while it catches up on new messages and keeps working chats up to date in the background. When you step through chats quickly with `⌥⌘↓` or `⌥⌘↑`, only the chat you stop on opens.
+
+### Fixed
+
+- Reopening a Browser tab restores your place and Back and Forward history without showing a false load error. If the history cannot be restored, Nodex opens the saved address automatically.
+- Older GitHub events no longer show **Starting** indefinitely in Automation history. When no run record is available, **Matched** shows why the event triggered the Automation.
+- GitHub polling now catches up without waking old chats for past merges and closures. Nodex updates work and summarizes older events in Activity. New comments and outstanding review requests still reach the chat. Nodex records only changes, retries failures, and shows when each repository was last checked in **Settings > GitHub**.
+
 ## [0.6.7] - 2026-12-15
 
 Faster chats and Agents that wait for CI
