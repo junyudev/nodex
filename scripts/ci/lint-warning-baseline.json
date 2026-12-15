@@ -398,9 +398,6 @@
   "tests/e2e/agent-cross-provider-delegation.spec.ts": {
     "nodex(no-explicit-test-timeout)": 3
   },
-  "tests/e2e/agent-file-change-stats.spec.ts": {
-    "nodex(no-explicit-test-timeout)": 1
-  },
   "tests/e2e/agent-runtime-agent-switch.spec.ts": {
     "nodex(no-explicit-test-timeout)": 5,
     "nodex(no-real-time-wait-in-tests)": 1

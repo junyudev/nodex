@@ -3585,6 +3585,8 @@ export interface CodexFileChangeView {
   changes: CodexFileChangeMap;
   visualizationActivities?: CodexVisualizationActivity[];
   success?: boolean | null;
+  /** Its execution owner withheld the diffs; reading the item supplies them. */
+  outputOmitted?: boolean;
 }
 
 export interface CodexTurnDiffPatchBatch {

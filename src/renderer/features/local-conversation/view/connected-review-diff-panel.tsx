@@ -3,13 +3,25 @@ import type { ComposerChatKey } from "@/lib/composer-draft-intents";
 import { captureCodexTurnPresentation } from "@/lib/codex-turn-presentation";
 import { getIntl } from "@/lib/i18n";
 import { useWorkbenchWindowOwner } from "@/lib/use-workbench-window-state";
-import { useCallback, useEffect, useEffectEvent, useMemo, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useSyncExternalStore,
+} from "react";
 import {
   useCodexAppServerManagerForConversationId,
   useConversationRuntime,
 } from "../local-conversation-store";
 import { ReviewDiffPanel } from "@/components/workbench/review-diff-panel";
-import type { CodexConversationItem, CodexConversationSnapshot } from "@/lib/types";
+import type {
+  CodexConversationItem,
+  CodexConversationSnapshot,
+  CodexFileChange,
+  CodexFileChangeMap,
+} from "@/lib/types";
 import { useScopedAtomValue, useSetScopedAtom } from "@/lib/maitai";
 import {
   reviewRouteStateAtom,
@@ -56,9 +68,64 @@ interface ConnectedReviewDiffPanelProps {
 
 const emptySubscribe = () => () => {};
 const reviewSlices = new WeakMap<CodexTranscriptReadOwner, Map<string, CodexTranscriptTurnSlice>>();
-const reviewItemChanges = (item: CodexConversationItem | undefined) =>
-  Object.entries(item?.fileChange?.changes ?? {}).map(([path, patch]) =>
+// Each read of the same immutable transcript item must yield the same patch changes, including
+// between notification and render. Hydration replaces the map and supplies fresh changes.
+const reviewChanges = new WeakMap<CodexFileChangeMap, CodexFileChange[]>();
+function reviewItemChanges(item: CodexConversationItem | undefined) {
+  const changes = item?.fileChange?.changes;
+  if (!changes) return [];
+  const existing = reviewChanges.get(changes);
+  if (existing) return existing;
+  const patches = Object.entries(changes).map(([path, patch]) =>
     materializeCodexFileChange(path, patch),
+  );
+  reviewChanges.set(changes, patches);
+  return patches;
+}
+
+interface OmittedFileChange {
+  readonly itemId: string;
+  readonly version: string;
+}
+
+/**
+ * Review shows the last Turn that changed files and any Turn chosen for review. Their items read
+ * the diffs the timeline withheld; other Turns stay as they are.
+ */
+function reviewedOmittedFileChanges(
+  conversation: CodexConversationSnapshot | null,
+  selectedTurnId: string | null,
+): readonly OmittedFileChange[] {
+  const turns = conversation?.turns ?? [];
+  const reviewed = new Set([
+    turns.findLast(
+      (turn) => turn.diff?.trim() || turn.items.some((item) => item.fileChange?.outputOmitted),
+    ),
+    selectedTurnId === null ? undefined : turns.find((turn) => turn.turnId === selectedTurnId),
+  ]);
+  return [...reviewed].flatMap(
+    (turn) =>
+      turn?.items.flatMap((item) =>
+        item.fileChange?.outputOmitted
+          ? [
+              {
+                itemId: item.rawItemId ?? item.itemId,
+                version: item.outputVersion ?? String(item.updatedAt),
+              },
+            ]
+          : [],
+      ) ?? [],
+  );
+}
+
+const sameOmittedFileChanges = (
+  left: readonly OmittedFileChange[],
+  right: readonly OmittedFileChange[],
+) =>
+  left.length === right.length &&
+  left.every(
+    (change, index) =>
+      change.itemId === right[index]?.itemId && change.version === right[index]?.version,
   );
 
 /** Review borrows only resident keyed Turns; it never requests another history window. */
@@ -221,11 +288,15 @@ function areSelectedTurnDiffTargetsEqual(
   const patchBatchesEqual =
     left.patchBatches === right.patchBatches ||
     (leftPatchBatches.length === rightPatchBatches.length &&
-      leftPatchBatches.every(
-        (batch, index) =>
-          batch.cwd === rightPatchBatches[index]?.cwd &&
-          batch.changes === rightPatchBatches[index]?.changes,
-      ));
+      leftPatchBatches.every((batch, index) => {
+        const other = rightPatchBatches[index];
+        return (
+          other !== undefined &&
+          batch.cwd === other.cwd &&
+          batch.changes.length === other.changes.length &&
+          batch.changes.every((change, position) => change === other.changes[position])
+        );
+      }));
   return (
     left.threadId === right.threadId &&
     left.turnId === right.turnId &&
@@ -235,6 +306,56 @@ function areSelectedTurnDiffTargetsEqual(
     left.showRevertButton === right.showRevertButton &&
     patchBatchesEqual
   );
+}
+
+/** Share one set of resident Turn subscriptions for the visible patches and their detail reads. */
+function useReviewDiffs(
+  runtime: ConversationRuntime,
+  transcriptThreadId: string | null,
+  selectedTurn: ReviewSelectedTurnIdentity | null,
+  projectWorkspacePath: string | null,
+) {
+  const project = useMemo(() => createReviewConversationProjectionSelector(), []);
+  const view = useReviewConversation(
+    runtime,
+    transcriptThreadId,
+    (conversation) => ({
+      conversationProjection: project(conversation),
+      refreshedSelectedTurnDiff: refreshSelectedTurnDiffTarget(
+        selectedTurn,
+        conversation,
+        projectWorkspacePath,
+      ),
+      omittedFileChanges: reviewedOmittedFileChanges(conversation, selectedTurn?.turnId ?? null),
+    }),
+    (left, right) =>
+      areReviewConversationProjectionsEqual(
+        left.conversationProjection,
+        right.conversationProjection,
+      ) &&
+      areSelectedTurnDiffTargetsEqual(
+        left.refreshedSelectedTurnDiff,
+        right.refreshedSelectedTurnDiff,
+      ) &&
+      sameOmittedFileChanges(left.omittedFileChanges, right.omittedFileChanges),
+  );
+  const { omittedFileChanges } = view;
+  // Each version of an item is read once, however often the reviewed Turns update meanwhile.
+  const requestedFileChanges = useRef(new Set<string>());
+  useEffect(() => {
+    const previous = requestedFileChanges.current;
+    const next = new Set<string>();
+    for (const { itemId, version } of omittedFileChanges) {
+      const key = JSON.stringify([transcriptThreadId, itemId, version]);
+      next.add(key);
+      if (previous.has(key)) continue;
+      void runtime.readItemDetail?.(transcriptThreadId, itemId).catch(() => {
+        requestedFileChanges.current.delete(key);
+      });
+    }
+    requestedFileChanges.current = next;
+  }, [omittedFileChanges, runtime, transcriptThreadId]);
+  return view;
 }
 
 export function ConnectedReviewDiffPanel({
@@ -288,23 +409,11 @@ export function ConnectedReviewDiffPanel({
   const runtime = acquired
     ? createAgentRuntimeConversationRuntime(kind, runtimeTarget!, acquired.owner)
     : nativeRuntime;
-  const reviewProjectionSelector = useMemo(() => createReviewConversationProjectionSelector(), []);
-  const conversationProjection = useReviewConversation(
+  const { conversationProjection, refreshedSelectedTurnDiff } = useReviewDiffs(
     runtime,
     transcriptThreadId,
-    reviewProjectionSelector,
-    areReviewConversationProjectionsEqual,
-  );
-  const refreshedSelectedTurnDiff = useReviewConversation(
-    runtime,
-    reviewRouteState.source === "selected-turn" ? transcriptThreadId : null,
-    (conversation) =>
-      refreshSelectedTurnDiffTarget(
-        reviewRouteState.selectedTurn,
-        conversation,
-        projectWorkspacePath ?? null,
-      ),
-    areSelectedTurnDiffTargetsEqual,
+    reviewRouteState.source === "selected-turn" ? reviewRouteState.selectedTurn : null,
+    projectWorkspacePath ?? null,
   );
   const manager = useCodexAppServerManagerForConversationId(transcriptThreadId);
   const workbenchOwner = useWorkbenchWindowOwner();
@@ -349,6 +458,8 @@ export function ConnectedReviewDiffPanel({
 }
 
 export const connectedReviewDiffPanelTestHelpers = {
+  useReviewDiffs,
   refreshSelectedTurnDiffTarget,
   readReviewConversation,
+  reviewedOmittedFileChanges,
 };

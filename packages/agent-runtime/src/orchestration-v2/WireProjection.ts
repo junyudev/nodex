@@ -13,7 +13,9 @@ import {
   toolOutputImages,
   toolOutputIndicatesFailure,
 } from "@nodex/runtime-shared/toolOutput";
+import { countFileChangeLines } from "@nodex/runtime-shared/fileChanges";
 import * as Predicate from "effect/Predicate";
+import { encodePayloadJson } from "../nodex/JsonLines.ts";
 import { toolResultAudioMimeType } from "../toolResultAudio.ts";
 import { MAX_STORED_COMMAND_OUTPUT_BYTES } from "./commandOutputStorage.ts";
 import {
@@ -219,19 +221,38 @@ function projectMcpCallForDetail(call: McpToolCall): McpToolCall {
   };
 }
 
+type FileChangeItem = Extract<OrchestrationV2TurnItem, { type: "file_change" }>;
+type FileChanges = NonNullable<FileChangeItem["changes"]>;
+
+/** Older items may lack counts. Both the timeline and an oversized detail keep the same summary. */
+function withoutDiff(change: FileChanges[number]) {
+  const { diff, ...metadata } = change;
+  if (diff === undefined || metadata.additions !== undefined) return metadata;
+  return { ...metadata, ...countFileChangeLines(change.operation, diff) };
+}
+
+/**
+ * The timeline form of a file change's files: each keeps its path, operation and measured line
+ * counts, while its diff waits for a read of the item, as command output does.
+ */
+function withholdFileChangeDiffs(changes: FileChanges) {
+  let withheld = false;
+  const projected = changes.map((change) => {
+    if (!change.diff) return change;
+    withheld = true;
+    return withoutDiff(change);
+  });
+  return { changes: projected, withheld };
+}
+
 /** Each file keeps its diff while the item's budget lasts; a withheld diff keeps its counts. */
-function projectFileChangesForWire(
-  changes: NonNullable<Extract<OrchestrationV2TurnItem, { type: "file_change" }>["changes"]>,
-) {
+function boundFileChangeDiffs(changes: FileChanges) {
   let remaining = MAX_FILE_CHANGE_DIFF_BYTES;
   return changes.map((change) => {
     if (change.diff === undefined) return change;
     // UTF-8 needs at least one byte per code unit, so a longer string cannot fit.
     const bytes = change.diff.length > remaining ? null : Buffer.byteLength(change.diff, "utf8");
-    if (bytes === null || bytes > remaining) {
-      const { diff: _diff, ...withheld } = change;
-      return withheld;
-    }
+    if (bytes === null || bytes > remaining) return withoutDiff(change);
     remaining -= bytes;
     return change;
   });
@@ -266,15 +287,13 @@ export function projectTurnItemForWire(item: OrchestrationV2TurnItem): Orchestra
       };
     }
     case "file_change": {
-      // Diffs are the change itself, so they travel with the timeline like message text.
-      const { diffStr, changes, ...projected } = item;
+      // People open a change to read its diff, so the timeline carries what it summarizes.
+      const timeline =
+        item.changes === undefined ? undefined : withholdFileChangeDiffs(item.changes);
       return {
-        ...projected,
-        ...(changes === undefined ? {} : { changes: projectFileChangesForWire(changes) }),
-        // A failed edit stores the provider's error where the diff would be.
-        ...(item.status === "failed" && diffStr?.trim()
-          ? { diffStr: truncateDetail(diffStr) }
-          : {}),
+        ...fileChangeSummary(item),
+        ...(timeline === undefined ? {} : { changes: timeline.changes }),
+        ...(timeline?.withheld ? { outputOmitted: true } : {}),
       };
     }
     case "subagent": {
@@ -398,12 +417,28 @@ export function projectTurnItemForDetail(item: OrchestrationV2TurnItem): Orchest
         result:
           item.result === null ? null : (truncateDetail(item.result, MAX_ON_DEMAND_BYTES) ?? null),
       };
+    case "file_change": {
+      // The detail read is where diffs come from, so it never repeats the timeline's marker.
+      const { outputOmitted: _omitted, ...detail } = fileChangeSummary(item);
+      return {
+        ...detail,
+        ...(item.changes === undefined ? {} : { changes: boundFileChangeDiffs(item.changes) }),
+      };
+    }
     case "handoff":
-    case "file_change":
       return projectTurnItemForWire(item);
     default:
       return item;
   }
+}
+
+/** A file change without its files; a failed edit keeps the provider's error where its diff would be. */
+function fileChangeSummary(item: FileChangeItem): FileChangeItem {
+  const { diffStr, changes: _changes, ...projected } = item;
+  return {
+    ...projected,
+    ...(item.status === "failed" && diffStr?.trim() ? { diffStr: truncateDetail(diffStr) } : {}),
+  };
 }
 
 export function projectContextHandoffForWire(
@@ -513,8 +548,9 @@ export function projectStoredEventForWire(
   return assertPublicWirePayloadBudget(projected);
 }
 
+/** Measures the payload's frame text, which its frame then carries without serializing it again. */
 export function assertPublicWirePayloadBudget<A>(value: A): A {
-  if (Buffer.byteLength(JSON.stringify(value), "utf8") > 1_048_576)
+  if (Buffer.byteLength(encodePayloadJson(value), "utf8") > 1_048_576)
     throw new Error("The payload exceeds the public stream transport budget.");
   return value;
 }

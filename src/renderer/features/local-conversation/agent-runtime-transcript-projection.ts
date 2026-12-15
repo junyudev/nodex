@@ -931,9 +931,11 @@ export function projectAgentRuntimeItem(
     case "file_change":
       return {
         type: "fileChange",
+        outputVersion: agentRuntimeItemVersion(item),
         id,
         status: status === "interrupted" ? "declined" : status,
         changes: projectAgentRuntimeFileChanges(item),
+        ...(item.outputOmitted ? { outputOmitted: true } : {}),
       };
     case "web_search":
       return {

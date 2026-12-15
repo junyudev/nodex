@@ -51,6 +51,7 @@ import { DEFAULT_MODEL_POLICY, setModelOn, type ModelPolicy } from "../../../sha
 import { AgentSettingsNavigationProvider } from "../../lib/agent-settings-navigation";
 import { renderWithMaitai } from "../../test/thread-maitai";
 import { LocalConversationTestQueryProvider } from "./view/local-conversation-test-query.test-fixtures";
+import { connectedReviewDiffPanelTestHelpers } from "./view/connected-review-diff-panel";
 import { LocalConversationTurnEntry } from "./view/local-conversation-turn-entry";
 import { selectNormalizedConversationTurnEntries } from "./normalized-transcript-selectors";
 import {
@@ -2169,6 +2170,64 @@ describe("Agent Runtime conversation adapter", () => {
     },
   );
 
+  it("opens the latest patch in Review by reading its withheld item from the bound chat", async () => {
+    const target = { sessionId: "review-session", threadId: "engine-thread" };
+    const file = { operation: "modify", path: "src/app.ts", additions: 1, deletions: 1 };
+    const item = agentRuntimeRow("turnItems", {
+      type: "file_change",
+      threadId: target.threadId,
+      id: "edit",
+      runId: "editing-run",
+      ordinal: 1,
+      status: "completed",
+      fileName: file.path,
+      changes: [file],
+      outputOmitted: true,
+      updatedAt: snapshot.projection.updatedAt,
+    });
+    const row = agentRuntimeRow("visibleTurnItems", {
+      sourceThreadId: target.threadId,
+      sourceItemId: item.id,
+      visibility: "local",
+      position: 0,
+      item,
+    });
+    vi.spyOn(agentRuntimeRuntime, "read").mockResolvedValue({
+      ...target,
+      projectId: "project",
+      snapshot: agentRuntimeSnapshotFixture({ projection: { visibleTurnItems: [row] } }),
+    });
+    vi.spyOn(agentRuntimeRuntime, "subscribe").mockResolvedValue(() => {});
+    vi.spyOn(agentRuntimeRuntime, "item").mockImplementation(async (address) => {
+      if (
+        address.threadId !== target.threadId ||
+        address.sourceThreadId !== item.threadId ||
+        address.itemId !== item.id ||
+        item.type !== "file_change"
+      )
+        return null;
+      return {
+        ...item,
+        outputOmitted: false,
+        changes: [{ ...file, diff: "@@ -1 +1 @@\n-old\n+updated" }],
+      };
+    });
+    const owner = new AgentRuntimeConversationOwner(target);
+    const runtime = createAgentRuntimeConversationRuntime("codex", target, owner);
+    const { result, unmount } = renderHook(() =>
+      connectedReviewDiffPanelTestHelpers.useReviewDiffs(runtime, target.threadId, null, null),
+    );
+    try {
+      await waitFor(() =>
+        expect(result.current.conversationProjection.lastTurnPatch).toContain("+updated"),
+      );
+      expect(result.current.conversationProjection.lastTurnId).toBe("editing-run");
+    } finally {
+      await act(async () => unmount());
+      owner.dispose();
+    }
+  });
+
   it("routes history to its bound Thread and keeps page failures out of attachment state", async () => {
     const target = { sessionId: "history-session", threadId: "engine-thread" };
     const read = vi.spyOn(agentRuntimeRuntime, "read").mockResolvedValue({
@@ -2536,10 +2595,11 @@ describe("Agent Runtime conversation adapter", () => {
     expect(result.current.adapter.runtime.attachment(child.threadId)).toEqual({
       status: "attached",
     });
-    expect(read).toHaveBeenCalledExactlyOnceWith({
-      sessionId: child.sessionId,
-      threadId: child.threadId,
-    });
+    // Someone is looking at the child, so its read is waited on.
+    expect(read).toHaveBeenCalledExactlyOnceWith(
+      { sessionId: child.sessionId, threadId: child.threadId },
+      { background: false },
+    );
     expect(observers.size).toBe(1);
     const concurrent = acquireAgentRuntimeConversationOwner({
       sessionId: child.sessionId,
@@ -2634,10 +2694,10 @@ describe("Agent Runtime conversation adapter", () => {
     await waitFor(() => expect(result.current.state.connection).toBe("ready"));
     expect(read).not.toHaveBeenCalled();
     expect(control).toHaveBeenCalledTimes(2);
-    expect(control).toHaveBeenLastCalledWith({
-      sessionId: "root-session",
-      threadId: "child-thread",
-    });
+    expect(control).toHaveBeenLastCalledWith(
+      { sessionId: "root-session", threadId: "child-thread" },
+      { background: false },
+    );
     expect(result.current.runtime.read("root-thread")).toBeNull();
     await act(async () => {
       await result.current.actions.onOpenThread!("grandchild-thread", { hostId: "local" });
