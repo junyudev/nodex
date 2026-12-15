@@ -97,6 +97,7 @@ export async function prepareSeededAutomationCheck(
     next_position: position.cursor,
     next_poll_at_ms: Date.now() + 86_400_000,
     quarantine: [],
+    thread_failures: [],
   });
   await apply({
     kind: "configure_source",

@@ -846,6 +846,7 @@ it.live(
             next_position: { ...position.cursor, watermark_ms: now },
             next_poll_at_ms: now + 30000,
             quarantine: [],
+            thread_failures: [],
           },
         });
         const peer = createUuidV7();

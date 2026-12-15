@@ -173,6 +173,23 @@ pub(super) fn retry(c: &Connection, library: &str, id: &str) -> Result<(), Store
         "delivery_failing" => {
             c.execute("UPDATE thread_delivery_batches SET consecutive_failures=0,retry_at_ms=0 WHERE message_id=?1 AND library_id=?2 AND state='pending'",params![p.scope,library])?;
         }
+        "source_failing" => {
+            // Poll the repository now. Its saved position keeps the first-enable boundary, and
+            // GitHub's own rate-limit pauses still apply to the read itself.
+            let source = p
+                .source_id
+                .as_deref()
+                .ok_or_else(|| invalid("Unknown retry target"))?;
+            let partition = p
+                .scope
+                .strip_prefix(&format!("{source}:"))
+                .map(|rest| {
+                    rest.split_once(":thread:")
+                        .map_or(rest, |(partition, _)| partition)
+                })
+                .ok_or_else(|| invalid("Unknown retry target"))?;
+            c.execute("UPDATE source_positions SET next_poll_at_ms=MIN(next_poll_at_ms,?3) WHERE source_id=?1 AND partition=?2 AND EXISTS(SELECT 1 FROM sources s WHERE s.id=?1 AND s.library_id=?4)",params![source,partition,now(c)?,library])?;
+        }
         _ => return Err(invalid("Unknown retry target")),
     }
     Ok(())

@@ -242,6 +242,7 @@ test("decision runs assess events and active work chats reply to the GitHub requ
         next_position: position.cursor,
         next_poll_at_ms: 0,
         quarantine: [],
+        thread_failures: [],
       });
       const inbox = await client.workspaceRead({
         kind: "inbox_window",

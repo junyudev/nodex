@@ -16159,10 +16159,15 @@ export interface components {
             readonly lease_token: string;
             /** Format: int64 */
             readonly next_poll_at_ms: number;
-            readonly next_position: components["schemas"]["SourceCursor"];
+            readonly next_position?: components["schemas"]["SourceCursor"] | null;
             readonly partition: string;
             readonly quarantine: readonly unknown[];
             readonly source_id: string;
+            /**
+             * @description Threads the read could not observe. Only the last batch carries them; a thread absent
+             *     from that list has recovered.
+             */
+            readonly thread_failures: readonly components["schemas"]["SourceThreadFailure"][];
             readonly threads: readonly components["schemas"]["ExternalThread"][];
             readonly triggers: readonly components["schemas"]["SourceTriggerInput"][];
         } | {
@@ -16311,6 +16316,13 @@ export interface components {
             readonly kind: "threads";
             /** Format: int32 */
             readonly limit: number;
+            /** @description Only these thread numbers, when present. */
+            readonly numbers?: readonly number[] | null;
+            /**
+             * @description Only threads a poll still reads: open, or followed by unfinished work. Closed threads
+             *     whose work is finished retire until discovery or a new follow reaches them again.
+             */
+            readonly polled_only?: boolean;
             readonly repository_id: string;
         } | {
             readonly before_id?: string | null;
@@ -16386,6 +16398,13 @@ export interface components {
             readonly enabled: boolean;
             readonly id: string;
             readonly name: string;
+        };
+        /** @description A thread one read could not observe. The rest of its repository still commits. */
+        readonly SourceThreadFailure: {
+            readonly evidence: unknown;
+            /** Format: int64 */
+            readonly number: number;
+            readonly reason: string;
         };
         readonly SourceTrigger: {
             readonly disposition: string;

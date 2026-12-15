@@ -68,6 +68,8 @@ fn current_thread(w: &TestWorkspace) -> ExternalThread {
             repository_id: "10".into(),
             after_id: None,
             limit: 100,
+            polled_only: false,
+            numbers: None,
         },
     ) else {
         panic!()
@@ -132,9 +134,10 @@ fn batch(w: &TestWorkspace, op: &str, t: ExternalThread, events: Vec<SourceTrigg
             lease_token: "lease".into(),
             threads: vec![t],
             triggers: events,
-            next_position: p.cursor,
+            next_position: Some(p.cursor),
             next_poll_at_ms: 0,
             quarantine: vec![],
+            thread_failures: vec![],
         }),
     );
 }
@@ -1364,6 +1367,41 @@ fn external_intake_refuses_explicit_request_even_when_start_my_requests_is_enabl
     assert!(proposals.is_empty());
 }
 #[test]
+fn a_follow_during_a_poll_keeps_its_commit_and_finished_work_retires_closed_threads() {
+    let w = setup();
+    board(&w);
+    card(&w, PAGE, "chat", true);
+    batch(&w, "known", thread(), vec![]);
+    // The poll reads the thread, then the chat follows it before the poll commits.
+    let mut read = current_thread(&w);
+    context_follow(&w, "chat", "follow-during-poll");
+    read.state = "closed".into();
+    batch(&w, "poll-after-follow", read, vec![]);
+    assert_eq!(current_thread(&w).state, "closed");
+    let polled = |numbers: Option<Vec<i64>>| {
+        let SourceReadValue::Threads { threads } = query(
+            &w,
+            SourceRead::Threads {
+                host: "github.com".into(),
+                repository_id: "10".into(),
+                after_id: None,
+                limit: 100,
+                polled_only: numbers.is_none(),
+                numbers,
+            },
+        ) else {
+            panic!()
+        };
+        threads.len()
+    };
+    // Unfinished work keeps a closed thread polled; finished work retires it.
+    assert_eq!(polled(None), 1);
+    set_status(&w, PAGE, "done");
+    assert_eq!(polled(None), 0);
+    // Discovery can still compare a retired thread against Core's copy.
+    assert_eq!(polled(Some(vec![1])), 1);
+}
+#[test]
 fn ingestion_rolls_back_follow_delivery_and_position_together() {
     let w = setup();
     board(&w);
@@ -1380,9 +1418,10 @@ fn ingestion_rolls_back_follow_delivery_and_position_together() {
         lease_token: "lease".into(),
         threads: vec![current_thread(&w)],
         triggers: vec![e],
-        next_position: p.cursor,
+        next_position: Some(p.cursor),
         next_poll_at_ms: 0,
         quarantine: vec![],
+        thread_failures: vec![],
     });
     assert!(w.module.apply(&context(), request("fail", intent)).is_err());
     assert_eq!(cursor(&w).revision, 0);

@@ -119,6 +119,7 @@ const verifyRemoteSources = async (
       next_position: { baseline_at_ms: 1, watermark_ms: 1, validators: {}, continuation: null },
       next_poll_at_ms: 0,
       quarantine: [],
+      thread_failures: [],
     },
     {
       kind: "record_source_failure",

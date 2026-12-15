@@ -66,9 +66,26 @@ event history.
 
 The Desktop polls each repository approximately every 60 seconds, waiting at
 least GitHub's `X-Poll-Interval`, `Retry-After` and rate-limit deadline when
-provided. Failures use exponential backoff with positive jitter. Conditional
-requests retain validators independently from the watermark and pagination links.
-An ETag is never a read position.
+provided. A failed check is retried after one, two and four minutes, then about
+every five minutes with positive jitter, so a broken repository keeps being
+retried. Conditional requests retain validators independently from the watermark
+and pagination links. An ETag is never a read position.
+
+A poll reads the known threads that are still open or followed by unfinished
+work, the open pull requests of Pages and the branches of live Workspaces, plus
+what discovery finds. A closed thread whose work is finished retires from
+polling; its Triggers, follows and observations remain, and discovery, a new
+follow or unfinished work reaches it again.
+
+What a poll commits is bounded by what changed, not by history. Unchanged
+threads stay out of the batch, and the saved position keeps validators, compact
+check pages and a short excerpt of each thread's description rather than whole
+bodies. A read too large for one request commits its facts in ordered parts;
+only the last part moves the position, so an interrupted read moves nothing.
+A thread GitHub cannot read, such as a deleted issue, is skipped with its own
+evidence while the rest of the repository commits; it keeps the comment window
+it missed and catches up when it can be read again. A follow committed while a
+poll reads the same thread does not stop that poll from committing.
 
 Core owns Library-scoped Source configuration revisions, repository partitions,
 leases, positions, external threads, immutable Triggers and problems. A poll
@@ -76,7 +93,11 @@ renews its lease while reading. Ingestion checks the current configuration,
 lease and expected position, then stores deduplicated Triggers, thread snapshots,
 quarantined evidence and the covered position atomically. An interrupted or
 failed read advances nothing. A retired lease or changed configuration cannot
-commit a stale read. Restart resumes saved positions and shared external-thread observation revisions. Concurrent Sources compare the thread revision as well as their partition position, so their observed transition counters cannot diverge.
+commit a stale read. Every failed check is recorded with its retry time, even
+after its lease lapsed; only another poll that still holds the repository wins.
+If the Desktop cannot record a failure, it logs it, keeps the retry time and
+records it on the next cycle. A fault in one repository's poll never stops the
+others. Restart resumes saved positions and shared external-thread observation revisions. Concurrent Sources compare the thread revision as well as their partition position, so their observed transition counters cannot diverge.
 A lease left by an interrupted process expires within two minutes.
 
 Semantic identities use host and immutable repository id. Comments include their
@@ -111,7 +132,8 @@ call `follow_thread { url }` to add context. The Host verifies the thread remote
 with the selected Source account and watched repository before Core commits the
 follow for its Workspace's active Page, or its sole active Page without a Workspace.
 A follow becomes a known thread for every Source watching that repository;
-it is retained after work closes. The Page's GitHub row and work brief list its
+it is retained after work closes, and polling reads it while the thread is open
+or its work is unfinished. The Page's GitHub row and work brief list its
 follows. `nodex page show` lists them too.
 
 From a GitHub issue or pull request, Nodex can read its linked Pages and their
@@ -126,14 +148,16 @@ delivery. Missing active chats and unavailable execution remain unresolved and
 are exposed through Source delivery reads and `nodex page show`.
 
 People's events, including comments and reviews without text, reach followed work
-after Done or Canceled. Bot and CI events wake only open work; closed-work events
+after Done or Canceled while the thread is still polled. Bot and CI events wake only open work; closed-work events
 remain recorded with suppressed delivery evidence. Delivery never enters routing
 assessment and never creates work.
 
 Check runs and commit statuses are recorded per transition but reach work as one
 CI result per PR head. Once every check and status observed for the head is
-terminal, Nodex records a CI-finished Trigger that names up to three failed checks
-with their links and counts the rest. Its identity covers the head and the settled set:
+terminal and every check suite with check runs has completed, Nodex records a
+CI-finished Trigger. A workflow that has not created its later jobs yet keeps CI
+unfinished; a suite GitHub left without check runs gates nothing. The Trigger
+names up to three failed checks with their links and counts the rest. Its identity covers the head and the settled set:
 re-reading adds nothing, while a re-run or a later check that settles again records
 another. A new head starts over. Individual transitions never wake a chat.
 
@@ -245,7 +269,7 @@ intent; it is not a resolution by itself.
 
 | Kind                  | Opens                                                     | Fix                                    |
 | --------------------- | --------------------------------------------------------- | -------------------------------------- |
-| `source_failing`      | Three consecutive failed polls in a Source/partition      | Reconnect                              |
+| `source_failing`      | Three consecutive failed checks of a repository or thread | Retry                                  |
 | `delivery_failing`    | Three failed attempts to deliver one frozen chat message  | Retry                                  |
 | `delivery_unresolved` | A followed update has no active chat or execution binding | Open card                              |
 | `channel_failing`     | Three consecutive failed sends                            | Retry; Reconnect for permanent failure |
@@ -255,14 +279,19 @@ Automations use the same lifecycle for `automation_failing`, scoped to one Autom
 by its first failed occurrence; see [Automations Behavior](automations-behavior.md#problems).
 
 Open problems appear in the same Inbox projection and actionable badge as other
-waiting work. Reconnect opens GitHub settings. Open card opens the affected work
+waiting work. A `source_failing` Problem names the repository, or the thread, that
+could not be checked. Its Retry polls that repository now from its saved
+position, so earlier history never returns as new Triggers, and GitHub's
+rate-limit pauses still apply. Reconnect opens GitHub settings; a verified
+reconnection also retries every failing repository now. Open card opens the affected work
 so the person can start or select a chat. Selecting the first destination through
 an explicit work decision re-arms missing-chat deliveries. Existing frozen targets
 never silently move to a replacement chat. Accepted delivery or a confirmed send
 resolves its failure; a successful poll resets that scope's streak.
 
-Settings retains its health and Retry control. Retry wakes polling without
-bypassing server rate-limit or retry deadlines. An inaccessible repository is a
+Settings → GitHub shows each watched repository's health: when it was last
+checked and, while it fails, that it could not be checked since then, with Retry
+when its Problem is open. One failing repository is never hidden by the others. An inaccessible repository is a
 failure, not evidence that its issues were deleted.
 
 Malformed individual items retain bounded evidence and a digest in a separate

@@ -113,6 +113,14 @@ pub struct SourceTriggerInput {
     pub metadata: serde_json::Value,
     pub url: String,
 }
+/// A thread one read could not observe. The rest of its repository still commits.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SourceThreadFailure {
+    pub number: i64,
+    pub reason: String,
+    pub evidence: serde_json::Value,
+}
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 pub struct SourceTrigger {
     pub id: String,
@@ -381,6 +389,13 @@ pub enum SourceRead {
         repository_id: String,
         after_id: Option<String>,
         limit: u32,
+        /// Only threads a poll still reads: open, or followed by unfinished work. Closed threads
+        /// whose work is finished retire until discovery or a new follow reaches them again.
+        #[serde(default)]
+        polled_only: bool,
+        /// Only these thread numbers, when present.
+        #[serde(default)]
+        numbers: Option<Vec<i64>>,
     },
     Triggers {
         thread_url: String,
@@ -503,6 +518,9 @@ pub enum SourceCommand {
         lease_token: String,
         lease_duration_ms: i64,
     },
+    /// One transport-bounded part of a read. A read too large for one request commits its facts in
+    /// several batches; only the last one carries `next_position`, which moves the position and
+    /// settles health, so an interrupted read leaves the position where it was.
     IngestSourceBatch {
         source_id: String,
         config_revision: i64,
@@ -511,9 +529,12 @@ pub enum SourceCommand {
         lease_token: String,
         threads: Vec<ExternalThread>,
         triggers: Vec<SourceTriggerInput>,
-        next_position: SourceCursor,
+        next_position: Option<SourceCursor>,
         next_poll_at_ms: i64,
         quarantine: Vec<serde_json::Value>,
+        /// Threads the read could not observe. Only the last batch carries them; a thread absent
+        /// from that list has recovered.
+        thread_failures: Vec<SourceThreadFailure>,
     },
     RecordSourceFailure {
         source_id: String,

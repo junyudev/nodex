@@ -181,8 +181,29 @@ pub(super) fn read(
             repository_id,
             after_id,
             limit,
+            polled_only,
+            numbers,
         } => {
-            let threads=connection.prepare("SELECT thread_json FROM external_threads WHERE library_id=?1 AND host=?2 AND repository_id=?3 AND (?4 IS NULL OR id>?4) ORDER BY id LIMIT ?5")?.query_map(params![library,host,repository_id,after_id,bounded(limit)?],|r|decode(r.get(0)?))?.collect::<rusqlite::Result<Vec<_>>>()?;
+            if numbers.as_ref().is_some_and(|numbers| numbers.len() > 100) {
+                return Err(invalid("A thread read names at most 100 numbers"));
+            }
+            let numbers = numbers.map(|numbers| json(&numbers)).transpose()?;
+            // A closed thread retires from polling once no unfinished work follows it.
+            let threads=connection.prepare(
+                "SELECT t.thread_json FROM external_threads t
+                 WHERE t.library_id=?1 AND t.host=?2 AND t.repository_id=?3 AND (?4 IS NULL OR t.id>?4)
+                   AND (?6 IS NULL OR t.number IN (SELECT value FROM json_each(?6)))
+                   AND (NOT ?7 OR json_extract(t.thread_json,'$.state')='open' OR EXISTS(
+                     SELECT 1 FROM page_thread_follows f
+                     JOIN blocks b ON b.id=f.page_id AND b.library_id=?1 AND b.lifecycle='active'
+                     WHERE f.external_thread_id=t.id
+                       AND COALESCE((SELECT json_extract(v.value_json,'$') FROM pages p
+                         JOIN data_source_page_memberships m ON m.page_block_id=p.block_id AND m.data_source_id=p.parent_id AND m.removed_at IS NULL
+                         JOIN data_source_properties property ON property.data_source_id=m.data_source_id AND property.id='status' AND property.lifecycle='active'
+                         JOIN data_source_property_values v ON v.data_source_id=p.parent_id AND v.membership_id=m.id AND v.property_id=property.id
+                         WHERE p.block_id=f.page_id AND p.parent_kind='data_source'),'') NOT IN ('done','canceled')))
+                 ORDER BY t.id LIMIT ?5",
+            )?.query_map(params![library,host,repository_id,after_id,bounded(limit)?,numbers,polled_only],|r|decode(r.get(0)?))?.collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(SourceReadValue::Threads { threads })
         }
         SourceRead::Triggers {
@@ -293,48 +314,104 @@ fn validate_config(config: &GitHubSourceConfig) -> Result<(), StoreError> {
     }
     Ok(())
 }
+fn repository_name<'a>(source: &'a Source, partition: &str) -> Option<&'a str> {
+    source
+        .config
+        .repositories
+        .iter()
+        .find(|repo| partition == format!("repo:{}", repo.id))
+        .map(|repo| repo.name.as_str())
+}
+/// Poll failures open their Problem after three in a row; a credential failure or an unreadable
+/// item opens it at once. `subject` names what could not be checked.
 fn record_failure(
     connection: &Connection,
-    id: &str,
+    source: &Source,
     scope: &str,
     kind: &str,
+    subject: Option<&str>,
     evidence: &serde_json::Value,
-    now: i64,
-    count: i64,
 ) -> Result<(), StoreError> {
     if json(evidence)?.len() > 65536 || kind.len() > 100 {
         return Err(invalid("Source problem evidence exceeds its bound"));
     }
-    let library: String =
-        connection.query_row("SELECT library_id FROM sources WHERE id=?1", [id], |r| {
-            r.get(0)
-        })?;
-    let _ = (now, count);
     let credential = matches!(kind, "credential" | "account_changed");
+    let malformed = kind == "malformed_item";
+    let summary = if credential {
+        "Reconnect GitHub".to_owned()
+    } else if malformed {
+        "GitHub returned an unreadable update".to_owned()
+    } else {
+        subject.map_or_else(
+            || "GitHub could not be checked".to_owned(),
+            |subject| format!("GitHub could not check {subject}"),
+        )
+    };
     super::problems::fail(
         connection,
         super::problems::Failure {
-            library: &library,
-            source: Some(id),
+            library: &source.library_id,
+            source: Some(&source.id),
             page: None,
-            scope: &format!("{id}:{scope}"),
+            scope: &format!("{}:{scope}", source.id),
             kind: if credential {
                 "credential_invalid"
             } else {
                 "source_failing"
             },
-            summary: if credential {
-                "Reconnect GitHub"
-            } else if kind == "malformed_item" {
-                "GitHub returned an unreadable update"
+            summary: &summary,
+            // Retry checks the named repository again now. A credential needs the person to
+            // reconnect, and a failure without a repository leads to its settings.
+            fix: if credential || malformed || subject.is_none() {
+                "reconnect"
             } else {
-                "GitHub could not be checked"
+                "retry"
             },
-            fix: "reconnect",
             evidence: evidence.clone(),
-            immediate: credential || kind == "malformed_item",
+            immediate: credential || malformed,
         },
     )
+}
+/// The complete read's failing threads keep or open their Problems; every other thread recovered.
+fn record_thread_failures(
+    connection: &Connection,
+    source: &Source,
+    partition: &str,
+    failures: &[SourceThreadFailure],
+    now: i64,
+) -> Result<(), StoreError> {
+    let repository = repository_name(source, partition).unwrap_or("GitHub");
+    let mut failing = Vec::with_capacity(failures.len());
+    for failure in failures {
+        if failure.number < 1 || failure.reason.is_empty() || failure.reason.len() > 100 {
+            return Err(invalid("Invalid Source thread failure"));
+        }
+        let scope = format!("{partition}:thread:{}", failure.number);
+        record_failure(
+            connection,
+            source,
+            &scope,
+            "thread_failed",
+            Some(&format!("{repository} #{}", failure.number)),
+            &serde_json::json!({
+                "reason": failure.reason,
+                "number": failure.number,
+                "detail": failure.evidence,
+            }),
+        )?;
+        failing.push(format!("{}:{scope}", source.id));
+    }
+    connection.execute(
+        "UPDATE problems SET resolved_at_ms=?3 WHERE library_id=?1 AND source_id=?2 AND kind='source_failing' AND resolved_at_ms IS NULL AND substr(scope,1,length(?4))=?4 AND scope NOT IN (SELECT value FROM json_each(?5))",
+        params![
+            source.library_id,
+            source.id,
+            now,
+            format!("{}:{partition}:thread:", source.id),
+            json(&failing)?
+        ],
+    )?;
+    Ok(())
 }
 fn success(connection: &Connection, id: &str, scope: &str, _now: i64) -> Result<(), StoreError> {
     let library: String =
@@ -490,7 +567,7 @@ pub(super) fn apply(
                 let provenance =
                     provenance.ok_or_else(|| invalid("Managed-chat authority required"))?;
                 let page = super::thread_follows::managed_page(connection, library, provenance)?;
-                upsert_thread(connection, library, &source, &partition, thread)?;
+                record_followed_thread(connection, library, &source, &partition, thread)?;
                 super::thread_follows::follow_managed_thread(
                     connection, library, &page, thread, *role, &at,
                 )?;
@@ -595,6 +672,9 @@ pub(super) fn apply(
                     for repo in config.repositories.iter().filter(|repo| repo.enabled) {
                         connection.execute("INSERT OR IGNORE INTO source_positions(source_id,partition,cursor_json) VALUES(?1,?2,?3)",params![source_id,format!("repo:{}",repo.id),json(&cursor)?])?;
                     }
+                    // A verified reconnection retries failing repositories now. Saved positions keep
+                    // their first-enable boundary, so history never returns as new Triggers.
+                    connection.execute("UPDATE source_positions SET next_poll_at_ms=MIN(next_poll_at_ms,?2) WHERE source_id=?1 AND consecutive_failures>0",params![source_id,now])?;
                 }
                 let pages=connection.prepare("SELECT pr.page_id FROM page_pull_requests pr JOIN blocks b ON b.id=pr.page_id WHERE b.library_id=?1")?.query_map([library],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
                 for page in pages {
@@ -640,18 +720,26 @@ pub(super) fn apply(
                 next_position,
                 next_poll_at_ms,
                 quarantine,
+                thread_failures,
             } => {
                 let source = require_current(connection, library, source_id, *config_revision)?;
                 validate_partition(&source, partition)?;
                 let previous = require_lease(connection, source_id, partition, lease_token, now)?;
                 if previous.revision != *expected_position
-                    || next_position.baseline_at_ms != previous.cursor.baseline_at_ms
-                    || next_position.watermark_ms < previous.cursor.watermark_ms
-                    || next_position.watermark_ms > now + 60000
+                    || next_position.as_ref().is_some_and(|next| {
+                        next.baseline_at_ms != previous.cursor.baseline_at_ms
+                            || next.watermark_ms < previous.cursor.watermark_ms
+                            || next.watermark_ms > now + 60000
+                    })
                 {
                     return Err(conflict("Source read position changed or moved backwards"));
                 }
-                if threads.len() > 1000 || triggers.len() > 2000 || quarantine.len() > 100 {
+                if threads.len() > 1000
+                    || triggers.len() > 2000
+                    || quarantine.len() > 100
+                    || thread_failures.len() > 1000
+                    || (next_position.is_none() && !thread_failures.is_empty())
+                {
                     return Err(invalid("Source batch exceeds its item bound"));
                 }
                 for thread in threads {
@@ -756,14 +844,19 @@ pub(super) fn apply(
                     let key = crate::document::sha256(json(evidence)?.as_bytes());
                     record_failure(
                         connection,
-                        source_id,
+                        &source,
                         &format!("quarantine:{partition}:{key}"),
                         "malformed_item",
+                        None,
                         evidence,
-                        now,
-                        1,
                     )?;
                 }
+                let Some(next_position) = next_position else {
+                    // Part of a read that continues: its facts commit, the position stays.
+                    connection.execute("UPDATE source_positions SET revision=revision+1 WHERE source_id=?1 AND partition=?2",params![source_id,partition])?;
+                    return Ok(effects);
+                };
+                record_thread_failures(connection, &source, partition, thread_failures, now)?;
                 // Health commits with the covered position, even if the Host stops before releasing its lease.
                 success(connection, source_id, partition, now)?;
                 connection.execute("UPDATE source_positions SET revision=revision+1,baseline=1,cursor_json=?3,next_poll_at_ms=?4,last_success_at_ms=?5,consecutive_failures=0 WHERE source_id=?1 AND partition=?2",params![source_id,partition,json(next_position)?,next_poll_at_ms,now])?;
@@ -777,25 +870,34 @@ pub(super) fn apply(
                 evidence,
                 retry_at_ms,
             } => {
-                require_current(connection, library, source_id, *config_revision)?;
+                let source = require_current(connection, library, source_id, *config_revision)?;
+                if *retry_at_ms < 0 {
+                    return Err(invalid(
+                        "A Source retry time must be a non-negative instant",
+                    ));
+                }
                 if let Some(partition) = partition {
-                    require_lease(
-                        connection,
-                        source_id,
-                        partition,
-                        lease_token.as_deref().unwrap_or(""),
-                        now,
-                    )?;
+                    validate_partition(&source, partition)?;
+                    // A failed read is recorded even after its lease lapsed. Only another poll that
+                    // still holds the partition wins, because its outcome is newer.
+                    let current = position(connection, source_id, partition)?
+                        .ok_or_else(|| conflict("Source partition has no position"))?;
+                    if current.lease_expires_at_ms.is_some_and(|until| until > now)
+                        && current.lease_token.as_deref() != lease_token.as_deref()
+                    {
+                        return Err(conflict("Another poll holds this Source partition"));
+                    }
                     connection.execute("UPDATE source_positions SET next_poll_at_ms=?3,consecutive_failures=consecutive_failures+1,lease_token=NULL,lease_expires_at_ms=NULL WHERE source_id=?1 AND partition=?2",params![source_id,partition,retry_at_ms])?;
                 }
                 record_failure(
                     connection,
-                    source_id,
+                    &source,
                     partition.as_deref().unwrap_or("source"),
                     problem_kind,
+                    partition
+                        .as_deref()
+                        .and_then(|partition| repository_name(&source, partition)),
                     evidence,
-                    now,
-                    1,
                 )?;
             }
             SourceCommand::RecordSourceSuccess {
@@ -838,9 +940,7 @@ fn validate_partition(source: &Source, partition: &str) -> Result<(), StoreError
     }
     Ok(())
 }
-fn upsert_thread(
-    connection: &Connection,
-    library: &str,
+fn validate_thread(
     source: &Source,
     partition: &str,
     thread: &ExternalThread,
@@ -869,6 +969,42 @@ fn upsert_thread(
     {
         return Err(invalid("Invalid external thread identity"));
     }
+    Ok(())
+}
+/// A follow verifies a thread but observes nothing. It refreshes what people see without moving
+/// the observation fence, so a poll reading the same thread meanwhile still commits.
+fn record_followed_thread(
+    connection: &Connection,
+    library: &str,
+    source: &Source,
+    partition: &str,
+    thread: &ExternalThread,
+) -> Result<(), StoreError> {
+    validate_thread(source, partition, thread)?;
+    let refreshed = connection.execute(
+        "UPDATE external_threads SET thread_json=json_set(thread_json,'$.title',?3,'$.state',?4,'$.draft',json(?5),'$.head',json(?6)) WHERE id=?1 AND library_id=?2",
+        params![
+            thread.id,
+            library,
+            thread.title,
+            thread.state,
+            json(&thread.draft)?,
+            json(&thread.head)?
+        ],
+    )?;
+    if refreshed == 0 {
+        upsert_thread(connection, library, source, partition, thread)?;
+    }
+    Ok(())
+}
+fn upsert_thread(
+    connection: &Connection,
+    library: &str,
+    source: &Source,
+    partition: &str,
+    thread: &ExternalThread,
+) -> Result<(), StoreError> {
+    validate_thread(source, partition, thread)?;
     let mut next = thread.clone();
     next.observation_revision = thread
         .observation_revision

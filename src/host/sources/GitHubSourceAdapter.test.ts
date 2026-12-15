@@ -7,6 +7,7 @@ import {
   type GitHubApi,
   type GitHubRestInput,
   type GitHubRestResponse,
+  GitHubApiNotFoundError,
   SourceAccount,
   PinnedGitHubCredential,
 } from "@nodex/agent-runtime/github-source";
@@ -15,6 +16,7 @@ import {
   responseDelay,
   overlapStart,
   nextPage,
+  type ExternalThread,
   type PollInput,
   type PollResult,
   type Position,
@@ -80,8 +82,9 @@ const response = (
   invalidUtf8: false,
 });
 const fake = Effect.fnUntraced(function* (
-  handler?: (input: GitHubRestInput) => GitHubRestResponse,
+  handler?: (input: GitHubRestInput) => GitHubRestResponse | GitHubApiNotFoundError,
   repositoryId = 10,
+  suites: () => unknown[] = () => [],
 ) {
   const requests: GitHubRestInput[] = [];
   const pins: string[] = [];
@@ -101,8 +104,11 @@ const fake = Effect.fnUntraced(function* (
         if (input.path === "user") return response(user);
         if (input.path === "repos/alice/repo")
           return response({ id: repositoryId, full_name: "alice/repo" });
-        if (handler) return handler(input);
-        return response([]);
+        if (input.path.includes("/check-suites"))
+          return response({ total_count: suites().length, check_suites: suites() });
+        const answer = handler?.(input) ?? response([]);
+        if (answer instanceof GitHubApiNotFoundError) return yield* answer;
+        return answer;
       }),
   };
   return {
@@ -113,11 +119,12 @@ const fake = Effect.fnUntraced(function* (
     accounts,
   };
 });
-const input = (patch: Partial<PollInput> = {}): PollInput => ({
+const input = ({ stored, ...patch }: Partial<PollInput> = {}): PollInput => ({
   source,
   repository,
   position,
   known: [],
+  stored: stored ?? (() => Effect.succeed([])),
   pullRequestNumbers: [7],
   nowMs: boundary + 20000,
   ...patch,
@@ -243,24 +250,34 @@ describe("GitHub Source polling", () => {
       let extraChecks: typeof checks = [];
       let statuses = [{ ...succeededStatus, id: 7, state: "pending" }];
       let checkValidator = '"checks"';
-      const f = yield* fake(({ path, ifNoneMatch }) => {
-        if (path.startsWith("search/"))
-          return response({ total_count: 0, incomplete_results: false, items: [] });
-        if (path === "repos/alice/repo/pulls/7") return response({ ...pr, head: { sha: head } });
-        if (path.includes("/check-runs?page=2")) return response({ check_runs: extraChecks });
-        if (path.includes("/check-runs")) {
-          if (ifNoneMatch === checkValidator) return response(null, {}, 304);
-          return response(
-            { check_runs: checks },
-            {
-              etag: checkValidator,
-              link: `<https://api.github.com/repos/alice/repo/commits/${head}/check-runs?page=2>; rel="next"`,
-            },
-          );
-        }
-        if (path.includes("/statuses")) return response(statuses);
-        return response([]);
-      });
+      let suites: {
+        id: number;
+        status: string;
+        conclusion: string | null;
+        latest_check_runs_count: number;
+      }[] = [];
+      const f = yield* fake(
+        ({ path, ifNoneMatch }) => {
+          if (path.startsWith("search/"))
+            return response({ total_count: 0, incomplete_results: false, items: [] });
+          if (path === "repos/alice/repo/pulls/7") return response({ ...pr, head: { sha: head } });
+          if (path.includes("/check-runs?page=2")) return response({ check_runs: extraChecks });
+          if (path.includes("/check-runs")) {
+            if (ifNoneMatch === checkValidator) return response(null, {}, 304);
+            return response(
+              { check_runs: checks },
+              {
+                etag: checkValidator,
+                link: `<https://api.github.com/repos/alice/repo/commits/${head}/check-runs?page=2>; rel="next"`,
+              },
+            );
+          }
+          if (path.includes("/statuses")) return response(statuses);
+          return response([]);
+        },
+        10,
+        () => suites,
+      );
       const poll = Effect.fnUntraced(function* (previous?: PollResult) {
         const adapter = makeGitHubSourceAdapter(f.api, yield* makeGitHubAccount(f.api));
         return yield* adapter.poll(
@@ -286,14 +303,23 @@ describe("GitHub Source polling", () => {
       const pending = yield* poll();
       expect(pending.triggers.map((trigger) => trigger.kind)).toEqual(["check", "status"]);
       statuses = [succeededStatus, { ...statuses[0]!, context: "DEPLOY" }];
-      const settled = yield* poll(pending);
+      // A workflow still running jobs it has not created yet keeps CI unfinished.
+      suites = [
+        { id: 1, status: "in_progress", conclusion: null, latest_check_runs_count: 1 },
+        { id: 2, status: "queued", conclusion: null, latest_check_runs_count: 0 },
+      ];
+      const running = yield* poll(pending);
+      expect(running.triggers.some((trigger) => trigger.kind === "ci_finished")).toBe(false);
+      // GitHub can leave a suite without check runs queued forever; it gates nothing.
+      suites = [suites[1]!, { ...suites[0]!, status: "completed", conclusion: "failure" }];
+      const settled = yield* poll(running);
       const rollup = settled.triggers.find((trigger) => trigger.kind === "ci_finished");
       expect(rollup).toMatchObject({
         actor_class: "ci",
         text: `1 failed — app tests / renderer-1 ${checkUrl}; 1 passed`,
         metadata: { head_sha: head, state: "failure" },
       });
-      expect(f.requests.filter((r) => r.ifNoneMatch === checkValidator)).toHaveLength(1);
+      expect(f.requests.filter((r) => r.ifNoneMatch === checkValidator)).toHaveLength(2);
       expect((yield* poll(settled)).triggers).toEqual([]);
 
       // A new check on a later page must block settlement even if the first page is unchanged.
@@ -504,6 +530,129 @@ describe("GitHub Source polling", () => {
       expect(result.triggers).toHaveLength(0);
       expect(result.cursor.baseline_at_ms).toBe(boundary + 15000);
     }),
+  );
+  it.effect("keeps a read's batch and cursor bounded by what changed, not by history", () =>
+    Effect.gen(function* () {
+      const numbers = Array.from({ length: 40 }, (_, index) => index + 100);
+      const body = "b".repeat(60_000);
+      const f = yield* fake(({ path, ifNoneMatch }) => {
+        if (path.startsWith("search/"))
+          return response({ total_count: 0, incomplete_results: false, items: [] });
+        if (ifNoneMatch) return response(null, { etag: ifNoneMatch }, 304);
+        const number = /^repos\/alice\/repo\/pulls\/(\d+)$/.exec(path)?.[1];
+        if (number)
+          return response(
+            {
+              ...pr,
+              id: 1000 + Number(number),
+              number: Number(number),
+              body,
+              html_url: `https://github.com/alice/repo/pull/${number}`,
+              head: {
+                sha: "abc",
+                ref: `work-${number}`,
+                repo: { id: 10, full_name: "alice/repo" },
+              },
+            },
+            { etag: `"pr-${number}"` },
+          );
+        if (path.includes("/check-runs")) return response({ check_runs: [] }, { etag: '"runs"' });
+        return response([], { etag: '"empty"' });
+      });
+      const size = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
+      const first = yield* f.adapter.poll(input({ pullRequestNumbers: numbers }));
+      expect(first.threads).toHaveLength(40);
+      // Whole pull request bodies never enter the cursor.
+      expect(size(first.cursor)).toBeLessThan(numbers.length * 2500);
+      const second = yield* f.adapter.poll(
+        input({
+          pullRequestNumbers: numbers,
+          known: first.threads,
+          position: { ...position, baseline: true, revision: 1, cursor: first.cursor },
+        }),
+      );
+      // Unchanged threads stay out of the batch however many Core keeps.
+      expect(second.threads).toEqual([]);
+      expect(second.triggers).toEqual([]);
+      expect(size(second.cursor)).toBeLessThanOrEqual(size(first.cursor));
+    }),
+  );
+  it.effect(
+    "isolates a thread GitHub cannot read and catches up its comments once it returns",
+    () =>
+      Effect.gen(function* () {
+        let gone = true;
+        const issue = (number: number) => ({
+          ...pr,
+          id: 500 + number,
+          number,
+          pull_request: undefined,
+          html_url: `https://github.com/alice/repo/issues/${number}`,
+        });
+        const stored = (number: number): ExternalThread => ({
+          id: `github:github.com:10:${number}`,
+          host: "github.com",
+          repository_id: "10",
+          repository: "alice/repo",
+          number,
+          kind: "issue",
+          url: `https://github.com/alice/repo/issues/${number}`,
+          title: "Work",
+          state: "open",
+          head: null,
+          draft: false,
+          observation_revision: 3,
+          observations: {},
+        });
+        const f = yield* fake(({ path, operation }) => {
+          if (path.startsWith("search/"))
+            return response({ total_count: 0, incomplete_results: false, items: [] });
+          if (path === "repos/alice/repo/issues/8")
+            return gone
+              ? new GitHubApiNotFoundError({ host: "github.com", operation })
+              : response(issue(8));
+          if (path === "repos/alice/repo/issues/9") return response(issue(9));
+          if (path.includes("issues/8/comments")) return response([event(1)]);
+          return response([]);
+        });
+        const failing = yield* f.adapter.poll(
+          input({
+            known: [stored(8), stored(9)],
+            pullRequestNumbers: [],
+            position: {
+              ...position,
+              baseline: true,
+              cursor: { ...position.cursor, watermark_ms: boundary + 10000 },
+            },
+          }),
+        );
+        expect(failing.threadFailures).toEqual([
+          { number: 8, reason: "not_found", evidence: { status: 404 } },
+        ]);
+        expect(failing.threads.map((thread) => thread.number)).toEqual([9]);
+        expect(failing.cursor.watermark_ms).toBe(boundary + 20000);
+        gone = false;
+        const recovered = yield* f.adapter.poll(
+          input({
+            known: [stored(8), { ...stored(9), ...failing.threads[0]! }],
+            pullRequestNumbers: [],
+            nowMs: boundary + 90000,
+            position: { ...position, baseline: true, revision: 1, cursor: failing.cursor },
+          }),
+        );
+        // The thread's comments resume from the window it missed, not the repository's.
+        expect(
+          f.requests.some(
+            (r) =>
+              r.path.includes("issues/8/comments") &&
+              r.path.includes("since=2026-11-05T00%3A00%3A05"),
+          ),
+        ).toBe(true);
+        expect(recovered.threadFailures).toEqual([]);
+        expect(
+          recovered.triggers.filter((t) => t.kind === "comment").map((t) => t.thread_id),
+        ).toEqual(["github:github.com:10:8"]);
+      }),
   );
   it("honors poll and retry floors and rejects credential redirection", () => {
     expect(overlapStart(10000, 8000)).toBe(8000);

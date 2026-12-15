@@ -3,13 +3,14 @@ import { useLinkOpeningSettings } from "@/lib/link-opening-settings";
 import { settingsMessages } from "./workbench-settings-search-catalog";
 import { defineMessage, useIntl } from "@/lib/i18n";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { SourcesSettingsSnapshot, UpdateSourceSettingsInput } from "../../../shared/sources";
-import {
-  connectGitHubSource,
-  readSourcesSettings,
-  retrySource,
-  updateSourcesSettings,
-} from "@/lib/sources";
+import type {
+  SourceRepositoryHealth,
+  SourcesSettingsSnapshot,
+  UpdateSourceSettingsInput,
+} from "../../../shared/sources";
+import { createBoundedOperationId } from "../../../shared/operation-identity";
+import { connectGitHubSource, readSourcesSettings, updateSourcesSettings } from "@/lib/sources";
+import { retryInboxProblem } from "@/lib/inbox-runtime";
 import { NodexButton, NodexSwitch } from "@/components/ui/button";
 import {
   NodexCheckbox,
@@ -26,6 +27,74 @@ const discoveryLabels = {
   }),
   mentions: defineMessage({ id: "settings.github.mentions", defaultMessage: "Mentions" }),
 } as const;
+const elapsedUnits = [
+  { unit: "minute", size: 60_000, limit: 3_600_000 },
+  { unit: "hour", size: 3_600_000, limit: 86_400_000 },
+  { unit: "day", size: 86_400_000, limit: Infinity },
+] as const;
+/** One repository's polling health, relative to the Host's clock when it was read. */
+function RepositoryHealthText({
+  health,
+  readAtMs,
+}: {
+  health: SourceRepositoryHealth;
+  readAtMs: number;
+}) {
+  const intl = useIntl();
+  const when = (atMs: number) => {
+    const elapsed = Math.max(0, readAtMs - atMs);
+    const unit = elapsedUnits.find((entry) => elapsed < entry.limit) ?? elapsedUnits[2];
+    return elapsed < 60_000
+      ? intl.formatRelativeTime(0, "second", { numeric: "auto" })
+      : intl.formatRelativeTime(-Math.floor(elapsed / unit.size), unit.unit, { numeric: "auto" });
+  };
+  const { lastSuccessAtMs, consecutiveFailures, problem } = health;
+  if (consecutiveFailures > 0)
+    return (
+      <span className="text-warning">
+        {lastSuccessAtMs
+          ? intl.formatMessage(
+              {
+                id: "settings.github.repositoryFailing",
+                defaultMessage: "Couldn’t be checked · last checked {when}",
+              },
+              { when: when(lastSuccessAtMs) },
+            )
+          : intl.formatMessage({
+              id: "settings.github.repositoryNeverChecked",
+              defaultMessage: "Couldn’t be checked yet",
+            })}
+      </span>
+    );
+  if (!lastSuccessAtMs)
+    return intl.formatMessage({
+      id: "settings.github.waitingForFirstPoll",
+      defaultMessage: "Waiting for first check",
+    });
+  const checked = intl.formatMessage(
+    { id: "settings.github.repositoryChecked", defaultMessage: "Checked {when}" },
+    { when: when(lastSuccessAtMs) },
+  );
+  const thread = problem?.evidence;
+  const number =
+    thread && typeof thread === "object" && "number" in thread ? Number(thread.number) : NaN;
+  return Number.isInteger(number) ? (
+    <>
+      {checked} ·{" "}
+      <span className="text-warning">
+        {intl.formatMessage(
+          {
+            id: "settings.github.repositoryThreadUnreadable",
+            defaultMessage: "#{number} couldn’t be read",
+          },
+          { number },
+        )}
+      </span>
+    </>
+  ) : (
+    checked
+  );
+}
 /** GitHub is Nodex’s Source: the account it reads, the repositories it watches, and what it finds. */
 export function GitHubSettingsView({
   snapshot,
@@ -41,7 +110,8 @@ export function GitHubSettingsView({
   error: string | null;
   onConnect: () => void;
   onUpdate: (input: UpdateSourceSettingsInput) => void;
-  onRetry: (id: string) => void;
+  /** Retries one repository's Problem. */
+  onRetry: (problemId: string) => void;
   linkPreference?: ReactNode;
 }) {
   const intl = useIntl();
@@ -59,7 +129,8 @@ export function GitHubSettingsView({
       ...patch,
     });
   };
-  const problem = snapshot.problems[0];
+  const credential = snapshot.problems.some((problem) => problem.kind === "credential_invalid");
+  const unreadable = snapshot.problems.some((problem) => problem.scope.includes(":quarantine:"));
   return (
     <NodexSettingsPageSurface
       title={intl.formatMessage(settingsMessages.githubTitle)}
@@ -121,7 +192,25 @@ export function GitHubSettingsView({
           >
             {snapshot.repositories.length ? (
               snapshot.repositories.map((repo) => (
-                <NodexSettingsRow key={repo.id} label={repo.name}>
+                <NodexSettingsRow
+                  key={repo.id}
+                  label={repo.name}
+                  description={
+                    source.enabled && repo.enabled ? (
+                      <RepositoryHealthText health={repo.health} readAtMs={snapshot.readAtMs} />
+                    ) : undefined
+                  }
+                >
+                  {repo.enabled && repo.health.problem?.fix === "retry" ? (
+                    <NodexButton
+                      size="toolbar"
+                      variant="ghost"
+                      disabled={pending}
+                      onClick={() => onRetry(repo.health.problem!.id)}
+                    >
+                      {intl.formatMessage({ id: "settings.github.retry", defaultMessage: "Retry" })}
+                    </NodexButton>
+                  ) : null}
                   <NodexSwitch
                     ariaLabel={intl.formatMessage(
                       { id: "settings.github.watch", defaultMessage: "Watch {name}" },
@@ -168,49 +257,21 @@ export function GitHubSettingsView({
               </NodexSettingsRow>
             ))}
           </NodexSettingsSection>
-          <div
-            className="flex items-center justify-between gap-3 px-1 text-sm text-token-text-secondary"
-            role="status"
-          >
-            <span>
-              {problem
-                ? problem.kind === "credential_invalid"
+          {credential || unreadable || !source.enabled ? (
+            <p className="px-1 text-sm text-token-text-secondary" role="status">
+              {credential
+                ? intl.formatMessage({
+                    id: "settings.github.gitHubNeedsToReconnect",
+                    defaultMessage: "GitHub needs to reconnect.",
+                  })
+                : unreadable
                   ? intl.formatMessage({
-                      id: "settings.github.gitHubNeedsToReconnect",
-                      defaultMessage: "GitHub needs to reconnect.",
+                      id: "settings.github.someGitHubActivityCouldNotBe",
+                      defaultMessage: "Some GitHub activity could not be read.",
                     })
-                  : problem.summary === "GitHub returned an unreadable update"
-                    ? intl.formatMessage({
-                        id: "settings.github.someGitHubActivityCouldNotBe",
-                        defaultMessage: "Some GitHub activity could not be read.",
-                      })
-                    : intl.formatMessage({
-                        id: "settings.github.gitHubCouldNotBeReached",
-                        defaultMessage: "GitHub could not be reached.",
-                      })
-                : !source.enabled
-                  ? intl.formatMessage({ id: "settings.github.paused", defaultMessage: "Paused" })
-                  : snapshot.lastSuccessAtMs
-                    ? intl.formatMessage({
-                        id: "settings.github.upToDate",
-                        defaultMessage: "Up to date",
-                      })
-                    : intl.formatMessage({
-                        id: "settings.github.waitingForFirstPoll",
-                        defaultMessage: "Waiting for first poll",
-                      })}
-            </span>
-            {problem ? (
-              <NodexButton
-                size="toolbar"
-                variant="ghost"
-                disabled={pending}
-                onClick={() => onRetry(source.id)}
-              >
-                {intl.formatMessage({ id: "settings.github.retry", defaultMessage: "Retry" })}
-              </NodexButton>
-            ) : null}
-          </div>
+                  : intl.formatMessage({ id: "settings.github.paused", defaultMessage: "Paused" })}
+            </p>
+          ) : null}
         </>
       ) : null}
       {error ? (
@@ -251,11 +312,14 @@ export function GitHubSettingsPage() {
       action:
         | { kind: "connect" }
         | { kind: "update"; input: UpdateSourceSettingsInput }
-        | { kind: "retry"; id: string },
+        | { kind: "retry"; problemId: string },
     ) => {
       if (action.kind === "connect") return await connectGitHubSource();
       if (action.kind === "update") return await updateSourcesSettings(action.input);
-      return await retrySource(action.id);
+      return await retryInboxProblem({
+        operationId: createBoundedOperationId("sources.retry-problem"),
+        problemId: action.problemId,
+      });
     },
     onSettled: () => client.invalidateQueries({ queryKey }),
   });
@@ -286,7 +350,7 @@ export function GitHubSettingsPage() {
       error={mutation.error?.message ?? null}
       onConnect={() => mutation.mutate({ kind: "connect" })}
       onUpdate={(input) => mutation.mutate({ kind: "update", input })}
-      onRetry={(id) => mutation.mutate({ kind: "retry", id })}
+      onRetry={(problemId) => mutation.mutate({ kind: "retry", problemId })}
     />
   );
 }

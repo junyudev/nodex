@@ -12,12 +12,14 @@ import {
   type Position,
   type Source,
 } from "./GitHubSourceAdapter";
-import { make, sourceBackoff } from "./SourceSupervisor";
+import { make, sourceBackoff, SOURCE_RETRY_CEILING_MS } from "./SourceSupervisor";
+import { coreRuntimeError } from "../../main/core-runtime/CoreRuntimeError";
 type Model = components["schemas"];
 const repository = { id: "10", name: "alice/repo", enabled: true };
 function harness(
   now: number,
   poll: (input: PollInput) => Effect.Effect<PollResult, SourceReadError>,
+  options: { readonly refuse?: (command: Model["SourceCommand"]) => boolean } = {},
 ) {
   const source: Source = {
     id: "source",
@@ -50,6 +52,7 @@ function harness(
     consecutive_failures: 0,
   };
   const commands: Model["SourceCommand"][] = [];
+  const refused: Model["SourceCommand"][] = [];
   const inputs: PollInput[] = [];
   const core = {
     workspace: {
@@ -102,9 +105,19 @@ function harness(
           return { value: { kind: "sources", value } };
         }),
       apply: ({ intent }: { intent: Model["ProjectWorkspaceIntent"] }) =>
-        Effect.sync(() => {
+        Effect.suspend(() => {
           if (intent.kind !== "source") throw new Error("Unexpected intent");
           const command = intent.command;
+          if (options.refuse?.(command)) {
+            refused.push(command);
+            return Effect.fail(
+              coreRuntimeError({
+                operation: "workspace.apply",
+                reason: "operation",
+                retryable: true,
+              }),
+            );
+          }
           commands.push(command);
           if (command.kind === "claim_source_partition")
             position = {
@@ -113,19 +126,26 @@ function harness(
               lease_expires_at_ms: now + 120000,
             };
           if (command.kind === "ingest_source_batch")
-            position = {
-              ...position,
-              cursor: command.next_position,
-              revision: position.revision + 1,
-              next_poll_at_ms: command.next_poll_at_ms,
-            };
+            position = command.next_position
+              ? {
+                  ...position,
+                  cursor: command.next_position,
+                  revision: position.revision + 1,
+                  next_poll_at_ms: command.next_poll_at_ms,
+                  consecutive_failures: 0,
+                }
+              : { ...position, revision: position.revision + 1 };
           if (command.kind === "record_source_failure")
             position = {
               ...position,
               consecutive_failures: position.consecutive_failures + 1,
               next_poll_at_ms: command.retry_at_ms,
+              lease_token: null,
+              lease_expires_at_ms: null,
             };
-          return {};
+          if (command.kind === "record_source_success")
+            position = { ...position, lease_token: null, lease_expires_at_ms: null };
+          return Effect.succeed({});
         }),
     },
   } as unknown as CoreModules["Service"];
@@ -153,6 +173,7 @@ function harness(
   return {
     service,
     commands,
+    refused,
     inputs,
     position: () => position,
     due: () => {
@@ -166,6 +187,7 @@ const result = (input: PollInput): PollResult => ({
   cursor: { ...input.position.cursor, watermark_ms: input.nowMs },
   delayMs: 180000,
   quarantine: [],
+  threadFailures: [],
 });
 describe("Source supervisor", () => {
   it.effect("resumes saved positions after restart and honors the server polling floor", () =>
@@ -268,6 +290,82 @@ describe("Source supervisor", () => {
         f.commands.some((command) => command.kind === "configure_source" && !command.enabled),
       ).toBe(true);
       yield* Fiber.interrupt(polling);
+    }),
+  );
+  it.effect(
+    "records every failed read with an integer retry, recording it again when refused",
+    () =>
+      Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis;
+        let refuse = true;
+        const f = harness(now, () => Effect.fail(new SourceReadError({ reason: "github_read" })), {
+          refuse: (command) => refuse && command.kind === "record_source_failure",
+        });
+        const service = yield* f.service;
+        yield* service.sweep;
+        expect(f.refused).toHaveLength(1);
+        // Core still shows the repository due; the unrecorded retry time holds the next read back.
+        yield* service.sweep;
+        expect(f.refused).toHaveLength(2);
+        expect(f.inputs).toHaveLength(1);
+        refuse = false;
+        yield* service.sweep;
+        const recorded = f.commands.flatMap((c) => (c.kind === "record_source_failure" ? [c] : []));
+        expect(recorded).toHaveLength(1);
+        expect(Number.isInteger(recorded[0]!.retry_at_ms)).toBe(true);
+        expect(f.position().consecutive_failures).toBe(1);
+        expect(f.inputs).toHaveLength(1);
+        // A broken repository keeps being retried within minutes.
+        expect(Number.isInteger(sourceBackoff(2, 0.37))).toBe(true);
+        expect(sourceBackoff(50, 0)).toBe(SOURCE_RETRY_CEILING_MS);
+      }),
+  );
+  it.effect("records a defect in one read as a failure instead of ending the sweep", () =>
+    Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis;
+      const f = harness(now, () => Effect.die(new Error("unexpected payload")));
+      yield* (yield* f.service).sweep;
+      expect(f.commands.at(-1)).toMatchObject({
+        kind: "record_source_failure",
+        problem_kind: "poll_failed",
+      });
+    }),
+  );
+  it.effect("commits a read larger than one request in ordered parts", () =>
+    Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis;
+      const text = "x".repeat(60_000);
+      const f = harness(now, (input) =>
+        Effect.succeed({
+          ...result(input),
+          triggers: Array.from({ length: 60 }, (_, index) => ({
+            semantic_key: `github:github.com:10:comment:${index}`,
+            kind: "comment",
+            occurred_at_ms: now - index,
+            actor_login: "bob",
+            actor_class: "person" as const,
+            thread_id: "github:github.com:10:7",
+            text,
+            metadata: {},
+            url: "https://github.com/alice/repo/pull/7",
+          })),
+        }),
+      );
+      yield* (yield* f.service).sweep;
+      const parts = f.commands.flatMap((c) => (c.kind === "ingest_source_batch" ? [c] : []));
+      expect(parts.length).toBeGreaterThan(1);
+      for (const part of parts)
+        expect(
+          new TextEncoder().encode(
+            JSON.stringify({ operationId: "source", intent: { kind: "source", command: part } }),
+          ).length,
+        ).toBeLessThan(2 * 1024 * 1024);
+      expect(parts.map((part) => part.expected_position)).toEqual(parts.map((_, i) => 4 + i));
+      expect(parts.slice(0, -1).every((part) => part.next_position === null)).toBe(true);
+      expect(parts.at(-1)!.next_position).toMatchObject({ watermark_ms: now });
+      const times = parts.flatMap((part) => part.triggers.map((t) => t.occurred_at_ms));
+      expect(times).toEqual([...times].sort((left, right) => left - right));
+      expect(f.position().revision).toBe(4 + parts.length);
     }),
   );
   it.effect("retains rate-limit retry deadlines on failed reads", () =>

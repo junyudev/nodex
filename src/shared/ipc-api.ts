@@ -1853,7 +1853,6 @@ export interface IpcApi
     args: [input: import("./sources").UpdateSourceSettingsInput];
     result: import("./core-result").CoreLocalCommitResult<void>;
   };
-  "sources:retry": { args: [sourceId: string]; result: void };
   "settings:inbox:get": { args: []; result: import("./inbox").InboxSettings };
   "settings:inbox:update": {
     args: [input: import("./inbox").UpdateInboxSettingsInput];

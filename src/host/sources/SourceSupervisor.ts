@@ -1,13 +1,19 @@
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Random from "effect/Random";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import type { components } from "@nodex/core-protocol";
-import type { SourcesSettingsSnapshot, UpdateSourceSettingsInput } from "../../shared/sources";
+import type {
+  SourceRepositoryHealth,
+  SourcesSettingsSnapshot,
+  UpdateSourceSettingsInput,
+} from "../../shared/sources";
 import type { ProjectWorkspaceApplyResult } from "../../main/core-client/types";
 import { CoreModules } from "../../main/core-runtime/CoreModules";
 import { createOperationId } from "../../main/core-runtime/operation-identity";
@@ -20,6 +26,8 @@ import {
   type Repository,
   type Position,
   type ExternalThread,
+  type PollResult,
+  type Trigger,
 } from "./GitHubSourceAdapter";
 import { readSources } from "./SourceCatalog";
 type Model = components["schemas"];
@@ -39,12 +47,91 @@ export class SourceSupervisor extends Context.Service<
     update: (
       input: UpdateSourceSettingsInput,
     ) => Effect.Effect<ProjectWorkspaceApplyResult, SourceSupervisorError>;
-    retry: (sourceId: string) => Effect.Effect<void, SourceSupervisorError>;
     sweep: Effect.Effect<void, SourceSupervisorError>;
   }
 >()("nodex/SourceSupervisor") {}
+/** A failing repository is retried after one, two and four minutes, then about every five. */
+export const SOURCE_RETRY_CEILING_MS = 5 * 60_000;
 export const sourceBackoff = (failures: number, jitter: number) =>
-  Math.min(3600000, 60000 * 2 ** Math.min(Math.max(0, failures - 1), 6)) * (1 + jitter * 0.2);
+  Math.ceil(
+    Math.min(SOURCE_RETRY_CEILING_MS, 60_000 * 2 ** Math.min(Math.max(0, failures - 1), 3)) *
+      (1 + jitter * 0.2),
+  );
+/** A lease Core refused for another reason than a live poll waits this long before another try. */
+const CLAIM_COOLDOWN_MS = 30_000;
+/** Core accepts requests up to 2 MiB; each part leaves room for its request envelope. */
+const INGEST_PART_BYTES = 1536 * 1024;
+const INGEST_PART_NODES = 50_000;
+const jsonString = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const encodedBytes = (value: unknown) => new TextEncoder().encode(jsonString(value)).length;
+const jsonNodes = (value: unknown): number =>
+  value !== null && typeof value === "object"
+    ? Object.values(value).reduce<number>((count, item) => count + jsonNodes(item), 1)
+    : 1;
+const lifecycleRank = (trigger: Trigger) =>
+  trigger.kind === "merged" ? 2 : trigger.kind === "closed" ? 1 : 0;
+export interface IngestPart {
+  readonly threads: ExternalThread[];
+  readonly triggers: Trigger[];
+  readonly quarantine: unknown[];
+}
+/**
+ * Splits one read into parts Core accepts, so a read's size never decides whether it can commit.
+ * Threads come first, so every Trigger finds its thread, and Triggers keep Core's order, so
+ * milestones settle as they would in one batch. The last part also carries the position.
+ */
+export function ingestParts(
+  result: Pick<PollResult, "threads" | "triggers" | "quarantine" | "cursor" | "threadFailures">,
+  budget = { bytes: INGEST_PART_BYTES, nodes: INGEST_PART_NODES },
+): IngestPart[] {
+  const parts: IngestPart[] = [];
+  let part: IngestPart = { threads: [], triggers: [], quarantine: [] };
+  let bytes = 0;
+  let nodes = 0;
+  const close = () => {
+    parts.push(part);
+    part = { threads: [], triggers: [], quarantine: [] };
+    bytes = 0;
+    nodes = 0;
+  };
+  const add = <K extends keyof IngestPart>(key: K, item: IngestPart[K][number], limit: number) => {
+    const size = encodedBytes(item);
+    const count = jsonNodes(item);
+    const filled =
+      part.threads.length + part.triggers.length + part.quarantine.length > 0 &&
+      (bytes + size > budget.bytes || nodes + count > budget.nodes || part[key].length >= limit);
+    if (filled) close();
+    (part[key] as unknown[]).push(item);
+    bytes += size;
+    nodes += count;
+  };
+  for (const thread of result.threads) add("threads", thread, 500);
+  const triggers = [...result.triggers].sort(
+    (left, right) =>
+      left.occurred_at_ms - right.occurred_at_ms ||
+      lifecycleRank(left) - lifecycleRank(right) ||
+      (left.semantic_key < right.semantic_key
+        ? -1
+        : left.semantic_key > right.semantic_key
+          ? 1
+          : 0),
+  );
+  for (const trigger of triggers) add("triggers", trigger, 1000);
+  for (const item of result.quarantine) add("quarantine", item, 100);
+  const tail = [result.cursor, result.threadFailures];
+  if (bytes + encodedBytes(tail) > budget.bytes || nodes + jsonNodes(tail) > budget.nodes) close();
+  parts.push(part);
+  return parts;
+}
+/** A failed check Core has not recorded yet. It keeps its retry time until Core records it. */
+interface UnrecordedFailure {
+  readonly revision: number;
+  readonly token: string | null;
+  readonly kind: string;
+  readonly evidence: { readonly [key: string]: unknown };
+  readonly retryAtMs: number;
+  readonly failures: number;
+}
 const unavailable = () =>
   new SourceSupervisorError({ message: "Sources are unavailable. Retry shortly." });
 export const make = Effect.gen(function* () {
@@ -61,16 +148,19 @@ export const make = Effect.gen(function* () {
       ),
       Effect.mapError(unavailable),
     );
-  const apply = (command: Model["SourceCommand"]) =>
+  // Failures Core has not recorded and leases Core refused wait here, per repository partition.
+  const unrecorded = new Map<string, UnrecordedFailure>();
+  const cooldowns = new Map<string, number>();
+  const command = (command: Model["SourceCommand"]) =>
     Effect.suspend(() =>
-      core.workspace
-        .apply(
-          { operationId: createOperationId("source"), intent: { kind: "source", command } },
-          undefined,
-          null,
-        )
-        .pipe(Effect.mapError(unavailable)),
+      core.workspace.apply(
+        { operationId: createOperationId("source"), intent: { kind: "source", command } },
+        undefined,
+        null,
+      ),
     );
+  const apply = (value: Model["SourceCommand"]) =>
+    command(value).pipe(Effect.mapError(unavailable));
   const allSources = readSources(core).pipe(Effect.mapError(unavailable));
   const positions = Effect.fn("Sources.positions")(function* (sourceId: string) {
     const positions: Position[] = [];
@@ -154,9 +244,10 @@ export const make = Effect.gen(function* () {
       { concurrency: 1 },
     );
   });
-  const knownThreads = Effect.fn("Sources.knownThreads")(function* (
+  const threadWindow = Effect.fn("Sources.threads")(function* (
     source: Source,
     repo: Repository,
+    filter: { readonly polled_only?: boolean; readonly numbers?: readonly number[] },
   ) {
     const threads: ExternalThread[] = [];
     let after: string | null = null;
@@ -167,6 +258,7 @@ export const make = Effect.gen(function* () {
         repository_id: repo.id,
         after_id: after,
         limit: 100,
+        ...filter,
       });
       if (value.kind !== "threads") return yield* unavailable();
       threads.push(...value.threads);
@@ -174,6 +266,17 @@ export const make = Effect.gen(function* () {
       after = value.threads.at(-1)!.id;
     }
   });
+  const storedThreads = (source: Source, repo: Repository) => (numbers: readonly number[]) =>
+    Effect.forEach(
+      Array.from({ length: Math.ceil(numbers.length / 100) }, (_, page) =>
+        numbers.slice(page * 100, page * 100 + 100),
+      ),
+      (page) => threadWindow(source, repo, { numbers: page }),
+      { concurrency: 1 },
+    ).pipe(
+      Effect.map((pages) => pages.flat()),
+      Effect.mapError(() => new SourceReadError({ reason: "core_unavailable" })),
+    );
   const ownPrNumbers = Effect.fn("Sources.ownPrNumbers")(function* (
     source: Source,
     repo: Repository,
@@ -187,10 +290,12 @@ export const make = Effect.gen(function* () {
         limit: 100,
       });
       if (value.kind !== "known_pull_requests") return yield* unavailable();
+      // Merged and closed pull requests stay polled through their follows while work is open.
       for (const pr of value.pull_requests) {
         if (
+          pr.state === "OPEN" &&
           canonicalRepositoryUrl(pr.repository)?.toLowerCase() ===
-          `https://${source.config.host}/${repo.name}`.toLowerCase()
+            `https://${source.config.host}/${repo.name}`.toLowerCase()
         )
           numbers.push(pr.number);
       }
@@ -216,22 +321,87 @@ export const make = Effect.gen(function* () {
       if (result.value.kind !== "page_workspace_window") return yield* unavailable();
       for (const workspace of result.value.workspaces)
         if (
+          (workspace.lifecycle === "preparing" || workspace.lifecycle === "ready") &&
           workspace.repository_url?.toLowerCase() ===
-          `https://${source.config.host}/${repo.name}`.toLowerCase()
+            `https://${source.config.host}/${repo.name}`.toLowerCase()
         )
           branches.push(workspace.branch_name);
       if (result.value.workspaces.length < 100) return [...new Set(branches)];
       after = result.value.workspaces.at(-1)!.workspace_id;
     }
   });
+  const recordFailure = Effect.fn("Sources.recordFailure")(function* (
+    source: Source,
+    repo: Repository,
+    failure: UnrecordedFailure,
+  ) {
+    const key = `${source.id}\u0000${repo.id}`;
+    return yield* command({
+      kind: "record_source_failure",
+      source_id: source.id,
+      config_revision: failure.revision,
+      partition: `repo:${repo.id}`,
+      lease_token: failure.token,
+      problem_kind: failure.kind,
+      evidence: failure.evidence,
+      retry_at_ms: failure.retryAtMs,
+    }).pipe(
+      Effect.andThen(Effect.sync(() => unrecorded.delete(key))),
+      Effect.as(true),
+      Effect.catchCauseIf(
+        (cause) => !Cause.hasInterruptsOnly(cause),
+        (cause) =>
+          Effect.logError(
+            `Could not record that GitHub failed to check ${repo.name}; recording again next cycle`,
+            cause,
+          ).pipe(Effect.andThen(Effect.sync(() => unrecorded.set(key, failure))), Effect.as(false)),
+      ),
+    );
+  });
+  const failed = Effect.fn("Sources.failed")(function* (
+    source: Source,
+    repo: Repository,
+    token: string,
+    failures: number,
+    cause: Cause.Cause<unknown>,
+  ) {
+    const error = Option.getOrUndefined(Cause.findErrorOption(cause));
+    const read = Schema.is(SourceReadError)(error) ? error : null;
+    const reason = read?.reason ?? "poll_failed";
+    if (read) yield* Effect.logWarning(`GitHub could not check ${repo.name}`, { reason });
+    else yield* Effect.logError(`GitHub polling failed for ${repo.name}`, cause);
+    const now = yield* Clock.currentTimeMillis;
+    const jitter = yield* Random.next;
+    yield* recordFailure(source, repo, {
+      revision: source.revision,
+      token,
+      kind: reason,
+      evidence: { reason, ...(read?.status === undefined ? {} : { status: read.status }) },
+      retryAtMs: Math.ceil(
+        Math.max(now + sourceBackoff(failures + 1, jitter), read?.retryAtMs ?? 0),
+      ),
+      failures: failures + 1,
+    });
+  });
+  /** Polls one repository. Every outcome is recorded or logged; nothing here stops the sweep. */
   const pollPartition = Effect.fn("Sources.pollPartition")(function* (
     source: Source,
     repo: Repository,
-    previous: Position | undefined,
+    saved: Position | undefined,
   ) {
     const partition = `repo:${repo.id}`;
+    const key = `${source.id}\u0000${repo.id}`;
+    const now = yield* Clock.currentTimeMillis;
+    // A failure of an earlier configuration no longer describes this repository's polling.
+    if (unrecorded.get(key)?.revision !== source.revision) unrecorded.delete(key);
+    const pending = unrecorded.get(key);
+    if (pending && (!(yield* recordFailure(source, repo, pending)) || pending.retryAtMs > now))
+      return;
+    if ((cooldowns.get(key) ?? 0) > now) return;
+    // Another poll still holds this repository; its own outcome settles it.
+    if (saved?.lease_token && (saved.lease_expires_at_ms ?? 0) > now) return;
     const token = createOperationId("source-lease");
-    const claim = apply({
+    const claim = command({
       kind: "claim_source_partition",
       source_id: source.id,
       config_revision: source.revision,
@@ -239,20 +409,26 @@ export const make = Effect.gen(function* () {
       lease_token: token,
       lease_duration_ms: 120000,
     });
-    const acquired = yield* claim.pipe(
+    const claimed = yield* claim.pipe(
       Effect.as(true),
-      Effect.orElseSucceed(() => false),
+      Effect.catch((error) =>
+        Effect.logWarning(`GitHub polling could not start for ${repo.name}`, error).pipe(
+          Effect.andThen(Effect.sync(() => cooldowns.set(key, now + CLAIM_COOLDOWN_MS))),
+          Effect.as(false),
+        ),
+      ),
     );
-    if (!acquired) return;
-    const position = (yield* positions(source.id)).find((p) => p.partition === partition);
-    if (!position) return yield* unavailable();
+    if (!claimed) return;
+    cooldowns.delete(key);
     const process = Effect.gen(function* () {
-      const now = yield* Clock.currentTimeMillis;
+      const position = (yield* positions(source.id)).find((p) => p.partition === partition);
+      if (!position) return yield* unavailable();
       const result = yield* github.poll({
         source,
         repository: repo,
         position,
-        known: yield* knownThreads(source, repo),
+        known: yield* threadWindow(source, repo, { polled_only: true }),
+        stored: storedThreads(source, repo),
         pullRequestNumbers: yield* ownPrNumbers(source, repo),
         workspaceBranches: yield* workspaceBranches(source, repo),
         watchRepositoryEvents: yield* read({
@@ -260,22 +436,28 @@ export const make = Effect.gen(function* () {
           source_id: source.id,
           repository: repo.name,
         }).pipe(Effect.map((v) => v.kind === "event_automation_watching" && v.enabled)),
-        nowMs: now,
+        nowMs: yield* Clock.currentTimeMillis,
       });
-      yield* apply({
-        kind: "ingest_source_batch",
-        source_id: source.id,
-        config_revision: source.revision,
-        partition,
-        expected_position: position.revision,
-        lease_token: token,
-        threads: result.threads,
-        triggers: result.triggers,
-        next_position: result.cursor,
-        next_poll_at_ms: (yield* Clock.currentTimeMillis) + result.delayMs,
-        quarantine: result.quarantine,
-      });
-      yield* apply({
+      const parts = ingestParts(result);
+      const nextPollAtMs = Math.ceil((yield* Clock.currentTimeMillis) + result.delayMs);
+      for (const [index, part] of parts.entries()) {
+        const last = index === parts.length - 1;
+        yield* command({
+          kind: "ingest_source_batch",
+          source_id: source.id,
+          config_revision: source.revision,
+          partition,
+          expected_position: position.revision + index,
+          lease_token: token,
+          threads: part.threads,
+          triggers: part.triggers,
+          quarantine: part.quarantine,
+          next_position: last ? result.cursor : null,
+          next_poll_at_ms: last ? nextPollAtMs : 0,
+          thread_failures: last ? result.threadFailures : [],
+        });
+      }
+      yield* command({
         kind: "record_source_success",
         source_id: source.id,
         config_revision: source.revision,
@@ -290,27 +472,16 @@ export const make = Effect.gen(function* () {
       Effect.andThen(Effect.never),
     );
     yield* Effect.raceFirst(process, renew).pipe(
-      Effect.catch((error) =>
-        Effect.gen(function* () {
-          const count = position.consecutive_failures + 1;
-          const now = yield* Clock.currentTimeMillis;
-          const jitter = yield* Random.next;
-          const retry = Math.max(
-            now + sourceBackoff(count, jitter),
-            Schema.is(SourceReadError)(error) ? (error.retryAtMs ?? 0) : 0,
-            previous?.next_poll_at_ms ?? 0,
-          );
-          yield* apply({
-            kind: "record_source_failure",
-            source_id: source.id,
-            config_revision: source.revision,
-            partition,
-            lease_token: token,
-            problem_kind: Schema.is(SourceReadError)(error) ? error.reason : "poll_failed",
-            evidence: { reason: Schema.is(SourceReadError)(error) ? error.reason : "poll_failed" },
-            retry_at_ms: retry,
-          }).pipe(Effect.ignore);
-        }),
+      Effect.catchCauseIf(
+        (cause) => !Cause.hasInterruptsOnly(cause),
+        (cause) =>
+          failed(
+            source,
+            repo,
+            token,
+            Math.max(saved?.consecutive_failures ?? 0, pending?.failures ?? 0),
+            cause,
+          ),
       ),
     );
   });
@@ -415,8 +586,7 @@ export const make = Effect.gen(function* () {
         connection: account ? "connected" : "reconnect",
         repositories: [],
         problems: [],
-        lastSuccessAtMs: null,
-        nextPollAtMs: null,
+        readAtMs: yield* Clock.currentTimeMillis,
       };
     }
     const connected = yield* github.verify(source.config.host, source.config.account_login).pipe(
@@ -432,18 +602,29 @@ export const make = Effect.gen(function* () {
     const repos = new Map(source.config.repositories.map((r) => [r.id, r]));
     for (const repo of defaults)
       if (!repos.has(repo.id)) repos.set(repo.id, { ...repo, enabled: false });
-    const successes = saved.flatMap((p) => (p.last_success_at_ms ? [p.last_success_at_ms] : []));
-    const next = saved.map((p) => p.next_poll_at_ms).filter((t) => t > 0);
+    const open = yield* problems(source.id);
+    // Each repository reports its own health, so one failing repository is never hidden.
+    const health = (repo: Repository): SourceRepositoryHealth => {
+      const position = saved.find((p) => p.partition === `repo:${repo.id}`);
+      const scope = `${source.id}:repo:${repo.id}`;
+      return {
+        lastSuccessAtMs: position?.last_success_at_ms ?? null,
+        consecutiveFailures: position?.consecutive_failures ?? 0,
+        problem:
+          open.find((problem) => problem.scope === scope) ??
+          open.find((problem) => problem.scope.startsWith(`${scope}:thread:`)) ??
+          null,
+      };
+    };
     return {
       source,
       account: connected
         ? { login: source.config.account_login, id: source.config.account_id }
         : null,
       connection: connected ? "connected" : "reconnect",
-      repositories: [...repos.values()],
-      problems: yield* problems(source.id),
-      lastSuccessAtMs: successes.length ? Math.max(...successes) : null,
-      nextPollAtMs: next.length ? Math.min(...next) : null,
+      repositories: [...repos.values()].map((repo) => ({ ...repo, health: health(repo) })),
+      problems: open,
+      readAtMs: yield* Clock.currentTimeMillis,
     };
   });
   return SourceSupervisor.of({
@@ -458,11 +639,6 @@ export const make = Effect.gen(function* () {
     ),
     connect,
     update,
-    retry: (sourceId) =>
-      Effect.gen(function* () {
-        if (!(yield* allSources).some((s) => s.id === sourceId)) return yield* unavailable();
-        yield* sweep;
-      }),
     sweep,
   });
 });
@@ -470,8 +646,15 @@ export const live = Layer.effect(
   SourceSupervisor,
   Effect.gen(function* () {
     const supervisor = yield* make;
+    // Each repository records its own failures; the loop outlives any one sweep.
     yield* supervisor.sweep.pipe(
-      Effect.ignore,
+      Effect.catchCauseIf(
+        (cause) => !Cause.hasInterruptsOnly(cause),
+        (cause) =>
+          Cause.hasDies(cause)
+            ? Effect.logError("GitHub polling sweep failed", cause)
+            : Effect.logDebug("GitHub polling is waiting for Core", cause),
+      ),
       Effect.repeat(Schedule.spaced("1 second")),
       Effect.forkScoped,
     );

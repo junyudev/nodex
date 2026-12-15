@@ -18,14 +18,14 @@ const source: NonNullable<SourcesSettingsSnapshot["source"]> = {
     discovery: { assigned: true, review_requests: true, mentions: true },
   },
 };
+const healthy = { lastSuccessAtMs: 2, consecutiveFailures: 0, problem: null };
 const snapshot: SourcesSettingsSnapshot = {
   source,
   account: { login: "alice", id: "1" },
   connection: "connected",
-  repositories: source.config.repositories,
+  repositories: source.config.repositories.map((repo) => ({ ...repo, health: healthy })),
   problems: [],
-  lastSuccessAtMs: 2,
-  nextPollAtMs: 60000,
+  readAtMs: 60000,
 };
 afterEach(cleanup);
 describe("GitHub settings", () => {
@@ -88,27 +88,45 @@ describe("GitHub settings", () => {
       ),
     );
   });
-  it("offers reconnect and retries the Source problem without hiding saved choices", async () => {
+  it("offers reconnect and retries only the failing repository without hiding saved choices", async () => {
     const connect = vi.fn();
     const retry = vi.fn();
+    const failing = {
+      id: "problem",
+      source_id: "source",
+      scope: "source:repo:20",
+      kind: "source_failing",
+      library_id: "library",
+      summary: "GitHub could not check alice/wedged",
+      fix: "retry" as const,
+      first_failure_at_ms: 1,
+      last_failure_at_ms: 3,
+      consecutive_failures: 3,
+      evidence: { reason: "github_read" },
+    };
     render(
       <GitHubSettingsView
         snapshot={{
           ...snapshot,
           connection: "reconnect",
-          problems: [
+          repositories: [
+            ...snapshot.repositories,
             {
-              id: "problem",
-              source_id: "source",
-              scope: "repo:10",
+              id: "20",
+              name: "alice/wedged",
+              enabled: true,
+              health: { lastSuccessAtMs: 2, consecutiveFailures: 3, problem: failing },
+            },
+          ],
+          problems: [
+            failing,
+            {
+              ...failing,
+              id: "credential",
+              scope: "source:source",
               kind: "credential_invalid",
-              library_id: "library",
-              summary: "Reconnect GitHub",
               fix: "reconnect",
-              first_failure_at_ms: 1,
-              last_failure_at_ms: 3,
-              consecutive_failures: 3,
-              evidence: { reason: "credential" },
+              summary: "Reconnect GitHub",
             },
           ],
         }}
@@ -122,6 +140,7 @@ describe("GitHub settings", () => {
     expect(
       screen.getByRole("switch", { name: "Watch alice/repo" }).getAttribute("aria-checked"),
     ).toBe("true");
+    expect(screen.getAllByRole("button", { name: "Retry" })).toHaveLength(1);
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Reconnect" }));
       fireEvent.click(screen.getByRole("button", { name: "Retry" }));
@@ -129,7 +148,7 @@ describe("GitHub settings", () => {
     });
     await waitFor(() => {
       expect(connect).toHaveBeenCalledOnce();
-      expect(retry).toHaveBeenCalledWith("source");
+      expect(retry).toHaveBeenCalledWith("problem");
     });
   });
   it("disables changes while a save is pending and exposes errors", () => {
