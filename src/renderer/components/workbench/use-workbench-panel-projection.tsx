@@ -88,7 +88,7 @@ import { McpAppSessionTab, ProcessOutputPanelTabView } from "./workbench-runtime
 import { PlanSidePanelTab } from "./plan-side-panel-tab";
 import type { PanelTabPresentationRegistry } from "./panel-tab-presentation-registry";
 import { ReviewRouteOpenAdapter } from "./workbench-review-route-adapter";
-import { SideChatSurfacePanel } from "./workbench-side-chat-surface";
+import { SideChatLoadingPanel } from "./workbench-side-chat-panels";
 import { toast } from "@/components/ui/toast";
 import { useQueryClient } from "@tanstack/react-query";
 import { appScope, useScopeHandle } from "@/lib/maitai";
@@ -109,6 +109,10 @@ const BackgroundAgentSessionTab = lazySurface(
   async () => (await loadAgentPanels()).BackgroundAgentSessionTab,
 );
 const SideChatSessionTab = lazySurface(async () => (await loadAgentPanels()).SideChatSessionTab);
+const SideChatSurfacePanel = lazySurface(
+  async () => (await import("./workbench-side-chat-surface")).SideChatSurfacePanel,
+  ({ title }) => <SideChatLoadingPanel title={title} />,
+);
 const SubagentsPanelSessionTab = lazySurface(
   async () => (await loadAgentPanels()).SubagentsPanelSessionTab,
 );
