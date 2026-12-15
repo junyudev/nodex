@@ -16,7 +16,7 @@ use crate::inbox::{
 };
 use crate::{ModuleMutationReceipt, ModuleName, VersionedModuleContract};
 
-pub const PROJECT_WORKSPACE_CONTRACT_VERSION: u32 = 99;
+pub const PROJECT_WORKSPACE_CONTRACT_VERSION: u32 = 100;
 
 /// Retry-key admission shared by the application tools and native CLI.
 pub const RETRY_KEY_MAX_SCALARS: usize = 128;
@@ -160,6 +160,9 @@ pub enum ProjectWorkspaceRead {
     },
     Sources {
         read: crate::sources::SourceRead,
+    },
+    Waits {
+        read: crate::waits::WaitRead,
     },
     HeldSessionWindow {
         after_session_id: Option<String>,
@@ -537,6 +540,9 @@ pub enum ProjectWorkspaceReadValue {
     },
     Sources {
         value: crate::sources::SourceReadValue,
+    },
+    Waits {
+        value: crate::waits::WaitReadValue,
     },
     HeldSessionWindow {
         session_ids: Vec<String>,
@@ -2047,6 +2053,9 @@ pub struct ProjectWorkspaceSessionSummary {
     pub execution_ref: Option<ProjectWorkspaceSessionExecutionRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder: Option<ChatFolder>,
+    /// The chat's earliest live Wait.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait: Option<crate::waits::SessionWait>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -2289,6 +2298,9 @@ pub enum ProjectWorkspaceIntent {
     },
     Source {
         command: crate::sources::SourceCommand,
+    },
+    Wait {
+        command: crate::waits::WaitCommand,
     },
     PauseWork {
         scope: ExecutionHoldScope,
@@ -2925,6 +2937,9 @@ pub enum ProjectWorkspaceIntent {
     SettleInboxTurn {
         page_id: String,
         episode: String,
+        /// The Turn advice this settlement confirms, which must still be current for the episode.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        advice_id: Option<String>,
     },
     WakeInboxEntries {
         page_ids: Vec<String>,
@@ -3233,6 +3248,9 @@ pub struct ProjectWorkspaceCommitValue {
     pub inbox_notes: Option<crate::inbox::InboxNotesResult>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inbox_tidy: Option<crate::inbox::InboxTidyResult>,
+    /// The Wait as a Wait command left it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait: Option<crate::waits::ChatWait>,
     pub affected_project_ids: Vec<String>,
     pub affected_session_ids: Vec<String>,
     pub affected_thread_ids: Vec<String>,
@@ -3585,6 +3603,12 @@ pub enum TurnActor {
     Queue {
         position: u32,
     },
+    /// A live Wait of the quiet active chat; its identity is the Wait's.
+    Wait {
+        wait_id: String,
+        label: String,
+        condition: crate::waits::WaitConditionKind,
+    },
     None,
 }
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
@@ -3595,6 +3619,7 @@ pub enum TurnReason {
     Paused,
     Working,
     Queued,
+    Waiting,
     Question,
     Approval,
     Blocked,

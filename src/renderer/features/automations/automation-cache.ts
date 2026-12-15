@@ -17,13 +17,23 @@ export function removeAutomation(
   return (automations ?? []).filter((automation) => automation.id !== automationId);
 }
 
-/** A clock keeps its next run until Core recomputes it; pausing clears it. */
+/** A clock or script keeps its next run until Core recomputes it; pausing clears it. */
 function optimisticTrigger(
   current: Automation["trigger"],
   update: AutomationUpdateInput,
 ): Automation["trigger"] {
   const { trigger } = update;
   if (trigger.kind === "event") return trigger;
+  if (trigger.kind === "script")
+    return {
+      kind: "script",
+      command: trigger.command,
+      intervalMs: trigger.intervalMs,
+      workingDirectory:
+        trigger.workingDirectory ?? (current.kind === "script" ? current.workingDirectory : ""),
+      nextCheckAt:
+        update.status === "PAUSED" || current.kind !== "script" ? null : current.nextCheckAt,
+    };
   return {
     kind: "clock",
     rrule: trigger.rrule,
@@ -75,6 +85,20 @@ export function applyOptimisticAutomationUpdate(
   });
 }
 
+/** A saved trigger as it is given back, without the next run or check Core computes. */
+function automationTriggerInput(trigger: Automation["trigger"]): AutomationUpdateInput["trigger"] {
+  if (trigger.kind === "clock")
+    return { kind: "clock", rrule: trigger.rrule, timezone: trigger.timezone };
+  if (trigger.kind === "script")
+    return {
+      kind: "script",
+      command: trigger.command,
+      intervalMs: trigger.intervalMs,
+      workingDirectory: trigger.workingDirectory,
+    };
+  return trigger;
+}
+
 /**
  * The full update that changes only a task's status. An update replaces the whole definition,
  * so every optional field it keeps, the runbook included, is restated.
@@ -92,10 +116,7 @@ export function buildAutomationStatusUpdate(
     scope: automation.scope,
     ownerMemberId: automation.ownerMemberId,
     conditionText: automation.conditionText,
-    trigger:
-      automation.trigger.kind === "clock"
-        ? { kind: "clock", rrule: automation.trigger.rrule, timezone: automation.trigger.timezone }
-        : automation.trigger,
+    trigger: automationTriggerInput(automation.trigger),
     backendBinding: automation.backendBinding,
     notificationPolicy: automation.notificationPolicy,
     expectedRevision: automation.automationRevision,

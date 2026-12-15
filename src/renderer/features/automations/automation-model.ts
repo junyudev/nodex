@@ -25,6 +25,7 @@ import {
   formatWorkbenchAutomationScheduleLabel,
   resolveWorkbenchAutomationScheduleConfig,
 } from "@/components/workbench/workbench-automation-schedule";
+import { formatAutomationScriptSchedule } from "@/lib/automation-display";
 
 /** How each mode reads wherever an Automation shows it. */
 export const AUTOMATION_MODE_LABELS: Readonly<Record<AutomationMode, MessageDescriptor>> = {
@@ -81,7 +82,10 @@ export interface AutomationRowModel {
 
 export function formatAutomationScheduleLabel(
   automation: Pick<Automation, "kind"> & {
-    trigger: { kind: "clock"; rrule: string } | { kind: "event" };
+    trigger:
+      | { kind: "clock"; rrule: string }
+      | { kind: "event" }
+      | { kind: "script"; intervalMs: number };
   },
   intl = getIntl(),
 ): string {
@@ -90,6 +94,8 @@ export function formatAutomationScheduleLabel(
       id: "automations.automationModel.gitHubEvents",
       defaultMessage: "GitHub events",
     });
+  if (automation.trigger.kind === "script")
+    return formatAutomationScriptSchedule(automation.trigger.intervalMs, intl);
   const config = resolveWorkbenchAutomationScheduleConfig({
     rrule: automation.trigger.rrule,
     intervalStyle: automation.kind === "heartbeat" ? "heartbeat" : "default",
@@ -97,11 +103,12 @@ export function formatAutomationScheduleLabel(
   return formatWorkbenchAutomationScheduleLabel(config, intl);
 }
 
-/** When a clock Automation next falls due; event Automations have no next run. */
+/** When a clock falls due or a script next checks; event Automations have no next run. */
 function automationNextRunAt(automation: Pick<Automation, "trigger">): number {
-  return automation.trigger.kind === "clock"
-    ? (automation.trigger.nextRunAt ?? Number.POSITIVE_INFINITY)
-    : Number.POSITIVE_INFINITY;
+  const { trigger } = automation;
+  if (trigger.kind === "clock") return trigger.nextRunAt ?? Number.POSITIVE_INFINITY;
+  if (trigger.kind === "script") return trigger.nextCheckAt ?? Number.POSITIVE_INFINITY;
+  return Number.POSITIVE_INFINITY;
 }
 
 /** The date part of a next run: Today, Tomorrow, or a short month and day. */
@@ -166,7 +173,8 @@ export function formatAutomationSubtitle(
       { value1: scheduleLabel },
     );
   const { trigger } = automation;
-  if (trigger.kind === "event" || trigger.nextRunAt === null || !Number.isFinite(trigger.nextRunAt))
+  // Only a clock has a due date worth naming; a script checks on its interval.
+  if (trigger.kind !== "clock" || trigger.nextRunAt === null || !Number.isFinite(trigger.nextRunAt))
     return scheduleLabel;
   return `${formatAutomationNextRunDate(trigger.nextRunAt, now, trigger.timezone, intl)} · ${scheduleLabel}`;
 }
@@ -182,7 +190,7 @@ export function formatAutomationConfirmation(
       id: "automations.automationModel.aDecisionFromThisAutomation",
       defaultMessage: "A decision from this automation is waiting in the Inbox.",
     });
-  if (automation.status !== "ACTIVE" || trigger.kind === "event" || trigger.nextRunAt === null) {
+  if (automation.status !== "ACTIVE" || trigger.kind !== "clock" || trigger.nextRunAt === null) {
     return automation.status === "PAUSED"
       ? intl.formatMessage({
           id: "automations.automationModel.thisAutomationIsPaused",

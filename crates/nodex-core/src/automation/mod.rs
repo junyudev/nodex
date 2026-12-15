@@ -16,6 +16,7 @@ mod read;
 mod reminder;
 mod run;
 pub(crate) mod schedule;
+pub(crate) mod script;
 mod session_lifecycle;
 pub(crate) use session_lifecycle::{TargetSessionLifecycle, on_target_session_lifecycle};
 
@@ -162,6 +163,8 @@ impl AutomationModule {
                                AND next_run_at <= ?1 \
                            UNION ALL \
                            SELECT 1 FROM automation_decisions WHERE status='admitted' AND due_at_ms <= ?1 \
+                           UNION ALL \
+                           SELECT 1 FROM automation_decisions WHERE status='held' AND page_id IS NULL AND due_at_ms <= ?1 \
                            UNION ALL \
                            SELECT 1 FROM automation_execution_leases \
                              WHERE status = 'claimed' AND expires_at_ms > ?1 \

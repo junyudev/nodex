@@ -43,7 +43,7 @@ pub(super) fn record_occurrence(
             due,
             now,
             trigger: AutomationTriggerKind::Schedule,
-            completed: automation.mode == AutomationMode::DryRun,
+            status: completed_if(automation.mode == AutomationMode::DryRun),
         },
     )?;
     connection.execute(
@@ -70,7 +70,7 @@ pub(super) fn record_failed_hold(
             due: lease.scheduled_for_ms,
             now,
             trigger: AutomationTriggerKind::Schedule,
-            completed: false,
+            status: "admitted",
         },
     )?;
     attach_hold(
@@ -81,17 +81,18 @@ pub(super) fn record_failed_hold(
     )
 }
 
-/// One decision an Automation records: when it was due and decided, its trigger, and whether it
-/// settled at once (a dry run or an unavailable Owner) instead of waiting to run.
-struct DecisionRecord<'a> {
-    dispatch: &'a str,
-    due: i64,
-    now: i64,
-    trigger: AutomationTriggerKind,
-    completed: bool,
+/// One decision an Automation records: when it was due and decided, its trigger, and its first
+/// state: admitted to run, held for its Inbox message, or settled at once (a dry run or an
+/// unavailable Owner).
+pub(super) struct DecisionRecord<'a> {
+    pub(super) dispatch: &'a str,
+    pub(super) due: i64,
+    pub(super) now: i64,
+    pub(super) trigger: AutomationTriggerKind,
+    pub(super) status: &'static str,
 }
 
-fn record_decision(
+pub(super) fn record_decision(
     connection: &Connection,
     actor: &nodex_core_contracts::Actor,
     automation: &Automation,
@@ -102,8 +103,9 @@ fn record_decision(
         due,
         now,
         trigger,
-        completed,
+        status,
     } = decision;
+    let completed = status == "completed";
     let frozen = serde_json::to_string(automation)
         .map_err(|_| invalid("Automation action cannot be frozen"))?;
     let authority = serde_json::json!({"owner_member_id":automation.owner_member_id,"mode":automation.mode,"automation_revision":automation.automation_revision});
@@ -113,12 +115,16 @@ fn record_decision(
         |r| r.get(0),
     )?;
     if current {
-        connection.execute("INSERT OR IGNORE INTO automation_decisions(dispatch_id,automation_id,status,page_id,automation_revision,mode,trigger,frozen_action_json,frozen_authority_json,first_scheduled_for_ms,last_scheduled_for_ms,hold_basis_json,due_at_ms,created_at_ms,updated_at_ms,automation_name,actor_json,settled_at_ms) VALUES(?1,?2,?3,NULL,?4,?5,?6,?7,?8,?9,?9,'{}',NULL,?10,?10,?11,?12,?13)",params![dispatch,automation.automation_id,if completed{"completed"}else{"admitted"},automation.automation_revision,super::mutation::mode_literal(automation.mode),serde_json::json!(trigger).as_str(),frozen,authority.to_string(),due,now,automation.name,crate::infrastructure::actors::encode(actor)?,completed.then_some(now)])?;
+        connection.execute("INSERT OR IGNORE INTO automation_decisions(dispatch_id,automation_id,status,page_id,automation_revision,mode,trigger,frozen_action_json,frozen_authority_json,first_scheduled_for_ms,last_scheduled_for_ms,hold_basis_json,due_at_ms,created_at_ms,updated_at_ms,automation_name,actor_json,settled_at_ms) VALUES(?1,?2,?3,NULL,?4,?5,?6,?7,?8,?9,?9,'{}',NULL,?10,?10,?11,?12,?13)",params![dispatch,automation.automation_id,status,automation.automation_revision,super::mutation::mode_literal(automation.mode),serde_json::json!(trigger).as_str(),frozen,authority.to_string(),due,now,automation.name,crate::infrastructure::actors::encode(actor)?,completed.then_some(now)])?;
     } else {
-        connection.execute("INSERT OR IGNORE INTO automation_decisions(dispatch_id,automation_id,status,page_id,automation_revision,mode,reason,frozen_action_json,frozen_authority_json,first_scheduled_for_ms,last_scheduled_for_ms,hold_basis_json,due_at_ms,created_at_ms,updated_at_ms,automation_name) VALUES(?1,?2,?3,NULL,?4,?5,?6,?7,?8,?9,?9,'{}',NULL,?10,?10,?11)",params![dispatch,automation.automation_id,if completed{"completed"}else{"admitted"},automation.automation_revision,super::mutation::mode_literal(automation.mode),"Retained execution",frozen,authority.to_string(),due,now,automation.name])?;
+        connection.execute("INSERT OR IGNORE INTO automation_decisions(dispatch_id,automation_id,status,page_id,automation_revision,mode,reason,frozen_action_json,frozen_authority_json,first_scheduled_for_ms,last_scheduled_for_ms,hold_basis_json,due_at_ms,created_at_ms,updated_at_ms,automation_name) VALUES(?1,?2,?3,NULL,?4,?5,?6,?7,?8,?9,?9,'{}',NULL,?10,?10,?11)",params![dispatch,automation.automation_id,status,automation.automation_revision,super::mutation::mode_literal(automation.mode),"Retained execution",frozen,authority.to_string(),due,now,automation.name])?;
     }
     Ok(())
 }
+fn completed_if(completed: bool) -> &'static str {
+    if completed { "completed" } else { "admitted" }
+}
+
 pub(super) fn record_manual(
     connection: &Connection,
     actor: &nodex_core_contracts::Actor,
@@ -135,7 +141,7 @@ pub(super) fn record_manual(
             due: now,
             now,
             trigger: AutomationTriggerKind::Manual,
-            completed: automation.mode == AutomationMode::DryRun,
+            status: completed_if(automation.mode == AutomationMode::DryRun),
         },
     )?;
     if automation.mode != AutomationMode::DryRun {
@@ -149,6 +155,10 @@ pub(crate) fn attach_hold(
     automation: &Automation,
     due: i64,
 ) -> Result<(), StoreError> {
+    // A script record's decision already carries its Trigger and frozen action.
+    if super::script::is_script_decision(connection, dispatch)? {
+        return Ok(());
+    }
     if !matches!(automation.trigger, AutomationTrigger::Clock { .. }) {
         return Err(StoreError::new(
             StoreErrorCode::Conflict,
@@ -211,7 +221,7 @@ pub(crate) fn backfill_snapshots(connection: &Connection) -> Result<(), StoreErr
                 due: created,
                 now: created,
                 trigger: AutomationTriggerKind::Schedule,
-                completed: status != "IN_PROGRESS",
+                status: completed_if(status != "IN_PROGRESS"),
             },
         )?;
         connection.execute(
@@ -328,7 +338,7 @@ pub(super) fn record_unavailable_owner(
             due,
             now,
             trigger: AutomationTriggerKind::Schedule,
-            completed: true,
+            status: "completed",
         },
     )?;
     connection.execute(

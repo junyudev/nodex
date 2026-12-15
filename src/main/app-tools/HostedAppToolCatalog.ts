@@ -18,6 +18,8 @@ const commonNames = new Set([
   "inbox_decide",
   "report_work",
   "follow_thread",
+  "wait_for",
+  "cancel_wait",
   "hand_back_message",
   "inbox_suggest",
   "reply_to_origin",

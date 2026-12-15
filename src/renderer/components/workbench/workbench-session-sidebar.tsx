@@ -1268,6 +1268,7 @@ function SidebarThreadOrganizerSections({
           wokeAt: session.wokeAt,
           settledAt: session.settledAt ?? null,
           ...(session.attentionAt === undefined ? {} : { attentionAt: session.attentionAt }),
+          wait: session.wait ?? null,
           archived: session.archived || session.thread?.archived === true,
           statusType: (session.thread?.statusType ??
             "notLoaded") as CodexSidebarThreadItem["statusType"],

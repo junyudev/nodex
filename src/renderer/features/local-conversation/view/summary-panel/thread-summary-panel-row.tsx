@@ -6,8 +6,13 @@ import {
   type ReactNode,
 } from "react";
 import { cn } from "../../../../lib/utils";
+import { StopIcon } from "@/components/shared/icons";
 import { NodexTooltip } from "@/components/ui/tooltip";
 import { useIntl } from "@/lib/i18n";
+
+/** A compact icon control in a section header or a row's hover actions. */
+export const THREAD_SUMMARY_PANEL_ICON_BUTTON_CLASS_NAME =
+  "flex size-6 shrink-0 cursor-interaction items-center justify-center rounded-sm text-token-text-tertiary hover:bg-token-list-hover-background hover:text-token-foreground focus-visible:outline-2 focus-visible:outline-offset-[-2px]";
 
 interface ThreadSummaryPanelRowProps extends Omit<
   ComponentPropsWithoutRef<"div">,
@@ -180,5 +185,29 @@ export function ThreadSummaryPanelShowMoreButton({ onClick }: { onClick: () => v
       labelClassName="truncate text-token-text-secondary"
       onClick={onClick}
     />
+  );
+}
+
+/** A row's hover-revealed Stop, named for what it stops. */
+export function ThreadSummaryPanelStopButton({
+  tooltip,
+  label,
+  onClick,
+}: {
+  tooltip: string;
+  label: string;
+  onClick: () => void;
+}) {
+  return (
+    <NodexTooltip tooltipContent={tooltip} side="top">
+      <button
+        type="button"
+        aria-label={label}
+        className={THREAD_SUMMARY_PANEL_ICON_BUTTON_CLASS_NAME}
+        onClick={onClick}
+      >
+        <StopIcon className="size-3" />
+      </button>
+    </NodexTooltip>
   );
 }

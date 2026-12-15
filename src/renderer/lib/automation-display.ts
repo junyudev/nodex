@@ -1,10 +1,37 @@
-import { getIntl } from "@/lib/i18n";
+import { getIntl, type IntlShape } from "@/lib/i18n";
 import type { AutomationTrigger, AutomationTriggerInput } from "@/lib/types";
 import { parseAutomationRruleFields } from "./automation-rrule";
 
 const WEEKDAY_CODES = ["MO", "TU", "WE", "TH", "FR"];
 
-/** What starts an Automation, in a few words: its schedule or GitHub events. */
+/** How often a script trigger checks, in the largest whole unit. */
+function scriptIntervalParts(intervalMs: number): {
+  readonly amount: number;
+  readonly unit: "day" | "hour" | "minute" | "second";
+} {
+  const seconds = Math.max(1, Math.round(intervalMs / 1_000));
+  if (seconds % 86_400 === 0) return { amount: seconds / 86_400, unit: "day" };
+  if (seconds % 3_600 === 0) return { amount: seconds / 3_600, unit: "hour" };
+  if (seconds % 60 === 0) return { amount: seconds / 60, unit: "minute" };
+  return { amount: seconds, unit: "second" };
+}
+
+/** A script trigger's interval, such as “5 minutes” or “1 day”. */
+export function formatAutomationScriptInterval(
+  intervalMs: number,
+  intl: Pick<IntlShape, "formatMessage"> = getIntl(),
+): string {
+  return intl.formatMessage(
+    {
+      id: "lib.automationDisplay.scriptInterval",
+      defaultMessage:
+        "{unit, select, day {{amount, plural, one {# day} other {# days}}} hour {{amount, plural, one {# hour} other {# hours}}} minute {{amount, plural, one {# minute} other {# minutes}}} other {{amount, plural, one {# second} other {# seconds}}}}",
+    },
+    scriptIntervalParts(intervalMs),
+  );
+}
+
+/** What starts an Automation, in a few words: its schedule, GitHub events or its script. */
 export function formatAutomationTriggerSummary(
   trigger: AutomationTrigger | AutomationTriggerInput | null | undefined,
 ): string | null {
@@ -14,7 +41,23 @@ export function formatAutomationTriggerSummary(
       id: "lib.automationDisplay.gitHubEvents",
       defaultMessage: "GitHub events",
     });
+  if (trigger.kind === "script") return formatAutomationScriptSchedule(trigger.intervalMs);
   return formatAutomationRruleSummary(trigger.rrule);
+}
+
+/** A script trigger in a few words, such as “Script every 5 minutes”. */
+export function formatAutomationScriptSchedule(
+  intervalMs: number,
+  intl: Pick<IntlShape, "formatMessage"> = getIntl(),
+): string {
+  return intl.formatMessage(
+    {
+      id: "lib.automationDisplay.scriptEvery",
+      defaultMessage:
+        "{unit, select, day {{amount, plural, one {Script every day} other {Script every # days}}} hour {{amount, plural, one {Script every hour} other {Script every # hours}}} minute {{amount, plural, one {Script every minute} other {Script every # minutes}}} other {{amount, plural, one {Script every second} other {Script every # seconds}}}}",
+    },
+    scriptIntervalParts(intervalMs),
+  );
 }
 
 export function formatAutomationRruleSummary(rrule: string | null): string | null {

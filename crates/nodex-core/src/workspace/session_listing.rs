@@ -172,6 +172,7 @@ pub(super) fn read_session_window(
         "?1",
         &format!("?{}", parameters.len()),
     );
+    let wait = super::waits::session_wait_column("window_rows.session_id");
     // Exact Runtime candidates use the unique execution index before joining Session metadata.
     let execution_predicate = if execution_refs.is_some() {
         "AND session.id IN (SELECT execution.session_id FROM json_each(?6) wanted
@@ -246,7 +247,7 @@ pub(super) fn read_session_window(
            SELECT * FROM task_rows {cursor_predicate}
            ORDER BY lane_order, session_id LIMIT ?{limit_parameter}
          )
-         SELECT window_rows.*, {page_turn} FROM window_rows ORDER BY lane_order, session_id"
+         SELECT window_rows.*, {page_turn}, {wait} FROM window_rows ORDER BY lane_order, session_id"
     );
     let rows = connection
         .prepare(&sql)?

@@ -1,6 +1,6 @@
 import { useIntl } from "@/lib/i18n";
 import { ChatWaitingIcon } from "@/components/shared/chat-waiting-icon";
-import { ActivitySpinnerIcon, ClockIcon, EditIcon } from "@/components/shared/icons";
+import { ActivitySpinnerIcon, ClockIcon, EditIcon, WaitsForIcon } from "@/components/shared/icons";
 import { sessionLiveIndicatorLabel, sideChatWorkingLabel } from "@/lib/session-execution";
 import type { SidebarRowStatus } from "@/lib/sidebar-status";
 
@@ -45,6 +45,24 @@ export function SidebarStatusIndicator({
           data-sidebar-status={status}
         >
           <ActivitySpinnerIcon className="icon-xs shrink-0" animationDurationMs={5_000} />
+        </span>
+      );
+    // Work in progress with nothing running: Nodex holds a Wait it will wake the chat from.
+    case "waiting":
+      return (
+        <span
+          role="img"
+          aria-label={
+            label ??
+            intl.formatMessage({
+              id: "workbench.sidebarStatusIndicator.waiting",
+              defaultMessage: "Waiting",
+            })
+          }
+          className={`${SLOT_CLASS} text-token-description-foreground/80`}
+          data-sidebar-status="waiting"
+        >
+          <WaitsForIcon className="icon-2xs" />
         </span>
       );
     case "attention":

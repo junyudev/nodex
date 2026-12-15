@@ -263,9 +263,16 @@ pub(super) fn present(row: &mut ActivityRow, labels: &Labels) -> rusqlite::Resul
         }
         "message" => handled_message(row, labels, message, project)?,
         "turn-decision" => {
-            row.description = match text(&row.evidence, "action") {
-                "accept" => format!("Accepted {}", quoted(message)),
-                "reply" | "answer" => {
+            let verb = match text(&row.evidence, "action") {
+                "accept" => None,
+                "reply" => Some("Replied to"),
+                "answer" => Some("Answered"),
+                "settle" => Some("Settled"),
+                _ => return Err(rusqlite::Error::InvalidQuery),
+            };
+            row.description = match verb {
+                None => format!("Accepted {}", quoted(message)),
+                Some(verb) => {
                     let chat = labels
                         .chat_title
                         .as_deref()
@@ -277,14 +284,8 @@ pub(super) fn present(row: &mut ActivityRow, labels: &Labels) -> rusqlite::Resul
                             label: line(chat),
                         });
                     }
-                    let verb = if row.evidence["action"] == "answer" {
-                        "Answered"
-                    } else {
-                        "Replied to"
-                    };
                     format!("{verb} {}", quoted(chat))
                 }
-                _ => return Err(rusqlite::Error::InvalidQuery),
             };
         }
         "launch" => {

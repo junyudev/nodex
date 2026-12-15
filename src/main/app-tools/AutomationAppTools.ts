@@ -284,6 +284,23 @@ export const makeWithCapture = (capture: AppToolAuthorityCapture) =>
       const authority = yield* capture(input.caller);
       if (!authority) return toolFailure("authority_unavailable");
       const request = parsed.data;
+      if (
+        (request.operation === "create" || request.operation === "update") &&
+        request.trigger.kind === "script"
+      ) {
+        const sessionId = authority.runtime?.sessionId;
+        const inspected =
+          sessionId && Option.isSome(runtime)
+            ? yield* runtime.value
+                .inspect({ sessionId })
+                .pipe(Effect.catch(() => Effect.succeed(null)))
+            : null;
+        if (inspected?.thread.runtimeMode !== "full-access")
+          return toolFailure(
+            "full_access_required",
+            "Scripts run unattended on the Host. Use Full access or propose the script for the Owner to apply.",
+          );
+      }
 
       if (!input.caller.isActive()) return toolFailure("call_withdrawn");
       const operation = yield* admitOperation(

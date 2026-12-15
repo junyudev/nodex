@@ -29,6 +29,28 @@ pub(super) fn admit<'a>(
             "Source polling and delivery belong to the Desktop Host",
         ));
     }
+    // An Agent registers and cancels its own chat's Waits through the Desktop Host's tools;
+    // observing conditions and waking chats are the Host's own work.
+    if let ProjectWorkspaceIntent::Wait { command } = intent.as_ref() {
+        use nodex_core_contracts::waits::WaitCommand;
+        if !matches!(
+            command,
+            WaitCommand::Create { .. } | WaitCommand::Cancel { .. }
+        ) {
+            return Err(denied(
+                "Observing Waits and waking chats belong to the Desktop Host",
+            ));
+        }
+        if !matches!(
+            context.adapter,
+            AdapterKind::ElectronHost | AdapterKind::Test
+        ) || context.agent_attribution.is_some()
+        {
+            return Err(denied(
+                "Agent Wait commands come through the Desktop Host's tools",
+            ));
+        }
+    }
     admit_read_caller(connection, library_id, context, provenance)?;
     if matches!(intent.as_ref(), ProjectWorkspaceIntent::Source { .. }) {
         if !matches!(

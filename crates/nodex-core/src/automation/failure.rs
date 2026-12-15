@@ -24,13 +24,13 @@ pub(crate) fn normalize(failure: &AutomationFailure) -> Result<AutomationFailure
         TurnFailed | UsageLimited | NeedsInput | TimedOut | Interrupted => Running,
         ModelOff | ModelUnavailable | AgentUnavailable | NoFolder | FolderMissing
         | ProjectUnavailable | RunbookMissing | ChatUnavailable | ChatAgentMismatch
-        | OwnerUnavailable | AutomationChanged => Admission,
+        | OwnerUnavailable | AutomationChanged | ScriptFailed => Admission,
     };
     if stage != failure.stage
         || failure.params.iter().any(|(key, value)| {
             !matches!(
                 key.as_str(),
-                "agent" | "model" | "folder" | "project" | "minutes" | "resetAt"
+                "agent" | "model" | "folder" | "project" | "minutes" | "resetAt" | "error"
             ) || value.len() > 4096
         })
     {
@@ -81,6 +81,10 @@ pub(crate) fn reason(failure: &AutomationFailure) -> String {
             param("minutes", "14")
         ),
         Interrupted => "Nodex stopped before it finished".into(),
+        ScriptFailed => match failure.params.get("error") {
+            Some(error) => format!("Its script failed: {error}"),
+            None => "Its script failed".into(),
+        },
         Unknown => failure
             .detail
             .clone()

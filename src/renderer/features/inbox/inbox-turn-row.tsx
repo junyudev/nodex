@@ -190,13 +190,15 @@ export function InboxTurnRow({
     );
   // A chat that only stopped asks nothing of its own: settling it sets the Turn aside with it
   // until the chat asks again, as the chat's own Settle does.
+  const settleable = isSettleableTurnReason(reason) && Boolean(data.active_chat);
+  const settleChat = intl.formatMessage({
+    id: "inbox.inboxTurnRow.settleChat",
+    defaultMessage: "Settle chat",
+  });
   const settleIcon =
-    isSettleableTurnReason(reason) && data.active_chat ? (
+    settleable && decision?.type !== "settle" ? (
       <InboxIconAction
-        label={intl.formatMessage({
-          id: "inbox.inboxTurnRow.settleChat",
-          defaultMessage: "Settle chat",
-        })}
+        label={settleChat}
         icon={CheckmarkIcon}
         disabled={pending}
         onClick={() => decide({ type: "settle" }, false)}
@@ -482,6 +484,15 @@ export function InboxTurnRow({
                           defaultMessage: "Mark done",
                         })
                   }
+                  target={null}
+                  icon={CheckmarkIcon}
+                  why={why}
+                  onClick={() => decide(decision, true)}
+                />
+              ) : null}
+              {decision?.type === "settle" && settleable ? (
+                <Decision
+                  label={settleChat}
                   target={null}
                   icon={CheckmarkIcon}
                   why={why}

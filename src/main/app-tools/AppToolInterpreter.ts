@@ -1,4 +1,5 @@
 import { make as makeFollowThread } from "./FollowThreadAppTools";
+import { make as makeWaits } from "./WaitAppTools";
 import { make as makeMessageHandback } from "./MessageHandbackAppTools";
 import { sessionControlSchemas } from "../../shared/nodex-app-tools/session-control-schemas";
 import {
@@ -82,6 +83,7 @@ export const make = Effect.gen(function* () {
   const inboxTools = yield* makeInboxTools;
   const workTools = yield* makeWorkTools;
   const followThread = yield* makeFollowThread;
+  const waits = yield* makeWaits;
   const messageHandback = yield* makeMessageHandback;
   const decisionTools = yield* makeDecisionTools;
   const sessionCommands = yield* makeSessionCommands;
@@ -123,6 +125,8 @@ export const make = Effect.gen(function* () {
       input.name !== "report_work" &&
       input.name !== "hand_back_message" &&
       input.name !== "follow_thread" &&
+      input.name !== "wait_for" &&
+      input.name !== "cancel_wait" &&
       input.name !== "inbox_suggest" &&
       input.name !== "automation_assessment_read" &&
       input.name !== "automation_assessment_submit" &&
@@ -167,6 +171,7 @@ export const make = Effect.gen(function* () {
     )
       return yield* decisionTools(input);
     if (input.name === "follow_thread") return yield* followThread(input);
+    if (input.name === "wait_for" || input.name === "cancel_wait") return yield* waits(input);
     if (input.name === "hand_back_message") return yield* messageHandback(input);
     if (
       input.name === "report_work" ||

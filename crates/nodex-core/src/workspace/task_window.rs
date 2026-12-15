@@ -27,7 +27,7 @@ pub(super) const ROOT_CHAT_SQL: &str = "NOT EXISTS (SELECT 1 FROM project_sessio
      AND NOT EXISTS (SELECT 1 FROM nodex_decision_runs decision WHERE decision.session_id = session.id) \
      AND (thread.thread_id IS NULL OR thread.parent_thread_id IS NULL)";
 
-/// Clock Cron runs remain in Automations until someone continues their chat.
+/// Clock and script Cron runs remain in Automations until someone continues their chat.
 pub(super) const CHAT_LIST_AUTOMATION_SQL: &str = "NOT EXISTS (
      SELECT 1 FROM pending_historical_automation_runs pending WHERE pending.session_id = session.id
    ) AND (
@@ -35,7 +35,7 @@ pub(super) const CHAT_LIST_AUTOMATION_SQL: &str = "NOT EXISTS (
      OR NOT EXISTS (
        SELECT 1 FROM automation_execution_runs run
        JOIN automations definition ON definition.automation_id = run.automation_id
-       WHERE run.session_id = session.id AND definition.kind = 'cron' AND definition.trigger_kind = 'clock'
+       WHERE run.session_id = session.id AND definition.kind = 'cron' AND definition.trigger_kind IN ('clock','script')
      )
    )";
 
@@ -178,11 +178,12 @@ pub(super) fn read_task_rows(
         .map_err(|_| invalid("Task row identities are invalid"))?;
     let columns = summary_columns(3);
     let page_turn = super::page_turn::chat_turn_column("session.id", "?2", "?3");
+    let wait = super::waits::session_wait_column("session.id");
     let listed = listed_in_library_sql("?2");
     let custom_section = placed_in_custom_section_sql("?2");
     let visible = super::chat_stewardship::visible_draft_sql("session", "?3");
     let mut statement = connection.prepare(&format!(
-        "SELECT {columns}, {page_turn}, ({ROOT_CHAT_SQL} AND {CHAT_LIST_AUTOMATION_SQL}
+        "SELECT {columns}, {page_turn}, {wait}, ({ROOT_CHAT_SQL} AND {CHAT_LIST_AUTOMATION_SQL}
              AND {listed}) AS listed, NOT {custom_section} AS builtin, side.source_session_id
          FROM json_each(?1) requested
          CROSS JOIN project_sessions session ON session.id = requested.value
@@ -549,6 +550,7 @@ fn read_task_window_in_scope(
     let task_columns = summary_columns(4);
     let page_turn =
         super::page_turn::chat_turn_column("window_rows.session_id", "?2", member_parameter);
+    let wait = super::waits::session_wait_column("window_rows.session_id");
     let sql = format!(
         "WITH task_rows AS (\
            SELECT {task_columns}, {bucket} AS pin_bucket, {lane_order} AS lane_order \
@@ -557,7 +559,7 @@ fn read_task_window_in_scope(
            SELECT * FROM task_rows {cursor_predicate} \
            ORDER BY pin_bucket, lane_order, session_id LIMIT ?{limit_parameter}\
          ) \
-         SELECT window_rows.*, {page_turn} FROM window_rows ORDER BY pin_bucket, lane_order, session_id"
+         SELECT window_rows.*, {page_turn}, {wait} FROM window_rows ORDER BY pin_bucket, lane_order, session_id"
     );
     let rows = connection
         .prepare(&sql)?
@@ -715,6 +717,7 @@ pub(super) fn task_summary_from_row(
             can_manage: row.get(offset + 45)?,
             can_stop: row.get(offset + 46)?,
             folder: super::chat_folder::decode_summary(row, offset + 47)?,
+            wait: super::waits::session_wait_from_row(row)?,
             thread_id: row.get(offset + 11)?,
             execution_ref: row
                 .get::<_, Option<String>>(offset + 39)?

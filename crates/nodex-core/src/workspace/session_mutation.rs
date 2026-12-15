@@ -1433,13 +1433,13 @@ fn adopt_run_session(
            EXISTS (
              SELECT 1 FROM automation_execution_runs run
              JOIN automations definition ON definition.automation_id=run.automation_id
-             WHERE run.session_id=?1 AND definition.kind='cron' AND definition.trigger_kind='clock'
+             WHERE run.session_id=?1 AND definition.kind='cron' AND definition.trigger_kind IN ('clock','script')
            ) OR EXISTS (
              SELECT 1 FROM chat_message_deliveries delivery
              JOIN automation_execution_runs run ON run.message_id=delivery.delivery_id
              JOIN automations definition ON definition.automation_id=run.automation_id
              WHERE delivery.session_id=?1 AND run.session_id IS NULL
-               AND definition.kind='cron' AND definition.trigger_kind='clock'
+               AND definition.kind='cron' AND definition.trigger_kind IN ('clock','script')
            )
          ) ON CONFLICT DO NOTHING",
         params![session_id, message_id],

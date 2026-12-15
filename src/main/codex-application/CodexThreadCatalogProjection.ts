@@ -1,4 +1,5 @@
 import path from "node:path";
+import { chatWaitFromSession } from "../../shared/chat-wait";
 import type { ThreadSource } from "@nodex/codex-app-server-protocol/v2/ThreadSource";
 import type {
   CodexSidebarSnapshot,
@@ -212,6 +213,7 @@ export const projectCoreWorkspaceTask = (task: CoreWorkspaceTask): ProjectSessio
   snoozedAt: task.session.snoozed_at ?? null,
   wokeAt: task.session.woke_at ?? null,
   pageTurn: task.session.page_turn,
+  wait: chatWaitFromSession(task.session.wait),
   settledAt: task.session.settled_at ?? null,
   attentionAt: task.session.attention_at,
   canManage: task.session.can_manage,
@@ -392,6 +394,7 @@ export const archivedRuntimeChatItem = (
   wokeAt: task.wokeAt ?? null,
   settledAt: task.settledAt ?? null,
   ...(task.attentionAt === undefined ? {} : { attentionAt: task.attentionAt }),
+  wait: task.wait ?? null,
   archived: task.archived,
   statusType: "idle",
   statusActiveFlags: [],

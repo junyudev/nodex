@@ -49,6 +49,7 @@ struct SessionRow {
     snoozed_at: Option<i64>,
     woke_at: Option<i64>,
     page_turn: Option<PageTurn>,
+    wait: Option<nodex_core_contracts::waits::SessionWait>,
     settled_at: Option<i64>,
     attention_at: i64,
     can_manage: bool,
@@ -95,6 +96,9 @@ pub(super) fn read(
         }
         ProjectWorkspaceRead::Sources { read } => Ok(ProjectWorkspaceReadValue::Sources {
             value: super::sources::read(connection, library_id, read)?,
+        }),
+        ProjectWorkspaceRead::Waits { read } => Ok(ProjectWorkspaceReadValue::Waits {
+            value: super::waits::read(connection, library_id, read)?,
         }),
         request @ (ProjectWorkspaceRead::HeldSessionWindow { .. }
         | ProjectWorkspaceRead::EffectiveExecutionHold { .. }
@@ -1254,7 +1258,7 @@ fn read_session(
                thread.thread_preview, session.created_at, session.updated_at, \
                execution.runtime_id, execution.runtime_thread_id, {}, \
                EXISTS(SELECT 1 FROM managed_chats managed WHERE managed.session_id = session.id), \
-               {}, {}, {}, {}, {}, {}, {}, {}, decision.kind AS decision_run_kind \
+               {}, {}, {}, {}, {}, {}, {}, {}, {}, decision.kind AS decision_run_kind \
              FROM project_sessions session \
              LEFT JOIN nodex_decision_runs decision ON decision.session_id = session.id \
              LEFT JOIN project_session_threads link ON link.session_id = session.id \
@@ -1281,6 +1285,7 @@ fn read_session(
                 super::member_attention::snoozed_at_sql("session.id", "?3"),
                 super::member_attention::woke_at_sql("session.id", "?3"),
                 super::page_turn::chat_turn_column("session.id", "?2", "?3"),
+                super::waits::session_wait_column("session.id"),
                 draft_filter,
             ),
             params![session_id, library_id,member],
@@ -1307,6 +1312,7 @@ fn session_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SessionRow> {
         snoozed_at: row.get(23)?,
         woke_at: row.get(24)?,
         page_turn: super::page_turn::chat_turn_from_row(row)?,
+        wait: super::waits::session_wait_from_row(row)?,
         settled_at: row.get(21)?,
         attention_at: row.get(22)?,
         can_manage: row.get(18)?,
@@ -1359,6 +1365,7 @@ fn session_summary(row: SessionRow) -> ProjectWorkspaceSessionSummary {
         decision_run_kind: row.decision_run_kind,
         execution_ref: row.execution_ref,
         folder: row.folder,
+        wait: row.wait,
         created_at: row.created_at,
         updated_at: row.updated_at,
     }

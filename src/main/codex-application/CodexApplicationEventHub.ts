@@ -51,6 +51,9 @@ export type CodexApplicationEvent =
       readonly value: IpcEvents["codex:pending-worktree:warning"];
     };
 
+export const isAutomationChange = (event: CodexApplicationEvent) =>
+  event.kind === "codex" && event.value.type === "automationChanged";
+
 /** Synchronous ingress for causally ordered protocol projections into the Main-scoped event bus. */
 export interface CodexApplicationEventPublisher {
   readonly publish: (event: CodexApplicationEvent) => void;

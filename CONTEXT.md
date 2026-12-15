@@ -281,7 +281,9 @@ _Avoid_: project filter, focus mode, chats from.
 
 ### Active lane
 
-The Active lane is the sidebar's group for open chats waiting on their Member.
+The Active lane is the sidebar's group for open chats waiting on their Member. A quiet
+chat that holds a live [Wait](#wait) is waiting on Nodex, not on its Member, so it stays
+with the Working chats until its Wait ends.
 A Page's [Active chat](#active-chat) is its current work destination.
 
 ### Session attention
@@ -1030,7 +1032,7 @@ _Avoid_: task, job, routing rule.
 ### Turn advice
 
 Turn advice is Nodex's recommendation for one Member's Turn episode: one of the moves the
-Turn offers (reply, accept, start, snooze) or none, with a line saying what the Member must
+Turn offers (reply, accept, settle, start, snooze) or none, with a line saying what the Member must
 decide. It is advice only. Confirming takes the Turn's own move under its episode fence and
 records the advice; a new episode retires it. Turns are advised only when the Member asks, by
 tidying up or with Suggest.
@@ -1058,9 +1060,10 @@ _Avoid_: autopilot, auto-confirm setting.
 An Automation is a Core-owned standing instruction scoped to a Project or the Space.
 It has a Member Owner, a natural-language condition and action, a trigger, execution
 target, mode, lifecycle and revision. Its trigger is exactly one of a clock, which retains
-its schedule, explicit timezone and jitter salt and produces clock Triggers, or an event
-filter, which selects Source Triggers and has no schedule. A heartbeat continues one stable
-Session on a clock; other Automations start new chats per configured folder.
+its schedule, explicit timezone and jitter salt and produces clock Triggers; an event
+filter, which selects Source Triggers and has no schedule; or a script, which the Host runs on an
+interval in a Project folder and whose new records produce script Triggers. A heartbeat continues
+one stable Session on a clock or a script; other Automations start new chats per configured folder.
 
 Its mode is Dry run, Ask first or Run. Dry run records what Nodex would have
 done. Ask first holds an editable decision in the Owner's Inbox. Run starts under
@@ -1087,7 +1090,8 @@ authority. See [Automations behavior](docs/product-specs/automations-behavior.md
 
 An Automation decision records Trigger references, inputs, reason, frozen action and
 authority, state and proposal, Page and dispatch links. Clock Triggers are
-immutable due occurrences. A decision retains its dispatch identity across
+immutable due occurrences; script Triggers are immutable records a script reported, each seen
+once per trigger revision. A decision retains its dispatch identity across
 lease retries. A clock Automation set to Ask first has one waiting decision; later occurrences append
 references while its clock advances. Confirmation freezes the reviewed message
 and Agent choice. Skip, redirect and withdrawal settle the waiting decision.
@@ -1159,17 +1163,33 @@ brief of the Page and of what its Prerequisites reported.
 ### Turn
 
 A Page's Turn is Core's bounded answer to whose action comes next: a Member, its
-executing Agent, the first unsatisfied Prerequisite, a queue position, or nobody. A working
+executing Agent, a live [Wait](#wait) of its quiet active chat, the first unsatisfied
+Prerequisite, a queue position, or nobody. A working
 or queued active chat names its Agent even when the Page is unassigned or assigned
 to a Member; the Agent executes for that Member. Its reason
-is triage, delivery_recovery, paused, working, queued, question, approval, blocked, failed, stalled, review,
+is triage, delivery_recovery, paused, working, queued, waiting, question, approval, blocked, failed, stalled, review,
 reply, ready_to_start, starting, or waiting_on_prerequisite. Reply means an Agent chat finished its
-Run with nothing reported and nothing pending, so the person's reply is next. Done and Canceled suppress
+Run with nothing reported and nothing pending, so the person's reply is next. Waiting never enters
+the Inbox and never notifies; a Wait whose wake cannot reach its chat makes the Owner's Turn
+stalled until a later Run starts or someone dismisses that Wait. Done and Canceled suppress
 Turn. Main supplies revisioned execution observations for every active chat;
 Board, List, Page, CLI and work briefs consume the same Core decision, and every
 interface words it for its reader as whose move the Page waits for, such as "Needs
 your answer" or "Waiting for Alice’s answer", without calling it a Turn. Execution
 unavailability is distinct from failure. After terminal stages, the most specific effective hold gives the Turn to the Member who paused it, before attention requests.
+
+### Wait
+
+A Wait is one condition Nodex watches for a chat, registered by its Agent with `wait_for`:
+CI finishing on a pull request's current head, a review, a merge, a time, or a script that
+prints something. The Host observes the condition directly while Core decides every change.
+Every Wait ends by waking its chat exactly once: when the condition is met, when its deadline
+passes (overdue), or when Nodex can no longer observe it (broken). The only endings without a
+wake are cancellation by the chat's Agent or a person who may manage the chat, and the end of
+the chat's work: archiving it, its Page becoming Done or Canceled, or its report of blocked,
+failed or dropped work. A Wait is live while it waits and until its wake is accepted.
+_Avoid_: watch, poll. A [Follow](#follow) carries people's updates, not conditions, and a
+Page's Waits for property names its [Prerequisites](#prerequisite).
 
 ### Turn episode
 

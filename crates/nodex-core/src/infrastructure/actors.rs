@@ -377,6 +377,13 @@ pub(crate) fn workspace(
                 | S::FollowThread { .. },
         } => None,
         W::Source { .. } => Some(ServiceKind::Sources),
+        W::Wait {
+            command:
+                nodex_core_contracts::waits::WaitCommand::Create { .. }
+                | nodex_core_contracts::waits::WaitCommand::Cancel { .. },
+        } => None,
+        // The Host watches each Wait's condition and wakes its chat on schedule.
+        W::Wait { .. } => Some(ServiceKind::Scheduler),
         W::AutomationAssessment { .. }
         | W::HoldAutomationDecision { .. }
         | W::RefreshAutomationDecision { .. } => Some(ServiceKind::Automations),

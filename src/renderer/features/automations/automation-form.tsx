@@ -40,6 +40,7 @@ import {
   AutomationProjectField,
   AutomationRunbookField,
   AutomationScheduleFields,
+  AutomationScriptFields,
   type AutomationChatOption,
 } from "./automation-fields";
 
@@ -84,6 +85,33 @@ const NOTIFICATION_CHOICES = [
     }),
   },
 ] as const satisfies readonly { value: AutomationNotificationPolicy; label: MessageDescriptor }[];
+/** What starts the Automation. GitHub events only start new chats. */
+const TRIGGER_CHOICES = [
+  {
+    value: "clock",
+    label: defineMessage({
+      id: "automations.automationForm.onASchedule",
+      defaultMessage: "On a schedule",
+    }),
+  },
+  {
+    value: "event",
+    label: defineMessage({
+      id: "automations.automationForm.somethingHappensOnGitHub",
+      defaultMessage: "Something happens on GitHub",
+    }),
+  },
+  {
+    value: "script",
+    label: defineMessage({
+      id: "automations.automationForm.whenAScriptReports",
+      defaultMessage: "When a script reports something",
+    }),
+  },
+] as const satisfies readonly {
+  value: WorkbenchAutomationTriggerDraft["kind"];
+  label: MessageDescriptor;
+}[];
 const WORKSPACE_CHOICES = [
   {
     value: "local",
@@ -95,6 +123,13 @@ const WORKSPACE_CHOICES = [
   },
 ] as const;
 
+/** A script's chosen folder belongs to the chats it ran in, so changing them clears it. */
+function withoutScriptFolder(
+  trigger: WorkbenchAutomationTriggerDraft,
+): WorkbenchAutomationTriggerDraft {
+  return trigger.kind === "script" ? { ...trigger, workingDirectory: null } : trigger;
+}
+
 /** Each run starts its own chat (a cron task) or continues one chat (a Heartbeat). */
 function withNewChatEachRun(
   draft: WorkbenchAutomationDraft,
@@ -104,7 +139,7 @@ function withNewChatEachRun(
     return {
       ...draft,
       kind: "heartbeat",
-      trigger: workbenchAutomationTriggerForKind("heartbeat", draft.trigger),
+      trigger: withoutScriptFolder(workbenchAutomationTriggerForKind("heartbeat", draft.trigger)),
       projectId: null,
       cwds: [],
       ...DEFAULT_AUTOMATION_INTELLIGENCE,
@@ -116,6 +151,7 @@ function withNewChatEachRun(
     ...draft,
     ...DEFAULT_AUTOMATION_INTELLIGENCE,
     kind: "cron",
+    trigger: withoutScriptFolder(draft.trigger),
     targetSessionId: "",
     executionEnvironment: "local",
     localEnvironmentConfigPath: "",
@@ -228,6 +264,16 @@ export function AutomationForm({
         ? { ...current, trigger: { ...current.trigger, ...next } }
         : current,
     );
+  const patchScript = (next: {
+    command?: string;
+    intervalMs?: number;
+    workingDirectory?: string | null;
+  }) =>
+    onDraftChange((current) =>
+      current.trigger.kind === "script"
+        ? { ...current, trigger: { ...current.trigger, ...next } }
+        : current,
+    );
   const patchEventFilter = (filter: AutomationEventFilter) =>
     onDraftChange((current) =>
       current.trigger.kind === "event"
@@ -314,65 +360,58 @@ export function AutomationForm({
         })}
         className={cn("rounded-[20px] border border-token-foreground/[0.16]", ROW_HAIRLINES)}
       >
-        {isCron ? (
-          <AutomationFieldRow
-            label={intl.formatMessage({
+        <AutomationFieldRow
+          label={intl.formatMessage({
+            id: "automations.automationForm.when2",
+            defaultMessage: "When",
+          })}
+        >
+          <NodexOptionPicker
+            value={trigger.kind}
+            options={TRIGGER_CHOICES.filter((choice) => isCron || choice.value !== "event").map(
+              (choice) => ({ value: choice.value, label: intl.formatMessage(choice.label) }),
+            )}
+            search="none"
+            title={intl.formatMessage({
               id: "automations.automationForm.when2",
               defaultMessage: "When",
             })}
-          >
-            <NodexOptionPicker
-              value={trigger.kind}
-              options={[
-                {
-                  value: "clock",
-                  label: intl.formatMessage({
-                    id: "automations.automationForm.onASchedule",
-                    defaultMessage: "On a schedule",
-                  }),
-                },
-                {
-                  value: "event",
-                  label: intl.formatMessage({
-                    id: "automations.automationForm.somethingHappensOnGitHub",
-                    defaultMessage: "Something happens on GitHub",
-                  }),
-                },
-              ]}
-              search="none"
-              title={intl.formatMessage({
-                id: "automations.automationForm.when2",
-                defaultMessage: "When",
-              })}
-              disabled={disabled}
-              onValueChange={(value) => switchTrigger(value === "event" ? "event" : "clock")}
-              triggerButton={
-                <AutomationFieldTrigger
-                  ariaLabel={intl.formatMessage({
-                    id: "automations.automationForm.when2",
-                    defaultMessage: "When",
-                  })}
-                  disabled={disabled}
-                >
-                  {trigger.kind === "event"
-                    ? intl.formatMessage({
-                        id: "automations.automationForm.somethingHappensOnGitHub",
-                        defaultMessage: "Something happens on GitHub",
-                      })
-                    : intl.formatMessage({
-                        id: "automations.automationForm.onASchedule",
-                        defaultMessage: "On a schedule",
-                      })}
-                </AutomationFieldTrigger>
-              }
-            />
-          </AutomationFieldRow>
-        ) : null}
+            disabled={disabled}
+            onValueChange={(value) =>
+              switchTrigger(value === "event" || value === "script" ? value : "clock")
+            }
+            triggerButton={
+              <AutomationFieldTrigger
+                ariaLabel={intl.formatMessage({
+                  id: "automations.automationForm.when2",
+                  defaultMessage: "When",
+                })}
+                disabled={disabled}
+              >
+                {intl.formatMessage(
+                  (
+                    TRIGGER_CHOICES.find((choice) => choice.value === trigger.kind) ??
+                    TRIGGER_CHOICES[0]
+                  ).label,
+                )}
+              </AutomationFieldTrigger>
+            }
+          />
+        </AutomationFieldRow>
         {trigger.kind === "event" ? (
           <AutomationSourceFields
             value={trigger.filter}
             disabled={disabled}
             onChange={patchEventFilter}
+          />
+        ) : trigger.kind === "script" ? (
+          <AutomationScriptFields
+            command={trigger.command}
+            intervalMs={trigger.intervalMs}
+            workingDirectory={trigger.workingDirectory}
+            folders={isCron ? draft.cwds : []}
+            disabled={disabled}
+            onChange={patchScript}
           />
         ) : (
           <AutomationScheduleFields

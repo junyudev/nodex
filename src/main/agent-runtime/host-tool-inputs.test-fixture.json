@@ -118,6 +118,12 @@
   "start_work": {
     "pageId": "value"
   },
+  "wait_for": {
+    "pullRequest": { "url": "https://github.com/nodex/scenario/pull/1" }
+  },
+  "cancel_wait": {
+    "waitId": "waiting-for-checks"
+  },
   "follow_thread": {
     "url": "https://github.com/nodex/scenario/issues/1"
   },

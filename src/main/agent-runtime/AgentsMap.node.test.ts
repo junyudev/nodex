@@ -130,6 +130,7 @@ const fixture = ({
       })) as unknown as AgentRuntimeProcessConnection["request"];
     const map = yield* make({
       activity: Effect.succeed(new Map(activities.map((item) => [item.sessionId, item]))),
+      waits: Effect.succeed([]),
       connect: Effect.succeed({
         identity: {
           runtimeId: "runtime",

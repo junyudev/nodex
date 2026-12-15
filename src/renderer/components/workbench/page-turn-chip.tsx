@@ -8,6 +8,7 @@ import {
   PlayIcon,
   SuccessCircleIcon,
   QuestionIcon,
+  WaitsForIcon,
 } from "@/components/shared/icons";
 import { WarningCircleIcon } from "@/components/shared/icons/plugin-detail-icons";
 import { ChatIcon, PauseIcon } from "@/components/shared/icons/canonical-icons";
@@ -36,7 +37,9 @@ const GLYPHS: Record<TurnReason, ComponentType<{ className?: string }>> = {
   stalled: WarningCircleIcon,
   ready_to_start: ClockIcon,
   starting: ClockIcon,
-  waiting_on_prerequisite: ClockIcon,
+  // Every "Waiting for …" reads with the hourglass a Page's Waits for relation uses.
+  waiting_on_prerequisite: WaitsForIcon,
+  waiting: WaitsForIcon,
 };
 /** The colour of a Turn's words wherever they appear: the chip, a chat row's preview. */
 export const PAGE_TURN_TONE_CLASS_NAME: Record<PageTurnTone, string> = {

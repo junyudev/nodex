@@ -54,6 +54,15 @@ const projectAutomationTrigger = (trigger: CoreAutomation["trigger"]): Automatio
       nextRunAt: trigger.next_run_at_ms ?? null,
     };
   }
+  if (trigger.kind === "script") {
+    return {
+      kind: "script",
+      command: trigger.command,
+      intervalMs: trigger.interval_ms,
+      workingDirectory: trigger.working_directory,
+      nextCheckAt: trigger.next_check_at_ms ?? null,
+    };
+  }
   const { filter } = trigger;
   return {
     kind: "event",
@@ -157,6 +166,9 @@ export const projectAutomationOccurrence = (
   attempts: item.attempts,
   reason: item.reason ?? null,
   matched: item.matched ?? null,
+  record: item.record
+    ? { id: item.record.id, title: item.record.title ?? null, url: item.record.url ?? null }
+    : null,
   pageId: item.page_id ?? null,
   runs: item.runs.map(projectOccurrenceRun),
   archivedAt: item.archived_at_ms ?? null,
@@ -279,6 +291,14 @@ const toCoreAutomationTrigger = (
 ): CoreAutomationInput["trigger"] => {
   if (trigger.kind === "clock") {
     return { kind: "clock", rrule: trigger.rrule, timezone: trigger.timezone ?? null };
+  }
+  if (trigger.kind === "script") {
+    return {
+      kind: "script",
+      command: trigger.command,
+      interval_ms: trigger.intervalMs,
+      working_directory: trigger.workingDirectory ?? null,
+    };
   }
   const { filter } = trigger;
   return {

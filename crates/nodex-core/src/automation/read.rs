@@ -113,6 +113,19 @@ pub(super) fn read(
                 item: item.map(Box::new),
             })
         }
+        AutomationRead::ScriptTriggers => {
+            if !matches!(
+                context.adapter,
+                nodex_core_contracts::AdapterKind::ElectronHost
+                    | nodex_core_contracts::AdapterKind::Test
+            ) || context.agent_attribution.is_some()
+            {
+                return Err(unauthorized("Script triggers run on the Host"));
+            }
+            Ok(AutomationReadValue::ScriptTriggers {
+                items: super::script::work(connection)?,
+            })
+        }
         AutomationRead::DueWork { lane } => Ok(AutomationReadValue::DueWork {
             plan: match lane {
                 AutomationDueWorkLane::Automations => {
@@ -319,7 +332,8 @@ fn read_definition_window(
                 agent_backend_driver, \
                 agent_backend_instance_id, execution_environment, \
                 local_environment_config_path, next_run_at, last_run_at, created_at, updated_at, notification_policy, \
-                project_id, mode, runbook_page_id, owner_member_id, condition_text, timezone, jitter_salt, scope_project_id, trigger_kind, event_filter_json \
+                project_id, mode, runbook_page_id, owner_member_id, condition_text, timezone, jitter_salt, scope_project_id, trigger_kind, event_filter_json, \
+                script_command, script_interval_ms, script_working_directory \
          FROM automations \
          WHERE (?1 OR status <> 'DELETED') \
            AND (?2 IS NULL OR created_at > ?2 OR (created_at = ?2 AND automation_id > ?3)) \
@@ -402,7 +416,7 @@ fn read_definition_with_binding(
     let trigger_columns = if legacy {
         ", agent_backend_definition_id"
     } else {
-        ", trigger_kind, event_filter_json"
+        ", trigger_kind, event_filter_json, script_command, script_interval_ms, script_working_directory"
     };
     let definition = connection
         .query_row(
@@ -478,6 +492,14 @@ fn decode_definition(row: &rusqlite::Row<'_>, legacy: bool) -> rusqlite::Result<
             filter: serde_json::from_str(&row.get::<_, String>(30)?).map_err(|_| {
                 rusqlite_conversion("Stored event trigger filter is invalid".into())
             })?,
+        },
+        "script" => AutomationTrigger::Script {
+            command: row.get(31)?,
+            interval_ms: u64::try_from(row.get::<_, i64>(32)?).map_err(|_| {
+                rusqlite_conversion("Stored script trigger interval is invalid".into())
+            })?,
+            working_directory: row.get(33)?,
+            next_check_at_ms: row.get(16)?,
         },
         _ => {
             return Err(rusqlite_conversion(
@@ -621,10 +643,24 @@ fn validate_definition(definition: Automation) -> Result<Automation, StoreError>
         AutomationTrigger::Event { filter } => {
             if definition.kind != AutomationExecutionKind::Cron {
                 return Err(corrupt(
-                    "A heartbeat continues its Session on a clock trigger",
+                    "A heartbeat continues its Session on a clock or script trigger",
                 ));
             }
             super::event_filter::validate_filter(filter).map_err(corrupt)?;
+        }
+        AutomationTrigger::Script {
+            command,
+            interval_ms,
+            working_directory,
+            next_check_at_ms,
+        } => {
+            if command.trim().is_empty()
+                || !super::script::INTERVAL_MS.contains(interval_ms)
+                || working_directory.is_empty()
+                || next_check_at_ms.is_some_and(|instant| instant < 0)
+            {
+                return Err(corrupt("Stored script trigger is invalid"));
+            }
         }
     }
     for (label, value, max_bytes) in [
@@ -790,6 +826,8 @@ fn lease_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AutomationLease> 
             }
         },
         admission: None,
+        trigger: AutomationTriggerKind::Schedule,
+        script_records: Vec::new(),
     })
 }
 
@@ -800,6 +838,8 @@ fn enrich_lease(
     if lease.purpose == AutomationLeasePurpose::Run {
         lease.admission = super::firing::admission(connection, &lease.dispatch_id)?;
     }
+    lease.trigger = super::script::decision_trigger(connection, &lease.dispatch_id)?;
+    lease.script_records = super::script::decision_records(connection, &lease.dispatch_id)?;
     lease.execution_automation =
         super::clock::execution_automation(connection, &lease.dispatch_id)?;
     validate_lease(lease)
@@ -1003,6 +1043,7 @@ fn read_history(
             missed_count: r.get(6)?,
             reason: r.get(7)?,
             matched: r.get(8)?,
+            record: super::script::first_record(connection, &r.get::<_, String>(0)?)?,
             archived_at_ms: r.get(9)?,
             created_at_ms: r.get(10)?,
             failure: r

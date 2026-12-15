@@ -7,6 +7,7 @@ import { makeWithCapture as makeWork } from "../main/app-tools/WorkAppTools";
 import { makeWithCapture as makeInbox } from "../main/app-tools/InboxAppTools";
 import { makeWithCapture as makeHandback } from "../main/app-tools/MessageHandbackAppTools";
 import { makeWithCapture as makeFollow } from "../main/app-tools/FollowThreadAppTools";
+import { makeWithCapture as makeWaits } from "../main/app-tools/WaitAppTools";
 import { makeWithCapture as makeDependencies } from "../main/app-tools/WorkspaceDependencyAppTools";
 import { captureHostedAppToolAuthority } from "../main/app-tools/AppToolCaller";
 import {
@@ -24,6 +25,7 @@ export const hostContentToolGroups = [
   "inbox",
   "messageHandback",
   "followThread",
+  "waits",
   "dependencies",
 ] as const;
 const groups = new Set<string>(hostContentToolGroups);
@@ -42,6 +44,7 @@ export const make = Effect.gen(function* () {
     inbox: yield* makeInbox(captureHostedAppToolAuthority),
     messageHandback: yield* makeHandback(captureHostedAppToolAuthority),
     followThread: yield* makeFollow(captureHostedAppToolAuthority),
+    waits: yield* makeWaits(captureHostedAppToolAuthority),
     dependencies: yield* makeDependencies(captureHostedAppToolAuthority),
   } satisfies Record<(typeof hostContentToolGroups)[number], HostToolGroupExecutor>;
 });

@@ -18,6 +18,7 @@ impl RemoteAdmission for AutomationRead {
             | Self::ReminderLeases { .. }
             | Self::ReminderSnoozes { .. } => true,
             Self::AutomationExecutionAdmission { .. }
+            | Self::ScriptTriggers
             | Self::AgentAutomations { .. }
             | Self::AgentAutomation { .. } => false,
         }
@@ -35,6 +36,7 @@ impl RemoteAdmission for AutomationIntent {
             Self::AgentCommand { .. }
             | Self::RescheduleAutomation { .. }
             | Self::ClaimDue { .. }
+            | Self::RecordScriptCheck { .. }
             | Self::CompleteLease { .. }
             | Self::FailLease { .. }
             | Self::BeginRun { .. }

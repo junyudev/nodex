@@ -3,7 +3,9 @@
 //! what it should do with that authority belongs in its instructions.
 use crate::infrastructure::sqlite::{StoreError, StoreErrorCode};
 use nodex_core_contracts::agent::AgentTurnProvenance;
-use nodex_core_contracts::automation::{Automation, AutomationIntent, AutomationMode};
+use nodex_core_contracts::automation::{
+    Automation, AutomationIntent, AutomationMode, AutomationTrigger, AutomationTriggerInput,
+};
 use nodex_core_contracts::{AdapterKind, BoundModuleContext};
 use rusqlite::Connection;
 
@@ -152,6 +154,60 @@ pub(super) fn admit<'a>(
             "Only this Automation's Owner can change its mode, edit it while set to Run, or run it now",
         ));
     }
+    // A script runs unattended on the Host with its Owner's authority, so only they set one.
+    let proposed_script = input.and_then(|r| match &r.trigger {
+        AutomationTriggerInput::Script {
+            command,
+            interval_ms,
+            working_directory,
+        } => Some((command.trim(), *interval_ms, working_directory.as_deref())),
+        _ => None,
+    });
+    let changes_script = match (proposed_script, current.as_ref().map(|r| &r.trigger)) {
+        (
+            Some((command, interval, directory)),
+            Some(AutomationTrigger::Script {
+                command: saved,
+                interval_ms,
+                working_directory,
+                ..
+            }),
+        ) => {
+            command != saved
+                || interval != *interval_ms
+                || directory.is_some_and(|directory| directory != working_directory)
+        }
+        (Some(_), _) => true,
+        (None, _) => false,
+    };
+    // Content access alone does not authorize shell execution on the Host.
+    if changes_script
+        && (context.principal.is_some()
+            || context.agent_attribution.is_some()
+            || (agent
+                && !matches!(
+                    context.adapter,
+                    AdapterKind::ElectronHost | AdapterKind::Test
+                )))
+    {
+        return Err(denied(
+            "Set a script on the Host or through a Full access chat's Automation tool",
+        ));
+    }
+    if changes_script && owner != person {
+        return Err(denied(
+            "Only this Automation's Owner can set its script, which runs with their authority",
+        ));
+    }
+    if proposed_script.is_some()
+        && input
+            .and_then(|r| r.owner_member_id.as_deref())
+            .is_some_and(|next| next != owner)
+    {
+        return Err(denied(
+            "A script trigger runs with its Owner's authority; its new Owner sets one after the transfer",
+        ));
+    }
     if proposed_mode == AutomationMode::Run
         && input
             .and_then(|r| r.owner_member_id.as_deref())
@@ -259,6 +315,23 @@ mod tests {
                 expected_revision: 1,
             },
         ]
+    }
+    #[test]
+    fn content_authority_alone_cannot_schedule_a_host_command() {
+        let (c, mut context, owner) = fixture();
+        let mut definition = input();
+        definition.trigger = AutomationTriggerInput::Script {
+            command: "scripts/check.sh".into(),
+            interval_ms: 60000,
+            working_directory: None,
+        };
+        let intent = update("ask", definition);
+        assert!(admit(&c, "library", &context, &intent).is_ok());
+        agent_for(&c, &mut context, &owner);
+        assert_eq!(
+            admit(&c, "library", &context, &intent).unwrap_err().code,
+            StoreErrorCode::Unauthorized
+        );
     }
     #[test]
     fn an_agent_carries_its_members_automation_authority() {

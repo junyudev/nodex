@@ -3,8 +3,8 @@ use nodex_core_contracts::{
     DATABASE_CONTRACT_VERSION, ModuleApplyRequest, StoreEpoch, agent::AgentTurnProvenance,
     database::*, inbox::*,
 };
-const PAGE: &str = "019d0000-0000-7000-8000-000000000091";
-fn board(w: &TestWorkspace) {
+pub(super) const PAGE: &str = "019d0000-0000-7000-8000-000000000091";
+pub(super) fn board(w: &TestWorkspace) {
     create_project(&w.module, "project-work", "project:work");
 }
 pub(super) fn card(w: &TestWorkspace, page: &str, session: &str, active: bool) {
@@ -39,7 +39,7 @@ pub(super) fn card(w: &TestWorkspace, page: &str, session: &str, active: bool) {
     );
     crate::workspace::test_support::mark_managed(w, session);
 }
-fn agent(session: &str, intent: ProjectWorkspaceIntent) -> ProjectWorkspaceIntent {
+pub(super) fn agent(session: &str, intent: ProjectWorkspaceIntent) -> ProjectWorkspaceIntent {
     ProjectWorkspaceIntent::AgentCommand {
         provenance: Box::new(AgentTurnProvenance {
             profile_id: "profile-1".into(),
@@ -154,7 +154,7 @@ fn event(w: &TestWorkspace, kind: &str, key: &str, class: SourceActorClass) -> S
         url: thread().url,
     }
 }
-fn set_status(w: &TestWorkspace, page: &str, status: &str) {
+pub(super) fn set_status(w: &TestWorkspace, page: &str, status: &str) {
     let p = page.to_string();
     let (source,revision)=w.kernel.readers().read_default(move|c|Ok(c.query_row("SELECT p.parent_id,v.revision FROM pages p JOIN data_source_page_memberships m ON m.page_block_id=p.block_id AND m.removed_at IS NULL JOIN data_source_property_values v ON v.membership_id=m.id AND v.property_id='status' WHERE p.block_id=?1",[p],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?)))?)).unwrap();
     crate::database::DatabaseModule::new("profile-1", "library-1", &w.kernel)
@@ -513,7 +513,7 @@ fn managed_own_pr_replaces_the_previous_follow_and_routes_milestones_without_a_w
     assert_eq!(stage(&w), "done");
     assert_eq!(snapshot().state, "MERGED");
     let deliveries = deliver_list(&w);
-    assert_eq!(deliveries.len(), 3);
+    assert_eq!(deliveries.len(), 2);
     assert!(deliveries.iter().all(|d| d.page_id == PAGE
         && d.session_id.as_deref() == Some("chat")
         && d.state == "pending"));
@@ -736,7 +736,7 @@ fn milestones_preserve_newer_person_edits_and_skip_draft_context_and_ineffective
     );
 }
 #[test]
-fn individual_ci_triggers_are_recorded_and_only_settled_ci_delivers() {
+fn ci_triggers_are_recorded_but_reach_chats_only_through_waits() {
     let w = setup();
     board(&w);
     card(&w, PAGE, "chat", true);
@@ -768,11 +768,7 @@ fn individual_ci_triggers_are_recorded_and_only_settled_ci_delivers() {
         current_thread(&w),
         vec![finished.clone()],
     );
-
-    let deliveries = deliver_list(&w);
-    assert_eq!(deliveries.len(), 1);
-    assert_eq!(deliveries[0].state, "pending");
-    assert_eq!(deliveries[0].trigger.event, finished);
+    assert!(deliver_list(&w).is_empty());
 
     let SourceReadValue::Triggers { triggers } = query(
         &w,
@@ -790,13 +786,20 @@ fn individual_ci_triggers_are_recorded_and_only_settled_ci_delivers() {
         2
     );
     assert_eq!(
+        triggers
+            .iter()
+            .filter(|t| t.event.kind == "ci_finished")
+            .count(),
+        1
+    );
+    assert_eq!(
         triggers.iter().filter(|t| t.event.kind == "status").count(),
         1
     );
 }
 
 #[test]
-fn closed_work_suppresses_bots_and_ci_but_delivers_people_and_missing_chats_are_unresolved() {
+fn closed_work_suppresses_bots_but_delivers_people_and_missing_chats_are_unresolved() {
     for terminal in ["done", "canceled"] {
         let w = setup();
         board(&w);
@@ -816,7 +819,7 @@ fn closed_work_suppresses_bots_and_ci_but_delivers_people_and_missing_chats_are_
                 .iter()
                 .filter(|d| d.state == "pending")
                 .count(),
-            2
+            1
         );
         set_status(&w, PAGE, terminal);
         batch(
@@ -830,8 +833,8 @@ fn closed_work_suppresses_bots_and_ci_but_delivers_people_and_missing_chats_are_
             ],
         );
         let d = deliver_list(&w);
-        assert_eq!(d.iter().filter(|d| d.state == "pending").count(), 3);
-        assert_eq!(d.iter().filter(|d| d.state == "suppressed").count(), 2);
+        assert_eq!(d.iter().filter(|d| d.state == "pending").count(), 2);
+        assert_eq!(d.iter().filter(|d| d.state == "suppressed").count(), 1);
     }
     let w = setup();
     board(&w);

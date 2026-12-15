@@ -49,6 +49,7 @@ import {
   ChatIcon,
   UndoIcon,
   VisibilityIcon,
+  WaitsForIcon,
   WorktreeStatusIcon,
 } from "@/components/shared/icons";
 import { SemanticSelectPropertyEditor } from "@/components/database/semantic-property-editors";
@@ -98,6 +99,7 @@ import { useRuntimeSessionLiveState } from "@/lib/use-session-execution";
 import { ReadbackText } from "@/features/readback/readback-text";
 import { useChatReplyPreview } from "@/lib/chat-reply-previews";
 import { resolveSidebarChatPreview } from "@/lib/sidebar-chat-lifecycle";
+import { chatWaitPhrase, chatWaitWakesBy } from "@/lib/chat-wait";
 import {
   firstMessageAwaitsRun,
   projectSidebarThreadRowLiveView,
@@ -2110,6 +2112,7 @@ function CodexSidebarThreadHoverCard({
   item,
   waiting,
   readback,
+  wait,
   draftExcerpt,
   linkedPage,
   linkedPageResolved,
@@ -2130,6 +2133,8 @@ function CodexSidebarThreadHoverCard({
   waiting: boolean;
   /** What the agent said it would do in the Run it is working on. */
   readback?: string | null;
+  /** The Wait the chat rests on while nothing runs. */
+  wait?: CodexSidebarThreadItem["wait"];
   /** The first line of the chat's unsent prompt. */
   draftExcerpt: string | null;
   linkedPage: SessionLinkedPage | null;
@@ -2229,6 +2234,14 @@ function CodexSidebarThreadHoverCard({
       {readback ? (
         <div className="-mt-0.5 mb-1" data-app-action-sidebar-thread-hover-card-readback="">
           <ReadbackText text={readback} mode="scroll" />
+        </div>
+      ) : null}
+      {wait ? (
+        <div data-app-action-sidebar-thread-hover-card-wait="">
+          <CodexSidebarThreadHoverCardMetadataRow
+            icon={<WaitsForIcon className="icon-xs" />}
+            label={chatWaitWakesBy(chatWaitPhrase(wait), wait)}
+          />
         </div>
       ) : null}
       {draftExcerpt ? (
@@ -2636,15 +2649,22 @@ function CodexSidebarThreadRowView({
   const linkedPage = useSessionLinkedPage(item.sessionId, linkedPageStore);
   const linkedPageResolved = useSessionLinkedPageResolved(item.sessionId, linkedPageStore);
   const canOpenContextMenu = !item.disabled && Boolean(onOpenContextMenu);
+  const waitPreview =
+    live.waiting && item.wait
+      ? { phrase: chatWaitPhrase(item.wait), summary: item.wait.summary }
+      : null;
   const previewText = previewLines
     ? resolveSidebarChatPreview({
         turn: turnLead?.text ?? null,
         needsApproval: live.needsApproval === true,
         approvalPrompt: live.approvalPrompt,
         readback: live.readback,
+        wait: waitPreview,
         reply,
       })
     : null;
+  // A Page's words keep their own tone; a Wait is work in progress, said quietly.
+  const leadTone = turnLead ? turnLead.tone : waitPreview ? "quiet" : "attention";
   const previewId = useId();
   const showSettleAction = !item.disabled && Boolean(onToggleSettled);
   const showArchiveAction = !item.disabled && Boolean(onArchive) && !showSettleAction;
@@ -2943,7 +2963,10 @@ function CodexSidebarThreadRowView({
                   className={trailingStatusClassName}
                   data-app-action-sidebar-thread-status={status}
                 >
-                  <SidebarStatusIndicator status={status} />
+                  <SidebarStatusIndicator
+                    status={status}
+                    {...(waitPreview ? { label: waitPreview.phrase } : {})}
+                  />
                 </span>
               ) : null}
               {pageStatus ? (
@@ -2984,12 +3007,7 @@ function CodexSidebarThreadRowView({
             data-app-action-sidebar-thread-preview=""
           >
             {previewText.lead ? (
-              <span
-                className={cn(
-                  "font-medium",
-                  PAGE_TURN_TONE_CLASS_NAME[turnLead?.tone ?? "attention"],
-                )}
-              >
+              <span className={cn("font-medium", PAGE_TURN_TONE_CLASS_NAME[leadTone])}>
                 {previewText.lead}
               </span>
             ) : null}
@@ -3135,6 +3153,7 @@ function CodexSidebarThreadRowView({
             item={item}
             waiting={needsAttention}
             readback={live.readback}
+            wait={live.waiting ? item.wait : null}
             draftExcerpt={draftExcerpt}
             linkedPage={linkedPage}
             linkedPageResolved={linkedPageResolved}

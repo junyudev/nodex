@@ -9,7 +9,7 @@ import type { SidebarRowLiveStatus } from "./sidebar-status";
 /**
  * Where an open chat sits for its reader, by whose move it is. Pinned chats are standing ones that
  * never finish. Everything else is `active` while it waits on the person, `working` while its Agent
- * works, and `snoozed` until its wake time.
+ * works or holds a Wait Nodex will wake it from, and `snoozed` until its wake time.
  */
 export type SidebarChatLane = Exclude<ChatAttentionLane, "settled">;
 
@@ -43,7 +43,7 @@ export function resolveSidebarChatLane(
   return resolveOpenChatAttentionLane({
     ...chat,
     stopped: chat.status === "attention",
-    working: chat.status === "running" || chat.status === "background",
+    working: chat.status === "running" || chat.status === "background" || chat.status === "waiting",
   });
 }
 
@@ -215,8 +215,9 @@ export interface SidebarChatPreview {
 /**
  * The lines a chat row shows under its title. A chat whose Page waits on the reader leads with
  * the Page's words for it. Then, while the chat's Agent is on a Run, the row says what that Run
- * is about: the approval it waits on, else what the Agent said it would do. Otherwise it shows
- * the Agent's latest reply. Null when there is nothing to say.
+ * is about: the approval it waits on, else what the Agent said it would do. A chat resting on a
+ * Wait leads with what it waits for and how that stands. Otherwise it shows the Agent's latest
+ * reply. Null when there is nothing to say.
  */
 export function resolveSidebarChatPreview(input: {
   readonly turn: string | null;
@@ -224,10 +225,14 @@ export function resolveSidebarChatPreview(input: {
   readonly approvalPrompt: string | null;
   /** The active Run's opening statement; it belongs to that Run only. */
   readonly readback: string | null;
+  /** While nothing runs: what the chat waits for, and how it stood when Nodex last looked. */
+  readonly wait?: { readonly phrase: string; readonly summary: string | null } | null;
   readonly reply: string | null;
 }): SidebarChatPreview | null {
   const current =
     input.needsApproval && input.approvalPrompt ? input.approvalPrompt : input.readback;
+  if (!current && !input.turn && input.wait)
+    return { lead: input.wait.phrase, text: input.wait.summary ?? input.reply };
   const text = (current ? presentChatReplyPreview(current) : null) ?? input.reply;
   return input.turn || text ? { lead: input.turn, text } : null;
 }

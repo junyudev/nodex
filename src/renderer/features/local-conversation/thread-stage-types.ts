@@ -162,7 +162,8 @@ export interface ThreadSummaryPanelAutomationRow {
   id: string;
   name: string;
   scheduleSummary: string | null;
-  nextRunLabel: string;
+  /** When a clock heartbeat next beats; null for one its script starts. */
+  nextRunLabel: string | null;
 }
 
 export interface ThreadSummaryPanelAutomationOpenInput {

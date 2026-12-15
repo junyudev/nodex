@@ -5347,7 +5347,7 @@ CREATE TABLE automations (
   owner_member_id TEXT NOT NULL REFERENCES members(id),
   scope_project_id TEXT REFERENCES projects(id),
   condition_text TEXT NOT NULL,
-  trigger_kind TEXT NOT NULL CHECK (trigger_kind IN ('clock','event')),
+  trigger_kind TEXT NOT NULL CHECK (trigger_kind IN ('clock','event','script')),
   timezone TEXT,
   jitter_salt TEXT,
   schedule_revision INTEGER NOT NULL DEFAULT 1 CHECK (schedule_revision >= 1),
@@ -5375,13 +5375,23 @@ CREATE TABLE automations (
   agent_backend_instance_id TEXT NOT NULL DEFAULT 'codex' CHECK (agent_backend_instance_id = trim(agent_backend_instance_id) AND length(agent_backend_instance_id) BETWEEN 1 AND 64),
   mode TEXT NOT NULL DEFAULT 'run' CHECK (mode IN ('dry_run','ask_first','run')),
   runbook_page_id TEXT,
+  script_command TEXT CHECK (script_command IS NULL OR length(trim(script_command)) BETWEEN 1 AND 8192),
+  script_interval_ms INTEGER CHECK (script_interval_ms IS NULL OR script_interval_ms BETWEEN 30000 AND 86400000),
+  script_working_directory TEXT CHECK (script_working_directory IS NULL OR length(script_working_directory) BETWEEN 1 AND 16384),
   CHECK (
     (trigger_kind = 'clock' AND rrule IS NOT NULL AND timezone IS NOT NULL
-      AND jitter_salt IS NOT NULL AND event_filter_json IS NULL)
+      AND jitter_salt IS NOT NULL AND event_filter_json IS NULL AND script_command IS NULL)
     OR
     (trigger_kind = 'event' AND kind = 'cron' AND event_filter_json IS NOT NULL
-      AND rrule IS NULL AND timezone IS NULL AND jitter_salt IS NULL AND next_run_at IS NULL)
-  )
+      AND rrule IS NULL AND timezone IS NULL AND jitter_salt IS NULL AND next_run_at IS NULL
+      AND script_command IS NULL)
+    OR
+    (trigger_kind = 'script' AND script_command IS NOT NULL AND script_interval_ms IS NOT NULL
+      AND script_working_directory IS NOT NULL AND rrule IS NULL AND timezone IS NULL
+      AND jitter_salt IS NULL AND event_filter_json IS NULL)
+  ),
+  CHECK ((script_command IS NULL) = (script_interval_ms IS NULL)
+    AND (script_command IS NULL) = (script_working_directory IS NULL))
 ) WITHOUT ROWID;
 CREATE TABLE automation_execution_leases (
   lease_id TEXT PRIMARY KEY,
@@ -5436,7 +5446,7 @@ CREATE TABLE automation_decisions (
   page_id TEXT,
   automation_revision INTEGER NOT NULL DEFAULT 1,
   mode TEXT NOT NULL DEFAULT 'ask_first' CHECK(mode IN ('dry_run','ask_first','run')),
-  trigger TEXT NOT NULL DEFAULT 'schedule' CHECK(trigger IN ('manual','schedule','inbox','event')),
+  trigger TEXT NOT NULL DEFAULT 'schedule' CHECK(trigger IN ('manual','schedule','inbox','event','script')),
   reason TEXT,
   frozen_action_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(frozen_action_json)),
   frozen_authority_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(frozen_authority_json)),
@@ -5453,9 +5463,13 @@ CREATE TABLE automation_decisions (
   archived_at_ms INTEGER,
   settled_at_ms INTEGER,
   created_at_ms INTEGER NOT NULL,
-  updated_at_ms INTEGER NOT NULL
-, waiting_in_inbox INTEGER NOT NULL DEFAULT 0
-  CHECK (waiting_in_inbox IN (0,1) AND (waiting_in_inbox=0 OR status IN ('held','failed'))), assessment_json TEXT CHECK(assessment_json IS NULL OR json_valid(assessment_json)), actor_json TEXT CHECK(actor_json IS NULL OR json_valid(actor_json)), decision_session_id TEXT REFERENCES nodex_decision_runs(session_id) ON DELETE SET NULL) WITHOUT ROWID, STRICT;
+  updated_at_ms INTEGER NOT NULL,
+  waiting_in_inbox INTEGER NOT NULL DEFAULT 0
+    CHECK (waiting_in_inbox IN (0,1) AND (waiting_in_inbox=0 OR status IN ('held','failed'))),
+  assessment_json TEXT CHECK(assessment_json IS NULL OR json_valid(assessment_json)),
+  actor_json TEXT CHECK(actor_json IS NULL OR json_valid(actor_json)),
+  decision_session_id TEXT REFERENCES nodex_decision_runs(session_id) ON DELETE SET NULL
+) WITHOUT ROWID, STRICT;
 CREATE TABLE automation_clock_metadata (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   jitter_salt TEXT NOT NULL,
@@ -5477,6 +5491,24 @@ CREATE TABLE automation_decision_triggers (
 ) WITHOUT ROWID, STRICT;
 CREATE TRIGGER automation_clock_triggers_immutable BEFORE UPDATE ON automation_clock_triggers
 BEGIN SELECT RAISE(ABORT,'Clock Triggers are immutable'); END;
+CREATE TABLE automation_script_triggers (
+ id TEXT PRIMARY KEY,
+ automation_id TEXT NOT NULL REFERENCES automations(automation_id),
+ trigger_revision INTEGER NOT NULL CHECK(trigger_revision>=1),
+ record_id TEXT NOT NULL CHECK(length(record_id) BETWEEN 1 AND 256),
+ title TEXT CHECK(title IS NULL OR length(title) BETWEEN 1 AND 500),
+ url TEXT CHECK(url IS NULL OR length(url) BETWEEN 1 AND 2048),
+ body TEXT CHECK(body IS NULL OR length(body) BETWEEN 1 AND 8192),
+ received_at_ms INTEGER NOT NULL CHECK(received_at_ms>=0),
+ semantic_key TEXT NOT NULL UNIQUE
+) WITHOUT ROWID, STRICT;
+CREATE TABLE automation_decision_script_triggers (
+ dispatch_id TEXT NOT NULL REFERENCES automation_decisions(dispatch_id),
+ trigger_id TEXT NOT NULL REFERENCES automation_script_triggers(id),
+ PRIMARY KEY(dispatch_id,trigger_id)
+) WITHOUT ROWID, STRICT;
+CREATE TRIGGER automation_script_triggers_immutable BEFORE UPDATE ON automation_script_triggers
+BEGIN SELECT RAISE(ABORT,'Script Triggers are immutable'); END;
 CREATE TABLE "inbox_entries" (
   page_id TEXT PRIMARY KEY REFERENCES pages(block_id) ON DELETE CASCADE,
   library_id TEXT NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
@@ -5900,7 +5932,7 @@ CREATE TABLE page_turn_decisions (
   page_id TEXT NOT NULL REFERENCES pages(block_id) ON DELETE CASCADE,
   member_id TEXT NOT NULL REFERENCES members(id),
   episode TEXT,
-  action TEXT NOT NULL CHECK(action IN ('reply','answer','accept')),
+  action TEXT NOT NULL CHECK(action IN ('reply','answer','accept','settle')),
   session_id TEXT,
   actor_json TEXT NOT NULL CHECK(json_valid(actor_json)),
   advice_id TEXT,
@@ -6250,4 +6282,108 @@ CREATE INDEX library_import_items_by_parent ON library_import_items(import_id, p
 CREATE UNIQUE INDEX library_import_items_by_dependency ON library_import_items(import_id, dependency_key)
   WHERE dependency_key IS NOT NULL;
 
-PRAGMA user_version=233;
+-- A Wait is one condition Nodex watches for a chat. It ends in exactly one wake, unless the
+-- Agent, a person or the end of the chat's work cancels it. Core composes the wake; the Host
+-- observes the condition and delivers the wake.
+CREATE TABLE chat_waits (
+  id TEXT PRIMARY KEY CHECK (length(id) BETWEEN 1 AND 512),
+  library_id TEXT NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
+  session_id TEXT NOT NULL REFERENCES project_sessions(id) ON DELETE CASCADE,
+  condition_kind TEXT NOT NULL CHECK (condition_kind IN ('checks','review','merge','time','script')),
+  condition_key TEXT NOT NULL,
+  condition_json TEXT NOT NULL CHECK (json_valid(condition_json)),
+  label TEXT NOT NULL CHECK (length(label) BETWEEN 1 AND 200),
+  created_at_ms INTEGER NOT NULL,
+  deadline_at_ms INTEGER NOT NULL CHECK (deadline_at_ms > created_at_ms),
+  state TEXT NOT NULL DEFAULT 'waiting' CHECK (state IN ('waiting','met','overdue','broken','canceled')),
+  observation_json TEXT CHECK (observation_json IS NULL OR json_valid(observation_json)),
+  settled_key TEXT,
+  settled_since_ms INTEGER,
+  failures INTEGER NOT NULL DEFAULT 0 CHECK (failures >= 0),
+  first_failed_at_ms INTEGER,
+  last_error TEXT,
+  ended_at_ms INTEGER,
+  end_reason TEXT,
+  report TEXT,
+  wake_message_id TEXT UNIQUE,
+  wake_body TEXT,
+  wake_body_hash TEXT CHECK (wake_body_hash IS NULL OR length(wake_body_hash) = 64),
+  wake_state TEXT CHECK (wake_state IN ('pending','delivering','accepted','failed')),
+  wake_attempts INTEGER NOT NULL DEFAULT 0 CHECK (wake_attempts >= 0),
+  wake_receipt TEXT,
+  wake_error TEXT,
+  wake_settled_at_ms INTEGER,
+  revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
+  CHECK ((state = 'waiting') = (ended_at_ms IS NULL)),
+  CHECK ((settled_key IS NULL) = (settled_since_ms IS NULL)),
+  CHECK ((wake_state IS NULL) = (wake_message_id IS NULL)
+    AND (wake_state IS NULL) = (wake_body IS NULL)
+    AND (wake_state IS NULL) = (wake_body_hash IS NULL)),
+  CHECK (wake_state IS NULL OR state IN ('met','overdue','broken','canceled')),
+  CHECK (state <> 'canceled' OR wake_state IS NULL OR wake_state = 'failed')
+) WITHOUT ROWID, STRICT;
+CREATE INDEX chat_waits_session ON chat_waits(session_id, created_at_ms, id);
+CREATE INDEX chat_waits_live ON chat_waits(library_id, id)
+  WHERE state = 'waiting' OR wake_state IN ('pending','delivering');
+CREATE UNIQUE INDEX chat_waits_live_condition ON chat_waits(session_id, condition_key)
+  WHERE state = 'waiting';
+-- Ending a chat's work cancels each Wait that has not begun waking it. Inserting a chat here
+-- is the one way every such ending applies.
+CREATE VIEW chat_wait_work_endings AS SELECT NULL AS session_id, NULL AS reason WHERE 0;
+CREATE TRIGGER chat_wait_work_ending INSTEAD OF INSERT ON chat_wait_work_endings
+BEGIN
+  UPDATE chat_waits SET state = 'canceled',
+    ended_at_ms = CAST(unixepoch('subsec') * 1000 AS INTEGER), end_reason = NEW.reason,
+    wake_message_id = NULL, wake_body = NULL, wake_body_hash = NULL, wake_state = NULL,
+    revision = revision + 1
+  WHERE session_id = NEW.session_id AND (state = 'waiting' OR wake_state = 'pending');
+END;
+CREATE TRIGGER chat_waits_end_on_archive AFTER UPDATE OF archived ON project_sessions
+WHEN NEW.archived = 1 AND OLD.archived = 0
+BEGIN
+  INSERT INTO chat_wait_work_endings VALUES (NEW.id, 'The chat was archived');
+END;
+CREATE TRIGGER chat_waits_end_on_report AFTER UPDATE OF report_revision ON project_session_pages
+WHEN NEW.report_revision > OLD.report_revision
+  AND NEW.report_outcome IN ('blocked','failed','dropped')
+  AND EXISTS (SELECT 1 FROM page_active_chats active
+    WHERE active.page_id = NEW.page_id AND active.session_id = NEW.session_id)
+BEGIN
+  INSERT INTO chat_wait_work_endings VALUES (NEW.session_id, 'The chat reported its work ' || NEW.report_outcome);
+END;
+CREATE TRIGGER chat_waits_end_on_closed_work_insert AFTER INSERT ON data_source_property_values
+WHEN NEW.property_id = 'status' AND json_extract(NEW.value_json, '$') IN ('done','canceled')
+BEGIN
+  INSERT INTO chat_wait_work_endings
+  SELECT active.session_id, CASE json_extract(NEW.value_json, '$')
+      WHEN 'done' THEN 'The work is done' ELSE 'The work was canceled' END
+  FROM data_source_page_memberships membership
+  JOIN page_active_chats active ON active.page_id = membership.page_block_id
+  WHERE membership.id = NEW.membership_id AND membership.removed_at IS NULL;
+END;
+CREATE TRIGGER chat_waits_end_on_closed_work_update AFTER UPDATE OF value_json ON data_source_property_values
+WHEN NEW.property_id = 'status' AND json_extract(NEW.value_json, '$') IN ('done','canceled')
+  AND NEW.value_json IS NOT OLD.value_json
+BEGIN
+  INSERT INTO chat_wait_work_endings
+  SELECT active.session_id, CASE json_extract(NEW.value_json, '$')
+      WHEN 'done' THEN 'The work is done' ELSE 'The work was canceled' END
+  FROM data_source_page_memberships membership
+  JOIN page_active_chats active ON active.page_id = membership.page_block_id
+  WHERE membership.id = NEW.membership_id AND membership.removed_at IS NULL;
+END;
+CREATE TRIGGER turn_chat_waits_insert AFTER INSERT ON chat_waits
+BEGIN
+  INSERT INTO page_turn_dirty SELECT page_id FROM page_active_chats WHERE session_id = NEW.session_id ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER turn_chat_waits_update AFTER UPDATE ON chat_waits
+WHEN NEW.state IS NOT OLD.state OR NEW.wake_state IS NOT OLD.wake_state
+BEGIN
+  INSERT INTO page_turn_dirty SELECT page_id FROM page_active_chats WHERE session_id = NEW.session_id ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER turn_chat_waits_delete AFTER DELETE ON chat_waits
+BEGIN
+  INSERT INTO page_turn_dirty SELECT page_id FROM page_active_chats WHERE session_id = OLD.session_id ON CONFLICT DO NOTHING;
+END;
+
+PRAGMA user_version=234;

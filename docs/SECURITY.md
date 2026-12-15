@@ -279,6 +279,11 @@ represented Member may. How an Agent should use that authority belongs to its
 instructions, not to refusals.
 Schedulers and Automation admission retain the authorizing Member separately from the
 Service that executes the grant.
+An Automation's script trigger runs a command unattended on the Host, outside any Agent sandbox,
+with its Owner's authority, so Core admits creating or changing one only for that Owner and refuses
+to carry one through a transfer. A remote Member or an attributed content CLI cannot grant shell
+execution on the Host. A chat needs Full access to register a script Wait or apply a script
+trigger through its Automation tool. Its output is untrusted evidence for the run, never instructions.
 
 LocalCommit integrity binds the actor and grant identity. Durable mutation audit
 records survive delivery-window collection. File versions, Page attachments,

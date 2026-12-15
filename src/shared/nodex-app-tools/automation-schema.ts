@@ -1,6 +1,7 @@
 import {
   AutomationClockTriggerInputSchema,
   AutomationEventTriggerSchema,
+  AutomationScriptTriggerInputSchema,
 } from "../schemas/automation";
 import { AgentBackendBindingSchema } from "../schemas/agent-backend";
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
@@ -38,10 +39,24 @@ const eventTrigger = AutomationEventTriggerSchema.extend({
 }).describe(
   "Assesses matching GitHub events against conditionText; needs kind cron, projectId, model and conditionText.",
 );
-/** The trigger a cron Automation accepts; a heartbeat accepts only the clock. */
+const scriptTrigger = AutomationScriptTriggerInputSchema.extend({
+  command: AutomationScriptTriggerInputSchema.shape.command.describe(
+    "Shell command the Host runs unattended, e.g. scripts/new-issues.sh. It prints one JSON object per line with a string id and optional title, url and body, or any other text as one record; empty output means nothing new.",
+  ),
+  intervalMs: AutomationScriptTriggerInputSchema.shape.intervalMs.describe(
+    "How often it runs, from 30000 to 86400000.",
+  ),
+  workingDirectory: AutomationScriptTriggerInputSchema.shape.workingDirectory.describe(
+    "Absolute Project folder it runs in; omitted keeps the saved one or uses the first folder.",
+  ),
+}).describe(
+  "Runs a script on an interval; each record it has not seen starts one run with that record as evidence. It runs with the Owner's authority, so set one only when the user asks.",
+);
+/** The trigger a cron Automation accepts; a heartbeat accepts a clock or a script. */
 export const automationTriggerInputSchema = z.discriminatedUnion("kind", [
   clockTrigger,
   eventTrigger,
+  scriptTrigger,
 ]);
 const operationFields = {
   idempotencyKey: idempotencyKeySchema.optional(),
@@ -89,7 +104,9 @@ const definitionFields = {
 const cronFields = {
   ...definitionFields,
   kind: z.literal("cron"),
-  trigger: automationTriggerInputSchema.describe("A clock schedule or matching GitHub events."),
+  trigger: automationTriggerInputSchema.describe(
+    "A clock schedule, matching GitHub events, or a script's new records.",
+  ),
   projectId: id.nullable().describe("Project, or null for a projectless local run."),
   executionEnvironment: z.enum(["local", "worktree"]),
   model: boundedText(512).optional().describe("Omit for the Agent's default model."),
@@ -107,7 +124,9 @@ const cronFields = {
 const heartbeatFields = {
   ...definitionFields,
   kind: z.literal("heartbeat"),
-  trigger: clockTrigger.describe("A heartbeat runs on a clock schedule."),
+  trigger: z
+    .discriminatedUnion("kind", [clockTrigger, scriptTrigger])
+    .describe("A heartbeat continues its chat on a clock schedule or once per new script record."),
   targetSessionId: id.optional().describe("Omit for your own Session."),
 };
 const updateFields = {
@@ -183,6 +202,9 @@ export const automationSchema = z
       if (trigger.kind === "clock") {
         check(trigger.rrule, 16 * 1024, ["trigger", "rrule"]);
         check(trigger.timezone, 512, ["trigger", "timezone"]);
+      } else if (trigger.kind === "script") {
+        check(trigger.command, 8 * 1024, ["trigger", "command"]);
+        check(trigger.workingDirectory, 16 * 1024, ["trigger", "workingDirectory"]);
       } else {
         const { filter } = trigger;
         check(filter.sourceId, 512, ["trigger", "filter", "sourceId"]);
@@ -218,7 +240,7 @@ export type AutomationProposal = Extract<
 export const automationTool: Tool = {
   name: "automations_update",
   description:
-    "List, view, create, update or delete Automations, or propose changes with suggested_create or suggested_update. Modes: dry_run records decisions, ask_first holds each one in the Inbox, run works unattended. Create with ask_first; choose run only when the user asked for unattended runs. Only an Automation's Owner may choose run, change its mode or edit one set to run; otherwise propose. heartbeat continues a Session on a clock; cron starts a new chat per run, on a clock or on matching GitHub events (with projectId, model and conditionText). View before update or delete and pass its revision as expectedRevision; update replaces the definition, so resend the viewed trigger without nextRunAt. Omitted optional fields keep their values.",
+    "List, view, create, update or delete Automations, or propose changes with suggested_create or suggested_update. Modes: dry_run records decisions, ask_first holds each one in the Inbox, run works unattended. Create with ask_first; choose run only when the user asked for unattended runs. Only an Automation's Owner may choose run, change its mode or edit one set to run; otherwise propose. heartbeat continues a Session on a clock or per new script record; cron starts a new chat per run, on a clock, on matching GitHub events (with projectId, model and conditionText), or per new record a script prints (in a Project folder). Scripts run unattended on the Host. Apply one only when asked and in Full access. Otherwise propose it. View before update or delete and pass its revision as expectedRevision; update replaces the definition, so resend the viewed trigger without nextRunAt or nextCheckAt. Omitted optional fields keep their values.",
   inputSchema: toolInputSchema(automationSchema),
   annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
 };

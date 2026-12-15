@@ -48,13 +48,15 @@ along the lower edge.
 ### The board
 
 Every chat with live work in scope is one **formation**: working, waiting on its person, queued for
-the Runtime, or running background work. Side chats and Nodex's own conversation are not shown;
+the Runtime, running background work, or resting on a [Wait](chat-waits-behavior.md) Nodex will
+wake it from. Side chats and Nodex's own conversation are not shown;
 archived chats never are.
 
 - The chat's **lead card** fills the formation's top-left corner: its Agent's mark, its title, how
-  its work stands (elapsed time while it works, `Queued · #n`, `Background`), one line about the
-  work (the request waiting on the person, else the Run's opening statement, else its background
-  work), its model and effort, and how many of its subagents have reported back. A lead with no
+  its work stands (elapsed time while it works, `Queued · #n`, `Background`, or what it waits for,
+  such as `Waiting for CI on PR #374`), one line about the work (the request waiting on the person,
+  else the Run's opening statement, else its background work, else how its Wait stood when Nodex
+  last looked), its model and effort, and how many of its subagents have reported back. A lead with no
   tiles beside it stretches across its formation and keeps that count.
 - Each subagent at work is a **tile** of one size, beside the lead and then in rows beneath it, in
   the order it was delegated. A new subagent takes the next free place and never moves an earlier

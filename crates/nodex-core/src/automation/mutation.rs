@@ -124,7 +124,8 @@ pub(super) fn plan_definition_due_work(
                  MAX(firing.due_at_ms, COALESCE((SELECT MAX(expires_at_ms) FROM automation_execution_leases lease
                     WHERE lease.dispatch_id=firing.dispatch_id AND lease.status='claimed'), firing.due_at_ms))
                FROM automation_decisions firing JOIN automations definition USING(automation_id)
-               WHERE firing.status='admitted' AND firing.assessment_json IS NULL AND firing.due_at_ms IS NOT NULL AND definition.status<>'DELETED'
+               WHERE (firing.status='admitted' OR (firing.status='held' AND firing.page_id IS NULL AND firing.trigger='script'))
+                 AND firing.assessment_json IS NULL AND firing.due_at_ms IS NOT NULL AND definition.status<>'DELETED'
              ) ORDER BY eligible_at, identity LIMIT 1",
             [],
             |row| {
@@ -332,6 +333,16 @@ pub(super) fn apply(
                             AutomationTrigger::Event { filter } => {
                                 AutomationTriggerInput::Event { filter }
                             }
+                            AutomationTrigger::Script {
+                                command,
+                                interval_ms,
+                                working_directory,
+                                ..
+                            } => AutomationTriggerInput::Script {
+                                command,
+                                interval_ms,
+                                working_directory: Some(working_directory),
+                            },
                         },
                         scope: None,
                         owner_member_id: None,
@@ -436,6 +447,64 @@ pub(super) fn apply(
                         &request_hash,
                         *limit,
                         *lease_duration_ms,
+                    )
+                }
+                AutomationIntent::RecordScriptCheck {
+                    automation_id,
+                    trigger_revision,
+                    check,
+                } => {
+                    let (now_ms, committed_at) = core_now(transaction)?;
+                    let recorded = super::script::record_check(
+                        transaction,
+                        &library_id,
+                        automation_id,
+                        *trigger_revision,
+                        check,
+                        now_ms,
+                    )?;
+                    let definitions = if recorded.changed {
+                        vec![
+                            read_definition(transaction, automation_id)?
+                                .ok_or_else(|| corrupt("Checked Automation is unavailable"))?,
+                        ]
+                    } else {
+                        Vec::new()
+                    };
+                    finish_mutation(
+                        transaction,
+                        &library_id,
+                        &context,
+                        &store_epoch,
+                        &request.operation_id,
+                        &request_hash,
+                        MutationEffects {
+                            dispatch_id: None,
+                            problem_opened: recorded.problem_opened,
+                            operation_kind: if recorded.changed {
+                                "record_script_check"
+                            } else {
+                                "script_check_quiet"
+                            },
+                            automation_ids: vec![automation_id.clone()],
+                            definitions,
+                            claimed_leases: Vec::new(),
+                            lease_ids: Vec::new(),
+                            runs: Vec::new(),
+                            deleted_run_ids: Vec::new(),
+                            run_ids: Vec::new(),
+                            chat_list_sessions: Vec::new(),
+                            run_bulk: None,
+                            reminder_leases: Vec::new(),
+                            reminder_snoozes: Vec::new(),
+                            reminder_lease_ids: Vec::new(),
+                            snooze_ids: Vec::new(),
+                            page_occurrence_mutation: None,
+                            page_ids: Vec::new(),
+                            document_ids: Vec::new(),
+                            database_ids: Vec::new(),
+                            committed_at,
+                        },
                     )
                 }
                 AutomationIntent::CompleteLease { lease_id } => settle_lease(
@@ -753,7 +822,9 @@ fn dispatch_now(
         return Err(not_found("Automation is unavailable"));
     }
     let AutomationTrigger::Clock { next_run_at_ms, .. } = &definition.trigger else {
-        return Err(invalid("An event Automation requires an external Trigger"));
+        return Err(invalid(
+            "An event or script Automation starts only from its own Triggers",
+        ));
     };
     let held = definition.held_decision.is_some();
     let (now_ms, committed_at) = core_now(connection)?;
@@ -1003,9 +1074,10 @@ fn insert_definition(
            reasoning_effort, service_tier, cwds_json, agent_backend_driver, \
            agent_backend_instance_id, \
            execution_environment, local_environment_config_path, next_run_at, last_run_at, \
-           created_at, updated_at, automation_revision, notification_policy, project_id, mode, runbook_page_id, owner_member_id, condition_text, timezone, jitter_salt, scope_project_id, trigger_kind, event_filter_json\
+           created_at, updated_at, automation_revision, notification_policy, project_id, mode, runbook_page_id, owner_member_id, condition_text, timezone, jitter_salt, scope_project_id, trigger_kind, event_filter_json, \
+           script_command, script_interval_ms, script_working_directory\
          ) VALUES (?1, ?2, ?28, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, \
-           ?13, ?14, ?15, NULL, ?16, ?16, 1, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)",
+           ?13, ?14, ?15, NULL, ?16, ?16, 1, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?29, ?30, ?31)",
         params![
             automation_id,
             kind_string(definition.kind),
@@ -1035,6 +1107,12 @@ fn insert_definition(
             trigger.kind,
             trigger.event_filter_json,
             status_string(status),
+            trigger.script.as_ref().map(|script| script.command.as_str()),
+            trigger.script.as_ref().map(|script| script.interval_ms),
+            trigger
+                .script
+                .as_ref()
+                .map(|script| script.working_directory.as_str()),
         ],
     )?;
     Ok(())
@@ -1116,7 +1194,8 @@ fn update_definition(
            agent_backend_instance_id = ?12, execution_environment = ?13, \
            local_environment_config_path = ?14, next_run_at = ?15, updated_at = ?16, \
            automation_revision = automation_revision + 1, notification_policy = ?19, project_id = ?20, mode = ?21, runbook_page_id = ?22, owner_member_id=?23, condition_text=?24, timezone=?25, schedule_revision=schedule_revision+?26, scope_project_id=?27, \
-           jitter_salt=?28, trigger_kind=?29, event_filter_json=?30 \
+           jitter_salt=?28, trigger_kind=?29, event_filter_json=?30, \
+           script_command=?31, script_interval_ms=?32, script_working_directory=?33 \
          WHERE automation_id = ?17 AND automation_revision = ?18",
         params![
             kind_string(definition.kind),
@@ -1149,27 +1228,35 @@ fn update_definition(
             trigger.jitter_salt,
             trigger.kind,
             trigger.event_filter_json,
+            trigger.script.as_ref().map(|script| script.command.as_str()),
+            trigger.script.as_ref().map(|script| script.interval_ms),
+            trigger
+                .script
+                .as_ref()
+                .map(|script| script.working_directory.as_str()),
         ],
     )?;
     if changed != 1 {
         return Err(conflict("Automation definition changed concurrently"));
     }
     let lease_ids = if status == AutomationStatus::Paused {
+        super::script::withdraw_unstarted(connection, automation_id, now_ms)?;
         cancel_claimed_leases(connection, automation_id, now_ms, "definition_paused")?
-    } else if trigger.kind == "event" && matches!(current.trigger, AutomationTrigger::Clock { .. })
+    } else if trigger.kind != "clock" && matches!(current.trigger, AutomationTrigger::Clock { .. })
     {
-        // An unprocessed clock occurrence cannot become an event assessment.
+        // An unprocessed clock occurrence cannot become an event assessment or a script record.
         cancel_clock_holds(connection, automation_id, now_ms)?
     } else {
         Vec::new()
     };
     let stored = read_definition(connection, automation_id)?
         .ok_or_else(|| corrupt("Updated Automation is unavailable"))?;
-    let is_clock_cron = |automation: &Automation| {
+    // Clock and script Cron chats belong to their Automation; event work surfaces through Pages.
+    let owns_chats = |automation: &Automation| {
         automation.kind == AutomationExecutionKind::Cron
-            && matches!(automation.trigger, AutomationTrigger::Clock { .. })
+            && !matches!(automation.trigger, AutomationTrigger::Event { .. })
     };
-    let chat_list_sessions = if is_clock_cron(&current) != is_clock_cron(&stored) {
+    let chat_list_sessions = if owns_chats(&current) != owns_chats(&stored) {
         super::run::bound_sessions(connection, automation_id)?
     } else {
         Vec::new()
@@ -1566,7 +1653,19 @@ fn settle_lease(
             lease_id,
         ],
     )?;
-    if lease.purpose == nodex_core_contracts::automation::AutomationLeasePurpose::Run
+    // A script record waiting for its Inbox message keeps its own decision; the clock is untouched.
+    let script_hold = lease.purpose
+        == nodex_core_contracts::automation::AutomationLeasePurpose::Hold
+        && super::script::is_script_decision(connection, &lease.dispatch_id)?;
+    if script_hold {
+        super::script::settle_hold(
+            connection,
+            &lease.dispatch_id,
+            retry_at_ms,
+            failure_json.as_deref(),
+            now_ms,
+        )?;
+    } else if lease.purpose == nodex_core_contracts::automation::AutomationLeasePurpose::Run
         && super::firing::exists(connection, &lease.dispatch_id)?
     {
         super::firing::settle(
@@ -1601,17 +1700,20 @@ fn settle_lease(
         } else {
             next_scheduled
         };
+        // A clock lease settled after the trigger became a script never moves the script's checks.
         connection.execute(
             "UPDATE automations SET next_run_at = ?1, \
            last_run_at = CASE WHEN ?2 THEN last_run_at ELSE ?3 END, updated_at = ?3 \
-         WHERE automation_id = ?4",
+         WHERE automation_id = ?4 AND trigger_kind <> 'script'",
             params![next_run, failed, now_ms, lease.automation_id],
         )?;
     }
-    if lease.purpose == nodex_core_contracts::automation::AutomationLeasePurpose::Hold {
-        super::clock::record_failed_hold(connection, &definition, &lease, now_ms)?;
+    if !script_hold {
+        if lease.purpose == nodex_core_contracts::automation::AutomationLeasePurpose::Hold {
+            super::clock::record_failed_hold(connection, &definition, &lease, now_ms)?;
+        }
+        connection.execute("UPDATE automation_decisions SET status=?2,updated_at_ms=?3,failure_json=?4 WHERE dispatch_id=?1 AND page_id IS NULL AND admitted_at_ms IS NULL",params![lease.dispatch_id,if failed {"failed"} else {"completed"},now_ms,failure_json])?;
     }
-    connection.execute("UPDATE automation_decisions SET status=?2,updated_at_ms=?3,failure_json=?4 WHERE dispatch_id=?1 AND page_id IS NULL AND admitted_at_ms IS NULL",params![lease.dispatch_id,if failed {"failed"} else {"completed"},now_ms,failure_json])?;
     let problem_opened = if retry_at_ms.is_none() {
         crate::workspace::settle_automation_problem(
             connection,
@@ -1744,6 +1846,7 @@ fn seal_mutation(
                 | "run_binding_unchanged"
                 | "import_definition_unchanged"
                 | "historical_run_unchanged"
+                | "script_check_quiet"
         )
     {
         return seal_unchanged_mutation(scope, operation_id, effects);
@@ -2354,6 +2457,7 @@ struct TriggerColumns {
     jitter_salt: Option<String>,
     next_run_at: Option<i64>,
     event_filter_json: Option<String>,
+    script: Option<super::script::ScriptColumns>,
     schedule_changed: bool,
 }
 
@@ -2373,7 +2477,7 @@ fn prepare_trigger(
             timezone,
             next_run_at_ms,
         } => Some((rrule.as_str(), timezone.as_str(), *next_run_at_ms)),
-        AutomationTrigger::Event { .. } => None,
+        AutomationTrigger::Event { .. } | AutomationTrigger::Script { .. } => None,
     });
     match &input.trigger {
         AutomationTriggerInput::Clock { rrule, timezone } => {
@@ -2419,6 +2523,7 @@ fn prepare_trigger(
                 jitter_salt: Some(salt),
                 next_run_at: next_run_at.filter(|_| status == AutomationStatus::Active),
                 event_filter_json: None,
+                script: None,
                 schedule_changed,
             })
         }
@@ -2438,8 +2543,47 @@ fn prepare_trigger(
                 serde_json::to_string(filter)
                     .map_err(|_| internal("The event trigger filter cannot be encoded"))?,
             ),
+            script: None,
             schedule_changed: execution_changed || current_clock.is_some(),
         }),
+        AutomationTriggerInput::Script {
+            command,
+            interval_ms,
+            working_directory,
+        } => {
+            let prepared = super::script::prepare(
+                connection,
+                input,
+                super::script::ScriptInput {
+                    command,
+                    interval_ms: *interval_ms,
+                    working_directory: working_directory.as_deref(),
+                },
+                current,
+            )?;
+            // A new or edited command checks at once; pause and resume keep the records seen.
+            let next_run_at = match prepared.current_next_check {
+                Some(next) if !prepared.changed => Some(next),
+                _ => Some(now_ms),
+            };
+            Ok(TriggerColumns {
+                kind: "script",
+                condition_text: input
+                    .condition_text
+                    .as_deref()
+                    .or(current.map(|item| item.condition_text.as_str()))
+                    .unwrap_or_default()
+                    .trim()
+                    .to_owned(),
+                rrule: None,
+                timezone: None,
+                jitter_salt: None,
+                next_run_at: next_run_at.filter(|_| status == AutomationStatus::Active),
+                event_filter_json: None,
+                schedule_changed: prepared.revision_changed,
+                script: Some(prepared.columns),
+            })
+        }
     }
 }
 
@@ -2615,6 +2759,7 @@ fn require_trusted_host(
     if !matches!(
         intent,
         AutomationIntent::ClaimDue { .. }
+            | AutomationIntent::RecordScriptCheck { .. }
             | AutomationIntent::RescheduleAutomation { .. }
             | AutomationIntent::CompleteLease { .. }
             | AutomationIntent::FailLease { .. }
@@ -7276,5 +7421,472 @@ mod tests {
             admission(lease.lease_id.clone()),
             AutomationReadValue::AutomationExecutionAdmission { valid: false }
         ));
+    }
+
+    fn script_definition(mode: AutomationMode) -> AutomationInput {
+        AutomationInput {
+            trigger: AutomationTriggerInput::Script {
+                command: "scripts/new-issues.sh".to_owned(),
+                interval_ms: 300_000,
+                working_directory: None,
+            },
+            mode: Some(mode),
+            ..definition()
+        }
+    }
+
+    fn script_work(
+        harness: &Harness,
+    ) -> Vec<nodex_core_contracts::automation::AutomationScriptTriggerWork> {
+        let snapshot = harness
+            .module
+            .read(
+                &harness.context,
+                ModuleReadRequest {
+                    contract_version: AUTOMATION_CONTRACT_VERSION,
+                    read: AutomationRead::ScriptTriggers,
+                },
+            )
+            .expect("script work list");
+        let AutomationReadValue::ScriptTriggers { items } = snapshot.value else {
+            panic!("script triggers response")
+        };
+        items
+    }
+
+    fn script_records(ids: &[&str]) -> nodex_core_contracts::automation::AutomationScriptCheck {
+        nodex_core_contracts::automation::AutomationScriptCheck::Records {
+            records: ids
+                .iter()
+                .map(
+                    |id| nodex_core_contracts::automation::AutomationScriptRecord {
+                        id: (*id).to_owned(),
+                        title: Some(format!("Issue {id}")),
+                        url: Some(format!("https://issues.example/{id}")),
+                        body: None,
+                    },
+                )
+                .collect(),
+        }
+    }
+
+    fn check_script(
+        harness: &Harness,
+        operation_id: &str,
+        automation_id: &str,
+        trigger_revision: i64,
+        check: nodex_core_contracts::automation::AutomationScriptCheck,
+    ) -> crate::automation::AutomationApplyOutcome {
+        apply(
+            harness,
+            operation_id,
+            AutomationIntent::RecordScriptCheck {
+                automation_id: automation_id.to_owned(),
+                trigger_revision,
+                check,
+            },
+        )
+        .expect("record script check")
+    }
+
+    fn update_script(
+        harness: &Harness,
+        operation_id: &str,
+        automation_id: &str,
+        status: AutomationStatus,
+        command: &str,
+        interval_ms: u64,
+    ) {
+        let current = harness
+            .kernel
+            .readers()
+            .read_default({
+                let automation_id = automation_id.to_owned();
+                move |connection| super::read_definition(connection, &automation_id)
+            })
+            .unwrap()
+            .unwrap();
+        let mut automation = script_definition(current.mode);
+        automation.trigger = AutomationTriggerInput::Script {
+            command: command.to_owned(),
+            interval_ms,
+            working_directory: None,
+        };
+        apply(
+            harness,
+            operation_id,
+            AutomationIntent::UpdateAutomation {
+                automation_id: automation_id.to_owned(),
+                expected_revision: current.automation_revision,
+                status,
+                automation,
+            },
+        )
+        .expect("update script Automation");
+    }
+
+    fn recorded_ids(harness: &Harness, automation_id: &str) -> Vec<String> {
+        let mut ids = history(harness, automation_id, 50, None, false)
+            .items
+            .into_iter()
+            .map(|occurrence| {
+                assert_eq!(
+                    occurrence.trigger,
+                    nodex_core_contracts::automation::AutomationTriggerKind::Script
+                );
+                occurrence.record.expect("script record").id
+            })
+            .collect::<Vec<_>>();
+        ids.sort();
+        ids
+    }
+
+    #[test]
+    fn a_script_record_fires_once_per_trigger_revision_across_restarts() {
+        let harness = harness();
+        apply(
+            &harness,
+            "create-script",
+            AutomationIntent::CreateAutomation {
+                automation_id: "issues".to_owned(),
+                automation: script_definition(AutomationMode::DryRun),
+            },
+        )
+        .expect("create script Automation");
+        let work = script_work(&harness);
+        assert_eq!(work.len(), 1);
+        assert_eq!(
+            work[0].working_directory,
+            nodex_platform::fixture_path!("/workspace/report")
+        );
+        let first = work[0].trigger_revision;
+
+        check_script(
+            &harness,
+            "check-1",
+            "issues",
+            first,
+            script_records(&["a", "b", "a"]),
+        );
+        assert_eq!(recorded_ids(&harness, "issues"), ["a", "b"]);
+        // Repeated output, a replayed report and a fresh Core never fire a seen record again.
+        let replay = check_script(
+            &harness,
+            "check-1",
+            "issues",
+            first,
+            script_records(&["a", "b", "a"]),
+        );
+        assert!(replay.committed.receipt.mutation.duplicate);
+        let restarted =
+            crate::automation::AutomationModule::new("profile-1", "library-1", &harness.kernel);
+        restarted
+            .apply(
+                &harness.context,
+                ModuleApplyRequest {
+                    contract_version: AUTOMATION_CONTRACT_VERSION,
+                    operation_id: "check-2".to_owned(),
+                    store_epoch: harness.store_epoch.clone(),
+                    intent: AutomationIntent::RecordScriptCheck {
+                        automation_id: "issues".to_owned(),
+                        trigger_revision: first,
+                        check: script_records(&["b", "a", "c"]),
+                    },
+                },
+            )
+            .expect("check after restart");
+        assert_eq!(recorded_ids(&harness, "issues"), ["a", "b", "c"]);
+        let next_check = script_work(&harness)[0].next_check_at_ms;
+        assert!(
+            next_check > work[0].next_check_at_ms,
+            "a check schedules the next one"
+        );
+
+        // Pausing, resuming and changing only the interval keep what the trigger has seen.
+        update_script(
+            &harness,
+            "pause",
+            "issues",
+            AutomationStatus::Paused,
+            "scripts/new-issues.sh",
+            300_000,
+        );
+        assert!(script_work(&harness).is_empty());
+        update_script(
+            &harness,
+            "resume",
+            "issues",
+            AutomationStatus::Active,
+            "scripts/new-issues.sh",
+            600_000,
+        );
+        assert_eq!(script_work(&harness)[0].trigger_revision, first);
+        check_script(
+            &harness,
+            "check-3",
+            "issues",
+            first,
+            script_records(&["a", "b", "c"]),
+        );
+        assert_eq!(recorded_ids(&harness, "issues").len(), 3);
+
+        // A new command starts a new revision: its records are new, and a report from the
+        // previous command changes nothing.
+        update_script(
+            &harness,
+            "edit",
+            "issues",
+            AutomationStatus::Active,
+            "scripts/other.sh",
+            600_000,
+        );
+        let second = script_work(&harness)[0].trigger_revision;
+        assert!(second > first);
+        let stale = check_script(
+            &harness,
+            "check-stale",
+            "issues",
+            first,
+            script_records(&["d"]),
+        );
+        assert!(stale.event.is_none());
+        check_script(
+            &harness,
+            "check-4",
+            "issues",
+            second,
+            script_records(&["a"]),
+        );
+        assert_eq!(recorded_ids(&harness, "issues"), ["a", "a", "b", "c"]);
+    }
+
+    #[test]
+    fn script_records_run_or_wait_in_the_inbox_like_clock_occurrences() {
+        use nodex_core_contracts::automation::{AutomationLeasePurpose, AutomationTriggerKind};
+        let harness = harness();
+        for (id, mode) in [
+            ("run", AutomationMode::Run),
+            ("ask", AutomationMode::AskFirst),
+        ] {
+            apply(
+                &harness,
+                &format!("create-{id}"),
+                AutomationIntent::CreateAutomation {
+                    automation_id: id.to_owned(),
+                    automation: script_definition(mode),
+                },
+            )
+            .expect("create script Automation");
+        }
+        let revision = |id: &str| {
+            script_work(&harness)
+                .into_iter()
+                .find(|work| work.automation_id == id)
+                .unwrap()
+                .trigger_revision
+        };
+        check_script(
+            &harness,
+            "run-check",
+            "run",
+            revision("run"),
+            script_records(&["1", "2"]),
+        );
+        check_script(
+            &harness,
+            "ask-check-1",
+            "ask",
+            revision("ask"),
+            script_records(&["x"]),
+        );
+        check_script(
+            &harness,
+            "ask-check-2",
+            "ask",
+            revision("ask"),
+            script_records(&["x", "y"]),
+        );
+        // Ask first keeps one waiting decision; later records join it.
+        let waiting = decisions(&harness, "ask");
+        assert_eq!(waiting.len(), 1);
+        assert_eq!(waiting[0].missed_count, 1);
+
+        let leases = apply(
+            &harness,
+            "claim-script-work",
+            AutomationIntent::ClaimDue {
+                work_token: definition_work_token(&harness),
+                limit: 10,
+                lease_duration_ms: 60_000,
+            },
+        )
+        .expect("claim script decisions")
+        .committed
+        .value
+        .claimed_leases;
+        let mut runs = leases
+            .iter()
+            .filter(|lease| lease.automation_id == "run")
+            .map(|lease| {
+                assert_eq!(lease.purpose, AutomationLeasePurpose::Run);
+                assert_eq!(lease.trigger, AutomationTriggerKind::Script);
+                assert_eq!(
+                    lease.admission.as_ref().expect("standing admission").prompt,
+                    "Prepare the report"
+                );
+                lease
+                    .script_records
+                    .iter()
+                    .map(|record| record.id.clone())
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
+        runs.sort();
+        assert_eq!(runs, [vec!["1".to_owned()], vec!["2".to_owned()]]);
+        let hold = leases
+            .iter()
+            .find(|lease| lease.automation_id == "ask")
+            .expect("Ask first places its record in the Inbox");
+        assert_eq!(hold.purpose, AutomationLeasePurpose::Hold);
+        assert_eq!(
+            hold.script_records
+                .iter()
+                .map(|record| record.id.as_str())
+                .collect::<Vec<_>>(),
+            ["x", "y"]
+        );
+        // Placing it in the Inbox never moves the trigger's checks.
+        let before = script_work(&harness);
+        apply(
+            &harness,
+            "fail-hold",
+            AutomationIntent::FailLease {
+                lease_id: hold.lease_id.clone(),
+                retry_delay_ms: Some(1_000),
+                failure: nodex_core_contracts::automation::AutomationFailure {
+                    stage: nodex_core_contracts::automation::AutomationFailureStage::Admission,
+                    code: nodex_core_contracts::automation::AutomationFailureCode::Unknown,
+                    params: Default::default(),
+                    detail: None,
+                },
+            },
+        )
+        .expect("retry the Inbox placement");
+        assert_eq!(script_work(&harness), before);
+        assert_eq!(
+            decisions(&harness, "ask")[0].outcome,
+            nodex_core_contracts::automation::AutomationOccurrenceOutcome::Waiting
+        );
+    }
+
+    #[test]
+    fn repeated_script_failures_open_the_problem_and_a_clean_check_resolves_it() {
+        use nodex_core_contracts::automation::{AutomationFailureCode, AutomationScriptCheck};
+        let harness = harness();
+        apply(
+            &harness,
+            "create-script",
+            AutomationIntent::CreateAutomation {
+                automation_id: "issues".to_owned(),
+                automation: script_definition(AutomationMode::DryRun),
+            },
+        )
+        .expect("create script Automation");
+        let revision = script_work(&harness)[0].trigger_revision;
+        let problem = || {
+            let snapshot = harness
+                .module
+                .read(
+                    &harness.context,
+                    ModuleReadRequest {
+                        contract_version: AUTOMATION_CONTRACT_VERSION,
+                        read: AutomationRead::AutomationAttention,
+                    },
+                )
+                .unwrap();
+            let AutomationReadValue::AutomationAttention { items, .. } = snapshot.value else {
+                panic!("attention")
+            };
+            items
+                .into_iter()
+                .find(|item| item.automation_id == "issues")
+                .unwrap()
+                .problem
+        };
+        let fail = |operation: &str| {
+            check_script(
+                &harness,
+                operation,
+                "issues",
+                revision,
+                AutomationScriptCheck::Failed {
+                    error: "exited with status 2: could not resolve host".to_owned(),
+                },
+            )
+            .committed
+            .value
+            .problem_opened
+        };
+        assert!(fail("fail-1").is_none());
+        assert!(fail("fail-2").is_none());
+        assert!(problem().is_none(), "one flaky check opens nothing");
+        let opened = fail("fail-3").expect("the third failure in a row opens the Problem");
+        assert_eq!(opened.automation_id, "issues");
+        let open = problem().expect("open Problem");
+        assert_eq!(open.consecutive_failures, 3);
+        assert_eq!(open.failure.code, AutomationFailureCode::ScriptFailed);
+        assert_eq!(
+            open.failure.params.get("error").map(String::as_str),
+            Some("exited with status 2: could not resolve host")
+        );
+        assert!(fail("fail-4").is_none(), "an open Problem notifies once");
+        check_script(
+            &harness,
+            "clean",
+            "issues",
+            revision,
+            AutomationScriptCheck::Nothing,
+        );
+        assert!(problem().is_none());
+    }
+
+    #[test]
+    fn a_script_trigger_runs_in_its_projects_folder() {
+        let harness = harness();
+        let mut outside = script_definition(AutomationMode::DryRun);
+        outside.trigger = AutomationTriggerInput::Script {
+            command: "true".to_owned(),
+            interval_ms: 60_000,
+            working_directory: Some(nodex_platform::fixture_path!("/elsewhere").to_owned()),
+        };
+        let mut projectless = script_definition(AutomationMode::DryRun);
+        projectless.project_id = None;
+        projectless.cwds = None;
+        projectless.execution_environment = Some(AutomationExecutionEnvironment::Local);
+        let mut too_often = script_definition(AutomationMode::DryRun);
+        too_often.trigger = AutomationTriggerInput::Script {
+            command: "true".to_owned(),
+            interval_ms: 1_000,
+            working_directory: None,
+        };
+        for (operation, automation) in [
+            ("outside", outside),
+            ("projectless", projectless),
+            ("too-often", too_often),
+        ] {
+            let error = apply(
+                &harness,
+                operation,
+                AutomationIntent::CreateAutomation {
+                    automation_id: operation.to_owned(),
+                    automation,
+                },
+            )
+            .expect_err("invalid script trigger");
+            assert_eq!(
+                error.code,
+                nodex_core_contracts::CoreErrorCode::InvalidInput
+            );
+        }
     }
 }

@@ -36,9 +36,30 @@ export const AutomationClockTriggerInputSchema = z.strictObject({
   timezone: boundedText(512).optional(),
 });
 
+/** A script trigger checks every 30 seconds to every 24 hours. */
+export const AUTOMATION_SCRIPT_INTERVAL_MS = { min: 30_000, max: 86_400_000 } as const;
+
+export const AutomationScriptTriggerInputSchema = z.strictObject({
+  kind: z.literal("script"),
+  command: boundedText(8 * 1024),
+  intervalMs: z
+    .number()
+    .int()
+    .min(AUTOMATION_SCRIPT_INTERVAL_MS.min)
+    .max(AUTOMATION_SCRIPT_INTERVAL_MS.max),
+  workingDirectory: boundedText(16 * 1024).optional(),
+});
+
 export const AutomationTriggerInputSchema = z.discriminatedUnion("kind", [
   AutomationClockTriggerInputSchema,
   AutomationEventTriggerSchema,
+  AutomationScriptTriggerInputSchema,
+]);
+
+/** A heartbeat continues its chat on a clock or once per new script record. */
+export const AutomationHeartbeatTriggerInputSchema = z.discriminatedUnion("kind", [
+  AutomationClockTriggerInputSchema,
+  AutomationScriptTriggerInputSchema,
 ]);
 
 export const AutomationTriggerSchema = z.discriminatedUnion("kind", [
@@ -47,4 +68,8 @@ export const AutomationTriggerSchema = z.discriminatedUnion("kind", [
     nextRunAt: z.number().nullable(),
   }),
   AutomationEventTriggerSchema,
+  AutomationScriptTriggerInputSchema.extend({
+    workingDirectory: AutomationScriptTriggerInputSchema.shape.workingDirectory.unwrap(),
+    nextCheckAt: z.number().nullable(),
+  }),
 ]);

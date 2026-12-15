@@ -236,6 +236,18 @@ pub(crate) fn complete_hold(
     lease: &AutomationLease,
     now: i64,
 ) -> Result<(), StoreError> {
+    if super::script::is_script_decision(connection, &lease.dispatch_id)? {
+        // Placing a script record in the Inbox never moves its trigger's checks.
+        connection.execute(
+            "UPDATE automation_execution_leases SET status='completed',settled_at_ms=?2 WHERE lease_id=?1",
+            params![lease.lease_id, now],
+        )?;
+        connection.execute(
+            "UPDATE automation_decisions SET due_at_ms=NULL,updated_at_ms=?2 WHERE dispatch_id=?1",
+            params![lease.dispatch_id, now],
+        )?;
+        return Ok(());
+    }
     let definition = definition(connection, &lease.automation_id)?;
     let next = if definition.status == nodex_core_contracts::automation::AutomationStatus::Active {
         super::mutation::scheduled_next_for_stored(connection, &definition, now)?
@@ -259,11 +271,12 @@ pub(crate) fn claim_admitted(
     expiry: i64,
     limit: u32,
 ) -> Result<(Vec<AutomationLease>, Vec<String>), StoreError> {
-    let ids=connection.prepare("SELECT firing.dispatch_id,firing.automation_id,firing.first_scheduled_for_ms,firing.automation_revision FROM automation_decisions firing JOIN automations definition USING(automation_id) WHERE firing.status='admitted' AND firing.assessment_json IS NULL AND firing.due_at_ms<=?1 AND definition.status<>'DELETED' AND NOT EXISTS (SELECT 1 FROM automation_execution_leases lease WHERE lease.dispatch_id=firing.dispatch_id AND lease.status='claimed' AND lease.expires_at_ms>?1) ORDER BY firing.due_at_ms,firing.dispatch_id LIMIT ?2")?
-        .query_map(params![now,limit],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,i64>(2)?,r.get::<_,i64>(3)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    // Admitted decisions run; a script record held for Ask first first needs its Inbox message.
+    let ids=connection.prepare("SELECT firing.dispatch_id,firing.automation_id,firing.first_scheduled_for_ms,firing.automation_revision,CASE firing.status WHEN 'held' THEN 'hold' ELSE 'run' END FROM automation_decisions firing JOIN automations definition USING(automation_id) WHERE (firing.status='admitted' OR (firing.status='held' AND firing.page_id IS NULL AND firing.trigger='script')) AND firing.assessment_json IS NULL AND firing.due_at_ms<=?1 AND definition.status<>'DELETED' AND NOT EXISTS (SELECT 1 FROM automation_execution_leases lease WHERE lease.dispatch_id=firing.dispatch_id AND lease.status='claimed' AND lease.expires_at_ms>?1) ORDER BY firing.due_at_ms,firing.dispatch_id LIMIT ?2")?
+        .query_map(params![now,limit],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,i64>(2)?,r.get::<_,i64>(3)?,r.get::<_,String>(4)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
     let mut leases = Vec::new();
     let mut expired = Vec::new();
-    for (dispatch, automation, scheduled, revision) in ids {
+    for (dispatch, automation, scheduled, revision, purpose) in ids {
         expired.extend(connection.prepare("SELECT lease_id FROM automation_execution_leases WHERE dispatch_id=?1 AND status='claimed'")?.query_map([&dispatch],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?);
         connection.execute("UPDATE automation_execution_leases SET status='failed',settled_at_ms=?2,retry_at_ms=?2,reason_code='lease_expired' WHERE dispatch_id=?1 AND status='claimed'",params![dispatch,now])?;
         let attempt: i64 = connection.query_row(
@@ -275,7 +288,7 @@ pub(crate) fn claim_admitted(
             "automation-lease:{}",
             crate::document::sha256(format!("{operation}:{dispatch}:{attempt}").as_bytes())
         );
-        connection.execute("INSERT INTO automation_execution_leases(lease_id,automation_id,dispatch_id,automation_revision,scheduled_for_ms,attempt,status,claimed_at_ms,expires_at_ms,purpose) VALUES (?1,?2,?3,?4,?5,?6,'claimed',?7,?8,'run')",params![id,automation,dispatch,revision,scheduled,attempt,now,expiry])?;
+        connection.execute("INSERT INTO automation_execution_leases(lease_id,automation_id,dispatch_id,automation_revision,scheduled_for_ms,attempt,status,claimed_at_ms,expires_at_ms,purpose) VALUES (?1,?2,?3,?4,?5,?6,'claimed',?7,?8,?9)",params![id,automation,dispatch,revision,scheduled,attempt,now,expiry,purpose])?;
         leases.push(super::read::read_lease(connection, &id)?.expect("inserted lease"));
     }
     Ok((leases, expired))
@@ -340,7 +353,7 @@ pub(crate) fn withdraw_definition(
     id: &str,
     now: i64,
 ) -> Result<(), StoreError> {
-    connection.execute("UPDATE automation_decisions SET status='withdrawn',waiting_in_inbox=0,due_at_ms=NULL,updated_at_ms=?2 WHERE automation_id=?1 AND (waiting_in_inbox=1 OR (status='admitted' AND NOT EXISTS (SELECT 1 FROM automation_execution_runs run WHERE run.dispatch_id=automation_decisions.dispatch_id)))",params![id,now])?;
+    connection.execute("UPDATE automation_decisions SET status='withdrawn',waiting_in_inbox=0,due_at_ms=NULL,updated_at_ms=?2 WHERE automation_id=?1 AND (waiting_in_inbox=1 OR (status='held' AND page_id IS NULL) OR (status='admitted' AND NOT EXISTS (SELECT 1 FROM automation_execution_runs run WHERE run.dispatch_id=automation_decisions.dispatch_id)))",params![id,now])?;
     Ok(())
 }
 

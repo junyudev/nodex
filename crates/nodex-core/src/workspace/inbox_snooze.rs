@@ -255,16 +255,20 @@ pub(in crate::workspace) fn push_owner(
 
 /// Settling sets a Turn aside until its chat asks for the Member again, as a snooze does until a
 /// time. Only a Turn that says the chat stopped can be settled: the Agent's explicit asks and
-/// reports wait for their own decisions.
+/// reports wait for their own decisions. A settlement that changes the chat is the Turn's
+/// decision, with the advice it confirms.
+#[allow(clippy::too_many_arguments)]
 fn settle_turn(
     connection: &Connection,
     context: &BoundModuleContext,
     library_id: &str,
+    operation_id: &str,
     page_id: &str,
     episode: &str,
+    advice_id: Option<&str>,
     now: &str,
 ) -> Result<(), StoreError> {
-    use nodex_core_contracts::workspace::TurnReason;
+    use super::turn_advice;
     let turn = super::super::inbox_projection::require_member_turn(
         connection,
         context,
@@ -272,17 +276,39 @@ fn settle_turn(
         page_id,
         Some(episode),
     )?;
-    if !matches!(turn.reason, Some(TurnReason::Reply | TurnReason::Failed)) {
+    if !turn_advice::settle_reason(turn.reason) {
         return Err(invalid(
             "Only a Turn whose chat finished or failed can be settled",
         ));
+    }
+    let advice = advice_id
+        .map(|id| turn_advice::for_confirmation(connection, page_id, &turn, id))
+        .transpose()?;
+    if advice.as_ref().is_some_and(|advice| {
+        advice.action != Some(nodex_core_contracts::inbox::InboxTurnAdviceAction::Settle)
+    }) {
+        return Err(conflict("The current Turn advice does not settle the chat"));
     }
     let chat = super::super::page_chat::active_chat(connection, page_id)?
         .ok_or_else(|| conflict("This Turn has no chat to settle"))?
         .session_id;
     let member = crate::infrastructure::actors::requesting_member(connection, context)?;
     let at = super::super::session_mutation::store_clock_ms(connection, now)?;
-    member_attention::settle_for_member(connection, &member, &chat, at, now)?;
+    if member_attention::settle_for_member(connection, &member, &chat, at, now)? {
+        turn_advice::record_decision(
+            connection,
+            context,
+            operation_id,
+            page_id,
+            Some(episode),
+            "settle",
+            Some(&chat),
+            advice.as_ref(),
+            now,
+        )?;
+    } else if advice.is_some() {
+        return Err(conflict("The advised chat is already settled"));
+    }
     Ok(())
 }
 
@@ -334,10 +360,23 @@ pub(in crate::workspace) fn apply(
                     set_entries(connection, context, &pages, until, &now)?;
                     effects.page_ids = pages;
                 }
-                ProjectWorkspaceIntent::SettleInboxTurn { page_id, episode } => {
+                ProjectWorkspaceIntent::SettleInboxTurn {
+                    page_id,
+                    episode,
+                    advice_id,
+                } => {
                     require_decision_authority(context)?;
                     let pages = unique_page_ids(std::slice::from_ref(page_id), MAX_BULK_PAGES)?;
-                    settle_turn(connection, context, library_id, page_id, episode, &now)?;
+                    settle_turn(
+                        connection,
+                        context,
+                        library_id,
+                        operation_id,
+                        page_id,
+                        episode,
+                        advice_id.as_deref(),
+                        &now,
+                    )?;
                     effects.page_ids = pages;
                 }
                 ProjectWorkspaceIntent::WakeInboxEntries { page_ids } => {

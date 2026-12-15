@@ -1,4 +1,5 @@
 import { projectAutomationPromptPreview } from "../../shared/automation-heartbeat";
+import { chatWaitFromSession } from "../../shared/chat-wait";
 import type {
   CodexBackgroundProcessRecord,
   CodexThreadActiveFlag,
@@ -780,6 +781,7 @@ const fromCoreSessionSummary = (
   snoozedAt: session.snoozed_at ?? null,
   wokeAt: session.woke_at ?? null,
   pageTurn: session.page_turn,
+  wait: chatWaitFromSession(session.wait),
   settledAt: session.settled_at ?? null,
   attentionAt: session.attention_at,
   canManage: session.can_manage,

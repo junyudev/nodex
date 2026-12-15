@@ -95,6 +95,7 @@ fn record_failure(
        VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?8,1,?9,?10,?11,CASE WHEN ?12 THEN ?8 END)
        ON CONFLICT(library_id,kind,scope) WHERE resolved_at_ms IS NULL DO UPDATE SET
         last_failure_at_ms=excluded.last_failure_at_ms,consecutive_failures=problems.consecutive_failures+1,summary=excluded.summary,
+        page_id=excluded.page_id,project_id=excluded.project_id,
         fix=excluded.fix,evidence_json=excluded.evidence_json,
         opened_at_ms=COALESCE(problems.opened_at_ms,CASE WHEN ?12 OR problems.consecutive_failures+1>=3 THEN ?8 END)
        RETURNING id",params![id,f.library,f.source,f.page,project_id.map(str::to_owned).or(project(c,f.page)?),f.scope,f.kind,at,f.summary,f.fix,evidence,f.immediate],|r|r.get(0))?;
@@ -156,6 +157,71 @@ pub(crate) fn settle_automation_problem(
         },
     ))
 }
+/// A script trigger's failing command shares its Automation's Problem. Unlike a failed run it
+/// opens only once failures repeat, since one flaky check costs nothing.
+pub(crate) fn record_script_failure(
+    c: &Connection,
+    library: &str,
+    automation_id: &str,
+    failure: &nodex_core_contracts::automation::AutomationFailure,
+) -> Result<Option<nodex_core_contracts::automation::AutomationProblemOpened>, StoreError> {
+    let (name, project_id): (String, Option<String>) = c.query_row(
+        "SELECT name,scope_project_id FROM automations WHERE automation_id=?1",
+        [automation_id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let mut summary = format!(
+        "“{name}” couldn’t run: {}",
+        crate::automation::failure::reason(failure)
+    );
+    summary.truncate(summary.floor_char_boundary(2000));
+    record_failure(
+        c,
+        Failure {
+            library,
+            source: None,
+            page: None,
+            scope: automation_id,
+            kind: "automation_failing",
+            summary: &summary,
+            fix: "open_automation",
+            immediate: false,
+            evidence: serde_json::json!({"automation_id":automation_id,"automation_name":name,"dispatch_id":null,"failure":failure}),
+        },
+        project_id.as_deref(),
+    )?;
+    // The streak opens when this failure reaches its threshold; an open one never notifies again.
+    let opened = c
+        .query_row(
+            "SELECT id FROM problems WHERE library_id=?1 AND kind='automation_failing' AND scope=?2
+               AND resolved_at_ms IS NULL AND opened_at_ms=last_failure_at_ms",
+            params![library, automation_id],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()?;
+    Ok(opened.map(
+        |problem_id| nodex_core_contracts::automation::AutomationProblemOpened {
+            automation_id: automation_id.to_owned(),
+            problem_id,
+        },
+    ))
+}
+
+/// A script that runs again resolves the streak its own failures began; a failed run's
+/// Problem waits for a run that completes.
+pub(crate) fn resolve_script_failures(
+    c: &Connection,
+    library: &str,
+    automation_id: &str,
+) -> Result<bool, StoreError> {
+    Ok(c.execute(
+        "UPDATE problems SET resolved_at_ms=?3,evidence_json=json_set(evidence_json,'$.resolution','Script ran successfully')
+         WHERE library_id=?1 AND scope=?2 AND kind='automation_failing' AND resolved_at_ms IS NULL
+           AND json_extract(evidence_json,'$.failure.code')='script_failed'",
+        params![library, automation_id, now(c)?],
+    )? > 0)
+}
+
 pub(super) fn resolve(c: &Connection, library: &str, scope: &str) -> Result<(), StoreError> {
     c.execute("UPDATE problems SET resolved_at_ms=?3 WHERE library_id=?1 AND scope=?2 AND kind<>'automation_failing' AND resolved_at_ms IS NULL",params![library,scope,now(c)?])?;
     Ok(())

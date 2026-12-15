@@ -208,6 +208,7 @@ export const make = (options: CodexSidebarSyncRuntimeOptions = {}) =>
             wokeAt: task.wokeAt ?? null,
             settledAt: task.settledAt ?? null,
             ...(task.attentionAt === undefined ? {} : { attentionAt: task.attentionAt }),
+            wait: task.wait ?? null,
             archived: task.archived || thread.archived,
             statusType: thread.statusType,
             statusActiveFlags: [...thread.statusActiveFlags],

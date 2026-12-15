@@ -25,7 +25,10 @@ import {
   fail,
 } from "../../host/automation-application/AutomationExecutionError";
 import type { AutomationFailure } from "../../shared/automation-failure";
-import { CodexApplicationEventHub } from "../codex-application/CodexApplicationEventHub";
+import {
+  CodexApplicationEventHub,
+  isAutomationChange,
+} from "../codex-application/CodexApplicationEventHub";
 import { CoreAuthority } from "../core-runtime/CoreAuthority";
 import { isTransientCoreFailure } from "../core-runtime/CoreRuntimeError";
 import { getLogger } from "../logging/logger";
@@ -174,6 +177,8 @@ export const live = (
                     leaseId: claim.leaseId,
                     dispatchId: claim.dispatchId,
                     admission: claim.admission,
+                    trigger: claim.trigger,
+                    scriptRecords: claim.scriptRecords,
                     automationRevision: claim.automationRevision,
                     deadlineMs: claim.expiresAt,
                     ...(claim.definition.kind === "heartbeat"
@@ -263,9 +268,7 @@ export const live = (
         Effect.forkScoped,
       );
       yield* events.events.pipe(
-        Stream.filter(
-          (event) => event.kind === "codex" && event.value.type === "automationChanged",
-        ),
+        Stream.filter(isAutomationChange),
         Stream.runForEach(() => whenActivated(tick)),
         Effect.forkScoped,
       );

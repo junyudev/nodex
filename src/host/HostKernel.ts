@@ -15,6 +15,7 @@ import {
 } from "../main/host-runtime/StoreAdministrationSchedulerRuntime";
 import * as GitHubPlatform from "../main/platform/node/GitHubSourcePlatform";
 import * as Automation from "./automation-application/AutomationExecution";
+import * as ScriptTriggers from "./automation-application/ScriptTriggerRuntime";
 import * as Decisions from "./nodex-decisions/DecisionRuns";
 import * as ChatExecution from "./work-observation/ChatExecutionMonitor";
 import * as Assessments from "./nodex-decisions/AutomationAssessmentRuntime";
@@ -28,6 +29,11 @@ import * as GitHubChannel from "./sources/GitHubChannelAdapter";
 import * as GitHubSource from "./sources/GitHubSourceAdapter";
 import * as Sources from "./sources/SourceSupervisor";
 import * as ThreadDelivery from "./sources/ThreadDeliveryRuntime";
+import * as NodeServices from "../main/platform/node/NodeServices";
+import * as ScriptProbe from "./scripts/ScriptProbe";
+import * as ScriptWaits from "./waits/ScriptWaits";
+import * as WaitObserver from "./waits/WaitObserver";
+import * as Waits from "./waits/WaitRuntime";
 import * as Holds from "./work-application/ExecutionHoldRuntime";
 import * as Work from "./work-application/WorkApplication";
 import * as MemberMessages from "./MemberMessages";
@@ -63,10 +69,11 @@ const kernel = Layer.effect(
   Effect.gen(function* () {
     const routing = yield* AutomationRoutingIndex;
     const clock = yield* ClockAutomationRuntime;
+    const scripts = yield* ScriptTriggers.ScriptTriggerRuntime;
     const store = yield* StoreAdministrationSchedulerRuntime;
     return {
       synchronize: routing.synchronize,
-      activate: Effect.all([clock.activate, store.activate], {
+      activate: Effect.all([clock.activate, scripts.activate, store.activate], {
         concurrency: "unbounded",
         discard: true,
       }),
@@ -80,14 +87,22 @@ export const workApplication = Layer.mergeAll(Work.live, MemberMessages.live, Ch
 const inbox = Inbox.live.pipe(Layer.provideMerge(administrationLayer));
 const automation = Automation.live.pipe(Layer.provideMerge(inbox));
 const clock = clockAutomations().pipe(Layer.provideMerge(automation));
-const schedules = maintenance({}).pipe(Layer.provideMerge(clock));
+const scriptProbe = ScriptProbe.live.pipe(Layer.provide(NodeServices.layer));
+const scripts = ScriptTriggers.live.pipe(Layer.provide(scriptProbe), Layer.provideMerge(clock));
+const schedules = maintenance({}).pipe(Layer.provideMerge(scripts));
 const decisions = Layer.merge(Decisions.live, notificationIntents).pipe(
   Layer.provideMerge(schedules),
+);
+/** A Wait observes its condition directly: GitHub through the Source's account, scripts on this Host. */
+const waitObserver = WaitObserver.live.pipe(
+  Layer.provide(ScriptWaits.live),
+  Layer.provide(scriptProbe),
 );
 export const applications = Layer.mergeAll(
   GitHubSource.live,
   GitHubChannel.live,
   GitHubThreads.live,
+  waitObserver,
 ).pipe(
   Layer.provide(GitHubAccount.live),
   Layer.provide(GitHubPlatform.live),
@@ -96,6 +111,7 @@ export const applications = Layer.mergeAll(
 
 const workers = Layer.mergeAll(
   ThreadDelivery.live,
+  Waits.live,
   ChannelSender.live,
   InboxDispatcher.live,
   Assessments.live,

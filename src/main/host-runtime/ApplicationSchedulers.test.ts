@@ -106,6 +106,8 @@ const automationClaim = (id: string) => ({
   leaseId: `lease:${id}`,
   dispatchId: `dispatch:${id}`,
   purpose: "run" as const,
+  trigger: "schedule" as const,
+  scriptRecords: [],
   admission: null,
   automationRevision: 1,
   scheduledFor: 100,
@@ -121,6 +123,8 @@ const defaultAutomation = (input?: {
 }): AutomationApplication["Service"] =>
   AutomationApplication.of({
     automations: {
+      scriptTriggers: Effect.succeed([]),
+      recordScriptCheck: () => Effect.die("unused"),
       history: () => Effect.die("unused"),
       attention: Effect.die("unused"),
       setArchived: () => Effect.die("unused"),
@@ -684,9 +688,9 @@ it.effect("hold leases retry only captures Core can still accept, without starti
       }),
       executeScheduled: () => Effect.die("A hold lease must not execute"),
       holdAutomationDecision: (claim) => {
-        if (claim.definition.id === "busy") return Effect.fail(refusal("overloaded", true));
+        if (claim.dispatchId === "dispatch:busy") return Effect.fail(refusal("overloaded", true));
         // A refusal Core will repeat forever settles the occurrence, which opens its Problem.
-        if (claim.definition.id === "refused")
+        if (claim.dispatchId === "dispatch:refused")
           return Effect.fail(refusal("legacy_idempotency_unavailable", false));
         return Effect.sync(() => {
           held.push(claim.dispatchId);

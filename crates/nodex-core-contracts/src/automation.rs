@@ -6,7 +6,7 @@ use crate::agent::AgentBackendBinding;
 use crate::collection::{CollectionWindow, CollectionWindowRequest};
 use crate::{ModuleMutationReceipt, ModuleName, VersionedModuleContract};
 
-pub const AUTOMATION_CONTRACT_VERSION: u32 = 18;
+pub const AUTOMATION_CONTRACT_VERSION: u32 = 19;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -92,7 +92,7 @@ pub struct AutomationInput {
     /// Initial instructions copied into a new runbook in the import destination.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub import_runbook_markdown: Option<String>,
-    /// What starts the Automation: a clock schedule or matching Source events.
+    /// What starts the Automation: a clock schedule, matching Source events, or a script's records.
     pub trigger: AutomationTriggerInput,
     #[serde(default)]
     pub scope: Option<AutomationScope>,
@@ -224,10 +224,22 @@ pub enum AutomationTriggerInput {
     },
     /// Selects matching Source Triggers for assessment. It has no schedule.
     Event { filter: AutomationEventFilter },
+    /// The Host runs `command` every `interval_ms` in a folder of the Automation's execution
+    /// Project; each record it prints that this trigger has not seen starts one decision.
+    Script {
+        command: String,
+        /// 30 seconds to 24 hours.
+        interval_ms: u64,
+        /// A source root of the execution Project. Omitted keeps a saved script's folder, and
+        /// otherwise uses the Automation's first folder or its chat's first Project folder.
+        #[serde(default)]
+        working_directory: Option<String>,
+    },
 }
 
 /// A saved trigger. A clock retains its schedule, explicit timezone and next due instant;
-/// an event trigger has none of them.
+/// an event trigger has none of them; a script trigger retains its command, interval, folder and
+/// next check.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AutomationTrigger {
@@ -240,6 +252,65 @@ pub enum AutomationTrigger {
     Event {
         filter: AutomationEventFilter,
     },
+    Script {
+        command: String,
+        interval_ms: u64,
+        working_directory: String,
+        /// When the Host next runs the command; None while the Automation is paused or deleted.
+        next_check_at_ms: Option<i64>,
+    },
+}
+
+/// One thing a script reported. Its text is untrusted external data: it reaches the run as
+/// evidence, never as instructions or authority.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AutomationScriptRecord {
+    /// Stable across checks; a record whose id this trigger has seen never fires again.
+    pub id: String,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub body: Option<String>,
+}
+
+/// What one run of a script trigger's command found, as the Host observed it.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum AutomationScriptCheck {
+    /// The command printed records; only those this trigger has not seen start decisions.
+    Records {
+        records: Vec<AutomationScriptRecord>,
+    },
+    /// The command succeeded and printed nothing.
+    Nothing,
+    /// The command exited with an error, timed out or could not start.
+    Failed {
+        /// One line, such as its exit status and the end of what it wrote to stderr.
+        error: String,
+    },
+}
+
+/// A script trigger the Host runs while its Automation is active.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+pub struct AutomationScriptTriggerWork {
+    pub automation_id: String,
+    /// Reported back with each check; a check of an earlier revision changes nothing.
+    pub trigger_revision: i64,
+    pub command: String,
+    pub working_directory: String,
+    pub interval_ms: u64,
+    pub next_check_at_ms: i64,
+}
+
+/// The record a script-triggered occurrence began with.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+pub struct AutomationOccurrenceRecord {
+    pub id: String,
+    pub title: Option<String>,
+    pub url: Option<String>,
 }
 
 /// Event filters select evidence, never authorize work or replace the written condition.
@@ -309,6 +380,7 @@ pub enum AutomationFailureCode {
     NeedsInput,
     TimedOut,
     Interrupted,
+    ScriptFailed,
     Unknown,
 }
 
@@ -321,13 +393,15 @@ pub struct AutomationFailure {
     pub detail: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AutomationTriggerKind {
+    #[default]
     Schedule,
     Manual,
     Inbox,
     Event,
+    Script,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
@@ -375,6 +449,8 @@ pub struct AutomationOccurrence {
     pub attempts: u32,
     pub reason: Option<String>,
     pub matched: Option<bool>,
+    /// The first record a script-triggered occurrence carries; `missed_count` counts the rest.
+    pub record: Option<AutomationOccurrenceRecord>,
     pub page_id: Option<String>,
     pub runs: Vec<AutomationOccurrenceRun>,
     pub archived_at_ms: Option<i64>,
@@ -495,6 +571,12 @@ pub struct AutomationLease {
     /// Present when the lease executes a decision the user confirmed in the Inbox.
     #[serde(default)]
     pub admission: Option<AutomationAdmission>,
+    /// How its decision began.
+    #[serde(default)]
+    pub trigger: AutomationTriggerKind,
+    /// The script records its decision carries, as untrusted evidence for the run.
+    #[serde(default)]
+    pub script_records: Vec<AutomationScriptRecord>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
@@ -736,6 +818,8 @@ pub enum AutomationRead {
     DueWork {
         lane: AutomationDueWorkLane,
     },
+    /// The Host's work list: every active script trigger and its next check.
+    ScriptTriggers,
     Automations {
         include_deleted: Option<bool>,
         search_query: Option<String>,
@@ -794,6 +878,9 @@ pub enum AutomationReadValue {
     },
     DueWork {
         plan: AutomationDueWorkPlan,
+    },
+    ScriptTriggers {
+        items: Vec<AutomationScriptTriggerWork>,
     },
     Automations {
         window: CollectionWindow<Automation>,
@@ -861,6 +948,12 @@ pub enum AutomationIntent {
         work_token: String,
         limit: u32,
         lease_duration_ms: u64,
+    },
+    /// The Host reports one run of a script trigger's command.
+    RecordScriptCheck {
+        automation_id: String,
+        trigger_revision: i64,
+        check: AutomationScriptCheck,
     },
     CompleteLease {
         lease_id: String,
@@ -1175,6 +1268,31 @@ mod tests {
             .is_err(),
             "a clock trigger cannot carry an event filter"
         );
+
+        let script = serde_json::json!({
+            "kind": "script",
+            "command": "scripts/new-issues.sh",
+            "interval_ms": 300_000,
+        });
+        assert_eq!(
+            serde_json::from_value::<AutomationTriggerInput>(script.clone()).expect("script"),
+            AutomationTriggerInput::Script {
+                command: "scripts/new-issues.sh".to_owned(),
+                interval_ms: 300_000,
+                working_directory: None,
+            }
+        );
+        for (field, value) in [
+            ("rrule", serde_json::json!("FREQ=DAILY")),
+            ("filter", serde_json::json!({"events": ["comment"]})),
+        ] {
+            let mut invalid = script.clone();
+            invalid[field] = value;
+            assert!(
+                serde_json::from_value::<AutomationTriggerInput>(invalid).is_err(),
+                "a script trigger must refuse {field}"
+            );
+        }
 
         let saved = serde_json::to_value(AutomationTrigger::Event {
             filter: AutomationEventFilter {

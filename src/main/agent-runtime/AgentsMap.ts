@@ -26,6 +26,9 @@ import {
   type AgentsMapSnapshot,
 } from "../../shared/agents-map";
 import type { SessionSidebarPlacement } from "../../shared/sidebar-sections";
+import type { components } from "@nodex/core-protocol";
+
+type ChatWaitRecord = components["schemas"]["ChatWait"];
 import type { AgentRuntimeProcessConnection } from "../platform/node/AgentRuntimeProcess";
 import type { AgentRuntimeSessionResolver } from "./AgentRuntimeSessionActivity";
 
@@ -46,6 +49,8 @@ type SubagentEntry = AgentRuntimeOperations["tasks.overviews"]["output"][number]
 
 interface Sources {
   readonly activity: Effect.Effect<ReadonlyMap<string, AgentRuntimeSessionActivity>>;
+  /** Every chat's live Waits; a chat that runs nothing but holds one is still at work. */
+  readonly waits: Effect.Effect<readonly ChatWaitRecord[], unknown>;
   readonly connect: Effect.Effect<MapRuntime | null, unknown>;
   readonly resolveSessions: AgentRuntimeSessionResolver;
   readonly placements: (
@@ -174,6 +179,32 @@ function activeChat(
   };
 }
 
+/** A chat whose work rests on a Wait: its band says what it waits for and how that stands. */
+function awaitingChat(wait: ChatWaitRecord, placement: SessionSidebarPlacement): AgentsMapChat {
+  return {
+    ...chatPlacement(placement),
+    rootThreadId: wait.execution_ref?.thread_id ?? wait.session_id,
+    agent: null,
+    state: "awaiting",
+    attention: null,
+    line: shortLine(wait.observation?.summary),
+    queuePosition: null,
+    startedAt: new Date(wait.created_at_ms).toISOString(),
+    settledAt: null,
+    outcome: null,
+    subagentCount: { total: 0, live: 0 },
+    subagents: { active: unloadedPage(0), terminal: unloadedPage(0) },
+    wait: {
+      waitId: wait.id,
+      label: wait.label,
+      condition: wait.condition.kind,
+      sinceMs: wait.created_at_ms,
+      deadlineAtMs: wait.deadline_at_ms,
+      summary: wait.observation?.summary || null,
+    },
+  };
+}
+
 const batches = <A>(items: readonly A[], limit: number) =>
   Array.from({ length: Math.ceil(items.length / limit) }, (_, index) =>
     items.slice(index * limit, (index + 1) * limit),
@@ -257,6 +288,11 @@ export const make = Effect.fn("AgentsMap.make")(function* (sources: Sources) {
     const since = new Date(
       (yield* Clock.currentTimeMillis) - AGENTS_MAP_RECENT_WINDOW_MS,
     ).toISOString();
+    // A chat's earliest Wait speaks for it; one that runs anything shows that work instead.
+    const waits = new Map<string, ChatWaitRecord>();
+    for (const wait of (yield* sources.waits).toSorted((a, b) => a.created_at_ms - b.created_at_ms))
+      if (!live.has(wait.session_id) && !waits.has(wait.session_id))
+        waits.set(wait.session_id, wait);
     const readRecent = Effect.gen(function* () {
       const settled: { run: RecentPage["items"][number]; placement: SessionSidebarPlacement }[] =
         [];
@@ -272,7 +308,9 @@ export const make = Effect.fn("AgentsMap.make")(function* (sources: Sources) {
         );
         const rows = yield* placed(
           [...sessions.values()].flatMap((binding) =>
-            binding.sideChatSourceSessionId === null && !live.has(binding.sessionId)
+            binding.sideChatSourceSessionId === null &&
+            !live.has(binding.sessionId) &&
+            !waits.has(binding.sessionId)
               ? [binding.sessionId]
               : [],
           ),
@@ -287,9 +325,10 @@ export const make = Effect.fn("AgentsMap.make")(function* (sources: Sources) {
       } while (before);
       return settled;
     });
-    const [livePlacements, settled] = yield* Effect.all([placed([...live.keys()]), readRecent], {
-      concurrency: 2,
-    });
+    const [livePlacements, settled] = yield* Effect.all(
+      [placed([...live.keys(), ...waits.keys()]), readRecent],
+      { concurrency: 2 },
+    );
     const active = [...live.values()]
       .filter((item) => !item.sideChatSourceSessionId && livePlacements.has(item.sessionId))
       .sort(
@@ -297,6 +336,7 @@ export const make = Effect.fn("AgentsMap.make")(function* (sources: Sources) {
           (left.startedAt ?? left.updatedAt).localeCompare(right.startedAt ?? right.updatedAt) ||
           left.sessionId.localeCompare(right.sessionId),
       );
+    const awaiting = [...waits.values()].filter((wait) => livePlacements.has(wait.session_id));
     const visible = active.slice(0, LIVE_LIMIT);
     const recent = settled.slice(0, recentLimit);
     const earliest = settled.at(-1)?.run.completedAt;
@@ -323,8 +363,17 @@ export const make = Effect.fn("AgentsMap.make")(function* (sources: Sources) {
     return {
       scope,
       revision: observedRevision,
-      active: visible.map((item) =>
-        activeChat(item, livePlacements.get(item.sessionId)!, tasks.get(item.threadId)),
+      active: [
+        ...visible.map((item) =>
+          activeChat(item, livePlacements.get(item.sessionId)!, tasks.get(item.threadId)),
+        ),
+        ...awaiting
+          .slice(0, LIVE_LIMIT - visible.length)
+          .map((wait) => awaitingChat(wait, livePlacements.get(wait.session_id)!)),
+      ].toSorted(
+        (left, right) =>
+          (left.startedAt ?? "").localeCompare(right.startedAt ?? "") ||
+          left.sessionId.localeCompare(right.sessionId),
       ),
       recent: recent.map(({ run, placement }): AgentsMapChat => ({
         ...chatPlacement(placement),
@@ -341,7 +390,7 @@ export const make = Effect.fn("AgentsMap.make")(function* (sources: Sources) {
         subagents: null,
       })),
       hasMoreRecent: settled.length > recentLimit,
-      complete: active.length <= LIVE_LIMIT,
+      complete: active.length + awaiting.length <= LIVE_LIMIT,
     } satisfies AgentsMapSnapshot;
   });
   return { read, changes: Stream.fromPubSub(changes) } satisfies AgentsMap["Service"];

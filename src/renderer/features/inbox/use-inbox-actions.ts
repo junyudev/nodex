@@ -312,12 +312,15 @@ export function useInboxActions(
         : undefined,
     );
 
-  const settleTurns = async (items: readonly InboxItem[]) => {
-    const turns = items.flatMap((item) => {
+  /** Settles each Turn's Active chat, confirming the advice named beside it, with one Undo. */
+  const settle = async (
+    entries: readonly { readonly item: InboxItem; readonly adviceId: string | null }[],
+  ) => {
+    const turns = entries.flatMap(({ item, adviceId }) => {
       const turn = item.turn?.turn;
       const chat = item.turn?.active_chat;
       return turn && chat && isSettleableTurnReason(turn.reason)
-        ? [{ pageId: item.pageId, episode: turn.episode, sessionId: chat.session_id }]
+        ? [{ pageId: item.pageId, episode: turn.episode, sessionId: chat.session_id, adviceId }]
         : [];
     });
     if (turns.length === 0) return false;
@@ -333,12 +336,12 @@ export function useInboxActions(
       ),
       async () => {
         const results = await Promise.allSettled(
-          turns.map(async ({ pageId, episode, sessionId }) => {
+          turns.map(async ({ pageId, episode, sessionId, adviceId }) => {
             await decideInboxTurn({
               operationId: createBoundedOperationId("inbox.turn-decision"),
               pageId,
               episode,
-              adviceId: null,
+              adviceId,
               decision: { type: "settle" },
             });
             settled.add(sessionId);
@@ -889,11 +892,11 @@ export function useInboxActions(
       );
       return tidied;
     },
-    settleTurns,
+    settleTurns: (items) => settle(items.map((item) => ({ item, adviceId: null }))),
     decideTurn: (item, decision, adviceId = null) => {
       const turn = item.turn?.turn;
       if (!turn) return Promise.resolve(false);
-      if (decision.type === "settle") return settleTurns([item]);
+      if (decision.type === "settle") return settle([{ item, adviceId }]);
       // An accept finishes the work, so it waits out its Undo window before Core hears of it.
       if (decision.type === "accept") {
         acceptReviewWithUndo(turn, {
@@ -946,6 +949,7 @@ export function useInboxActions(
     confirmMoves: async (moves, editOf = () => null) => {
       const undoTokens: string[] = [];
       const snoozed: string[] = [];
+      const settledChats: string[] = [];
       const accepts: { readonly undo: () => boolean }[] = [];
       const failures: string[] = [];
       const failed: InboxConfirmableMove[] = [];
@@ -1004,10 +1008,12 @@ export function useInboxActions(
           adviceId: advice.advice_id,
           decision,
         });
+        const chat = item.turn?.active_chat?.session_id;
         if (decision.type === "snooze") {
           snoozed.push(item.pageId);
           onDecided([item.pageId], { kind: "snooze", snoozedUntil: decision.until });
-        } else irreversible += 1;
+        } else if (decision.type === "settle" && chat) settledChats.push(chat);
+        else irreversible += 1;
       };
       // A few at a time: each is fenced on its own, and none waits on another.
       const queue = [...moves];
@@ -1035,7 +1041,8 @@ export function useInboxActions(
           ),
         );
       if (handled === 0) return { failed };
-      const undoable = undoTokens.length + snoozed.length + accepts.length > 0;
+      const undoable =
+        undoTokens.length + snoozed.length + settledChats.length + accepts.length > 0;
       toast.success(
         intl.formatMessage(
           { id: "inbox.useInboxActions.handledMoves", defaultMessage: "Handled {count}" },
@@ -1066,6 +1073,14 @@ export function useInboxActions(
                           }),
                         ),
                         ...(snoozed.length > 0 ? [wakeInboxEntries({ pageIds: snoozed })] : []),
+                        ...(settledChats.length > 0
+                          ? [
+                              workspaceSessionCommands.setSettled({
+                                sessionIds: settledChats,
+                                settled: false,
+                              }),
+                            ]
+                          : []),
                       ]);
                       // Chats already started and replies already sent stay where they went.
                       if (irreversible > 0)

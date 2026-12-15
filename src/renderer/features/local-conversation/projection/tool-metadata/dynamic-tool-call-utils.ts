@@ -610,11 +610,11 @@ function resolveAutomationUpdateDisplayMode(
   return result?.operation ?? argsMode;
 }
 
-/** A saved clock's read-only next run is not part of the trigger an Automation is given. */
+/** A saved trigger's read-only next run or check is not part of the trigger it is given. */
 function parseAutomationTriggerInput(value: unknown): AutomationTriggerInput | null {
   const record = asRecord(value);
   if (!record) return null;
-  const { nextRunAt: _nextRunAt, ...trigger } = record;
+  const { nextRunAt: _nextRunAt, nextCheckAt: _nextCheckAt, ...trigger } = record;
   const parsed = automationTriggerInputSchema.safeParse(trigger);
   return parsed.success ? parsed.data : null;
 }
@@ -627,7 +627,7 @@ function buildAutomationUpdateCreateInput(
   const prompt = normalizeOptionalString(args.prompt);
   const trigger = parseAutomationTriggerInput(args.trigger);
   if (!kind || !name || !prompt || !trigger) return null;
-  if (kind === "heartbeat" && trigger.kind !== "clock") return null;
+  if (kind === "heartbeat" && trigger.kind === "event") return null;
   const scope = asRecord(args.scope);
   const projectId = normalizeOptionalString(scope?.projectId);
   const automationScope: AutomationCreateInput["scope"] =

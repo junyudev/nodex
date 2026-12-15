@@ -30,10 +30,16 @@ export const DEFAULT_WORKBENCH_AUTOMATION_EVENT_FILTER: AutomationEventFilter = 
   actorClass: "any",
 };
 
-/** The trigger being edited. A clock always carries its explicit timezone; an event has none. */
+export const DEFAULT_WORKBENCH_AUTOMATION_SCRIPT_INTERVAL_MS = 300_000;
+
+/**
+ * The trigger being edited. A clock always carries its explicit timezone; an event has none; a
+ * script runs in `workingDirectory`, or the Automation's first folder while it is null.
+ */
 export type WorkbenchAutomationTriggerDraft =
   | { kind: "clock"; rrule: string; timezone: string }
-  | { kind: "event"; filter: AutomationEventFilter };
+  | { kind: "event"; filter: AutomationEventFilter }
+  | { kind: "script"; command: string; intervalMs: number; workingDirectory: string | null };
 
 function localTimezone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -49,9 +55,15 @@ export function workbenchAutomationClockTrigger(
 export function defaultWorkbenchAutomationTrigger(
   kind: WorkbenchAutomationTriggerDraft["kind"],
 ): WorkbenchAutomationTriggerDraft {
-  return kind === "clock"
-    ? workbenchAutomationClockTrigger()
-    : { kind, filter: cloneEventFilter(DEFAULT_WORKBENCH_AUTOMATION_EVENT_FILTER) };
+  if (kind === "clock") return workbenchAutomationClockTrigger();
+  if (kind === "script")
+    return {
+      kind,
+      command: "",
+      intervalMs: DEFAULT_WORKBENCH_AUTOMATION_SCRIPT_INTERVAL_MS,
+      workingDirectory: null,
+    };
+  return { kind, filter: cloneEventFilter(DEFAULT_WORKBENCH_AUTOMATION_EVENT_FILTER) };
 }
 
 function cloneEventFilter(filter: AutomationEventFilter): AutomationEventFilter {
@@ -68,19 +80,33 @@ function draftTrigger(
   trigger: AutomationTrigger | AutomationTriggerInput,
   timezone: string = localTimezone(),
 ): WorkbenchAutomationTriggerDraft {
-  return trigger.kind === "clock"
-    ? { kind: "clock", rrule: trigger.rrule, timezone: trigger.timezone ?? timezone }
-    : { kind: "event", filter: cloneEventFilter(trigger.filter) };
+  if (trigger.kind === "clock")
+    return { kind: "clock", rrule: trigger.rrule, timezone: trigger.timezone ?? timezone };
+  if (trigger.kind === "script")
+    return {
+      kind: "script",
+      command: trigger.command,
+      intervalMs: trigger.intervalMs,
+      workingDirectory: trigger.workingDirectory ?? null,
+    };
+  return { kind: "event", filter: cloneEventFilter(trigger.filter) };
 }
 
 function triggerSignature(trigger: AutomationTrigger | WorkbenchAutomationTriggerDraft): string {
   if (trigger.kind === "clock")
     return JSON.stringify([trigger.kind, trigger.rrule.trim(), trigger.timezone]);
+  if (trigger.kind === "script")
+    return JSON.stringify([
+      trigger.kind,
+      trigger.command.trim(),
+      trigger.intervalMs,
+      trigger.workingDirectory,
+    ]);
   const { sourceId, repositories, events, labels, actorClass } = trigger.filter;
   return JSON.stringify([trigger.kind, sourceId, repositories, events, labels, actorClass]);
 }
 
-/** A heartbeat continues its chat on a clock; an event trigger only starts new chats. */
+/** A heartbeat continues its chat on a clock or per script record; an event only starts new chats. */
 export function workbenchAutomationTriggerForKind(
   kind: AutomationExecutionKind,
   trigger: WorkbenchAutomationTriggerDraft,
@@ -134,7 +160,8 @@ export type WorkbenchAutomationDraftRequirement =
   | "schedule"
   | "condition"
   | "events"
-  | "workspace";
+  | "workspace"
+  | "script";
 
 function normalizeOptionalText(value: string): string | null {
   const normalized = value.trim();
@@ -371,6 +398,11 @@ export function resolveWorkbenchAutomationDraftMissingRequirements(
     if (!draft.projectId && !missingRequirements.includes("cwd")) missingRequirements.push("cwd");
     if (!draft.conditionText.trim()) missingRequirements.push("condition");
     if (!draft.trigger.filter.events.length) missingRequirements.push("events");
+  } else if (draft.trigger.kind === "script") {
+    // A script runs in a Project folder: a new chat's Project, or a heartbeat chat's.
+    if (draft.kind === "cron" && !draft.projectId && !missingRequirements.includes("cwd"))
+      missingRequirements.push("cwd");
+    if (!draft.trigger.command.trim()) missingRequirements.push("script");
   } else if (!hasAutomationRruleFrequency(draft.trigger.rrule.trim())) {
     missingRequirements.push("schedule");
   }
@@ -412,6 +444,11 @@ function formatWorkbenchAutomationDraftRequirementError(
       id: "workbench.workbenchAutomationDraft.frequencyRequired",
       defaultMessage: "Schedule RRULE must include FREQ.",
     });
+  if (requirement === "script")
+    return intl.formatMessage({
+      id: "workbench.workbenchAutomationDraft.scriptRequired",
+      defaultMessage: "Enter the script to run.",
+    });
   if (requirement === "thread")
     return intl.formatMessage({
       id: "workbench.workbenchAutomationDraft.chatRequired",
@@ -448,6 +485,14 @@ function formatWorkbenchAutomationDraftRequirementLabel(
       id: "workbench.workbenchAutomationDraft.chooseWorkspace",
       defaultMessage: "Choose one workspace",
     });
+  if (requirement === "script")
+    return intl.formatMessage(
+      {
+        id: "workbench.workbenchAutomationDraft.enterScript",
+        defaultMessage: "{position, select, initial {Enter a script} other {enter a script}}",
+      },
+      { position },
+    );
   if (requirement === "name")
     return intl.formatMessage(
       {
@@ -529,6 +574,28 @@ export function formatWorkbenchAutomationDraftSaveTooltip(input: {
   );
 }
 
+/**
+ * The trigger a draft saves. A script's chosen folder is sent only while it is still one of a new
+ * chat's folders; otherwise Core keeps the saved folder or uses the first one.
+ */
+function triggerInput(
+  trigger: WorkbenchAutomationTriggerDraft,
+  cwds: readonly string[] | null,
+): AutomationTriggerInput {
+  if (trigger.kind === "clock")
+    return { kind: "clock", rrule: trigger.rrule.trim(), timezone: trigger.timezone };
+  if (trigger.kind === "event") return { kind: "event", filter: cloneEventFilter(trigger.filter) };
+  const { workingDirectory } = trigger;
+  return {
+    kind: "script",
+    command: trigger.command.trim(),
+    intervalMs: trigger.intervalMs,
+    ...(workingDirectory && (cwds === null || cwds.includes(workingDirectory))
+      ? { workingDirectory }
+      : {}),
+  };
+}
+
 type DraftAutomationPayload = AutomationCreateInput & {
   status: AutomationStatus;
 };
@@ -560,10 +627,7 @@ function buildAutomationDraftPayload(
     ...(draft.scope ? { scope: draft.scope } : {}),
     ...(draft.ownerMemberId ? { ownerMemberId: draft.ownerMemberId } : {}),
     ...(draft.conditionText.trim() ? { conditionText: draft.conditionText.trim() } : {}),
-    trigger:
-      trigger.kind === "clock"
-        ? { kind: "clock", rrule: trigger.rrule.trim(), timezone: trigger.timezone }
-        : { kind: "event", filter: cloneEventFilter(trigger.filter) },
+    trigger: triggerInput(trigger, isHeartbeat ? null : draft.cwds),
     runbookPageId: draft.runbookPageId,
     name,
     prompt,

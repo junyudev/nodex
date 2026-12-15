@@ -200,6 +200,20 @@ export class CoreClientSeedAdapter implements ScenarioSeedPort {
     if (snapshot.value.kind !== "page_turn") throw new Error("Missing Page Turn");
     return snapshot.value.turn;
   }
+  async waitUntil(sessionId: string, at: number) {
+    await this.#agentCommand(sessionId, {
+      kind: "wait",
+      command: {
+        kind: "create",
+        wait_id: createUuidV7(),
+        condition: { kind: "time", at_ms: at },
+        label: new Date(at).toISOString(),
+        deadline_at_ms: at,
+        observation: { observed_at_ms: Date.now(), summary: "Scheduled" },
+      },
+    });
+  }
+
   async reportPageWork(input: Parameters<ScenarioSeedPort["reportPageWork"]>[0]) {
     const runId = createUuidV7();
     const runStartedAt = Date.now();
@@ -1457,12 +1471,8 @@ export class CoreClientSeedAdapter implements ScenarioSeedPort {
       inbox.holdAutomationDecision({
         leaseId: lease.lease_id,
         dispatchId: lease.dispatch_id,
-        purpose: "hold",
-        admission: null,
-        automationRevision: lease.automation_revision,
         scheduledFor: lease.scheduled_for_ms,
-        attempt: lease.attempt,
-        expiresAt: lease.expires_at_ms,
+        scriptRecords: [],
         definition: projectAutomation(definition),
       }),
     );

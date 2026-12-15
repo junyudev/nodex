@@ -26,6 +26,8 @@ export interface SidebarThreadRowLiveView {
   readonly running: boolean;
   /** No foreground Run, but delegated or background work is live or will resume the chat. */
   readonly background: boolean;
+  /** Nothing runs, but the chat holds a Wait Nodex will wake it from. */
+  readonly waiting: boolean;
   /** A side chat of the chat is at work, whether or not the row's glyph can show it. */
   readonly sideChatWorking: boolean;
   readonly needsAttention: boolean;
@@ -39,16 +41,19 @@ export interface SidebarThreadRowLiveView {
 }
 
 function withStatus(
-  view: Omit<SidebarThreadRowLiveView, "status" | "readback" | "approvalPrompt"> & {
+  view: Omit<SidebarThreadRowLiveView, "status" | "readback" | "approvalPrompt" | "waiting"> & {
     readonly readback?: string | null;
     readonly approvalPrompt?: string | null;
   },
 ): SidebarThreadRowLiveView {
+  const waiting =
+    view.item.wait != null && !view.needsAttention && !view.running && !view.background;
   return {
     ...view,
+    waiting,
     readback: view.readback ?? null,
     approvalPrompt: view.approvalPrompt ?? null,
-    status: resolveSidebarRowStatus({ ...view, unread: view.item.unread }),
+    status: resolveSidebarRowStatus({ ...view, waiting, unread: view.item.unread }),
   };
 }
 

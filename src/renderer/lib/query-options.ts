@@ -221,6 +221,15 @@ export function projectSessionStartQueryOptions(sessionId: string) {
   });
 }
 
+/** A chat's Waits; Core reads them for any reader of the chat. */
+export function projectSessionWaitsQueryOptions(sessionId: string) {
+  return queryOptions({
+    queryKey: queryKeys.projectSessions.waits(sessionId),
+    queryFn: () => invoke("project-sessions:waits", sessionId),
+    staleTime: 30_000,
+  });
+}
+
 export function commandKeymapStateQueryOptions() {
   return queryOptions({
     queryKey: queryKeys.settings.commandKeymap(),

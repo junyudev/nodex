@@ -1,4 +1,5 @@
 import { getIntl } from "@/lib/i18n";
+import { chatWaitPhrase } from "@/lib/chat-wait";
 import type { PageTurn, TurnReason } from "../../shared/page-turn";
 
 /** Who holds a Page's turn, as the reader reads it. Core decides the holder; this only names it. */
@@ -201,6 +202,9 @@ export function pageTurnPhrase(turn: PageTurn, holder: PageTurnHolder): PageTurn
               defaultMessage: "Waiting for another Page",
             }),
       );
+    // A Wait reads the same on the Page as on its chat's sidebar row.
+    case "waiting":
+      return actor.kind === "wait" ? quiet(chatWaitPhrase(actor)) : null;
     case "ready_to_start":
       return quiet(
         getIntl().formatMessage({

@@ -36,6 +36,21 @@ import {
 } from "./automation-history";
 import { useAutomationsNavigation } from "./automations-navigation";
 import { useAutomationFailureFix } from "./use-automation-failure-fix";
+import { openLink } from "@/lib/link-opening";
+
+/** Opens the page a script record links to, such as the issue it reported. */
+function RecordLink({ url }: { url: string }) {
+  const intl = useIntl();
+  return (
+    <button
+      type="button"
+      className="cursor-interaction text-xs text-token-text-secondary hover:text-token-foreground"
+      onClick={() => void openLink({ url, initiator: "automation_record" })}
+    >
+      {intl.formatMessage(COPY.openRecord)} ↗
+    </button>
+  );
+}
 
 const COPY = messageTable(
   defineMessages({
@@ -77,6 +92,10 @@ const COPY = messageTable(
     bannerPaused: {
       id: "automations.automationRunHistory.bannerPaused",
       defaultMessage: "It won’t start until this is fixed.",
+    },
+    openRecord: {
+      id: "automations.automationRunHistory.openRecord",
+      defaultMessage: "Open record",
     },
   }),
 );
@@ -414,6 +433,9 @@ function OccurrenceRow({
           <span className="opacity-0 group-hover/occurrence:opacity-100 group-focus-visible/occurrence:opacity-100">
             {intl.formatMessage(COPY.openChat)} ›
           </span>
+        ) : occurrence.record?.url ? (
+          // A row that opens nothing itself can link to its record.
+          <RecordLink url={occurrence.record.url} />
         ) : null}
       </span>
     </>
@@ -487,7 +509,12 @@ function FailureDetail({
   const showOpenChat = onOpenChat !== null && action?.fix !== "open_chat";
   return (
     <div className="flex flex-col gap-2 ps-[calc(0.25rem+8.25rem+4.75rem+1.5rem)] pe-3 pb-3 text-xs">
-      {facts.length > 0 ? <p className="text-token-text-secondary">{facts.join(" · ")}</p> : null}
+      {facts.length > 0 || occurrence.record?.url ? (
+        <p className="flex flex-wrap items-baseline gap-x-2 text-token-text-secondary">
+          {facts.length > 0 ? <span>{facts.join(" · ")}</span> : null}
+          {occurrence.record?.url ? <RecordLink url={occurrence.record.url} /> : null}
+        </p>
+      ) : null}
       {failure?.detail ? (
         <p className="line-clamp-3 font-mono text-[11px] break-words text-token-text-tertiary select-text">
           {failure.detail}

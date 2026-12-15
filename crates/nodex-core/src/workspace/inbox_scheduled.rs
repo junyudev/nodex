@@ -39,6 +39,19 @@ pub(in crate::workspace) fn hold_automation_decision(
         let lease = firing::hold_lease(connection, lease_id, milliseconds)?;
         let definition = firing::definition(connection, &lease.automation_id)?;
         if let Some(held) = firing::held(connection, &lease.automation_id)? {
+            if crate::automation::script::is_script_decision(connection, &lease.dispatch_id)? {
+                // A script record that arrived beside a waiting decision joins it.
+                crate::automation::script::absorb_pending(
+                    connection,
+                    &lease.dispatch_id,
+                    &held.dispatch_id,
+                    milliseconds,
+                )?;
+                firing::complete_hold(connection, &lease, milliseconds)?;
+                let mut effects = simple_effects("inbox_hold_scheduled", &now);
+                effects.page_ids.push(held.page_id);
+                return Ok(effects);
+            }
             connection.execute("UPDATE automation_decisions SET missed_count=missed_count+1,last_scheduled_for_ms=MAX(last_scheduled_for_ms,?2),updated_at_ms=?3 WHERE dispatch_id=?1",params![held.dispatch_id,lease.scheduled_for_ms,milliseconds])?;
             crate::automation::clock::attach_hold(
                 connection,
@@ -554,7 +567,18 @@ pub(crate) fn prepare_automation_run_pages(
         let attempt = format!("{dispatch}:{}", run.run_revision);
         let page = stable_uuid_v7(&run.run_id, "automation-page", &attempt);
         let document = stable_uuid_v7(&run.run_id, "automation-document", &attempt);
-        let title = title_markdown(&automation.name);
+        // A script record names the work it started.
+        let title = title_markdown(&match crate::automation::script::first_record(
+            connection, dispatch,
+        )?
+        .and_then(|record| record.title)
+        {
+            Some(record) => truncate_chars(
+                &format!("{} · {record}", automation.name),
+                MAX_GIVEN_TITLE_CHARS,
+            ),
+            None => automation.name.clone(),
+        });
         let body = text_paragraphs_markdown(&automation.prompt);
         let input = crate::library::page_genesis::PageGenesisInput {
             context,

@@ -18,6 +18,12 @@ const actor = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("agent"), assignee }),
   z.object({ kind: z.literal("page"), page_id: z.string(), key: z.string().nullable().optional() }),
   z.object({ kind: z.literal("queue"), position: z.number().int().positive() }),
+  z.object({
+    kind: z.literal("wait"),
+    wait_id: z.string(),
+    label: z.string(),
+    condition: z.enum(["checks", "review", "merge", "time", "script"]),
+  }),
   z.object({ kind: z.literal("none") }),
 ]);
 const schema = z.object({
@@ -40,6 +46,7 @@ const schema = z.object({
       "ready_to_start",
       "starting",
       "waiting_on_prerequisite",
+      "waiting",
     ])
     .nullable()
     .optional(),

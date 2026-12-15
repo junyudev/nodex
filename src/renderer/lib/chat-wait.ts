@@ -1,0 +1,101 @@
+import { defineMessage, getIntl, type MessageDescriptor } from "@/lib/i18n";
+import type { ChatWait } from "../../shared/chat-wait";
+
+type WaitWording = Pick<ChatWait, "label" | "condition">;
+
+const PHRASE = {
+  checks: defineMessage({ id: "lib.chatWait.checks", defaultMessage: "Waiting for CI on {what}" }),
+  review: defineMessage({
+    id: "lib.chatWait.review",
+    defaultMessage: "Waiting for a review on {what}",
+  }),
+  merge: defineMessage({ id: "lib.chatWait.merge", defaultMessage: "Waiting for {what} to merge" }),
+  for: defineMessage({ id: "lib.chatWait.for", defaultMessage: "Waiting for {what}" }),
+  until: defineMessage({ id: "lib.chatWait.until", defaultMessage: "Waiting until {time}" }),
+};
+
+const STOP = {
+  checks: defineMessage({
+    id: "lib.chatWait.stopChecks",
+    defaultMessage: "Stop waiting for CI on {what}",
+  }),
+  review: defineMessage({
+    id: "lib.chatWait.stopReview",
+    defaultMessage: "Stop waiting for a review on {what}",
+  }),
+  merge: defineMessage({
+    id: "lib.chatWait.stopMerge",
+    defaultMessage: "Stop waiting for {what} to merge",
+  }),
+  for: defineMessage({ id: "lib.chatWait.stopFor", defaultMessage: "Stop waiting for {what}" }),
+  until: defineMessage({
+    id: "lib.chatWait.stopUntil",
+    defaultMessage: "Stop waiting until {time}",
+  }),
+};
+
+/**
+ * What a chat waits for, in the words every surface uses: its sidebar row, its Page's Turn and
+ * Aerial view. A time Wait's label is its moment, shown in the reader's own clock.
+ */
+export function chatWaitPhrase(wait: WaitWording): string {
+  return wordWait(wait, PHRASE);
+}
+
+/** The name of the action that stops a Wait, such as "Stop waiting for CI on PR #374". */
+export function chatWaitStopLabel(wait: WaitWording): string {
+  return wordWait(wait, STOP);
+}
+
+/**
+ * Adds when Nodex wakes the chat whatever the condition does, such as "8 of 11 checks finished ·
+ * wakes by 15:05". A time Wait's moment is its deadline, which its phrase already names.
+ */
+export function chatWaitWakesBy(
+  lead: string | null,
+  wait: Pick<ChatWait, "condition" | "deadlineAtMs">,
+): string | null {
+  if (wait.condition === "time") return lead;
+  const intl = getIntl();
+  const time = formatWaitTime(wait.deadlineAtMs);
+  return lead
+    ? intl.formatMessage(
+        { id: "lib.chatWait.leadWakesBy", defaultMessage: "{lead} · wakes by {time}" },
+        { lead, time },
+      )
+    : intl.formatMessage(
+        { id: "lib.chatWait.wakesBy", defaultMessage: "Wakes by {time}" },
+        { time },
+      );
+}
+
+function wordWait(
+  wait: WaitWording,
+  messages: Readonly<Record<keyof typeof PHRASE, MessageDescriptor>>,
+): string {
+  const intl = getIntl();
+  if (wait.condition === "time") {
+    const at = Date.parse(wait.label);
+    if (Number.isFinite(at))
+      return intl.formatMessage(messages.until, { time: formatWaitTime(at) });
+  }
+  return intl.formatMessage(
+    wait.condition === "time" || wait.condition === "script"
+      ? messages.for
+      : messages[wait.condition],
+    { what: wait.label },
+  );
+}
+
+/** Today's times read as a time; later ones carry their day. */
+function formatWaitTime(at: number): string {
+  const intl = getIntl();
+  const sameDay = new Date(at).toDateString() === new Date().toDateString();
+  return sameDay
+    ? intl.formatTime(at, { hour: "numeric", minute: "2-digit" })
+    : intl.formatDate(at, {
+        weekday: "short",
+        hour: "numeric",
+        minute: "2-digit",
+      });
+}

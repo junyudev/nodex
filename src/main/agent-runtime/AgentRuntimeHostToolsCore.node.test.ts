@@ -13,6 +13,7 @@ import { hostToolTestServices } from "../app-tools/host-tools.test-support";
 import { CoreAuthority } from "../core-runtime/CoreAuthority";
 import type { ProjectWorkspaceRead, ProjectWorkspaceApplyInput } from "../core-client/types";
 import { CoreModules } from "../core-runtime/CoreModules";
+import { WaitObserver } from "../../host/waits/WaitObserver";
 import { AgentRuntimeApplication } from "./AgentRuntimeApplication";
 import { BrowserUseRuntime } from "../host-runtime/BrowserUseRuntime";
 import { ComputerUseRuntime } from "../host-runtime/ComputerUseRuntime";
@@ -120,6 +121,10 @@ test("decision runs assess events and active work chats reply to the GitHub requ
               Effect.tryPromise(() => client.workspaceApply(input)),
           },
         } as never),
+        Layer.succeed(WaitObserver, {
+          observe: () =>
+            Effect.succeed({ probe: { kind: "pending" as const }, summary: "Scheduled" }),
+        }),
         Layer.mock(AgentRuntimeApplication, { runOutcome: () => Effect.succeed(null) } as never),
       );
       const call = (
@@ -303,6 +308,30 @@ test("decision runs assess events and active work chats reply to the GitHub requ
         run_id: work.turnId,
         driver: "codex",
         label: "Codex",
+      });
+      // An exact time survives tool admission and Core persistence, even off a minute boundary.
+      const at = new Date(Date.now() + 123_456).toISOString();
+      const registration = { at, idempotencyKey: "scheduled-check" };
+      const waiting = await call("wait_for", registration, work);
+      expect(waiting, JSON.stringify(waiting)).toMatchObject({
+        structuredContent: { waiting: true, until: at },
+      });
+      const waitId = waiting.structuredContent?.waitId;
+      // A new tool call after a lost reply must recover the same registration.
+      expect(await call("wait_for", registration, work)).toMatchObject({
+        structuredContent: { waiting: true, waitId, until: at },
+      });
+      const sessionWaits = () =>
+        client.workspaceRead({
+          kind: "waits",
+          read: { kind: "session", session_id: workSessionId },
+        });
+      expect(await sessionWaits()).toMatchObject({
+        value: { value: { live: [{ id: waitId, deadline_at_ms: Date.parse(at) }] } },
+      });
+      await call("cancel_wait", { waitId }, work);
+      expect(await sessionWaits()).toMatchObject({
+        value: { value: { live: [], ended: [{ id: waitId, state: "canceled" }] } },
       });
       const reply = await call(
         "reply_to_origin",

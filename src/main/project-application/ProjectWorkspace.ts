@@ -18,7 +18,11 @@ import * as Semaphore from "effect/Semaphore";
 
 import type { CodexExecutionProfile } from "../../shared/codex-execution-profile";
 import { homeScopeFilterKey } from "../../shared/home-scope";
-import { ProjectSessionClaimDraftCommandSchema } from "../../shared/schemas/project-session-commands";
+import {
+  ProjectSessionClaimDraftCommandSchema,
+  ProjectSessionWaitCancelCommandSchema,
+} from "../../shared/schemas/project-session-commands";
+import { sessionWaitsFromCore, type SessionWaits } from "../../shared/chat-wait";
 import {
   PageChatActivitySummaryInputSchema,
   SessionLinkedPageSummaryInputSchema,
@@ -78,6 +82,7 @@ import type {
   ProjectSessionSettledCommandInput,
   ProjectSessionsSettleIdleCommandInput,
   ProjectSessionSnoozeCommandInput,
+  ProjectSessionWaitCancelCommandInput,
   ProjectSessionOpenedCommandInput,
   ProjectSessionUpdateCommandInput,
   BuiltinSidebarReorderCommandInput,
@@ -335,6 +340,12 @@ export interface ProjectWorkspaceService {
     sourceSessionId: string,
     input?: SessionSideChatWindowInput,
   ) => ProjectWorkspaceEffect<SessionSideChatWindow>;
+  /** A chat's live Waits and its most recently ended ones, as any reader of the chat sees them. */
+  readonly readSessionWaits: (sessionId: string) => ProjectWorkspaceEffect<SessionWaits>;
+  /** Stops one of a chat's Waits without waking it, for a person who may manage the chat. */
+  readonly cancelSessionWait: (
+    command: ProjectSessionWaitCancelCommandInput,
+  ) => ProjectWorkspaceEffect<ProjectWorkspaceCommandResult<void>>;
   readonly getProjectSession: (sessionId: string) => ProjectWorkspaceEffect<ProjectSession | null>;
   readonly updateProjectSession: (
     command: ProjectSessionUpdateCommandInput,
@@ -1868,8 +1879,36 @@ export const make: Effect.Effect<ProjectWorkspaceService, never, CoreModules | S
         retryable: start.retryable,
       };
     });
+    const readSessionWaits = Effect.fn("ProjectWorkspace.readSessionWaits")(function* (
+      sessionId: string,
+    ) {
+      const snapshot = yield* read("session.waits.read", {
+        kind: "waits",
+        read: { kind: "session", session_id: sessionId },
+      });
+      return yield* evaluate("session.waits.read", () => {
+        const { value } = expectVariant(snapshot, "waits");
+        if (value.kind !== "session") throw new Error(`Core returned ${value.kind} for chat Waits`);
+        return sessionWaitsFromCore(value);
+      });
+    });
+    const cancelSessionWait = Effect.fn("ProjectWorkspace.cancelSessionWait")(function* (
+      command: ProjectSessionWaitCancelCommandInput,
+    ) {
+      const { operationId, payload } = yield* evaluate("session.wait.cancel.validate", () =>
+        ProjectSessionWaitCancelCommandSchema.parse(command),
+      );
+      // Core checks that the requesting Member may manage the Wait's chat.
+      const applied = yield* applyWithId("session.wait.cancel", operationId, {
+        kind: "wait",
+        command: { kind: "cancel", wait_id: payload.waitId },
+      });
+      return { value: undefined, apply: applied };
+    });
     const service = ProjectWorkspace.of({
       readSessionStart,
+      readSessionWaits,
+      cancelSessionWait,
       setProjectSessionSnooze,
       unreadChatCount: read("session.unread.count", { kind: "unread_chat_count" }).pipe(
         Effect.map((snapshot) => expectVariant(snapshot, "unread_chat_count").count),

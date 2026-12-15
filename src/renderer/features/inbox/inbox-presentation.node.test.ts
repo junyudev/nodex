@@ -1132,7 +1132,7 @@ describe("tidy moves", () => {
   });
   const turn = (
     pageId: string,
-    reason: "review" | "reply" | "question" | "ready_to_start" | "approval",
+    reason: "review" | "reply" | "question" | "ready_to_start" | "approval" | "failed",
     action: NonNullable<NonNullable<InboxItem["turn"]>["advice"]>["action"],
     adviceEpisode = "episode",
   ): InboxItem => ({
@@ -1202,9 +1202,12 @@ describe("tidy moves", () => {
     expect(
       inboxConfirmableMove(turn("t", "review", { type: "accept" }, "earlier"), NOW),
     ).toBeNull();
-    // Accept finishes reviewed work only; start begins ready work only.
+    // Accept finishes reviewed work only; start begins ready work only; settle rests a chat
+    // that only stopped.
     expect(inboxConfirmableMove(turn("t", "question", { type: "accept" }), NOW)).toBeNull();
     expect(inboxConfirmableMove(turn("t", "review", { type: "start" }), NOW)).toBeNull();
+    expect(inboxConfirmableMove(turn("t", "failed", { type: "settle" }), NOW)?.verb).toBe("settle");
+    expect(inboxConfirmableMove(turn("t", "review", { type: "settle" }), NOW)).toBeNull();
     // Advice that leaves the move to the reader confirms nothing.
     expect(inboxConfirmableMove(turn("t", "approval", null), NOW)).toBeNull();
   });

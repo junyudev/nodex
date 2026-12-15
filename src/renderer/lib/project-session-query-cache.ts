@@ -71,6 +71,7 @@ export function projectSessionToSummary(session: ProjectSession): ProjectSession
     snoozedAt: session.snoozedAt ?? null,
     wokeAt: session.wokeAt ?? null,
     pageTurn: session.pageTurn,
+    wait: session.wait ?? null,
     settledAt: session.settledAt ?? null,
     ...(session.attentionAt === undefined ? {} : { attentionAt: session.attentionAt }),
     canManage: session.canManage,
@@ -764,11 +765,15 @@ export async function invalidateProjectSessionScope(
         queryKey: queryKeys.projectSessions.start(id),
         exact: true,
       });
+      void client.invalidateQueries({
+        queryKey: queryKeys.projectSessions.waits(id),
+        exact: true,
+      });
     }
   }
 
   if (everyId) {
-    for (const family of ["detail", "start"]) {
+    for (const family of ["detail", "start", "waits"]) {
       void client.invalidateQueries({ queryKey: [...queryKeys.projectSessions.all(), family] });
     }
     void client.invalidateQueries({ queryKey: queryKeys.agentRuntime.memberActionsAll() });

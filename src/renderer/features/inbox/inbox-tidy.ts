@@ -1,8 +1,9 @@
-import type {
-  InboxItem,
-  InboxProposal,
-  InboxTurnAdvice,
-  InboxTurnDecision,
+import {
+  isSettleableTurnReason,
+  type InboxItem,
+  type InboxProposal,
+  type InboxTurnAdvice,
+  type InboxTurnDecision,
 } from "../../../shared/inbox";
 import { defineMessages } from "@/lib/i18n";
 import type { IntlShape, MessageDescriptor } from "@/lib/i18n";
@@ -25,6 +26,7 @@ export type InboxMoveVerb =
   | "save_to_notes"
   | "move"
   | "mark_done"
+  | "settle"
   | "snooze";
 
 /** The order the breakdown reads in: work that starts, then replies, then filing. */
@@ -42,6 +44,7 @@ const VERB_ORDER: readonly InboxMoveVerb[] = [
   "save_to_notes",
   "move",
   "mark_done",
+  "settle",
   "snooze",
 ];
 
@@ -91,6 +94,8 @@ export const inboxTurnDecisionOf = (advice: InboxTurnAdvice): InboxTurnDecision 
       return { type: "accept" };
     case "start":
       return { type: "start" };
+    case "settle":
+      return { type: "settle" };
     case "snooze":
       return { type: "snooze", until: action.snoozed_until };
   }
@@ -168,9 +173,16 @@ export function inboxConfirmableMove(item: InboxItem, nowMs: number): InboxConfi
         decision,
         verb: "snooze",
       };
-    // Advice names no Settle.
     case "settle":
-      return null;
+      if (!isSettleableTurnReason(reason) || !item.turn.active_chat) return null;
+      return {
+        kind: "turn",
+        item,
+        advice,
+        episode: item.turn.turn.episode,
+        decision,
+        verb: "settle",
+      };
   }
 }
 
@@ -257,6 +269,10 @@ const MOVE_MESSAGES = defineMessages({
   mark_done: {
     id: "inbox.inboxTidy.moveMarkDone",
     defaultMessage: "{count, plural, one {Mark one done} other {Mark # done}}",
+  },
+  settle: {
+    id: "inbox.inboxTidy.moveSettle",
+    defaultMessage: "{count, plural, one {Settle a chat} other {Settle # chats}}",
   },
   snooze: {
     id: "inbox.inboxTidy.moveSnooze",

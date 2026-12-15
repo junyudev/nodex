@@ -13,7 +13,11 @@ import type {
 } from "../../thread-stage-types";
 import { CodexShimmerText } from "../shared/codex-shimmer-text";
 import { TerminalAnsiText } from "../shared/tools/terminal-ansi-text";
-import { ThreadSummaryPanelRow } from "./thread-summary-panel-row";
+import {
+  THREAD_SUMMARY_PANEL_ICON_BUTTON_CLASS_NAME,
+  ThreadSummaryPanelRow,
+  ThreadSummaryPanelStopButton,
+} from "./thread-summary-panel-row";
 import {
   ThreadSummaryPanelCountBadge,
   ThreadSummaryPanelSection,
@@ -255,28 +259,20 @@ function BackgroundTaskRow({
         trailingVisible
         actions={
           stopping || !task.stoppable || !task.canStop || !background.stop ? undefined : (
-            <NodexTooltip
-              tooltipContent={intl.formatMessage({
+            <ThreadSummaryPanelStopButton
+              tooltip={intl.formatMessage({
                 id: "conversation.threadSummaryBackgroundSection.stop",
                 defaultMessage: "Stop",
               })}
-              side="top"
-            >
-              <button
-                type="button"
-                aria-label={intl.formatMessage(
-                  {
-                    id: "conversation.threadSummaryBackgroundSection.stopTask",
-                    defaultMessage: "Stop {name}",
-                  },
-                  { name: task.label },
-                )}
-                className={HEADER_ICON_BUTTON_CLASS_NAME}
-                onClick={onStop}
-              >
-                <StopIcon className="size-3" />
-              </button>
-            </NodexTooltip>
+              label={intl.formatMessage(
+                {
+                  id: "conversation.threadSummaryBackgroundSection.stopTask",
+                  defaultMessage: "Stop {name}",
+                },
+                { name: task.label },
+              )}
+              onClick={onStop}
+            />
           )
         }
       />
@@ -286,9 +282,6 @@ function BackgroundTaskRow({
     </>
   );
 }
-
-const HEADER_ICON_BUTTON_CLASS_NAME =
-  "flex size-6 shrink-0 cursor-interaction items-center justify-center rounded-sm text-token-text-tertiary hover:bg-token-list-hover-background hover:text-token-foreground focus-visible:outline-2 focus-visible:outline-offset-[-2px]";
 
 /**
  * Background work the conversation's Agents left running, with each task's name, age and
@@ -372,7 +365,7 @@ export function ThreadSummaryBackgroundSection({
                     id: "conversation.threadSummaryBackgroundSection.viewAllProcesses",
                     defaultMessage: "View all processes",
                   })}
-                  className={HEADER_ICON_BUTTON_CLASS_NAME}
+                  className={THREAD_SUMMARY_PANEL_ICON_BUTTON_CLASS_NAME}
                   onClick={openAll}
                 >
                   <ListTree className="icon-xs" aria-hidden="true" />

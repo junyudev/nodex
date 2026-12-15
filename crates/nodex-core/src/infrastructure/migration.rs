@@ -585,6 +585,11 @@ const MIGRATION_STEPS: &[MigrationStep] = &[
         to_revision: 233,
         apply: migrate_v232_to_v233,
     },
+    MigrationStep {
+        from_revision: 233,
+        to_revision: 234,
+        apply: migrate_v233_to_v234,
+    },
 ];
 
 fn resolve_migration_path(
@@ -2996,6 +3001,21 @@ fn migrate_inline_color_projections(
     Ok(())
 }
 
+fn migrate_v233_to_v234(
+    connection: &Connection,
+    context: &MigrationContext,
+) -> Result<(), StoreError> {
+    connection.execute_batch(include_str!("../../schema/migrations/v233_to_v234.sql"))?;
+    connection.execute(
+        "INSERT INTO core_store_migration_history(source_revision,target_revision,source_schema_fingerprint,target_schema_fingerprint,backup_name,completed_at_unix_ms,evidence_json) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        params![context.source_revision, context.target_revision, context.source_schema_fingerprint,
+            context.target_schema_fingerprint, context.backup_name, context.completed_at_unix_ms,
+            r#"{"turn_settle_decisions":true,"chat_waits":true,"automation_script_triggers":true}"#],
+    )?;
+    connection.pragma_update(None, "user_version", context.target_revision)?;
+    Ok(())
+}
+
 fn migrate_v232_to_v233(
     connection: &Connection,
     context: &MigrationContext,
@@ -4759,10 +4779,36 @@ fn finish_current_inbox_capture_columns(connection: &Connection) -> Result<(), S
     Ok(())
 }
 
+/// Match the rebuild transaction for fixtures that also run on a fresh writer.
+/// Otherwise SQLite rewrites child references when the parent table is renamed.
+#[cfg(test)]
+fn rewind_tables(connection: &Connection, scripts: &[&str]) -> Result<(), StoreError> {
+    let foreign_keys: bool =
+        connection.pragma_query_value(None, "foreign_keys", |row| row.get(0))?;
+    let legacy_alter: bool =
+        connection.pragma_query_value(None, "legacy_alter_table", |row| row.get(0))?;
+    connection.pragma_update(None, "foreign_keys", false)?;
+    let result = scripts
+        .iter()
+        .try_for_each(|sql| connection.execute_batch(sql));
+    let restore_legacy = connection.pragma_update(None, "legacy_alter_table", legacy_alter);
+    let restore_keys = connection.pragma_update(None, "foreign_keys", foreign_keys);
+    result?;
+    restore_legacy?;
+    restore_keys?;
+    Ok(())
+}
+
+/// Rewinds the current schema to v232.
 #[cfg(test)]
 fn rewind_inbox_turn_settlement_to_v232(connection: &Connection) -> Result<(), StoreError> {
-    connection.execute_batch(include_str!("../../tests/fixtures/rewind-v233-to-v232.sql"))?;
-    Ok(())
+    rewind_tables(
+        connection,
+        &[
+            include_str!("../../tests/fixtures/rewind-v234-to-v233.sql"),
+            include_str!("../../tests/fixtures/rewind-v233-to-v232.sql"),
+        ],
+    )
 }
 
 /// Rewinds the current schema to v229.
@@ -4775,14 +4821,13 @@ fn rewind_current_to_v229(connection: &Connection) -> Result<(), StoreError> {
 /// Rewinds a v231 or v232 schema to v229.
 #[cfg(test)]
 fn rewind_inbox_tidy_to_v229(connection: &Connection) -> Result<(), StoreError> {
-    let foreign_keys =
-        connection.query_row("PRAGMA foreign_keys", [], |row| row.get::<_, bool>(0))?;
-    connection.pragma_update(None, "foreign_keys", false)?;
-    connection.execute_batch(include_str!("../../tests/fixtures/rewind-v231-to-v230.sql"))?;
-    let result =
-        connection.execute_batch(include_str!("../../tests/fixtures/rewind-v230-to-v229.sql"));
-    connection.pragma_update(None, "foreign_keys", foreign_keys)?;
-    Ok(result?)
+    rewind_tables(
+        connection,
+        &[
+            include_str!("../../tests/fixtures/rewind-v231-to-v230.sql"),
+            include_str!("../../tests/fixtures/rewind-v230-to-v229.sql"),
+        ],
+    )
 }
 
 #[cfg(test)]
@@ -9832,6 +9877,54 @@ mod tests {
     }
 
     #[test]
+    fn script_trigger_migration_keeps_v233_automations_and_admits_script_records() {
+        let profile = tempdir().unwrap();
+        let mut c = open_writer(&profile.path().join("nodex.db")).unwrap();
+        prepare_profile_store(&mut c, profile.path()).unwrap();
+        with_schema_rebuild_transaction(&mut c, |c| {
+            c.execute_batch(include_str!("../../tests/fixtures/rewind-v234-to-v233.sql"))?;
+            c.pragma_update(None, "user_version", 233)?;
+            validate_schema_identity(c, 233)
+        })
+        .unwrap();
+        c.execute_batch(ONE_SPACE).unwrap();
+        c.execute_batch(r#"
+          UPDATE libraries SET space_kind='team' WHERE id='own-space';
+          INSERT INTO members(id,library_id,display_name,lifecycle,role) VALUES('owner','own-space','Owner','active','owner');
+          INSERT INTO automations(automation_id,kind,status,name,rrule,created_at,updated_at,owner_member_id,condition_text,timezone,jitter_salt,trigger_kind,next_run_at,schedule_revision)
+          VALUES('clock','cron','ACTIVE','Clock','FREQ=DAILY',1,1,'owner','Clock','UTC','salt','clock',5,3);
+          INSERT INTO automation_decisions(dispatch_id,automation_id,automation_name,status,trigger,first_scheduled_for_ms,last_scheduled_for_ms,hold_basis_json,created_at_ms,updated_at_ms,waiting_in_inbox,actor_json)
+          VALUES('due','clock','Clock','completed','schedule',1,1,'{}',1,2,0,json_object('type','service','kind','automations'));
+        "#).unwrap();
+        let prepared = prepare_profile_store(&mut c, profile.path()).unwrap();
+        assert_eq!(prepared.migrated_from_version, Some(233));
+        validate_schema_identity(&c, CURRENT_STORE_REVISION).unwrap();
+        let kept: (String, i64, i64, String) = c
+            .query_row(
+                "SELECT a.trigger_kind,a.next_run_at,a.schedule_revision,d.status FROM automations a JOIN automation_decisions d USING(automation_id)",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(kept, ("clock".into(), 5, 3, "completed".into()));
+        c.execute_batch(r#"
+          INSERT INTO automations(automation_id,kind,status,name,created_at,updated_at,owner_member_id,condition_text,trigger_kind,script_command,script_interval_ms,script_working_directory)
+          VALUES('script','cron','ACTIVE','Script',1,1,'owner','','script','scripts/check.sh',60000,'/workspace');
+          INSERT INTO automation_decisions(dispatch_id,automation_id,status,trigger,first_scheduled_for_ms,last_scheduled_for_ms,hold_basis_json,created_at_ms,updated_at_ms,actor_json)
+          VALUES('record','script','completed','script',1,1,'{}',1,1,json_object('type','service','kind','automations'));
+        "#).unwrap();
+        assert!(
+            c.execute(
+                "INSERT INTO automations(automation_id,kind,status,name,created_at,updated_at,owner_member_id,condition_text,trigger_kind,rrule,timezone,jitter_salt,script_command,script_interval_ms,script_working_directory)
+                 VALUES('mixed','cron','ACTIVE','Mixed',1,1,'owner','','clock','FREQ=DAILY','UTC','salt','true',60000,'/workspace')",
+                [],
+            )
+            .is_err(),
+            "a clock trigger cannot carry a script"
+        );
+    }
+
+    #[test]
     fn automation_occurrences_migrate_v230_history_and_frozen_policy() {
         let profile = tempdir().unwrap();
         let mut c = open_writer(&profile.path().join("nodex.db")).unwrap();
@@ -9954,7 +10047,8 @@ mod tests {
                 (229, 230),
                 (230, 231),
                 (231, 232),
-                (232, 233)
+                (232, 233),
+                (233, 234)
             ]
         );
     }

@@ -27,6 +27,12 @@ pub(in crate::workspace) fn accept_reason(reason: Option<TurnReason>) -> bool {
     matches!(reason, Some(TurnReason::Review | TurnReason::Reply))
 }
 
+/// Turns that only say the Page's Active chat stopped: settling the chat answers them. The
+/// Agent's explicit asks and reports wait for their own decisions.
+pub(in crate::workspace) fn settle_reason(reason: Option<TurnReason>) -> bool {
+    matches!(reason, Some(TurnReason::Reply | TurnReason::Failed))
+}
+
 pub(super) fn advisable(reason: Option<TurnReason>) -> bool {
     reply_reason(reason) || reason == Some(TurnReason::ReadyToStart)
 }
@@ -156,14 +162,16 @@ pub(super) fn settle(
         if !live {
             continue;
         }
-        if matches!(item.action, Some(InboxTurnAdviceAction::Reply { .. }))
-            && !connection.query_row(
+        if matches!(
+            item.action,
+            Some(InboxTurnAdviceAction::Reply { .. } | InboxTurnAdviceAction::Settle)
+        ) && !connection.query_row(
                 "SELECT EXISTS(SELECT 1 FROM page_active_chats active
                  JOIN project_sessions session ON session.id=active.session_id AND session.archived=0
                  WHERE active.page_id=?1)", [&item.page_id], |r| r.get::<_,bool>(0),
             )?
         {
-            return Err(invalid("A reply needs an active chat"));
+            return Err(invalid("A reply or settlement needs an active chat"));
         }
         let action = validate_action(input, item.action.as_ref(), now)?;
         let summary = bounded_text("summary", &item.summary, MAX_SUMMARY_CHARS)?;
@@ -220,6 +228,7 @@ fn validate_action(
         }
         Accept if accept_reason(reason) => action.clone(),
         Start if reason == Some(TurnReason::ReadyToStart) => action.clone(),
+        Settle if settle_reason(reason) && input.active_chat.is_some() => action.clone(),
         Snooze { snoozed_until } => {
             let until = snooze::normalize_time(snoozed_until)?;
             if until <= snooze::normalize_time(now)? {

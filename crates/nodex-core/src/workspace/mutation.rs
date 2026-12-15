@@ -258,6 +258,9 @@ pub(super) fn apply(
                 && !matches!(command, nodex_core_contracts::sources::SourceCommand::ReplyToOrigin { .. }) {
                 super::sources::authorize(transaction, &context, &library_id, command)?;
             }
+            if let ProjectWorkspaceIntent::Wait { command } = &request.intent {
+                super::waits::authorize(&context, command)?;
+            }
             super::automation_assessment::authorize(transaction, &library_id, &context, &request.intent)?;
             let admitted_intent = super::agent_command::admit(
                 transaction,
@@ -275,6 +278,11 @@ pub(super) fn apply(
             if let ProjectWorkspaceIntent::AgentCommand{intent,..}=&mut capture_intent
                 && let ProjectWorkspaceIntent::Source{command:nodex_core_contracts::sources::SourceCommand::FollowThread{thread,..}}=intent.as_mut() {
                     thread.title.clear();thread.state.clear();thread.head=None;thread.draft=false;thread.observation_revision=0;thread.observations.clear();
+                }
+            // A retried wait_for observes the condition again and measures its deadline anew.
+            if let ProjectWorkspaceIntent::AgentCommand{intent,..}=&mut capture_intent
+                && let ProjectWorkspaceIntent::Wait{command:nodex_core_contracts::waits::WaitCommand::Create{deadline_at_ms,observation,..}}=intent.as_mut() {
+                    *deadline_at_ms=0;observation.observed_at_ms=0;observation.summary.clear();
                 }
             if let ProjectWorkspaceIntent::ReplyToPageTurn { dispatch, .. } = &mut capture_intent { *dispatch=None; }
             if let ProjectWorkspaceIntent::SendInboxMessage { start: Some(start), .. } = &mut capture_intent {
@@ -553,6 +561,7 @@ pub(super) fn apply(
                 ProjectWorkspaceIntent::AgentCommand { .. } => {
                     Err(internal("Nested Agent Workspace command was not rejected"))
                 }
+                ProjectWorkspaceIntent::Wait { command } => super::waits::apply(transaction, &context, &library_id, super::waits::WaitReceiptIdentity { epoch: &store_epoch, operation: &request.operation_id, hash: &request_hash }, command, agent_provenance),
                 ProjectWorkspaceIntent::CreateProject {
                     project_id,
                     name,
