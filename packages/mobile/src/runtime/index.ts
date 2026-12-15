@@ -57,6 +57,8 @@ export const startChat = (input: Parameters<MobileRuntime["startChat"]>[0]) =>
 export const fetchChatItem = (sessionId: string, itemId: string) =>
   getRuntime().fetchChatItem(sessionId, itemId);
 export const markChatRead = (sessionId: string) => getRuntime().chats.markChatRead(sessionId);
+export const setChatSettled = (hostId: string, sessionId: string, settled: boolean) =>
+  getRuntime().setChatSettled(hostId, sessionId, settled);
 export const setChatArchived = (sessionId: string, archived: boolean) =>
   getRuntime().setChatArchived(sessionId, archived);
 

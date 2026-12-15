@@ -35,7 +35,7 @@ export type InboxRow =
   | { type: "pending"; capture: PendingCapture };
 
 export type InboxFilter = MobileParams<"inbox.window">["filter"];
-export type ChatListInput = { query?: string; projectId?: string | null; archived?: boolean };
+export type ChatListInput = Pick<MobileParams<"chats.list">, "query" | "projectId" | "shelf">;
 type Page<Item> = { items: Item[]; nextCursor: string | null };
 type ListState<Item> = { items: Item[]; loading: boolean; hasMore: boolean; error: string | null };
 
@@ -401,14 +401,14 @@ export const makeLists = Effect.gen(function* () {
     }),
     chats: Effect.fnUntraced(function* (
       hostId: string | null,
-      { query, projectId, archived }: ChatListInput,
+      { query, projectId, shelf = "open" }: ChatListInput,
     ) {
       const key = JSON.stringify([
         "chats",
         hostId,
         query || "",
         projectId === undefined ? [] : projectId,
-        !!archived,
+        shelf,
       ]);
       const existing = chatLists.get(key);
       if (existing) return existing;
@@ -423,7 +423,7 @@ export const makeLists = Effect.gen(function* () {
           const page = yield* connection.rpc.request("chats.list", {
             query,
             projectId,
-            archived,
+            shelf,
             after,
           });
           for (const item of page.items) {

@@ -98,6 +98,7 @@ export class ChatSearch extends Context.Service<
     readonly rankSessionIds: (input: {
       readonly query: string;
       readonly archived: boolean;
+      readonly lifecycle?: "open" | "settled";
       readonly projectId?: string | null;
     }) => Effect.Effect<readonly string[], ChatSearchError>;
     readonly search: (input: ChatSearchInput) => Effect.Effect<ChatSearchResult, ChatSearchError>;
@@ -181,10 +182,13 @@ export const make = Effect.gen(function* () {
   const placement = Effect.fn("ChatSearch.placement")(function* (
     after: string | null,
     archived: boolean,
+    lifecycle?: "open" | "settled",
   ) {
     const response = yield* core.workspace.read({
       kind: "session_window",
       archived,
+      lifecycle,
+      exclude_drafts: lifecycle ? true : undefined,
       order: "conversation",
       window: { first: 100, after },
     });
@@ -250,7 +254,11 @@ export const make = Effect.gen(function* () {
   });
 
   const readCatalog = Effect.fn("ChatSearch.catalog")(
-    function* (archived: boolean, maxEntries: number = CHAT_CATALOG_MAX_ENTRIES) {
+    function* (
+      archived: boolean,
+      maxEntries: number = CHAT_CATALOG_MAX_ENTRIES,
+      lifecycle?: "open" | "settled",
+    ) {
       const entries = new Map<string, ChatCatalogItem>();
       let after: string | null = null;
       const cursors = new Set<string>();
@@ -260,6 +268,7 @@ export const make = Effect.gen(function* () {
         const page: Effect.Success<ReturnType<typeof placement>> = yield* placement(
           after,
           archived,
+          lifecycle,
         );
         pending.push(...page.items);
         after = page.next_cursor ?? null;
@@ -568,19 +577,23 @@ export const make = Effect.gen(function* () {
   });
   const rankSessionIds: ChatSearch["Service"]["rankSessionIds"] = (input) =>
     Effect.gen(function* () {
-      const { source } = input.archived
-        ? {
-            source: inline(
-              yield* readCatalog(
-                true,
-                (yield* member) ? MEMBER_CHAT_CATALOG_MAX_ENTRIES : undefined,
+      // Narrow the reader’s catalog before ranking and cutting search pages.
+      const { lifecycle, ...request } = input;
+      const { source } =
+        input.archived || lifecycle
+          ? {
+              source: inline(
+                yield* readCatalog(
+                  input.archived,
+                  (yield* member) ? MEMBER_CHAT_CATALOG_MAX_ENTRIES : undefined,
+                  lifecycle,
+                ),
               ),
-            ),
-          }
-        : yield* admittedCatalog();
+            }
+          : yield* admittedCatalog();
       const now = yield* Effect.clockWith((clock) => clock.currentTimeMillis);
       return yield* engine
-        .rankSessionIds({ catalog: source, ...input, now })
+        .rankSessionIds({ catalog: source, ...request, now })
         .pipe(Effect.mapError((cause) => failure("search", cause)));
     });
   return ChatSearch.of({ search, searchMessages, rankSessionIds });

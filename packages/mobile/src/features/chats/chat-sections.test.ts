@@ -16,6 +16,7 @@ const chat = (sessionId: string, overrides: Partial<ChatSummary> = {}): ChatSumm
   unread: false,
   pinned: false,
   archived: false,
+  settledAt: null,
   activityAt: null,
   canSend: true,
   canManage: true,
@@ -74,7 +75,7 @@ describe("chatListRows", () => {
       chat("stale-ask", { archived: true, status: "waiting", pendingRequestCount: 1 }),
     ];
     expect(
-      chatListRows(archived, { archived: true }).map((row) =>
+      chatListRows(archived, "archived").map((row) =>
         row.type === "chat" ? row.chat.sessionId : `#${row.id}`,
       ),
     ).toEqual(["old", "stale-run", "stale-ask"]);

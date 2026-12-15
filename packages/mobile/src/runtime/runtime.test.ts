@@ -898,6 +898,7 @@ function snapshot(
       sendBlockedReason: null,
       stopBlockedReason: null,
       archived: false,
+      settledAt: null,
       canManage: true,
     },
   };
@@ -1739,6 +1740,58 @@ it("shows the scoped Snoozed count and preserves the Host's order across pages",
   detachInbox();
 });
 
+it("keeps search results on their own shelf and cannot undo across Spaces", async () => {
+  const { runtime, saved, host } = await setup();
+  let settledAt: number | null = null;
+  host.onRequest = ({ m, p }, reply) => {
+    if (m === "chat.setSettled") {
+      settledAt = (p as MobileParams<"chat.setSettled">).settled ? Date.now() : null;
+      reply({});
+      return;
+    }
+    const { shelf } = p as MobileParams<"chats.list">;
+    const item = {
+      sessionId: "chat",
+      title: "Draft",
+      preview: "",
+      projectId: null,
+      projectName: null,
+      agentLabel: null,
+      status: "idle",
+      pendingRequestCount: 0,
+      attention: null,
+      unread: false,
+      pinned: false,
+      settledAt,
+      archived: false,
+      activityAt: null,
+      canSend: true,
+      canManage: false,
+    };
+    reply({
+      items: (shelf === "settled") === (settledAt !== null) ? [item] : [],
+      nextCursor: null,
+    });
+  };
+  const open = runtime.lists.chats(saved.hostId, { query: "draft" });
+  const settled = runtime.lists.chats(saved.hostId, { query: "draft", shelf: "settled" });
+  const detach = [open.attach(), settled.attach()];
+  await tick();
+  expect(open.store.getState().items).toHaveLength(1);
+  expect(settled.store.getState().items).toHaveLength(0);
+  await runtime.setChatSettled(saved.hostId, "chat", true);
+  await tick(60);
+  expect(open.store.getState().items).toHaveLength(0);
+  expect(settled.store.getState().items[0]?.settledAt).toEqual(expect.any(Number));
+  await expect(runtime.setChatSettled("another-space", "chat", false)).rejects.toThrow();
+  expect(params(host, "chat.setSettled")).toHaveLength(1);
+  await runtime.setChatSettled(saved.hostId, "chat", false);
+  await tick(60);
+  expect(open.store.getState().items).toHaveLength(1);
+  expect(settled.store.getState().items).toHaveLength(0);
+  for (const stop of detach) stop();
+});
+
 it("updates chat activity in place and accepts list order on refresh", async () => {
   const { host, runtime, saved } = await setup();
   const summary = (sessionId: string) => ({
@@ -1753,6 +1806,7 @@ it("updates chat activity in place and accepts list order on refresh", async () 
     attention: null,
     unread: false,
     pinned: false,
+    settledAt: null,
     archived: false,
     activityAt: null,
     canSend: true,
@@ -1802,6 +1856,7 @@ it("lists archived chats apart and brings a restored one back to the rest", asyn
     attention: null,
     unread: false,
     pinned: false,
+    settledAt: null,
     archived,
     activityAt: null,
     canSend: !archived,
@@ -1822,18 +1877,15 @@ it("lists archived chats apart and brings a restored one back to the rest", asyn
       reply({});
       return;
     }
-    const wanted = (request.p as { archived?: boolean }).archived === true;
+    const wanted = (request.p as { shelf: string }).shelf === "archived";
     reply({ items: chats().filter((chat) => chat.archived === wanted), nextCursor: null });
   };
   const recent = runtime.lists.chats(saved.hostId, {});
-  const archive = runtime.lists.chats(saved.hostId, { archived: true });
+  const archive = runtime.lists.chats(saved.hostId, { shelf: "archived" });
   const detachRecent = recent.attach();
   const detachArchive = archive.attach();
   await tick();
-  expect(params(host, "chats.list").map(({ archived }) => archived ?? false)).toEqual([
-    false,
-    true,
-  ]);
+  expect(params(host, "chats.list").map(({ shelf }) => shelf)).toEqual(["open", "archived"]);
   const shown = (list: typeof recent) =>
     list.store.getState().items.map(({ sessionId, canManage }) => [sessionId, canManage]);
   expect(shown(recent)).toEqual([["current", true]]);

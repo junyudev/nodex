@@ -11,6 +11,7 @@ import { Platform, useColorScheme } from "react-native";
 import { ChatItemScreen } from "../features/chat/ChatItemScreen";
 import { ChatScreen } from "../features/chat/ChatScreen";
 import { ImageViewerScreen } from "../features/chat/ImageViewerScreen";
+import { ChatHistoryScreen } from "../features/chats/ChatHistoryScreen";
 import { useHomeState } from "../features/home/home-state";
 import { HOME_HEADER, HomeScreen } from "../features/home/HomeScreen";
 import { InboxSnoozePicker } from "../features/inbox/InboxSnoozePicker";
@@ -154,6 +155,13 @@ export const RootNavigator = () => {
         {paired ? (
           <>
             <Stack.Screen name="Home" component={HomeScreen} options={HOME_HEADER} />
+            <Stack.Screen
+              name="ChatHistory"
+              component={ChatHistoryScreen}
+              options={({ route }) => ({
+                title: route.params.shelf === "settled" ? "Settled" : "Archived",
+              })}
+            />
             <Stack.Screen name="Chat" component={ChatScreen} />
             <Stack.Screen name="Message" component={MessageScreen} options={{ title: "" }} />
             <Stack.Screen name="ChatItem" component={ChatItemScreen} options={{ title: "" }} />

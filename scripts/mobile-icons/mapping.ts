@@ -33,6 +33,7 @@ import {
   QueuedFollowUpIcon,
 } from "../../src/renderer/components/shared/icons/app-icons";
 import {
+  EllipsisIcon,
   MagnifyingGlassIcon,
   LaptopIcon,
   BranchIcon,
@@ -61,6 +62,7 @@ export const MOBILE_ICON_COMPONENTS = {
   inbox: { InboxIcon },
   chat: { ChatBubble16Glyph },
   search: { MagnifyingGlassIcon },
+  more: { EllipsisIcon },
   close: { XmarkMd20Glyph },
   chevronDown: { ChevronDownMd20Glyph },
   chevronRight: { ChevronRightMd20Glyph },

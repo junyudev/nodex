@@ -1,4 +1,4 @@
-import type { InboxEntry } from "@nodex/mobile-protocol";
+import type { ChatShelf, InboxEntry } from "@nodex/mobile-protocol";
 import { createNavigationContainerRef, useNavigation } from "@react-navigation/native";
 import type {
   NativeStackNavigationProp,
@@ -11,6 +11,7 @@ export type GalleryImage = { readonly ref: string; readonly name: string };
 export type RootStack = {
   Welcome: { readonly uri?: string } | undefined;
   Home: undefined;
+  ChatHistory: { readonly shelf: Exclude<ChatShelf, "open"> };
   Pair: { readonly uri?: string } | undefined;
   Chat: { readonly sessionId: string; readonly title?: string };
   Message: {

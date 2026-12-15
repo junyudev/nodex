@@ -301,6 +301,17 @@ describe("entrySignature", () => {
     expect(entryChatSession(message({ chatSessionId: "routed" }))).toBeNull();
   });
 
+  it("can set aside a finished or failed chat even when only its desktop can reply", () => {
+    const entry = turn("reply");
+    entry.turn.replyCapability = { kind: "unavailable", reason: "Continue on desktop." };
+    expect(turnActionView(entry)).toMatchObject({ settle: true, markDone: true, reply: false });
+    expect(turnActionView(turn("failed"))).toMatchObject({ settle: true, markDone: false });
+    expect(turnActionView(turn("reply", null)).settle).toBe(false);
+    for (const reason of ["review", "question", "approval", "blocked"] as const) {
+      expect(turnActionView(turn(reason))).toMatchObject({ settle: false, markDone: false });
+    }
+  });
+
   it("shows question options and reply only when their semantic owner is available", () => {
     const question = turn("question");
     question.turn.options = ["Continue", "Stop"];

@@ -338,6 +338,7 @@ export const InboxWindowSchema = z.looseObject({
 export type InboxWindow = z.infer<typeof InboxWindowSchema>;
 
 export const InboxDecisionSchema = z.discriminatedUnion("type", [
+  z.looseObject({ type: z.literal("turn_settle"), episode: z.string().min(1) }),
   z.looseObject({ type: z.literal("turn_accept"), episode: z.string() }),
   z.looseObject({ type: z.literal("turn_start"), episode: z.string() }),
   z.looseObject({
@@ -403,6 +404,11 @@ export const ChatActivitySchema = z.looseObject({
 });
 export type ChatActivity = z.infer<typeof ChatActivitySchema>;
 
+export const ChatShelfSchema = z.enum(["open", "settled", "archived"]);
+export type ChatShelf = z.infer<typeof ChatShelfSchema>;
+
+/** When this Member set the chat aside, in Unix milliseconds. */
+const settledAt = z.number().int().nullable();
 export const ChatSummarySchema = z.looseObject({
   sessionId: z.string(),
   title: z.string(),
@@ -416,6 +422,7 @@ export const ChatSummarySchema = z.looseObject({
   progress: chatProgress,
   unread: z.boolean(),
   pinned: z.boolean(),
+  settledAt,
   archived: z.boolean(),
   /** Epoch milliseconds of the last activity the list sorts by. */
   activityAt: z.number().nullable(),
@@ -590,6 +597,7 @@ export const ChatStateSchema = z.looseObject({
    * the Run's requester, the chat's owner and the Space Owners stop it.
    */
   stopBlockedReason: z.string().nullable().default(null),
+  settledAt,
   archived: z.boolean().default(false),
   /** The reader may archive or restore the chat; see `ChatSummary.canManage`. */
   canManage: z.boolean().default(false),

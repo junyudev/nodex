@@ -15,7 +15,11 @@ import { makeSetSessionUnreadWithNative } from "../../main/project-application/S
 import { ProjectSessionCommands } from "../../main/project-application/ProjectSessionCommands";
 import { MemberMessageRefusal, MemberMessages } from "../MemberMessages";
 import { hostLocalCommit } from "../host-local-commit";
-import type { ProjectWorkspaceCommandResult } from "../../main/project-application/ProjectWorkspace";
+import { mobileOperationId } from "./inbox";
+import {
+  ProjectWorkspace,
+  type ProjectWorkspaceCommandResult,
+} from "../../main/project-application/ProjectWorkspace";
 import { applyAgentRuntimeOptionIntent } from "../../shared/agent-runtime-provider";
 import { mobileAgentModel, mobileModelEffort } from "./agent-model";
 import { isUuidV7 } from "../../shared/uuid-v7";
@@ -46,6 +50,7 @@ export const makeMobileChatCommands = Effect.fn("MobileChatCommands.make")(funct
 ) {
   const runtime = yield* AgentRuntimeApplication;
   const messages = yield* MemberMessages;
+  const workspace = yield* ProjectWorkspace;
   const commands = yield* Effect.serviceOption(ProjectSessionCommands);
   const nativeUnread = yield* Effect.serviceOption(CodexThreadReadState);
   const setUnread = yield* makeSetSessionUnreadWithNative(Option.getOrNull(nativeUnread));
@@ -235,6 +240,22 @@ export const makeMobileChatCommands = Effect.fn("MobileChatCommands.make")(funct
           Effect.mapError(() => unavailable("The chat could not be marked read.")),
           Effect.as({}),
         ),
+      "chat.setSettled": ({ sessionId, settled, operationId }) =>
+        Effect.gen(function* () {
+          const identity = mobileOperationId("mobile.chat.settled", operationId);
+          if (!identity) return yield* Effect.fail(invalid("The decision identity is invalid."));
+          const row = yield* session(sessionId);
+          if (row.archived)
+            return yield* Effect.fail(rpcError("conflict", "This chat is archived."));
+          const result = yield* hostLocalCommit(
+            workspace.setProjectSessionSettled({
+              operationId: identity,
+              payload: { sessionIds: [sessionId], settled },
+            }),
+          ).pipe(Effect.mapError(() => unavailable("The chat could not be updated.")));
+          if (!result.ok) return yield* Effect.fail(rpcError("rejected", result.error.message));
+          return {};
+        }),
       // A desktop also releases its browser views and Sections; a host has only the Runtime's
       // lifecycle. Core admits either from the chat's owner or a Space Owner.
       "chat.setArchived": ({ sessionId, archived }) =>
@@ -269,6 +290,7 @@ export const makeMobileChatCommands = Effect.fn("MobileChatCommands.make")(funct
       | "chat.stop"
       | "chat.respond"
       | "chat.markRead"
+      | "chat.setSettled"
       | "chat.setArchived"
     >,
   };

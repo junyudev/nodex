@@ -204,6 +204,23 @@ const makeApplication = Effect.gen(function* () {
     }),
     fetchChatItem: (sessionId: string, itemId: string) =>
       retryOperation(connection, () => rpc.request("chat.item", { sessionId, itemId })),
+    setChatSettled: Effect.fnUntraced(function* (
+      hostId: string,
+      sessionId: string,
+      settled: boolean,
+    ) {
+      // Undo can outlive the Space in which the person saw the chat.
+      if (hostId !== connection.activeHostId())
+        return yield* Effect.fail(
+          new RpcFailure("conflict", "Switch back to the chat’s Space first.", false),
+        );
+      const operationId = mintId(platform);
+      yield* retryOperation(connection, () =>
+        rpc.request("chat.setSettled", { operationId, sessionId, settled }),
+      );
+      if (hostId === connection.activeHostId())
+        yield* lists.invalidate(["chats", "inbox", "projects"]);
+    }),
     setChatArchived: Effect.fnUntraced(function* (sessionId: string, archived: boolean) {
       yield* retryOperation(connection, () =>
         rpc.request("chat.setArchived", { sessionId, archived }),
@@ -424,6 +441,8 @@ export function createMobileRuntime(
     startChat: (input: Parameters<typeof app.startChat>[0]) => promise(app.startChat(input)),
     fetchChatItem: (sessionId: string, itemId: string) =>
       promise(app.fetchChatItem(sessionId, itemId)),
+    setChatSettled: (hostId: string, sessionId: string, settled: boolean) =>
+      promise(app.setChatSettled(hostId, sessionId, settled)),
     setChatArchived: (sessionId: string, archived: boolean) =>
       promise(app.setChatArchived(sessionId, archived)),
     dispose() {

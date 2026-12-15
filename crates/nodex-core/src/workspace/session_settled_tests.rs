@@ -1170,3 +1170,58 @@ fn builtin_windows_leave_placed_chats_to_their_sections_and_scope_the_settled_sh
     };
     assert!(items.items.is_empty());
 }
+
+#[test]
+fn conversation_pages_filter_before_limiting_and_follow_the_readers_settlement_order() {
+    use nodex_core_contracts::workspace::ProjectWorkspaceSessionOrder;
+    let w = seeded_workspace();
+    for (name, at) in [("a", 100), ("b", 200), ("c", 300)] {
+        chat(&w, name, None, at);
+    }
+    settle(&w.module, "settle-a", "session:a", true);
+    settle(&w.module, "settle-c", "session:c", true);
+    sql(
+        &w,
+        "UPDATE member_session_settled SET settled_at = CASE session_id WHEN 'session:a' THEN 2 ELSE 1 END",
+    );
+    let page = |lifecycle, after| {
+        let ProjectWorkspaceReadValue::SessionWindow { sessions, .. } = read(
+            &w.module,
+            ProjectWorkspaceRead::SessionWindow {
+                archived: false,
+                provenance: None,
+                projectless_only: None,
+                project_id: None,
+                chat_list_only: Some(true),
+                exclude_drafts: Some(true),
+                native_only: None,
+                query: None,
+                execution_refs: None,
+                session_ids: None,
+                lifecycle: Some(lifecycle),
+                order: Some(if lifecycle == Settled {
+                    ProjectWorkspaceSessionOrder::Settlement
+                } else {
+                    ProjectWorkspaceSessionOrder::Conversation
+                }),
+                window: CollectionWindowRequest {
+                    first: Some(1),
+                    after,
+                },
+            },
+        ) else {
+            panic!("Session window")
+        };
+        (
+            sessions.items[0].task.session.id.clone(),
+            sessions.next_cursor,
+        )
+    };
+    assert_eq!(page(Open, None), ("session:b".to_owned(), None));
+    let (first, cursor) = page(Settled, None);
+    assert_eq!(first, "session:a");
+    assert_eq!(
+        page(Settled, Some(cursor.expect("second page"))),
+        ("session:c".to_owned(), None)
+    );
+}

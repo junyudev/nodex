@@ -293,6 +293,8 @@ export const turnActionView = (entry: Extract<InboxEntry, { rowKind: "turn" }>) 
   const { reason, options, chatSessionId, replyCapability } = entry.turn;
   const available = replyCapability.kind === "available";
   return {
+    settle: chatSessionId !== null && (reason === "reply" || reason === "failed"),
+    markDone: reason === "reply",
     accept: reason === "review",
     start: reason === "ready_to_start",
     reviewRequest: available && reason === "approval" && chatSessionId !== null,

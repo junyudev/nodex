@@ -83,7 +83,13 @@ export const MessageScreen = ({ route, navigation }: ScreenProps<"Message">) => 
             actions={{ onOpenChat: (sessionId) => navigation.navigate("Chat", { sessionId }) }}
           />
         ) : null}
-        <EntryActions entry={message} now={now} />
+        <EntryActions
+          entry={message}
+          now={now}
+          onHandled={() => {
+            if (navigation.isFocused()) navigation.goBack();
+          }}
+        />
         {chatSessionId ? (
           <RowGroup>
             <Row
