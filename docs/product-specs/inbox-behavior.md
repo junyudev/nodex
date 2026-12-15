@@ -130,8 +130,8 @@ Each line records its decision as it was made; its buttons act on the message as
 Deleting a message erases its lines, and a message whose Page is no longer in use leaves
 Activity. An empty filter reads `Nothing here yet` and says what collects under it.
 
-A move taken on a Turn from the Inbox is a fact too: `Replied to “<chat>”`, `Answered “<chat>”`
-or `Accepted “<Page>”`, by the reader, by Nodex under what the reader lets it decide, or by a chat
+A move taken on a Turn from the Inbox is a fact too: `Replied to “<chat>”`, `Answered “<chat>”`,
+`Settled “<chat>”` or `Accepted “<Page>”`, by the reader, by Nodex under what the reader lets it decide, or by a chat
 acting for them. It appears under All, and under Nodex & automations when the reader did not take
 it themselves. A move that confirmed Nodex's advice keeps its reason and `How Nodex decided`.
 
@@ -493,6 +493,8 @@ until the chat asks again.
   and idle settlement. The row leaves the reader's Inbox and badge at once.
 - `Settle chat` acts at the episode the row shows. A toast confirms it with `Undo`, which reopens
   the chat and brings the row back. A selection of such Turns offers `Settle chats` with one Undo.
+  Activity records it as the Turn's decision. When the reader asks, Nodex can advise it; see
+  [Advice on Turns](#advice-on-turns).
 - Settling decides nothing. The Page keeps its Status and its Turn, so its Board card and Status
   row still say whose move it is. To end the work, choose `Mark done`.
 - Whatever reopens the chat brings the Turn back: the Agent stopping again, the reader's own
@@ -944,6 +946,13 @@ names one of the moves the Turn already offers, or none:
   question they are the answer, one of its options whenever it has some.
 - **Accept:** for a review, or for a chat that finished and only waits for the reader to
   call it done.
+- **Settle:** for a reply or failed Turn whose chat only reported progress or answered the
+  reader: it asks nothing of them and leaves nothing pending, so the chat and its Turn can
+  [rest](#settle) until the chat asks again. A chat that waits for CI, a review, a time or a
+  script registers a wait and never reaches the Inbox, so a chat that says it is waiting or
+  will check back later has nothing to wake it: Nodex advises Reply instead, asking it to
+  check now or to register the wait before it ends its turn. Review, question, approval and
+  blocked Turns are never settled.
 - **Start:** for ready work.
 - **Snooze:** until a time the reader's words give.
 - **None:** the move is the reader's. Nodex says in one line what they need to decide,
@@ -959,8 +968,8 @@ facts the chat did not report.
 The advice sits inside the Turn's card, beneath what the Turn says, as a message's
 suggestion does: a reply reads like the message it will send, and any other advice is
 one line. Its move ends the row as the solid decision: `Send reply` or `Send answer`,
-the advised option itself, `Accept`, `Mark done`, `Start`, or `Snooze · <time>` with its
-menu half. The Turn's other moves step back to outlined buttons, and Open chat becomes
+the advised option itself, `Accept`, `Mark done`, `Settle chat`, `Start`, or
+`Snooze · <time>` with its menu half. The Turn's other moves step back to outlined buttons, and Open chat becomes
 an icon. `Reply` opens the composer with the advised words, ready to change. Hovering the
 decision shows Nodex's reason and the Agent that wrote it. While advice is written the
 row shows the spinner that stops it; a failure says so in the card and ends the row with
@@ -1054,8 +1063,8 @@ Each kind of decision waits for the reader unless they let Nodex make it, under
 - **Answer chats waiting on me:** the reply or answer Nodex advised for a chat waiting on
   the reader, as [Advice on Turns](#advice-on-turns) describes.
 
-Accepting work, starting ready work, Snooze, plans and scheduled runs always wait for
-the reader. Core checks the kind, its conditions and the reader's current choice when it
+Accepting work, starting ready work, settling a chat, Snooze, plans and scheduled runs
+always wait for the reader. Core checks the kind, its conditions and the reader's current choice when it
 records the confirmation. A start or reply Nodex makes this way sends the prompt or reply
 without any optional additions or skills, and its decision records that Nodex made it,
 with its reason; Activity shows it under Nodex & automations. A retried start reuses the

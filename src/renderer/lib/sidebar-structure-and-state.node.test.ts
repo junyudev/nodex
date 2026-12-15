@@ -871,6 +871,7 @@ describe("sidebar thread row live view", () => {
       expect(projectSidebarThreadRowLiveView({ ...item, statusType: "active" }, null)).toEqual({
         item: { ...item, statusType: "active" },
         running: true,
+        waiting: false,
         background: false,
         sideChatWorking: false,
         needsAttention: false,
@@ -878,6 +879,34 @@ describe("sidebar thread row live view", () => {
         approvalPrompt: null,
         status: "running",
       });
+    });
+
+    test("a Wait replaces unread news but yields to a question, approval or running work", () => {
+      const chat = {
+        ...item,
+        unread: true,
+        wait: {
+          waitId: "wait",
+          condition: "checks" as const,
+          label: "PR #7",
+          sinceMs: 1,
+          deadlineAtMs: 100,
+          summary: null,
+        },
+      };
+      const statuses = ([null, "waiting", "approval", "running", "background"] as const).map(
+        (indicator) => {
+          const view = projectSidebarThreadRowLiveView(chat, { indicator, location: null });
+          return [view.status, view.waiting];
+        },
+      );
+      expect(statuses).toEqual([
+        ["waiting", true],
+        ["attention", false],
+        ["attention", false],
+        ["running", false],
+        ["background", false],
+      ]);
     });
 
     test("carries a Runtime Run's approval prompt for the row to show", () => {

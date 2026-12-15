@@ -2,6 +2,7 @@ import { describe, expect } from "vite-plus/test";
 import { ChatSearch } from "../chat-search/ChatSearch";
 import { LibraryModule } from "../library-application/LibraryModule";
 import { GitHubSourceAdapter } from "../../host/sources/GitHubSourceAdapter";
+import { WaitObserver } from "../../host/waits/WaitObserver";
 import { InboxApplication } from "../../host/inbox-application/InboxApplication";
 import { NodexEntryNotifications } from "../../host/NotificationIntents";
 import { ApplicationSettings } from "../settings/ApplicationSettings";
@@ -190,6 +191,7 @@ describe("AppToolInterpreter", () => {
       )
       .pipe(
         Effect.provideService(GitHubSourceAdapter, {} as never),
+        Effect.provideService(WaitObserver, {} as never),
         Effect.provide(FileSystem.layerNoop({})),
         Effect.provideService(CoreSessionAccess, {} as never),
       );

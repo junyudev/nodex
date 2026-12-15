@@ -20,7 +20,7 @@ import { AutomationApplication } from "../../../host/automation-application/Auto
 import { AutomationExecution } from "../../../host/automation-application/AutomationExecution";
 import { AgentRuntimeApplication } from "../../agent-runtime/AgentRuntimeApplication";
 import {
-  AutomationClockTriggerInputSchema,
+  AutomationHeartbeatTriggerInputSchema,
   AutomationTriggerInputSchema,
 } from "../../../shared/schemas/automation";
 import { RendererClientRuntime } from "../../host-runtime/RendererClientRuntime";
@@ -41,7 +41,7 @@ const validateTaskOptions = (input: AutomationCreateInput) =>
     try: () => {
       const triggerSchema =
         input.kind === "heartbeat"
-          ? AutomationClockTriggerInputSchema
+          ? AutomationHeartbeatTriggerInputSchema
           : AutomationTriggerInputSchema;
       if (!triggerSchema.safeParse(input.trigger).success)
         throw new Error("Choose a valid trigger for this Automation.");

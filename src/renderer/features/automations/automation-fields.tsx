@@ -21,6 +21,8 @@ import { useLocalEnvironmentOptions } from "@/lib/use-local-environment-queries"
 import { useLibraryCatalog } from "@/lib/use-library-navigation";
 import type { AutomationMode, Project, WorktreeEnvironmentOption } from "@/lib/types";
 import { AUTOMATION_MODE_LABELS } from "./automation-model";
+import { formatAutomationScriptInterval } from "@/lib/automation-display";
+import { basename } from "@/lib/file-path";
 import {
   buildWorkbenchAutomationScheduleRrule,
   formatWorkbenchAutomationScheduleModeLabel,
@@ -299,6 +301,98 @@ export function AutomationScheduleFields({
             onChange={(event) => update({ customRrule: event.currentTarget.value })}
           />
         </div>
+      ) : null}
+    </>
+  );
+}
+
+const SCRIPT_INTERVALS_MS = [
+  30_000, 60_000, 300_000, 900_000, 1_800_000, 3_600_000, 21_600_000, 86_400_000,
+];
+
+/**
+ * The command a script trigger runs, how often, and in which of the Automation's folders. Its
+ * folder is chosen only when there is more than one; otherwise it runs in the first.
+ */
+export function AutomationScriptFields({
+  command,
+  intervalMs,
+  workingDirectory,
+  folders,
+  disabled,
+  onChange,
+}: {
+  command: string;
+  intervalMs: number;
+  workingDirectory: string | null;
+  folders: readonly string[];
+  disabled: boolean;
+  onChange: (patch: {
+    command?: string;
+    intervalMs?: number;
+    workingDirectory?: string | null;
+  }) => void;
+}) {
+  const intl = useIntl();
+  const folder =
+    workingDirectory !== null && folders.includes(workingDirectory)
+      ? workingDirectory
+      : (folders[0] ?? "");
+  return (
+    <>
+      <div className="flex flex-col gap-1.5 px-4 py-3">
+        <input
+          aria-label={intl.formatMessage({
+            id: "automations.automationFields.script",
+            defaultMessage: "Script",
+          })}
+          value={command}
+          disabled={disabled}
+          spellCheck={false}
+          autoComplete="off"
+          placeholder={intl.formatMessage({
+            id: "automations.automationFields.scriptPlaceholder",
+            defaultMessage: "scripts/new-issues.sh",
+          })}
+          className="h-9 w-full rounded-xl bg-token-foreground/5 px-3 font-mono text-xs text-token-foreground outline-none placeholder:text-token-text-tertiary focus-visible:ring-2 focus-visible:ring-token-focus-border"
+          onChange={(event) => onChange({ command: event.currentTarget.value })}
+        />
+        <span className="text-xs text-token-description-foreground">
+          <FormattedMessage
+            id="automations.automationFields.scriptContract"
+            defaultMessage="The script runs on this computer even in Ask first. Print one JSON object with an id per line, or plain text for a single record."
+          />
+        </span>
+      </div>
+      <AutomationPickerField
+        label={intl.formatMessage({
+          id: "automations.automationFields.every",
+          defaultMessage: "Every",
+        })}
+        value={String(intervalMs)}
+        disabled={disabled}
+        options={withCurrentOption(SCRIPT_INTERVALS_MS, intervalMs).map((interval) => ({
+          value: String(interval),
+          label: formatAutomationScriptInterval(interval, intl),
+        }))}
+        onValueChange={(value) => onChange({ intervalMs: Number.parseInt(value, 10) })}
+      />
+      {folders.length > 1 ? (
+        <AutomationPickerField
+          label={intl.formatMessage({
+            id: "automations.automationFields.folder",
+            defaultMessage: "Folder",
+          })}
+          value={folder}
+          disabled={disabled}
+          options={folders.map((path) => ({
+            value: path,
+            label: basename(path) || path,
+            subText: path,
+          }))}
+          display={basename(folder) || folder}
+          onValueChange={(workingDirectory) => onChange({ workingDirectory })}
+        />
       ) : null}
     </>
   );

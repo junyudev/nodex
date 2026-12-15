@@ -322,6 +322,78 @@ fn repository_name<'a>(source: &'a Source, partition: &str) -> Option<&'a str> {
         .find(|repo| partition == format!("repo:{}", repo.id))
         .map(|repo| repo.name.as_str())
 }
+/// Repository polling and a Wait read GitHub independently. Keep their shared work
+/// discoverable without changing the Wait or opening a Problem for every chat.
+fn related_work(
+    connection: &Connection,
+    source: &Source,
+    scope: &str,
+    evidence: &serde_json::Value,
+) -> Result<(Option<String>, serde_json::Value), StoreError> {
+    let Some(target) = scope.strip_prefix("repo:") else {
+        return Ok((None, evidence.clone()));
+    };
+    let (repo, number) = match target.split_once(":thread:") {
+        Some((repo, number)) => (repo, number.parse::<i64>().ok()),
+        None => (target, None),
+    };
+    // Keep a bounded sample, including live Waits even when no Page follows their PR.
+    let mut query = connection.prepare(
+        "WITH related(page_id,wait_id) AS (
+           SELECT a.page_id,w.id FROM chat_waits w
+           LEFT JOIN page_active_chats a ON a.session_id=w.session_id
+           WHERE w.library_id=?1 AND w.state='waiting'
+             AND json_extract(w.condition_json,'$.pull_request.source_id')=?2
+             AND json_extract(w.condition_json,'$.pull_request.repository_id')=?3
+             AND (?4 IS NULL OR json_extract(w.condition_json,'$.pull_request.number')=?4)
+           UNION ALL
+           SELECT f.page_id,NULL FROM external_threads t
+           JOIN page_thread_follows f ON f.external_thread_id=t.id
+           JOIN blocks b ON b.id=f.page_id AND b.lifecycle='active'
+           WHERE t.library_id=?1 AND t.host=?5 AND t.repository_id=?3
+             AND (?4 IS NULL OR t.number=?4)
+         ) SELECT page_id,wait_id FROM related ORDER BY wait_id IS NULL,page_id,wait_id LIMIT 13",
+    )?;
+    let mut pages = std::collections::BTreeSet::new();
+    let mut waits = std::collections::BTreeSet::new();
+    let mut rows = query.query(params![
+        source.library_id,
+        source.id,
+        repo,
+        number,
+        source.config.host
+    ])?;
+    let mut more = false;
+    for index in 0..13 {
+        let Some(row) = rows.next()? else { break };
+        if index == 12 {
+            more = true;
+            break;
+        }
+        pages.extend(row.get::<_, Option<String>>(0)?);
+        waits.extend(row.get::<_, Option<String>>(1)?);
+    }
+    let page = if !more && pages.len() == 1 {
+        pages.first().cloned()
+    } else {
+        None
+    };
+    let mut detail = evidence.clone();
+    if let Some(object) = detail.as_object_mut()
+        && (!pages.is_empty() || !waits.is_empty())
+    {
+        object.insert(
+            "related".into(),
+            serde_json::json!({"page_ids": pages, "wait_ids": waits, "more":more}),
+        );
+        // Extra context must never prevent recording the failure itself.
+        if json(&detail)?.len() > 65536 {
+            detail = evidence.clone();
+        }
+    }
+    Ok((page, detail))
+}
+
 /// Poll failures open their Problem after three in a row; a credential failure or an unreadable
 /// item opens it at once. `subject` names what could not be checked.
 fn record_failure(
@@ -347,12 +419,13 @@ fn record_failure(
             |subject| format!("GitHub could not check {subject}"),
         )
     };
+    let (page, detail) = related_work(connection, source, scope, evidence)?;
     super::problems::fail(
         connection,
         super::problems::Failure {
             library: &source.library_id,
             source: Some(&source.id),
-            page: None,
+            page: page.as_deref(),
             scope: &format!("{}:{scope}", source.id),
             kind: if credential {
                 "credential_invalid"
@@ -367,7 +440,7 @@ fn record_failure(
             } else {
                 "retry"
             },
-            evidence: evidence.clone(),
+            evidence: detail,
             immediate: credential || malformed,
         },
     )

@@ -461,6 +461,7 @@ it.effect("returns the authorized Member's attention for a chat with no executio
       lane: "pinned",
       waitingOn: null,
       working: null,
+      waitingFor: null,
       unread: true,
       pinned: true,
       attentionAt: Date.parse(at),

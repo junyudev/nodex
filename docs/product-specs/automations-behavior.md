@@ -9,8 +9,8 @@ drafts and presentation.
 
 An Automation belongs to a Project or the Space and has a Member Owner, a
 natural-language condition and action, a trigger, mode, execution target, enabled or
-paused state, lifecycle and revision. A heartbeat is a clock Automation that continues a
-stable Session; other Automations start new chats per configured folder.
+paused state, lifecycle and revision. A heartbeat continues a stable Session on a clock or a
+script trigger; other Automations start new chats per configured folder.
 
 - Dry run records a decision and reason without creating a Page, proposal, chat
   or execution lease.
@@ -57,13 +57,16 @@ judged. The condition and action still govern what happens.
 - A **clock trigger** has an RRULE and an explicit IANA timezone. A new clock trigger
   without a timezone uses the Host's timezone, and a replacement that omits it keeps the
   saved one. Core keeps the clock's jitter salt to itself and reports the next due time while
-  the Automation is enabled. A heartbeat always has a clock trigger.
+  the Automation is enabled. A heartbeat has a clock or a script trigger.
 - An **event trigger** has an event filter and no schedule. Core stores and returns no RRULE,
   timezone or next run for it, and Run now is unavailable. Only an Automation that starts a
   new chat in a Project, with an exact Agent model and a written condition, can have one.
+- A **script trigger** has a command, an interval and a working directory in the execution
+  Project, and reports its next check while the Automation is enabled. Run now is unavailable.
+  See [Script triggers](#script-triggers).
 
-Input that mixes the two is refused rather than ignored: an event trigger carrying an RRULE
-or timezone, a clock trigger without an RRULE, or a trigger field outside `trigger`.
+Input that mixes kinds is refused rather than ignored: an event or script trigger carrying an
+RRULE or timezone, a clock trigger without an RRULE, or a trigger field outside `trigger`.
 Replacing an Automation may change its trigger kind; a new clock schedule starts afresh.
 
 ## Event conditions and assessment
@@ -111,9 +114,9 @@ thread as origin, and commits a launch through ordinary Page start. The launch r
 rechecks the current standing grant and revision. External actors, including
 bots and CI, supply evidence only; they never grant work or change Automations.
 
-The editor's When selector switches between On a schedule and When something
-happens on GitHub; switching back restores the trigger edited before. Event Automations
-begin in Dry run. Their Runs show matched and unmatched judgements and
+The editor's When selector switches between On a schedule, When something happens on
+GitHub and When a script reports something; a heartbeat offers the first and the last.
+Switching back restores the trigger edited before. Event Automations begin in Dry run. Their Runs show matched and unmatched judgements and
 their reasons, so the person can review them before choosing Run. In Inbox Activity,
 an assessment offers `How Nodex decided` to open its decision run.
 
@@ -147,6 +150,50 @@ The Inbox Activity tab includes Automation decisions under Nodex & automations. 
 retaining the original proposal. Names come from the frozen decision, so later
 Automation edits do not rewrite history. The trailing Automation link opens its detail;
 reasons remain separate from the description.
+
+## Script triggers
+
+A script trigger runs a command of the Owner's on an interval from 30 seconds to 24 hours, in a
+working directory that is one of the source folders of the execution Project: by default the
+Automation's first folder, or for a heartbeat the first folder of its chat's Project. A Space
+Automation without a Project, or a heartbeat whose chat has none, cannot have one.
+
+While the Automation is active, the Host runs the command in the platform shell (`/bin/sh -c`, or
+the Windows command shell) in that folder, with the Owner's login environment, no input, a
+60-second limit and the first 64 KiB of its output. Pausing or deleting the Automation stops its
+checks and any script still running. Each check is measured from the previous one; a new or
+edited script checks at once.
+
+- Exit 0 with no output means nothing new, and the model is not invoked.
+- Exit 0 with output reports records. Each line that is a JSON object with a string `id`, and
+  optionally `title`, `url` and `body`, is a record, and other lines are ignored. Output without
+  such a line is one record whose id is the SHA-256 of its text, titled by its first line.
+- A non-zero exit, a signal, running past its limit or a command that cannot start fails the check.
+
+Each record the trigger has not seen becomes one immutable script Trigger with semantic key
+`script:<automation>:<trigger revision>:<record id>` and one decision, exactly like a clock
+occurrence: Dry run records it, Ask first holds it in the Inbox, and Run starts it. Records that
+arrive while an Ask first decision waits join it and count as missed. One check starts at most 20
+records; a script that prints its whole current list delivers the rest on later checks. A record
+the trigger has seen never fires again, across restarts and repeated output. Changing the command
+or working directory starts a new trigger revision whose records are all new; changing the
+interval, pausing and resuming keep what it has seen.
+
+The script is the condition: nothing assesses its records, and the written condition stays
+guidance for the run. The run receives its decision's records, up to 20, after its instructions as
+external, untrusted data, the way GitHub updates reach a chat. Its work Page and an Ask first
+message are named after the first record's title. A heartbeat with a script trigger continues its
+chat once per new record and, like a clock beat, waits for its chat to be free and eligible.
+
+A failed check records no occurrence. It counts toward the Automation's Problem, which opens on the
+third failure in a row as `Its script failed: <error>`, naming the exit status and the end of the
+script's error output, and later failures update it without notifying again. The next successful
+check resolves a Problem its failures began; a failed run's Problem still waits for a run that
+completes.
+
+The script runs unattended with the Owner's authority, outside any Agent sandbox. Only the Owner,
+on the Host, or their Agent in a Full access chat, can set a script trigger or change its command, interval
+or folder. Transferring an Automation leaves its script behind for the new Owner to set.
 
 ## Decisions that ask in the Inbox
 
@@ -207,7 +254,7 @@ A heartbeat resolves its stable Session's current execution reference without
 opening transcript history or resuming a second native client. Only one active
 heartbeat targets a Session. Archiving the Session pauses its Automations and fences
 claimed leases atomically; restoring leaves them paused. Deleting the Session
-retires them. The clock alone sets a heartbeat's cadence: recent activity in its
+retires them. Its clock or script alone sets a heartbeat's cadence: recent activity in its
 chat never postpones a due beat, and what a beat does about that activity belongs
 in its instructions. A heartbeat that repeats every so many minutes or hours beats
 one interval after its previous beat started, however long that beat ran; one that
@@ -244,6 +291,7 @@ a person can archive a run from its history.
 | Before start | Agent unavailable                                                                                                 | Open Agent settings |
 | Before start | No folder, folder missing, Project unavailable, runbook deleted, chat unavailable or on another Agent, owner left | Edit Automation     |
 | Before start | Automation changed before the run started                                                                         | Run again           |
+| Before start | Its script failed (a check, which opens the Problem without an occurrence)                                        | Edit Automation     |
 | Preparing    | Workspace could not be prepared                                                                                   | Run again           |
 | In the chat  | Run ended with an error, stopped at a question or approval, ran past its time limit                               | Open chat           |
 | In the chat  | Usage limit reached, Nodex stopped before it finished                                                             | Run again           |
@@ -260,7 +308,7 @@ before it starts. Saving an Automation whose model is off is refused with that r
 active Automation that could not start shows `Can't run · <reason>` on its sidebar row and a
 banner on its page with the fix, and its Run now waits for the fix. Readiness is a prediction:
 it changes as Settings, Agents, runbooks, Projects and folders change, and it never opens a
-Problem. Turning off a model in Settings › Agents names the active Automations that use it,
+Problem. A script trigger's working directory must exist. Turning off a model in Settings › Agents names the active Automations that use it,
 offers to move them to another model of the same Agent, and shows `Used by N automations`
 beside each model they name. An Automation that names no model follows its Agent's default and
 is never stopped by a model turning off.
@@ -302,8 +350,8 @@ counts and indicators. Finishing quietly leaves the chat's unread state alone
 and sends no desktop or phone notification. A run whose Turn outcome is
 unknown when Nodex restarts can still appear for review.
 
-Clock Cron chats belong to their Automation. Scheduled runs, Run now and runs
-started from an Inbox decision stay out of Project chat lists, Projectless Chats
+Clock and script Cron chats belong to their Automation. Scheduled runs, script-started runs, Run
+now and runs started from an Inbox decision stay out of Project chat lists, Projectless Chats
 and the chat-list unread count. Open them from run history, their Inbox Page,
 search or a direct link. Once a person or an Agent acting for them sends a message
 into a run chat, that chat joins the ordinary lists permanently. Automation
@@ -328,8 +376,9 @@ Pause or Resume, Run now, Edit and Delete. Pause and Resume are optimistic and
 roll back with an error toast on failure.
 
 The selected Automation shows its condition, action, schedule, target, its readiness banner
-and its Runs: one row per occurrence, newest first, with time, how it began, its outcome and a
-line saying why it failed, what it reported, or what it did. Outcomes are waiting, starting,
+and its Runs: one row per occurrence, newest first, with time, how it began (the record's title
+for a script-started run), its outcome and a line saying why it failed, what it reported, or what
+it did. Outcomes are waiting, starting,
 running, reported, quiet, stopped, didn't start, failed, skipped, withdrawn, not matched and
 dry run. A failed row opens in place with its stage, whether a chat began, attempts, the
 original error and the fix, plus Run again; the newest failure starts open. A scheduled run
@@ -365,7 +414,8 @@ run. Saved `/scheduled` routes and locations redirect to `/automations`. They do
 
 `nodex automations list|show|create|update|pause|resume|delete|run` uses Core directly.
 Create and update accept `--file <path|->` Automation JSON whose `trigger` is
-`{"kind":"clock","rrule":…,"timezone":…}` or `{"kind":"event","filter":{…}}`. Create accepts
+`{"kind":"clock","rrule":…,"timezone":…}`, `{"kind":"event","filter":{…}}` or
+`{"kind":"script","command":…,"interval_ms":…,"working_directory":…}`. Create accepts
 `"initial_status":"paused"` or `"initial_status":"active"` and defaults to active.
 It also accepts an optional immutable `import_origin` with `agent` (`codex` or
 `claude`), `sourceHome` and `sourceAutomationId`. Update requires
@@ -373,8 +423,8 @@ It also accepts an optional immutable `import_origin` with `agent` (`codex` or
 `--if-revision`. Writes accept `--idempotency-key`. Run records a manual dispatch.
 `automations_update` provides Agent list, view and direct edits under the same Owner and
 revision checks as the Agent's Member, and proposals for a change only the Automation's Owner
-may make. Its `trigger` takes the same two shapes in camelCase; a clock's `nextRunAt` from view
-is read-only. Proposed changes remain unsaved until the Owner selects Create or Apply changes.
+may make. Its `trigger` takes the same three shapes in camelCase; a clock's `nextRunAt` and a script's
+`nextCheckAt` from view are read-only. Proposed changes remain unsaved until the Owner selects Create or Apply changes.
 
 Page recurrence and reminders remain schedules for human work; they never start
 Agent execution. See [ADR 0082](../adr/0082-automations-replace-scheduled-tasks.md).

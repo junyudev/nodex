@@ -244,6 +244,26 @@ test("an advised answer is the question's own option, moved to the end", async (
   );
 });
 
+test("advice to settle ends the row with Settle chat and confirms the advice", async () => {
+  const handlers = props();
+  renderWithAppMaitai(
+    <InboxTurnRow
+      item={advised(row("reply"), { type: "settle" }, "It only reported progress")}
+      {...handlers}
+    />,
+  );
+  const card = within(screen.getByRole("article"));
+  // The advised settlement is the row's one Settle chat, at its end.
+  const [settle, ...others] = card.getAllByRole("button", { name: "Settle chat" });
+  expect(others).toEqual([]);
+  expect(card.getAllByRole("button").at(-1)).toBe(settle);
+  await act(async () => {
+    fireEvent.click(settle!);
+    await Promise.resolve();
+  });
+  await waitFor(() => expect(handlers.onDecide).toHaveBeenCalledWith({ type: "settle" }, "advice"));
+});
+
 test("advice the reader must act on says what to decide and adds no step", () => {
   renderWithAppMaitai(
     <InboxTurnRow

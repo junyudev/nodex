@@ -100,6 +100,7 @@ import {
 import { CoreAuthority } from "../main/core-runtime/CoreAuthority";
 import { readAutomationTurnPolicy } from "./automation-application/AutomationTurnPolicy";
 import { quietAutomationTurnReason } from "../shared/codex-thread-notification";
+import { readLiveWaits } from "./waits/WaitRuntime";
 import { CoreModules } from "../main/core-runtime/CoreModules";
 import { DatabaseNotifierRuntime } from "../main/host-runtime/DatabaseNotifierRuntime";
 import { subscribe as subscribeExecutionChanges } from "../main/agent-runtime/AgentRuntimeExecutionChanges";
@@ -1172,6 +1173,7 @@ const supervisor = Layer.effectContext(
     );
     const agentsMap = yield* makeAgentsMap({
       activity: activity.readAll,
+      waits: readLiveWaits(modules),
       connect: Effect.gen(function* () {
         const current = yield* runtime.currentConnection;
         if (current) return current;

@@ -1181,7 +1181,7 @@ fn follow_updates_wait_for_automation_launch_admission_and_cannot_wake_a_rejecte
                 side_chat_source_session_id: None,
             },
         );
-        source_event(&w, 2, "ci_finished");
+        source_event(&w, 2, "comment");
         let SourceReadValue::Deliveries { deliveries } = query(
             &w,
             SourceRead::Deliveries {
@@ -1200,7 +1200,7 @@ fn follow_updates_wait_for_automation_launch_admission_and_cannot_wake_a_rejecte
             command(SourceCommand::PrepareThreadDeliveryBatch {
                 message_id: "source-update".into(),
                 delivery_ids: vec![deliveries[0].id.clone()],
-                body: "CI finished with failures".into(),
+                body: "A reviewer asked for changes".into(),
             }),
         );
         let held = || {

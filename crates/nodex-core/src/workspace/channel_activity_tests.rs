@@ -436,9 +436,9 @@ fn activity_is_paginated_filtered_and_records_channel_and_trigger_facts() {
     reply(&w, "reply", "Work started.");
     let mut update = event(&w, "check", "event", SourceActorClass::Ci);
     update.url = "https://github.com/alice/repo/actions/runs/99".into();
-    let finished = event(&w, "ci_finished", "settled", SourceActorClass::Ci);
+    let review = event(&w, "comment", "settled", SourceActorClass::Bot);
     let thread = current_thread(&w);
-    batch(&w, "update", thread.clone(), vec![update, finished]);
+    batch(&w, "update", thread.clone(), vec![update, review]);
     let all = activity(&w, ActivityFilter::All, None, 100);
     let channel = all
         .items

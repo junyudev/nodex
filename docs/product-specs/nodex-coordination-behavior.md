@@ -88,7 +88,7 @@ person. Each kind the person turns on lets one kind of advice take effect at onc
 - **Answer chats waiting on me:** the reply or answer Nodex advised for a chat waiting on the
   person, when they asked for Turn advice.
 
-Plans, Snooze, accepting work and starting ready work always wait. While suggestions are off the
+Plans, Snooze, accepting work, starting ready work and settling a chat always wait. While suggestions are off the
 switches are unavailable. Turning a kind on never acts on advice written before it.
 [Inbox Behavior](inbox-behavior.md#what-nodex-decides-without-asking) owns the exact conditions.
 
@@ -177,6 +177,53 @@ the chat says the rest.
 Managed chats yield their question, approval and terminal notifications to their Page Turn (see
 [Nodex in the Inbox](#nodex-in-the-inbox)). Unmanaged chats keep their own notification policy.
 
+## Waits
+
+A chat that ends its turn to wait registers a Wait with `wait_for` instead of waiting inside a
+turn. A Wait watches one condition:
+
+- **CI on a pull request**: every check suite that has check runs is completed and every commit
+  status is terminal on the pull request's current head, unchanged for a minute. A new head
+  starts the minute over. No checks and no statuses means CI has not started yet.
+- **A review**: a review submitted after the Wait began.
+- **A merge**: the pull request is merged or closed.
+- **A time** arrives.
+- **A script**: a command Nodex runs every interval prints something and exits 0. Nothing
+  printed means not yet; a non-zero exit is a failed observation.
+
+Nodex observes the condition itself, reading the pull request with its Source's account; it
+never waits for repository polling. `wait_for` observes once before it registers, so a
+condition Nodex cannot observe is refused with its reason, and CI that has already settled is
+answered at once. A Wait ends between one minute and seven days later; a time Wait ends at its
+time. A chat holds at most eight live Waits, and asking again for a condition it already waits
+for returns that Wait. Three consecutive failed observations spanning at least five minutes
+break a Wait; any successful observation clears the count.
+
+Every Wait ends by waking its chat exactly once: when its condition is met, when its deadline
+passes, or when it breaks. The wake is one message from Nodex:
+
+```text
+Nodex · Wait over: CI on PR #374
+Nodex · Still waiting after 2 h: CI on PR #374
+Nodex · Can no longer watch CI on PR #374
+```
+
+followed by what Nodex saw. Text from GitHub or a script is marked as untrusted data, and an
+overdue or broken Wait ends with the next step: keep waiting with `wait_for`, check it
+yourself, or report blocked. A wake keeps one message identity and body, honors the chat's
+holds, and waits until the chat has an Agent to wake. After three failed deliveries the wake
+stops and the Page's Owner gets a Stalled Turn until a later Run starts in that chat or
+someone dismisses the Wait.
+
+The chat's Agent cancels its own Waits, and a person who may manage the chat cancels any of
+them; a cancellation never wakes the chat. Ending the chat's work cancels the Waits that have
+not begun waking it: archiving the chat, its Page becoming Done or Canceled, or the chat
+reporting blocked, failed or dropped work for its Page. A ready report keeps them.
+
+A Wait holds the quiet chat's Page Turn (Wait · Waiting) until its wake is accepted. Waiting
+never enters the Inbox and never notifies. Chat lists carry each chat's earliest live Wait, so a
+waiting chat shows what it waits for instead of asking for a reply.
+
 ## Nodex in the Inbox
 
 The Inbox shows what is the local Member's to handle. Work Pages enter through
@@ -237,6 +284,8 @@ Board cards, List rows, the Page, CLI and work briefs use that same answer.
 | Owner · Approval         | The active chat has a pending approval.                                                                            |
 | Agent · Working          | The active chat is working with healthy progress. Its Agent executes for the Page's Assignee, including a Member.  |
 | Agent · Queued           | The active chat awaits Runtime admission. If its Agent is unknown, the chip shows the queue ordinal.               |
+| Owner · Stalled          | A [Wait](#waits)'s wake could not reach the quiet active chat, and no Run has started there since.                 |
+| Wait · Waiting           | The quiet active chat holds a live [Wait](#waits); its earliest one is the actor.                                  |
 | Owner · Blocked / Failed | The active chat's latest report is blocked or failed, or its execution failed without a person's Stop.             |
 | Owner · Stalled          | Existing stall detection finds no progress.                                                                        |
 | Owner · Triage           | An intake Page is in Triage with no active chat or delivery underway.                                              |
@@ -265,7 +314,8 @@ as you and names anyone else:
 The rest read the same for everyone. Working names the executing Agent by its provider, such as
 `Codex is working`, or the Member Assignee (`You’re working`, `Alice is working`); Starting reads
 `Codex is starting`. Queued reads `Queued · 2nd` with the queue ordinal, or `Queued` once its
-Agent is known. A Prerequisite reads `Waiting for NODEX-2` and links to that Page. Ready work reads
+Agent is known. Waiting names what the chat waits for, such as `Waiting for CI on PR #374`,
+`Waiting for a review on PR #374` or `Waiting for PR #374 to merge`. A Prerequisite reads `Waiting for NODEX-2` and links to that Page. Ready work reads
 `Ready to start`. A paused Turn reads `Paused`; its tooltip says who paused how much, such as
 `You paused this Project`. None says nothing. A phrase that needs the reader uses the attention
 tone, or error for Failed; every other phrase is secondary text. Cards and rows lead the phrase

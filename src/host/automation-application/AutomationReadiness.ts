@@ -82,6 +82,14 @@ export const makeReadiness = Effect.gen(function* () {
     Effect.mapError(() => fail("runbook_missing")),
   );
 
+  const checkDirectory = (folder: string) =>
+    fs.stat(folder).pipe(
+      Effect.mapError(() => fail("folder_missing", { folder })),
+      Effect.flatMap((stat) =>
+        stat.type === "Directory" ? Effect.void : Effect.fail(fail("folder_missing", { folder })),
+      ),
+    );
+
   const checkFolders = Effect.fn("Automation.checkFolders")(function* (
     projectId: string,
     folders: readonly string[],
@@ -93,10 +101,7 @@ export const makeReadiness = Effect.gen(function* () {
     const roots = localProjectSourceRoots(project.sources);
     for (const folder of folders) {
       if (!roots.includes(folder)) return yield* fail("folder_missing", { folder });
-      const stat = yield* fs
-        .stat(folder)
-        .pipe(Effect.mapError(() => fail("folder_missing", { folder })));
-      if (stat.type !== "Directory") return yield* fail("folder_missing", { folder });
+      yield* checkDirectory(folder);
     }
   });
 
@@ -199,6 +204,13 @@ export const makeReadiness = Effect.gen(function* () {
       }
       const projectId = input.projectId === undefined ? current?.projectId : input.projectId;
       if (input.kind !== "heartbeat" && projectId) yield* checkFolders(projectId, input.cwds ?? []);
+      // A script trigger runs its command in an existing folder.
+      const scriptFolder =
+        input.trigger.kind === "script"
+          ? (input.trigger.workingDirectory ??
+            (current?.trigger.kind === "script" ? current.trigger.workingDirectory : null))
+          : null;
+      if (scriptFolder) yield* checkDirectory(scriptFolder);
       const runbook = input.runbookPageId ? yield* readRunbook(input.runbookPageId) : null;
       return {
         selected: { instanceId: provider.instanceId, model, options },

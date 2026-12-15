@@ -126,6 +126,13 @@ import { automationDecisionCapture, automationDecisionTitle } from "./automation
 import type { AutomationClaim } from "../automation-application/AutomationApplication";
 import type { AutomationHeldDecision } from "../../shared/types";
 
+type DecisionClaim = Pick<
+  AutomationClaim,
+  "leaseId" | "dispatchId" | "scheduledFor" | "scriptRecords"
+> & {
+  readonly definition: Pick<AutomationClaim["definition"], "name">;
+};
+
 export class InboxApplicationError extends Schema.TaggedError<InboxApplicationError>()(
   "InboxApplicationError",
   {
@@ -168,7 +175,7 @@ export class InboxApplication extends Context.Service<
       readonly pageIds?: readonly string[];
       readonly sessionId?: string;
     }) => InboxEffect<boolean>;
-    readonly holdAutomationDecision: (claim: AutomationClaim) => InboxEffect<void>;
+    readonly holdAutomationDecision: (claim: DecisionClaim) => InboxEffect<void>;
     readonly confirmAutomationDecision: (
       automationDecision: AutomationHeldDecision,
     ) => InboxEffect<void>;
@@ -1055,6 +1062,14 @@ export const make = Effect.gen(function* () {
         .pipe(Effect.mapError(fail("decide-turn")));
       return { value: { sessionId: null }, apply: accepted.apply };
     }
+    if (decision.type === "settle") {
+      const settled = yield* apply(
+        "turn-settle",
+        { kind: "settle_inbox_turn", page_id: pageId, episode, advice_id: adviceId },
+        operationId,
+      );
+      return { value: { sessionId: null }, apply: settled };
+    }
 
     // Start and Snooze record no advice of their own, so the advice they confirm is checked
     // here; each command still fences the episode itself.
@@ -1073,14 +1088,6 @@ export const make = Effect.gen(function* () {
         .startWork({ pageId, operationId, turnEpisode: episode })
         .pipe(Effect.mapError(fail("decide-turn")));
       return { value: { sessionId: started.value.sessionId }, apply: started.apply };
-    }
-    if (decision.type === "settle") {
-      const settled = yield* apply(
-        "turn-settle",
-        { kind: "settle_inbox_turn", page_id: pageId, episode },
-        operationId,
-      );
-      return { value: { sessionId: null }, apply: settled };
     }
     const snoozed = yield* setSnooze({ pageIds: [pageId], until: decision.until }, operationId, {
       pageId,
@@ -1503,7 +1510,7 @@ export const make = Effect.gen(function* () {
     }).pipe(Effect.asVoid);
 
   const holdAutomationDecision = Effect.fn("InboxApplication.holdAutomationDecision")(function* (
-    claim: AutomationClaim,
+    claim: DecisionClaim,
   ) {
     const capture = automationDecisionCapture(claim.dispatchId);
     yield* apply("hold-automation-decision", {
@@ -1511,7 +1518,12 @@ export const make = Effect.gen(function* () {
       lease_id: claim.leaseId,
       page_id: capture.pageId,
       document_id: capture.documentId,
-      title: automationDecisionTitle(claim.definition.name, claim.scheduledFor),
+      title: automationDecisionTitle(
+        claim.definition.name,
+        claim.scheduledFor,
+        undefined,
+        claim.scriptRecords[0]?.title,
+      ),
     });
   });
 

@@ -97,7 +97,7 @@ export const InboxSuggestionOutput = z
         z.strictObject({
           page_id: z.string().min(1),
           episode: z.string().min(1),
-          action: z.enum(["reply", "accept", "start", "snooze", "none"]),
+          action: z.enum(["reply", "accept", "start", "settle", "snooze", "none"]),
           body: z.string().max(4000).nullable(),
           snoozed_until: InboxSnoozedUntilSchema.nullable(),
           summary: z.string().max(MAX_SUMMARY_CHARS),

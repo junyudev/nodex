@@ -2637,19 +2637,16 @@ export function PartOfIcon({ className, ...props }: SVGProps<SVGSVGElement>) {
   );
 }
 
-/** A soft hourglass with its sand settled: the Pages this Page waits for. */
-export function WaitsForIcon({ className, ...props }: SVGProps<SVGSVGElement>) {
+/** A still hourglass. Keep the waist open and the sand low at sidebar size. */
+export function WaitsForIcon(props: SVGProps<SVGSVGElement>) {
   return (
-    <svg {...props} {...WORK_RELATION_ICON_PROPS} className={cn("shrink-0", className)}>
-      <IconSilhouette>
-        <path d="M5.75 1.75h4.5a2 2 0 0 1 2 2c0 2.6-2.75 3-2.75 4.25s2.75 1.65 2.75 4.25a2 2 0 0 1-2 2h-4.5a2 2 0 0 1-2-2c0-2.6 2.75-3 2.75-4.25S3.75 6.35 3.75 3.75a2 2 0 0 1 2-2Z" />
-        <path
-          d="M5.75 14.25a2 2 0 0 1-2-2c0-1.9 1.5-2.6 2.4-3.25h3.7c.9.65 2.4 1.35 2.4 3.25a2 2 0 0 1-2 2Z"
-          fill="currentColor"
-          stroke="none"
-        />
-      </IconSilhouette>
-    </svg>
+    <IconGlyph {...props} size={16} viewBox="0 0 16 16">
+      <path
+        fill="currentColor"
+        fillRule="evenodd"
+        d="M2.875 1.25h10.25a.625.625 0 0 1 0 1.25h-.375c0 2.45-.92 3.93-2.8 5.25a.3.3 0 0 0 0 .5c1.88 1.32 2.8 2.8 2.8 5.25h.375a.625.625 0 0 1 0 1.25H2.875a.625.625 0 0 1 0-1.25h.375c0-2.45.92-3.93 2.8-5.25a.3.3 0 0 0 0-.5C4.17 6.43 3.25 4.95 3.25 2.5h-.375a.625.625 0 0 1 0-1.25ZM4.5 2.5c0 2.19.8 3.36 2.57 4.56a1.13 1.13 0 0 1 0 1.88C5.3 10.14 4.5 11.31 4.5 13.5c1.4-.55 2.4-2.25 3.5-2.25s2.1 1.7 3.5 2.25c0-2.19-.8-3.36-2.57-4.56a1.13 1.13 0 0 1 0-1.88C10.7 5.86 11.5 4.69 11.5 2.5Z"
+      />
+    </IconGlyph>
   );
 }
 

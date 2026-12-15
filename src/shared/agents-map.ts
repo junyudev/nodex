@@ -1,4 +1,5 @@
 import type { AgentSubagentOverview } from "@nodex/agent-runtime/contracts";
+import type { ChatWait } from "./chat-wait";
 import type { ConversationAgent } from "./conversation-identity";
 
 /**
@@ -11,10 +12,17 @@ export interface AgentsMapScope {
 
 /**
  * Where a chat's work stands. A waiting chat waits on its person; a queued one waits for the
- * Runtime to admit its next Run; background work runs while no Run is in the foreground. A
+ * Runtime to admit its next Run; background work runs while no Run is in the foreground. An
+ * awaiting chat runs nothing but holds a Wait Nodex will wake it from, so its work goes on. A
  * settled chat has no live work.
  */
-export type AgentsMapChatState = "working" | "waiting" | "queued" | "background" | "settled";
+export type AgentsMapChatState =
+  | "working"
+  | "waiting"
+  | "queued"
+  | "background"
+  | "awaiting"
+  | "settled";
 
 /** How a settled chat's latest Run ended. */
 export type AgentsMapChatOutcome = "completed" | "failed" | "stopped";
@@ -55,6 +63,8 @@ export interface AgentsMapChat {
    * AGENTS_MAP_ENDED_SUBAGENT_LIMIT per chat. Each section retains its full total and flags
    * omitted rows with hasMore. Settled chats carry counts alone.
    */
+  /** What the chat waits for while it is `awaiting`: nothing runs and Nodex will wake it. */
+  readonly wait?: ChatWait | null;
   readonly subagents: AgentSubagentOverview | null;
 }
 

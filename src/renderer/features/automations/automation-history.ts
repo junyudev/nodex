@@ -19,7 +19,24 @@ export const AUTOMATION_TRIGGER_LABELS: Record<AutomationTriggerKind, MessageDes
     manual: { id: "automations.automationHistory.triggerManual", defaultMessage: "Run now" },
     inbox: { id: "automations.automationHistory.triggerInbox", defaultMessage: "From Inbox" },
     event: { id: "automations.automationHistory.triggerEvent", defaultMessage: "GitHub" },
+    script: { id: "automations.automationHistory.triggerScript", defaultMessage: "Script" },
   });
+
+const RECORD_LABEL_CHARS = 80;
+const RECORD_ID_CHARS = 16;
+
+const truncated = (text: string, maximum: number) => {
+  const characters = Array.from(text);
+  return characters.length > maximum ? `${characters.slice(0, maximum - 1).join("")}…` : text;
+};
+
+/** The record a script-triggered occurrence began with: its title, or else its id. */
+export function occurrenceRecordLabel(occurrence: AutomationOccurrence): string | null {
+  const { record } = occurrence;
+  if (!record) return null;
+  const title = record.title?.trim();
+  return title ? truncated(title, RECORD_LABEL_CHARS) : truncated(record.id, RECORD_ID_CHARS);
+}
 
 /** What became of an occurrence, as one or two words. */
 export const AUTOMATION_OUTCOME_LABELS: Record<AutomationOccurrenceOutcome, MessageDescriptor> =
@@ -182,12 +199,22 @@ function durationText(occurrence: AutomationOccurrence, intl: IntlShape): string
 }
 
 /**
- * The one line beside an occurrence's outcome: why it failed, what it reported, or what it did.
- * `timezone` is the Automation's own, for the time a caught-up run fell due.
+ * The one line beside an occurrence's outcome: the script record it began with, then why it
+ * failed, what it reported, or what it did. `timezone` is the Automation's own, for the time a
+ * caught-up run fell due.
  */
 export function formatOccurrenceDetail(
   occurrence: AutomationOccurrence,
   options: { readonly timezone?: string; readonly intl?: IntlShape } = {},
+): string {
+  const record = occurrenceRecordLabel(occurrence);
+  const outcome = formatOutcomeDetail(occurrence, options);
+  return record ? [record, outcome].filter(Boolean).join(" · ") : outcome;
+}
+
+function formatOutcomeDetail(
+  occurrence: AutomationOccurrence,
+  options: { readonly timezone?: string; readonly intl?: IntlShape },
 ): string {
   const intl = options.intl ?? getIntl();
   const failure = occurrence.failure;

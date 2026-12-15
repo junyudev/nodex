@@ -1992,6 +1992,95 @@ fn tidy_acceptance_checks_the_advice_action_and_episode_and_records_the_decision
     assert!(!activity_decisions(m).iter().any(|row| row.id == fact.id));
 }
 
+/// Nodex advises settling only a chat that stopped, and confirming that advice settles the chat
+/// as the row's own Settle chat does, recording the advice it confirmed.
+#[test]
+fn settle_advice_is_for_a_chat_that_stopped_and_confirming_it_settles_the_chat() {
+    use nodex_core_contracts::inbox::InboxTurnAdviceAction::Settle;
+    use nodex_core_contracts::workspace::TurnReason;
+    const QUESTION_PAGE: &str = "019d0000-0000-7000-8000-000000000095";
+    let w = seeded_workspace();
+    let m = &w.module;
+    tidy_review_page(&w, TIDY_REVIEW_PAGE);
+    for page in [TIDY_SECOND_PAGE, QUESTION_PAGE] {
+        create_work_page(&w, page);
+        start_work_page(&w, page);
+    }
+    let finished = super::chat_execution("idle", "run", None, true);
+    observe_tidy_chat(m, "observe-reply", TIDY_SECOND_PAGE, 0, finished);
+    let asking = super::chat_execution("waiting", "ask", Some("Which option?"), false);
+    observe_tidy_chat(m, "observe-question", QUESTION_PAGE, 0, asking);
+    let reason = |page| tidy_item(m, page).turn.unwrap().turn.reason;
+    assert_eq!(reason(TIDY_SECOND_PAGE), Some(TurnReason::Reply));
+    assert_eq!(reason(QUESTION_PAGE), Some(TurnReason::Question));
+
+    tidy(m, "settle-tidy", project_scope(), None, None);
+    let req = requests(m).remove(0);
+    assert_eq!(req.turns.len(), 3);
+    let settle_only = |page: &str| {
+        req.turns
+            .iter()
+            .map(|turn| (turn.page_id == page).then_some(Settle))
+            .collect::<Vec<_>>()
+    };
+    // A review or a question asks for its own decision; settling the chat answers neither.
+    for (operation, page) in [
+        ("settle-review", TIDY_REVIEW_PAGE),
+        ("settle-question", QUESTION_PAGE),
+    ] {
+        assert_eq!(
+            apply_host_error(m, operation, tidy_settlement(&req, &settle_only(page))),
+            CoreErrorCode::InvalidInput
+        );
+    }
+    apply_host(
+        m,
+        "advise-settle",
+        tidy_settlement(&req, &settle_only(TIDY_SECOND_PAGE)),
+    );
+    let advice = tidy_item(m, TIDY_SECOND_PAGE).turn.unwrap().advice.unwrap();
+    assert_eq!(advice.action, Some(Settle));
+
+    let settle = |operation: &str, advice_id: &str| {
+        m.apply(
+            &host(),
+            request(
+                operation,
+                ProjectWorkspaceIntent::SettleInboxTurn {
+                    page_id: TIDY_SECOND_PAGE.into(),
+                    episode: advice.episode.clone(),
+                    advice_id: Some(advice_id.into()),
+                },
+            ),
+        )
+    };
+    assert!(settle("replaced-settle", "old-advice").is_err());
+    settle("confirm-settle", &advice.advice_id).expect("confirm the advised settlement");
+    assert!(
+        !mixed(&w, project_scope(), None, 50)
+            .items
+            .iter()
+            .any(|item| item.page_id == TIDY_SECOND_PAGE),
+        "the Turn rests with its settled chat"
+    );
+    let fact = crate::workspace::test_support::activity_rows(m)
+        .into_iter()
+        .find(|row| row.evidence["advice_id"] == advice.advice_id)
+        .unwrap();
+    assert_eq!(fact.evidence["action"], "settle");
+    assert!(fact.description.starts_with("Settled “"));
+    assert!(matches!(
+        fact.subject,
+        Some(nodex_core_contracts::sources::ActivitySubject::Chat { ref session_id, .. })
+            if *session_id == format!("chat:{TIDY_SECOND_PAGE}")
+    ));
+    assert_eq!(fact.reason, advice.rationale);
+    assert_eq!(
+        fact.evidence["decision_session_id"],
+        advice.decision_session_id.unwrap()
+    );
+}
+
 fn activity_decisions(
     m: &ProjectWorkspaceModule,
 ) -> Vec<nodex_core_contracts::sources::ActivityRow> {

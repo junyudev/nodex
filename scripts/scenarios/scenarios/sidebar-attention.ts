@@ -9,12 +9,13 @@ import {
 } from "../contracts";
 
 export const SIDEBAR_ATTENTION_SCENARIO_ID = "sidebar/attention" as const;
-const REVISION = 2;
+const REVISION = 3;
 const PROJECTS = { nodex: "Nodex", core: "Core", web: "Web" } as const;
 type ProjectKey = keyof typeof PROJECTS;
 type ChatRecipe = {
   readonly project: ProjectKey | null;
   readonly title: string;
+  readonly waiting?: true;
   readonly flags?: readonly ("waitingOnUserInput" | "waitingOnApproval")[];
   readonly turn?: "question" | "review";
   readonly unread?: true;
@@ -39,7 +40,7 @@ function snoozeReturn(when: SnoozeReturn, now: Date): Date {
 // The native waiting flags drive the Active rows. The Inbox question uses a local Session
 // so Desktop's observer does not replace the seeded request with a native Thread snapshot.
 function usesNativeThread(recipe: ChatRecipe): boolean {
-  return !recipe.unread && recipe.snooze !== "due" && recipe.turn !== "question";
+  return !recipe.waiting && !recipe.unread && recipe.snooze !== "due" && recipe.turn !== "question";
 }
 export const SIDEBAR_ATTENTION_CHATS = {
   pinned: { project: "nodex", title: "Release checklist", pinned: true },
@@ -51,6 +52,11 @@ export const SIDEBAR_ATTENTION_CHATS = {
   quietCore: { project: "core", title: "Document the transaction boundary" },
   quietWeb: { project: "web", title: "Trim the dashboard bundle" },
   review: { project: "web", title: "Fix login race", turn: "review" },
+  waiting: {
+    project: "nodex",
+    title: "Check the rollout after the maintenance window",
+    waiting: true,
+  },
   workingCore: { project: "core", title: "Measure Inbox query cost", flags: [] },
   workingProjectless: { project: null, title: "Compare icon export settings", flags: [] },
   releaseCore: {
@@ -95,7 +101,7 @@ function requireEntity(manifest: ScenarioManifest, key: string): string {
 }
 
 async function materialize(port: ScenarioSeedPort, workspace: string): Promise<ScenarioManifest> {
-  if (!port.settleSessions || !port.deliverDueSessionSnooze) {
+  if (!port.waitUntil || !port.settleSessions || !port.deliverDueSessionSnooze) {
     throw new Error("sidebar/attention needs Core seeding");
   }
 
@@ -107,6 +113,7 @@ async function materialize(port: ScenarioSeedPort, workspace: string): Promise<S
   const section = await port.createSidebarSection({ name: "Release" });
 
   const pageIdsByKey = {
+    waiting: createUuidV7(),
     question: createUuidV7(),
     review: createUuidV7(),
     intake: (
@@ -139,6 +146,51 @@ async function materialize(port: ScenarioSeedPort, workspace: string): Promise<S
   const entityIdsByKey: Record<string, string> = { ...projects, releaseSection: section.sectionId };
   const settledIds: string[] = [];
   for (const [key, recipe] of Object.entries<ChatRecipe>(SIDEBAR_ATTENTION_CHATS)) {
+    if (recipe.waiting) {
+      const pageId = pageIdsByKey.waiting;
+      await port.createPage({
+        key,
+        pageId,
+        operationId: createUuidV7(),
+        projectId: nodex.id,
+        status: "doing",
+        title: recipe.title,
+        markdown: "Verify the rollout once the maintenance window closes.",
+      });
+      const selection = { instanceId: "codex", model: "gpt-5.5", effort: "medium" } as const;
+      await port.setPageWork(nodex.id, pageId, {
+        assignee: {
+          kind: "agent",
+          instance_id: selection.instanceId,
+          model: selection.model,
+          effort: selection.effort,
+        },
+        auto_start: false,
+      });
+      const chat = await port.createWorkChat({
+        projectId: nodex.id,
+        pageId,
+        title: recipe.title,
+        selection,
+      });
+      entityIdsByKey[key] = chat.sessionId;
+      const now = Date.now();
+      await port.waitUntil(chat.sessionId, now + 24 * 60 * 60_000);
+      await port.recordSessionExecution(chat.sessionId, {
+        state: "idle",
+        runId: createUuidV7(),
+        runStartedAt: now,
+        pendingRequestIds: [],
+        pendingRequests: [],
+        queue: null,
+        terminalStatus: "completed",
+        personStopped: false,
+        stalled: false,
+        progressFingerprint: null,
+        progressSince: now,
+      });
+      continue;
+    }
     const linkedPage = recipe.turn ? pageIdsByKey[recipe.turn] : null;
     const thread: ScenarioRelatedChatSeed["thread"] = usesNativeThread(recipe)
       ? {
@@ -247,6 +299,8 @@ async function inspect(
       throw new Error(`sidebar/attention chat ${key} has unexpected execution status`);
     }
   }
+  if ((await port.readPageTurn(manifest.pageIdsByKey.waiting!)).reason !== "waiting")
+    throw new Error("A chat holding a Wait must keep its Page out of the reader's Inbox");
   const section = await port.listSidebarSectionItems(requireEntity(manifest, "releaseSection"));
   const releaseIds = section.items.flatMap((item) =>
     item.kind === "session" ? [item.session.id] : [],

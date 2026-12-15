@@ -36,11 +36,14 @@ pub(crate) mod page_workspace;
 #[cfg(test)]
 mod page_workspace_tests;
 mod problems;
-pub(crate) use problems::settle_automation_problem;
+pub(crate) use problems::{
+    record_script_failure, resolve_script_failures, settle_automation_problem,
+};
 mod sources;
 #[cfg(test)]
 mod sources_tests;
 mod thread_follows;
+mod waits;
 pub(crate) use inbox::reliable::discard_replaced_dispatches as discard_replaced_inbox_dispatches;
 pub(crate) mod inbox_content;
 mod inbox_projection;

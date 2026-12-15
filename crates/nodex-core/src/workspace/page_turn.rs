@@ -36,6 +36,7 @@ struct Facts {
     report_awaits_quiet: bool,
     blocker: Option<nodex_core_contracts::database::DatabaseWorkPage>,
     holds: Vec<ExecutionHold>,
+    waits: super::waits::TurnWaits,
 }
 
 /// Terminal stages retire work; otherwise the most specific effective hold owns the Turn.
@@ -147,6 +148,26 @@ fn choose(facts: &Facts) -> (TurnActor, Option<TurnReason>) {
     if facts.awaiting_delivery {
         return (executing(), Some(Queued));
     }
+    // A wake that could not reach the quiet chat is its Owner's, until a later Run starts.
+    if let Some(failed_at) = facts.waits.stranded_at_ms
+        && !facts
+            .observation
+            .as_ref()
+            .and_then(|observation| observation.run_started_at)
+            .is_some_and(|started| started > failed_at)
+    {
+        return (owner(), Some(Stalled));
+    }
+    if let Some(wait) = &facts.waits.live {
+        return (
+            TurnActor::Wait {
+                wait_id: wait.id.clone(),
+                label: wait.label.clone(),
+                condition: wait.condition,
+            },
+            Some(Waiting),
+        );
+    }
     if facts.report.as_deref() == Some("blocked") {
         return (owner(), Some(Blocked));
     }
@@ -246,6 +267,12 @@ fn facts(connection: &Connection, ids: &[&str]) -> Result<BTreeMap<String, Facts
         BTreeMap::new()
     };
     let blockers = crate::database::work_graph::summaries(connection, ids)?;
+    // Historical migrations also initialize episodes before Waits existed.
+    let has_waits: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='chat_waits')",
+        [],
+        |r| r.get(0),
+    )?;
     let mut holds = super::execution_holds::for_pages(connection, ids)?;
     // Older schema upgrades initialize Turn episodes before delivery-scoped facts exist.
     let scoped: bool = connection.query_row(
@@ -318,6 +345,10 @@ fn facts(connection: &Connection, ids: &[&str]) -> Result<BTreeMap<String, Facts
                     .get(&id)
                     .and_then(|summary| summary.blockers.first())
                     .cloned();
+                let waits = match active.as_deref() {
+                    Some(session) if has_waits => super::waits::turn_waits(connection, session)?,
+                    _ => Default::default(),
+                };
                 let observed_run = observation.as_ref().and_then(|o| o.run_id.as_deref());
                 let question_member = match (active.as_deref(), scope_kind.as_deref(), scope_id.as_deref()) {
                     (Some(session), Some("delivery"), Some(message)) => connection.query_row(
@@ -355,6 +386,7 @@ fn facts(connection: &Connection, ids: &[&str]) -> Result<BTreeMap<String, Facts
                         report,
                         report_awaits_quiet,
                         blocker,
+                        waits,
                     },
                 ))
             },
@@ -765,6 +797,7 @@ mod tests {
             report_awaits_quiet: false,
             blocker: None,
             holds: vec![],
+            waits: Default::default(),
         }
     }
     #[test]
@@ -864,6 +897,73 @@ mod tests {
         assert_eq!(choose(&facts).1, Some(WaitingOnPrerequisite));
         facts.stage = Some("review".into());
         assert_eq!(choose(&facts).1, Some(Review));
+    }
+
+    #[test]
+    fn a_wait_holds_the_quiet_chats_turn_and_a_stranded_wake_goes_to_the_owner() {
+        use SessionExecutionState as E;
+        use TurnReason::*;
+        let mut f = base();
+        f.stage = Some("doing".into());
+        f.active = Some(("chat".into(), Some(0)));
+        let mut completed = observation(E::Idle);
+        completed.run_started_at = Some(1);
+        completed.terminal_status = Some(SessionExecutionTerminalStatus::Completed);
+        f.observation = Some(completed.clone());
+        assert_eq!(choose(&f).1, Some(Reply));
+        f.waits.live = Some(super::super::waits::TurnWait {
+            id: "wait".into(),
+            label: "PR #374".into(),
+            condition: nodex_core_contracts::waits::WaitConditionKind::Checks,
+        });
+        let waiting = (
+            TurnActor::Wait {
+                wait_id: "wait".into(),
+                label: "PR #374".into(),
+                condition: nodex_core_contracts::waits::WaitConditionKind::Checks,
+            },
+            Some(Waiting),
+        );
+        assert_eq!(choose(&f), waiting);
+        // The Wait's identity is the actor's: the same Wait keeps one episode.
+        let first = signature(&waiting.0, waiting.1, &f);
+        f.observation.as_mut().unwrap().run_id = Some("later".into());
+        assert_eq!(signature(&waiting.0, waiting.1, &f), first);
+        for (stage, report) in [("doing", Some("blocked")), ("review", None)] {
+            f.stage = Some(stage.into());
+            f.report = report.map(Into::into);
+            assert_eq!(choose(&f), waiting);
+        }
+        f.report = None;
+        f.stage = Some("doing".into());
+        for (state, reason) in [(E::Working, Working), (E::Queued, Queued)] {
+            f.observation = Some(observation(state));
+            f.active_agent = Some(f.work.assignee.clone().unwrap());
+            assert_eq!(choose(&f).1, Some(reason));
+        }
+        f.active_agent = None;
+        f.observation = Some(completed.clone());
+        f.observation
+            .as_mut()
+            .unwrap()
+            .pending_requests
+            .push(SessionExecutionRequest {
+                id: "q".into(),
+                question: None,
+                options: vec![],
+                kind: SessionExecutionRequestKind::Question,
+            });
+        assert_eq!(choose(&f).1, Some(Question));
+
+        f.observation = Some(completed.clone());
+        f.waits.stranded_at_ms = Some(5);
+        let owner = TurnActor::Member {
+            member_id: "owner".into(),
+        };
+        assert_eq!(choose(&f), (owner, Some(Stalled)));
+        // A Run that started after the wake failed reached the chat after all.
+        f.observation.as_mut().unwrap().run_started_at = Some(6);
+        assert_eq!(choose(&f), waiting);
     }
 
     fn observation(state: SessionExecutionState) -> SessionExecutionObservation {

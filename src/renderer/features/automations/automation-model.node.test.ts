@@ -200,6 +200,7 @@ describe("automation model", () => {
       attempts: 1,
       reason: null,
       matched: null,
+      record: null,
       pageId: null,
       runs: [],
       archivedAt: null,

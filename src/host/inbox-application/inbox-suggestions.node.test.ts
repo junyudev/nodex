@@ -1053,6 +1053,19 @@ describe("tidy routing", () => {
       validate({ ...submission, turn_advice: [{ ...reply, ...advice }] });
     expect(() => turns({ action: "accept", body: null })).toThrow(/only a review or reply/);
     expect(() => turns({ action: "start", body: null })).toThrow(/only ready work/);
+    // Settling a chat answers a Turn that says only that the chat stopped, never a question.
+    expect(() => turns({ action: "settle", body: null })).toThrow(/reply or failed/);
+    const stopped = {
+      ...question,
+      turn: { ...question.turn, reason: "reply" as const },
+      options: [],
+    };
+    expect(
+      validate(
+        { ...submission, turn_advice: [{ ...reply, action: "settle", body: null }] },
+        { ...routing, turns: [stopped] },
+      ).turnAdvice[0]?.action,
+    ).toEqual({ type: "settle" });
     expect(() => turns({ action: "none" })).toThrow(/only a reply has a body/);
     expect(() => turns({ body: "Either Small change or Full rewrite" })).toThrow(
       /one option exactly/,

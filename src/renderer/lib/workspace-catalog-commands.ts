@@ -174,6 +174,13 @@ export const workspaceCatalogCommandDefinitions = {
     owner: "workbench-session-catalog",
     protocol: receiptFenced("pending"),
   }),
+  sessionCancelWait: defineLocalCommitRendererCommand({
+    key: "workspace.session.cancel-wait",
+    channel: "project-sessions:cancel-wait",
+    authority: "core",
+    owner: "session-waits",
+    protocol: receiptFenced("pending"),
+  }),
   sidebarCreate: defineLocalCommitRendererCommand({
     key: "workspace.sidebar-section.create",
     channel: "sidebar-sections:create",
@@ -260,6 +267,7 @@ const {
   sessionSetSettled: sessionSetSettledCommand,
   sessionSettleIdle: sessionSettleIdleCommand,
   sessionSetSnooze: sessionSetSnoozeCommand,
+  sessionCancelWait: sessionCancelWaitCommand,
   sidebarCreate: sidebarCreateCommand,
   sidebarRename: sidebarRenameCommand,
   sidebarDelete: sidebarDeleteCommand,
@@ -429,6 +437,13 @@ export const workspaceSessionCommands = {
         payload: input,
       })
     ).value,
+  /** Stops one of a chat's Waits without waking the chat. */
+  cancelWait: async (waitId: string) => {
+    await invokeLocalCommitCommand(sessionCancelWaitCommand, {
+      operationId: operation("session.cancel-wait"),
+      payload: { waitId },
+    });
+  },
 };
 
 export const workspaceSidebarCommands = {

@@ -283,6 +283,7 @@ export const TurnEntrySchema = z.looseObject({
         "ready_to_start",
         "starting",
         "waiting_on_prerequisite",
+        "waiting",
       ])
       .nullable(),
     since: isoTime,

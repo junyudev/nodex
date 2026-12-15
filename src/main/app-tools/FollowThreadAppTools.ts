@@ -1,5 +1,5 @@
 import * as Effect from "effect/Effect";
-import type { components } from "@nodex/core-protocol";
+import { readSources, readSourceProblems } from "../../host/sources/SourceCatalog";
 import type { NodexAgentTurnContext } from "../../shared/nodex-agent-authority";
 import { followThreadSchema } from "../../shared/nodex-app-tools/work-schema";
 import { GitHubSourceAdapter } from "../../host/sources/GitHubSourceAdapter";
@@ -12,7 +12,6 @@ import { captureAppToolAuthority, type AppToolCaller } from "./AppToolCaller";
 import { make as makeOperation } from "./AppToolOperation";
 import type { AppToolInvocation } from "./AppToolInvocationInbox";
 import { parseAppToolArguments, toolFailure, toolSuccess } from "./app-tool-result";
-type Model = components["schemas"];
 export const makeWithCapture = (
   capture: (caller: AppToolCaller) => Effect.Effect<NodexAgentTurnContext | null>,
 ) =>
@@ -33,30 +32,16 @@ export const makeWithCapture = (
           try: () => new URL(parsed.data.url),
           catch: () => new Error("Invalid GitHub thread URL"),
         });
-        let source: Model["Source"] | undefined;
-        let after: string | null = null;
-        while (!source) {
-          const snapshot: import("../core-client/types").ProjectWorkspaceReadSnapshot =
-            yield* core.workspace.read(
-              { kind: "sources", read: { kind: "sources", after_id: after, limit: 100 } },
-              undefined,
-              null,
-            );
-          if (snapshot.value.kind !== "sources" || snapshot.value.value.kind !== "sources")
-            return toolFailure("source_unavailable");
-          const sources = snapshot.value.value.sources;
-          source = sources.find(
-            (s) =>
-              s.enabled &&
-              s.config.host === url.hostname &&
-              s.config.repositories.some(
-                (r) =>
-                  r.enabled && url.pathname.toLowerCase().startsWith(`/${r.name.toLowerCase()}/`),
-              ),
-          );
-          if (source || sources.length < 100) break;
-          after = sources.at(-1)!.id;
-        }
+        const source = (yield* readSources(core)).find(
+          (candidate) =>
+            candidate.enabled &&
+            candidate.config.host === url.hostname &&
+            candidate.config.repositories.some(
+              (repo) =>
+                repo.enabled &&
+                url.pathname.toLowerCase().startsWith(`/${repo.name.toLowerCase()}/`),
+            ),
+        );
         if (!source)
           return toolFailure(
             "source_unavailable",
@@ -65,38 +50,30 @@ export const makeWithCapture = (
         let thread = yield* github.verifyThread(source, parsed.data.url);
         if (parsed.data.role === "own_pr" && thread.kind !== "pull_request")
           return toolFailure("invalid_input", "The own_pr role requires a pull request URL.");
-        after = null;
-        while (true) {
-          const snapshot: import("../core-client/types").ProjectWorkspaceReadSnapshot =
-            yield* core.workspace.read(
-              {
-                kind: "sources",
-                read: {
-                  kind: "threads",
-                  host: thread.host,
-                  repository_id: thread.repository_id,
-                  after_id: after,
-                  limit: 100,
-                },
-              },
-              undefined,
-              null,
-            );
-          if (snapshot.value.kind !== "sources" || snapshot.value.value.kind !== "threads")
-            return toolFailure("source_unavailable");
-          const threads = snapshot.value.value.threads;
-          const current = threads.find((t) => t.id === thread.id);
-          if (current) {
-            thread = {
-              ...thread,
-              observation_revision: current.observation_revision,
-              observations: current.observations,
-            };
-            break;
-          }
-          if (threads.length < 100) break;
-          after = threads.at(-1)!.id;
-        }
+        const snapshot = yield* core.workspace.read(
+          {
+            kind: "sources",
+            read: {
+              kind: "threads",
+              host: thread.host,
+              repository_id: thread.repository_id,
+              numbers: [thread.number],
+              after_id: null,
+              limit: 1,
+            },
+          },
+          undefined,
+          null,
+        );
+        if (snapshot.value.kind !== "sources" || snapshot.value.value.kind !== "threads")
+          return toolFailure("source_unavailable");
+        const current = snapshot.value.value.threads.find((item) => item.id === thread.id);
+        if (current)
+          thread = {
+            ...thread,
+            observation_revision: current.observation_revision,
+            observations: current.observations,
+          };
         if (!input.caller.isActive()) return toolFailure("call_withdrawn");
         const latest = yield* capture(input.caller);
         if (
@@ -129,7 +106,27 @@ export const makeWithCapture = (
             authority.actorProjectId,
           )
           .pipe(Effect.provideService(CoreApplicationAgent, null));
-        return toolSuccess({ following: true, url: thread.url });
+        // Following persists even if repository updates are delayed. A Wait observes the PR directly.
+        const scope = `${source.id}:repo:${thread.repository_id}`;
+        const warning = yield* readSourceProblems(core, source.id).pipe(
+          Effect.map(
+            (problems) =>
+              problems.find(
+                (p) =>
+                  p.scope === scope ||
+                  p.scope === `${scope}:thread:${thread.number}` ||
+                  p.scope === `${source.id}:source`,
+              )?.summary,
+          ),
+          Effect.orElseSucceed(() => "Polling health could not be checked"),
+        );
+        return toolSuccess({
+          following: true,
+          url: thread.url,
+          ...(warning && {
+            warning: `${warning}. Updates may be delayed. Check directly or use wait_for for a pull request.`,
+          }),
+        });
       },
       Effect.catch(() =>
         Effect.succeed(

@@ -109,7 +109,16 @@ test("lists chats in Attention view and applies sidebar actions to their live la
         await expandSection(section(page, "Working"));
         await expandSection(snoozed);
         await expandSection(settled);
-        await expectChats(section(page, "Working"), [chats.workingCore, chats.workingProjectless]);
+        await expectChats(section(page, "Working"), [
+          chats.workingCore,
+          chats.workingProjectless,
+          chats.waiting,
+        ]);
+        const waitingChat = thread(section(page, "Working"), chats.waiting);
+        await expect(waitingChat.locator('[data-sidebar-status="waiting"]')).toBeVisible();
+        await expect(waitingChat.locator("[data-app-action-sidebar-thread-preview]")).toHaveText(
+          /^Waiting until /,
+        );
         await expect(
           thread(active, chats.releaseCore).locator("[data-app-action-sidebar-thread-preview]"),
         ).toHaveText(/^Needs your answer/);

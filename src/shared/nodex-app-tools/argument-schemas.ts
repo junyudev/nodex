@@ -1,4 +1,5 @@
 import { followThreadSchema, replyToOriginSchema } from "./work-schema";
+import { cancelWaitSchema, waitForSchema } from "./wait-schema";
 import { sessionControlSchemas } from "./session-control-schemas";
 import { sessionQuestionSchema } from "./session-question-schema";
 import { z } from "zod";
@@ -52,6 +53,8 @@ export const appToolArgumentSchemas: Readonly<Record<string, z.ZodType>> = {
   automation_assessment_submit: automationAssessmentSubmitSchema,
   answer_inbox_question: answerInboxQuestionSchema,
   follow_thread: followThreadSchema,
+  wait_for: waitForSchema,
+  cancel_wait: cancelWaitSchema,
   reply_to_origin: replyToOriginSchema,
   report_work: reportWorkSchema,
   hand_back_message: handBackMessageSchema,

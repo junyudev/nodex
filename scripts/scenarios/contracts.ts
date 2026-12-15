@@ -243,6 +243,7 @@ export interface ScenarioSeedPort {
   recordPageWorkspace(input: ScenarioPageWorkspaceSeed): Promise<void>;
   /** Every Inbox's Activity, newest first. */
   readActivity(): Promise<readonly ActivityRow[]>;
+  waitUntil?(sessionId: string, at: number): Promise<void>;
   recordSessionExecution(
     sessionId: string,
     observation: import("@nodex/core-protocol").components["schemas"]["SessionExecutionObservation"],

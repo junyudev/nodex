@@ -38,6 +38,7 @@ export const AUTOMATION_FAILURE_CATALOG = {
   needs_input: { stage: "running", fix: "open_chat" },
   timed_out: { stage: "running", fix: "open_chat" },
   interrupted: { stage: "running", fix: "retry" },
+  script_failed: { stage: "admission", fix: "edit_automation" },
   unknown: { stage: "running", fix: "retry" },
 } as const satisfies Record<
   string,
@@ -52,8 +53,8 @@ export const AUTOMATION_FAILURE_CODES = Object.keys(
 
 /**
  * A failure as Core records it. `params` holds the values its sentence names: `model` and
- * `agent` display names, an absolute `folder`, a `project` name, `resetAt` epoch milliseconds
- * and `minutes`, each as a string. `detail` is the original error, bounded, for diagnosis.
+ * `agent` display names, an absolute `folder`, a `project` name, `resetAt` epoch milliseconds,
+ * `minutes` and a failing script's `error` line, each as a string. `detail` is the original error, bounded, for diagnosis.
  */
 export interface AutomationFailure {
   readonly stage: AutomationFailureStage;
@@ -141,15 +142,23 @@ const REASONS: Record<AutomationFailureCode, MessageDescriptor> = defineMessages
     id: "shared.automationFailure.interrupted",
     defaultMessage: "Nodex stopped before it finished",
   },
+  script_failed: {
+    id: "shared.automationFailure.scriptFailed",
+    defaultMessage: "Its script failed: {error}",
+  },
   unknown: {
     id: "shared.automationFailure.unknown",
     defaultMessage: "Something went wrong",
   },
 });
 
-const PARAM_FALLBACKS: Record<"model" | "agent", MessageDescriptor> = defineMessages({
+const PARAM_FALLBACKS: Record<"model" | "agent" | "error", MessageDescriptor> = defineMessages({
   model: { id: "shared.automationFailure.fallbackModel", defaultMessage: "Its model" },
   agent: { id: "shared.automationFailure.fallbackAgent", defaultMessage: "Its Agent" },
+  error: {
+    id: "shared.automationFailure.fallbackScriptError",
+    defaultMessage: "it exited with an error",
+  },
 });
 
 const STAGES: Record<AutomationFailureStage, MessageDescriptor> = defineMessages({
@@ -194,6 +203,7 @@ export function formatAutomationFailure(intl: FailureIntl, failure: AutomationFa
     folder: params.folder ?? "",
     project: params.project ?? "",
     minutes: params.minutes ?? "",
+    error: params.error || intl.formatMessage(PARAM_FALLBACKS.error),
   });
   const resetAt = failure.code === "usage_limited" ? Number(params.resetAt) : Number.NaN;
   if (!Number.isFinite(resetAt)) return reason;

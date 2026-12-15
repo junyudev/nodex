@@ -10,6 +10,12 @@ export interface SessionAttention {
   readonly lane: ChatAttentionLane | null;
   readonly waitingOn: "approval" | "input" | null;
   readonly working: "foreground" | "background" | null;
+  /** A Wait Nodex will wake the chat from: it is in progress while nothing runs. */
+  readonly waitingFor: {
+    readonly condition: NonNullable<CoreSession["wait"]>["condition"];
+    readonly label: string;
+    readonly until: string;
+  } | null;
   readonly unread: boolean;
   readonly pinned: boolean;
   readonly attentionAt: number;
@@ -57,9 +63,18 @@ export function projectSessionAttention(
             (!runtime && status?.status_type === "active" && flags.length === 0)
           ? "foreground"
           : null;
+  const waitingFor =
+    session.archived || waitingOn !== null || working !== null || !session.wait
+      ? null
+      : {
+          condition: session.wait.condition,
+          label: session.wait.label,
+          until: new Date(session.wait.deadline_at_ms).toISOString(),
+        };
   const attention = {
     waitingOn,
     working,
+    waitingFor,
     unread: session.unread,
     pinned: session.pinned,
     attentionAt: session.attention_at,
@@ -78,7 +93,7 @@ export function projectSessionAttention(
             ...attention,
             settledAt,
             stopped: waitingOn !== null,
-            working: working !== null,
+            working: working !== null || waitingFor !== null,
           },
           now,
         ),

@@ -873,6 +873,9 @@ pub enum InboxTurnAdviceAction {
     Accept,
     /// Starts work whose Prerequisites are done, in a new chat.
     Start,
+    /// Settles the Page's Active chat for the Member, so a reply or failed Turn leaves their Inbox
+    /// until the chat asks for them again. Only for those Turns, while the chat is active.
+    Settle,
     /// Sets the Turn aside until a time.
     Snooze { snoozed_until: String },
 }
@@ -912,8 +915,8 @@ pub struct InboxSettledTurnAdvice {
     pub rationale: Option<String>,
 }
 
-/// A kind of decision the Member lets Nodex make without asking. Accepting work and starting it
-/// are never among them.
+/// A kind of decision the Member lets Nodex make without asking. Accepting work, starting it and
+/// settling a chat are never among them.
 #[derive(
     Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, ToSchema,
 )]

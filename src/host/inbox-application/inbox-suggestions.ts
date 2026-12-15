@@ -8,6 +8,7 @@ const MAX_ROUTING_NOTE_WORDS = 30;
 import {
   MAX_INBOX_ADDITION_CHARS,
   MAX_INBOX_ADDITIONS,
+  isSettleableTurnReason,
   type InboxAgentChoice,
   type InboxDispatchAction,
   type InboxEntryKind,
@@ -657,6 +658,11 @@ function validateTurnAdvice(
       case "start":
         if (reason !== "ready_to_start") reject("only ready work can be started");
         action = { type: "start" };
+        break;
+      case "settle":
+        if (!isSettleableTurnReason(reason) || !turn.active_chat || turn.active_chat.archived)
+          reject("only a reply or failed Turn with an active chat can be settled");
+        action = { type: "settle" };
         break;
       case "snooze":
         if (!raw.snoozed_until || Date.parse(raw.snoozed_until) <= Date.now())

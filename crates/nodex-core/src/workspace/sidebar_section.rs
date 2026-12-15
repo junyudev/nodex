@@ -304,6 +304,7 @@ pub(super) fn read_section_item_window(
         "?2",
         &format!("?{}", parameters.len()),
     );
+    let wait = super::waits::session_wait_column("window_rows.session_id");
     let sql = format!(
         "WITH window_rows AS MATERIALIZED (SELECT item.placement_id, item.rank_key, item.revision, \
            project.id, project.name, project.lifecycle, project.appearance_color, \
@@ -325,7 +326,7 @@ pub(super) fn read_section_item_window(
            AND (thread.thread_id IS NULL OR thread.parent_thread_id IS NULL) \
            {cursor_predicate} \
          ORDER BY item.rank_key, item.placement_id LIMIT ?{limit_parameter})
-         SELECT window_rows.*, {page_turn} FROM window_rows ORDER BY rank_key, placement_id"
+         SELECT window_rows.*, {page_turn}, {wait} FROM window_rows ORDER BY rank_key, placement_id"
     );
     let rows = connection
         .prepare(&sql)?

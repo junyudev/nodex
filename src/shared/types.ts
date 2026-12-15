@@ -1226,6 +1226,8 @@ export interface ProjectSession {
   wokeAt: number | null;
   /** This Page Turn currently asks the reader, and this is its Active chat. */
   pageTurn: PageTurn | null;
+  /** The chat's earliest live Wait: Nodex will wake it, so it is in progress rather than resting. */
+  wait?: import("./chat-wait").ChatWait | null;
   /** When this Member settled the chat, in Unix ms; absent or null while it is open. */
   settledAt?: number | null;
   /** When the chat last came back to a person, in Unix ms: its Agent stopped and asked for them,
@@ -1276,6 +1278,8 @@ export interface ProjectSessionSummary {
   wokeAt: number | null;
   /** This Page Turn currently asks the reader, and this is its Active chat. */
   pageTurn: PageTurn | null;
+  /** The chat's earliest live Wait: Nodex will wake it, so it is in progress rather than resting. */
+  wait?: import("./chat-wait").ChatWait | null;
   settledAt?: number | null;
   attentionAt?: number;
   canManage: boolean;
@@ -1565,6 +1569,8 @@ export interface CodexSidebarThreadItem {
   /** When the chat last came back to a person, in Unix ms. */
   attentionAt?: number;
   needsAttention?: boolean;
+  /** The chat's earliest live Wait, which keeps it in progress while nothing runs. */
+  wait?: import("./chat-wait").ChatWait | null;
   archived: boolean;
   statusType: CodexThreadStatusType;
   statusActiveFlags: CodexThreadActiveFlag[];
@@ -2389,8 +2395,25 @@ export interface AutomationEventTrigger {
   filter: AutomationEventFilter;
 }
 
-/** What starts an Automation: its clock, or matching GitHub events. Exactly one applies. */
-export type AutomationTrigger = AutomationClockTrigger | AutomationEventTrigger;
+/**
+ * A command the Host runs every interval in a folder of the execution Project. Each record it
+ * prints that this trigger has not seen starts one decision.
+ */
+export interface AutomationScriptTrigger {
+  kind: "script";
+  command: string;
+  intervalMs: number;
+  /** A source root of the Automation's execution Project. */
+  workingDirectory: string;
+  /** When the Host next runs the command; null while paused or deleted. */
+  nextCheckAt: number | null;
+}
+
+/** What starts an Automation: its clock, matching GitHub events, or a script's records. */
+export type AutomationTrigger =
+  | AutomationClockTrigger
+  | AutomationEventTrigger
+  | AutomationScriptTrigger;
 
 export type AutomationTriggerInput =
   | {
@@ -2399,7 +2422,14 @@ export type AutomationTriggerInput =
       /** Omitted keeps a saved clock's timezone on update, and otherwise uses the Host's. */
       timezone?: string;
     }
-  | AutomationEventTrigger;
+  | AutomationEventTrigger
+  | {
+      kind: "script";
+      command: string;
+      intervalMs: number;
+      /** Omitted keeps a saved script's folder, and otherwise uses the first folder. */
+      workingDirectory?: string;
+    };
 
 export interface Automation {
   id: string;
@@ -2442,8 +2472,18 @@ export interface Automation {
   updatedAt: number;
 }
 
-/** How an occurrence began: its schedule, Run now, its Ask first message, or a matched event. */
-export type AutomationTriggerKind = "schedule" | "manual" | "inbox" | "event";
+/**
+ * How an occurrence began: its schedule, Run now, its Ask first message, a matched event, or a
+ * script record.
+ */
+export type AutomationTriggerKind = "schedule" | "manual" | "inbox" | "event" | "script";
+
+/** The record a script-triggered occurrence began with. Its text is untrusted. */
+export interface AutomationOccurrenceRecord {
+  id: string;
+  title: string | null;
+  url: string | null;
+}
 
 /**
  * What became of one occurrence, derived by Core from its decision, mode and runs.
@@ -2504,6 +2544,8 @@ export interface AutomationOccurrence {
   /** An event assessment's written judgement. */
   reason: string | null;
   matched: boolean | null;
+  /** The first record of a script-triggered occurrence; `missedCount` counts the rest. */
+  record: AutomationOccurrenceRecord | null;
   /** The waiting Inbox message, or the first run's work Page. */
   pageId: string | null;
   runs: AutomationOccurrenceRun[];

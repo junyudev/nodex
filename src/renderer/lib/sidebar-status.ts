@@ -4,10 +4,17 @@ import type { CodexThreadActiveFlag } from "../../shared/types";
 
 /**
  * A sidebar row shows at most one trailing status, each with its own glyph. Live statuses are the
- * chat asking for its person: waiting on them, work in progress, or unread news. `sideChat` is a
+ * chat asking for its person: waiting on them, work in progress, or unread news. `waiting` is work
+ * in progress with nothing running: the chat holds a Wait Nodex will wake it from. `sideChat` is a
  * side chat of the chat at work while the chat itself rests; it shares the background glyph.
  */
-export type SidebarRowLiveStatus = "attention" | "running" | "background" | "unread" | "sideChat";
+export type SidebarRowLiveStatus =
+  | "attention"
+  | "running"
+  | "background"
+  | "waiting"
+  | "unread"
+  | "sideChat";
 
 /**
  * Resting statuses are what the person left behind in a chat with nothing live: an unsent draft, or
@@ -60,18 +67,21 @@ export const SIDEBAR_GROUP_STATUS_LABELS: Readonly<Record<SidebarGroupStatus, st
 /**
  * A chat waiting on its person stops showing work in progress: it cannot continue until they
  * answer. Otherwise its own work in progress outranks unread, so the dot appears once the reply
- * lands. A side chat at work comes last: the chat's own unread reply is already there to read.
+ * lands; a held Wait is work in progress too, the quietest kind. A side chat at work comes last:
+ * the chat's own unread reply is already there to read.
  */
 export function resolveSidebarRowStatus(input: {
   readonly unread: boolean;
   readonly running: boolean;
   readonly background: boolean;
   readonly needsAttention: boolean;
+  readonly waiting?: boolean;
   readonly sideChatWorking?: boolean;
 }): SidebarRowLiveStatus | null {
   if (input.needsAttention) return "attention";
   if (input.running) return "running";
   if (input.background) return "background";
+  if (input.waiting) return "waiting";
   if (input.unread) return "unread";
   return input.sideChatWorking ? "sideChat" : null;
 }

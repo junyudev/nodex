@@ -1,5 +1,6 @@
 import { defineMessages, type IntlShape } from "@/lib/i18n";
 import type { AgentsMapChat, AgentsMapSnapshot } from "../../../shared/agents-map";
+import { chatWaitPhrase } from "@/lib/chat-wait";
 import { subagentAttentionLabel } from "../local-conversation/agent-runtime-subagent-overview";
 import { formatSubagentElapsedTime } from "../local-conversation/view/subagents-panel/subagent-overview-format";
 
@@ -25,7 +26,8 @@ const time = (value: string | null) => {
  * state: what it asks of its person, its place in the queue, or how long it has been working.
  */
 export function agentsChatStatus(
-  chat: Pick<AgentsMapChat, "state" | "attention" | "queuePosition" | "startedAt" | "outcome">,
+  chat: Pick<AgentsMapChat, "state" | "attention" | "queuePosition" | "startedAt" | "outcome"> &
+    Partial<Pick<AgentsMapChat, "wait">>,
   nowMs: number,
   intl: IntlShape,
 ): { readonly text: string; readonly tone: AgentsChatTone } {
@@ -53,6 +55,17 @@ export function agentsChatStatus(
       };
     case "background":
       return { text: intl.formatMessage(MESSAGES.background), tone: "plain" };
+    // Nothing runs, but the work goes on: it says what it waits for, as its sidebar row does.
+    case "awaiting":
+      return {
+        text: chat.wait
+          ? chatWaitPhrase(chat.wait)
+          : intl.formatMessage({
+              id: "agents.agentsChatStatus.awaiting",
+              defaultMessage: "Waiting",
+            }),
+        tone: "plain",
+      };
     case "working": {
       const startedAt = time(chat.startedAt);
       return {

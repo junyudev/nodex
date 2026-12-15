@@ -1088,6 +1088,57 @@ function resolveFollowThread(call: CodexDynamicToolCallView): NodexToolActivity 
   );
 }
 
+/** What a wait is for, in the words the chat's sidebar row and Page use. */
+function waitTarget(call: CodexDynamicToolCallView): string {
+  const args = asRecord(call.arguments);
+  const pull = asRecord(args?.pullRequest);
+  const url = stringValue(pull, "url");
+  const number = url?.match(/\/pull\/(\d+)(?:[/?#]|$)/u)?.[1];
+  if (pull)
+    return getIntl().formatMessage(
+      {
+        id: "conversation.nodexToolActivity.waitPullRequest",
+        defaultMessage:
+          "{until, select, review {a review on PR #{number}} merge {PR #{number} to merge} other {CI on PR #{number}}}",
+      },
+      { until: stringValue(pull, "until") ?? "checks", number: number ?? "?" },
+    );
+  const at = stringValue(args, "at");
+  if (at)
+    return getIntl().formatMessage(
+      { id: "conversation.nodexToolActivity.waitTime", defaultMessage: "{time, time, short}" },
+      { time: Date.parse(at) },
+    );
+  return (
+    stringValue(asRecord(args?.script), "label") ??
+    getIntl().formatMessage({
+      id: "conversation.nodexToolActivity.waitScript",
+      defaultMessage: "a script",
+    })
+  );
+}
+
+function resolveWaitFor(call: CodexDynamicToolCallView): NodexToolActivity {
+  return activity(
+    call,
+    "task",
+    {
+      id: "conversation.nodexToolActivity.waitFor",
+      defaultMessage:
+        "{phase, select, active {Setting up a wait for} failed {Couldn't wait for} other {Waiting for}}",
+    },
+    [text(waitTarget(call))],
+  );
+}
+
+function resolveCancelWait(call: CodexDynamicToolCallView): NodexToolActivity {
+  return activity(call, "task", {
+    id: "conversation.nodexToolActivity.cancelWait",
+    defaultMessage:
+      "{phase, select, active {Stopping a wait} failed {Couldn't stop a wait} other {Stopped waiting}}",
+  });
+}
+
 /** How many distinct Inbox messages a routing response covers. */
 function routedMessageCount(call: CodexDynamicToolCallView): number {
   const pageIds = asArray(asRecord(call.arguments)?.suggestions).flatMap((suggestion) =>
@@ -1776,6 +1827,8 @@ const NODEX_TOOL_ACTIVITY = {
     ),
   report_work: resolveReportWork,
   follow_thread: resolveFollowThread,
+  wait_for: resolveWaitFor,
+  cancel_wait: resolveCancelWait,
   hand_back_message: (call) =>
     activity(
       call,

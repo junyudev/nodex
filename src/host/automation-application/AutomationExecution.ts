@@ -54,6 +54,8 @@ interface RunContext {
   readonly automationRevision?: number;
   readonly deadlineMs?: number;
   readonly heartbeat?: AutomationHeartbeatRunContext;
+  readonly trigger?: AutomationRunContext["trigger"];
+  readonly scriptRecords?: AutomationRunContext["scriptRecords"];
 }
 type Execution<A> = Effect.Effect<A, AutomationExecutionError>;
 export class AutomationExecution extends Context.Service<
@@ -405,8 +407,9 @@ export const live: Layer.Layer<
         if (previous) return yield* reconcileAcceptedDispatch(definition.id, dispatchId, context);
         const { selected, agentSelection, runbook, target, params } = yield* prepared;
         if (!target) return yield* fail("chat_unavailable");
-        // The clock alone sets a heartbeat's cadence. Launch waits only for the chat to be free.
-        const scheduled = !context.admission;
+        // The clock or the script alone sets a heartbeat's cadence. Launch waits only for the
+        // chat to be free; only a person's admission bypasses its foreground requirement.
+        const scheduled = !context.admission || context.trigger === "script";
         const reason =
           target.thread.activeRunId || target.thread.pendingRuntimeRequest
             ? "heartbeat_busy"
@@ -448,6 +451,7 @@ export const live: Layer.Layer<
                     context.now,
                     instructions,
                     runbook,
+                    context.scriptRecords,
                   ),
                   modelSelection: selected,
                 },
@@ -528,7 +532,12 @@ export const live: Layer.Layer<
               ...(cwd === null ? {} : { sourceRoot: cwd }),
               message: {
                 messageId,
-                text: buildAutomationRunPrompt(definition, instructions, runbook),
+                text: buildAutomationRunPrompt(
+                  definition,
+                  instructions,
+                  runbook,
+                  context.scriptRecords,
+                ),
               },
             })
             .pipe(Effect.mapError(launchFailure(params)));

@@ -5,6 +5,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import type {
   AutomationFailure,
+  AutomationTriggerKind,
   AutomationHistoryInput,
   AutomationHistoryResponse,
   AutomationAttentionResponse,
@@ -21,6 +22,7 @@ import type {
   PageOccurrenceUpdateInput,
 } from "../../shared/types";
 import { asciiSlug } from "../../shared/ascii-name";
+import type { AutomationScriptRecordEvidence } from "../../shared/automation-heartbeat";
 import type { AutomationInput as CoreAutomationInput } from "../../shared/core-modules/automation-module";
 import type { InboxAgentChoice } from "../../shared/inbox";
 import { inboxChatAgentFromCore } from "../../main/core-client/inbox-adapter";
@@ -62,6 +64,10 @@ export interface AutomationClaim {
   readonly leaseId: string;
   readonly dispatchId: string;
   readonly purpose: "hold" | "run";
+  /** How the decision began; a script record starts work as its clock would. */
+  readonly trigger: AutomationTriggerKind;
+  /** The script records the decision carries, as untrusted evidence. */
+  readonly scriptRecords: readonly AutomationScriptRecordEvidence[];
   readonly admission: AutomationAdmission | null;
   readonly automationRevision: number;
   readonly scheduledFor: number;
@@ -76,6 +82,21 @@ export interface AutomationAdmission {
   readonly agent: InboxAgentChoice | null;
   readonly admittedAt: number;
 }
+
+/** A script trigger the Host runs while its Automation is active. */
+export interface AutomationScriptWork {
+  readonly automationId: string;
+  readonly triggerRevision: number;
+  readonly command: string;
+  readonly workingDirectory: string;
+  readonly intervalMs: number;
+  readonly nextCheckAt: number;
+}
+
+export type AutomationScriptCheck = Extract<
+  AutomationIntent,
+  { readonly kind: "record_script_check" }
+>["check"];
 
 export interface AutomationDueWork {
   readonly dueNow: boolean;
@@ -181,6 +202,15 @@ export interface Automations {
     leaseId: string,
     retryDelayMs: number | null,
     failure: AutomationFailure,
+  ) => AutomationEffect<
+    import("../../shared/core-modules/automation-module").AutomationProblemOpened | null
+  >;
+  /** Every active script trigger and when it next checks. */
+  readonly scriptTriggers: AutomationEffect<readonly AutomationScriptWork[]>;
+  /** Reports one check; returns the Problem it opened, if any. */
+  readonly recordScriptCheck: (
+    work: AutomationScriptWork,
+    check: AutomationScriptCheck,
   ) => AutomationEffect<
     import("../../shared/core-modules/automation-module").AutomationProblemOpened | null
   >;
@@ -403,6 +433,24 @@ export const make: Effect.Effect<
       nextWakeAt: snapshot.value.plan.next_wake_at_ms ?? null,
       workToken: snapshot.value.plan.work_token ?? null,
     };
+  });
+
+  const readScriptTriggers = Effect.fn("AutomationApplication.readScriptTriggers")(function* () {
+    const snapshot = yield* read("automations.scriptTriggers", { kind: "script_triggers" });
+    if (snapshot.value.kind !== "script_triggers") {
+      return yield* error(
+        "automations.scriptTriggers",
+        new Error("Core returned a non-ScriptTriggers Automation read"),
+      );
+    }
+    return snapshot.value.items.map((item): AutomationScriptWork => ({
+      automationId: item.automation_id,
+      triggerRevision: item.trigger_revision,
+      command: item.command,
+      workingDirectory: item.working_directory,
+      intervalMs: item.interval_ms,
+      nextCheckAt: item.next_check_at_ms,
+    }));
   });
 
   const readRun = Effect.fn("AutomationApplication.readRun")(function* (runId: string) {
@@ -694,6 +742,13 @@ export const make: Effect.Effect<
           leaseId: lease.lease_id,
           dispatchId: lease.dispatch_id,
           purpose: lease.purpose ?? "run",
+          trigger: lease.trigger ?? "schedule",
+          scriptRecords: (lease.script_records ?? []).map((record) => ({
+            id: record.id,
+            title: record.title ?? null,
+            url: record.url ?? null,
+            body: record.body ?? null,
+          })),
           admission: lease.admission
             ? {
                 pageId: lease.admission.page_id ?? null,
@@ -976,6 +1031,21 @@ export const make: Effect.Effect<
           operationId: operationId(`complete-lease:${leaseId}`),
           intent: { kind: "complete_lease", lease_id: leaseId },
         }).pipe(Effect.asVoid),
+      scriptTriggers: Effect.suspend(readScriptTriggers),
+      recordScriptCheck: (work, check) =>
+        apply("automations.recordScriptCheck", {
+          operationId: operationId(`script-check:${work.automationId}`),
+          intent: {
+            kind: "record_script_check",
+            automation_id: work.automationId,
+            trigger_revision: work.triggerRevision,
+            check,
+          },
+        }).pipe(
+          Effect.map((result) =>
+            result.receipt.duplicate ? null : (result.outcome.problem_opened ?? null),
+          ),
+        ),
       failLease: (leaseId, retryDelayMs, failure) =>
         apply("automations.failLease", {
           operationId: operationId(`fail-lease:${leaseId}`),

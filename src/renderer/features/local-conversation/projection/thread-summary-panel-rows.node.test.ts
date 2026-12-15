@@ -371,6 +371,7 @@ describe("thread summary panel section model", () => {
         backgroundSubagentRows: [
           { displayName: "Scout", showInlineActivity: false, status: "active" },
         ],
+        waitCount: 1,
         taskCount: 1,
         hasComputerUsePip: true,
         browserCount: 1,
@@ -378,7 +379,7 @@ describe("thread summary panel section model", () => {
       });
 
       expect(kinds.join(",")).toBe(
-        "automations,environment,plan,outputs,sideChats,subagents,tasks,computerUsePip,browser,sources",
+        "automations,environment,plan,outputs,sideChats,subagents,waits,tasks,computerUsePip,browser,sources",
       );
     });
 

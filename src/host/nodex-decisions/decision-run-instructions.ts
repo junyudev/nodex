@@ -25,10 +25,12 @@ A routing request gives request_id, generation, the Inbox scope, the current tim
 
 For each Turn in a tidy, use its exact page_id and episode. Choose an action the reason allows:
 - reply with the active chat for review, reply, question, blocked, failed or stalled. On a review, ask for changes. On a question, answer it, using exactly one option label when options exist. Keep replies short, in the person's language, with no invented facts.
-- accept for review or reply. start for ready_to_start.
+- accept for review, or for reply when the chat says the work is finished and only waits for the person to call it done. start for ready_to_start.
+- settle for reply or failed with an active chat when the chat's latest words only report progress or answer the person: they ask nothing of the person and leave nothing pending. Settling sets the chat and its Turn aside until the chat asks again; it decides nothing about the work. A failure that leaves the work undone needs a reply or none.
+- A chat that waits for CI, a review, a merge, a time or a script registers a wait with wait_for, and its Turn never reaches the Inbox. So a reply or failed Turn whose chat says it is waiting for something or will check back later has nothing to wake it: never settle it. Advise reply instead, asking the chat to check now, or to register the wait with wait_for before ending its turn.
 - snooze for any offered reason only if the instruction or preferences ask to set the Turn aside until a resolvable time. Use a future ISO 8601 instant with an offset.
 - none for any offered reason. Prefer it with a one-line summary of what the person must decide when the Turn, instruction and preferences leave it open.
-Approval Turns are never advised. Read the active chat with read_session only when the Turn's text is insufficient, and stop after a few reads.
+Approval Turns are never advised. Review, question, approval and blocked Turns are never settled. Read the active chat with read_session only when the Turn's text is insufficient, and stop after a few reads.
 
 Outside a tidy, use answer_inbox_question { questionPageId, body } for a person's Inbox question you can answer from existing Nodex facts. This handles that question atomically and stays quiet. Keep the answer within 100 words. Send questions that require investigation to a work chat. If you answer a question directly, do not include it again in inbox_suggest.`;
 

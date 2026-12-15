@@ -1,0 +1,240 @@
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schedule from "effect/Schedule";
+import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
+import type { components } from "@nodex/core-protocol";
+import type { ProjectWorkspaceReadSnapshot } from "../../main/core-client/types";
+import { CoreModules } from "../../main/core-runtime/CoreModules";
+import { CoreApplicationAgent } from "../../main/core-runtime/CoreApplicationAgent";
+import { createOperationId } from "../../main/core-runtime/operation-identity";
+import { AgentRuntimeApplication } from "../../main/agent-runtime/AgentRuntimeApplication";
+import { DatabaseNotifierRuntime } from "../../main/host-runtime/DatabaseNotifierRuntime";
+import { getLogger } from "../../main/logging/logger";
+import { scriptWaitFolder } from "./ScriptWaits";
+import { WaitObserver } from "./WaitObserver";
+
+type Model = components["schemas"];
+type ChatWait = Model["ChatWait"];
+
+export const readLiveWaits = (core: CoreModules["Service"]) =>
+  Effect.gen(function* () {
+    const waits: ChatWait[] = [];
+    let after: string | null = null;
+    while (true) {
+      const result: ProjectWorkspaceReadSnapshot = yield* core.workspace.read(
+        { kind: "waits", read: { kind: "live", after_id: after, limit: 100 } },
+        undefined,
+        null,
+      );
+      if (result.value.kind !== "waits" || result.value.value.kind !== "live")
+        return yield* Effect.die(new Error("Core returned an unexpected Wait window"));
+      const page: readonly ChatWait[] = result.value.value.waits;
+      waits.push(...page);
+      if (page.length < 100) return waits;
+      after = page.at(-1)!.id;
+    }
+  });
+
+/** GitHub conditions are read once a minute; a settling CI result is confirmed on the next read. */
+const PULL_REQUEST_EVERY_MS = 60_000;
+const OBSERVATION_CONCURRENCY = 4;
+
+/** How often a Wait's condition is read, or null when only its deadline matters. */
+export function observationInterval(condition: ChatWait["condition"]): number | null {
+  switch (condition.kind) {
+    case "checks":
+    case "review":
+    case "merge":
+      return PULL_REQUEST_EVERY_MS;
+    case "script":
+      return condition.interval_ms;
+    case "time":
+      return null;
+  }
+}
+
+/** What the Host owes a Wait right now: nothing, an expiry, an observation or its wake. */
+export function dueWork(wait: ChatWait, now: number): "expire" | "observe" | "wake" | null {
+  if (wait.state === "waiting") {
+    if (now >= wait.deadline_at_ms) return "expire";
+    const every = observationInterval(wait.condition);
+    if (every === null) return null;
+    const last = wait.observation?.observed_at_ms ?? 0;
+    return now - last >= every ? "observe" : null;
+  }
+  const wake = wait.wake;
+  return wake && (wake.state === "pending" || wake.state === "delivering") ? "wake" : null;
+}
+
+/**
+ * Keeps every Wait's promise: reads each condition on its interval, ends Waits whose deadline
+ * passed, and delivers each ended Wait's single wake to its chat through Runtime admission.
+ * Core owns the policy (settling, failure counting, wake text); the Host only observes and sends.
+ */
+export const make = Effect.gen(function* () {
+  const core = yield* CoreModules;
+  const runtime = yield* AgentRuntimeApplication;
+  const observer = yield* WaitObserver;
+  const gate = yield* Semaphore.make(1);
+  const logger = getLogger({ component: "chat-waits" });
+
+  const apply = (command: Model["WaitCommand"]) =>
+    core.workspace.apply(
+      { operationId: createOperationId("wait"), intent: { kind: "wait", command } },
+      undefined,
+      null,
+    );
+
+  const observe = Effect.fn("WaitRuntime.observe")(function* (wait: ChatWait) {
+    const condition = wait.condition;
+    const authorized =
+      condition.kind !== "script" ||
+      (yield* scriptWaitFolder(runtime, wait.session_id)) === condition.working_directory;
+    const error = "This chat no longer has Full access in the script folder";
+    const reading = authorized
+      ? yield* observer.observe(condition, wait.created_at_ms)
+      : { probe: { kind: "failed" as const, error }, summary: error };
+    const now = yield* Clock.currentTimeMillis;
+    yield* apply({
+      kind: "record_observation",
+      wait_id: wait.id,
+      expected_revision: wait.revision,
+      observation: { observed_at_ms: now, summary: reading.summary },
+      probe: reading.probe,
+    });
+  });
+
+  const reconcile = Effect.fn("WaitRuntime.reconcile")(function* (
+    wait: ChatWait,
+    wake: NonNullable<ChatWait["wake"]>,
+    execution: NonNullable<ChatWait["execution_ref"]>,
+  ) {
+    const receipt = yield* runtime.messageAdmission({
+      sessionId: wait.session_id,
+      messageId: wake.message_id,
+      expectedExecutionRef: { runtimeId: execution.runtime_id, threadId: execution.thread_id },
+    });
+    if (!receipt) return false;
+    yield* apply({
+      kind: "settle_wake",
+      wait_id: wait.id,
+      accepted: receipt.status === "accepted",
+      receipt:
+        receipt.status === "accepted"
+          ? JSON.stringify({ status: receipt.status, messageId: wake.message_id })
+          : Array.from(receipt.error || "Message rejected")
+              .slice(0, 500)
+              .join(""),
+    });
+    return true;
+  });
+
+  const wake = Effect.fn("WaitRuntime.wake")(function* (wait: ChatWait) {
+    const message = wait.wake;
+    const execution = wait.execution_ref;
+    // A chat that is paused, or has no execution yet, keeps its wake until it can take it.
+    if (!message || !execution || wait.held) return;
+    // Acceptance wins over a lost reply: never send the same wake twice.
+    const claim = yield* apply({ kind: "begin_wake", wait_id: wait.id });
+    if (message.attempts > 0 && (yield* reconcile(wait, message, execution))) return;
+    if (claim.outcome.wait?.wake?.state !== "delivering") return;
+    yield* runtime.sendMessage({
+      sessionId: wait.session_id,
+      threadId: execution.thread_id,
+      mode: "queue",
+      origin: "host",
+      messageFingerprint: message.body_hash,
+      message: { messageId: message.message_id, text: message.body, agentConfigs: [] },
+    });
+    yield* reconcile(wait, message, execution);
+  });
+
+  // Even the last send can land before its response is lost. Check admission before
+  // recording a failure, since Core may now need to surface a Stalled Turn.
+  const failedWake = Effect.fn("WaitRuntime.failedWake")(function* (wait: ChatWait) {
+    if (!wait.wake || !wait.execution_ref || wait.held) return;
+    const settled = yield* reconcile(wait, wait.wake, wait.execution_ref).pipe(
+      Effect.timeout("10 seconds"),
+      Effect.orElseSucceed(() => false),
+    );
+    if (settled) return;
+    yield* apply({
+      kind: "record_wake_failure",
+      wait_id: wait.id,
+      reason: "The chat did not confirm the wake",
+    });
+  });
+
+  /** One failed Wait never stops the others; Core counts failures where they matter. */
+  const isolated = <E, R>(wait: ChatWait, work: string, effect: Effect.Effect<unknown, E, R>) =>
+    effect.pipe(
+      Effect.catchCause((cause) =>
+        Effect.sync(() =>
+          logger.warn("Chat Wait work did not complete", { waitId: wait.id, work, cause }),
+        ),
+      ),
+    );
+
+  const drain = gate
+    .withPermits(1)(
+      Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis;
+        const waits = yield* readLiveWaits(core);
+        const work = waits.map((wait) => ({ wait, due: dueWork(wait, now) }));
+        yield* Effect.forEach(
+          work.filter(({ due }) => due === "expire"),
+          ({ wait }) => isolated(wait, "expire", apply({ kind: "expire", wait_id: wait.id })),
+          { discard: true },
+        );
+        yield* Effect.forEach(
+          work.filter(({ due }) => due === "wake"),
+          ({ wait }) =>
+            isolated(
+              wait,
+              "wake",
+              wake(wait).pipe(
+                Effect.timeout("30 seconds"),
+                Effect.catchCause(() => failedWake(wait)),
+              ),
+            ),
+          { concurrency: OBSERVATION_CONCURRENCY, discard: true },
+        );
+        yield* Effect.forEach(
+          work.filter(({ due }) => due === "observe"),
+          ({ wait }) => isolated(wait, "observe", observe(wait)),
+          { concurrency: OBSERVATION_CONCURRENCY, discard: true },
+        );
+      }),
+    )
+    .pipe(Effect.provideService(CoreApplicationAgent, null));
+
+  return { drain };
+});
+
+export const live = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const worker = yield* make;
+    const notifier = yield* DatabaseNotifierRuntime;
+    const logger = getLogger({ component: "chat-waits" });
+    const drain = worker.drain.pipe(
+      Effect.catchCause((cause) =>
+        Effect.sync(() => logger.warn("Chat Waits will be checked again shortly", { cause })),
+      ),
+    );
+    yield* Stream.mergeAll(
+      [
+        Stream.merge(notifier.workInvalidations, notifier.projectSessionInvalidations).pipe(
+          Stream.debounce("500 millis"),
+        ),
+        Stream.fromSchedule(Schedule.spaced("10 seconds")).pipe(Stream.map(() => undefined)),
+      ],
+      { concurrency: "unbounded" },
+    ).pipe(
+      Stream.runForEach(() => drain),
+      Effect.forkScoped,
+    );
+    yield* drain.pipe(Effect.forkScoped);
+  }),
+);

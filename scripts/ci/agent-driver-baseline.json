@@ -305,7 +305,7 @@
   "src/main/host-runtime/ClockAutomationRuntime.ts": {
     "reason": "Existing host or renderer contract exposes a provider-specific action or integration.",
     "literals": {
-      "codex": 2
+      "codex": 1
     }
   },
   "src/main/host-runtime/CodexRendererProjectionRuntime.ts": {

@@ -4,7 +4,7 @@
 
 The Thread Summary panel is a derived view of one attached root Chat. It gives
 the user compact access to the active task's schedule, environment, plan,
-outputs, follow-ups, auxiliary conversations, processes, Browser state, and sources without
+outputs, follow-ups, auxiliary conversations, Waits, processes, Browser state, and sources without
 creating another conversation or runtime authority.
 
 The selected Session Scene owns whether its pinned summary is open. Workbench
@@ -21,7 +21,9 @@ another tab is chosen. It never moves the side chat's execution, which follows
 its source, and the Computer Use picture-in-picture rests only beside the root
 Chat's summary. While the summary is closed and the Chat has live
 background tasks, the action carries a small dot in its icon's color and its
-name counts them, such as `Toggle summary · 2 background tasks`. Pinned mode persists its open preference; the responsive
+name counts them, such as `Toggle summary · 2 background tasks`. Live Waits do
+not mark it: nothing runs while a chat waits, and the chat's sidebar row and
+last turn already say what it waits for. Pinned mode persists its open preference; the responsive
 popover is dismissible presentation and does not rewrite that preference. A
 resize changes placement according to the remaining chat-pane width. The
 transcript and Composer share the same animated horizontal offset; the summary
@@ -39,10 +41,11 @@ The summary projects keyed sections in this order:
 5. Follow-ups
 6. Side chats
 7. Subagents
-8. Background
-9. Computer Use
-10. Browser
-11. Sources
+8. Waiting
+9. Background
+10. Computer Use
+11. Browser
+12. Sources
 
 Optional empty or unsupported sections are omitted rather than rendered as
 disabled placeholders. Sources is the deliberate exception: it remains
@@ -206,7 +209,7 @@ its Status, or `Notes`. Its tooltip gives the title and the full state, naming
 another chat, and activating the row opens the message Page beside the chat. See
 [Inbox Behavior](inbox-behavior.md#follow-ups-in-the-chat-that-raised-them).
 
-## Side chats, Subagents, and Background
+## Side chats, Subagents, Waiting, and Background
 
 Side chats lists every side chat of the chat, newest first, whether or not its
 tab is open; a side chat opened as a chat is no longer listed: the chat's own side chats, then a remote conversation's open side
@@ -235,6 +238,21 @@ bounded sparse detail; siblings remain metadata-only. A ready child detail is
 interactive only when its child and writer state permit it and otherwise stays
 read-only. Avatar identity and row preview text remain static across status
 changes.
+
+Waiting lists the chat's live [Waits](chat-waits-behavior.md), the conditions
+Nodex watches to wake it, from Core's read of the chat's Waits; it is omitted
+while there is none and follows every change to the chat. A row shows the
+hourglass and what the chat waits for in its sidebar row's words, such as
+`Waiting for CI on PR #374`. Beneath it, quieter, the row says how the condition
+stood when Nodex last looked and when Nodex wakes the chat anyway, such as
+`8 of 11 checks finished · wakes by 15:05`; a time Wait's phrase already names
+its moment. Activating a row that watches a pull request opens the pull request
+with the usual link destinations and modifiers. For a person who may manage the
+chat, hovering a row reveals `Stop waiting`, the same Stop as Background's: it
+ends the Wait without waking the chat, and the row reads `Stopping…` until it
+leaves. A Wait that has ended stays until its chat accepts the wake, reading
+`Waking the chat…`, or `Wakes the chat once work resumes` while the chat's work
+is paused, and can no longer be stopped.
 
 Background lists work an Agent left running after the tool call that started
 it, not child-agent metadata. Every Chat presents it the same way; the source

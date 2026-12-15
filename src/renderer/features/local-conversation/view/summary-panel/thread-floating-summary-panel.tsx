@@ -117,6 +117,8 @@ import {
 import { ThreadSummaryCreatePullRequestDialog } from "./thread-summary-create-pull-request-dialog";
 import { ThreadSummaryBackgroundSection } from "./thread-summary-background-section";
 import { ThreadSummaryFollowUpsSection } from "./thread-summary-follow-ups-section";
+import { ThreadSummaryWaitsSection } from "./thread-summary-waits-section";
+import { useSessionWaits } from "@/lib/use-session-waits";
 import { isFollowUpOpen } from "@/features/inbox/follow-ups";
 import { useSessionFollowUps } from "@/features/inbox/use-session-follow-ups";
 import { ThreadSummaryBranchSetupDialog } from "./thread-summary-branch-setup-dialog";
@@ -493,6 +495,7 @@ function getBrowserRowTitle(row: ThreadSummaryPanelBrowserRow): string {
 }
 
 function getAutomationTitle(intl: IntlShape, row: ThreadSummaryPanelAutomationRow): string {
+  if (row.nextRunLabel === null) return row.scheduleSummary ?? row.name;
   return intl.formatMessage(
     { id: "conversation.threadFloatingSummaryPanel.nextRun", defaultMessage: "Next run: {run}" },
     { run: row.nextRunLabel },
@@ -1287,6 +1290,7 @@ export function ThreadSummaryPanelSurface({
   const followUps = useSessionFollowUps(sessionId).data ?? null;
   const openFollowUpCount =
     followUps?.items.filter((item) => isFollowUpOpen(item.state)).length ?? 0;
+  const sessionWaits = useSessionWaits(sessionId);
   const summarySections = useMemo(
     () =>
       buildThreadSummaryPanelSectionModel({
@@ -1300,6 +1304,7 @@ export function ThreadSummaryPanelSurface({
         openFollowUpCount,
         sideChatCount: sideChatRows.length,
         backgroundSubagentRows,
+        waitCount: sessionWaits.live.length,
         taskCount: backgroundTasks?.tasks.length ?? 0,
         hasComputerUsePip,
         browserCount: browserRows.length,
@@ -1315,6 +1320,7 @@ export function ThreadSummaryPanelSurface({
       outputRows.length,
       followUps,
       openFollowUpCount,
+      sessionWaits.live.length,
       planRow,
       clockAutomation,
       sideChatRows.length,
@@ -1978,6 +1984,9 @@ export function ThreadSummaryPanelSurface({
                       ))}
                     </ThreadSummaryPanelSection>
                   );
+
+                case "waits":
+                  return <ThreadSummaryWaitsSection key={section.kind} waits={sessionWaits} />;
 
                 case "tasks":
                   return backgroundTasks ? (

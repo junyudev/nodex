@@ -24,6 +24,7 @@ import {
   followThreadTool,
 } from "./work-schema";
 import { inboxDecideTool, inboxReadTool, sendToInboxTool } from "./inbox-schema";
+import { cancelWaitTool, waitForTool } from "./wait-schema";
 import { automationTool } from "./automation-schema";
 import { workbenchObservationToolCatalog } from "./workbench-observation-schemas";
 import { workbenchControlToolCatalog } from "./workbench-control-schemas";
@@ -56,6 +57,7 @@ export const appToolGroups = {
   inbox: [sendToInboxTool, inboxReadTool, inboxDecideTool],
   work: [reportWorkTool, startWorkTool, replyToOriginTool],
   followThread: [followThreadTool],
+  waits: [waitForTool, cancelWaitTool],
   messageHandback: [handBackMessageTool],
   decisions: decisionRunToolCatalog,
   automations: [automationTool],

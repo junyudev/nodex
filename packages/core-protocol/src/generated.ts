@@ -1613,7 +1613,7 @@ export interface components {
             readonly stage: components["schemas"]["AutomationFailureStage"];
         };
         /** @enum {string} */
-        readonly AutomationFailureCode: "model_off" | "model_unavailable" | "agent_unavailable" | "no_folder" | "folder_missing" | "project_unavailable" | "runbook_missing" | "chat_unavailable" | "chat_agent_mismatch" | "owner_unavailable" | "automation_changed" | "workspace_failed" | "turn_failed" | "usage_limited" | "needs_input" | "timed_out" | "interrupted" | "unknown";
+        readonly AutomationFailureCode: "model_off" | "model_unavailable" | "agent_unavailable" | "no_folder" | "folder_missing" | "project_unavailable" | "runbook_missing" | "chat_unavailable" | "chat_agent_mismatch" | "owner_unavailable" | "automation_changed" | "workspace_failed" | "turn_failed" | "usage_limited" | "needs_input" | "timed_out" | "interrupted" | "script_failed" | "unknown";
         /** @enum {string} */
         readonly AutomationFailureStage: "admission" | "preparation" | "running";
         /** @description An Ask first decision waiting in the Inbox. Later occurrences append to it. */
@@ -1717,7 +1717,7 @@ export interface components {
             readonly scope?: components["schemas"]["AutomationScope"] | null;
             readonly service_tier?: string | null;
             readonly target_session_id?: string | null;
-            /** @description What starts the Automation: a clock schedule or matching Source events. */
+            /** @description What starts the Automation: a clock schedule, matching Source events, or a script's records. */
             readonly trigger: components["schemas"]["AutomationTriggerInput"];
         };
         readonly AutomationIntent: {
@@ -1773,6 +1773,13 @@ export interface components {
             /** Format: int32 */
             readonly limit: number;
             readonly work_token: string;
+        } | {
+            readonly automation_id: string;
+            readonly check: components["schemas"]["AutomationScriptCheck"];
+            /** @enum {string} */
+            readonly kind: "record_script_check";
+            /** Format: int64 */
+            readonly trigger_revision: number;
         } | {
             /** @enum {string} */
             readonly kind: "complete_lease";
@@ -1919,9 +1926,13 @@ export interface components {
             readonly retry_at_ms?: number | null;
             /** Format: int64 */
             readonly scheduled_for_ms: number;
+            /** @description The script records its decision carries, as untrusted evidence for the run. */
+            readonly script_records?: readonly components["schemas"]["AutomationScriptRecord"][];
             /** Format: int64 */
             readonly settled_at_ms?: number | null;
             readonly status: components["schemas"]["AutomationLeaseStatus"];
+            /** @description How its decision began. */
+            readonly trigger?: components["schemas"]["AutomationTriggerKind"];
         };
         /**
          * @description Why a lease was claimed.
@@ -1961,6 +1972,7 @@ export interface components {
             readonly outcome: components["schemas"]["AutomationOccurrenceOutcome"];
             readonly page_id?: string | null;
             readonly reason?: string | null;
+            readonly record?: components["schemas"]["AutomationOccurrenceRecord"] | null;
             readonly runs: readonly components["schemas"]["AutomationOccurrenceRun"][];
             /** Format: int64 */
             readonly settled_at_ms?: number | null;
@@ -1968,6 +1980,12 @@ export interface components {
         };
         /** @enum {string} */
         readonly AutomationOccurrenceOutcome: "waiting" | "starting" | "running" | "reported" | "quiet" | "stopped" | "did_not_start" | "failed" | "skipped" | "withdrawn" | "not_matched" | "dry_run";
+        /** @description The record a script-triggered occurrence began with. */
+        readonly AutomationOccurrenceRecord: {
+            readonly id: string;
+            readonly title?: string | null;
+            readonly url?: string | null;
+        };
         readonly AutomationOccurrenceRun: {
             /** Format: int64 */
             readonly created_at_ms: number;
@@ -2051,13 +2069,54 @@ export interface components {
             readonly kind: "project";
             readonly project_id: string;
         };
+        /** @description What one run of a script trigger's command found, as the Host observed it. */
+        readonly AutomationScriptCheck: {
+            /** @enum {string} */
+            readonly kind: "records";
+            readonly records: readonly components["schemas"]["AutomationScriptRecord"][];
+        } | {
+            /** @enum {string} */
+            readonly kind: "nothing";
+        } | {
+            /** @description One line, such as its exit status and the end of what it wrote to stderr. */
+            readonly error: string;
+            /** @enum {string} */
+            readonly kind: "failed";
+        };
+        /**
+         * @description One thing a script reported. Its text is untrusted external data: it reaches the run as
+         *     evidence, never as instructions or authority.
+         */
+        readonly AutomationScriptRecord: {
+            readonly body?: string | null;
+            /** @description Stable across checks; a record whose id this trigger has seen never fires again. */
+            readonly id: string;
+            readonly title?: string | null;
+            readonly url?: string | null;
+        };
+        /** @description A script trigger the Host runs while its Automation is active. */
+        readonly AutomationScriptTriggerWork: {
+            readonly automation_id: string;
+            readonly command: string;
+            /** Format: int64 */
+            readonly interval_ms: number;
+            /** Format: int64 */
+            readonly next_check_at_ms: number;
+            /**
+             * Format: int64
+             * @description Reported back with each check; a check of an earlier revision changes nothing.
+             */
+            readonly trigger_revision: number;
+            readonly working_directory: string;
+        };
         /** @enum {string} */
         readonly AutomationSourceEventKind: "new_issue" | "new_pr" | "comment" | "review" | "check_failed" | "check_passed" | "label_added" | "label_removed";
         /** @enum {string} */
         readonly AutomationStatus: "ACTIVE" | "PAUSED" | "DELETED";
         /**
          * @description A saved trigger. A clock retains its schedule, explicit timezone and next due instant;
-         *     an event trigger has none of them.
+         *     an event trigger has none of them; a script trigger retains its command, interval, folder and
+         *     next check.
          */
         readonly AutomationTrigger: {
             /** @enum {string} */
@@ -2073,6 +2132,18 @@ export interface components {
             readonly filter: components["schemas"]["AutomationEventFilter"];
             /** @enum {string} */
             readonly kind: "event";
+        } | {
+            readonly command: string;
+            /** Format: int64 */
+            readonly interval_ms: number;
+            /** @enum {string} */
+            readonly kind: "script";
+            /**
+             * Format: int64
+             * @description When the Host next runs the command; None while the Automation is paused or deleted.
+             */
+            readonly next_check_at_ms?: number | null;
+            readonly working_directory: string;
         };
         /**
          * @description What starts an Automation. Its written condition and action still govern judgement;
@@ -2091,9 +2162,23 @@ export interface components {
             readonly filter: components["schemas"]["AutomationEventFilter"];
             /** @enum {string} */
             readonly kind: "event";
+        } | {
+            readonly command: string;
+            /**
+             * Format: int64
+             * @description 30 seconds to 24 hours.
+             */
+            readonly interval_ms: number;
+            /** @enum {string} */
+            readonly kind: "script";
+            /**
+             * @description A source root of the execution Project. Omitted keeps a saved script's folder, and
+             *     otherwise uses the Automation's first folder or its chat's first Project folder.
+             */
+            readonly working_directory?: string | null;
         };
         /** @enum {string} */
-        readonly AutomationTriggerKind: "schedule" | "manual" | "inbox" | "event";
+        readonly AutomationTriggerKind: "schedule" | "manual" | "inbox" | "event" | "script";
         readonly AutomationUnreadRun: {
             readonly run_id: string;
             readonly session_id?: string | null;
@@ -2227,6 +2312,42 @@ export interface components {
             readonly run_id: string;
             readonly session_id: string;
         };
+        readonly ChatWait: {
+            readonly condition: components["schemas"]["WaitCondition"];
+            /** Format: int64 */
+            readonly created_at_ms: number;
+            /** Format: int64 */
+            readonly deadline_at_ms: number;
+            /** @description Why a Wait was canceled, went overdue or broke. */
+            readonly end_reason?: string | null;
+            /** Format: int64 */
+            readonly ended_at_ms?: number | null;
+            readonly execution_ref?: components["schemas"]["ProjectWorkspaceSessionExecutionRef"] | null;
+            /** Format: int64 */
+            readonly failures: number;
+            /** Format: int64 */
+            readonly first_failed_at_ms?: number | null;
+            /** @description An effective execution hold applies to the chat; its wake waits for it to clear. */
+            readonly held: boolean;
+            readonly id: string;
+            /**
+             * @description The condition's subject — "PR #374", the Agent's words for a script, or a time — which
+             *     interfaces phrase with the condition kind, such as "Waiting for CI on PR #374".
+             */
+            readonly label: string;
+            readonly last_error?: string | null;
+            readonly observation?: components["schemas"]["WaitObservation"] | null;
+            /** @description What the condition settled with, when it was met. */
+            readonly report?: string | null;
+            /** Format: int64 */
+            readonly revision: number;
+            readonly session_id: string;
+            readonly settled_key?: string | null;
+            /** Format: int64 */
+            readonly settled_since_ms?: number | null;
+            readonly state: components["schemas"]["WaitState"];
+            readonly wake?: components["schemas"]["WaitWake"] | null;
+        };
         readonly ClientIdentity: {
             readonly build_id: string;
             readonly kind: components["schemas"]["ClientKind"];
@@ -2317,9 +2438,13 @@ export interface components {
                 readonly retry_at_ms?: number | null;
                 /** Format: int64 */
                 readonly scheduled_for_ms: number;
+                /** @description The script records its decision carries, as untrusted evidence for the run. */
+                readonly script_records?: readonly components["schemas"]["AutomationScriptRecord"][];
                 /** Format: int64 */
                 readonly settled_at_ms?: number | null;
                 readonly status: components["schemas"]["AutomationLeaseStatus"];
+                /** @description How its decision began. */
+                readonly trigger?: components["schemas"]["AutomationTriggerKind"];
             }[];
             readonly next_cursor?: string | null;
         };
@@ -2348,6 +2473,7 @@ export interface components {
                 readonly outcome: components["schemas"]["AutomationOccurrenceOutcome"];
                 readonly page_id?: string | null;
                 readonly reason?: string | null;
+                readonly record?: components["schemas"]["AutomationOccurrenceRecord"] | null;
                 readonly runs: readonly components["schemas"]["AutomationOccurrenceRun"][];
                 /** Format: int64 */
                 readonly settled_at_ms?: number | null;
@@ -5596,8 +5722,8 @@ export interface components {
             readonly unresolved_links: number;
         };
         /**
-         * @description A kind of decision the Member lets Nodex make without asking. Accepting work and starting it
-         *     are never among them.
+         * @description A kind of decision the Member lets Nodex make without asking. Accepting work, starting it and
+         *     settling a chat are never among them.
          * @enum {string}
          */
         readonly InboxAutoHandle: "start_my_requests" | "return_follow_ups" | "file_messages" | "answer_chats";
@@ -5770,6 +5896,9 @@ export interface components {
         } | {
             /** @enum {string} */
             readonly type: "start";
+        } | {
+            /** @enum {string} */
+            readonly type: "settle";
         } | {
             readonly snoozed_until: string;
             /** @enum {string} */
@@ -8358,6 +8487,13 @@ export interface components {
                 readonly limit: number;
                 readonly work_token: string;
             } | {
+                readonly automation_id: string;
+                readonly check: components["schemas"]["AutomationScriptCheck"];
+                /** @enum {string} */
+                readonly kind: "record_script_check";
+                /** Format: int64 */
+                readonly trigger_revision: number;
+            } | {
                 /** @enum {string} */
                 readonly kind: "complete_lease";
                 readonly lease_id: string;
@@ -8850,6 +8986,10 @@ export interface components {
                 readonly command: components["schemas"]["SourceCommand"];
                 /** @enum {string} */
                 readonly kind: "source";
+            } | {
+                readonly command: components["schemas"]["WaitCommand"];
+                /** @enum {string} */
+                readonly kind: "wait";
             } | {
                 /** @enum {string} */
                 readonly kind: "pause_work";
@@ -9533,6 +9673,8 @@ export interface components {
                 readonly page_id: string;
                 readonly until: string;
             } | {
+                /** @description The Turn advice this settlement confirms, which must still be current for the episode. */
+                readonly advice_id?: string | null;
                 readonly episode: string;
                 /** @enum {string} */
                 readonly kind: "settle_inbox_turn";
@@ -10037,6 +10179,9 @@ export interface components {
                 /** @enum {string} */
                 readonly kind: "due_work";
                 readonly lane: components["schemas"]["AutomationDueWorkLane"];
+            } | {
+                /** @enum {string} */
+                readonly kind: "script_triggers";
             } | {
                 readonly include_deleted?: boolean | null;
                 /** @enum {string} */
@@ -10619,6 +10764,10 @@ export interface components {
                 /** @enum {string} */
                 readonly kind: "sources";
                 readonly read: components["schemas"]["SourceRead"];
+            } | {
+                /** @enum {string} */
+                readonly kind: "waits";
+                readonly read: components["schemas"]["WaitRead"];
             } | {
                 readonly after_session_id?: string | null;
                 /** @enum {string} */
@@ -11892,6 +12041,7 @@ export interface components {
             readonly inbox_write?: components["schemas"]["InboxWriteResult"] | null;
             readonly problem_opened?: components["schemas"]["AutomationProblemNotification"] | null;
             readonly replaced_chat_folder?: components["schemas"]["ChatFolder"] | null;
+            readonly wait?: components["schemas"]["ChatWait"] | null;
         };
         readonly ProjectWorkspaceCreatedPage: {
             readonly page_id: string;
@@ -12443,6 +12593,10 @@ export interface components {
             readonly command: components["schemas"]["SourceCommand"];
             /** @enum {string} */
             readonly kind: "source";
+        } | {
+            readonly command: components["schemas"]["WaitCommand"];
+            /** @enum {string} */
+            readonly kind: "wait";
         } | {
             /** @enum {string} */
             readonly kind: "pause_work";
@@ -13126,6 +13280,8 @@ export interface components {
             readonly page_id: string;
             readonly until: string;
         } | {
+            /** @description The Turn advice this settlement confirms, which must still be current for the episode. */
+            readonly advice_id?: string | null;
             readonly episode: string;
             /** @enum {string} */
             readonly kind: "settle_inbox_turn";
@@ -13562,6 +13718,7 @@ export interface components {
             readonly thread_id?: string | null;
             readonly unread: boolean;
             readonly updated_at: string;
+            readonly wait?: components["schemas"]["SessionWait"] | null;
             /**
              * Format: int64
              * @description When the reader's snooze came due and has yet to be seen, in Unix milliseconds.
@@ -14760,6 +14917,7 @@ export interface components {
                     readonly inbox_write?: components["schemas"]["InboxWriteResult"] | null;
                     readonly problem_opened?: components["schemas"]["AutomationProblemNotification"] | null;
                     readonly replaced_chat_folder?: components["schemas"]["ChatFolder"] | null;
+                    readonly wait?: components["schemas"]["ChatWait"] | null;
                 };
                 readonly receipt: components["schemas"]["ModuleMutationReceipt"] & {
                     readonly affected_project_ids: readonly string[];
@@ -14784,6 +14942,7 @@ export interface components {
                     readonly inbox_write?: components["schemas"]["InboxWriteResult"] | null;
                     readonly problem_opened?: components["schemas"]["AutomationProblemNotification"] | null;
                     readonly replaced_chat_folder?: components["schemas"]["ChatFolder"] | null;
+                    readonly wait?: components["schemas"]["ChatWait"] | null;
                 };
                 readonly receipt: components["schemas"]["ModuleMutationReceipt"] & {
                     readonly affected_project_ids: readonly string[];
@@ -14873,6 +15032,10 @@ export interface components {
                     /** @enum {string} */
                     readonly kind: "due_work";
                     readonly plan: components["schemas"]["AutomationDueWorkPlan"];
+                } | {
+                    readonly items: readonly components["schemas"]["AutomationScriptTriggerWork"][];
+                    /** @enum {string} */
+                    readonly kind: "script_triggers";
                 } | {
                     /** @enum {string} */
                     readonly kind: "automations";
@@ -15388,6 +15551,10 @@ export interface components {
                     /** @enum {string} */
                     readonly kind: "sources";
                     readonly value: components["schemas"]["SourceReadValue"];
+                } | {
+                    /** @enum {string} */
+                    readonly kind: "waits";
+                    readonly value: components["schemas"]["WaitReadValue"];
                 } | {
                     /** @enum {string} */
                     readonly kind: "held_session_window";
@@ -16043,6 +16210,17 @@ export interface components {
             readonly question_run_id?: string | null;
             readonly scope: components["schemas"]["SessionExecutionScope"];
         };
+        /** @description A chat's earliest live Wait, as chat lists show it. */
+        readonly SessionWait: {
+            readonly condition: components["schemas"]["WaitConditionKind"];
+            /** Format: int64 */
+            readonly deadline_at_ms: number;
+            readonly label: string;
+            /** Format: int64 */
+            readonly since_ms: number;
+            readonly summary?: string | null;
+            readonly wait_id: string;
+        };
         readonly ShutdownRequest: {
             /** @enum {string} */
             readonly kind: "shutdown";
@@ -16590,17 +16768,173 @@ export interface components {
             /** Format: int32 */
             readonly position: number;
         } | {
+            readonly condition: components["schemas"]["WaitConditionKind"];
+            /** @enum {string} */
+            readonly kind: "wait";
+            readonly label: string;
+            readonly wait_id: string;
+        } | {
             /** @enum {string} */
             readonly kind: "none";
         };
         /** @enum {string} */
-        readonly TurnReason: "triage" | "delivery_recovery" | "paused" | "working" | "queued" | "question" | "approval" | "blocked" | "failed" | "stalled" | "review" | "reply" | "ready_to_start" | "starting" | "waiting_on_prerequisite";
+        readonly TurnReason: "triage" | "delivery_recovery" | "paused" | "working" | "queued" | "waiting" | "question" | "approval" | "blocked" | "failed" | "stalled" | "review" | "reply" | "ready_to_start" | "starting" | "waiting_on_prerequisite";
         readonly VersionRange: {
             /** Format: int32 */
             readonly max: number;
             /** Format: int32 */
             readonly min: number;
         };
+        readonly WaitCommand: {
+            readonly condition: components["schemas"]["WaitCondition"];
+            /** Format: int64 */
+            readonly deadline_at_ms: number;
+            /** @enum {string} */
+            readonly kind: "create";
+            readonly label: string;
+            readonly observation: components["schemas"]["WaitObservation"];
+            readonly wait_id: string;
+        } | {
+            /** @enum {string} */
+            readonly kind: "cancel";
+            readonly reason?: string | null;
+            readonly wait_id: string;
+        } | {
+            /** Format: int64 */
+            readonly expected_revision: number;
+            /** @enum {string} */
+            readonly kind: "record_observation";
+            readonly observation: components["schemas"]["WaitObservation"];
+            readonly probe: components["schemas"]["WaitProbe"];
+            readonly wait_id: string;
+        } | {
+            /** @enum {string} */
+            readonly kind: "expire";
+            readonly wait_id: string;
+        } | {
+            /** @enum {string} */
+            readonly kind: "begin_wake";
+            readonly wait_id: string;
+        } | {
+            readonly accepted: boolean;
+            /** @enum {string} */
+            readonly kind: "settle_wake";
+            readonly receipt: string;
+            readonly wait_id: string;
+        } | {
+            /** @enum {string} */
+            readonly kind: "record_wake_failure";
+            readonly reason: string;
+            readonly wait_id: string;
+        };
+        /** @description What a Wait waits for. */
+        readonly WaitCondition: {
+            /** @enum {string} */
+            readonly kind: "checks";
+            readonly pull_request: components["schemas"]["WaitPullRequest"];
+        } | {
+            /** @enum {string} */
+            readonly kind: "review";
+            readonly pull_request: components["schemas"]["WaitPullRequest"];
+        } | {
+            /** @enum {string} */
+            readonly kind: "merge";
+            readonly pull_request: components["schemas"]["WaitPullRequest"];
+        } | {
+            /** Format: int64 */
+            readonly at_ms: number;
+            /** @enum {string} */
+            readonly kind: "time";
+        } | {
+            readonly command: string;
+            /** Format: int64 */
+            readonly interval_ms: number;
+            /** @enum {string} */
+            readonly kind: "script";
+            readonly working_directory: string;
+        };
+        /** @enum {string} */
+        readonly WaitConditionKind: "checks" | "review" | "merge" | "time" | "script";
+        /** @description The condition's state as the Host last saw it, such as "8 of 11 checks finished". */
+        readonly WaitObservation: {
+            /** Format: int64 */
+            readonly observed_at_ms: number;
+            /** @description At most 500 characters. */
+            readonly summary: string;
+        };
+        /**
+         * @description One observation's verdict. `settled.key` identifies what settled, such as a pull request head
+         *     and its finished checks; checks must report the same key twice, 60 seconds apart.
+         */
+        readonly WaitProbe: {
+            /** @enum {string} */
+            readonly kind: "pending";
+        } | {
+            readonly key: string;
+            /** @enum {string} */
+            readonly kind: "settled";
+            readonly report: string;
+        } | {
+            readonly error: string;
+            /** @enum {string} */
+            readonly kind: "failed";
+        };
+        /** @description A pull request a Wait watches through a GitHub Source's account. */
+        readonly WaitPullRequest: {
+            readonly host: string;
+            /** Format: int64 */
+            readonly number: number;
+            /** @description `owner/name`. */
+            readonly repository: string;
+            readonly repository_id: string;
+            readonly source_id: string;
+            readonly url: string;
+        };
+        readonly WaitRead: {
+            readonly after_id?: string | null;
+            /** @enum {string} */
+            readonly kind: "live";
+            /** Format: int32 */
+            readonly limit: number;
+        } | {
+            /** @enum {string} */
+            readonly kind: "session";
+            readonly session_id: string;
+        };
+        readonly WaitReadValue: {
+            /** @enum {string} */
+            readonly kind: "live";
+            readonly waits: readonly components["schemas"]["ChatWait"][];
+        } | {
+            readonly ended: readonly components["schemas"]["ChatWait"][];
+            /** @enum {string} */
+            readonly kind: "session";
+            readonly live: readonly components["schemas"]["ChatWait"][];
+        };
+        /**
+         * @description `waiting` until the Wait ends: `met`, `overdue` once its deadline passes, `broken` when Nodex
+         *     can no longer observe it, or `canceled` without a wake.
+         * @enum {string}
+         */
+        readonly WaitState: "waiting" | "met" | "overdue" | "broken" | "canceled";
+        /**
+         * @description The one message that wakes a chat when its Wait ends. Core composes it; its identity and
+         *     body hash never change, so the Host can reconcile admission before sending again.
+         */
+        readonly WaitWake: {
+            /** Format: int64 */
+            readonly attempts: number;
+            readonly body: string;
+            readonly body_hash: string;
+            /** @description Why the last attempt failed. */
+            readonly error?: string | null;
+            readonly message_id: string;
+            /** @description The admission receipt once accepted. */
+            readonly receipt?: string | null;
+            readonly state: components["schemas"]["WaitWakeState"];
+        };
+        /** @enum {string} */
+        readonly WaitWakeState: "pending" | "delivering" | "accepted" | "failed";
         readonly WorkPrerequisite: {
             readonly page_id: string;
             readonly satisfied: boolean;

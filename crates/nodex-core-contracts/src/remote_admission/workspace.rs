@@ -1,6 +1,7 @@
 use super::RemoteAdmission;
 use crate::inbox::{InboxConfirmedBy, ProjectWorkspaceInboxSource};
 use crate::sources::{SourceCommand, SourceRead};
+use crate::waits::{WaitCommand, WaitRead};
 use crate::workspace::{ProjectSessionIntent, ProjectWorkspaceIntent, ProjectWorkspaceRead};
 
 impl RemoteAdmission for ProjectWorkspaceRead {
@@ -20,6 +21,11 @@ impl RemoteAdmission for ProjectWorkspaceRead {
                 SourceRead::EventAutomationWatching { .. }
                 | SourceRead::ChannelOutbox { .. }
                 | SourceRead::DeliveryBatches { .. } => false,
+            },
+            // A Member reads a chat's Waits; the live work list is the Host's.
+            Self::Waits { read, .. } => match read {
+                WaitRead::Session { .. } => true,
+                WaitRead::Live { .. } => false,
             },
             Self::InboxRoutingConsent { .. }
             | Self::InboxTurnNotifications { .. }
@@ -141,6 +147,16 @@ impl RemoteAdmission for ProjectWorkspaceIntent {
                 | SourceCommand::IngestSourceBatch { .. }
                 | SourceCommand::RecordSourceFailure { .. }
                 | SourceCommand::RecordSourceSuccess { .. } => false,
+            },
+            // Core additionally requires that the Member may manage the chat.
+            Self::Wait { command, .. } => match command {
+                WaitCommand::Cancel { .. } => true,
+                WaitCommand::Create { .. }
+                | WaitCommand::RecordObservation { .. }
+                | WaitCommand::Expire { .. }
+                | WaitCommand::BeginWake { .. }
+                | WaitCommand::SettleWake { .. }
+                | WaitCommand::RecordWakeFailure { .. } => false,
             },
             Self::ClaimInboxSnoozeNotification { for_push, .. } => !*for_push,
             Self::ConfirmInboxDispatch { confirmed_by, .. } => match confirmed_by {

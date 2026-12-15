@@ -726,6 +726,7 @@ fn settling_the_chat_sets_its_finished_or_failed_turn_aside_until_the_chat_asks_
                 ProjectWorkspaceIntent::SettleInboxTurn {
                     page_id: PAGE.into(),
                     episode: episode.into(),
+                    advice_id: None,
                 },
             ),
         )

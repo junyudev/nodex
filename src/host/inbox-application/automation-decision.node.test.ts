@@ -2,7 +2,6 @@ import { live as workLive } from "../work-application/WorkApplication";
 import { describe } from "vite-plus/test";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import type { AutomationClaim } from "../automation-application/AutomationApplication";
 import { CoreModules } from "../../main/core-runtime/CoreModules";
 import { StoreAdministration } from "../../main/core-runtime/StoreAdministration";
 import { AgentRuntimeApplication } from "../../main/agent-runtime/AgentRuntimeApplication";
@@ -191,7 +190,8 @@ describe("automation-decision", () => {
         dispatchId: "dispatch",
         scheduledFor: Date.parse("2026-10-27T12:00:00Z"),
         definition: { name: "Dependencies" },
-      } as AutomationClaim;
+        scriptRecords: [],
+      };
       yield* inbox.holdAutomationDecision(claim);
       yield* inbox.holdAutomationDecision({ ...claim, leaseId: "physical-two" });
       const capture = automationDecisionCapture(claim.dispatchId);
@@ -380,12 +380,8 @@ describe("automation-decision-core", () => {
           yield* inbox.holdAutomationDecision({
             leaseId: held.lease.lease_id,
             dispatchId: held.lease.dispatch_id,
-            purpose: "hold",
-            admission: null,
-            automationRevision: held.lease.automation_revision,
             scheduledFor: held.lease.scheduled_for_ms,
-            attempt: held.lease.attempt,
-            expiresAt: held.lease.expires_at_ms,
+            scriptRecords: [],
             definition: projectAutomation(held.definition),
           });
           const window = yield* inbox.window({ scope: { kind: "library" }, filter: "inbox" });

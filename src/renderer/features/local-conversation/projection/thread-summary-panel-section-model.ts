@@ -11,6 +11,7 @@ export type ThreadSummaryPanelSectionKind =
   | "followUps"
   | "sideChats"
   | "subagents"
+  | "waits"
   | "tasks"
   | "computerUsePip"
   | "browser"
@@ -44,6 +45,8 @@ export interface ThreadSummaryPanelSectionModelInput {
     ThreadComposerShellBackgroundAgentRowModel,
     "showInlineActivity" | "status" | "displayName"
   >[];
+  /** The chat's live Waits: conditions Nodex watches to wake it. */
+  waitCount?: number;
   taskCount: number;
   hasComputerUsePip: boolean;
   browserCount: number;
@@ -181,6 +184,15 @@ export function buildThreadSummaryPanelSectionModel(
       input.sideChatCount,
     ),
     buildSubagentsSection(input.backgroundSubagentRows),
+    countSection(
+      "waits",
+      "waits",
+      getIntl().formatMessage({
+        id: "conversation.threadSummaryPanelSectionModel.waiting",
+        defaultMessage: "Waiting",
+      }),
+      input.waitCount ?? 0,
+    ),
     countSection(
       "tasks",
       "background-tasks",

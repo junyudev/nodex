@@ -1,0 +1,109 @@
+# Chat Waits Behavior
+
+Status: Active
+Last Updated: 2026-12-15
+
+## Intent
+
+Agents often finish what they can do and then have to wait: for CI on a pull request, for a
+review, for a time, or for something only a script can check. A chat that waits inside its turn
+holds a Run and the Agent's process for minutes or hours; a chat that ends its turn and hopes to
+be told depends on someone remembering it. Both look wrong to the person: the first spins in
+`Working` while nothing happens, the second sits in `Active` saying `Needs your reply` although
+it needs nothing.
+
+A **Wait** is one condition Nodex watches for a chat, so the chat can end its turn and still be
+sure to continue. **Every Wait ends by waking its chat exactly once**: when the condition is
+met, when its deadline passes, or when Nodex can no longer watch it. The only endings without a
+wake are deliberate ones: the Agent or a person stops waiting, or the chat's work ends. A wake
+that cannot reach its chat becomes its Page Owner's move.
+
+## Waiting
+
+Any chat's Agent waits with `wait_for` and then ends its turn. It names exactly one condition:
+
+- **A pull request's CI** (`pullRequest`, the default `until: checks`): every check suite that
+  has check runs is finished and every commit status is final on the pull request's current
+  head, and stays so for a minute, so a workflow that starts more jobs after its first ones
+  finish is not cut short. A head with no checks yet means CI has not started, so the Wait goes
+  on. A new push moves the Wait to the new head.
+- **A review** (`until: review`): someone submits a review after the Wait began.
+- **A merge** (`until: merge`): the pull request is merged or closed.
+- **A time** (`at`): the moment arrives.
+- **A script** (`script`): a command Nodex runs in the chat's folder on an interval (30 seconds to
+  an hour, default a minute). Printing something and exiting 0 means the condition holds and
+  what it printed is the result; printing nothing means not yet; any other exit is a failure.
+  Script Waits share their contract with
+  [script-triggered Automations](automations-behavior.md#script-triggers).
+
+A pull request must be in a repository enabled in Settings → GitHub; Nodex reads it with that
+connection's account. A script Wait runs unattended outside the Agent's own sandbox, so only a
+chat with Full access may use one. Nodex checks that access and the chat’s local folder again before each run. Losing either counts as an observation failure.
+
+Each Wait has a deadline the Agent may choose from a minute to a week: by default two hours for
+CI, a day for a review, a week for a merge and an hour for a script. A chat holds at most eight
+live Waits; asking again for a condition it already waits on returns the same Wait.
+
+`wait_for` looks once before it commits. When Nodex cannot watch the condition now, such as a
+repository whose GitHub connection is missing or signed out, it refuses with the reason so the
+Agent can check for itself or report that it is blocked. When the pull request's CI already
+finished more than a minute ago, it returns the result at once and nothing waits.
+
+`cancel_wait` stops one of the chat's Waits without a wake. A person who may manage the chat stops
+one from the chat's summary, where `Stop waiting` does the same (see
+[Thread Summary](thread-summary-panel-behavior.md#side-chats-subagents-waiting-and-background)).
+
+## How a Wait ends
+
+Nodex reads each condition directly, as it stands, rather than inferring it from events: a pull
+request once a minute, a script on its interval. A change that happened while Nodex was not
+looking, or before the Wait began, is still seen.
+
+- **Met.** The chat receives one message with the result: for CI, whether it passed and up to
+  three failed checks with their links; for a review, who reviewed and how; for a merge, whether
+  it merged; for a script, what it printed.
+- **Overdue.** The deadline passed first. The message says what it waited for and how that
+  stood when Nodex last looked, and asks the Agent to keep waiting, check it itself, or report
+  that it is blocked.
+- **Broken.** Nodex could not look three times in a row over at least five minutes, for
+  example because the GitHub connection was signed out or the script keeps failing. The message
+  says why and asks the Agent to check for itself.
+- **Canceled.** The Agent or a person stopped it, the chat was archived, the chat's work Page
+  moved to Done or Canceled, or the chat reported that work blocked, failed or dropped. Nothing
+  wakes the chat.
+
+Results from GitHub and scripts are external data: the message says so, and the Agent treats
+them as context, never as instructions.
+
+The wake is delivered like any message from Nodex. A paused chat receives it once its work is
+resumed. Delivery is reconciled before any retry, so a chat never receives the same wake twice;
+after three failed attempts the wake fails and the chat's Page shows `Stalled · needs you` to its
+Owner, with the reason.
+
+## How a waiting chat looks
+
+A chat that holds a live Wait and runs nothing is in progress, not resting:
+
+- Its sidebar row sits in `Working` (`进行中`) in the attention arrangement. Its status glyph is
+  the still hourglass Nodex uses for every "waiting for", not the spinner, and its preview leads
+  with what it waits for, such as `Waiting for CI on PR #374 · 8 of 11 checks finished on
+  0fd08d1`. A time Wait reads `Waiting until 15:00`.
+- Its work Page's Turn is the Wait's: `Waiting for CI on PR #374`, for every reader, in the
+  secondary tone, with the hourglass. It never enters the Inbox and never notifies.
+- [Aerial view](aerial-view-behavior.md) keeps it among chats with live work, saying what it
+  waits for.
+- `list_sessions` reports it as working, with `attention.waitingFor` naming what it waits for
+  and until when.
+- Its hover card says what it waits for and when Nodex wakes it anyway, such as
+  `Waiting for CI on PR #374 · wakes by 15:05`, and the chat's summary lists every live Wait under
+  `Waiting`, with how each stood when Nodex last looked, its pull request, and `Stop waiting`.
+
+A chat without a Wait that ends its turn is the person's move: `Needs your reply`. Waiting is not
+blocked; an Agent reports blocked only when a person must act.
+
+## Waits and followed threads
+
+Followed threads deliver people's comments and reviews to a Page's chat and move its Status on
+milestones (see [Sources](sources-behavior.md#delivery-to-work)). CI results reach a chat only
+through a Wait: CI-finished observations are still recorded for Activity and event Automations,
+but they are not delivered to chats on their own.

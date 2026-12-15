@@ -242,6 +242,7 @@ const TURN_SIGNATURES: Readonly<Record<TurnReason, EntrySignature>> = {
   failed: { label: "Failed · needs you", icon: "warning", tone: "danger" },
   stalled: { label: "Stalled · needs you", icon: "warning", tone: "danger" },
   waiting_on_prerequisite: { label: "Waiting for another Page", icon: "clock", tone: "ink-3" },
+  waiting: { label: "Waiting", icon: "clock", tone: "ink-3" },
   paused: { label: "Paused", icon: "pause", tone: "ink-3" },
   working: { label: "The Agent is working", icon: "agent", tone: "ink-3" },
   queued: { label: "Queued", icon: "queue", tone: "ink-3" },

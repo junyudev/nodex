@@ -1,7 +1,7 @@
 import type { Automation } from "@/lib/types";
 import {
   formatAutomationNextRunLabel,
-  formatAutomationRruleSummary,
+  formatAutomationTriggerSummary,
 } from "@/lib/automation-display";
 import type { ThreadSummaryPanelAutomationRow } from "../thread-stage-types";
 
@@ -31,15 +31,13 @@ export function buildThreadSummaryPanelAutomationRow({
   );
   if (!automation) return null;
 
-  // A heartbeat always continues its Session on a clock.
+  // A heartbeat continues its Session on a clock, or once per new record its script reports.
   const { trigger } = automation;
   return {
     id: automation.id,
     name: automation.name,
-    scheduleSummary: trigger.kind === "clock" ? formatAutomationRruleSummary(trigger.rrule) : null,
-    nextRunLabel: formatAutomationNextRunLabel(
-      trigger.kind === "clock" ? trigger.nextRunAt : null,
-      now,
-    ),
+    scheduleSummary: formatAutomationTriggerSummary(trigger),
+    nextRunLabel:
+      trigger.kind === "clock" ? formatAutomationNextRunLabel(trigger.nextRunAt, now) : null,
   };
 }

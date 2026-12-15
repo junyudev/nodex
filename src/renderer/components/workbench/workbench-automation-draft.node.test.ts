@@ -381,6 +381,55 @@ describe("workbench automation draft", () => {
     ).toBe(true);
   });
 
+  test("round-trips a script trigger, requiring its command and a Project folder", () => {
+    const scriptTrigger = {
+      kind: "script",
+      command: "scripts/new-issues.sh",
+      intervalMs: 300_000,
+      workingDirectory: "/tmp/project",
+      nextCheckAt: 1_000,
+    } satisfies Automation["trigger"];
+    const automation = makeAutomation({
+      kind: "cron",
+      targetSessionId: null,
+      projectId: "project",
+      cwds: ["/tmp/project", "/tmp/other"],
+      trigger: scriptTrigger,
+    });
+    const draft = createWorkbenchAutomationDraft({ automation });
+
+    expect(isWorkbenchAutomationDraftDirty({ draft, existing: automation })).toBe(false);
+    expect(buildAutomationUpdateInput({ draft })?.trigger).toEqual({
+      kind: "script",
+      command: "scripts/new-issues.sh",
+      intervalMs: 300_000,
+      workingDirectory: "/tmp/project",
+    });
+    // A folder that is no longer one of the chats' folders is left for Core to choose.
+    expect(
+      buildAutomationCreateInput({ draft: { ...draft, cwds: ["/tmp/other"] } })?.trigger,
+    ).toEqual({ kind: "script", command: "scripts/new-issues.sh", intervalMs: 300_000 });
+    expect(
+      validateWorkbenchAutomationDraft({
+        ...draft,
+        projectId: null,
+        cwds: [],
+        executionEnvironment: "local",
+        trigger: { ...draft.trigger, command: " " } as WorkbenchAutomationDraft["trigger"],
+      }).missingRequirements,
+    ).toEqual(["cwd", "script"]);
+    // A heartbeat keeps its script; only an event trigger falls back to the clock.
+    expect(
+      createWorkbenchAutomationDraftFromCreateInput({
+        kind: "heartbeat",
+        name: "Inbox news",
+        prompt: "Summarize",
+        targetSessionId: "session",
+        trigger: { kind: "script", command: "true", intervalMs: 60_000 },
+      }).trigger,
+    ).toEqual({ kind: "script", command: "true", intervalMs: 60_000, workingDirectory: null });
+  });
+
   test("detects changes to a saved event filter", () => {
     const automation = makeEventAutomation();
     const draft = createWorkbenchAutomationDraft({ automation });

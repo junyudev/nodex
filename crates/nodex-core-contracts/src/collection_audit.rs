@@ -41,7 +41,8 @@ fn workspace_policy(read: &ProjectWorkspaceRead) -> ReadBudgetPolicy {
             }
         },
         ProjectWorkspaceRead::AutomationAssessments { .. }
-        | ProjectWorkspaceRead::Sources { .. } => ReadBudgetPolicy::BoundedQuery,
+        | ProjectWorkspaceRead::Sources { .. }
+        | ProjectWorkspaceRead::Waits { .. } => ReadBudgetPolicy::BoundedQuery,
         ProjectWorkspaceRead::EffectiveExecutionHold { .. } => ReadBudgetPolicy::Identity,
         ProjectWorkspaceRead::ExecutionHolds { .. }
         | ProjectWorkspaceRead::HeldSessionWindow { .. } => ReadBudgetPolicy::BoundedBatch,
@@ -205,6 +206,8 @@ fn automation_policy(read: &AutomationRead) -> ReadBudgetPolicy {
         | AutomationRead::AgentAutomation { .. }
         | AutomationRead::AutomationForExecution { .. }
         | AutomationRead::Run { .. } => ReadBudgetPolicy::Identity,
+        // Active Automations are bounded to 200.
+        AutomationRead::ScriptTriggers => ReadBudgetPolicy::FixedDomain,
     }
 }
 

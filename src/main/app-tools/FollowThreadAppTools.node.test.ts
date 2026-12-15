@@ -83,6 +83,19 @@ it.effect(
             read: (read: ProjectWorkspaceRead) =>
               Effect.sync(() => {
                 if (read.kind !== "sources") throw new Error("Unexpected read");
+                if (read.read.kind === "open_problems")
+                  return {
+                    value: {
+                      kind: "sources",
+                      value: {
+                        kind: "open_problems",
+                        problems: [
+                          { scope: "source:repo:10:thread:8", summary: "Other thread" },
+                          { scope: "source:repo:10:thread:7", summary: "Unable to check #7" },
+                        ],
+                      },
+                    },
+                  };
                 return {
                   value: {
                     kind: "sources",
@@ -130,7 +143,9 @@ it.effect(
       assert.isTrue((yield* execute(input)).isError);
       assert.isEmpty(writes);
       fail = false;
-      assert.isUndefined((yield* execute(input)).isError);
+      const followed = yield* execute(input);
+      assert.isUndefined(followed.isError);
+      assert.match(String(followed.structuredContent?.warning), /Unable to check #7/);
       assert.isUndefined(
         (yield* execute({ ...input, arguments: { url: thread.url, role: "own_pr" } })).isError,
       );

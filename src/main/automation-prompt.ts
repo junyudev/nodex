@@ -1,4 +1,9 @@
-import { runbookInstructions, type AutomationRunbook } from "../shared/automation-heartbeat";
+import {
+  runbookInstructions,
+  scriptRecordEvidence,
+  type AutomationRunbook,
+  type AutomationScriptRecordEvidence,
+} from "../shared/automation-heartbeat";
 export {
   buildAutomationHeartbeatPrompt,
   type AutomationRunbook,
@@ -34,6 +39,7 @@ export function buildAutomationRunPrompt(
   automation: Pick<Automation, "id" | "name" | "prompt" | "lastRunAt">,
   instructions = automation.prompt,
   runbook?: AutomationRunbook | null,
+  records?: readonly AutomationScriptRecordEvidence[],
 ): string {
   const lastRun =
     automation.lastRunAt === null ? "never" : new Date(automation.lastRunAt).toISOString();
@@ -45,6 +51,7 @@ export function buildAutomationRunPrompt(
     "",
     instructions,
     ...runbookInstructions(runbook),
+    ...scriptRecordEvidence(records),
     "",
     AUTOMATION_REPORT_INSTRUCTIONS,
   ].join("\n");

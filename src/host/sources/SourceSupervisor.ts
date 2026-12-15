@@ -29,7 +29,7 @@ import {
   type PollResult,
   type Trigger,
 } from "./GitHubSourceAdapter";
-import { readSources } from "./SourceCatalog";
+import { readSources, readSourceProblems } from "./SourceCatalog";
 type Model = components["schemas"];
 export class SourceSupervisorError extends Schema.TaggedError<SourceSupervisorError>()(
   "SourceSupervisorError",
@@ -176,22 +176,6 @@ export const make = Effect.gen(function* () {
       positions.push(...value.positions);
       if (value.positions.length < 100) return positions;
       after = value.positions.at(-1)!.partition;
-    }
-  });
-  const problems = Effect.fn("Sources.problems")(function* (sourceId: string) {
-    const problems: Model["SourceProblem"][] = [];
-    let after: string | null = null;
-    while (true) {
-      const value: Model["SourceReadValue"] = yield* read({
-        kind: "open_problems",
-        source_id: sourceId,
-        after_id: after,
-        limit: 100,
-      });
-      if (value.kind !== "open_problems") return yield* unavailable();
-      problems.push(...value.problems);
-      if (value.problems.length < 100) return problems;
-      after = value.problems.at(-1)!.id;
     }
   });
   const defaultRepositories = Effect.fn("Sources.defaults")(function* (
@@ -602,7 +586,7 @@ export const make = Effect.gen(function* () {
     const repos = new Map(source.config.repositories.map((r) => [r.id, r]));
     for (const repo of defaults)
       if (!repos.has(repo.id)) repos.set(repo.id, { ...repo, enabled: false });
-    const open = yield* problems(source.id);
+    const open = yield* readSourceProblems(core, source.id).pipe(Effect.mapError(unavailable));
     // Each repository reports its own health, so one failing repository is never hidden.
     const health = (repo: Repository): SourceRepositoryHealth => {
       const position = saved.find((p) => p.partition === `repo:${repo.id}`);

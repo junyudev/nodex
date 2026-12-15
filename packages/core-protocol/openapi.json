@@ -6668,6 +6668,7 @@
           "needs_input",
           "timed_out",
           "interrupted",
+          "script_failed",
           "unknown"
         ]
       },
@@ -7073,7 +7074,7 @@
           },
           "trigger": {
             "$ref": "#/components/schemas/AutomationTriggerInput",
-            "description": "What starts the Automation: a clock schedule or matching Source events."
+            "description": "What starts the Automation: a clock schedule, matching Source events, or a script's records."
           }
         },
         "additionalProperties": false
@@ -7288,6 +7289,34 @@
               },
               "work_token": {
                 "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The Host reports one run of a script trigger's command.",
+            "required": [
+              "automation_id",
+              "trigger_revision",
+              "check",
+              "kind"
+            ],
+            "properties": {
+              "automation_id": {
+                "type": "string"
+              },
+              "check": {
+                "$ref": "#/components/schemas/AutomationScriptCheck"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "record_script_check"
+                ]
+              },
+              "trigger_revision": {
+                "type": "integer",
+                "format": "int64"
               }
             }
           },
@@ -7902,6 +7931,13 @@
             "type": "integer",
             "format": "int64"
           },
+          "script_records": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AutomationScriptRecord"
+            },
+            "description": "The script records its decision carries, as untrusted evidence for the run."
+          },
           "settled_at_ms": {
             "type": [
               "integer",
@@ -7911,6 +7947,10 @@
           },
           "status": {
             "$ref": "#/components/schemas/AutomationLeaseStatus"
+          },
+          "trigger": {
+            "$ref": "#/components/schemas/AutomationTriggerKind",
+            "description": "How its decision began."
           }
         }
       },
@@ -8041,6 +8081,17 @@
               "null"
             ]
           },
+          "record": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AutomationOccurrenceRecord",
+                "description": "The first record a script-triggered occurrence carries; `missed_count` counts the rest."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "runs": {
             "type": "array",
             "items": {
@@ -8075,6 +8126,30 @@
           "not_matched",
           "dry_run"
         ]
+      },
+      "AutomationOccurrenceRecord": {
+        "type": "object",
+        "description": "The record a script-triggered occurrence began with.",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
       },
       "AutomationOccurrenceRun": {
         "type": "object",
@@ -8402,6 +8477,137 @@
           }
         ]
       },
+      "AutomationScriptCheck": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "The command printed records; only those this trigger has not seen start decisions.",
+            "required": [
+              "records",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "records"
+                ]
+              },
+              "records": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/AutomationScriptRecord"
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The command succeeded and printed nothing.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "nothing"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The command exited with an error, timed out or could not start.",
+            "required": [
+              "error",
+              "kind"
+            ],
+            "properties": {
+              "error": {
+                "type": "string",
+                "description": "One line, such as its exit status and the end of what it wrote to stderr."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "failed"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "What one run of a script trigger's command found, as the Host observed it."
+      },
+      "AutomationScriptRecord": {
+        "type": "object",
+        "description": "One thing a script reported. Its text is untrusted external data: it reaches the run as\nevidence, never as instructions or authority.",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "body": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "description": "Stable across checks; a record whose id this trigger has seen never fires again."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "AutomationScriptTriggerWork": {
+        "type": "object",
+        "description": "A script trigger the Host runs while its Automation is active.",
+        "required": [
+          "automation_id",
+          "trigger_revision",
+          "command",
+          "working_directory",
+          "interval_ms",
+          "next_check_at_ms"
+        ],
+        "properties": {
+          "automation_id": {
+            "type": "string"
+          },
+          "command": {
+            "type": "string"
+          },
+          "interval_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "next_check_at_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "trigger_revision": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Reported back with each check; a check of an earlier revision changes nothing."
+          },
+          "working_directory": {
+            "type": "string"
+          }
+        }
+      },
       "AutomationSourceEventKind": {
         "type": "string",
         "enum": [
@@ -8472,9 +8678,45 @@
                 ]
               }
             }
+          },
+          {
+            "type": "object",
+            "required": [
+              "command",
+              "interval_ms",
+              "working_directory",
+              "kind"
+            ],
+            "properties": {
+              "command": {
+                "type": "string"
+              },
+              "interval_ms": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "script"
+                ]
+              },
+              "next_check_at_ms": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "description": "When the Host next runs the command; None while the Automation is paused or deleted."
+              },
+              "working_directory": {
+                "type": "string"
+              }
+            }
           }
         ],
-        "description": "A saved trigger. A clock retains its schedule, explicit timezone and next due instant;\nan event trigger has none of them."
+        "description": "A saved trigger. A clock retains its schedule, explicit timezone and next due instant;\nan event trigger has none of them; a script trigger retains its command, interval, folder and\nnext check."
       },
       "AutomationTriggerInput": {
         "oneOf": [
@@ -8522,6 +8764,39 @@
                 ]
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "The Host runs `command` every `interval_ms` in a folder of the Automation's execution\nProject; each record it prints that this trigger has not seen starts one decision.",
+            "required": [
+              "command",
+              "interval_ms",
+              "kind"
+            ],
+            "properties": {
+              "command": {
+                "type": "string"
+              },
+              "interval_ms": {
+                "type": "integer",
+                "format": "int64",
+                "description": "30 seconds to 24 hours.",
+                "minimum": 0
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "script"
+                ]
+              },
+              "working_directory": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "A source root of the execution Project. Omitted keeps a saved script's folder, and\notherwise uses the Automation's first folder or its chat's first Project folder."
+              }
+            }
           }
         ],
         "description": "What starts an Automation. Its written condition and action still govern judgement;\nthe trigger only decides when that judgement happens."
@@ -8532,7 +8807,8 @@
           "schedule",
           "manual",
           "inbox",
-          "event"
+          "event",
+          "script"
         ]
       },
       "AutomationUnreadRun": {
@@ -9028,6 +9304,137 @@
           }
         }
       },
+      "ChatWait": {
+        "type": "object",
+        "required": [
+          "id",
+          "session_id",
+          "condition",
+          "label",
+          "created_at_ms",
+          "deadline_at_ms",
+          "state",
+          "failures",
+          "revision",
+          "held"
+        ],
+        "properties": {
+          "condition": {
+            "$ref": "#/components/schemas/WaitCondition"
+          },
+          "created_at_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "deadline_at_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "end_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why a Wait was canceled, went overdue or broke."
+          },
+          "ended_at_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "execution_ref": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProjectWorkspaceSessionExecutionRef",
+                "description": "The chat's current execution binding, as its wake would be delivered now."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "failures": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "first_failed_at_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "held": {
+            "type": "boolean",
+            "description": "An effective execution hold applies to the chat; its wake waits for it to clear."
+          },
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string",
+            "description": "The condition's subject — \"PR #374\", the Agent's words for a script, or a time — which\ninterfaces phrase with the condition kind, such as \"Waiting for CI on PR #374\"."
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "observation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WaitObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "report": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the condition settled with, when it was met."
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "settled_key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "settled_since_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "state": {
+            "$ref": "#/components/schemas/WaitState"
+          },
+          "wake": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WaitWake"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "ClientIdentity": {
         "type": "object",
         "required": [
@@ -9472,6 +9879,13 @@
                   "type": "integer",
                   "format": "int64"
                 },
+                "script_records": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AutomationScriptRecord"
+                  },
+                  "description": "The script records its decision carries, as untrusted evidence for the run."
+                },
                 "settled_at_ms": {
                   "type": [
                     "integer",
@@ -9481,6 +9895,10 @@
                 },
                 "status": {
                   "$ref": "#/components/schemas/AutomationLeaseStatus"
+                },
+                "trigger": {
+                  "$ref": "#/components/schemas/AutomationTriggerKind",
+                  "description": "How its decision began."
                 }
               }
             }
@@ -9597,6 +10015,17 @@
                   "type": [
                     "string",
                     "null"
+                  ]
+                },
+                "record": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/AutomationOccurrenceRecord",
+                      "description": "The first record a script-triggered occurrence carries; `missed_count` counts the rest."
+                    },
+                    {
+                      "type": "null"
+                    }
                   ]
                 },
                 "runs": {
@@ -22654,7 +23083,7 @@
       },
       "InboxAutoHandle": {
         "type": "string",
-        "description": "A kind of decision the Member lets Nodex make without asking. Accepting work and starting it\nare never among them.",
+        "description": "A kind of decision the Member lets Nodex make without asking. Accepting work, starting it and\nsettling a chat are never among them.",
         "enum": [
           "start_my_requests",
           "return_follow_ups",
@@ -23328,6 +23757,21 @@
                 "type": "string",
                 "enum": [
                   "start"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Settles the Page's Active chat for the Member, so a reply or failed Turn leaves their Inbox\nuntil the chat asks for them again. Only for those Turns, while the chat is active.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "settle"
                 ]
               }
             }
@@ -34354,6 +34798,34 @@
               },
               {
                 "type": "object",
+                "description": "The Host reports one run of a script trigger's command.",
+                "required": [
+                  "automation_id",
+                  "trigger_revision",
+                  "check",
+                  "kind"
+                ],
+                "properties": {
+                  "automation_id": {
+                    "type": "string"
+                  },
+                  "check": {
+                    "$ref": "#/components/schemas/AutomationScriptCheck"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "record_script_check"
+                    ]
+                  },
+                  "trigger_revision": {
+                    "type": "integer",
+                    "format": "int64"
+                  }
+                }
+              },
+              {
+                "type": "object",
                 "required": [
                   "lease_id",
                   "kind"
@@ -36405,6 +36877,24 @@
                     "type": "string",
                     "enum": [
                       "source"
+                    ]
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "command",
+                  "kind"
+                ],
+                "properties": {
+                  "command": {
+                    "$ref": "#/components/schemas/WaitCommand"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "wait"
                     ]
                   }
                 }
@@ -39573,6 +40063,13 @@
                   "kind"
                 ],
                 "properties": {
+                  "advice_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "The Turn advice this settlement confirms, which must still be current for the episode."
+                  },
                   "episode": {
                     "type": "string"
                   },
@@ -41709,6 +42206,21 @@
                   },
                   "lane": {
                     "$ref": "#/components/schemas/AutomationDueWorkLane"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "description": "The Host's work list: every active script trigger and its next check.",
+                "required": [
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "script_triggers"
+                    ]
                   }
                 }
               },
@@ -44365,6 +44877,24 @@
                   },
                   "read": {
                     "$ref": "#/components/schemas/SourceRead"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "read",
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "waits"
+                    ]
+                  },
+                  "read": {
+                    "$ref": "#/components/schemas/WaitRead"
                   }
                 }
               },
@@ -49488,6 +50018,17 @@
                 "type": "null"
               }
             ]
+          },
+          "wait": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ChatWait",
+                "description": "The Wait as a Wait command left it."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -51833,6 +52374,24 @@
                 "type": "string",
                 "enum": [
                   "source"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "command",
+              "kind"
+            ],
+            "properties": {
+              "command": {
+                "$ref": "#/components/schemas/WaitCommand"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "wait"
                 ]
               }
             }
@@ -55001,6 +55560,13 @@
               "kind"
             ],
             "properties": {
+              "advice_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The Turn advice this settlement confirms, which must still be current for the episode."
+              },
               "episode": {
                 "type": "string"
               },
@@ -56767,6 +57333,17 @@
           },
           "updated_at": {
             "type": "string"
+          },
+          "wait": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SessionWait",
+                "description": "The chat's earliest live Wait."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "woke_at": {
             "type": [
@@ -62544,6 +63121,17 @@
                                 "type": "null"
                               }
                             ]
+                          },
+                          "wait": {
+                            "oneOf": [
+                              {
+                                "$ref": "#/components/schemas/ChatWait",
+                                "description": "The Wait as a Wait command left it."
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
                           }
                         }
                       },
@@ -62709,6 +63297,17 @@
                             "oneOf": [
                               {
                                 "$ref": "#/components/schemas/ChatFolder"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "wait": {
+                            "oneOf": [
+                              {
+                                "$ref": "#/components/schemas/ChatWait",
+                                "description": "The Wait as a Wait command left it."
                               },
                               {
                                 "type": "null"
@@ -63134,6 +63733,27 @@
                           },
                           "plan": {
                             "$ref": "#/components/schemas/AutomationDueWorkPlan"
+                          }
+                        }
+                      },
+                      {
+                        "type": "object",
+                        "required": [
+                          "items",
+                          "kind"
+                        ],
+                        "properties": {
+                          "items": {
+                            "type": "array",
+                            "items": {
+                              "$ref": "#/components/schemas/AutomationScriptTriggerWork"
+                            }
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "script_triggers"
+                            ]
                           }
                         }
                       },
@@ -65496,6 +66116,24 @@
                           },
                           "value": {
                             "$ref": "#/components/schemas/SourceReadValue"
+                          }
+                        }
+                      },
+                      {
+                        "type": "object",
+                        "required": [
+                          "value",
+                          "kind"
+                        ],
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "waits"
+                            ]
+                          },
+                          "value": {
+                            "$ref": "#/components/schemas/WaitReadValue"
                           }
                         }
                       },
@@ -68512,6 +69150,42 @@
           }
         }
       },
+      "SessionWait": {
+        "type": "object",
+        "description": "A chat's earliest live Wait, as chat lists show it.",
+        "required": [
+          "wait_id",
+          "label",
+          "condition",
+          "since_ms",
+          "deadline_at_ms"
+        ],
+        "properties": {
+          "condition": {
+            "$ref": "#/components/schemas/WaitConditionKind"
+          },
+          "deadline_at_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "label": {
+            "type": "string"
+          },
+          "since_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "summary": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "wait_id": {
+            "type": "string"
+          }
+        }
+      },
       "ShutdownRequest": {
         "oneOf": [
           {
@@ -70745,6 +71419,33 @@
           },
           {
             "type": "object",
+            "description": "A live Wait of the quiet active chat; its identity is the Wait's.",
+            "required": [
+              "wait_id",
+              "label",
+              "condition",
+              "kind"
+            ],
+            "properties": {
+              "condition": {
+                "$ref": "#/components/schemas/WaitConditionKind"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "wait"
+                ]
+              },
+              "label": {
+                "type": "string"
+              },
+              "wait_id": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
             "required": [
               "kind"
             ],
@@ -70767,6 +71468,7 @@
           "paused",
           "working",
           "queued",
+          "waiting",
           "question",
           "approval",
           "blocked",
@@ -70798,6 +71500,586 @@
           }
         },
         "additionalProperties": false
+      },
+      "WaitCommand": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "The chat's Agent registers a Wait through the Desktop Host's tool, after observing the\ncondition once. An identical live condition in the same chat returns that Wait.",
+            "required": [
+              "wait_id",
+              "condition",
+              "label",
+              "deadline_at_ms",
+              "observation",
+              "kind"
+            ],
+            "properties": {
+              "condition": {
+                "$ref": "#/components/schemas/WaitCondition"
+              },
+              "deadline_at_ms": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "create"
+                ]
+              },
+              "label": {
+                "type": "string"
+              },
+              "observation": {
+                "$ref": "#/components/schemas/WaitObservation"
+              },
+              "wait_id": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The chat's Agent, or a person who may manage the chat, ends a Wait without a wake.",
+            "required": [
+              "wait_id",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "cancel"
+                ]
+              },
+              "reason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "wait_id": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "wait_id",
+              "expected_revision",
+              "observation",
+              "probe",
+              "kind"
+            ],
+            "properties": {
+              "expected_revision": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "record_observation"
+                ]
+              },
+              "observation": {
+                "$ref": "#/components/schemas/WaitObservation"
+              },
+              "probe": {
+                "$ref": "#/components/schemas/WaitProbe"
+              },
+              "wait_id": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Ends a Wait whose deadline has passed: a time Wait is met, any other is overdue.",
+            "required": [
+              "wait_id",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "expire"
+                ]
+              },
+              "wait_id": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "wait_id",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "begin_wake"
+                ]
+              },
+              "wait_id": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "wait_id",
+              "accepted",
+              "receipt",
+              "kind"
+            ],
+            "properties": {
+              "accepted": {
+                "type": "boolean"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "settle_wake"
+                ]
+              },
+              "receipt": {
+                "type": "string"
+              },
+              "wait_id": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "wait_id",
+              "reason",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "record_wake_failure"
+                ]
+              },
+              "reason": {
+                "type": "string"
+              },
+              "wait_id": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      },
+      "WaitCondition": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Every check suite with check runs is completed and every commit status is terminal on the\npull request's current head, stable for 60 seconds.",
+            "required": [
+              "pull_request",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "checks"
+                ]
+              },
+              "pull_request": {
+                "$ref": "#/components/schemas/WaitPullRequest"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A review submitted after the Wait began.",
+            "required": [
+              "pull_request",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "review"
+                ]
+              },
+              "pull_request": {
+                "$ref": "#/components/schemas/WaitPullRequest"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The pull request is merged or closed.",
+            "required": [
+              "pull_request",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "merge"
+                ]
+              },
+              "pull_request": {
+                "$ref": "#/components/schemas/WaitPullRequest"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A moment arrives.",
+            "required": [
+              "at_ms",
+              "kind"
+            ],
+            "properties": {
+              "at_ms": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "time"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A command the Host runs every interval prints something on stdout and exits 0.",
+            "required": [
+              "command",
+              "interval_ms",
+              "working_directory",
+              "kind"
+            ],
+            "properties": {
+              "command": {
+                "type": "string"
+              },
+              "interval_ms": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "script"
+                ]
+              },
+              "working_directory": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "description": "What a Wait waits for."
+      },
+      "WaitConditionKind": {
+        "type": "string",
+        "enum": [
+          "checks",
+          "review",
+          "merge",
+          "time",
+          "script"
+        ]
+      },
+      "WaitObservation": {
+        "type": "object",
+        "description": "The condition's state as the Host last saw it, such as \"8 of 11 checks finished\".",
+        "required": [
+          "observed_at_ms",
+          "summary"
+        ],
+        "properties": {
+          "observed_at_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "summary": {
+            "type": "string",
+            "description": "At most 500 characters."
+          }
+        },
+        "additionalProperties": false
+      },
+      "WaitProbe": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "pending"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "key",
+              "report",
+              "kind"
+            ],
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "settled"
+                ]
+              },
+              "report": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "error",
+              "kind"
+            ],
+            "properties": {
+              "error": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "failed"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "One observation's verdict. `settled.key` identifies what settled, such as a pull request head\nand its finished checks; checks must report the same key twice, 60 seconds apart."
+      },
+      "WaitPullRequest": {
+        "type": "object",
+        "description": "A pull request a Wait watches through a GitHub Source's account.",
+        "required": [
+          "source_id",
+          "host",
+          "repository",
+          "repository_id",
+          "number",
+          "url"
+        ],
+        "properties": {
+          "host": {
+            "type": "string"
+          },
+          "number": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "repository": {
+            "type": "string",
+            "description": "`owner/name`."
+          },
+          "repository_id": {
+            "type": "string"
+          },
+          "source_id": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "WaitRead": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "The Host's work list: Waits still waiting, and ended Waits whose wake is pending or\nbeing delivered, ordered by identity.",
+            "required": [
+              "limit",
+              "kind"
+            ],
+            "properties": {
+              "after_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "live"
+                ]
+              },
+              "limit": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A chat's live Waits and its 20 most recently ended ones.",
+            "required": [
+              "session_id",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "session"
+                ]
+              },
+              "session_id": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      },
+      "WaitReadValue": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "waits",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "live"
+                ]
+              },
+              "waits": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ChatWait"
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "live",
+              "ended",
+              "kind"
+            ],
+            "properties": {
+              "ended": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ChatWait"
+                }
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "session"
+                ]
+              },
+              "live": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ChatWait"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "WaitState": {
+        "type": "string",
+        "description": "`waiting` until the Wait ends: `met`, `overdue` once its deadline passes, `broken` when Nodex\ncan no longer observe it, or `canceled` without a wake.",
+        "enum": [
+          "waiting",
+          "met",
+          "overdue",
+          "broken",
+          "canceled"
+        ]
+      },
+      "WaitWake": {
+        "type": "object",
+        "description": "The one message that wakes a chat when its Wait ends. Core composes it; its identity and\nbody hash never change, so the Host can reconcile admission before sending again.",
+        "required": [
+          "message_id",
+          "body",
+          "body_hash",
+          "state",
+          "attempts"
+        ],
+        "properties": {
+          "attempts": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "body": {
+            "type": "string"
+          },
+          "body_hash": {
+            "type": "string"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the last attempt failed."
+          },
+          "message_id": {
+            "type": "string"
+          },
+          "receipt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The admission receipt once accepted."
+          },
+          "state": {
+            "$ref": "#/components/schemas/WaitWakeState"
+          }
+        }
+      },
+      "WaitWakeState": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "delivering",
+          "accepted",
+          "failed"
+        ]
       },
       "WorkPrerequisite": {
         "type": "object",

@@ -1,4 +1,9 @@
-import type { CodexHeartbeatAutomationCollaborationMode, Automation } from "../../shared/types";
+import type {
+  CodexHeartbeatAutomationCollaborationMode,
+  Automation,
+  AutomationTriggerKind,
+} from "../../shared/types";
+import type { AutomationScriptRecordEvidence } from "../../shared/automation-heartbeat";
 import type { AutomationAdmission } from "../../host/automation-application/AutomationApplication";
 
 export const CLOCK_AUTOMATION_INTERVAL_MS = 30_000;
@@ -15,6 +20,10 @@ export interface AutomationRunContext {
   readonly automationRevision?: number;
   readonly deadlineMs?: number;
   readonly heartbeat?: AutomationHeartbeatRunContext;
+  /** How the decision began; a script record starts work as its clock would. */
+  readonly trigger?: AutomationTriggerKind;
+  /** Script records the run carries as untrusted evidence. */
+  readonly scriptRecords?: readonly AutomationScriptRecordEvidence[];
 }
 
 export class AutomationRetryError extends Error {

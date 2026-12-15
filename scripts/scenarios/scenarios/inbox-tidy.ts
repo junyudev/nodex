@@ -9,7 +9,7 @@ import {
 } from "../contracts";
 
 export const INBOX_TIDY_SCENARIO_ID = "inbox/tidy" as const;
-export const INBOX_TIDY_SCENARIO_REVISION = 1 as const;
+export const INBOX_TIDY_SCENARIO_REVISION = 2 as const;
 
 const WORK_AGENT = { instanceId: "codex", model: "gpt-5.5", effort: "medium" } as const;
 
@@ -30,7 +30,10 @@ type TurnRecipe = {
   };
 };
 
-/** Work whose move is the reader's: a review, a question, a finished reply, a failure. */
+/**
+ * Work whose move is the reader's: a review, a question, a finished reply, an answer that asks
+ * nothing more, a failure.
+ */
 const TURNS = {
   review: {
     title: "Fix README install typo",
@@ -79,6 +82,21 @@ const TURNS = {
       summary: "Tells the chat to land the pull request.",
       rationale:
         "Every check passed and nothing is left for review, as you asked for CI-green work.",
+    },
+  },
+  answered: {
+    title: "Check the CI Node version",
+    status: "doing",
+    body: "Which Node version does CI run?",
+    state: {
+      kind: "reply",
+      excerpt:
+        "CI runs Node 24.22.1 on macOS, Linux and Windows, pinned by `.node-version`; the release jobs read the same file.",
+    },
+    advice: {
+      action: { type: "settle" },
+      summary: "It answered your question and asks nothing more.",
+      rationale: "The reply settles what you asked, and the chat has nothing pending.",
     },
   },
   failed: {

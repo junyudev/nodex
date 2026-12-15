@@ -66,7 +66,7 @@ export const followThreadSchema = z.strictObject({
 export const followThreadTool: Tool = {
   name: "follow_thread",
   description:
-    "Managed chat only: follow a GitHub pull request or issue for this chat's active work Page. Use role own_pr right after you open the Page's pull request from a branch Nodex did not prepare, so its CI, reviews and merge move the Page's Status; the default role context only adds context. The repository must be enabled in Sources.",
+    "Managed chat only: follow a GitHub pull request or issue for this chat's active work Page. Use role own_pr right after you open the Page's pull request from a branch Nodex did not prepare, so its reviews and merge reach the Page and move its Status; the default role context only adds context. To wait for its CI, use wait_for. The repository must be enabled in Sources.",
   inputSchema: toolInputSchema(followThreadSchema),
   annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
 };

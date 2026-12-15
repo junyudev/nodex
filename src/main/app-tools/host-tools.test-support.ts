@@ -5,6 +5,7 @@ import {
 import { ChatSearch } from "../chat-search/ChatSearch";
 import { LibraryModule } from "../library-application/LibraryModule";
 import { GitHubSourceAdapter } from "../../host/sources/GitHubSourceAdapter";
+import { WaitObserver } from "../../host/waits/WaitObserver";
 import { InboxApplication } from "../../host/inbox-application/InboxApplication";
 import { NodexEntryNotifications } from "../../host/NotificationIntents";
 import { ApplicationSettings } from "../settings/ApplicationSettings";
@@ -100,6 +101,7 @@ export const hostToolTestServices = Layer.mergeAll(
   Layer.mock(AutomationApplication, {} as never),
   Layer.mock(CodexTurnAuthority, {} as never),
   Layer.mock(GitHubSourceAdapter, {}),
+  Layer.mock(WaitObserver, {}),
   Layer.mock(CoreSessionAccess, {}),
   Layer.mock(ProjectWorkspace, {
     listProjects: Effect.succeed([]),
