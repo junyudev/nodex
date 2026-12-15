@@ -66,7 +66,6 @@ import {
 import { resolveSubagentAvatarAsset } from "../shared/subagent-avatar";
 import {
   createComposerPromptKeywordsPlugin,
-  composerPromptKeywordsPluginKey,
   type ComposerPromptKeyword,
 } from "./composer-prompt-keywords";
 import { readMarkdownPaste } from "../../../../../shared/markdown";
@@ -1156,6 +1155,10 @@ function createPromptPlaceholderPlugin(
   });
 }
 
+// Plugin definitions are shared. Each EditorState owns a separate undo history.
+const promptHistory = history();
+const promptHistoryKeys = keymap({ "Mod-z": undo, "Shift-Mod-z": redo, "Mod-y": redo });
+
 function createPromptEditorState(
   value: string,
   placeholderRef: { current: string },
@@ -1173,8 +1176,8 @@ function createPromptEditorState(
     // editing keys fall through to ProseMirror's structural commands.
     plugins: [
       composerDictationPlugin,
-      history(),
-      keymap({ "Mod-z": undo, "Shift-Mod-z": redo, "Mod-y": redo }),
+      promptHistory,
+      promptHistoryKeys,
       createComposerSuggestionPlugin({
         allowSlashCommands,
         allowMentions: () => allowMentionsRef.current,
@@ -1238,6 +1241,12 @@ export const ComposerPromptEditor = forwardRef<
   const onPredictionInteractionRef = useRef(onPredictionInteraction);
   const mentionInventoryRef = useRef<ComposerPromptMentionMetadataInventory | null>(null);
   useLayoutEffect(() => {
+    const redraw =
+      placeholderRef.current !== placeholder ||
+      singleLineRef.current !== singleLine ||
+      compactRef.current !== compact ||
+      disabledRef.current !== disabled ||
+      promptKeywordsRef.current !== promptKeywords;
     valueRef.current = value;
     onChangeRef.current = onChange;
     onKeyDownRef.current = onKeyDown;
@@ -1255,6 +1264,12 @@ export const ComposerPromptEditor = forwardRef<
     disabledRef.current = disabled;
     predictionRef.current = prediction;
     onPredictionInteractionRef.current = onPredictionInteraction;
+    // setProps also recomputes editability and decorations. Mount already uses these values.
+    if (redraw) {
+      viewRef.current?.setProps({
+        attributes: buildPromptEditorAttributes({ placeholder, singleLine, compact, disabled }),
+      });
+    }
   });
 
   const predictionOptions = useMemo(
@@ -1736,57 +1751,26 @@ export const ComposerPromptEditor = forwardRef<
   useLayoutEffect(() => {
     const view = viewRef.current;
     if (!view) return;
-    view.setProps({
-      editable: () => !disabled,
-      attributes: buildPromptEditorAttributes({ placeholder, singleLine, compact, disabled }),
-      handleKeyDown: (currentView, event) =>
-        handleSuggestionKeyDown(currentView, event) ||
-        handleComposerPredictionKey(currentView, event) ||
-        onKeyDownRef.current(event),
-      handlePaste: (currentView, event) =>
-        handleComposerPaste(
-          currentView,
-          event,
-          onPasteFilesRef.current,
-          onLargeTextPasteRef.current,
-        ),
-    });
-  }, [disabled, handleSuggestionKeyDown, placeholder, singleLine, compact]);
 
-  useLayoutEffect(() => {
-    const view = viewRef.current;
-    if (!view) return;
-
-    const currentValue = readPromptDocText(view.state.doc);
-    if (currentValue !== value) {
-      view.updateState(
-        createPromptEditorState(
-          value,
-          placeholderRef,
-          allowSlashCommandsRef.current,
-          predictionOptions,
-          promptKeywordsRef,
-          allowMentionsRef,
-        ),
-      );
-      emitSuggestionState(view);
-      reportIntrinsicContentWidth();
-      return;
-    }
-
-    view.dispatch(view.state.tr.setMeta("prompt-placeholder", placeholder));
-  }, [emitSuggestionState, placeholder, predictionOptions, reportIntrinsicContentWidth, value]);
+    if (readPromptDocText(view.state.doc) === value) return;
+    view.updateState(
+      createPromptEditorState(
+        value,
+        placeholderRef,
+        allowSlashCommandsRef.current,
+        predictionOptions,
+        promptKeywordsRef,
+        allowMentionsRef,
+      ),
+    );
+    emitSuggestionState(view);
+    reportIntrinsicContentWidth();
+  }, [emitSuggestionState, predictionOptions, reportIntrinsicContentWidth, value]);
 
   useLayoutEffect(() => {
     const view = viewRef.current;
     if (view) setComposerPrediction(view, prediction);
   }, [prediction]);
-
-  // Another Agent reacts to other words; redraw so the highlights follow it.
-  useLayoutEffect(() => {
-    const view = viewRef.current;
-    if (view) view.dispatch(view.state.tr.setMeta(composerPromptKeywordsPluginKey, promptKeywords));
-  }, [promptKeywords]);
 
   useEffect(
     () => subscribeDocumentFontsReady(reportIntrinsicContentWidth),

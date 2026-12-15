@@ -24,7 +24,10 @@ with. A first message never moves the window once its chat starts; see
 Opening a chat from the sidebar, chat shortcuts, Search, a notification, a
 Readback, or the Agent Dock puts the cursor in that chat's composer. If the chat
 is waiting for an answer in place of its composer, focus goes to the request's
-primary control. Settle, Snooze, and Archive give the keyboard to the successor
+primary control. Selecting a chat highlights it immediately. When the composer
+is ready, the cursor lands in that chat without changing its draft or displacing
+a pending handoff of text, attachments, or a selection. Moving focus elsewhere
+cancels the landing. Settle, Snooze, and Archive give the keyboard to the successor
 chat, including a replacement draft after archiving a Section. Undo gives it to
 the restored chat when it returns to that chat. Opening a chat in a new window,
 reopening a side chat, or opening a blank remote side chat focuses its own

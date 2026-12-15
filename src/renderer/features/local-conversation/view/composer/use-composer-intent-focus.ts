@@ -24,6 +24,15 @@ export function useComposerIntentFocus({
   conversationReady: boolean;
   onSettled: (intent: CodexComposerIntent) => void;
 }) {
+  // A dock change may replace the underlying editor without changing the ref object.
+  useLayoutEffect(() => {
+    if (!chat || !visible || disabled) return;
+    const editor = editorRef.current;
+    const element = editor?.getElement();
+    if (!editor || !element) return;
+    return composerDraftIntents.registerEditor(chat, element, editor.focusAtEnd);
+  });
+
   useLayoutEffect(() => {
     if (!intent || !visible || disabled) return;
     const editor = editorRef.current;

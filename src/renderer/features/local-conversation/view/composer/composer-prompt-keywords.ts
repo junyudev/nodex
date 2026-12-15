@@ -54,7 +54,7 @@ export function findComposerPromptKeywords(
 }
 
 const KEYWORD_ATTRIBUTE = "data-composer-prompt-keyword";
-export const composerPromptKeywordsPluginKey = new PluginKey("composer-prompt-keywords");
+const composerPromptKeywordsPluginKey = new PluginKey("composer-prompt-keywords");
 
 function keywordDecorations(
   state: EditorState,

@@ -58,20 +58,25 @@ export const composerSuggestionPluginKey = new PluginKey<ComposerSuggestionState
   "composer-suggestion",
 );
 
+// Empty editors agree on one immutable value, including on the first notification from the view.
+const inactiveSuggestion: ComposerSuggestionState = {
+  active: false,
+  activation: null,
+  anchorPos: null,
+  dismissedMatch: null,
+  kind: null,
+  query: "",
+  range: null,
+  source: null,
+  trigger: null,
+};
+
 export function inactiveComposerSuggestionState(input?: {
   readonly dismissedMatch?: ComposerSuggestionDismissedMatch | null;
 }): ComposerSuggestionState {
-  return {
-    active: false,
-    activation: null,
-    anchorPos: null,
-    dismissedMatch: input?.dismissedMatch ?? null,
-    kind: null,
-    query: "",
-    range: null,
-    source: null,
-    trigger: null,
-  };
+  return input?.dismissedMatch
+    ? { ...inactiveSuggestion, dismissedMatch: input.dismissedMatch }
+    : inactiveSuggestion;
 }
 
 function readTextBeforeCursor(

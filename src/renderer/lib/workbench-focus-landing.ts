@@ -103,7 +103,7 @@ export function canReceiveWorkbenchFocus(element: HTMLElement | null): element i
     element.getClientRects().length > 0 &&
     getComputedStyle(element).visibility === "visible" &&
     !element.closest(
-      '[inert], [hidden], [aria-hidden="true"], [data-floating-composer-minimized="true"]',
+      '[inert], [data-base-ui-inert], [hidden], [aria-hidden="true"], [data-floating-composer-minimized="true"]',
     ),
   );
 }
@@ -366,16 +366,6 @@ function readFocusDestination(doc: Document, target: WorkbenchFocusTarget) {
   return { surface: requestCard?.closest(DOCKED_COMPOSER) ?? surface, focus: pending };
 }
 
-let lastFocusNonce = 0;
-function requestChatFocus(chat: ComposerChatKey): number | null {
-  // A concurrent draft handoff already has an addressed focus request. Keep its payload intact.
-  if (composerDraftIntents.read(chat)) return null;
-  const focusNonce = Math.max(Date.now(), lastFocusNonce + 1);
-  lastFocusNonce = focusNonce;
-  composerDraftIntents.set(chat, { prompt: "", attachmentMode: "append", focusNonce });
-  return focusNonce;
-}
-
 /** One outstanding landing per window. Scene changes and intervening focus invalidate it. */
 export function createWorkbenchFocusLanding(readLocation: () => WorkbenchLocation) {
   let cancelPending: (() => void) | undefined;
@@ -390,17 +380,18 @@ export function createWorkbenchFocusLanding(readLocation: () => WorkbenchLocatio
     const ticket = attempt ?? beginWorkbenchFocus(doc);
     const location = readLocation();
     let frame: number | undefined;
-    let sent: { readonly chat: ComposerChatKey; readonly nonce: number } | undefined;
     const schedule = () => {
       frame ??= requestAnimationFrame(tryFocus);
     };
     const observer = new MutationObserver(schedule);
+    const stopListening = composerDraftIntents.onEditorReady(schedule);
     const cancel = () => {
       if (frame !== undefined) cancelAnimationFrame(frame);
       observer.disconnect();
       doc.removeEventListener("focusin", schedule, true);
+      doc.removeEventListener("focusout", schedule, true);
       window.removeEventListener("focus", schedule);
-      if (sent) composerDraftIntents.consume(sent.chat, sent.nonce);
+      stopListening();
       if (cancelPending === cancel) cancelPending = undefined;
     };
     const tryFocus = () => {
@@ -425,14 +416,12 @@ export function createWorkbenchFocusLanding(readLocation: () => WorkbenchLocatio
         return;
       }
       if (decision !== "land" || !focus) return;
-      if (chat && !sent) {
-        const nonce = requestChatFocus(chat);
-        if (nonce !== null) sent = { chat, nonce };
+      if (chat) {
+        if (composerDraftIntents.focusEditor(chat, focus) !== "waiting") cancel();
+        return;
       }
-      if (!chat) {
-        if (target.kind === "inbox-entry") focus.tabIndex = -1;
-        focus.focus({ preventScroll: true });
-      }
+      if (target.kind === "inbox-entry") focus.tabIndex = -1;
+      focus.focus({ preventScroll: true });
       if (doc.activeElement === focus) cancel();
     };
     cancelPending = cancel;
@@ -442,6 +431,9 @@ export function createWorkbenchFocusLanding(readLocation: () => WorkbenchLocatio
       attributes: true,
       attributeFilter: [
         "aria-hidden",
+        "aria-modal",
+        "open",
+        "data-base-ui-inert",
         "class",
         "data-codex-composer",
         "data-state",
@@ -453,6 +445,7 @@ export function createWorkbenchFocusLanding(readLocation: () => WorkbenchLocatio
       ],
     });
     doc.addEventListener("focusin", schedule, true);
+    doc.addEventListener("focusout", schedule, true);
     window.addEventListener("focus", schedule);
     schedule();
   };

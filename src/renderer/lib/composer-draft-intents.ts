@@ -93,6 +93,9 @@ const keyOf = (chat: ComposerChatKey): string => {
 function createComposerDraftIntents() {
   const pending = new Map<string, PendingComposerIntent>();
   const listeners = new Map<string, Set<Listener>>();
+  // A Session can be visible in more than one scene. The landing owns the choice of element.
+  const editors = new WeakMap<HTMLElement, { key: string; focusAtEnd: () => void }>();
+  const editorReady = new Set<Listener>();
   const materializedDrafts = new Map<string, string>();
   let revision = 0;
   const resolve = (key: string) => materializedDrafts.get(key) ?? key;
@@ -119,6 +122,30 @@ function createComposerDraftIntents() {
     notify(key);
   };
   return {
+    registerEditor(chat: ComposerChatKey, element: HTMLElement, focusAtEnd: () => void) {
+      const editor = { key: keyOf(chat), focusAtEnd };
+      editors.set(element, editor);
+      for (const ready of editorReady) ready();
+      return () => {
+        if (editors.get(element) === editor) editors.delete(element);
+      };
+    },
+    onEditorReady(ready: Listener) {
+      editorReady.add(ready);
+      return () => {
+        editorReady.delete(ready);
+      };
+    },
+    /** A navigation has no draft to deliver. An actual handoff owns its own focus and selection. */
+    focusEditor(chat: ComposerChatKey, element: HTMLElement): "handed-off" | "waiting" | "focused" {
+      const key = resolve(keyOf(chat));
+      if (pending.has(key)) return "handed-off";
+      const editor = editors.get(element);
+      if (!editor || resolve(editor.key) !== key) return "waiting";
+      if (hasOpenComposerBlockingDialog(element.ownerDocument)) return "waiting";
+      editor.focusAtEnd();
+      return element.ownerDocument.activeElement === element ? "focused" : "waiting";
+    },
     set(
       chat: ComposerChatKey,
       intent: CodexComposerIntent,

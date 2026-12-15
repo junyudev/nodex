@@ -14,6 +14,7 @@ import {
   __getNodexToastSnapshotForTests,
   __resetNodexToastStoreForTests,
 } from "@/components/ui/toast";
+import { createWorkbenchFocusLanding } from "@/lib/workbench-focus-landing";
 import { AppProviders } from "@/app-providers";
 import { clearPersistedAtomStoreForTests } from "@/lib/persisted-atom-store";
 import { buildComposerActions } from "@/test/composer-actions-fixture";
@@ -323,6 +324,49 @@ describe("local conversation thread composer", () => {
       expect(view.getByLabelText("Ask for follow-up changes").textContent).toBe("Next");
     },
   );
+
+  test("navigation waits for the addressed editor and leaves a pending draft in another chat intact", async () => {
+    const chat = { kind: "session", sessionId: "destination" } as const;
+    const other = { kind: "session", sessionId: "previous" } as const;
+    const pending = { prompt: "From the Page", focusNonce: 24 };
+    const landing = createWorkbenchFocusLanding(() => ({ ...chat, projectContextId: "project" }));
+    const actions = buildComposerActions();
+    const model = composerModel(false);
+    const tree = (owner: typeof chat | typeof other, modal: boolean) => (
+      <AppProviders>
+        <TestComposerScopePath>
+          <div data-workbench-scene-owner="session:destination">
+            <div data-workbench-primary-hidden="false">
+              <ThreadComposer
+                model={{ ...model, composerChatKey: owner, composerIntent: null }}
+                actions={actions}
+              />
+            </div>
+          </div>
+          <div role="dialog" aria-modal={modal} aria-label="Details" />
+        </TestComposerScopePath>
+      </AppProviders>
+    );
+    const view = render(tree(other, false));
+    const editor = await view.findByLabelText("Ask for follow-up changes");
+    try {
+      composerDraftIntents.set(other, pending, { reveal: true });
+      landing.request(chat);
+      await act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+      expect(document.activeElement).not.toBe(editor);
+      view.rerender(tree(chat, true));
+      await act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+      expect(document.activeElement).not.toBe(editor);
+      view.rerender(tree(chat, false));
+      await waitFor(() => expect(document.activeElement).toBe(editor));
+      expect(editor.contains(document.getSelection()?.anchorNode ?? null)).toBe(true);
+      expect(composerDraftIntents.shouldReveal(other, pending)).toBe(true);
+      expect(composerDraftIntents.read(chat)).toBeNull();
+    } finally {
+      landing.cancel();
+      composerDraftIntents.acknowledge(other, pending);
+    }
+  });
 
   test("waits for a visible composer and gives a newer request priority at the same timestamp", async () => {
     const chat = { kind: "session", sessionId: "delayed-focus-browser" } as const;
