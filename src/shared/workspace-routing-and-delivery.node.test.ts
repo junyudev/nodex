@@ -130,16 +130,24 @@ describe("top-level renderer CSP", () => {
     expect(directives.get("connect-src")).not.toContain("nodex-page-file:");
   });
 
-  test("keeps authenticated WebSocket connections in Main", () => {
-    const csp = buildTopLevelRendererCsp({ mode: "production" });
-    const connections = csp
-      .split("; ")
-      .find((directive) => directive.startsWith("connect-src "))!
-      .split(" ")
-      .slice(1);
-    expect(
-      connections.some((source) => source.startsWith("ws:") || source.startsWith("wss:")),
-    ).toBe(false);
+  test("opens no WebSocket but the Agent Runtime's loopback reader", () => {
+    for (const mode of ["production", "development"] as const) {
+      const connections = buildTopLevelRendererCsp({
+        mode,
+        developmentOrigin: "http://localhost:51285/",
+      })
+        .split("; ")
+        .find((directive) => directive.startsWith("connect-src "))!
+        .split(" ")
+        .slice(1);
+      expect(
+        connections.filter((source) => source.startsWith("ws:") || source.startsWith("wss:")),
+      ).toEqual(
+        mode === "production"
+          ? ["ws://127.0.0.1:*/reader"]
+          : ["ws://127.0.0.1:*/reader", "ws://localhost:51285"],
+      );
+    }
   });
 
   test("limits development connections to the Vite origin", () => {

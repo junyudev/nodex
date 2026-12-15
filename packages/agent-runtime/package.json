@@ -19,6 +19,7 @@
     "./git-draft": "./src/textGeneration/GitDraft.ts",
     "./tool-input-schema": "./src/nodex/ToolInputSchema.ts",
     "./contracts": "./src/nodex/contracts.ts",
+    "./reader-protocol": "./src/nodex/ReaderProtocol.ts",
     "./codex-conventions": "./src/nodex/CodexConventions.ts",
     "./process-lifecycle": "./src/nodex/ProcessLifecycle.ts",
     "./node-startup": "./src/nodex/NodeStartup.ts",

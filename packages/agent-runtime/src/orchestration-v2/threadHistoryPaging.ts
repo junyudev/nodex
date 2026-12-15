@@ -69,7 +69,6 @@ export type BoundedProjectionResult = {
   readonly hasMoreHistory: boolean;
   /** Max ordinal across the authoritative full projection's local turnItems. */
   readonly latestLocalTurnOrdinal: number | null;
-  readonly payloadBudgetExceeded: boolean;
 };
 
 export class InvalidThreadHistoryCursorError extends Error {
@@ -84,9 +83,25 @@ function bytesOfJson(value: unknown): number {
   return Buffer.byteLength(JSON.stringify(value), "utf8");
 }
 
-/** Ordinary history-page cost: one projected row (item is nested once). */
+// Items are immutable once projected, so one read measures each item once however many
+// windows, rows and reserves charge it.
+const itemBytes = new WeakMap<object, number>();
+
+function itemEncodedBytes(item: object): number {
+  let bytes = itemBytes.get(item);
+  if (bytes === undefined) {
+    bytes = bytesOfJson(item);
+    itemBytes.set(item, bytes);
+  }
+  return bytes;
+}
+
+/**
+ * Ordinary history-page cost: one projected row (item is nested once). The row's own fields
+ * are measured around a one-byte stand-in for the item, which is exactly what its JSON adds.
+ */
 export function projectedRowEncodedBytes(row: HistoryRow): number {
-  return bytesOfJson(row);
+  return bytesOfJson({ ...row, item: 0 }) - 1 + itemEncodedBytes(row.item);
 }
 
 /**
@@ -100,7 +115,7 @@ export function projectedRowBoundedSnapshotEncodedBytes(
 ): number {
   const rowBytes = projectedRowEncodedBytes(row);
   if (row.visibility === "local" || String(row.sourceThreadId) === String(threadId)) {
-    return rowBytes + bytesOfJson(row.item);
+    return rowBytes + itemEncodedBytes(row.item);
   }
   return rowBytes;
 }
@@ -230,16 +245,17 @@ function selectOlderTimelinePage<Row extends HistoryRow>(input: {
   const turnLimit = policy.maxUserTurns;
   for (let index = end - 1; index >= 0; index -= 1) {
     const row = input.items[index]!;
-    const rowBytes = rowCost(row);
     if (
       selected.length > 0 &&
       (selected.length >= Math.min(policy.maxItems, THREAD_HISTORY_PAGE_POLICY.maxItems) ||
-        encodedBytes + rowBytes > policy.maxEncodedBytes ||
         (turnLimit !== undefined && userTurns >= turnLimit) ||
         rawTurns >= THREAD_HISTORY_MAX_RAW_TURNS)
     ) {
       break;
     }
+    // Measured only once the row's count and Turn limits admit it.
+    const rowBytes = rowCost(row);
+    if (selected.length > 0 && encodedBytes + rowBytes > policy.maxEncodedBytes) break;
     selected.push(row);
     encodedBytes += rowBytes;
     if (isThreadHistoryUserTurn(row.item)) userTurns += 1;
@@ -484,7 +500,7 @@ export function boundedTimelineEncodedBytes(input: {
     total += projectedRowEncodedBytes(row);
   }
   for (const item of input.turnItems) {
-    total += bytesOfJson(item);
+    total += itemEncodedBytes(item);
   }
   return total;
 }
@@ -524,7 +540,7 @@ export function buildBoundedThreadProjection(input: {
     let reserve = 0;
     for (const item of controlProjection.turnItems) {
       if (item.type === "run_interrupt_request") {
-        reserve += bytesOfJson(item);
+        reserve += itemEncodedBytes(item);
       }
     }
     return reserve;
@@ -617,9 +633,5 @@ export function buildBoundedThreadProjection(input: {
     // Always from the full projection so inherited-only windows still carry a
     // watermark for partial live reducers.
     latestLocalTurnOrdinal,
-    // Adding timeline rows and historical summaries cannot shrink control state.
-    // Avoid serializing the whole timeline when control state already exceeds the cap.
-    payloadBudgetExceeded:
-      controlBytes > policy.maxEncodedBytes || bytesOfJson(projection) > policy.maxEncodedBytes,
   };
 }

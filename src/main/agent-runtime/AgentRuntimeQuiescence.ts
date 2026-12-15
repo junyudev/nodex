@@ -58,10 +58,13 @@ export const make = Effect.fn("AgentRuntimeQuiescence.make")(function* (home: st
 
 /**
  * The process reports no live or pending work: no active Run, pending question, live delegated
- * or background task, delegated completion waiting to wake a root, or execution handoff hold.
+ * or background task, delegated completion waiting to wake a root, execution handoff hold, or
+ * window reading chats from it.
  */
 export const reportsNoWork = (connection: AgentRuntimeProcessConnection) =>
   Effect.gen(function* () {
+    const readers = yield* connection.request("readers.activity", {});
+    if (readers.open > 0) return false;
     const activity = yield* connection.request("execution.activity", { limit: 1 });
     if (activity.items.length > 0) return false;
     const handoffs = yield* connection.request("execution.handoff.pending", {});

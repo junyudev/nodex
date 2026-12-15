@@ -1,10 +1,13 @@
 import {
   EventId,
+  MessageId,
   OrchestrationV2RpcSchemas,
+  OrchestrationV2ThreadHistoryPage,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
   TurnItemId,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ThreadProjection,
@@ -12,13 +15,28 @@ import {
   type OrchestrationV2TurnItem,
 } from "@nodex/runtime-contracts";
 import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as RpcMessage from "effect/rpc/RpcMessage";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@effect/vitest";
 
-import { buildBoundedThreadStreamSnapshot } from "./ThreadStream.ts";
-import { buildBoundedThreadProjection } from "./threadHistoryPaging.ts";
-import { projectDomainEventForWire } from "./WireProjection.ts";
+import { encodeJsonLine } from "../nodex/JsonLines.ts";
+import {
+  buildBoundedThreadStreamSnapshot,
+  encodeBoundedThreadStreamSnapshot,
+} from "./ThreadStream.ts";
+import {
+  buildBoundedThreadProjection,
+  isThreadHistoryUserTurn,
+  OLDER_THREAD_USER_TURN_LIMIT,
+  selectHistoryPageFromCursor,
+  THREAD_HISTORY_PAGE_POLICY,
+} from "./threadHistoryPaging.ts";
+import {
+  MAX_TIMELINE_TEXT_BYTES,
+  projectDomainEventForWire,
+  projectTurnItemForWire,
+} from "./WireProjection.ts";
 
 const SNAPSHOT_SEQUENCE = 600;
 const ROW_COUNT = 600;
@@ -82,21 +100,22 @@ function makeCommandItem(index: number): OrchestrationV2TurnItem {
   };
 }
 
-function makeProjection(): OrchestrationV2ThreadProjection {
-  const visibleTurnItems: OrchestrationV2ProjectedTurnItem[] = Array.from(
-    { length: ROW_COUNT },
-    (_, index) => {
-      const item = makeCommandItem(index);
-      return {
-        position: index,
-        visibility: "local",
-        sourceThreadId: THREAD_ID,
-        sourceItemId: item.id,
-        item,
-      };
-    },
-  );
+function localRows(items: ReadonlyArray<OrchestrationV2TurnItem>) {
+  return items.map((item, position): OrchestrationV2ProjectedTurnItem => ({
+    position,
+    visibility: "local",
+    sourceThreadId: THREAD_ID,
+    sourceItemId: item.id,
+    item,
+  }));
+}
 
+function makeProjection(
+  visibleTurnItems = localRows(
+    Array.from({ length: ROW_COUNT }, (_, index) => makeCommandItem(index)),
+  ),
+  messages: OrchestrationV2ConversationMessage[] = [],
+): OrchestrationV2ThreadProjection {
   return {
     thread: {
       id: THREAD_ID,
@@ -133,7 +152,7 @@ function makeProjection(): OrchestrationV2ThreadProjection {
     providerThreads: [],
     providerTurns: [],
     runtimeRequests: [],
-    messages: [],
+    messages,
     plans: [],
     turnItems: visibleTurnItems.map((row) => row.item),
     checkpointScopes: [],
@@ -174,7 +193,7 @@ describe("thread transport payload budget", () => {
       historyCursor: preOmissionBounded.historyCursor,
       hasMoreHistory: preOmissionBounded.hasMoreHistory,
       latestLocalTurnOrdinal: preOmissionBounded.latestLocalTurnOrdinal,
-      payloadBudgetExceeded: preOmissionBounded.payloadBudgetExceeded,
+      payloadBudgetExceeded: false,
     };
     const projectedBoundedSnapshot = buildBoundedThreadStreamSnapshot({
       projection,
@@ -252,4 +271,214 @@ describe("thread transport payload budget", () => {
     expect(sourceItem).toHaveProperty("output", { content: "small raw result" });
     expect(projectedEvent.payload).not.toHaveProperty("output");
   });
+});
+
+// Bodies a person reads only by opening their row; none may reach a timeline frame.
+const COMMAND_OUTPUT = "COMMAND-OUTPUT-BODY ";
+const DIFF_LINE = "DIFF-BODY ";
+const TOOL_OUTPUT = "TOOL-OUTPUT-BODY ";
+
+/**
+ * A heavy coding chat: every Turn reasons, runs many commands with large output, edits files with
+ * large diffs, calls tools, comments as it goes and ends with a long answer.
+ */
+function representativeTurns(turns: number, firstOrdinal: number) {
+  const items: OrchestrationV2TurnItem[] = [];
+  const messages: OrchestrationV2ConversationMessage[] = [];
+  let ordinal = firstOrdinal;
+  const base = (kind: string) => {
+    ordinal += 1;
+    return {
+      id: TurnItemId.make(`item-${ordinal}-${kind}`),
+      threadId: THREAD_ID,
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal,
+      status: "completed" as const,
+      title: null,
+      startedAt: NOW,
+      completedAt: NOW,
+      updatedAt: NOW,
+    };
+  };
+  const message = (role: "user" | "assistant", text: string) => {
+    const id = MessageId.make(`message-${ordinal + 1}`);
+    messages.push({
+      id,
+      threadId: THREAD_ID,
+      runId: null,
+      nodeId: null,
+      role,
+      text,
+      attachments: [],
+      streaming: false,
+      createdBy: role === "user" ? "user" : "agent",
+      creationSource: "web",
+      createdAt: NOW,
+      updatedAt: NOW,
+    });
+    return id;
+  };
+  const diff = (lines: number) =>
+    Array.from({ length: lines }, (_, line) =>
+      line % 10 === 0
+        ? `@@ -${line},9 +${line},9 @@`
+        : `${line % 2 ? "+" : "-"}${DIFF_LINE.repeat(8)}`,
+    ).join("\n");
+  for (let turn = 0; turn < turns; turn += 1) {
+    const prompt = "Make the change and verify it. ".repeat(20);
+    items.push({
+      ...base("prompt"),
+      type: "user_message",
+      messageId: message("user", prompt),
+      inputIntent: "turn_start",
+      createdBy: "user",
+      creationSource: "web",
+      text: prompt,
+      attachments: [],
+    });
+    for (let step = 0; step < 48; step += 1) {
+      if (step % 12 === 0)
+        items.push({
+          ...base("reasoning"),
+          type: "reasoning",
+          text: "Consider. ".repeat(200),
+          streaming: false,
+        });
+      else if (step % 6 === 1)
+        items.push({
+          ...base("edit"),
+          type: "file_change",
+          fileName: `src/module-${step}.ts`,
+          changes: [0, 1].map((file) => ({
+            operation: "modify",
+            path: `src/module-${step}-${file}.ts`,
+            diff: diff(120),
+            additions: 60,
+            deletions: 48,
+          })),
+        });
+      else if (step % 3 === 0)
+        items.push({
+          ...base("tool"),
+          type: "dynamic_tool",
+          toolName: "mcp__nodex_app__read_session",
+          input: { sessionId: `session-${step}` },
+          output: { content: [{ type: "text", text: TOOL_OUTPUT.repeat(400) }] },
+        });
+      else if (step % 11 === 5) {
+        const text = "Progress so far. ".repeat(90);
+        items.push({
+          ...base("commentary"),
+          type: "assistant_message",
+          responseKind: "commentary",
+          messageId: message("assistant", text),
+          text,
+          streaming: false,
+        });
+      } else
+        items.push({
+          ...base("command"),
+          type: "command_execution",
+          input: `pnpm vitest run src/feature-${step}.test.ts`,
+          output: COMMAND_OUTPUT.repeat(1_200),
+          exitCode: step % 10 === 0 ? 1 : 0,
+        });
+    }
+    // One answer runs past the timeline's text budget.
+    const answer = "The change is complete. ".repeat(turn === turns - 1 ? 8_000 : 300);
+    items.push({
+      ...base("answer"),
+      type: "assistant_message",
+      responseKind: "final",
+      messageId: message("assistant", answer),
+      text: answer,
+      streaming: false,
+    });
+  }
+  return { items, messages };
+}
+
+describe("representative chat transfer budget", () => {
+  it.effect(
+    "opens a heavy chat and pages its history within budget, carrying no withheld bodies",
+    () =>
+      Effect.gen(function* () {
+        const older = representativeTurns(OLDER_THREAD_USER_TURN_LIMIT, 0);
+        const recent = representativeTurns(
+          THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
+          older.items.at(-1)!.ordinal,
+        );
+        const userTurns = (rows: ReadonlyArray<{ readonly item: OrchestrationV2TurnItem }>) =>
+          rows.filter((row) => isThreadHistoryUserTurn(row.item)).length;
+        const expectNoBodies = (frame: string) => {
+          for (const body of [COMMAND_OUTPUT, DIFF_LINE, TOOL_OUTPUT])
+            expect(frame).not.toContain(body);
+        };
+
+        // The store reads the newest five user Turns; the snapshot must keep all of them.
+        const snapshot = buildBoundedThreadStreamSnapshot({
+          snapshotSequence: SNAPSHOT_SEQUENCE,
+          projection: makeProjection(localRows(recent.items), recent.messages),
+          compactTurnItems: true,
+          hasEarlierHistory: true,
+          latestLocalTurnOrdinal: recent.items.at(-1)!.ordinal,
+        });
+        const snapshotFrame = encodeJsonLine({
+          id: "open",
+          success: true,
+          output: yield* encodeBoundedThreadStreamSnapshot(snapshot),
+        });
+        expect(Buffer.byteLength(snapshotFrame)).toBeLessThanOrEqual(
+          THREAD_HISTORY_PAGE_POLICY.maxEncodedBytes,
+        );
+        expect(snapshot.projection.visibleTurnItems).toHaveLength(recent.items.length);
+        expect(snapshot.projection.visibleTurnItems.length).toBeLessThanOrEqual(
+          THREAD_HISTORY_PAGE_POLICY.maxItems,
+        );
+        expect(userTurns(snapshot.projection.visibleTurnItems)).toBe(
+          THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
+        );
+        expectNoBodies(snapshotFrame);
+        const answer = snapshot.projection.visibleTurnItems.at(-1)!.item;
+        expect(
+          answer.type === "assistant_message" ? Buffer.byteLength(answer.text) : 0,
+        ).toBeLessThan(MAX_TIMELINE_TEXT_BYTES + 64);
+        for (const { item } of snapshot.projection.visibleTurnItems)
+          if (item.type === "command_execution" || item.type === "file_change")
+            expect(item.outputOmitted).toBe(true);
+
+        // The older page is chosen the way the store chooses it from its SQL window.
+        const page = selectHistoryPageFromCursor({
+          items: localRows(older.items).map((row) => ({
+            ...row,
+            item: projectTurnItemForWire(row.item),
+          })),
+          cursor: snapshot.historyCursor!,
+          cursorAlreadyExcluded: true,
+          snapshotSequence: SNAPSHOT_SEQUENCE,
+          hasEarlierHistory: false,
+        });
+        const pageFrame = encodeJsonLine({
+          id: "page",
+          success: true,
+          output: Schema.encodeSync(Schema.toCodecJson(OrchestrationV2ThreadHistoryPage))({
+            snapshotSequence: SNAPSHOT_SEQUENCE,
+            items: page.items,
+            nextCursor: page.nextCursor,
+            hasMoreHistory: page.hasMoreHistory,
+          }),
+        });
+        expect(Buffer.byteLength(pageFrame)).toBeLessThanOrEqual(
+          THREAD_HISTORY_PAGE_POLICY.maxEncodedBytes,
+        );
+        expect(page.items.length).toBeLessThanOrEqual(THREAD_HISTORY_PAGE_POLICY.maxItems);
+        expect(userTurns(page.items)).toBeLessThanOrEqual(OLDER_THREAD_USER_TURN_LIMIT);
+        expectNoBodies(pageFrame);
+      }),
+  );
 });

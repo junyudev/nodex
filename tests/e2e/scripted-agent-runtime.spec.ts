@@ -242,10 +242,22 @@ for (const { rendererCpuRate, unversioned } of [
             harness.profile.projectsDirectory,
             "Thread restart",
           );
+          // The packaged renderer's CSP, origin and grant must allow direct observation.
+          // A working IPC fallback alone would also pass the conversation checks below.
+          let observedDirectly = false;
+          page.on("websocket", (socket) => {
+            if (new URL(socket.url()).pathname !== "/reader") return;
+            socket.on("framereceived", ({ payload }) => {
+              const frame = JSON.parse(String(payload));
+              if (frame.type === "response" && frame.success && frame.output?.subscribed)
+                observedDirectly = true;
+            });
+          });
           const threadId = await sendAgentPrompt(page, draft.projectSessionId, firstPrompt);
           const target = { sessionId: draft.projectSessionId, threadId };
           await waitForRuntimeCompletedAgentTurn(page, target);
           await waitForFinalMarker(page, firstReply);
+          await expect.poll(() => observedDirectly).toBe(true);
           let coldDraftSessionId: string | null = null;
           if (rendererCpuRate > 1) {
             const draftScene = await openNewChatDraft(page);

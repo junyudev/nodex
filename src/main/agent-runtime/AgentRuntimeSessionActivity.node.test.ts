@@ -863,6 +863,7 @@ describe("AgentRuntimeQuiescence", () => {
     handoffs: number,
     fail = false,
     management = { activeOperations: 0, activeAuthentication: 0 },
+    readers = 0,
   ) =>
     ({
       request: (method: string) =>
@@ -871,17 +872,19 @@ describe("AgentRuntimeQuiescence", () => {
           : Effect.succeed(
               method === "acp.activity"
                 ? management
-                : method === "execution.activity"
-                  ? {
-                      snapshotSequence: 1,
-                      items: Array.from({ length: activity }, () => ({})),
-                      nextCursor: null,
-                    }
-                  : { items: Array.from({ length: handoffs }, () => ({})), nextCursor: null },
+                : method === "readers.activity"
+                  ? { open: readers }
+                  : method === "execution.activity"
+                    ? {
+                        snapshotSequence: 1,
+                        items: Array.from({ length: activity }, () => ({})),
+                        nextCursor: null,
+                      }
+                    : { items: Array.from({ length: handoffs }, () => ({})), nextCursor: null },
             ),
     }) as unknown as AgentRuntimeProcessConnection;
 
-  it.effect("execution is quiet only with no live roots and no handoff holds", () =>
+  it.effect("execution is quiet only with no live roots, handoff holds or reading windows", () =>
     Effect.gen(function* () {
       assert.isTrue(yield* reportsNoWork(connection(0, 0)));
       assert.isFalse(yield* reportsNoWork(connection(1, 0)));
@@ -894,6 +897,12 @@ describe("AgentRuntimeQuiescence", () => {
       assert.isFalse(
         yield* reportsNoWork(
           connection(0, 0, false, { activeOperations: 0, activeAuthentication: 1 }),
+        ),
+      );
+      // A window reading chats over its own connection is invisible to Main's usage tracking.
+      assert.isFalse(
+        yield* reportsNoWork(
+          connection(0, 0, false, { activeOperations: 0, activeAuthentication: 0 }, 1),
         ),
       );
       // An unanswerable report is never treated as quiet by the supervisor.

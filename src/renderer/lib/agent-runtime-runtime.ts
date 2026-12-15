@@ -66,6 +66,15 @@ import {
   invokeRendererQuery,
 } from "./renderer-command";
 import { resolveRendererTransport } from "./renderer-transport";
+import {
+  createAgentRuntimeReader,
+  type AgentRuntimeReader,
+  type AgentRuntimeReadOptions,
+} from "./agent-runtime-reader";
+import {
+  createAgentRuntimeDirectReads,
+  type AgentRuntimeDirectReadOptions,
+} from "./agent-runtime-direct-reads";
 
 const launch = defineRendererCommand({
   key: "agent_runtime.session.launch",
@@ -283,8 +292,14 @@ export interface AgentRuntimeRendererTransport {
   readonly restart: (input: { readonly generation: string }) => Promise<void>;
   readonly launch: (input: AgentRuntimeLaunch) => Promise<AgentRuntimeLaunchResult>;
   readonly prewarm: (input: AgentRuntimePrewarmInput) => Promise<void>;
-  readonly read: (target: AgentRuntimeSessionTarget) => Promise<AgentRuntimeConversation>;
-  readonly control: (target: AgentRuntimeControlInput) => Promise<AgentRuntimeConversation>;
+  readonly read: (
+    target: AgentRuntimeSessionTarget,
+    options?: AgentRuntimeReadOptions,
+  ) => Promise<AgentRuntimeConversation>;
+  readonly control: (
+    target: AgentRuntimeControlInput,
+    options?: AgentRuntimeReadOptions,
+  ) => Promise<AgentRuntimeConversation>;
   readonly inspect: (target: AgentRuntimeSessionTarget) => Promise<AgentRuntimeInspection>;
   /** Names any execution Thread, root or delegated, with its Session and current Agent. */
   readonly identify: (threadId: string) => Promise<ConversationIdentity | null>;
@@ -383,8 +398,14 @@ export interface AgentRuntimeRendererTransport {
     input: import("../../shared/prompt-turn").PromptTurnsInput,
   ) => Promise<import("../../shared/prompt-turn").PromptTurnsOutput>;
   readonly promptIndex: (input: AgentRuntimeSessionTarget) => Promise<AgentRuntimePromptIndex>;
-  readonly readQueuePage: (input: AgentRuntimeQueueReadInput) => Promise<AgentRuntimeQueuePage>;
-  readonly readQueuedPreview: (input: AgentRuntimeRunInput) => Promise<AgentRuntimeQueuedPreview>;
+  readonly readQueuePage: (
+    input: AgentRuntimeQueueReadInput,
+    options?: AgentRuntimeReadOptions,
+  ) => Promise<AgentRuntimeQueuePage>;
+  readonly readQueuedPreview: (
+    input: AgentRuntimeRunInput,
+    options?: AgentRuntimeReadOptions,
+  ) => Promise<AgentRuntimeQueuedPreview>;
   readonly readRunMessage: (input: AgentRuntimeRunInput) => Promise<AgentRuntimeRunMessage>;
   readonly item: (input: AgentRuntimeItemInput) => Promise<AgentTurnItem | null>;
   readonly attachment: (
@@ -396,16 +417,58 @@ export interface AgentRuntimeRendererTransport {
     input: AgentRuntimeSessionTarget &
       Pick<AgentRuntimeObserveInput, "afterSequence" | "eventTypes" | "subagentTree" | "delivery">,
     listener: (event: AgentRuntimeSessionEvent) => void,
+    options?: AgentRuntimeReadOptions,
   ) => Promise<() => void>;
 }
+
+let bindingOf: AgentRuntimeDirectReadOptions["bindingOf"] = () => null;
+
+/**
+ * Lets this window's chat lists name each chat's root and Project for reads that do not pass through the
+ * Host, which otherwise supplies it. Unknown chats read through the Host.
+ */
+export function resolveAgentRuntimeBindings(
+  resolver: AgentRuntimeDirectReadOptions["bindingOf"],
+): () => void {
+  bindingOf = resolver;
+  return () => {
+    if (bindingOf === resolver) bindingOf = () => null;
+  };
+}
+
+let windowReader: AgentRuntimeReader | null | undefined;
+
+/** This personal-Space window's reader, connected on first use; null when it has none. */
+function agentRuntimeReader(): AgentRuntimeReader | null {
+  if (windowReader !== undefined) return windowReader;
+  if (isRemoteSpace() || typeof WebSocket === "undefined") return (windowReader = null);
+  const transport = resolveRendererTransport();
+  const reader = createAgentRuntimeReader({
+    grant: () => invokeRendererQuery("agent-runtime:reader:grant"),
+  });
+  // A Runtime process that ends takes its connection with it; the next read follows the new one.
+  transport.subscribeAgentRuntimeConnectionChanges?.((state) =>
+    reader.follow("generation" in state ? (state.generation ?? null) : null),
+  );
+  return (windowReader = reader);
+}
+
+const directReads = createAgentRuntimeDirectReads({
+  reader: agentRuntimeReader,
+  bindingOf: (sessionId) => bindingOf(sessionId),
+});
 
 /** Typed Session operations; renderer consumers never dispatch engine commands directly. */
 export const agentRuntimeRuntime: AgentRuntimeRendererTransport = {
   restart: (input) => invokeRendererControl("agent-runtime:restart", input),
   launch: (input) => changingMessages(input.sessionId, invokePlainCommand(launch, input)),
   prewarm: (input) => invokeRendererControl("agent-runtime:session:prewarm", input),
-  read: (input) => invokeRendererQuery("agent-runtime:session:read", input),
-  control: (input) => invokeRendererQuery("agent-runtime:session:control", input),
+  read: async (input, options) =>
+    (await directReads.read(input, options?.background === true)) ??
+    invokeRendererQuery("agent-runtime:session:read", input),
+  control: async (input, options) =>
+    (await directReads.control(input, options?.background === true)) ??
+    invokeRendererQuery("agent-runtime:session:control", input),
   inspect: (input) => invokeRendererQuery("agent-runtime:session:inspect", input),
   identify: (threadId) => invokeRendererQuery("agent-runtime:thread:identity", { threadId }),
   overview: (input) => invokeRendererQuery("agent-runtime:session:overview", input),
@@ -447,17 +510,36 @@ export const agentRuntimeRuntime: AgentRuntimeRendererTransport = {
   logoutClaude: (instanceIds) => invokePlainCommand(logoutClaude, { instanceIds }),
   workflowRun: (input) => invokeRendererQuery("agent-runtime:session:workflow-run", input),
   nativeChildWork: (input) => invokeRendererQuery("agent-runtime:session:native-child-work", input),
-  history: (input) => invokeRendererQuery("agent-runtime:session:history", input),
+  history: async (input) =>
+    (await directReads.history(input)) ??
+    invokeRendererQuery("agent-runtime:session:history", input),
   promptTurns: (input) => invokeRendererQuery("agent-runtime:session:prompt-turns", input),
-  promptIndex: (input) => invokeRendererQuery("agent-runtime:session:prompt-index", input),
-  readQueuePage: (input) => invokeRendererQuery("agent-runtime:session:queue-read", input),
-  readQueuedPreview: (input) => invokeRendererQuery("agent-runtime:session:queued-preview", input),
-  readRunMessage: (input) => invokeRendererQuery("agent-runtime:session:run-message", input),
-  item: (input) => invokeRendererQuery("agent-runtime:session:item", input),
+  promptIndex: async (input) =>
+    (await directReads.promptIndex(input)) ??
+    invokeRendererQuery("agent-runtime:session:prompt-index", input),
+  readQueuePage: async (input, options) =>
+    (await directReads.readQueuePage(input, options)) ??
+    invokeRendererQuery("agent-runtime:session:queue-read", input),
+  readQueuedPreview: async (input, options) => {
+    const direct = await directReads.readQueuedPreview(input, options);
+    return direct !== undefined
+      ? direct
+      : invokeRendererQuery("agent-runtime:session:queued-preview", input);
+  },
+  readRunMessage: async (input) => {
+    const direct = await directReads.readRunMessage(input);
+    return direct !== undefined
+      ? direct
+      : invokeRendererQuery("agent-runtime:session:run-message", input);
+  },
+  item: async (input) => {
+    const direct = await directReads.item(input);
+    return direct !== undefined ? direct : invokeRendererQuery("agent-runtime:session:item", input);
+  },
   attachment: (input) => invokeRendererQuery("agent-runtime:session:attachment", input),
   activity: () => invokeRendererQuery("agent-runtime:activity:read"),
   connection: () => invokeRendererQuery("agent-runtime:connection:read"),
-  subscribe: async (input, listener) => {
+  subscribe: async (input, listener, options) => {
     if (isRemoteSpace()) {
       const target = input.threadId ? input : await agentRuntimeRuntime.inspect(input);
       return observeHostSession(
@@ -465,6 +547,8 @@ export const agentRuntimeRuntime: AgentRuntimeRendererTransport = {
         listener,
       );
     }
+    const direct = await directReads.subscribe(input, listener, options);
+    if (direct) return direct;
     const observe = resolveRendererTransport().subscribeAgentRuntimeSessionEvents;
     if (!observe) throw new Error("Agent Runtime event delivery is unavailable");
     const subscriptionId = createUuidV7();

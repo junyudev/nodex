@@ -1,4 +1,8 @@
-import { APP_RENDERER_HOST, APP_RENDERER_PROTOCOL_SCHEME } from "../shared/app-renderer-policy";
+import {
+  APP_RENDERER_HOST,
+  APP_RENDERER_ORIGIN,
+  APP_RENDERER_PROTOCOL_SCHEME,
+} from "../shared/app-renderer-policy";
 
 export interface AppRendererIpcSenderFacts {
   readonly developmentOrigin?: string | null;
@@ -8,10 +12,14 @@ export interface AppRendererIpcSenderFacts {
   readonly isMainFrame: boolean;
 }
 
-export function hasTrustedAppRendererOrigin(
+/**
+ * The exact origin the app renderer's document runs at, as the browser reports it to servers,
+ * or null when the URL is not the app renderer's.
+ */
+export function trustedAppRendererOrigin(
   senderUrl: string,
   developmentOrigin: string | null | undefined,
-): boolean {
+): string | null {
   try {
     const sender = new URL(senderUrl);
     if (
@@ -21,17 +29,25 @@ export function hasTrustedAppRendererOrigin(
       !sender.username &&
       !sender.password
     ) {
-      return true;
+      // URL reports an opaque origin for the custom scheme; the renderer's is the standard one.
+      return APP_RENDERER_ORIGIN;
     }
-    if (!developmentOrigin) return false;
+    if (!developmentOrigin) return null;
     const expected = new URL(developmentOrigin);
-    return (
-      (sender.protocol === "http:" || sender.protocol === "https:") &&
+    return (sender.protocol === "http:" || sender.protocol === "https:") &&
       sender.origin === expected.origin
-    );
+      ? sender.origin
+      : null;
   } catch {
-    return false;
+    return null;
   }
+}
+
+export function hasTrustedAppRendererOrigin(
+  senderUrl: string,
+  developmentOrigin: string | null | undefined,
+): boolean {
+  return trustedAppRendererOrigin(senderUrl, developmentOrigin) !== null;
 }
 
 export function isTrustedAppRendererIpcSender(facts: AppRendererIpcSenderFacts): boolean {

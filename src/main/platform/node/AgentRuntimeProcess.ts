@@ -1048,8 +1048,8 @@ export const acquireAgentRuntimeProcess = Effect.fn("AgentRuntimeProcess.acquire
     const entry: Pending = {
       reply,
       admitted,
-      // Releasing an observer frees engine work, so it must not wait behind that work.
-      bypass: method === "shutdown" || method === "events.unobserve",
+      // Releasing an observer or revoking a window must still work at capacity.
+      bypass: method === "shutdown" || method === "events.unobserve" || method === "readers.revoke",
       requestClass,
       readStartedTick: watched ? tick : null,
     };

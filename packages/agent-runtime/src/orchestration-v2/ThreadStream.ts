@@ -1,10 +1,14 @@
-import type {
-  OrchestrationV2ThreadProjection,
+import { duringRuntimeStep } from "../platform/node/RuntimeWatchdog.ts";
+import {
   OrchestrationV2ThreadStreamItem,
+  type OrchestrationV2ThreadProjection,
 } from "@nodex/runtime-contracts";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 
 import { omitLocalVisibleTurnItems } from "@nodex/runtime-shared/orchestrationV2BoundedSnapshot";
 
+import { encodePayloadJson } from "../nodex/JsonLines.ts";
 import {
   buildBoundedThreadProjection,
   type BoundedProjectionResult,
@@ -46,12 +50,14 @@ type ThreadSnapshotStreamItem = Extract<
   { readonly kind: "snapshot" }
 >;
 
+const controlStateExceedsBudget = () =>
+  new Error("The thread's control state exceeds the snapshot transport budget.");
+
 /**
- * Bounded snapshot fields shared by the HTTP route and socket fallbacks. Only
- * clients that opted in get compact `turnItems` and the marker; everyone else
- * gets the unchanged representation.
+ * Bounded snapshot fields of an already wire-projected window. Only clients that opted in get
+ * compact `turnItems` and the marker; everyone else gets the unchanged representation.
  */
-export function boundedSnapshotResponseFields(input: {
+function boundedSnapshotResponseFields(input: {
   readonly bounded: BoundedProjectionResult;
   readonly compactTurnItems: boolean;
   readonly requiredRunId?: string | undefined;
@@ -59,7 +65,7 @@ export function boundedSnapshotResponseFields(input: {
 }) {
   const { bounded } = input;
   const publicProjection = retainPublicThreadControlClosure(
-    projectThreadProjectionForWire(bounded.projection),
+    bounded.projection,
     input.requiredRunId,
     input.requiredRequestId,
   );
@@ -77,16 +83,34 @@ export function boundedSnapshotResponseFields(input: {
   const itemIds = new Set(fields.projection.turnItems.map((item) => `${item.threadId}:${item.id}`));
   for (const row of fields.projection.visibleTurnItems)
     itemIds.add(`${row.sourceThreadId}:${row.sourceItemId}`);
-  // Reserve the enclosing response fields. Oversized control state is an
-  // explicit read failure, never an exception to the public wire budget.
-  if (
-    itemIds.size > THREAD_HISTORY_PAGE_POLICY.maxItems ||
-    Buffer.byteLength(JSON.stringify(fields), "utf8") >
-      THREAD_HISTORY_PAGE_POLICY.maxEncodedBytes - 1_024
-  )
-    throw new Error("The thread's control state exceeds the snapshot transport budget.");
+  if (itemIds.size > THREAD_HISTORY_PAGE_POLICY.maxItems) throw controlStateExceedsBudget();
   return fields;
 }
+
+const encodeStreamItem = Schema.encodeEffect(Schema.toCodecJson(OrchestrationV2ThreadStreamItem));
+
+/**
+ * Encodes a bounded snapshot for its response, serializing it once. Its own fields reserve the
+ * enclosing response fields inside the history budget, which also keeps the whole item inside the
+ * public wire budget; oversized control state is an explicit read failure, never an exception to
+ * either. The response frame then carries the measured text as it is.
+ */
+export const encodeBoundedThreadStreamSnapshot = (snapshot: ThreadSnapshotStreamItem) =>
+  encodeStreamItem(snapshot).pipe(
+    Effect.map((encoded) => {
+      // The fields are the item's JSON less its kind and sequence members and their comma.
+      const envelope = { kind: snapshot.kind, snapshotSequence: snapshot.snapshotSequence };
+      const fieldBytes =
+        duringRuntimeStep("chat.encode", () =>
+          Buffer.byteLength(encodePayloadJson(encoded), "utf8"),
+        ) -
+        Buffer.byteLength(JSON.stringify(envelope), "utf8") +
+        1;
+      if (fieldBytes > THREAD_HISTORY_PAGE_POLICY.maxEncodedBytes - 1_024)
+        throw controlStateExceedsBudget();
+      return encoded;
+    }),
+  );
 
 /** Build the same bounded, wire-projected snapshot for every socket fallback path. */
 export function buildBoundedThreadStreamSnapshot(input: {
@@ -98,7 +122,9 @@ export function buildBoundedThreadStreamSnapshot(input: {
   readonly requiredRunId?: string | undefined;
   readonly requiredRequestId?: string | undefined;
 }): ThreadSnapshotStreamItem {
-  const projection = projectThreadProjectionForWire(input.projection);
+  const projection = duringRuntimeStep("chat.project", () =>
+    projectThreadProjectionForWire(input.projection),
+  );
   const bounded = buildBoundedThreadProjection({
     snapshotSequence: input.snapshotSequence,
     projection,

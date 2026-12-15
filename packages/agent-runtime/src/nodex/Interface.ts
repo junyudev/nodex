@@ -1161,6 +1161,28 @@ export interface AgentRuntimeOperations
       readonly access: import("../../../../src/shared/insights.ts").InsightsHistoryAccess;
     };
   };
+  /**
+   * Host only: lets one window read here. A reader presenting the token whose SHA-256 is
+   * `tokenHash` (lowercase hex) from exactly `origin` is admitted at the returned `url`.
+   */
+  readonly "readers.grant": {
+    readonly input: {
+      readonly grantId: string;
+      readonly tokenHash: string;
+      readonly origin: string;
+    };
+    readonly output: { readonly url: string };
+  };
+  /** Host only: ends a grant and closes the readers connected with it. */
+  readonly "readers.revoke": {
+    readonly input: { readonly grantId: string };
+    readonly output: { readonly revoked: boolean };
+  };
+  /** Readers connected now. A connected reader is a window reading, which keeps the process. */
+  readonly "readers.activity": {
+    readonly input: Record<string, never>;
+    readonly output: { readonly open: number };
+  };
   readonly "runtime.identity": {
     readonly input: Record<string, never>;
     readonly output: AgentRuntimeIdentity;

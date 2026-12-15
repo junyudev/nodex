@@ -1,7 +1,4 @@
-import { GitDraftError } from "../textGeneration/GitDraftError.ts";
-import { ModelPolicyError } from "./ModelPolicy.ts";
 import * as Schema from "effect/Schema";
-import { acpFailure } from "./AcpFailures.ts";
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -13,54 +10,17 @@ import * as Application from "./Application.ts";
 import { RuntimeHomeLeaseError } from "../platform/node/RuntimeHomeLease.ts";
 import { AgentRuntime } from "./Service.ts";
 import { HostBridge } from "./HostBridge.ts";
+import { Readers } from "./Readers.ts";
+import { makeRequestAdmission, type RequestOrigin } from "./RequestAdmission.ts";
 import { readAgentRuntimeBootstrap } from "./Bootstrap.ts";
 import { encodeJsonLine, jsonLines } from "./JsonLines.ts";
-import { agentRuntimeRequestClass, isAgentRuntimeCancellableRequest } from "./WatchedReads.ts";
 import { startRuntimeWatchdog } from "../platform/node/RuntimeWatchdog.ts";
 import * as ServerConfig from "../config.ts";
 import * as NodePathLayer from "@effect/platform-node/NodePath";
-import type {
-  AgentRuntimeConfiguration,
-  AgentRuntimeNotification,
-  AgentRuntimeRequestClass,
-} from "./Interface.ts";
+import type { AgentRuntimeConfiguration, AgentRuntimeNotification } from "./Interface.ts";
 import type { AgentRuntimeStartupFailureFrame } from "./ProcessLifecycle.ts";
 
-/** The failure's own tag, so the host can tell engine errors apart without parsing text. */
-const errorIdentity = (
-  error: unknown,
-): {
-  readonly tag?: string;
-  readonly reason?: string;
-  readonly code?: string;
-  readonly retryable?: boolean;
-  readonly message?: string;
-} => {
-  let current = error;
-  for (let depth = 0; depth < 16 && current instanceof Error; depth++, current = current.cause) {
-    if (Schema.is(ModelPolicyError)(current) || Schema.is(GitDraftError)(current))
-      return { tag: current._tag, code: current.code, message: current.message, retryable: false };
-  }
-  for (const candidate of [error, error instanceof Error ? error.cause : undefined])
-    if (
-      typeof candidate === "object" &&
-      candidate !== null &&
-      "_tag" in candidate &&
-      typeof candidate._tag === "string"
-    )
-      return {
-        tag: candidate._tag,
-        ...("reason" in candidate && typeof candidate.reason === "string"
-          ? { reason: candidate.reason }
-          : {}),
-      };
-  return {};
-};
-
 export async function runAgentRuntimeProcess(): Promise<void> {
-  /** Per request class. */
-  const MAX_ACTIVE_REQUESTS = 32;
-  const MAX_WAITING_REQUESTS = 128;
   const argument = (name: string): string | undefined => {
     const index = process.argv.indexOf(name);
     return index < 0 ? undefined : process.argv[index + 1];
@@ -148,104 +108,48 @@ export async function runAgentRuntimeProcess(): Promise<void> {
     process.once("SIGINT", () => {
       void dispose();
     });
-    const active = new Set<Promise<void>>();
-    // Each class has its own slots, so background work never holds the ones a person needs.
-    const running: Record<AgentRuntimeRequestClass, number> = { interactive: 0, background: 0 };
-    const waiting: unknown[] = [];
-    const classOf = (request: unknown) =>
-      agentRuntimeRequestClass((request as { readonly class?: unknown } | null)?.class);
-    const nextWaiting = (requestClass: AgentRuntimeRequestClass) => {
-      const index = waiting.findIndex((value) => classOf(value) === requestClass);
-      return index < 0 ? undefined : waiting.splice(index, 1)[0];
-    };
-    // AbortSignals belong at this Node ingress; the Runtime owns scoped interruption below it.
-    const cancellableRequests = new Map<string, AbortController>();
+    let admission: ReturnType<typeof makeRequestAdmission> | undefined;
+    // The Host is the origin of every request on the private pipe.
+    const host: RequestOrigin = { key: "host", reply: write };
     try {
       const service = await runtime.runPromise(AgentRuntime);
       const bridge = await runtime.runPromise(HostBridge);
+      const readers = await runtime.runPromise(Readers);
+      const requests = makeRequestAdmission({
+        start: (request, origin, cancellable) => {
+          const controller = cancellable ? new AbortController() : undefined;
+          const work = runtime.runPromise(service.handle(request, origin.client), {
+            signal: controller?.signal,
+          });
+          const shutdown = (request as { readonly method?: unknown } | null)?.method === "shutdown";
+          return {
+            result: shutdown
+              ? work.then(async (output) => {
+                  await dispose();
+                  return output;
+                })
+              : work,
+            cancel: controller ? () => controller.abort() : undefined,
+          };
+        },
+        closing: () => closing,
+        // Only the Host's pipe rejects a reply; without it no request can be answered.
+        lost: (error) => {
+          process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+          return dispose();
+        },
+        report: watchdog.queue,
+      });
+      admission = requests;
+      await runtime.runPromise(
+        readers.attach({
+          runtimeId: service.identity.runtimeId,
+          runtimeGeneration: service.identity.runtimeGeneration,
+          admission: requests,
+        }),
+      );
       await write({ type: "ready", identity: service.identity });
       ready = true;
-      const observing = new Map<string, Promise<unknown>>();
-      const isObservation = (method: string | undefined) =>
-        method === "events.observe" || method === "execution.observe";
-      const execute = async (request: unknown) => {
-        const envelope = request as {
-          readonly id?: string;
-          readonly method?: string;
-          readonly input?: { readonly subscriptionId?: unknown };
-        };
-        const abort =
-          isAgentRuntimeCancellableRequest(envelope?.method) && typeof envelope.id === "string"
-            ? new AbortController()
-            : undefined;
-        if (abort) cancellableRequests.set(envelope.id!, abort);
-        try {
-          const subscriptionId = envelope?.input?.subscriptionId;
-          if (envelope?.method === "events.unobserve" && typeof subscriptionId === "string") {
-            // An abandoned observe can still be queued or running when its release arrives.
-            const queued = waiting.findIndex((value) => {
-              const candidate = value as { readonly id?: string; readonly method?: string } | null;
-              return candidate?.id === subscriptionId && isObservation(candidate.method);
-            });
-            if (queued >= 0) {
-              waiting.splice(queued, 1);
-              await write({
-                id: subscriptionId,
-                success: false,
-                error: { message: "Observation cancelled" },
-              });
-            }
-            await observing.get(subscriptionId)?.catch(() => {});
-          }
-          const operation = runtime.runPromise(service.handle(request), { signal: abort?.signal });
-          const observeId = isObservation(envelope?.method) ? envelope.id : undefined;
-          if (observeId !== undefined) observing.set(observeId, operation);
-          const output = await operation.finally(() => {
-            if (observeId !== undefined) observing.delete(observeId);
-          });
-          if (envelope?.method === "shutdown") await dispose();
-          await write({ id: envelope?.id ?? "", success: true, output });
-        } catch (error) {
-          const identity = errorIdentity(error);
-          const acp =
-            envelope?.method?.startsWith("acp.") || envelope?.method?.startsWith("providers.auth.")
-              ? acpFailure(error)
-              : undefined;
-          await write({
-            id: envelope?.id ?? "",
-            success: false,
-            error: {
-              message: acp?.message ?? (error instanceof Error ? error.message : String(error)),
-              ...(acp ? { acp } : {}),
-              ...identity,
-            },
-          });
-        } finally {
-          if (abort && cancellableRequests.get(envelope.id!) === abort)
-            cancellableRequests.delete(envelope.id!);
-        }
-      };
-      const launch = (request: unknown) => {
-        const requestClass = classOf(request);
-        running[requestClass] += 1;
-        const task = execute(request)
-          .catch((error) => {
-            process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
-            return dispose();
-          })
-          .finally(() => {
-            active.delete(task);
-            running[requestClass] -= 1;
-            const next =
-              closing || running[requestClass] >= MAX_ACTIVE_REQUESTS
-                ? undefined
-                : nextWaiting(requestClass);
-            if (next !== undefined) launch(next);
-            else watchdog.queue(active.size, waiting.length);
-          });
-        active.add(task);
-        watchdog.queue(active.size, waiting.length);
-      };
       for await (const line of { [Symbol.asyncIterator]: () => lines }) {
         let request: { readonly id?: string; readonly type?: string; readonly method?: string };
         try {
@@ -267,53 +171,15 @@ export async function runAgentRuntimeProcess(): Promise<void> {
         }
         // Cancellation bypasses the queue, including when every active slot is occupied.
         if (request?.type === "request.cancel" && typeof request.id === "string") {
-          cancellableRequests.get(request.id)?.abort();
-          const index = waiting.findIndex((value) => {
-            const queued = value as { readonly id?: string; readonly method?: string } | null;
-            return queued?.id === request.id && isAgentRuntimeCancellableRequest(queued?.method);
-          });
-          if (index >= 0) {
-            waiting.splice(index, 1);
-            await write({
-              id: request.id,
-              success: false,
-              error: { message: "Request cancelled" },
-            });
-          }
-          continue;
-        }
-        // Observer release cannot be refused by the work queue, even when normal slots are full.
-        if (request?.method === "events.unobserve") {
-          launch(request);
+          await requests.cancel(request.id, host);
           continue;
         }
         if (request?.method === "shutdown") {
           closing = true;
-          launch(request);
+          requests.launch(request, host);
           continue;
         }
-        if (closing) {
-          await write({
-            id: request?.id ?? "",
-            success: false,
-            error: { message: "Agent Runtime is shutting down." },
-          });
-          continue;
-        }
-        if (running[classOf(request)] < MAX_ACTIVE_REQUESTS) {
-          launch(request);
-          continue;
-        }
-        if (waiting.length < MAX_WAITING_REQUESTS) {
-          waiting.push(request);
-          watchdog.queue(active.size, waiting.length);
-          continue;
-        }
-        await write({
-          id: request?.id ?? "",
-          success: false,
-          error: { message: "Agent Runtime command queue is full." },
-        });
+        await requests.submit(request, host);
       }
     } catch (error) {
       // Closing stdin interrupts its pending byte read when the Host keeps the pipe open.
@@ -336,7 +202,7 @@ export async function runAgentRuntimeProcess(): Promise<void> {
       process.exitCode = 1;
     } finally {
       await dispose();
-      await Promise.allSettled(active);
+      await admission?.settled();
     }
   }
 }

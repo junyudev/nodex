@@ -16,6 +16,12 @@ const DEVELOPMENT_RENDERER_CONNECTION_FALLBACKS = [
   "ws://127.0.0.1:*",
 ] as const;
 
+/**
+ * The Agent Runtime's loopback reader, where personal Space windows read chats. Its port is chosen
+ * when the Runtime starts; the window learns it, with its token, from its Host grant.
+ */
+const AGENT_RUNTIME_READER_CONNECTION = "ws://127.0.0.1:*/reader";
+
 const LOCAL_DEVELOPMENT_RENDERER_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 function buildDevelopmentRendererConnections(
@@ -57,10 +63,14 @@ export function buildTopLevelRendererCsp(input: {
   mode: "development" | "production";
   developmentOrigin?: string | null;
 }): string {
-  const developmentConnections =
-    input.mode === "development"
-      ? buildDevelopmentRendererConnections(input.developmentOrigin)
-      : [];
+  const connections = [
+    ...new Set([
+      AGENT_RUNTIME_READER_CONNECTION,
+      ...(input.mode === "development"
+        ? buildDevelopmentRendererConnections(input.developmentOrigin)
+        : []),
+    ]),
+  ];
   const developmentScriptSources =
     input.mode === "development" ? [VITE_REACT_REFRESH_PREAMBLE_SHA256] : [];
   const directives = [
@@ -74,7 +84,7 @@ export function buildTopLevelRendererCsp(input: {
     "img-src 'self' app: blob: data: https:",
     "media-src 'self' app: blob: data:",
     "worker-src 'self' blob:",
-    `connect-src 'self' ${APP_FILESYSTEM_ORIGIN} blob: https://*.ingest.sentry.io https://*.ingest.us.sentry.io ${STATSIG_CONNECT_ORIGINS.join(" ")} ${developmentConnections.join(" ")}`.trim(),
+    `connect-src 'self' ${APP_FILESYSTEM_ORIGIN} blob: https://*.ingest.sentry.io https://*.ingest.us.sentry.io ${STATSIG_CONNECT_ORIGINS.join(" ")} ${connections.join(" ")}`,
     "frame-src 'self' blob: nodex-mcp-sandbox: nodex-page-file: https: http:",
     "child-src 'self' blob: nodex-mcp-sandbox: nodex-page-file: https: http:",
   ];

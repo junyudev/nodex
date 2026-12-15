@@ -7,6 +7,7 @@ import * as Host from "./Host.ts";
 import * as Runtime from "./Runtime.ts";
 import * as RunAdmission from "../orchestration-v2/RunAdmission.ts";
 import * as Service from "./Service.ts";
+import { Readers } from "./Readers.ts";
 import * as Bridge from "./HostBridge.ts";
 import { reapDesktopReplProcesses } from "../desktopTools/ReplProcess.ts";
 import * as RuntimeHomeLease from "../platform/node/RuntimeHomeLease.ts";
@@ -47,7 +48,11 @@ export const layer = (
       Effect.andThen(Runtime.acquireExecution),
     ),
   ).pipe(Layer.provideMerge(host));
-  return Service.layer(notify).pipe(
+  return Layer.merge(
+    Service.layer(notify),
+    // The process attaches its request admission to the reader route once it serves requests.
+    Layer.effect(Readers, Effect.service(Readers)),
+  ).pipe(
     Layer.provide(startup),
     Layer.provide(
       Layer.sync(ClaudePredictions, () =>

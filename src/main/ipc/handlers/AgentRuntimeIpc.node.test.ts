@@ -1,8 +1,10 @@
 import { describe } from "vite-plus/test";
 import { EventEmitter } from "node:events";
+import { createHash } from "node:crypto";
 import { assert, it } from "@effect/vitest";
 import type { IpcMainInvokeEvent } from "electron";
 import type { AgentRuntimeSessionEvent } from "../../../shared/agent-runtime-api";
+import type { ReaderGrant } from "@nodex/agent-runtime/reader-protocol";
 import type {
   AgentEvent,
   AgentRuntimeNotification,
@@ -12,6 +14,7 @@ import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Exit from "effect/Exit";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
@@ -57,8 +60,13 @@ describe("AgentRuntimeIpc", () => {
     const callbackRuntime = Context.get(callbackContext, ScopedCallbackRuntime);
     let backendId = 0;
     let delivery = 0;
+    const readerWindow = {
+      generation: "initial" as string | null,
+      acknowledge: Effect.void as Effect.Effect<void>,
+    };
+    const readerCalls = yield* PubSub.unbounded<{ method: string; input: unknown }>();
     const connection = {
-      identity: { runtimeId: "engine" },
+      identity: { runtimeId: "engine", runtimeGeneration: "first" },
       notifications: Stream.fromPubSub(bus),
       subscribeNotifications: PubSub.subscribe(bus).pipe(Effect.map(Stream.fromSubscription)),
       liveness: Stream.make("ready" as const),
@@ -68,6 +76,13 @@ describe("AgentRuntimeIpc", () => {
       terminated: Deferred.await(terminated),
       request: (method: string, input: { subscriptionId?: string }) =>
         Effect.gen(function* () {
+          if (method === "readers.grant" || method === "readers.revoke") {
+            yield* PubSub.publish(readerCalls, { method, input });
+            if (method === "readers.grant") yield* readerWindow.acknowledge;
+            return method === "readers.grant"
+              ? { url: "ws://127.0.0.1:4100/reader" }
+              : { revoked: true };
+          }
           if (method === "events.unobserve") {
             yield* PubSub.publish(releases, input.subscriptionId!);
             return { unsubscribed: true };
@@ -80,6 +95,11 @@ describe("AgentRuntimeIpc", () => {
           });
           return { subscribed: true, subscriptionId, afterSequence: 0 };
         }),
+    };
+    let current = connection;
+    // A later generation is a new process: the same requests, a new identity.
+    const nextGeneration = () => {
+      current = { ...connection, identity: { runtimeId: "engine", runtimeGeneration: "second" } };
     };
     const application = {
       predictionChanges: Stream.never,
@@ -162,7 +182,7 @@ describe("AgentRuntimeIpc", () => {
           Layer.mergeAll(
             Layer.succeed(AgentRuntimeApplication, application),
             Layer.succeed(AgentRuntimeSupervisor, {
-              get: () => Effect.succeed(connection),
+              get: () => Effect.sync(() => current),
               restart: (generation: string) =>
                 Effect.sync(() => {
                   calls.push(`restart:${generation}`);
@@ -181,6 +201,7 @@ describe("AgentRuntimeIpc", () => {
             ),
             Layer.succeed(WindowRuntime, {
               has: (id: number) => id === 1 || id === 2,
+              resolveRendererGeneration: () => readerWindow.generation,
               all: () => [],
             } as never),
             testLayer(),
@@ -204,8 +225,108 @@ describe("AgentRuntimeIpc", () => {
     };
     const send = (notification: AgentRuntimeNotification, gap = false) =>
       PubSub.publish(bus, { delivery: (delivery += gap ? 2 : 1), notification });
-    return { handlers, received, releases, calls, event, send, backend: () => backendId };
+    return {
+      handlers,
+      received,
+      releases,
+      calls,
+      event,
+      send,
+      backend: () => backendId,
+      readerCalls,
+      readerWindow,
+      nextGeneration,
+    };
   });
+
+  it.effect(
+    "grants a window one reader per document and generation, and revokes it when the document ends",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* setup;
+        const calls = yield* PubSub.subscribe(fixture.readerCalls);
+        const grant = (event: IpcMainInvokeEvent) =>
+          fixture.handlers.get("agent-runtime:reader:grant")!(event, undefined) as Effect.Effect<
+            ReaderGrant,
+            unknown
+          >;
+        const window = fixture.event(1);
+        const first = yield* grant(window);
+        assert.deepEqual(first, {
+          url: "ws://127.0.0.1:4100/reader",
+          token: first.token,
+          runtimeId: "engine",
+          runtimeGeneration: "first",
+        });
+        assert.match(first.token, /^[\w-]{43}$/u);
+        // The Runtime learns only the token's hash, bound to the window's exact origin.
+        const registered = yield* PubSub.take(calls);
+        assert.deepEqual(registered, {
+          method: "readers.grant",
+          input: {
+            grantId: (registered.input as { grantId: string }).grantId,
+            tokenHash: createHash("sha256").update(first.token).digest("hex"),
+            origin: "app://-",
+          },
+        });
+        assert.deepEqual(yield* grant(window), first);
+        const sender = window.sender as unknown as EventEmitter;
+        sender.emit("did-start-navigation", { isMainFrame: true, isSameDocument: true });
+        sender.emit("did-start-navigation", { isMainFrame: false, isSameDocument: false });
+        assert.deepEqual(yield* grant(window), first);
+
+        // Switching Space or reloading replaces the document, and with it the grant.
+        sender.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+        assert.deepEqual(yield* PubSub.take(calls), {
+          method: "readers.revoke",
+          input: { grantId: (registered.input as { grantId: string }).grantId },
+        });
+        fixture.readerWindow.generation = null;
+        yield* grant(window).pipe(Effect.flip);
+        fixture.readerWindow.generation = "replaced";
+        const replaced = yield* grant(window);
+        assert.notEqual(replaced.token, first.token);
+        assert.equal((yield* PubSub.take(calls)).method, "readers.grant");
+
+        fixture.nextGeneration();
+        const renewed = yield* grant(window);
+        assert.equal(renewed.runtimeGeneration, "second");
+        assert.notEqual(renewed.token, replaced.token);
+        assert.deepEqual(
+          [(yield* PubSub.take(calls)).method, (yield* PubSub.take(calls)).method],
+          ["readers.revoke", "readers.grant"],
+        );
+
+        sender.emit("destroyed");
+        assert.equal((yield* PubSub.take(calls)).method, "readers.revoke");
+        yield* grant({
+          ...fixture.event(2),
+          senderFrame: { url: "https://example.com" },
+        } as unknown as IpcMainInvokeEvent).pipe(Effect.flip);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("retires an unacknowledged grant when closing its window interrupts the query", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup;
+      const calls = yield* PubSub.subscribe(fixture.readerCalls);
+      const ack = yield* Deferred.make<void>();
+      fixture.readerWindow.acknowledge = Deferred.await(ack);
+      const window = fixture.event(1);
+      const query = yield* fixture.handlers.get("agent-runtime:reader:grant")!(
+        window,
+        undefined,
+      ).pipe(Effect.forkChild);
+      const issued = yield* PubSub.take(calls);
+      window.sender.emit("destroyed");
+      yield* Fiber.interrupt(query);
+      yield* Deferred.succeed(ack, undefined);
+      assert.deepEqual(yield* PubSub.take(calls), {
+        method: "readers.revoke",
+        input: { grantId: (issued.input as { grantId: string }).grantId },
+      });
+    }).pipe(Effect.scoped),
+  );
 
   it.effect("selects the owned attachment file for the requested display variant", () =>
     Effect.gen(function* () {

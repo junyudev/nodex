@@ -1,5 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -7,7 +8,9 @@ import * as readline from "node:readline";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import type { AgentRuntimeBootstrap } from "./Bootstrap.ts";
-import type { AgentRuntimeResponse } from "./Interface.ts";
+import type { AgentRuntimeNotification, AgentRuntimeResponse } from "./Interface.ts";
+import { makeRequestAdmission, type RequestOrigin } from "./RequestAdmission.ts";
+import { READER_CLOSE, type ReaderServerFrame } from "./ReaderProtocol.ts";
 
 async function startProcess(
   home: string,
@@ -39,6 +42,7 @@ async function startProcess(
   let stderr = "";
   let startupFailure: unknown;
   const invalidLines: string[] = [];
+  const notifications: AgentRuntimeNotification[] = [];
   child.stderr.on("data", (chunk: Buffer) => {
     stderr += chunk.toString();
   });
@@ -57,6 +61,8 @@ async function startProcess(
         return;
       }
       if ("type" in frame && frame.type === "runtime-home-busy") startupFailure = frame;
+      if ("type" in frame && !("id" in frame))
+        notifications.push(frame as AgentRuntimeNotification);
       if ("id" in frame) {
         waiting.get(frame.id)?.resolve(frame);
         waiting.delete(frame.id);
@@ -112,6 +118,7 @@ async function startProcess(
     exit,
     request,
     invalidLines,
+    notifications,
     waitForDiagnostic,
     close: async () => {
       child.stdin.end();
@@ -506,43 +513,284 @@ it("starts only from a stdin bootstrap whose provider instances stay out of the 
   }
 });
 
-it.skipIf(process.platform === "win32")(
-  "replies to an observation cancelled while queued behind active requests",
-  async () => {
-    const home = await fs.mkdtemp(path.join(os.tmpdir(), "nodex-queued-observer-"));
-    const fifo = path.join(home, "held-attachment");
-    execFileSync("mkfifo", [fifo]);
-    const runtime = await startProcess(home);
-    const held = Array.from({ length: 32 }, (_, index) =>
-      runtime.request("attachments.import", {
-        threadId: `thread-${index}`,
-        messageId: `message-${index}`,
-        attachments: [{ name: "held.txt", mimeType: "text/plain", sizeBytes: 1, source: fifo }],
-      }),
-    );
-    let reply: AgentRuntimeResponse | undefined;
-    const observing = runtime.request("events.observe", {}, "queued-observation");
-    void observing.then(
-      (response) => {
-        reply = response;
-      },
-      () => {},
-    );
-    try {
-      expect(
-        await runtime.request("events.unobserve", { subscriptionId: "queued-observation" }),
-      ).toMatchObject({ success: true, output: { unsubscribed: true } });
-      expect(reply).toMatchObject({ id: "queued-observation", success: false });
-    } finally {
-      // Opening both ends releases the filesystem reads without starting any Agent processes.
-      const release = await fs.open(fifo, "r+");
-      try {
-        await Promise.all(held);
-      } finally {
-        await release.close();
-      }
-      await runtime.close();
-      await fs.rm(home, { recursive: true, force: true });
+it("revokes readers and cancels queued observations with all request slots occupied", async () => {
+  // Hold the reads at the admission boundary until both releases have answered.
+  const release = Promise.withResolvers<void>();
+  const released = Promise.withResolvers<void>();
+  const reads = new Set<unknown>();
+  const replies = new Map<string, AgentRuntimeResponse>();
+  const host: RequestOrigin = {
+    key: "host",
+    reply: async (response) => {
+      replies.set(response.id, response);
+      if (replies.has("stop") && replies.has("revoke")) released.resolve();
+    },
+  };
+  let queued = 0;
+  const admission = makeRequestAdmission({
+    start: (request) => ({
+      result: reads.has(request) ? release.promise : Promise.resolve(null),
+      cancel: undefined,
+    }),
+    closing: () => false,
+    lost: async (error) => released.reject(error),
+    report: (_, waiting) => {
+      queued = waiting;
+    },
+  });
+
+  try {
+    // Stop at the first queued read, independent of the number of active slots.
+    for (let index = 0; index < 128; index++) {
+      const read = { id: String(index), method: "thread.snapshot" };
+      reads.add(read);
+      await admission.submit(read, host);
+      if (queued > 0) break;
     }
-  },
-);
+    expect(queued).toBeGreaterThan(0);
+    await admission.submit({ id: "watch", method: "events.observe", input: {} }, host);
+    await admission.submit(
+      { id: "stop", method: "events.unobserve", input: { subscriptionId: "watch" } },
+      host,
+    );
+    await admission.submit(
+      { id: "revoke", method: "readers.revoke", input: { grantId: "held" } },
+      host,
+    );
+    await released.promise;
+    expect(replies.get("stop")?.success).toBe(true);
+    expect(replies.get("revoke")?.success).toBe(true);
+    expect(replies.get("watch")).toMatchObject({
+      success: false,
+      error: { message: "Observation cancelled" },
+    });
+  } finally {
+    release.resolve();
+    await admission.settled();
+  }
+  expect(replies.get("watch")?.success).toBe(false);
+});
+
+/** Node's WebSocket accepts handshake headers, so a test can present a window's Origin. */
+const HeaderWebSocket = WebSocket as unknown as new (
+  url: string,
+  init: { readonly headers: Readonly<Record<string, string>> },
+) => WebSocket;
+
+/** A window's reader connection, as a renderer opens it from its own origin. */
+function openReader(url: string, origin = "app://-") {
+  const socket = new HeaderWebSocket(url, { headers: { origin } });
+  const frames: ReaderServerFrame[] = [];
+  let arrived = () => {};
+  socket.addEventListener("message", (event) => {
+    frames.push(JSON.parse(String(event.data)) as ReaderServerFrame);
+    arrived();
+  });
+  const opened = new Promise<void>((resolve) => socket.addEventListener("open", () => resolve()));
+  const closed = new Promise<number>((resolve) =>
+    socket.addEventListener("close", (event) => resolve(event.code)),
+  );
+  const until = async (predicate: (frame: ReaderServerFrame) => boolean) => {
+    for (;;) {
+      const found = frames.find(predicate);
+      if (found) return found;
+      await new Promise<void>((resolve) => {
+        arrived = resolve;
+      });
+    }
+  };
+  const send = async (frame: unknown) => {
+    await opened;
+    socket.send(JSON.stringify(frame));
+  };
+  return { socket, frames, closed, until, send };
+}
+
+async function grantReader(
+  runtime: Awaited<ReturnType<typeof startProcess>>,
+  grantId: string,
+  origin = "app://-",
+) {
+  const token = randomBytes(32).toString("base64url");
+  const tokenHash = createHash("sha256").update(token).digest("hex");
+  const granted = await runtime.request("readers.grant", { grantId, tokenHash, origin });
+  expect(granted).toMatchObject({ success: true });
+  return { token, url: (granted as { readonly output: { readonly url: string } }).output.url };
+}
+
+const readerCount = async (runtime: Awaited<ReturnType<typeof startProcess>>) =>
+  ((await runtime.request("readers.activity")) as { readonly output: { readonly open: number } })
+    .output.open;
+
+it("reads only for the window holding a grant, from its origin, until the Host revokes it", async () => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "nodex-runtime-reader-grant-"));
+  const runtime = await startProcess(home);
+  const readers: ReturnType<typeof openReader>[] = [];
+  const reader = (url: string, origin?: string) => {
+    const opened = openReader(url, origin);
+    readers.push(opened);
+    return opened;
+  };
+  try {
+    const identity = (await runtime.request("runtime.identity")) as {
+      readonly output: { readonly runtimeId: string; readonly runtimeGeneration: string };
+    };
+    const { token, url } = await grantReader(runtime, "window:1");
+    expect(url).toMatch(/^ws:\/\/127\.0\.0\.1:\d+\/reader$/);
+    // Never presents a token, so the Runtime closes it once the hello window passes.
+    const silent = reader(url);
+
+    const requestFirst = reader(url);
+    await requestFirst.send({
+      type: "request",
+      id: "early",
+      method: "thread.snapshot",
+      input: { threadId: "thread:any" },
+    });
+    const wrongToken = reader(url);
+    await wrongToken.send({ type: "hello", token: randomBytes(32).toString("base64url") });
+    const wrongOrigin = reader(url, "https://example.com");
+    await wrongOrigin.send({ type: "hello", token });
+    for (const refused of [requestFirst, wrongToken, wrongOrigin])
+      expect(await refused.closed).toBe(READER_CLOSE.unauthorized);
+    // A refused reader hears nothing, not even whether its request was readable.
+    for (const refused of [requestFirst, wrongToken, wrongOrigin])
+      expect(refused.frames).toEqual([]);
+
+    const window = reader(url);
+    await window.send({ type: "hello", token });
+    expect(await window.until((frame) => frame.type === "welcome")).toEqual({
+      type: "welcome",
+      runtimeId: identity.output.runtimeId,
+      runtimeGeneration: identity.output.runtimeGeneration,
+    });
+    await window.send({
+      type: "request",
+      id: "read",
+      method: "thread.control",
+      input: { threadId: "thread:absent" },
+    });
+    expect(
+      await window.until((frame) => frame.type === "response" && frame.id === "read"),
+    ).toMatchObject({ type: "response", id: "read" });
+
+    // Writes, Host-only methods and Host frames never reach dispatch from a window.
+    for (const frame of [
+      { type: "request", id: "write", method: "readers.grant", input: {} },
+      { type: "request", id: "stop", method: "shutdown", input: {} },
+      { type: "host.result", id: "host", success: true, output: null },
+      { type: "request.cancel", id: "read" },
+    ]) {
+      const misuse = reader(url);
+      await misuse.send({ type: "hello", token });
+      await misuse.until((received) => received.type === "welcome");
+      await misuse.send(frame);
+      expect(await misuse.closed).toBe(READER_CLOSE.protocol);
+      expect(misuse.frames.filter((received) => received.type === "response")).toEqual([]);
+    }
+    expect(await readerCount(runtime)).toBe(1);
+
+    expect(await runtime.request("readers.revoke", { grantId: "window:1" })).toMatchObject({
+      success: true,
+      output: { revoked: true },
+    });
+    expect(await window.closed).toBe(READER_CLOSE.revoked);
+    const revoked = reader(url);
+    await revoked.send({ type: "hello", token });
+    expect(await revoked.closed).toBe(READER_CLOSE.unauthorized);
+    expect(await silent.closed).toBe(READER_CLOSE.unauthorized);
+    expect(await readerCount(runtime)).toBe(0);
+  } finally {
+    for (const opened of readers) opened.socket.close();
+    await runtime.close();
+    await fs.rm(home, { recursive: true, force: true });
+  }
+});
+
+it("delivers a reader's observations to that reader alone and keeps others when it closes", async () => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "nodex-runtime-reader-observe-"));
+  const runtime = await startProcess(home);
+  const readers: ReturnType<typeof openReader>[] = [];
+  const createThread = async (threadId: string) =>
+    expect(
+      await runtime.request("command.dispatch", {
+        command: {
+          type: "thread.create",
+          commandId: `command:${threadId}`,
+          threadId,
+          projectId: "project:readers",
+          title: threadId,
+          modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "user",
+          creationSource: "web",
+        },
+      }),
+    ).toMatchObject({ success: true });
+  const created = (threadId: string) => (frame: ReaderServerFrame) =>
+    frame.type === "notification" &&
+    frame.notification.type === "event" &&
+    frame.notification.subscriptionId === "watch" &&
+    frame.notification.event.event.threadId === threadId;
+  const hostReceived = (threadId: string) =>
+    runtime.notifications.filter(
+      (notification) =>
+        notification.type === "event" &&
+        notification.subscriptionId === "watch" &&
+        notification.event.event.threadId === threadId,
+    ).length;
+  try {
+    await runtime.request("project.upsert", {
+      id: "project:readers",
+      title: "Readers",
+      workspaceRoot: home,
+    });
+    // Two windows and the Host observe under the same subscription id.
+    for (const grantId of ["window:a", "window:b"]) {
+      const { token, url } = await grantReader(runtime, grantId);
+      const opened = openReader(url);
+      readers.push(opened);
+      await opened.send({ type: "hello", token });
+      await opened.send({
+        type: "request",
+        id: "watch",
+        method: "events.observe",
+        input: { eventTypes: ["thread.created"] },
+      });
+      expect(
+        await opened.until((frame) => frame.type === "response" && frame.id === "watch"),
+      ).toMatchObject({ success: true, output: { subscribed: true, subscriptionId: "watch" } });
+    }
+    expect(
+      await runtime.request("events.observe", { eventTypes: ["thread.created"] }, "watch"),
+    ).toMatchObject({ success: true });
+    const [first, second] = readers as [
+      ReturnType<typeof openReader>,
+      ReturnType<typeof openReader>,
+    ];
+
+    await createThread("thread:one");
+    await first.until(created("thread:one"));
+    await second.until(created("thread:one"));
+    await expect.poll(() => hostReceived("thread:one")).toBe(1);
+
+    first.socket.close();
+    await first.closed;
+    await expect.poll(() => readerCount(runtime)).toBe(1);
+    await createThread("thread:two");
+    await second.until(created("thread:two"));
+    await expect.poll(() => hostReceived("thread:two")).toBe(1);
+    for (const reader of readers)
+      expect(reader.frames.filter((frame) => frame.type === "notification")).toHaveLength(
+        reader === first ? 1 : 2,
+      );
+    expect(hostReceived("thread:one")).toBe(1);
+  } finally {
+    for (const opened of readers) opened.socket.close();
+    await runtime.close();
+    await fs.rm(home, { recursive: true, force: true });
+  }
+});
