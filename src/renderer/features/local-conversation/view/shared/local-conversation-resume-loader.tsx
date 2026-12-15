@@ -1,5 +1,9 @@
 import { cn } from "../../../../lib/utils";
+import { useElapsed } from "../../../../lib/use-elapsed";
 import { NodexLogoShimmer } from "../../../../components/ui/nodex-logo-shimmer";
+
+/** A chat that opens within this long shows no loader at all, rather than a flash of one. */
+const RESUME_LOADER_DELAY_MS = 400;
 
 interface LocalConversationResumeLoaderProps {
   title: string;
@@ -12,6 +16,7 @@ export function LocalConversationResumeLoader({
   description,
   fillParent = false,
 }: LocalConversationResumeLoaderProps) {
+  const visible = useElapsed(true, RESUME_LOADER_DELAY_MS);
   return (
     <div
       role="status"
@@ -19,7 +24,7 @@ export function LocalConversationResumeLoader({
       aria-label={`${title}. ${description}`}
       className={cn("flex items-center justify-center", fillParent ? "absolute inset-0" : "flex-1")}
     >
-      <NodexLogoShimmer />
+      {visible ? <NodexLogoShimmer /> : null}
     </div>
   );
 }

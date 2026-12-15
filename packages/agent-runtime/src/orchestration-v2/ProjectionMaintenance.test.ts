@@ -326,6 +326,8 @@ it.effect("makes a client whose cursor predates pruning reload instead of skippi
         return yield* Fiber.join(fiber).pipe(Effect.exit);
       });
     assert.isTrue(Exit.isFailure(yield* replay(staleCursor)));
+    // A stored cursor past the log's head belongs to another database, so it reloads too.
+    assert.isTrue(Exit.isFailure(yield* replay(liveCursor + 1_000)));
 
     // A cursor at the boundary or later, or at an idle thread's own newest event, missed nothing.
     assert.deepEqual(yield* replay(liveCursor), Exit.succeed(Option.none()));

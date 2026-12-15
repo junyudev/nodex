@@ -253,7 +253,7 @@ import {
   type DesktopNotificationTarget,
   type DesktopNotificationTargetSource,
 } from "@/lib/desktop-notification-action";
-import { agentRuntimeRuntime } from "@/lib/agent-runtime-runtime";
+import { agentRuntimeRuntime, resolveAgentRuntimeBindings } from "@/lib/agent-runtime-runtime";
 import { createUuidV7 } from "../../../shared/uuid-v7";
 import { trackPageCreation } from "@/lib/page-creation-gate";
 import type { Readback } from "../../../shared/readback";
@@ -579,6 +579,8 @@ import { KeyboardShortcutHelpDialog } from "./keyboard-shortcut-help-dialog";
 import type { CommandMenuMode } from "@/lib/command-palette";
 import type { CodexBackgroundTerminalProcessThreadRef } from "@/lib/codex-background-terminal-processes";
 import { primaryCanvasBlockId } from "../../../shared/block-documents";
+import { followWorkingChats } from "../../features/local-conversation/working-conversations";
+import { findKnownChat } from "../../lib/known-chat";
 
 /** The Inbox composer and its dictation load with the first capture, not with the Workbench. */
 const InboxQuickCapture = lazy(async () => ({
@@ -756,6 +758,11 @@ export function WorkbenchRuntime({
 }: WorkbenchRuntimeProps) {
   const intl = useIntl();
   const queryClient = useQueryClient();
+  useEffect(
+    () => resolveAgentRuntimeBindings((sessionId) => findKnownChat(queryClient, sessionId)),
+    [queryClient],
+  );
+  useEffect(() => followWorkingChats(), []);
   const currentLibraryId = useLibraryNavigationInvalidation() ?? projects[0]?.libraryId ?? null;
   const contentIssueCount = useSyncExternalStore(
     contentEditIssues.subscribe,

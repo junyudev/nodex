@@ -11,15 +11,17 @@ export const RUNTIME_NAVIGATION_MARK = "nodex.runtime.navigation";
 
 /**
  * `cold`: the window's first Runtime conversation; `warm`: a later one that still reads its
- * snapshot; `cache`: the conversation's current projection was already resident here.
+ * snapshot; `cache`: the conversation's current projection was already resident here; `stored`:
+ * it opened from the window's stored copy and observed from there, reading no snapshot.
  */
-export type RuntimeNavigationCohort = "cold" | "warm" | "cache";
+export type RuntimeNavigationCohort = "cold" | "warm" | "cache" | "stored";
 
 export type RuntimeNavigationStage =
   | "navigation_dispatched"
   | "route_entered"
   | "control_requested"
   | "control_received"
+  | "snapshot_restored"
   | "snapshot_requested"
   | "snapshot_received"
   | "projection_installed"
@@ -58,7 +60,7 @@ interface Pending {
   readonly attempt: number;
   readonly workId: string;
   readonly startedAtMs: number;
-  readonly cohort: RuntimeNavigationCohort;
+  cohort: RuntimeNavigationCohort;
   readonly span: CodexPerformanceSpan;
   readonly stages: Partial<Record<RuntimeNavigationStage, number>>;
   provider: string;
@@ -255,6 +257,7 @@ export class RuntimeConversationNavigation {
 
   #mark(pending: Pending, stage: RuntimeNavigationStage): void {
     if (pending.stages[stage] !== undefined) return;
+    if (stage === "snapshot_restored") pending.cohort = "stored";
     const atMs = this.#now();
     pending.stages[stage] = Math.round((atMs - pending.startedAtMs) * 10) / 10;
     pending.span.mark(stage, { atMs });

@@ -1,3 +1,4 @@
+import { forgetStoredSession } from "../../features/local-conversation/conversation-snapshot-store";
 import { presentSessionTitle } from "@/lib/session-title-presentation";
 import { settingsMessages } from "./workbench-settings-search-catalog";
 import { defineMessages, getIntl, useIntl } from "@/lib/i18n";
@@ -355,7 +356,9 @@ export function ArchivedChatsSettingsPage({
       async () => {
         for (const chat of target.chats) {
           if (!isNativeThreadChat(chat)) {
-            await workspaceSessionCommands.delete(requireSessionId(chat));
+            const sessionId = requireSessionId(chat);
+            await workspaceSessionCommands.delete(sessionId);
+            forgetStoredSession(sessionId);
             continue;
           }
           if (!(await deleteArchivedChat(chat.threadId))) {

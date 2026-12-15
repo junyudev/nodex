@@ -1,3 +1,4 @@
+import { forgetStoredSession } from "../../features/local-conversation/conversation-snapshot-store";
 import { WORKBENCH_CUSTOMIZE_TAB_ICONS } from "@/lib/workbench-scene-tab-presentation";
 import { isWorkbenchCustomizeItemKind } from "../../../shared/workbench-scene";
 import { gitHubThreadTabChrome, WorkbenchGitHubThreadSurface } from "./workbench-github-thread-tab";
@@ -15,7 +16,7 @@ import {
   type ComponentType,
   type MutableRefObject,
 } from "react";
-import { ApplicationSurface } from "@/bootstrap/application-surface";
+import { ApplicationSurface, lazySurface } from "@/bootstrap/application-surface";
 import { type MotionValue } from "motion/react";
 import {
   AutomationsIcon,
@@ -82,11 +83,6 @@ import type { AppShellTabItem } from "./app-shell-tabs";
 import { resolveContentTabLocation, useContentTabLocations } from "./content-tab-location";
 import { projectContentRoute } from "../../../shared/content-routing-context";
 import { buildAutomationsPath } from "@/lib/workbench-automations-routes";
-import {
-  BackgroundAgentSessionTab,
-  SideChatSessionTab,
-  SubagentsPanelSessionTab,
-} from "./workbench-auxiliary-conversation-panels";
 import { WorkbenchTabProjectionPanel } from "./workbench-panel-surface";
 import { McpAppSessionTab, ProcessOutputPanelTabView } from "./workbench-runtime-panel-surfaces";
 import { PlanSidePanelTab } from "./plan-side-panel-tab";
@@ -106,6 +102,16 @@ import { AgentsTabIcon } from "@/features/agents/agents-surface";
 import { WorkbenchAgentsSurface } from "./workbench-agents-surface";
 import { SideChatTabIcon } from "./side-chat-tab-icon";
 import type { SideChatPanelTab } from "@/lib/workbench-panel-tab-model";
+
+// A working Agent can keep its conversation current before anyone opens its panel.
+const loadAgentPanels = () => import("./workbench-auxiliary-conversation-panels");
+const BackgroundAgentSessionTab = lazySurface(
+  async () => (await loadAgentPanels()).BackgroundAgentSessionTab,
+);
+const SideChatSessionTab = lazySurface(async () => (await loadAgentPanels()).SideChatSessionTab);
+const SubagentsPanelSessionTab = lazySurface(
+  async () => (await loadAgentPanels()).SubagentsPanelSessionTab,
+);
 
 const AutomationSidePanel = lazy(async () => ({
   default: (await import("@/features/automations/automation-side-panel")).AutomationSidePanel,
@@ -402,10 +408,11 @@ export function useWorkbenchPanelProjection({
 
   const deleteSideChat = async (tabId: string, sideChatSessionId: string) => {
     try {
-      await agentRuntimeRuntime.deleteSideChat({
+      const result = await agentRuntimeRuntime.deleteSideChat({
         sessionId: sideChatSessionId,
         requestId: createUuidV7(),
       });
+      if (result.deleted) forgetStoredSession(sideChatSessionId);
     } catch {
       toast.danger(
         getIntl().formatMessage({

@@ -97,6 +97,10 @@ import type { CodexHistoryViewportBoundary } from "../../../shared/codex-history
 import { truncateCodexPromptRailPreview } from "../../../shared/codex-prompt-rail-history";
 import { CodexTranscriptReadOwner } from "./normalized-transcript-read-owner";
 import {
+  conversationSnapshotStore,
+  type ConversationSnapshotStore,
+} from "./conversation-snapshot-store";
+import {
   agentRuntimeRuntime,
   type AgentRuntimeRendererTransport,
 } from "../../lib/agent-runtime-runtime";
@@ -206,6 +210,8 @@ function replyItemRole(type: AgentTurnItem["type"] | undefined): AgentReplyItemR
   }
 }
 
+/** How long a settled Run's chat waits before storing its latest snapshot. */
+const SETTLED_STORE_DELAY_MS = 2_000;
 const controlStatusIsLive = (status: string): boolean =>
   ["queued", "preparing", "starting", "running", "waiting", "pending", "paused"].includes(status);
 const workIsActive = (status: string): boolean =>
@@ -363,6 +369,8 @@ export class AgentRuntimeConversationOwner {
   };
   #children: readonly CodexConversationChildMembership[] = emptyChildren;
   #leases = 0;
+  /** Leases held for someone looking at the chat, rather than to keep it current unseen. */
+  #attended = 0;
   #generation = 0;
   #sourceEpoch = 0;
   #historyGeneration = 0;
@@ -405,13 +413,20 @@ export class AgentRuntimeConversationOwner {
   #queueError: string | null = null;
   /** The work this generation's reads are counted under, while runtime metrics are on. */
   #work: string | null = null;
+  readonly #store: ConversationSnapshotStore | null;
+  /** Whether the installed transcript came from the stored copy rather than a read. */
+  #installedFromStore = false;
+  /** Set while a settled Run waits to have its chat's latest snapshot stored. */
+  #storeTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     target: ResolvedAgentRuntimeTarget,
     transport: AgentRuntimeReadTransport = agentRuntimeRuntime,
+    store: ConversationSnapshotStore | null = null,
   ) {
     this.#target = target;
     this.#transport = transport;
+    this.#store = store;
     this.approvals = createAgentApprovalRuntime(async (approval, response) => {
       const accepted = await (transport.respond ?? agentRuntimeRuntime.respond)({
         ...target,
@@ -624,14 +639,18 @@ export class AgentRuntimeConversationOwner {
   };
   /** Whether a view has this conversation's transcript connected. */
   readonly showsTranscript = (): boolean => this.#transcriptActive && !this.#disposed;
-  readonly retain = (): (() => void) => {
+  /** An attended lease is someone looking at the chat; its reads are waited on. */
+  readonly retain = (options?: { readonly attended?: boolean }): (() => void) => {
     if (this.#disposed) return () => {};
+    const attended = options?.attended === true;
     this.#leases += 1;
+    if (attended) this.#attended += 1;
     if (this.#leases === 1) this.#restart();
     let released = false;
     return () => {
       if (released) return;
       released = true;
+      if (attended) this.#attended -= 1;
       this.#leases -= 1;
       if (this.#leases > 0) return;
       this.#generation += 1;
@@ -655,6 +674,26 @@ export class AgentRuntimeConversationOwner {
         connection: "connecting",
         historyLoading: false,
       });
+    };
+  };
+  /**
+   * Keeps the transcript connected and observed without a view. The transcript subscribes first,
+   * so the first read is the transcript's own; letting go releases the lease first, so ending
+   * the hold never reads the chat's controls on the way out.
+   */
+  readonly holdTranscript = (options?: { readonly attended?: boolean }): (() => void) => {
+    if (this.#disposed) return () => {};
+    const attended = options?.attended === true;
+    if (attended) this.#attended += 1;
+    const transcript = this.readOwner.subscribeStructure(() => {});
+    const lease = this.retain();
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      lease();
+      if (attended) this.#attended -= 1;
+      transcript();
     };
   };
   readonly resume = async (): Promise<void> => {
@@ -864,6 +903,7 @@ export class AgentRuntimeConversationOwner {
     if (this.#disposed) return;
     this.#disposed = true;
     this.#generation += 1;
+    this.#cancelStore();
     this.#resetAttachmentRetry();
     this.#releaseEvents?.();
     this.#releaseEvents = null;
@@ -941,116 +981,148 @@ export class AgentRuntimeConversationOwner {
       this.#patch({ connection: "connecting", error: null, historyLoading: false });
     }
     if (rendererRuntimeWork()) this.#work = runtimeReadWorkId(this.#target);
-    runtimeConversationNavigation.mark(
-      this.#target,
-      transcript ? "snapshot_requested" : "control_requested",
-    );
-    const pending = (
-      transcript
-        ? this.#transport.read(this.#request("read"))
-        : this.#transport.control(this.#request("control"))
-    )
-      .then(async (conversation) => {
-        if (generation !== this.#generation || this.#disposed) return;
+    const read = () => {
+      runtimeConversationNavigation.mark(
+        this.#target,
+        transcript ? "snapshot_requested" : "control_requested",
+      );
+      const options = { background: this.#attended === 0 };
+      return transcript
+        ? this.#transport.read(this.#request("read"), options)
+        : this.#transport.control(this.#request("control"), options);
+    };
+    // A transcript this window has not installed yet opens from its stored copy when it has one,
+    // then observes from that copy's sequence, so it shows at once without reading anything.
+    const store = transcript && !background && !this.#transcriptHydrated ? this.#store : null;
+    let restored = false;
+    const restore = (stored: AgentRuntimeConversation) => {
+      runtimeConversationNavigation.mark(this.#target, "snapshot_restored");
+      restored = true;
+      return stored;
+    };
+    const install = async (conversation: AgentRuntimeConversation) => {
+      if (generation !== this.#generation || this.#disposed) return;
+      if (!restored)
         runtimeConversationNavigation.mark(
           this.#target,
           transcript ? "snapshot_received" : "control_received",
         );
-        if (
-          conversation.threadId !== this.#target.threadId ||
-          conversation.sessionId !== this.#target.sessionId
-        )
-          throw new Error("Conversation binding changed");
-        if (background) {
-          generation = ++this.#generation;
-          this.#releaseEvents?.();
-          this.#releaseEvents = null;
-        }
-        this.#contentSource = {
-          identity: JSON.stringify([this.#target.sessionId, this.#target.threadId, sourceEpoch]),
-          isCurrent: () =>
-            generation === this.#generation &&
-            !this.#disposed &&
-            this.#leases > 0 &&
-            this.#transcriptActive &&
-            this.#state.connection === "ready" &&
-            this.readOwner.readStructure() !== null,
-        };
-        this.#sequence = conversation.snapshot.snapshotSequence;
-        this.#settleObservers();
-        if (transcript) {
-          const cursor = conversation.snapshot.historyCursor ?? null;
-          const hasMoreHistory = conversation.snapshot.hasMoreHistory ?? false;
-          if (hasMoreHistory !== (cursor !== null) || cursor?.trim() === "")
-            throw new Error("History continuation is invalid");
-          this.#cursor = cursor;
-          this.#cursorAnchor = null;
-          this.#historyGeneration += 1;
-        }
-        this.#requests.clear();
-        this.#approvalItems.clear();
-        this.#approvalRequests.clear();
-        this.#asyncQuestions.clear();
-        this.#nodeRuns.clear();
-        this.#cohortHeads.clear();
-        this.#state = {
-          ...this.#state,
-          conversation: controlConversation(conversation),
-          connection: "ready",
-          error: null,
-        };
-        for (const node of conversation.snapshot.projection.nodes) this.#captureNode(node);
-        for (const run of conversation.snapshot.projection.runs) this.#captureCohort(run);
-        for (const row of conversation.snapshot.projection.visibleTurnItems)
-          this.#captureRequest(row.item, row.visibility !== "inherited");
-        this.#reconcileAsyncQuestions();
-        this.#updateChildren();
-        if (transcript && this.#transcriptActive) this.#reset(conversation.snapshot);
-        this.#publishView();
-        if (transcript && this.#transcriptActive)
-          runtimeConversationNavigation.mark(this.#target, "projection_installed");
-        if (transcript) void this.#refreshQueue();
-        this.#liveItems.clear();
-        const release = await this.#transport.subscribe(
-          {
-            ...this.#request("observe"),
-            afterSequence: this.#sequence,
-            ...(transcript
-              ? { delivery: "transcript" as const }
-              : { eventTypes: AGENT_RUNTIME_CONTROL_EVENT_TYPES }),
-          },
-          (notification) => {
-            if (
-              generation !== this.#generation ||
-              this.#disposed ||
-              notification.threadId !== this.#target.threadId
-            )
-              return;
-            this.#record(
-              `renderer.event:${notification.type === "event" ? notification.event.event.type : notification.type}`,
-            );
-            if (notification.type === "reset-required" && notification.reason === "host-refresh") {
-              this.#restart(true);
-              return;
-            }
-            if (notification.type === "reset-required") {
-              this.#recoverDelivery();
-              return;
-            }
-            if (notification.type === "item-patch")
-              this.#acceptPatch(notification.sequence, notification.patch);
-            else this.#accept(notification.event);
-            this.#settleObservers();
-          },
-        );
-        if (generation !== this.#generation || this.#disposed) {
-          release();
-          return;
-        }
-        this.#releaseEvents = release;
-        this.#resetAttachmentRetry();
-      })
+      if (
+        conversation.threadId !== this.#target.threadId ||
+        conversation.sessionId !== this.#target.sessionId
+      )
+        throw new Error("Conversation binding changed");
+      if (transcript && !restored) this.#store?.write(conversation);
+      if (transcript) this.#installedFromStore = restored;
+      if (background) {
+        generation = ++this.#generation;
+        this.#releaseEvents?.();
+        this.#releaseEvents = null;
+      }
+      this.#contentSource = {
+        identity: JSON.stringify([this.#target.sessionId, this.#target.threadId, sourceEpoch]),
+        isCurrent: () =>
+          generation === this.#generation &&
+          !this.#disposed &&
+          this.#leases > 0 &&
+          this.#transcriptActive &&
+          this.#state.connection === "ready" &&
+          this.readOwner.readStructure() !== null,
+      };
+      this.#sequence = conversation.snapshot.snapshotSequence;
+      this.#settleObservers();
+      if (transcript) {
+        const cursor = conversation.snapshot.historyCursor ?? null;
+        const hasMoreHistory = conversation.snapshot.hasMoreHistory ?? false;
+        if (hasMoreHistory !== (cursor !== null) || cursor?.trim() === "")
+          throw new Error("History continuation is invalid");
+        this.#cursor = cursor;
+        this.#cursorAnchor = null;
+        this.#historyGeneration += 1;
+      }
+      this.#requests.clear();
+      this.#approvalItems.clear();
+      this.#approvalRequests.clear();
+      this.#asyncQuestions.clear();
+      this.#nodeRuns.clear();
+      this.#cohortHeads.clear();
+      this.#state = {
+        ...this.#state,
+        conversation: controlConversation(conversation),
+        connection: "ready",
+        error: null,
+      };
+      for (const node of conversation.snapshot.projection.nodes) this.#captureNode(node);
+      for (const run of conversation.snapshot.projection.runs) this.#captureCohort(run);
+      for (const row of conversation.snapshot.projection.visibleTurnItems)
+        this.#captureRequest(row.item, row.visibility !== "inherited");
+      this.#reconcileAsyncQuestions();
+      this.#updateChildren();
+      if (transcript && this.#transcriptActive) this.#reset(conversation.snapshot);
+      this.#publishView();
+      if (transcript && this.#transcriptActive)
+        runtimeConversationNavigation.mark(this.#target, "projection_installed");
+      if (transcript) void this.#refreshQueue();
+      this.#liveItems.clear();
+      const release = await this.#transport.subscribe(
+        {
+          ...this.#request("observe"),
+          afterSequence: this.#sequence,
+          ...(transcript
+            ? { delivery: "transcript" as const }
+            : { eventTypes: AGENT_RUNTIME_CONTROL_EVENT_TYPES }),
+        },
+        (notification) => {
+          if (
+            generation !== this.#generation ||
+            this.#disposed ||
+            notification.threadId !== this.#target.threadId
+          )
+            return;
+          this.#record(
+            `renderer.event:${notification.type === "event" ? notification.event.event.type : notification.type}`,
+          );
+          if (notification.type === "reset-required" && notification.reason === "host-refresh") {
+            this.#restart(true);
+            return;
+          }
+          if (notification.type === "reset-required") {
+            this.#recoverDelivery(notification.reason !== "runtime-restarted");
+            return;
+          }
+          if (notification.type === "item-patch")
+            this.#acceptPatch(notification.sequence, notification.patch);
+          else this.#accept(notification.event);
+          this.#settleObservers();
+        },
+        { background: this.#attended === 0 },
+      );
+      if (generation !== this.#generation || this.#disposed) {
+        release();
+        return;
+      }
+      this.#releaseEvents = release;
+      this.#resetAttachmentRetry();
+    };
+    // A copy the window holds in memory installs now, before the route renders, so the chat's
+    // first frame already shows it; one in storage installs as soon as it is read. The opening
+    // is marked first, so nothing the installation notifies can start another.
+    const start = async () => {
+      if (!store) return read().then(install);
+      const held = store.peek(this.#target);
+      if (held) return install(restore(held));
+      // A known miss must send its request before React commits the route. Even an empty
+      // IndexedDB transaction would otherwise wait behind that commit.
+      if (!store.mayHave(this.#target)) return read().then(install);
+      const stored = await store.read(this.#target).catch(() => null);
+      if (generation !== this.#generation || this.#disposed) return;
+      return stored ? install(restore(stored)) : read().then(install);
+    };
+    this.#opening = Promise.resolve();
+    const pending = start()
       .catch((cause: unknown) => {
+        // A stored copy that cannot be resumed stays on screen while the chat reads afresh.
+        if (restored && generation === this.#generation) return;
         if (generation === this.#generation && (!background || this.#releaseEvents === null)) {
           this.#patch({ connection: "failed", error: messageOf(cause) });
           runtimeConversationNavigation.failed(this.#target);
@@ -1059,6 +1131,11 @@ export class AgentRuntimeConversationOwner {
       .finally(() => {
         if (this.#opening !== pending) return;
         this.#opening = null;
+        if (restored && this.#releaseEvents === null && generation === this.#generation) {
+          this.#store?.forget(this.#target);
+          this.#restart(true);
+          return this.#opening;
+        }
         if (
           this.#leases > 0 &&
           transcript !== this.#transcriptActive &&
@@ -1252,11 +1329,15 @@ export class AgentRuntimeConversationOwner {
     }
     const generation = this.#queueGeneration;
     const cursor = this.#queueCursor;
+    const priority = { background: this.#attended === 0 };
     const request = this.#transport
-      .readQueuePage({
-        ...this.#request("queue-read"),
-        ...(cursor === undefined ? {} : { cursor }),
-      })
+      .readQueuePage(
+        {
+          ...this.#request("queue-read"),
+          ...(cursor === undefined ? {} : { cursor }),
+        },
+        priority,
+      )
       .then(async (page) => {
         const entries: CodexQueuedFollowUp[] = [];
         for (const row of page.entries) {
@@ -1276,10 +1357,13 @@ export class AgentRuntimeConversationOwner {
                 part.type === "image" && "url" in part ? [{ source: part.url }] : [],
               );
             } else {
-              const message = await this.#transport.readQueuedPreview({
-                ...this.#target,
-                runId: row.runId,
-              });
+              const message = await this.#transport.readQueuedPreview(
+                {
+                  ...this.#target,
+                  runId: row.runId,
+                },
+                priority,
+              );
               if (
                 message?.messageId === row.userMessageId &&
                 message.threadId === this.#target.threadId
@@ -2154,12 +2238,44 @@ export class AgentRuntimeConversationOwner {
     this.readOwner.applyEvent({ type: "changes", changes: [{ type: "item", key, value: kept }] });
   }
 
-  /** Rebuild from a fresh snapshot when the event stream can no longer be followed. */
-  #recoverDelivery(): void {
+  /**
+   * Once a Run settles, its chat's stored copy is replaced by one fresh snapshot read in the
+   * background, so the next open after a restart shows the chat as it ended rather than as it was
+   * when first read. Settling events that follow within the delay share that one read.
+   */
+  #storeLatest(): void {
+    if (!this.#store || !this.#transcriptHydrated || this.#storeTimer !== null) return;
+    // The chat may leave this window before the delay ends; its copy is stored all the same.
+    this.#storeTimer = setTimeout(() => {
+      this.#storeTimer = null;
+      if (this.#disposed) return;
+      void this.#transport.read(this.#target, { background: true }).then(
+        (conversation) => {
+          if (
+            !this.#disposed &&
+            conversation.snapshot.projection.thread.deletedAt === null &&
+            conversation.threadId === this.#target.threadId &&
+            conversation.sessionId === this.#target.sessionId
+          )
+            this.#store?.write(conversation);
+        },
+        () => {},
+      );
+    }, SETTLED_STORE_DELAY_MS);
+  }
+  #cancelStore(): void {
+    if (this.#storeTimer !== null) clearTimeout(this.#storeTimer);
+    this.#storeTimer = null;
+  }
+
+  #recoverDelivery(invalidCopy = true): void {
     this.#releaseEvents?.();
     this.#releaseEvents = null;
     this.#opening = null;
-    this.#restart();
+    // A stored copy the Runtime could not resume stays on screen while the chat is read again.
+    const restored = this.#transcriptHydrated && this.#installedFromStore;
+    if (restored && invalidCopy) this.#store?.forget(this.#target);
+    this.#restart(restored);
   }
 
   #acceptPatch(sequence: number, patch: ItemPatch): void {
@@ -2323,6 +2439,8 @@ export class AgentRuntimeConversationOwner {
         (run) => run.id === event.payload.id,
       );
       const run = controlRun(event.payload, previous);
+      if (previous && controlStatusIsLive(previous.status) && !controlStatusIsLive(run.status))
+        this.#storeLatest();
       this.#captureCohort(run.delegatedCompletion ? run : event.payload);
       const incomingRuns = conversation.snapshot.projection.runs.filter(
         (value) => value.id !== run.id,
@@ -2571,6 +2689,11 @@ export class AgentRuntimeConversationOwner {
       return;
     }
     if (event.type.startsWith("thread.") && "lineage" in event.payload) {
+      // A deleted chat keeps no copy on the device.
+      if (event.payload.deletedAt !== null) {
+        this.#cancelStore();
+        this.#store?.forget(this.#target);
+      }
       this.#state = {
         ...this.#state,
         conversation: {
@@ -2864,15 +2987,21 @@ const AGENT_RUNTIME_QUESTION_SCOPE = "agent-runtime:pending-questions";
 
 // Active viewers share one delivery subscription. Unretained owners keep no
 // engine bodies, and disappear when their last caller releases the lease.
+type HoldReason = "opening" | "working" | "warm";
+
 interface ConversationOwnerEntry {
   readonly owner: AgentRuntimeConversationOwner;
   references: number;
-  /** Holds the transcript and the owner's lease while a view shows, and briefly after. */
-  keeper: (() => void) | null;
+  /**
+   * Transcript holds without a view, each with its own reason: `opening` from the moment a chat
+   * is chosen until its view has it, `working` while its Agent works, `warm` for a while after
+   * its view leaves. Each holds the transcript connected and observed.
+   */
+  readonly holds: Map<HoldReason, () => void>;
 }
 const residentOwners = new Map<string, ConversationOwnerEntry>();
 // Concurrent renders prepare owners before committing a lease. The registry holds strong
-// references only while a lease is active or warm.
+// references only while a lease or a hold is active.
 const preparedOwners = new Map<string, WeakRef<ConversationOwnerEntry>>();
 const finalizedOwners = new FinalizationRegistry<{
   key: string;
@@ -2881,17 +3010,45 @@ const finalizedOwners = new FinalizationRegistry<{
   if (preparedOwners.get(key) === reference) preparedOwners.delete(key);
 });
 
+const ownerKey = (target: ResolvedAgentRuntimeTarget) =>
+  JSON.stringify([target.sessionId, target.threadId]);
+
 function prepareConversationOwner(
   key: string,
   target: ResolvedAgentRuntimeTarget,
 ): ConversationOwnerEntry {
   const existing = preparedOwners.get(key)?.deref();
   if (existing) return existing;
-  const entry = { owner: new AgentRuntimeConversationOwner(target), references: 0, keeper: null };
+  const entry: ConversationOwnerEntry = {
+    // Only the window registry pairs its Runtime with this Space’s saved conversations.
+    owner: new AgentRuntimeConversationOwner(
+      target,
+      agentRuntimeRuntime,
+      conversationSnapshotStore(),
+    ),
+    references: 0,
+    holds: new Map(),
+  };
   const reference = new WeakRef<ConversationOwnerEntry>(entry);
   preparedOwners.set(key, reference);
   finalizedOwners.register(entry, { key, reference });
   return entry;
+}
+
+/** Holds a conversation's transcript connected and observed for one reason, once. */
+function hold(key: string, entry: ConversationOwnerEntry, reason: HoldReason): void {
+  if (entry.holds.has(reason)) return;
+  residentOwners.set(key, entry);
+  entry.holds.set(reason, entry.owner.holdTranscript({ attended: reason === "opening" }));
+}
+
+/** Ends one hold; the conversation leaves the window when nothing else holds it. */
+function letGo(key: string, entry: ConversationOwnerEntry, reason: HoldReason): void {
+  const release = entry.holds.get(reason);
+  entry.holds.delete(reason);
+  release?.();
+  if (entry.references === 0 && entry.holds.size === 0 && residentOwners.get(key) === entry)
+    residentOwners.delete(key);
 }
 
 /**
@@ -2904,14 +3061,6 @@ export const WARM_CONVERSATION_LIMIT = 10;
 export const WARM_CONVERSATION_MS = 10 * 60_000;
 const warm = new Map<string, ReturnType<typeof setTimeout>>();
 
-function releaseEntry(key: string, entry: ConversationOwnerEntry): void {
-  if (entry.references > 0 || residentOwners.get(key) !== entry) return;
-  const keeper = entry.keeper;
-  entry.keeper = null;
-  residentOwners.delete(key);
-  keeper?.();
-}
-
 function stopWarm(key: string): void {
   clearTimeout(warm.get(key));
   warm.delete(key);
@@ -2921,12 +3070,13 @@ function cool(key: string): void {
   if (!warm.has(key)) return;
   stopWarm(key);
   const entry = residentOwners.get(key);
-  if (entry) releaseEntry(key, entry);
+  if (entry) letGo(key, entry, "warm");
 }
 
+/** Starts a left conversation's warm period, letting the oldest beyond the limit go. */
 function keepWarm(key: string, entry: ConversationOwnerEntry): void {
   stopWarm(key);
-  if (!entry.keeper) return releaseEntry(key, entry);
+  if (!entry.holds.has("warm")) return;
   warm.set(
     key,
     setTimeout(() => cool(key), WARM_CONVERSATION_MS),
@@ -2937,6 +3087,76 @@ function keepWarm(key: string, entry: ConversationOwnerEntry): void {
   }
 }
 
+/**
+ * Chats whose Agents are working stay current in this window, looked at or not, so choosing one,
+ * or the one that has just finished, shows it at once. At most this many, the most recently
+ * started first. A chat that stops working stays warm like one whose view has just left.
+ */
+export const WORKING_CONVERSATION_LIMIT = 32;
+const working = new Map<string, ConversationOwnerEntry>();
+
+export function followWorkingConversations(targets: readonly ResolvedAgentRuntimeTarget[]): void {
+  const next = new Map<string, ResolvedAgentRuntimeTarget>();
+  for (const target of targets) {
+    if (next.size >= WORKING_CONVERSATION_LIMIT) break;
+    next.set(ownerKey(target), target);
+  }
+  for (const [key, entry] of working) {
+    if (next.has(key)) continue;
+    working.delete(key);
+    // Warm first, so the transcript stays connected across the change of reason.
+    if (entry.references === 0) hold(key, entry, "warm");
+    letGo(key, entry, "working");
+    if (entry.references === 0) keepWarm(key, entry);
+  }
+  for (const [key, target] of next) {
+    if (working.has(key)) continue;
+    const entry = prepareConversationOwner(key, target);
+    hold(key, entry, "working");
+    working.set(key, entry);
+  }
+}
+
+/**
+ * How long a chosen conversation's opening hold lasts: long enough for any route to mount its
+ * view and subscribe, so the hold never lets go before the view holds the chat itself.
+ */
+const OPENING_HOLD_MS = 10_000;
+const openingTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+/**
+ * Starts opening a conversation the moment it is chosen, before its view mounts, so its stored
+ * copy or its read is already under way when the view asks for it.
+ */
+export function openAgentRuntimeConversation(target: ResolvedAgentRuntimeTarget): void {
+  const key = ownerKey(target);
+  const entry = prepareConversationOwner(key, target);
+  if (entry.references > 0 || entry.owner.contentSource() !== null) return;
+  hold(key, entry, "opening");
+  clearTimeout(openingTimers.get(key));
+  openingTimers.set(
+    key,
+    // A view that took the chat by then holds it itself; one chosen and never shown turns warm.
+    setTimeout(() => {
+      openingTimers.delete(key);
+      if (!entry.holds.has("opening")) return;
+      if (entry.references > 0) return letGo(key, entry, "opening");
+      hold(key, entry, "warm");
+      letGo(key, entry, "opening");
+      keepWarm(key, entry);
+    }, OPENING_HOLD_MS),
+  );
+}
+
+/**
+ * Someone is about to choose a conversation, such as by pointing at it: a stored copy starts
+ * loading into memory, so choosing it then shows it without waiting on storage.
+ */
+export function prefetchAgentRuntimeConversation(target: ResolvedAgentRuntimeTarget): void {
+  if (residentOwners.get(ownerKey(target))?.owner.contentSource() != null) return;
+  conversationSnapshotStore()?.prefetch(target);
+}
+
 /** Lets every warm conversation go now, as an idle window eventually does. */
 export function coolWarmConversations(): void {
   for (const key of [...warm.keys()]) cool(key);
@@ -2944,18 +3164,12 @@ export function coolWarmConversations(): void {
 
 /** Whether this window already shows the conversation's current projection somewhere. */
 export function isAgentRuntimeConversationResident(target: ResolvedAgentRuntimeTarget): boolean {
-  return (
-    residentOwners
-      .get(JSON.stringify([target.sessionId, target.threadId]))
-      ?.owner.contentSource() != null
-  );
+  return residentOwners.get(ownerKey(target))?.owner.contentSource() != null;
 }
 
 /** The work a conversation's current reads and renders are counted under, if any. */
 export function agentRuntimeConversationWork(target: ResolvedAgentRuntimeTarget): string | null {
-  return (
-    residentOwners.get(JSON.stringify([target.sessionId, target.threadId]))?.owner.workId ?? null
-  );
+  return residentOwners.get(ownerKey(target))?.owner.workId ?? null;
 }
 
 export function acquireAgentRuntimeConversationOwner(target: ResolvedAgentRuntimeTarget): {
@@ -2963,7 +3177,7 @@ export function acquireAgentRuntimeConversationOwner(target: ResolvedAgentRuntim
   /** A view's lease keeps the conversation warm for a while after the view leaves. */
   readonly retain: (options?: { readonly view?: boolean }) => () => void;
 } {
-  const key = JSON.stringify([target.sessionId, target.threadId]);
+  const key = ownerKey(target);
   const entry = prepareConversationOwner(key, target);
   return {
     owner: entry.owner,
@@ -2971,7 +3185,15 @@ export function acquireAgentRuntimeConversationOwner(target: ResolvedAgentRuntim
       residentOwners.set(key, entry);
       stopWarm(key);
       entry.references += 1;
-      const release = entry.owner.retain();
+      const release = entry.owner.retain({ attended: options?.view === true });
+      if (options?.view && entry.holds.has("opening")) {
+        clearTimeout(openingTimers.get(key));
+        openingTimers.delete(key);
+        // The view can retain before its rows subscribe. Keep its transcript connected
+        // through that handoff and reuse the hold when the view leaves.
+        hold(key, entry, "warm");
+        letGo(key, entry, "opening");
+      }
       let released = false;
       return () => {
         if (released) return;
@@ -2980,18 +3202,14 @@ export function acquireAgentRuntimeConversationOwner(target: ResolvedAgentRuntim
         // The view's own rows are still subscribed while its lease is released, so holding the
         // transcript here keeps it connected rather than reading it again.
         const last = entry.references === 0 && residentOwners.get(key) === entry;
-        if (last && options?.view && !entry.keeper && entry.owner.showsTranscript()) {
-          const lease = entry.owner.retain();
-          const transcript = entry.owner.readOwner.subscribeStructure(() => {});
-          entry.keeper = () => {
-            transcript();
-            lease();
-          };
-        }
+        if (last && options?.view && entry.owner.showsTranscript()) hold(key, entry, "warm");
         release();
         // A render-held lease can be retained again after an effect cleanup.
         // Releasing its last subscription clears data without killing that lease.
-        if (last) keepWarm(key, entry);
+        if (last) {
+          if (entry.holds.has("warm")) keepWarm(key, entry);
+          else letGo(key, entry, "warm");
+        }
       };
     },
   };

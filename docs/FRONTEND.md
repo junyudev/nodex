@@ -49,7 +49,10 @@ operations may expose a narrow facade from
 [`src/renderer/lib/api.ts`](../src/renderer/lib/api.ts), but the renderer has no
 general channel-invocation facade. Renderer modules do not open Core sockets,
 access SQLite, use arbitrary filesystem paths, or call Electron channels
-directly.
+directly. The one socket is a personal-Space window's granted Agent Runtime
+reader: chat reads and transcript observation cross it through the typed
+Adapter in [`agent-runtime-reader.ts`](../src/renderer/lib/agent-runtime-reader.ts),
+behind the same Session transport as every other chat operation.
 
 Keep the dependency direction simple:
 

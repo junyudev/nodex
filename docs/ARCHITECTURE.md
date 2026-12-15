@@ -870,7 +870,7 @@ Main propagates renderer cancellation across IPC and the Core transport using th
 
 [`src/preload`](../src/preload) is a narrow context-isolated bridge. It exposes the typed IPC surface required by the application and contains no general Node or filesystem capability.
 
-[`src/renderer`](../src/renderer) is a sandboxed React application. Durable writes enter the renderer Module that owns their visible lifecycle and then cross a named typed command Adapter; queries and runtime bookkeeping use their distinct typed query and control Adapters. Shared operations may expose narrow methods from [`src/renderer/lib/api.ts`](../src/renderer/lib/api.ts), but no general channel-invocation facade is available to features. The renderer never accesses SQLite, Core sockets, arbitrary filesystem paths, or Node APIs directly.
+[`src/renderer`](../src/renderer) is a sandboxed React application. Durable writes enter the renderer Module that owns their visible lifecycle and then cross a named typed command Adapter; queries and runtime bookkeeping use their distinct typed query and control Adapters. Shared operations may expose narrow methods from [`src/renderer/lib/api.ts`](../src/renderer/lib/api.ts), but no general channel-invocation facade is available to features. The renderer never accesses SQLite, Core sockets, arbitrary filesystem paths, or Node APIs directly. A personal Space window's one connection outside typed IPC is its Agent Runtime chat reader, granted by Main.
 
 The shared IPC contract exhaustively classifies every endpoint as query, command, or control, and every command declares whether its result proves a Core LocalCommit, a Main revision, or only a plain typed result. The renderer semantic command contract is a separate source of truth for authority, visible owner, and presentation protocol. Transport evidence cannot own React presentation, and renderer presentation cannot weaken transport acknowledgement.
 
@@ -1106,9 +1106,12 @@ belong to the Runtime; execution begins only after Core admits the product bindi
 Session, Project Sources and content authority. Main supplies current Source roots
 as transient Turn context. Main's semantic Session Interface resolves the immutable
 execution reference before querying or commanding its root and descendants;
-the target selects this owner regardless of the calling Provider. Main presents bounded
-item windows and exact content continuations from Runtime or passive native Codex Adapters,
-independently of renderer snapshots. Discovery merges owner catalogs after Core validates
+the target selects this owner regardless of the calling Provider. Windows of the personal Space
+read Runtime snapshots, history, item details and transcript observations directly, over a
+loopback reader Main grants each window document and revokes with it; the Runtime serves those
+reads through the same admission as the Host's requests. Commands, exact content continuations,
+passive native Codex Adapters and team Space reads stay behind Main. See
+[Security](SECURITY.md). Discovery merges owner catalogs after Core validates
 their current Session bindings; Runtime conversation recency, previews and indexed message
 evidence remain Runtime facts. Core owns each Session's activity, its creation, the person's
 latest accepted message or a chat snooze coming due, as the one ordering key for chat lanes and
@@ -1134,7 +1137,9 @@ through the Claude Agents' own Runtime provider checks rather than from the acco
 
 The renderer owns a bounded, keyed presentation cache derived from execution snapshots
 and events. Root and child views lease that same owner; the final reader releases
-transcript bodies and transport observation. Session links and window navigation use
+transcript bodies and transport observation. A personal-Space window also keeps working chats
+observed and stores the Runtime's latest snapshot of each chat it shows; a stored copy is a
+disposable mirror that observation from its sequence brings current, never a second authority. Session links and window navigation use
 Core identity without creating a second Thread or transcript writer. Voice and composer
 prediction use the same managed native Session through finite Runtime capabilities;
 Main retains account policy, media ownership and renderer routing. Their owners acquire
