@@ -122,6 +122,14 @@ fn deliver_list(w: &TestWorkspace) -> Vec<ThreadDelivery> {
     deliveries
 }
 fn batch(w: &TestWorkspace, op: &str, t: ExternalThread, events: Vec<SourceTriggerInput>) {
+    batch_threads(w, op, vec![t], events);
+}
+fn batch_threads(
+    w: &TestWorkspace,
+    op: &str,
+    threads: Vec<ExternalThread>,
+    events: Vec<SourceTriggerInput>,
+) {
     let p = cursor(w);
     apply(
         &w.module,
@@ -132,7 +140,7 @@ fn batch(w: &TestWorkspace, op: &str, t: ExternalThread, events: Vec<SourceTrigg
             partition: "repo:10".into(),
             expected_position: p.revision,
             lease_token: "lease".into(),
-            threads: vec![t],
+            threads,
             triggers: events,
             next_position: Some(p.cursor),
             next_poll_at_ms: 0,
@@ -153,6 +161,20 @@ fn event(w: &TestWorkspace, kind: &str, key: &str, class: SourceActorClass) -> S
         metadata: json!({"observed_revision":1}),
         url: thread().url,
     }
+}
+// Simulate a repository connected before the outage without sleeping or moving the lease.
+fn backdate_source(w: &TestWorkspace) {
+    w.kernel
+        .writer()
+        .call(|c| {
+            c.execute(
+                "UPDATE source_positions SET cursor_json=json_set(cursor_json,'$.baseline_at_ms',
+                json_extract(cursor_json,'$.baseline_at_ms')-86400000)",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
 }
 pub(super) fn set_status(w: &TestWorkspace, page: &str, status: &str) {
     let p = page.to_string();
@@ -796,6 +818,95 @@ fn ci_triggers_are_recorded_but_reach_chats_only_through_waits() {
         triggers.iter().filter(|t| t.event.kind == "status").count(),
         1
     );
+}
+
+#[test]
+fn a_late_merge_closes_work_without_replaying_the_discussion_into_chat() {
+    let w = setup();
+    board(&w);
+    card(&w, PAGE, "chat", true);
+    let mut t = own_pr(&w);
+    t.state = "merged".into();
+    let fresh = event(&w, "comment", "follow-up", SourceActorClass::Person);
+    backdate_source(&w);
+    let mut merge = event(&w, "merged", "merge", SourceActorClass::Person);
+    merge.occurred_at_ms += 1000;
+    let mut before = event(&w, "comment", "before", SourceActorClass::Person);
+    before.metadata = json!({"thread_root":{"closed_at_ms":merge.occurred_at_ms}});
+    let mut after = event(&w, "comment", "after", SourceActorClass::Person);
+    after.metadata = before.metadata.clone();
+    after.occurred_at_ms = merge.occurred_at_ms + 1000;
+    let events = vec![
+        merge,
+        event(&w, "closed", "close", SourceActorClass::Person),
+        before,
+        after.clone(),
+        event(&w, "review_comment", "old-bot", SourceActorClass::Bot),
+        fresh.clone(),
+    ];
+    batch(&w, "recovery", t, events.clone());
+    assert_eq!(stage(&w), "done");
+    batch(&w, "overlap", current_thread(&w), events);
+    let deliveries = deliver_list(&w);
+    assert_eq!(deliveries.len(), 6);
+    assert!(deliveries.iter().all(
+        |d| if d.trigger.event == fresh || d.trigger.event == after {
+            d.state == "pending"
+        } else {
+            d.state == "suppressed" && d.message_id.is_none()
+        }
+    ));
+}
+
+#[test]
+fn a_late_poll_keeps_open_discussion_and_outstanding_requests_but_skips_old_noise() {
+    let w = setup();
+    board(&w);
+    card(&w, PAGE, "chat", true);
+    let t = own_pr(&w);
+    let live = event(&w, "review_comment", "recent", SourceActorClass::Bot);
+    backdate_source(&w);
+    batch(
+        &w,
+        "ready",
+        t,
+        vec![event(
+            &w,
+            "ready_for_review",
+            "ready",
+            SourceActorClass::Person,
+        )],
+    );
+    assert_eq!(stage(&w), "review");
+    let mut request = event(&w, "review", "requested", SourceActorClass::Person);
+    request.occurred_at_ms += 1000;
+    request.metadata = json!({"state":"CHANGES_REQUESTED","effective":true});
+    let mut dismissed = event(&w, "review", "dismissed", SourceActorClass::Person);
+    dismissed.metadata = json!({"state":"CHANGES_REQUESTED","effective":false});
+    let comment = event(&w, "comment", "question", SourceActorClass::Person);
+    let assignment = event(&w, "discovery_assigned", "assigned", SourceActorClass::Bot);
+    let events = vec![
+        assignment.clone(),
+        request.clone(),
+        dismissed,
+        comment.clone(),
+        live.clone(),
+        event(&w, "labeled", "label", SourceActorClass::Person),
+        event(&w, "convert_to_draft", "draft", SourceActorClass::Person),
+        event(&w, "comment", "old-bot", SourceActorClass::Bot),
+        event(&w, "ci_finished", "ci", SourceActorClass::Ci),
+    ];
+    batch(&w, "recovery", current_thread(&w), events);
+    assert_eq!(stage(&w), "doing");
+    let pending = deliver_list(&w)
+        .into_iter()
+        .filter(|d| d.state == "pending")
+        .map(|d| d.trigger.event)
+        .collect::<Vec<_>>();
+    assert_eq!(pending.len(), 4);
+    for expected in [request, comment, live, assignment] {
+        assert!(pending.contains(&expected));
+    }
 }
 
 #[test]

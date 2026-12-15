@@ -431,6 +431,90 @@ fn card_session(w: &TestWorkspace, id: &str) {
     );
 }
 #[test]
+fn a_repository_catch_up_records_one_decision_without_waking_following_chats() {
+    let w = setup();
+    board(&w);
+    for i in 0..26 {
+        let page = format!("019d0000-0000-7000-8000-0000000001{i:02}");
+        card(&w, &page, &format!("chat-{i}"), true);
+    }
+    let fresh = event(&w, "comment", "new", SourceActorClass::Person);
+    backdate_source(&w);
+    let mut threads = Vec::new();
+    let mut events = Vec::new();
+    for number in 1..=32 {
+        let mut pr = pull_request(&format!("work-{number}"));
+        pr.id = format!("github:github.com:10:{number}");
+        pr.number = number;
+        pr.url = format!("https://github.com/alice/repo/pull/{number}");
+        apply(
+            &w.module,
+            &format!("follow-{number}"),
+            agent(
+                &format!("chat-{}", number % 26),
+                command(SourceCommand::FollowThread {
+                    source_id: "github".into(),
+                    config_revision: 1,
+                    thread: pr.clone(),
+                    role: ManagedThreadFollowRole::Context,
+                }),
+            ),
+        );
+        pr.observation_revision = 1;
+        let kinds: &[&str] = if number <= 30 {
+            pr.state = "merged".into();
+            &["closed", "merged"]
+        } else {
+            &["labeled"]
+        };
+        for kind in kinds {
+            events.push(SourceTriggerInput {
+                thread_id: pr.id.clone(),
+                url: pr.url.clone(),
+                ..event(
+                    &w,
+                    kind,
+                    &format!("{number}-{kind}"),
+                    SourceActorClass::Person,
+                )
+            });
+        }
+        threads.push(pr);
+    }
+    // Two Pages follow the first PR. Neither delivery should inflate the update count.
+    context_follow(&w, "chat-0", "second-follow");
+    batch_threads(&w, "catch-up", threads, events);
+    let deliveries = deliver_list(&w);
+    assert_eq!(deliveries.len(), 64);
+    assert!(
+        deliveries
+            .iter()
+            .all(|d| d.state == "suppressed" && d.message_id.is_none())
+    );
+    assert!(problems(&w).is_empty());
+    for filter in [ActivityFilter::All, ActivityFilter::Decisions] {
+        let rows = activity(&w, filter, None, 1);
+        assert!(rows.next_cursor.is_none());
+        assert_eq!(rows.items[0].evidence["count"], 62);
+        assert_eq!(rows.items[0].evidence["thread_count"], 32);
+        assert!(matches!(
+            rows.items[0].subject,
+            Some(ActivitySubject::Source { .. })
+        ));
+    }
+    batch(&w, "live", current_thread(&w), vec![fresh]);
+    let rows = activity(&w, ActivityFilter::Decisions, None, 2);
+    assert_eq!(rows.items.len(), 2);
+    assert!(
+        rows.items
+            .iter()
+            .all(|item| item.id.starts_with("trigger:"))
+    );
+    let more = activity(&w, ActivityFilter::Decisions, rows.next_cursor, 1);
+    assert_eq!(more.items[0].evidence["count"], 62);
+    assert!(more.next_cursor.is_none());
+}
+#[test]
 fn activity_is_paginated_filtered_and_records_channel_and_trigger_facts() {
     let w = origin();
     reply(&w, "reply", "Work started.");

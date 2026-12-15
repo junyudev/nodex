@@ -880,6 +880,7 @@ pub(super) fn apply(
                             operation,
                             &id,
                             event,
+                            now,
                             &at,
                             &mut effects,
                         )?;

@@ -437,6 +437,36 @@ pub(super) fn origin_on_dispatch(
 fn status(c: &Connection, page: &str) -> Result<Option<String>, StoreError> {
     Ok(c.query_row("SELECT json_extract(v.value_json,'$') FROM pages p JOIN data_source_page_memberships m ON m.page_block_id=p.block_id AND m.data_source_id=p.parent_id AND m.removed_at IS NULL JOIN data_source_properties property ON property.data_source_id=m.data_source_id AND property.id='status' AND property.lifecycle='active' JOIN data_source_property_values v ON v.data_source_id=p.parent_id AND v.membership_id=m.id AND v.property_id=property.id WHERE p.block_id=?1 AND p.parent_kind='data_source'",[page],|r|r.get(0)).optional()?.flatten())
 }
+
+// Measure lateness once, at first receipt. A hold, a slow Agent or a restart must not age
+// a live update out of delivery. Keep requests that can still change the work.
+const LIVE_UPDATE_MS: i64 = 60 * 60 * 1000;
+pub(super) const GITHUB_CATCH_UP: &str = "github_catch_up";
+
+fn catch_up_only(event: &SourceTriggerInput, received_at_ms: i64, thread: &ExternalThread) -> bool {
+    if received_at_ms.saturating_sub(event.occurred_at_ms) < LIVE_UPDATE_MS {
+        return false;
+    }
+    let open = thread.state == "open";
+    match event.kind.as_str() {
+        // Discovery identifies the author of the thread, not the person making the request.
+        "discovery_assigned" | "discovery_review_requests" | "discovery_mentions" => !open,
+        _ if event.actor_class != SourceActorClass::Person => true,
+        "review" if event.metadata["state"] == "CHANGES_REQUESTED" => {
+            !open || event.metadata["effective"] != true
+        }
+        "review" if event.metadata["state"] != "COMMENTED" => true,
+        "comment" | "review_comment" | "review" => {
+            // A person can ask a new question after the PR merged, even while Nodex is offline.
+            !open
+                && event.metadata["thread_root"]["closed_at_ms"]
+                    .as_i64()
+                    .is_none_or(|closed| event.occurred_at_ms < closed)
+        }
+        _ => true,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn ingest(
     c: &Connection,
@@ -445,6 +475,7 @@ pub(super) fn ingest(
     operation: &str,
     id: &str,
     event: &SourceTriggerInput,
+    received_at_ms: i64,
     now: &str,
     effects: &mut WorkspaceMutationEffects,
 ) -> Result<bool, StoreError> {
@@ -456,34 +487,30 @@ pub(super) fn ingest(
     {
         return Ok(!following.is_empty());
     }
+    let catch_up = catch_up_only(event, received_at_ms, &t);
     for (page, role, fence, last, lifecycle) in &following {
         let target:Option<(String,i64,Option<String>,Option<String>)>=c.query_row("SELECT a.session_id,a.revision,e.runtime_id,e.runtime_thread_id FROM page_active_chats a JOIN project_sessions s ON s.id=a.session_id AND s.archived=0 LEFT JOIN project_session_execution_bindings e ON e.session_id=s.id WHERE a.page_id=?1",[page],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?;
-        // Eligibility is the Page's stage when this observation enters Core, before its milestone.
-        let suppressed = event.actor_class != SourceActorClass::Person
-            && matches!(status(c, page)?.as_deref(), Some("done" | "canceled"));
         let execution = target.as_ref().and_then(|(_, _, runtime, thread)| {
             Some(ProjectWorkspaceSessionExecutionRef {
                 runtime_id: runtime.clone()?,
                 thread_id: thread.clone()?,
             })
         });
-        let state = if suppressed {
-            "suppressed"
-        } else if execution.is_none() || lifecycle != "active" {
-            "unresolved"
-        } else {
-            "pending"
-        };
-        let reason = if suppressed {
-            Some("closed_work")
+        // Decide delivery before applying the milestone. Quiet history never needs a chat.
+        let (state, reason) = if catch_up {
+            ("suppressed", Some(GITHUB_CATCH_UP))
+        } else if event.actor_class != SourceActorClass::Person
+            && matches!(status(c, page)?.as_deref(), Some("done" | "canceled"))
+        {
+            ("suppressed", Some("closed_work"))
         } else if lifecycle != "active" {
-            Some("page_unavailable")
+            ("unresolved", Some("page_unavailable"))
         } else if target.is_none() {
-            Some("missing_active_chat")
+            ("unresolved", Some("missing_active_chat"))
         } else if execution.is_none() {
-            Some("runtime_unavailable")
+            ("unresolved", Some("runtime_unavailable"))
         } else {
-            None
+            ("pending", None)
         };
         let delivery = crate::domain::identity::stable_uuid_v7("thread-delivery", id, page);
         c.execute("INSERT INTO thread_deliveries(id,trigger_id,page_id,session_id,binding_revision,execution_ref_json,state,reason) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",params![delivery,id,page,target.as_ref().map(|x|&x.0),target.as_ref().map(|x|x.1),execution.as_ref().map(encode).transpose()?,state,reason])?;

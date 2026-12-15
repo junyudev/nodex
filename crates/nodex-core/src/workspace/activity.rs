@@ -62,7 +62,25 @@ pub(super) fn window(
     };
     // Limit facts before hydrating their labels; Activity never scans every Page or chat.
     let rows = c.prepare(r#"
-      WITH selected AS MATERIALIZED (
+      -- Replace both halves of a quiet delivery before pagination. A Trigger can be
+      -- followed by multiple Pages, even in different Projects. Count it once per scope.
+      WITH catch_up AS MATERIALIZED (
+        SELECT d.id,d.trigger_id,d.page_id,s.project_id,t.source_id,t.received_at_ms,
+               e.host,e.repository_id,e.id AS thread_id
+        FROM thread_deliveries d
+        JOIN source_triggers t ON t.id=d.trigger_id
+        JOIN activity_page_scopes s ON s.page_id=d.page_id
+        JOIN trigger_threads link ON link.trigger_id=t.id
+        JOIN external_threads e ON e.id=link.thread_id
+        WHERE d.state='suppressed' AND d.reason=?9 AND t.library_id=?1
+          AND (?2 OR s.project_id IS ?3) AND (?4 IS NULL OR ?4='decisions')
+      ), summaries AS (
+        SELECT 'catch-up:'||json_array(project_id,source_id,host,repository_id,received_at_ms/60000) AS id,
+               project_id,source_id,min(thread_id) AS sample,
+               count(DISTINCT trigger_id) AS updates,count(DISTINCT thread_id) AS threads,
+               strftime('%Y-%m-%dT%H:%M:%fZ',max(received_at_ms)/1000.0,'unixepoch') AS at
+        FROM catch_up GROUP BY project_id,source_id,host,repository_id,received_at_ms/60000
+      ), selected AS MATERIALIZED (
         SELECT * FROM activity_facts WHERE library_id=?1
           AND (?2 OR project_id IS ?3)
           -- Decisions include handled messages and Turn moves made by another actor.
@@ -71,7 +89,19 @@ pub(super) fn window(
             OR (category='turns' AND (json_extract(actor_json,'$.type')<>'member'
               OR json_extract(actor_json,'$.member_id') IS NOT ?8))
           )))
-          AND (?5 IS NULL OR (at,id)<(?5,?6)) ORDER BY at DESC,id DESC LIMIT ?7
+          AND (?5 IS NULL OR (at,id)<(?5,?6))
+          AND id NOT IN (
+            SELECT 'trigger:'||trigger_id||':'||page_id FROM catch_up
+            UNION ALL SELECT 'delivery:'||id FROM catch_up
+          )
+        UNION ALL
+        SELECT g.id,?1,NULL,g.project_id,g.at,json_object('type','service','kind','sources'),
+               '',NULL,NULL,NULL,json_object('source_id',g.source_id,'count',g.updates,
+                 'repository',json_extract(e.thread_json,'$.repository'),'thread_count',g.threads,
+                 'thread',json(CASE WHEN g.threads=1 THEN e.thread_json END)),'decisions'
+        FROM summaries g JOIN external_threads e ON e.id=g.sample
+        WHERE ?5 IS NULL OR (g.at,g.id)<(?5,?6)
+        ORDER BY at DESC,id DESC LIMIT ?7
       )
       SELECT f.id,f.at,f.actor_json,f.description,f.reason,COALESCE(f.page_id,automation_run.page_id),COALESCE(f.session_id,automation_run.session_id),f.url,json_set(f.evidence_json,'$.thread',json(COALESCE(json_extract(f.evidence_json,'$.thread'),external.thread_json,'null'))),f.category,
         substr(model.title,1,512), prefix.normalized_prefix||'-'||assignment.number,
@@ -105,7 +135,7 @@ pub(super) fn window(
       LEFT JOIN codex_threads thread ON thread.thread_id=link.thread_id
       LEFT JOIN projects project ON project.id=COALESCE(json_extract(f.evidence_json,'$.action.project_id'),f.project_id)
       ORDER BY f.at DESC,f.id DESC
-    "#)?.query_map(params![library,matches!(scope,ProjectWorkspaceInboxScope::All),scope.project_id(),category,at,id,(request.first+1) as i64,member],row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    "#)?.query_map(params![library,matches!(scope,ProjectWorkspaceInboxScope::All),scope.project_id(),category,at,id,(request.first+1) as i64,member,super::thread_follows::GITHUB_CATCH_UP],row)?.collect::<rusqlite::Result<Vec<_>>>()?;
     // A message fact carries its message as it stands now, read once per Page in the window.
     let messages = super::inbox_read::read_message_items(
         c,

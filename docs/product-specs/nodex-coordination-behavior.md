@@ -387,9 +387,10 @@ and PR link survive. Starting reopened work restores the same branch.
 
 **GitHub updates.** Sources deliver followed-thread Triggers straight to the Page's
 active chat as untrusted Host input through Runtime’s automatic-root admission and the
-same execution holds. Nodex does not reassess these updates. Human updates remain
-eligible after completion; bot and CI updates wake only open work. A verified own
-PR supplies guarded lifecycle milestones; context follows never move Status.
+same execution holds. Nodex does not reassess these updates. New comments from
+people remain eligible after completion. During catch-up, older lifecycle updates
+stay in Activity. A verified own PR still supplies guarded lifecycle milestones.
+Context follows never move Status. CI reaches chats through [Waits](#waits).
 Unfollowed assignments, review requests and mentions enter the Inbox with GitHub
 provenance and require the person's dispatch decision. See [Sources](sources-behavior.md).
 

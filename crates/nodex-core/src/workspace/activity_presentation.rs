@@ -331,6 +331,21 @@ pub(super) fn present(row: &mut ActivityRow, labels: &Labels) -> rusqlite::Resul
                 ));
             }
         }
+        "catch-up" => {
+            let count = row.evidence["count"]
+                .as_u64()
+                .ok_or(rusqlite::Error::InvalidQuery)?;
+            let noun = if count == 1 { "update" } else { "updates" };
+            let repository = text(&row.evidence, "repository");
+            row.description = format!("Synced {count} older GitHub {noun} from {repository}");
+            row.reason = Some("Recorded without notifying chats".into());
+            row.subject = thread_subject(&row.evidence["thread"]).or_else(|| {
+                Some(ActivitySubject::Source {
+                    source_id: text(&row.evidence, "source_id").into(),
+                    label: "GitHub".into(),
+                })
+            });
+        }
         "trigger" | "delivery" => {
             let event = &row.evidence["event"];
             let object = event_object(event);

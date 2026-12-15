@@ -91,6 +91,12 @@ Core projection, each with one cursor bound to the scope and filter:
   handbacks, and the messages Nodex handled on someone's behalf.
 - **Problems:** Problems opening and resolving.
 
+When GitHub catches up, **All** and **Nodex & automations** summarize older updates
+recorded without notifying chats. Each Project gets one summary per Source,
+repository and minute of receipt. A thread followed by several Pages in that
+Project counts each update once. A single-thread summary links to the thread,
+and a multi-thread summary links to the Source. Status decisions remain separate.
+
 Rows are dense single lines: time, actor glyph, a past-tense description, a quiet reason when
 one exists, and a trailing link naming its subject. Clicking a row expands it on the same
 surface, without nested cards. Activity has no message composer. Actors are Nodex, a Source, a

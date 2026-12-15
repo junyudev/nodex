@@ -67,6 +67,7 @@ const rootSchema = z.object({
   text: z.string(),
   actor_login: z.string(),
   labels: z.array(z.string()),
+  closed_at_ms: z.number().int().optional(),
 });
 type Root = z.infer<typeof rootSchema>;
 /**
@@ -159,7 +160,8 @@ const threadSchema = z.object({
   pull_request: z.unknown().optional(),
   labels: z.array(z.object({ name: z.string() })).optional(),
   draft: z.boolean().optional(),
-  merged_at: z.string().nullish(),
+  merged_at: timestampSchema.nullish(),
+  closed_at: timestampSchema.nullish(),
   head: z
     .object({
       sha: z.string().regex(/^[a-f0-9]{1,64}$/i),
@@ -750,10 +752,12 @@ export const makeGitHubSourceAdapter = (
                   `https://${source.config.host}/${repository.name}/${kind === "issue" ? "issues" : "pull"}/${number}`.toLowerCase()
               )
                 return yield* new SourceReadError({ reason: "thread_identity" });
+              const closedAt = raw.merged_at ?? raw.closed_at;
               return {
                 raw,
                 thread: { ...snapshot(raw, kind), observations },
                 root: {
+                  ...(closedAt ? { closed_at_ms: timestamp(closedAt) } : {}),
                   text: Array.from(raw.body ?? raw.title)
                     .slice(0, ROOT_EXCERPT_CHARS)
                     .join(""),
@@ -937,14 +941,15 @@ export const makeGitHubSourceAdapter = (
                       : previousState?.[0] === "closed"
                         ? "reopened"
                         : "opened";
-              if (
-                ((position.baseline && !change.initial) || timestamp(raw.created_at) >= boundary) &&
-                !threadTriggers.some((trigger) => trigger.kind === event)
-              )
+              // A recovered snapshot can be our first evidence of a merge, long after it happened.
+              const occurredAt =
+                root.closed_at_ms ??
+                (position.baseline && !change.initial ? nowMs : timestamp(raw.created_at));
+              if (!threadTriggers.some((trigger) => trigger.kind === event))
                 emit(threadTriggers, thread, {
                   semantic_key: `${prefix}lifecycle:observed:${number}:${change.revision}:${event}`,
                   kind: event,
-                  occurred_at_ms: change.initial ? timestamp(raw.created_at) : nowMs,
+                  occurred_at_ms: occurredAt,
                   actor_login: raw.user.login,
                   actor_class: raw.user.type === "Bot" ? "bot" : "person",
                   text: raw.body ?? raw.title,

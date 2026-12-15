@@ -421,6 +421,48 @@ describe("GitHub Source polling", () => {
         expect(third.triggers.filter((t) => t.kind === "closed")).toHaveLength(1);
       }),
   );
+  it.effect("keeps the actual merge time across catch-up and a revalidated PR", () =>
+    Effect.gen(function* () {
+      const mergedAt = "2026-11-05T00:01:00Z";
+      let revalidate = false;
+      const f = yield* fake(({ path, ifNoneMatch }) => {
+        if (path.startsWith("search/"))
+          return response({ total_count: 0, incomplete_results: false, items: [] });
+        if (path === "repos/alice/repo/pulls/7") {
+          if (ifNoneMatch === '"merged"') return response(null, {}, 304);
+          return response(
+            {
+              ...pr,
+              state: "closed",
+              merged_at: mergedAt,
+              head: { sha: "abc", ref: "work", repo: { id: 10, full_name: "alice/repo" } },
+            },
+            { etag: '"merged"' },
+          );
+        }
+        if (path.includes("/check-runs")) return response({ check_runs: [] });
+        if (path.includes("issues/7/comments") && revalidate)
+          return response([{ ...event(1), updated_at: "2026-11-06T00:01:00Z" }]);
+        return response([]);
+      });
+      const first = yield* f.adapter.poll(input({ nowMs: boundary + 86_400_000 }));
+      expect(first.triggers.find((t) => t.kind === "merged")?.occurred_at_ms).toBe(
+        Date.parse(mergedAt),
+      );
+      revalidate = true;
+      const next = yield* f.adapter.poll(
+        input({
+          nowMs: boundary + 86_520_000,
+          known: first.threads,
+          position: { ...position, baseline: true, revision: 1, cursor: first.cursor },
+        }),
+      );
+      expect(f.requests.some((request) => request.ifNoneMatch === '"merged"')).toBe(true);
+      expect(next.triggers.find((t) => t.kind === "comment")?.metadata).toMatchObject({
+        thread_root: { closed_at_ms: Date.parse(mergedAt) },
+      });
+    }),
+  );
   it.effect("never accepts another account or an incomplete discovery window", () =>
     Effect.gen(function* () {
       const f = yield* fake(() =>

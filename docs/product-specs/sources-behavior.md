@@ -147,10 +147,20 @@ revision and execution reference. Re-reading an event never creates another
 delivery. Missing active chats and unavailable execution remain unresolved and
 are exposed through Source delivery reads and `nodex page show`.
 
-People's events, including comments and reviews without text, reach followed work
-after Done or Canceled while the thread is still polled. Bot events wake only open work; closed-work events
-remain recorded with suppressed delivery evidence. Delivery never enters routing
-assessment and never creates work.
+Recent updates from people, including comments and reviews without text, reach
+followed work after Done or Canceled while the thread is still polled. Recent bot
+events wake only open work. Delivery never enters routing assessment or creates work.
+
+When Core first receives an update at least an hour after it happened, it records
+the Trigger and applies any guarded own-PR milestone as usual. GitHub's merge or
+close time also dates a change observed from the thread snapshot alone. Delivery
+holds and retries never age a timely update out of the queue.
+
+During catch-up, open threads still receive people's comments, review comments,
+effective requests for changes, assignments, review requests and mentions. A
+person's comment at or after the recorded close or merge also reaches the chat.
+Other older updates stay in [Activity](inbox-behavior.md#activity) with suppressed
+delivery evidence. They need no active chat and create no delivery Problem.
 
 Check runs and commit statuses are recorded per transition. Once every check and status observed for the head is
 terminal and every check suite with check runs has completed, Nodex records a

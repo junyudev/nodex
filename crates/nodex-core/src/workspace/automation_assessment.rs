@@ -227,13 +227,19 @@ pub(super) fn flush_followed(
     if !followed(c, thread)? {
         return Ok(());
     }
-    let rows=c.prepare("SELECT t.id,t.event_json FROM automation_assessment_triggers q JOIN source_triggers t ON t.id=q.trigger_id LEFT JOIN automation_assessment_requests r ON r.request_id=q.request_id WHERE q.thread_id=?1 AND (q.request_id IS NULL OR r.state='pending') ORDER BY t.id LIMIT 2001")?.query_map([thread],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let rows = c.prepare(
+        "SELECT t.id,t.event_json,t.received_at_ms FROM automation_assessment_triggers q
+         JOIN source_triggers t ON t.id=q.trigger_id
+         LEFT JOIN automation_assessment_requests r ON r.request_id=q.request_id
+         WHERE q.thread_id=?1 AND (q.request_id IS NULL OR r.state='pending') ORDER BY t.id LIMIT 2001"
+    )?.query_map([thread], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,i64>(2)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     if rows.len() > 2000 {
         return Err(invalid(
             "The thread update backlog exceeds one delivery batch",
         ));
     }
-    for (id, event) in rows {
+    for (id, event, received_at_ms) in rows {
         super::thread_follows::ingest(
             c,
             library,
@@ -241,6 +247,7 @@ pub(super) fn flush_followed(
             operation,
             &id,
             &decode::<SourceTriggerInput>(&event)?,
+            received_at_ms,
             at,
             effects,
         )?;
