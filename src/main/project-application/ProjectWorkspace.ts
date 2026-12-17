@@ -20,7 +20,7 @@ import type { CodexExecutionProfile } from "../../shared/codex-execution-profile
 import { homeScopeFilterKey } from "../../shared/home-scope";
 import {
   ProjectSessionClaimDraftCommandSchema,
-  ProjectSessionWaitCancelCommandSchema,
+  ProjectSessionWaitResolveCommandSchema,
 } from "../../shared/schemas/project-session-commands";
 import { sessionWaitsFromCore, type SessionWaits } from "../../shared/chat-wait";
 import {
@@ -82,7 +82,7 @@ import type {
   ProjectSessionSettledCommandInput,
   ProjectSessionsSettleIdleCommandInput,
   ProjectSessionSnoozeCommandInput,
-  ProjectSessionWaitCancelCommandInput,
+  ProjectSessionWaitResolveCommandInput,
   ProjectSessionOpenedCommandInput,
   ProjectSessionUpdateCommandInput,
   BuiltinSidebarReorderCommandInput,
@@ -340,11 +340,17 @@ export interface ProjectWorkspaceService {
     sourceSessionId: string,
     input?: SessionSideChatWindowInput,
   ) => ProjectWorkspaceEffect<SessionSideChatWindow>;
-  /** A chat's live Waits and its most recently ended ones, as any reader of the chat sees them. */
+  /**
+   * A chat's live Waits, the ones whose wake could not reach it, and its most recently ended ones,
+   * as any reader of the chat sees them.
+   */
   readonly readSessionWaits: (sessionId: string) => ProjectWorkspaceEffect<SessionWaits>;
-  /** Stops one of a chat's Waits without waking it, for a person who may manage the chat. */
-  readonly cancelSessionWait: (
-    command: ProjectSessionWaitCancelCommandInput,
+  /**
+   * Stops one of a chat's Waits without waking it, or sends a wake that could not reach the chat
+   * once more, for a person who may manage the chat.
+   */
+  readonly resolveSessionWait: (
+    command: ProjectSessionWaitResolveCommandInput,
   ) => ProjectWorkspaceEffect<ProjectWorkspaceCommandResult<void>>;
   readonly getProjectSession: (sessionId: string) => ProjectWorkspaceEffect<ProjectSession | null>;
   readonly updateProjectSession: (
@@ -1892,23 +1898,26 @@ export const make: Effect.Effect<ProjectWorkspaceService, never, CoreModules | S
         return sessionWaitsFromCore(value);
       });
     });
-    const cancelSessionWait = Effect.fn("ProjectWorkspace.cancelSessionWait")(function* (
-      command: ProjectSessionWaitCancelCommandInput,
+    const resolveSessionWait = Effect.fn("ProjectWorkspace.resolveSessionWait")(function* (
+      command: ProjectSessionWaitResolveCommandInput,
     ) {
-      const { operationId, payload } = yield* evaluate("session.wait.cancel.validate", () =>
-        ProjectSessionWaitCancelCommandSchema.parse(command),
+      const { operationId, payload } = yield* evaluate("session.wait.resolve.validate", () =>
+        ProjectSessionWaitResolveCommandSchema.parse(command),
       );
       // Core checks that the requesting Member may manage the Wait's chat.
-      const applied = yield* applyWithId("session.wait.cancel", operationId, {
+      const applied = yield* applyWithId("session.wait.resolve", operationId, {
         kind: "wait",
-        command: { kind: "cancel", wait_id: payload.waitId },
+        command: {
+          kind: payload.action === "stop" ? "cancel" : "wake_again",
+          wait_id: payload.waitId,
+        },
       });
       return { value: undefined, apply: applied };
     });
     const service = ProjectWorkspace.of({
       readSessionStart,
       readSessionWaits,
-      cancelSessionWait,
+      resolveSessionWait,
       setProjectSessionSnooze,
       unreadChatCount: read("session.unread.count", { kind: "unread_chat_count" }).pipe(
         Effect.map((snapshot) => expectVariant(snapshot, "unread_chat_count").count),

@@ -123,9 +123,14 @@ export type ProjectSessionSettledCommandInput =
 export type ProjectSessionsSettleIdleCommandInput = OperationIdentifiedCommand<{
   readonly idleBefore: number;
 }>;
-/** Stops one of a chat's Waits without waking the chat; Core requires that the person may manage it. */
-export type ProjectSessionWaitCancelCommandInput = OperationIdentifiedCommand<{
+/**
+ * A person resolves one of a chat's Waits: `stop` ends it without waking the chat, or dismisses a
+ * wake that could not reach it; `wake_again` sends that wake once more. Core requires that the
+ * person may manage the chat.
+ */
+export type ProjectSessionWaitResolveCommandInput = OperationIdentifiedCommand<{
   readonly waitId: string;
+  readonly action: "stop" | "wake_again";
 }>;
 
 export interface SidebarSectionIdentityPayload {

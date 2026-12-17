@@ -81,8 +81,12 @@ after three failed attempts the wake fails. Nothing carries the chat on any more
 to its person as a failed Run does: it rises among their open chats, turns unread unless they have
 it in view, and tells them, on the desktop and their phones, that Nodex couldn't wake it after
 waiting for CI on PR #374 (see
-[Failed wakes](desktop-notification-behavior.md#failed-wakes)). Its Page shows
-`Stalled · needs you` to its Owner, with the reason, until a later Run starts.
+[Failed wakes](desktop-notification-behavior.md#failed-wakes)). Until a Run starts in the chat, the
+chat's summary keeps the Wait under `Waiting` as `Couldn't wake the chat`, and its Page shows
+`Stalled · needs you` to its Owner, with the reason. A person who may manage the chat answers it
+there: `Wake again` sends the same wake once more with fresh attempts, and Runtime admission
+replays a message it already accepted, so the chat still receives the wake at most once;
+`Dismiss` ends it without a wake. Sending the chat a message answers it as well.
 
 ## How a waiting chat looks
 
@@ -105,7 +109,8 @@ A chat that holds a live Wait and runs nothing is in progress, not resting:
   and until when.
 - Its hover card says what it waits for and when Nodex wakes it anyway, such as
   `Waiting for CI on PR #374 · wakes by 15:05`, and the chat's summary lists every live Wait under
-  `Waiting`, with how each stood when Nodex last looked, its pull request, and `Stop waiting`.
+  `Waiting`, with how each stood when Nodex last looked, its pull request, and `Stop waiting`
+  (see [Thread Summary](thread-summary-panel-behavior.md#side-chats-subagents-waiting-and-background)).
 
 A chat without a Wait that ends its turn is the person's move: `Needs your reply`. Waiting is not
 blocked; an Agent reports blocked only when a person must act. Waiting tells nobody, so an Agent

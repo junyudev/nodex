@@ -218,6 +218,11 @@ pub enum WaitCommand {
         wait_id: String,
         reason: String,
     },
+    /// A person who may manage the chat sends a wake that could not reach it once more: the same
+    /// message, with fresh attempts, so the chat still receives it at most once.
+    WakeAgain {
+        wait_id: String,
+    },
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
@@ -229,7 +234,8 @@ pub enum WaitRead {
         after_id: Option<String>,
         limit: u32,
     },
-    /// A chat's live Waits and its 20 most recently ended ones.
+    /// A chat's live Waits, the ones whose wake could not reach it, and its 20 most recently
+    /// ended ones.
     Session { session_id: String },
 }
 
@@ -241,6 +247,9 @@ pub enum WaitReadValue {
     },
     Session {
         live: Vec<ChatWait>,
+        /// Ended Waits whose wake could not reach the chat, newest first, until a Run starts
+        /// after the wake failed or a person stops them.
+        stranded: Vec<ChatWait>,
         ended: Vec<ChatWait>,
     },
 }

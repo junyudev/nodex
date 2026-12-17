@@ -5,7 +5,7 @@ import type {
   ProjectSessionClaimDraftCommandInput,
   ProjectSessionRenameCommandInput,
   ProjectSessionSettledCommandInput,
-  ProjectSessionWaitCancelCommandInput,
+  ProjectSessionWaitResolveCommandInput,
 } from "../workspace-catalog-commands";
 import {
   ProjectSessionRenameInputSchema,
@@ -37,7 +37,10 @@ export const ProjectSessionSettledCommandSchema = z.strictObject({
   payload: ProjectSessionSettledInputSchema,
 }) satisfies z.ZodType<ProjectSessionSettledCommandInput>;
 
-export const ProjectSessionWaitCancelCommandSchema = z.strictObject({
+export const ProjectSessionWaitResolveCommandSchema = z.strictObject({
   operationId: z.string().refine(isBoundedOperationId),
-  payload: z.strictObject({ waitId: z.string().trim().min(1).max(512) }),
-}) satisfies z.ZodType<ProjectSessionWaitCancelCommandInput>;
+  payload: z.strictObject({
+    waitId: z.string().trim().min(1).max(512),
+    action: z.enum(["stop", "wake_again"]),
+  }),
+}) satisfies z.ZodType<ProjectSessionWaitResolveCommandInput>;

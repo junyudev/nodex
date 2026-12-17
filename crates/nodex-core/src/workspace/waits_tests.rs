@@ -149,8 +149,18 @@ fn listed(w: &TestWorkspace) -> Option<SessionWait> {
     session.wait
 }
 fn chat_waits(w: &TestWorkspace) -> (Vec<ChatWait>, Vec<ChatWait>) {
+    let (live, _, ended) = session_waits(w);
+    (live, ended)
+}
+/// The chat's Waits as its summary reads them: live, stranded and ended.
+fn session_waits(w: &TestWorkspace) -> (Vec<ChatWait>, Vec<ChatWait>, Vec<ChatWait>) {
     let ProjectWorkspaceReadValue::Waits {
-        value: WaitReadValue::Session { live, ended },
+        value:
+            WaitReadValue::Session {
+                live,
+                stranded,
+                ended,
+            },
     } = read(
         &w.module,
         ProjectWorkspaceRead::Waits {
@@ -162,7 +172,54 @@ fn chat_waits(w: &TestWorkspace) -> (Vec<ChatWait>, Vec<ChatWait>) {
     else {
         panic!()
     };
-    (live, ended)
+    (live, stranded, ended)
+}
+fn stranded(w: &TestWorkspace) -> Vec<String> {
+    session_waits(w).1.into_iter().map(|wait| wait.id).collect()
+}
+/// Runs out a wake's three delivery attempts.
+fn strand(w: &TestWorkspace, op: &str, wait: &ChatWait) {
+    for attempt in 0..3 {
+        host(
+            w,
+            &format!("{op}-begin-{attempt}"),
+            WaitCommand::BeginWake {
+                wait_id: wait.id.clone(),
+            },
+        );
+        host(
+            w,
+            &format!("{op}-fail-{attempt}"),
+            WaitCommand::RecordWakeFailure {
+                wait_id: wait.id.clone(),
+                reason: "The Agent Runtime is unavailable".into(),
+            },
+        );
+    }
+}
+/// The chat's execution as Nodex last observed it: a Run that started at `run_started_at`.
+fn ran(w: &TestWorkspace, revision: i64, run_started_at: i64) {
+    w.module
+        .apply(
+            &context(),
+            request(
+                &format!("ran-{revision}"),
+                ProjectWorkspaceIntent::RecordSessionExecution {
+                    scoped_observations: vec![],
+                    session_id: "chat".into(),
+                    expected_revision: revision,
+                    observation: serde_json::from_value(serde_json::json!({
+                        "state": "idle", "runId": format!("run-{revision}"),
+                        "runStartedAt": run_started_at, "pendingRequestIds": [],
+                        "pendingRequests": [], "queue": null, "terminalStatus": "completed",
+                        "personStopped": false, "stalled": false,
+                        "progressFingerprint": "p", "progressSince": 0
+                    }))
+                    .unwrap(),
+                },
+            ),
+        )
+        .unwrap();
 }
 
 #[test]
@@ -342,27 +399,17 @@ fn deadlines_meet_time_waits_and_leave_others_overdue_with_one_wake_that_can_str
             .starts_with("Nodex · Still waiting after 2 h: CI on PR #1\n\n")
     );
 
-    // A wake that fails three times strands: the Owner's Stalled Turn, until it is dismissed.
-    for attempt in 0..3 {
-        host(
-            &w,
-            &format!("begin-{attempt}"),
-            WaitCommand::BeginWake {
-                wait_id: overdue.id.clone(),
-            },
-        );
-        host(
-            &w,
-            &format!("fail-{attempt}"),
-            WaitCommand::RecordWakeFailure {
-                wait_id: overdue.id.clone(),
-                reason: "The Agent Runtime is unavailable".into(),
-            },
-        );
-    }
+    // A wake that fails three times strands: the Owner's Stalled Turn and a row in the chat's
+    // summary, until something answers it.
+    strand(&w, "first", &overdue);
+    assert_eq!(stranded(&w), vec![overdue.id.clone()]);
     let (_, ended) = chat_waits(&w);
-    let stranded = ended.iter().find(|wait| wait.id == overdue.id).unwrap();
-    assert_eq!(stranded.wake.as_ref().unwrap().state, WaitWakeState::Failed);
+    let stranded_wake = ended
+        .iter()
+        .find(|wait| wait.id == overdue.id)
+        .and_then(|wait| wait.wake.clone())
+        .unwrap();
+    assert_eq!(stranded_wake.state, WaitWakeState::Failed);
     // The time Wait's wake is still pending, so it keeps waiting; only the stranded one stalls.
     host(
         &w,
@@ -374,6 +421,40 @@ fn deadlines_meet_time_waits_and_leave_others_overdue_with_one_wake_that_can_str
     );
     assert!(matches!(turn(&w).actor, TurnActor::Member { .. }));
     assert_eq!(turn(&w).reason, Some(TurnReason::Stalled));
+
+    // Waking the chat again sends the same message with fresh attempts: the Wait is live again.
+    let again = host(
+        &w,
+        "wake-again",
+        WaitCommand::WakeAgain {
+            wait_id: overdue.id.clone(),
+        },
+    );
+    let wake = again.wake.as_ref().unwrap();
+    let first = stranded_wake.clone();
+    assert_eq!(
+        (wake.state, wake.attempts, &wake.message_id, &wake.body_hash),
+        (
+            WaitWakeState::Pending,
+            0,
+            &first.message_id,
+            &first.body_hash
+        )
+    );
+    assert!(stranded(&w).is_empty());
+    assert_eq!(chat_waits(&w).0[0].id, overdue.id);
+    assert_ne!(turn(&w).reason, Some(TurnReason::Stalled));
+
+    // A Run that starts after the wake failed answers it as well.
+    strand(&w, "second", &overdue);
+    assert_eq!(stranded(&w), vec![overdue.id.clone()]);
+    ran(&w, 0, now_ms() + 60_000);
+    assert!(stranded(&w).is_empty());
+    assert_ne!(turn(&w).reason, Some(TurnReason::Stalled));
+    // An earlier Run does not.
+    ran(&w, 1, 0);
+    assert_eq!(stranded(&w), vec![overdue.id.clone()]);
+
     let dismissed = host(
         &w,
         "dismiss",
@@ -384,6 +465,20 @@ fn deadlines_meet_time_waits_and_leave_others_overdue_with_one_wake_that_can_str
     );
     assert_eq!(dismissed.state, WaitState::Canceled);
     assert_ne!(turn(&w).reason, Some(TurnReason::Stalled));
+    assert!(stranded(&w).is_empty());
+    // A dismissed wake is not sent again.
+    assert!(
+        commit(
+            &w,
+            "wake-dismissed",
+            ProjectWorkspaceIntent::Wait {
+                command: WaitCommand::WakeAgain {
+                    wait_id: overdue.id.clone(),
+                },
+            },
+        )
+        .is_err()
+    );
 }
 
 #[test]

@@ -148,14 +148,8 @@ fn choose(facts: &Facts) -> (TurnActor, Option<TurnReason>) {
     if facts.awaiting_delivery {
         return (executing(), Some(Queued));
     }
-    // A wake that could not reach the quiet chat is its Owner's, until a later Run starts.
-    if let Some(failed_at) = facts.waits.stranded_at_ms
-        && !facts
-            .observation
-            .as_ref()
-            .and_then(|observation| observation.run_started_at)
-            .is_some_and(|started| started > failed_at)
-    {
+    // A wake that could not reach the quiet chat is its Owner's until something answers it.
+    if facts.waits.stranded {
         return (owner(), Some(Stalled));
     }
     if let Some(wait) = &facts.waits.live {
@@ -956,14 +950,11 @@ mod tests {
         assert_eq!(choose(&f).1, Some(Question));
 
         f.observation = Some(completed.clone());
-        f.waits.stranded_at_ms = Some(5);
+        f.waits.stranded = true;
         let owner = TurnActor::Member {
             member_id: "owner".into(),
         };
         assert_eq!(choose(&f), (owner, Some(Stalled)));
-        // A Run that started after the wake failed reached the chat after all.
-        f.observation.as_mut().unwrap().run_started_at = Some(6);
-        assert_eq!(choose(&f), waiting);
     }
 
     fn observation(state: SessionExecutionState) -> SessionExecutionObservation {

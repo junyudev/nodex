@@ -16829,6 +16829,10 @@ export interface components {
             readonly kind: "record_wake_failure";
             readonly reason: string;
             readonly wait_id: string;
+        } | {
+            /** @enum {string} */
+            readonly kind: "wake_again";
+            readonly wait_id: string;
         };
         /** @description What a Wait waits for. */
         readonly WaitCondition: {
@@ -16913,6 +16917,11 @@ export interface components {
             /** @enum {string} */
             readonly kind: "session";
             readonly live: readonly components["schemas"]["ChatWait"][];
+            /**
+             * @description Ended Waits whose wake could not reach the chat, newest first, until a Run starts
+             *     after the wake failed or a person stops them.
+             */
+            readonly stranded: readonly components["schemas"]["ChatWait"][];
         };
         /**
          * @description `waiting` until the Wait ends: `met`, `overdue` once its deadline passes, `broken` when Nodex

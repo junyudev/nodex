@@ -258,6 +258,13 @@ leaves. A Wait that has ended stays until its chat accepts the wake, reading
 `Waking the chat…`, or `Wakes the chat once work resumes` while the chat's work
 is paused, and can no longer be stopped.
 
+A Wait whose wake could not reach the chat leads the section, in the danger tone:
+`Couldn't wake the chat`, with why in its tooltip. It stays until a Run starts in
+the chat. For a person who may manage the chat, hovering it reveals `Wake again`,
+which sends the same wake once more and reads `Waking the chat…` until the chat
+takes it, and `Dismiss`, which ends it without a wake. The section's count includes
+it.
+
 Background lists work an Agent left running after the tool call that started
 it, not child-agent metadata. Every Chat presents it the same way; the source
 differs. For a Codex Chat attached to a remote host the rows are its background

@@ -174,9 +174,9 @@ export const workspaceCatalogCommandDefinitions = {
     owner: "workbench-session-catalog",
     protocol: receiptFenced("pending"),
   }),
-  sessionCancelWait: defineLocalCommitRendererCommand({
-    key: "workspace.session.cancel-wait",
-    channel: "project-sessions:cancel-wait",
+  sessionResolveWait: defineLocalCommitRendererCommand({
+    key: "workspace.session.resolve-wait",
+    channel: "project-sessions:resolve-wait",
     authority: "core",
     owner: "session-waits",
     protocol: receiptFenced("pending"),
@@ -267,7 +267,7 @@ const {
   sessionSetSettled: sessionSetSettledCommand,
   sessionSettleIdle: sessionSettleIdleCommand,
   sessionSetSnooze: sessionSetSnoozeCommand,
-  sessionCancelWait: sessionCancelWaitCommand,
+  sessionResolveWait: sessionResolveWaitCommand,
   sidebarCreate: sidebarCreateCommand,
   sidebarRename: sidebarRenameCommand,
   sidebarDelete: sidebarDeleteCommand,
@@ -437,11 +437,14 @@ export const workspaceSessionCommands = {
         payload: input,
       })
     ).value,
-  /** Stops one of a chat's Waits without waking the chat. */
-  cancelWait: async (waitId: string) => {
-    await invokeLocalCommitCommand(sessionCancelWaitCommand, {
-      operationId: operation("session.cancel-wait"),
-      payload: { waitId },
+  /**
+   * Stops one of a chat's Waits without waking the chat, dismissing a wake that could not reach it,
+   * or sends that wake once more.
+   */
+  resolveWait: async (waitId: string, action: "stop" | "wake_again") => {
+    await invokeLocalCommitCommand(sessionResolveWaitCommand, {
+      operationId: operation("session.resolve-wait"),
+      payload: { waitId, action },
     });
   },
 };

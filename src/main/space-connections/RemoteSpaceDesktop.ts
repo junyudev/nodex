@@ -271,10 +271,10 @@ const readModels = Layer.effectDiscard(
     );
     // Core reads why a hosted chat has not started for every Member; its retry goes to the host.
     yield* ipc.handleQuery("project-sessions:start", (_, id) => projects.readSessionStart(id));
-    // A Member reads a chat's Waits and stops one; Core admits the stop where they may manage the chat.
+    // A Member reads a chat's Waits and resolves one; Core admits it where they may manage the chat.
     yield* ipc.handleQuery("project-sessions:waits", (_, id) => projects.readSessionWaits(id));
-    yield* ipc.handleLocalCommitCommand("project-sessions:cancel-wait", (_, command) =>
-      projects.cancelSessionWait(command).pipe(
+    yield* ipc.handleLocalCommitCommand("project-sessions:resolve-wait", (_, command) =>
+      projects.resolveSessionWait(command).pipe(
         Effect.map(({ value, apply }) => ({
           ok: true as const,
           value,

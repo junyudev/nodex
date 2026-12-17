@@ -34,7 +34,9 @@ its turn.
   whose identity and hash never change. Only cancellation by the Agent or a person, or the
   chat's work ending, ends a Wait without a wake. A wake that cannot reach its chat after three
   attempts hands the chat back to its person, who is told, and becomes the Page Owner's Stalled
-  Turn. Nothing waits silently.
+  Turn until the chat runs again. A person may send that same wake again with fresh attempts;
+  admission replays a message it already accepted, so this never delivers a second wake.
+  Nothing waits silently.
 - **Level-triggered.** The Host reads a Wait's condition as it stands now, directly: one GitHub
   request for a pull request's head, checks, statuses, reviews and state, with the Source's
   account; a script run for a script. It never depends on Source polling or Triggers, so a missed

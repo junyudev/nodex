@@ -71695,6 +71695,25 @@
                 "type": "string"
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "A person who may manage the chat sends a wake that could not reach it once more: the same\nmessage, with fresh attempts, so the chat still receives it at most once.",
+            "required": [
+              "wait_id",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "wake_again"
+                ]
+              },
+              "wait_id": {
+                "type": "string"
+              }
+            }
           }
         ]
       },
@@ -71962,7 +71981,7 @@
           },
           {
             "type": "object",
-            "description": "A chat's live Waits and its 20 most recently ended ones.",
+            "description": "A chat's live Waits, the ones whose wake could not reach it, and its 20 most recently\nended ones.",
             "required": [
               "session_id",
               "kind"
@@ -72008,6 +72027,7 @@
             "type": "object",
             "required": [
               "live",
+              "stranded",
               "ended",
               "kind"
             ],
@@ -72029,6 +72049,13 @@
                 "items": {
                   "$ref": "#/components/schemas/ChatWait"
                 }
+              },
+              "stranded": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ChatWait"
+                },
+                "description": "Ended Waits whose wake could not reach the chat, newest first, until a Run starts\nafter the wake failed or a person stops them."
               }
             }
           }

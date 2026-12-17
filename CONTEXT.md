@@ -1192,7 +1192,8 @@ wake are cancellation by the chat's Agent or a person who may manage the chat, a
 the chat's work: archiving it, its Page becoming Done or Canceled, or its report of blocked,
 failed or dropped work. A Wait is live while it waits and until its wake is accepted. A live Wait
 keeps its chat in progress, so the Run that ended to wait neither notifies nor turns the chat
-unread. A wake that cannot reach its chat hands the chat back to its person instead.
+unread. A wake that cannot reach its chat hands the chat back to its person instead, who can
+send that same wake again or dismiss it from the chat's summary.
 _Avoid_: watch, poll. A [Follow](#follow) carries people's updates, not conditions, and a
 Page's Waits for property names its [Prerequisites](#prerequisite).
 

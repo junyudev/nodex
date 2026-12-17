@@ -212,8 +212,8 @@ followed by what Nodex saw. Text from GitHub or a script is marked as untrusted 
 overdue or broken Wait ends with the next step: keep waiting with `wait_for`, check it
 yourself, or report blocked. A wake keeps one message identity and body, honors the chat's
 holds, and waits until the chat has an Agent to wake. After three failed deliveries the wake
-stops and the Page's Owner gets a Stalled Turn until a later Run starts in that chat or
-someone dismisses the Wait.
+stops and the Page's Owner gets a Stalled Turn until a later Run starts in that chat, or
+someone wakes the chat with the Wait again or dismisses it from the chat's summary.
 
 The chat's Agent cancels its own Waits, and a person who may manage the chat cancels any of
 them; a cancellation never wakes the chat. Ending the chat's work cancels the Waits that have
