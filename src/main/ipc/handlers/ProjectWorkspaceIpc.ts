@@ -732,13 +732,13 @@ export const live: Layer.Layer<
     yield* invokeEffectQuery("project-sessions:waits", (_event, sessionId) =>
       projects.readSessionWaits(sessionId),
     );
-    yield* handleLocalCommitCommand("project-sessions:cancel-wait", (event, command) =>
+    yield* handleLocalCommitCommand("project-sessions:resolve-wait", (event, command) =>
       authorize(event).pipe(
         Effect.andThen(
           catalogCommand(
-            "project-sessions:cancel-wait",
+            "project-sessions:resolve-wait",
             command,
-            projects.cancelSessionWait(command),
+            projects.resolveSessionWait(command),
           ),
         ),
       ),

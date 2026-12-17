@@ -150,7 +150,7 @@ impl RemoteAdmission for ProjectWorkspaceIntent {
             },
             // Core additionally requires that the Member may manage the chat.
             Self::Wait { command, .. } => match command {
-                WaitCommand::Cancel { .. } => true,
+                WaitCommand::Cancel { .. } | WaitCommand::WakeAgain { .. } => true,
                 WaitCommand::Create { .. }
                 | WaitCommand::RecordObservation { .. }
                 | WaitCommand::Expire { .. }

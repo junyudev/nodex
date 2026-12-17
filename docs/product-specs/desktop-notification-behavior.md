@@ -574,7 +574,9 @@ preference's `Never` and `When Nodex is in the background` choices, but having t
 does not hold it back: nothing in the chat shows that its wake never arrived. A managed chat
 tells its Owner through its Page's Stalled Turn instead. Phones hear about it as a chat that needs
 you, addressed to whoever last asked the chat for work; see
-[Nodex Mobile Behavior](mobile-companion-behavior.md#notifications).
+[Nodex Mobile Behavior](mobile-companion-behavior.md#notifications). The chat's summary keeps the
+Wait with `Wake again` until the chat runs again; see
+[Chat Waits](chat-waits-behavior.md#how-a-wait-ends).
 
 ## Inbox returns
 

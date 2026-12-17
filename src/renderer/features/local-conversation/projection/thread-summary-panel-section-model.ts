@@ -46,7 +46,7 @@ export interface ThreadSummaryPanelSectionModelInput {
     ThreadComposerShellBackgroundAgentRowModel,
     "showInlineActivity" | "status" | "displayName"
   >[];
-  /** The chat's live Waits: conditions Nodex watches to wake it. */
+  /** The chat's live Waits, and the ones whose wake could not reach it. */
   waitCount?: number;
   taskCount: number;
   hasComputerUsePip: boolean;

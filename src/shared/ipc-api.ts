@@ -482,7 +482,7 @@ import type {
   ProjectSessionSettledCommandInput,
   ProjectSessionsSettleIdleCommandInput,
   ProjectSessionSnoozeCommandInput,
-  ProjectSessionWaitCancelCommandInput,
+  ProjectSessionWaitResolveCommandInput,
   ProjectSessionOpenedCommandInput,
   ProjectSessionUpdateCommandInput,
   SidebarSectionCreateCommandInput,
@@ -1430,13 +1430,13 @@ export interface IpcApi
     args: [command: ProjectSessionsSettleIdleCommandInput];
     result: CoreLocalCommitResult<null>;
   };
-  /** A chat's live and recently ended Waits. */
+  /** A chat's live, stranded and recently ended Waits. */
   "project-sessions:waits": {
     args: [sessionId: string];
     result: import("./chat-wait").SessionWaits;
   };
-  "project-sessions:cancel-wait": {
-    args: [command: ProjectSessionWaitCancelCommandInput];
+  "project-sessions:resolve-wait": {
+    args: [command: ProjectSessionWaitResolveCommandInput];
     result: CoreLocalCommitResult<void>;
   };
   "project-sessions:fork": {

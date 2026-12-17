@@ -32,12 +32,22 @@ export interface ChatWaitEntry extends ChatWait {
   readonly endedAtMs: number | null;
   /** Why it was stopped, went overdue or broke. */
   readonly endReason: string | null;
+  /** Why its wake's last attempt could not reach the chat. */
+  readonly wakeError: string | null;
 }
 
-/** A chat's Waits: the ones Nodex still keeps, and the 20 that ended most recently. */
+/**
+ * A chat's Waits: the ones Nodex still keeps, the ones whose wake could not reach the chat, and the
+ * 20 that ended most recently.
+ */
 export interface SessionWaits {
   /** Still waiting, or ended with the wake on its way to the chat. */
   readonly live: readonly ChatWaitEntry[];
+  /**
+   * Ended, but their wake could not reach the chat: until a Run starts in the chat or a person
+   * stops them or wakes the chat with them again.
+   */
+  readonly stranded: readonly ChatWaitEntry[];
   readonly ended: readonly ChatWaitEntry[];
 }
 
@@ -65,9 +75,11 @@ const chatWaitEntryFromCore = (wait: CoreChatWait): ChatWaitEntry => ({
   held: wait.held,
   endedAtMs: wait.ended_at_ms ?? null,
   endReason: wait.end_reason ?? null,
+  wakeError: wait.wake?.error ?? null,
 });
 
 export const sessionWaitsFromCore = (value: CoreSessionWaits): SessionWaits => ({
   live: value.live.map(chatWaitEntryFromCore),
+  stranded: value.stranded.map(chatWaitEntryFromCore),
   ended: value.ended.map(chatWaitEntryFromCore),
 });
