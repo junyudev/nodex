@@ -10,7 +10,10 @@ import {
   buildThreadSummaryPanelSessionSideChatRows,
   buildThreadSummaryPanelSideChatRow,
 } from "@/features/local-conversation/projection/thread-summary-panel-side-chat-row-model";
-import { buildThreadSummaryPanelAutomationRow } from "@/features/local-conversation/projection/thread-summary-panel-automation-model";
+import { buildThreadSummaryPanelHeartbeatRows } from "@/features/local-conversation/projection/thread-summary-panel-automation-model";
+import { newHeartbeatCreateInput } from "@/components/workbench/workbench-automation-draft";
+import { getIntl } from "@/lib/i18n";
+import { useLocalMember } from "@/lib/members-runtime";
 import { runtimeSideChatSessionIdFromTabId } from "../../shared/side-chat-tab";
 import { useAgentRuntimeActivities } from "./agent-runtime-session-activity";
 import { useSessionSideChats, useUnreadSideChatTabs } from "./use-session-side-chats";
@@ -51,6 +54,10 @@ export interface WorkbenchThreadSummaryCommands {
   readonly setPanelCollapsed: (panelId: PanelId, collapsed: boolean) => Promise<unknown>;
   readonly openAutomationSidePanel: (input: ThreadSummaryPanelAutomationOpenInput) => Promise<void>;
   readonly openAutomations: (path: string) => void;
+  readonly setAutomationStatus: (
+    automationId: string,
+    status: "ACTIVE" | "PAUSED",
+  ) => Promise<void>;
   readonly openProcessOutput: (
     target: ReturnType<typeof buildProcessOutputTargetFromSummaryRow>,
   ) => Promise<boolean>;
@@ -71,7 +78,7 @@ interface WorkbenchThreadSummaryInput {
   readonly pinnedOpen: boolean;
   readonly sideChatTabs: readonly SideChatPanelTab[];
   readonly previewTabsByPanel: WorkbenchEphemeralPanelState["previewTabsByPanel"];
-  readonly clockAutomations: readonly Automation[];
+  readonly automations: readonly Automation[];
   readonly commands: WorkbenchThreadSummaryCommands;
 }
 
@@ -87,7 +94,7 @@ export interface WorkbenchThreadSummaryModel {
   /** Reads older side chats once every listed one is shown. */
   readonly onLoadMoreSideChats: (() => void) | null;
   readonly browserRows: ThreadSummaryPanelBrowserRow[];
-  readonly clockAutomation: ThreadSummaryPanelAutomationRow | null;
+  readonly heartbeats: readonly ThreadSummaryPanelAutomationRow[];
   readonly summaryComputerUsePip: ReturnType<
     typeof useRemoteHostedPipSummaryControl
   >["summaryComputerUsePip"];
@@ -101,7 +108,12 @@ export interface WorkbenchThreadSummaryModel {
   readonly onOpenBackgroundTerminalOutput: NonNullable<
     ThreadStageActions["onOpenBackgroundTerminalOutput"]
   >;
-  readonly headerActions: Pick<ThreadStageActions, "onOpenSummaryAutomation">;
+  readonly onAddHeartbeat: NonNullable<ThreadStageActions["onAddSummaryHeartbeat"]>;
+  readonly onSetAutomationStatus: NonNullable<ThreadStageActions["onSetSummaryAutomationStatus"]>;
+  readonly headerActions: Pick<
+    ThreadStageActions,
+    "onOpenSummaryAutomation" | "onAddSummaryHeartbeat" | "onSetSummaryAutomationStatus"
+  >;
 }
 
 /**
@@ -118,7 +130,7 @@ export function useWorkbenchThreadSummary({
   pinnedOpen,
   sideChatTabs,
   previewTabsByPanel,
-  clockAutomations,
+  automations,
   commands,
 }: WorkbenchThreadSummaryInput): WorkbenchThreadSummaryModel {
   const conversationThreadId = sessionExecutionThreadId(activeSession);
@@ -258,13 +270,15 @@ export function useWorkbenchThreadSummary({
       activeBrowserUseTabId,
     });
   }, [activeSession, browserRuntime, previewTabsByPanel, windowSessionId]);
-  const clockAutomation = useMemo<ThreadSummaryPanelAutomationRow | null>(
+  const memberId = useLocalMember().data?.id ?? null;
+  const heartbeats = useMemo(
     () =>
-      buildThreadSummaryPanelAutomationRow({
-        automations: clockAutomations,
+      buildThreadSummaryPanelHeartbeatRows({
+        automations,
         sessionId: activeSession?.id ?? null,
+        memberId,
       }),
-    [activeSession?.id, clockAutomations],
+    [activeSession?.id, automations, memberId],
   );
   // PiP activity and visibility use the execution root for both Runtime and native Sessions.
   const pip = useRemoteHostedPipSummaryControl(conversationThreadId);
@@ -306,6 +320,23 @@ export function useWorkbenchThreadSummary({
     },
     [commands],
   );
+  // A new heartbeat continues this chat on its Agent; the person names it and sets its clock.
+  const activeSessionId = activeSession?.id ?? null;
+  const activeBackendBinding = activeSession?.thread?.backendBinding;
+  const onAddHeartbeat = useCallback(() => {
+    if (!activeSessionId) return;
+    void commands.openAutomationSidePanel({
+      mode: "suggested-create",
+      title: getIntl().formatMessage({
+        id: "lib.useWorkbenchThreadSummary.newHeartbeat",
+        defaultMessage: "New heartbeat",
+      }),
+      createInput: newHeartbeatCreateInput(activeSessionId, activeBackendBinding),
+    });
+  }, [activeBackendBinding, activeSessionId, commands]);
+  const onSetAutomationStatus = useCallback<
+    NonNullable<ThreadStageActions["onSetSummaryAutomationStatus"]>
+  >(({ automationId, status }) => commands.setAutomationStatus(automationId, status), [commands]);
   const onOpenProcessManager = useCallback(() => {
     commands.openProcessManager();
   }, [commands]);
@@ -323,8 +354,10 @@ export function useWorkbenchThreadSummary({
   const headerActions = useMemo<WorkbenchThreadSummaryModel["headerActions"]>(
     () => ({
       onOpenSummaryAutomation: onOpenAutomation,
+      onAddSummaryHeartbeat: onAddHeartbeat,
+      onSetSummaryAutomationStatus: onSetAutomationStatus,
     }),
-    [onOpenAutomation],
+    [onAddHeartbeat, onOpenAutomation, onSetAutomationStatus],
   );
 
   return {
@@ -338,12 +371,14 @@ export function useWorkbenchThreadSummary({
     sideChatRows,
     onLoadMoreSideChats: moreSideChats ? loadMoreSideChats : null,
     browserRows,
-    clockAutomation,
+    heartbeats,
     summaryComputerUsePip: pip.summaryComputerUsePip,
     onToggleSummaryComputerUsePip: pip.onToggleSummaryComputerUsePip,
     onOpenSideChatRow,
     onOpenBrowserRow,
     onOpenAutomation,
+    onAddHeartbeat,
+    onSetAutomationStatus,
     onOpenProcessManager,
     onOpenBackgroundTerminalOutput,
     headerActions,

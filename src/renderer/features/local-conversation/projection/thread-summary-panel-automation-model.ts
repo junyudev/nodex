@@ -1,43 +1,53 @@
 import type { Automation } from "@/lib/types";
-import {
-  formatAutomationNextRunLabel,
-  formatAutomationTriggerSummary,
-} from "@/lib/automation-display";
+import { formatAutomationNextRunLabel } from "@/lib/automation-display";
+import { formatAutomationScheduleLabel } from "@/features/automations/automation-model";
 import type { ThreadSummaryPanelAutomationRow } from "../thread-stage-types";
 
-interface BuildThreadSummaryPanelAutomationRowInput {
+/** A chat with no heartbeats, shared so an empty summary keeps one identity. */
+export const NO_HEARTBEATS: readonly ThreadSummaryPanelAutomationRow[] = [];
+
+interface BuildThreadSummaryPanelHeartbeatRowsInput {
   automations: readonly Automation[];
   sessionId: string | null;
+  /** The reader, who may pause or resume any heartbeat except another Member's set to Run. */
+  memberId: string | null;
   now?: Date;
 }
 
-function isActiveHeartbeatAutomationForSession(automation: Automation, sessionId: string): boolean {
-  return (
-    automation.kind === "heartbeat" &&
-    automation.status === "ACTIVE" &&
-    automation.targetSessionId === sessionId
-  );
-}
-
-export function buildThreadSummaryPanelAutomationRow({
+/**
+ * Every heartbeat that continues this chat, such as a morning plan and an evening review, in the
+ * order they were added. The order stays put as heartbeats beat, pause and resume, so a row never
+ * moves under the pointer.
+ */
+export function buildThreadSummaryPanelHeartbeatRows({
   automations,
   sessionId,
+  memberId,
   now = new Date(),
-}: BuildThreadSummaryPanelAutomationRowInput): ThreadSummaryPanelAutomationRow | null {
-  if (!sessionId) return null;
-
-  const automation = automations.find((candidate) =>
-    isActiveHeartbeatAutomationForSession(candidate, sessionId),
-  );
-  if (!automation) return null;
-
-  // A heartbeat continues its Session on a clock, or once per new record its script reports.
-  const { trigger } = automation;
-  return {
-    id: automation.id,
-    name: automation.name,
-    scheduleSummary: formatAutomationTriggerSummary(trigger),
-    nextRunLabel:
-      trigger.kind === "clock" ? formatAutomationNextRunLabel(trigger.nextRunAt, now) : null,
-  };
+}: BuildThreadSummaryPanelHeartbeatRowsInput): ThreadSummaryPanelAutomationRow[] {
+  if (!sessionId) return [];
+  return automations
+    .filter(
+      (automation) =>
+        automation.kind === "heartbeat" &&
+        automation.status !== "DELETED" &&
+        automation.targetSessionId === sessionId,
+    )
+    .toSorted((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id))
+    .map((automation) => {
+      // A heartbeat continues its chat on a clock, or once per new record its script reports.
+      const { trigger } = automation;
+      const paused = automation.status === "PAUSED";
+      return {
+        id: automation.id,
+        name: automation.name,
+        scheduleSummary: formatAutomationScheduleLabel(automation),
+        nextRunLabel:
+          trigger.kind === "clock" && trigger.nextRunAt !== null && !paused
+            ? formatAutomationNextRunLabel(trigger.nextRunAt, now)
+            : null,
+        paused,
+        canChangeStatus: automation.mode !== "run" || automation.ownerMemberId === memberId,
+      };
+    });
 }

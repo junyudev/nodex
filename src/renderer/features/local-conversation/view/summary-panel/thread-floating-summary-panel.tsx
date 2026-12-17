@@ -18,7 +18,6 @@ import {
 import {
   BranchStatusIcon,
   ChevronDownIcon,
-  ClockIcon,
   CloseIcon,
   ComposerPlanModeIcon,
   SidePanelSideChatIcon,
@@ -118,6 +117,8 @@ import { ThreadSummaryCreatePullRequestDialog } from "./thread-summary-create-pu
 import { ThreadSummaryBackgroundSection } from "./thread-summary-background-section";
 import { ThreadSummaryFollowUpsSection } from "./thread-summary-follow-ups-section";
 import { ThreadSummaryWaitsSection } from "./thread-summary-waits-section";
+import { ThreadSummaryHeartbeatsSection } from "./thread-summary-heartbeats-section";
+import { NO_HEARTBEATS } from "../../projection/thread-summary-panel-automation-model";
 import { useSessionWaits } from "@/lib/use-session-waits";
 import { isFollowUpOpen } from "@/features/inbox/follow-ups";
 import { useSessionFollowUps } from "@/features/inbox/use-session-follow-ups";
@@ -170,7 +171,8 @@ export interface ThreadSummaryPanelContentProps {
   knownConversationsById?: Record<string, CodexConversationSnapshot>;
   sideChatRows?: readonly ThreadSummaryPanelAuxiliaryRow[];
   browserRows?: readonly ThreadSummaryPanelBrowserRow[];
-  clockAutomation?: ThreadSummaryPanelAutomationRow | null;
+  /** Every heartbeat that continues this chat. */
+  heartbeats?: readonly ThreadSummaryPanelAutomationRow[];
   computerUsePip?: ThreadSummaryPanelComputerUsePipState | null;
   isVisible?: boolean;
   /**
@@ -492,27 +494,6 @@ function getBrowserRowAriaLabel(row: ThreadSummaryPanelBrowserRow): string {
 function getBrowserRowTitle(row: ThreadSummaryPanelBrowserRow): string {
   if (row.url.length === 0) return row.title;
   return `${row.title}\n${row.url}`;
-}
-
-function getAutomationTitle(intl: IntlShape, row: ThreadSummaryPanelAutomationRow): string {
-  if (row.nextRunLabel === null) return row.scheduleSummary ?? row.name;
-  return intl.formatMessage(
-    { id: "conversation.threadFloatingSummaryPanel.nextRun", defaultMessage: "Next run: {run}" },
-    { run: row.nextRunLabel },
-  );
-}
-
-function SummaryAutomationLabel({ row }: { row: ThreadSummaryPanelAutomationRow }) {
-  return (
-    <>
-      <span className="min-w-0 flex-1 truncate">{row.name}</span>
-      {row.scheduleSummary ? (
-        <span className="max-w-48 shrink-0 truncate text-sm text-token-text-secondary">
-          {row.scheduleSummary}
-        </span>
-      ) : null}
-    </>
-  );
 }
 
 function SummaryComputerUsePipTrailing({ visible }: { visible: boolean }) {
@@ -1033,7 +1014,7 @@ export function ThreadSummaryPanelSurface({
   knownConversationsById = EMPTY_KNOWN_CONVERSATIONS_BY_ID,
   sideChatRows = EMPTY_SIDE_CHAT_ROWS,
   browserRows = EMPTY_BROWSER_ROWS,
-  clockAutomation = null,
+  heartbeats = NO_HEARTBEATS,
   computerUsePip = null,
   isVisible = true,
   pipHome = true,
@@ -1295,7 +1276,7 @@ export function ThreadSummaryPanelSurface({
     () =>
       buildThreadSummaryPanelSectionModel({
         activeThreadId,
-        hasAutomation: clockAutomation !== null,
+        heartbeatCount: heartbeats.length,
         hasEnvironment,
         hasFolder: chatFolderPath !== null,
         hasPlan: planRow !== null,
@@ -1322,7 +1303,7 @@ export function ThreadSummaryPanelSurface({
       openFollowUpCount,
       sessionWaits.live.length,
       planRow,
-      clockAutomation,
+      heartbeats.length,
       sideChatRows.length,
       sourceModel.count,
       hasEnvironment,
@@ -1457,17 +1438,7 @@ export function ThreadSummaryPanelSurface({
     },
     [onOpenPlanInSidePanel],
   );
-  const onOpenAutomation = actions?.onOpenSummaryAutomation;
   const onToggleComputerUsePip = actions?.onToggleSummaryComputerUsePip;
-  const handleOpenAutomation = useCallback(
-    (row: ThreadSummaryPanelAutomationRow) => {
-      void onOpenAutomation?.({
-        automationId: row.id,
-        title: row.name,
-      });
-    },
-    [onOpenAutomation],
-  );
   const handleOpenAuxiliaryRow = useCallback(
     (
       row: Pick<ThreadSummaryPanelAuxiliaryRow, "id" | "panelId" | "leafId">,
@@ -1509,31 +1480,12 @@ export function ThreadSummaryPanelSurface({
             {summarySections.map((section: ThreadSummaryPanelSectionModel) => {
               switch (section.kind) {
                 case "automations":
-                  if (!clockAutomation) return null;
                   return (
-                    <ThreadSummaryPanelSection
+                    <ThreadSummaryHeartbeatsSection
                       key={section.kind}
-                      sectionKey="automation"
-                      title={intl.formatMessage({
-                        id: "conversation.threadFloatingSummaryPanel.automations",
-                        defaultMessage: "Automations",
-                      })}
-                    >
-                      <ThreadSummaryPanelRow
-                        aria-label={intl.formatMessage({
-                          id: "conversation.threadFloatingSummaryPanel.openAutomation",
-                          defaultMessage: "Open automation",
-                        })}
-                        icon={<ClockIcon className="icon-xs shrink-0" />}
-                        label={<SummaryAutomationLabel row={clockAutomation} />}
-                        labelClassName="flex min-w-0 flex-1 items-baseline gap-2"
-                        title={getAutomationTitle(intl, clockAutomation)}
-                        interactive={Boolean(onOpenAutomation)}
-                        onClick={
-                          onOpenAutomation ? () => handleOpenAutomation(clockAutomation) : undefined
-                        }
-                      />
-                    </ThreadSummaryPanelSection>
+                      heartbeats={heartbeats}
+                      actions={actions}
+                    />
                   );
 
                 case "folder":

@@ -40,7 +40,7 @@ export function WorkbenchThreadSummaryHeader({
       pinnedOpen={pinnedOpen}
       onPinnedOpenToggle={onTogglePinnedOpen}
       popoverOpen={summary.popoverOpen}
-      clockAutomation={summary.clockAutomation}
+      heartbeats={summary.heartbeats}
       actions={{
         ...summary.headerActions,
         onOpenSubagentsPanel: onOpenSubagentsPanel
