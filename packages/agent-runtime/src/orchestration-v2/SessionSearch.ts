@@ -24,6 +24,7 @@ import {
 import { refreshSessionSearch } from "../persistence/SessionSearchProjection.ts";
 import {
   actionSearchSource,
+  messageItemRow,
   searchableMessageItem,
   searchableRun,
   searchableThread,
@@ -171,11 +172,8 @@ const candidateSource = (sql: SqlClient.SqlClient, action: boolean, native = fal
     ${
       action
         ? sql``
-        : sql`JOIN orchestration_v2_projection_turn_items item ON item.thread_id=source.thread_id AND item.turn_item_id=(
-      SELECT candidate.turn_item_id FROM orchestration_v2_projection_turn_items candidate
-      WHERE candidate.thread_id=source.thread_id AND candidate.type IN ('user_message','assistant_message')
-        AND CASE WHEN json_valid(candidate.payload_json) THEN json_extract(candidate.payload_json,'$.messageId') END=source.message_id
-      ORDER BY candidate.ordinal DESC,candidate.turn_item_id LIMIT 1)`
+        : sql`JOIN orchestration_v2_projection_turn_items item
+      ON item.rowid=${messageItemRow(sql, sql`source.thread_id`, sql`source.message_id`)}`
     }
     LEFT JOIN orchestration_v2_projection_runs run ON run.run_id=${run}
     WHERE ${searchableThread(sql, "thread")} AND ${searchableRun(sql)} AND typeof(${text})='text'

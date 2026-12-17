@@ -14,7 +14,7 @@ import {
   invalidateSessionSearch,
   reconcileSessionSearchAnalyzer,
 } from "../persistence/SessionSearchProjection.ts";
-import { readSearchSegments } from "../persistence/SessionSearchSources.ts";
+import { messageItemRow, readSearchSegments } from "../persistence/SessionSearchSources.ts";
 import { searchKernel } from "@nodex/search-kernel/node";
 import { fieldRank, rankQuality } from "./SessionSearchText.ts";
 import { measureSearchIndexWrites } from "./testkit/SessionSearchWrites.ts";
@@ -527,6 +527,20 @@ it.effect("ranks all 5,001 common matches and finds a rare two-character Chinese
       (yield* readSessionSearch({ query: "busy", cursor: common.startCursor! })).items[0]
         ?.messageId,
       common.items[0]?.messageId,
+    );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+// Indexing and every search page resolve each message's item, so a chat-wide scan is quadratic.
+it.effect("seeks each message's item by chat and message instead of scanning the chat", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const plan = yield* sql<{ readonly detail: string }>`EXPLAIN QUERY PLAN
+      SELECT ${messageItemRow(sql, sql`source.thread_id`, sql`source.message_id`)}
+      FROM orchestration_v2_projection_messages source`;
+    assert.include(
+      plan.map(({ detail }) => detail),
+      "SEARCH candidate USING INDEX orchestration_v2_message_item_identity_idx (thread_id=? AND <expr>=?)",
     );
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

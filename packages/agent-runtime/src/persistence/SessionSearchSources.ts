@@ -1,4 +1,5 @@
 import type * as SqlClient from "effect/sql/SqlClient";
+import type { Fragment } from "effect/sql/Statement";
 
 type Sql = SqlClient.SqlClient;
 
@@ -8,6 +9,17 @@ export const searchableThread = (sql: Sql, alias: string) => {
   return sql`${field("deleted_at")} IS NULL AND json_extract(${field("payload_json")},'$.sideChat') IS NULL
     AND COALESCE(json_extract(${field("payload_json")},'$.lineage.relationshipToParent'),'') <> 'subagent'`;
 };
+
+/**
+ * The rowid of the newest message item that carries a message. The identity index stores the
+ * message ID as an expression without affinity, so the unary `+` drops the compared column's TEXT
+ * affinity. A TEXT comparison lets SQLite seek only by chat, scanning its message items per message.
+ */
+export const messageItemRow = (sql: Sql, threadId: Fragment, messageId: Fragment) =>
+  sql`(SELECT candidate.rowid FROM orchestration_v2_projection_turn_items candidate INDEXED BY orchestration_v2_message_item_identity_idx
+    WHERE candidate.thread_id=${threadId} AND candidate.type IN ('user_message','assistant_message')
+      AND CASE WHEN json_valid(candidate.payload_json) THEN json_extract(candidate.payload_json,'$.messageId') END=+${messageId}
+    ORDER BY candidate.ordinal DESC,candidate.turn_item_id LIMIT 1)`;
 
 export const searchableRun = (sql: Sql) => sql`run.status IS NOT 'rolled_back'`;
 export const searchableMessageItem = (sql: Sql) =>

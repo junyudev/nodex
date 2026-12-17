@@ -11,6 +11,7 @@ import { nextSearchRow, searchPairToken, searchTermTag } from "./SessionSearchIn
 import { searchableMessageText } from "@nodex/runtime-shared/searchableMessageText";
 import {
   actionSearchText,
+  messageItemRow,
   searchableMessageItem,
   searchableRun,
   searchableThread,
@@ -108,11 +109,8 @@ const sources = (sql: Sql, threadId: string, lane: Lane, filter: Fragment) => {
       FROM orchestration_v2_projection_turn_items WHERE thread_id=${threadId} AND ${filter}`;
   const message = lane === 0;
   const identity = message
-    ? sql`LEFT JOIN orchestration_v2_projection_turn_items item ON item.rowid=(
-      SELECT candidate.rowid FROM orchestration_v2_projection_turn_items candidate INDEXED BY orchestration_v2_message_item_identity_idx
-      WHERE candidate.thread_id=${threadId} AND candidate.type IN ('user_message','assistant_message')
-        AND CASE WHEN json_valid(candidate.payload_json) THEN json_extract(candidate.payload_json,'$.messageId') END=source.source_id
-      ORDER BY candidate.ordinal DESC,candidate.turn_item_id LIMIT 1)`
+    ? sql`LEFT JOIN orchestration_v2_projection_turn_items item
+      ON item.rowid=${messageItemRow(sql, sql`${threadId}`, sql`source.source_id`)}`
     : sql``;
   const text = message
     ? sql`CASE WHEN item.rowid IS NOT NULL AND ${searchableMessageItem(sql)}
