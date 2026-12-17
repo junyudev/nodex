@@ -1006,6 +1006,64 @@ async function fleetTurn(prompt, server, native) {
         },
       });
     },
+    // The to-do list a turn keeps, as each harness reports it.
+    plan: (steps) =>
+      native
+        ? notify("turn/plan/updated", {
+            ...native,
+            explanation: null,
+            plan: steps.map(([step, status]) => ({
+              step,
+              status: status === "running" ? "inProgress" : status,
+            })),
+          })
+        : claudeActivity(
+            "TodoWrite",
+            {
+              todos: steps.map(([content, status]) => ({
+                content,
+                status: status === "running" ? "in_progress" : status,
+                activeForm: content,
+              })),
+            },
+            "Todos have been modified successfully.",
+          ),
+    think: (markdown) =>
+      native
+        ? codexActivity(native, {
+            type: "reasoning",
+            id: randomUUID(),
+            summary: [markdown],
+            content: [],
+          })
+        : claudeAssistant([{ type: "thinking", thinking: markdown, signature: "" }]),
+    // A command that is still running while the turn stays open.
+    start: (command) =>
+      native
+        ? notify("item/started", {
+            ...native,
+            item: {
+              type: "commandExecution",
+              id: randomUUID(),
+              command,
+              cwd: process.cwd(),
+              status: "inProgress",
+              commandActions: [],
+              aggregatedOutput: null,
+              exitCode: null,
+              durationMs: null,
+              processId: null,
+            },
+            startedAtMs: Date.now(),
+          })
+        : claudeAssistant([
+            {
+              type: "tool_use",
+              id: randomUUID(),
+              name: "Bash",
+              input: { command, description: command },
+            },
+          ]),
   });
 }
 

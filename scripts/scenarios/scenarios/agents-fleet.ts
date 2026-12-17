@@ -6,6 +6,13 @@ import { parseScenarioFacts, type ScenarioDomainRecipe, type ScenarioManifest } 
 export const FLEET_SCENARIO_ID = "agents/fleet";
 const projects = ["Lumen", "Relay", "Atlas"] as const;
 
+/** What a chat or subagent says and does after its opening, as Aerial view's selection follows it. */
+type FleetBeat =
+  | { readonly say: string }
+  | { readonly plan: readonly (readonly [string, "completed" | "running" | "pending"])[] }
+  | { readonly think: string }
+  | { readonly run: string };
+
 interface FleetChat {
   project: (typeof projects)[number] | null;
   agent: "claude" | "codex";
@@ -17,6 +24,7 @@ interface FleetChat {
   review?: readonly string[];
   delegate?: readonly string[];
   dispatch?: boolean;
+  progress?: readonly FleetBeat[];
 }
 
 export const fleetChats: readonly FleetChat[] = [
@@ -51,6 +59,19 @@ export const fleetChats: readonly FleetChat[] = [
       "Translation coverage",
     ],
     delegate: ["Replay payment callbacks", "Check mobile redirects"],
+    progress: [
+      {
+        plan: [
+          ["Map every checkout path", "completed"],
+          ["Check each path against the release checklist", "completed"],
+          ["Follow up on payment callbacks and mobile redirects", "running"],
+          ["Write up the findings", "pending"],
+        ],
+      },
+      {
+        say: "Twenty-one of the twenty-three paths match the checklist. Payment callbacks and mobile redirects need a closer look, so two subagents are replaying them now; I’ll fold what they find into the write-up.",
+      },
+    ],
   },
   {
     project: "Lumen",
@@ -77,6 +98,15 @@ export const fleetChats: readonly FleetChat[] = [
     title: "Trace dropped events after reconnect",
     line: "I’m replaying the reconnect sequence on both sides of the stream.",
     delegate: ["Inspect resume cursors", "Trace client retries"],
+    progress: [
+      {
+        think:
+          "**Comparing resume cursors across the reconnect**\n\nThe server resumes from the last acknowledged offset, but the client may persist a later one.",
+      },
+      {
+        say: "The server resumes from the last acknowledged offset while the client keeps the last received one, so an event in flight during the drop is skipped. I’m confirming that against the captured trace before proposing a fix.",
+      },
+    ],
   },
   {
     project: "Atlas",
@@ -98,12 +128,38 @@ export const fleetChats: readonly FleetChat[] = [
     title: "修复搜索结果高亮偏移",
     line: "我会对照原文检查分词边界和组合字符。",
     review: ["中文分词", "Unicode normalization"],
+    progress: [
+      {
+        say: "偏移来自组合字符：高亮按 UTF-16 下标计算，而分词器返回的是码点下标。我正在把两边统一到码点，并补一个包含组合重音和 emoji 的回归用例。",
+      },
+      {
+        plan: [
+          ["定位偏移来源", "completed"],
+          ["统一高亮与分词的下标", "running"],
+          ["补充回归用例", "pending"],
+        ],
+      },
+    ],
   },
   {
     project: "Relay",
     agent: "codex",
     title: "Bound the retry queue",
     line: "I’m checking how the queue behaves when a worker stalls.",
+    progress: [
+      {
+        plan: [
+          ["Reproduce a stalled worker", "completed"],
+          ["Cap retries per job", "completed"],
+          ["Load-test with two stalled workers", "running"],
+          ["Document the new limits", "pending"],
+        ],
+      },
+      {
+        say: "With one stalled worker the queue now holds at 64 jobs and drains in under a minute. Running the load test with two stalled workers next to confirm the cap holds.",
+      },
+      { run: "pnpm test:load --stall-workers 2 --duration 5m" },
+    ],
   },
   {
     project: "Lumen",
@@ -123,6 +179,12 @@ export const fleetChats: readonly FleetChat[] = [
     agent: "claude",
     title: "Compare local build caches",
     line: "I’ll compare clean and incremental builds on the same checkout.",
+    progress: [
+      {
+        say: "Clean builds take 4m 12s on this checkout. Measuring an incremental build after touching one shared module now.",
+      },
+      { run: "vp run build --profile" },
+    ],
   },
   {
     project: "Lumen",
@@ -153,6 +215,31 @@ export const fleetChats: readonly FleetChat[] = [
     done: true,
   },
 ];
+
+/** What delegated and dispatched work says and does, by the task it was given. */
+export const fleetWork: Readonly<Record<string, readonly FleetBeat[]>> = {
+  "Replay payment callbacks": [
+    {
+      say: "Replaying the 214 recorded callbacks against the new handler; 180 so far, with no duplicate charges.",
+    },
+    { run: "pnpm replay:callbacks --since 2026-12-01 --handler v2" },
+  ],
+  "Check mobile redirects": [
+    {
+      think:
+        "**Following the 3-D Secure return path**\n\nThe redirect comes back through the in-app browser.",
+    },
+    {
+      say: "The 3-D Secure return lands on the old success URL inside the in-app browser. Checking whether the new route is registered for deep links.",
+    },
+  ],
+  "Benchmark slow consumers": [
+    {
+      say: "Throughput drops to 40% once one consumer falls more than 10k events behind. Profiling the fan-out next.",
+    },
+    { run: "k6 run bench/slow-consumer.js" },
+  ],
+};
 
 export function fleetId(manifest: ScenarioManifest, key: string) {
   const id = manifest.entityIdsByKey?.[key];
