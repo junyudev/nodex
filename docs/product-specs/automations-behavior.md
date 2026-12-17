@@ -10,7 +10,9 @@ drafts and presentation.
 An Automation belongs to a Project or the Space and has a Member Owner, a
 natural-language condition and action, a trigger, mode, execution target, enabled or
 paused state, lifecycle and revision. A heartbeat continues a stable Session on a clock or a
-script trigger; other Automations start new chats per configured folder.
+script trigger; other Automations start new chats per configured folder. A Session may hold any
+number of heartbeats, each with its own trigger, instructions, mode and notification, such as a
+morning plan, a midday check and an evening review in one chat.
 
 - Dry run records a decision and reason without creating a Page, proposal, chat
   or execution lease.
@@ -251,10 +253,10 @@ and advertised model options. Environment selection appears only for a Codex
 worktree target with exactly one Project source.
 
 A heartbeat resolves its stable Session's current execution reference without
-opening transcript history or resuming a second native client. Only one active
-heartbeat targets a Session. Archiving the Session pauses its Automations and fences
-claimed leases atomically; restoring leaves them paused. Deleting the Session
-retires them. Its clock or script alone sets a heartbeat's cadence: recent activity in its
+opening transcript history or resuming a second native client. Archiving the Session pauses
+every heartbeat that targets it and fences their claimed leases atomically; restoring leaves
+them paused. Deleting the Session retires them. Its clock or script alone sets a heartbeat's
+cadence: recent activity in its
 chat never postpones a due beat, and what a beat does about that activity belongs
 in its instructions. A heartbeat that repeats every so many minutes or hours beats
 one interval after its previous beat started, however long that beat ran; one that
@@ -262,8 +264,12 @@ outlasts its interval is followed at once. Intervals of an hour or more land
 within five minutes either side of that time, fixed per beat, so heartbeats that
 began together do not all start in the same second. Busy state, background tasks and foreground eligibility are
 rechecked before launch, and a beat that cannot start yet keeps its dispatch and
-starts once the chat is free. A person-admitted heartbeat still waits for a busy
-chat, but bypasses its foreground requirement.
+starts once the chat is free, checking again a minute later. A chat runs one beat at a time:
+while one heartbeat's beat is starting or running, a beat of another heartbeat in the same chat
+waits rather than queueing behind it, and each beat remains its own Turn with its own decision. A
+beat turned away by another beat, or by a chat that has just finished one, checks again fifteen
+seconds later, so heartbeats on the same cadence still take turns. A person-admitted heartbeat still waits for a busy chat, but bypasses its foreground
+requirement.
 
 Run now creates a durable manual dispatch and uses the same execution path as a
 clock occurrence. Its row appears in the Automation's history at once and shows Starting,
@@ -339,7 +345,8 @@ the Turn the Automation started, including Run now. A person's follow-up in the 
 the ordinary notification rules.
 
 Each new chat receives the Automation name and ID, previous run time and action text.
-Heartbeats continue their existing Session. There is no implicit cross-run
+Heartbeats continue their existing Session, so heartbeats that share a chat share its context
+and read each other's beats. There is no implicit cross-run
 memory file. A runbook is a live Library Page read at execution time, with its
 title and key; each chat links to it and may update its instructions for later
 runs. A missing or deleted runbook fails visibly until another Page or None is
@@ -426,7 +433,10 @@ It also accepts an optional immutable `import_origin` with `agent` (`codex` or
 `automations_update` provides Agent list, view and direct edits under the same Owner and
 revision checks as the Agent's Member, and proposals for a change only the Automation's Owner
 may make. Its `trigger` takes the same three shapes in camelCase; a clock's `nextRunAt` and a script's
-`nextCheckAt` from view are read-only. Proposed changes remain unsaved until the Owner selects Create or Apply changes.
+`nextCheckAt` from view are read-only. List with `targetSessionId` returns every heartbeat of that
+Session, active or paused, in one page; Agents read it before adding a heartbeat and update the one
+with the same purpose instead of adding a near-duplicate. Proposed changes remain unsaved until the
+Owner selects Create or Apply changes.
 
 Page recurrence and reminders remain schedules for human work; they never start
 Agent execution. See [ADR 0082](../adr/0082-automations-replace-scheduled-tasks.md).

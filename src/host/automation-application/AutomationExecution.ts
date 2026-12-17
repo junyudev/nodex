@@ -79,6 +79,10 @@ export class AutomationExecution extends Context.Service<
     ) => Execution<void>;
   }
 >()("nodex/main/automation-application/AutomationExecution") {}
+/** A beat waits this long before checking a chat that is busy with a person's or Agent's Turn. */
+const HEARTBEAT_BUSY_RETRY_MS = 60_000;
+/** A beat turned away by another heartbeat's beat checks again this soon. */
+const HEARTBEAT_TURN_RETRY_MS = 15_000;
 const identity = (kind: string, value: unknown) =>
   `automation:${kind}:${createHash("sha256").update(JSON.stringify(value)).digest("hex")}`;
 const terminal = (status: RunOutcome["status"]) =>
@@ -195,6 +199,45 @@ export const live: Layer.Layer<
         detail,
       );
     });
+    // A chat can hold several heartbeats, and their beats take turns. From the moment one beat
+    // checks its chat until its Turn settles, a beat of another heartbeat finds the chat busy and
+    // waits as it would for a person's Turn, rather than queueing behind it and spending its own
+    // time limit there. A chat looks busy for a moment after a beat settles, so a beat turned away
+    // by another beat tries again soon instead of a minute later, when a heartbeat on the same
+    // cadence would take the chat again.
+    const beatingChats = new Set<string>();
+    const chatFreedAt = new Map<string, number>();
+    const notYet = (sessionId: string, reason: string) =>
+      Clock.currentTimeMillis.pipe(
+        Effect.flatMap((now) => {
+          const freedAt = chatFreedAt.get(sessionId);
+          const afterBeat =
+            reason === "heartbeat_held" ||
+            (reason !== "heartbeat_disabled" &&
+              freedAt !== undefined &&
+              now - freedAt < HEARTBEAT_TURN_RETRY_MS);
+          return Effect.fail(
+            new AutomationRetryError(
+              "Heartbeat is not eligible right now",
+              afterBeat ? HEARTBEAT_TURN_RETRY_MS : HEARTBEAT_BUSY_RETRY_MS,
+              reason,
+            ),
+          );
+        }),
+      );
+    const holdingChat = <A, E, R>(
+      sessionId: string,
+      beat: Effect.Effect<A, E, R>,
+    ): Effect.Effect<A, E | AutomationRetryError, R> =>
+      Effect.acquireUseRelease(
+        Effect.sync(() => !beatingChats.has(sessionId) && Boolean(beatingChats.add(sessionId))),
+        (held): Effect.Effect<A, E | AutomationRetryError, R> =>
+          held ? beat : notYet(sessionId, "heartbeat_held"),
+        (held) => (held ? Effect.sync(() => void beatingChats.delete(sessionId)) : Effect.void),
+      );
+    /** A beat's Turn has ended, so the chat is about to be free for the next beat. */
+    const beatEnded = (sessionId: string) =>
+      Clock.currentTimeMillis.pipe(Effect.map((now) => void chatFreedAt.set(sessionId, now)));
     const failStartedRun = (runId: string) =>
       automation.runs.get(runId).pipe(
         Effect.flatMap((run) =>
@@ -405,63 +448,73 @@ export const live: Layer.Layer<
         const messageId = identity("heartbeat", [definition.id, dispatchId]);
         const previous = yield* application.runOutcome({ sessionId, messageId });
         if (previous) return yield* reconcileAcceptedDispatch(definition.id, dispatchId, context);
-        const { selected, agentSelection, runbook, target, params } = yield* prepared;
-        if (!target) return yield* fail("chat_unavailable");
-        // The clock or the script alone sets a heartbeat's cadence. Launch waits only for the
-        // chat to be free; only a person's admission bypasses its foreground requirement.
-        const scheduled = !context.admission || context.trigger === "script";
-        const reason =
-          target.thread.activeRunId || target.thread.pendingRuntimeRequest
-            ? "heartbeat_busy"
-            : scheduled && context.heartbeat?.automationsEnabled !== true
-              ? "heartbeat_disabled"
-              : scheduled && context.heartbeat?.rendererState?.isEligible !== true
-                ? "renderer_ineligible"
-                : null;
-        if (reason)
-          return yield* Effect.fail(
-            new AutomationRetryError("Heartbeat is not eligible right now", 60_000, reason),
-          );
-        const changes = yield* subscribeExecutionChanges(supervisor.get());
-        const runId = identity("run", [definition.id, dispatchId, 0]);
-        if (
-          !(yield* automation.runs.begin({
-            runId,
-            automationId: definition.id,
-            dispatchId,
-            messageId,
-            notificationPolicy: definition.notificationPolicy,
-            agentSelection,
-            sessionTitle: definition.name,
-          }))
-        )
-          return yield* fail("automation_changed");
-        yield* Effect.gen(function* () {
-          if (!(yield* automation.runs.bindSession({ runId, sessionId })))
-            return yield* fail("automation_changed");
-          if (!previous)
-            yield* application
-              .queueMessage({
-                sessionId,
-                automationExecution: { automationId: definition.id, runId, leaseId, dispatchId },
-                message: {
-                  messageId,
-                  text: buildAutomationHeartbeatPrompt(
-                    definition,
-                    context.now,
-                    instructions,
-                    runbook,
-                    context.scriptRecords,
-                  ),
-                  modelSelection: selected,
-                },
-              })
-              .pipe(Effect.mapError(launchFailure(params)));
-          return yield* settleRun(runId, sessionId, messageId, changes, context.deadlineMs);
-        }).pipe(
-          Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.void : failStartedRun(runId))),
+        return yield* holdingChat(
+          sessionId,
+          Effect.gen(function* () {
+            const { selected, agentSelection, runbook, target, params } = yield* prepared;
+            if (!target) return yield* fail("chat_unavailable");
+            // The clock or the script alone sets a heartbeat's cadence. Launch waits only for
+            // the chat to be free; only a person's admission bypasses its foreground requirement.
+            const scheduled = !context.admission || context.trigger === "script";
+            const reason =
+              target.thread.activeRunId || target.thread.pendingRuntimeRequest
+                ? "heartbeat_busy"
+                : scheduled && context.heartbeat?.automationsEnabled !== true
+                  ? "heartbeat_disabled"
+                  : scheduled && context.heartbeat?.rendererState?.isEligible !== true
+                    ? "renderer_ineligible"
+                    : null;
+            if (reason) return yield* notYet(sessionId, reason);
+            const changes = yield* subscribeExecutionChanges(supervisor.get());
+            const runId = identity("run", [definition.id, dispatchId, 0]);
+            if (
+              !(yield* automation.runs.begin({
+                runId,
+                automationId: definition.id,
+                dispatchId,
+                messageId,
+                notificationPolicy: definition.notificationPolicy,
+                agentSelection,
+                sessionTitle: definition.name,
+              }))
+            )
+              return yield* fail("automation_changed");
+            yield* Effect.gen(function* () {
+              if (!(yield* automation.runs.bindSession({ runId, sessionId })))
+                return yield* fail("automation_changed");
+              if (!previous)
+                yield* application
+                  .queueMessage({
+                    sessionId,
+                    automationExecution: {
+                      automationId: definition.id,
+                      runId,
+                      leaseId,
+                      dispatchId,
+                    },
+                    message: {
+                      messageId,
+                      text: buildAutomationHeartbeatPrompt(
+                        definition,
+                        context.now,
+                        instructions,
+                        runbook,
+                        context.scriptRecords,
+                      ),
+                      modelSelection: selected,
+                    },
+                  })
+                  .pipe(Effect.mapError(launchFailure(params)));
+              return yield* settleRun(runId, sessionId, messageId, changes, context.deadlineMs);
+            }).pipe(
+              Effect.onExit((exit) =>
+                (Exit.isSuccess(exit) ? Effect.void : failStartedRun(runId)).pipe(
+                  Effect.andThen(beatEnded(sessionId)),
+                ),
+              ),
+            );
+          }),
         );
-        return;
       }
       const cwds: readonly (string | null)[] =
         definition.projectId === null ? [null] : definition.cwds;

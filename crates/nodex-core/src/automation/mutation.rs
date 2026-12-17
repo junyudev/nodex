@@ -1054,7 +1054,6 @@ fn insert_definition(
             context.actor,
             nodex_core_contracts::Actor::Agent { .. }
         )));
-    require_unique_active_heartbeat(connection, automation_id, status, &definition)?;
     let trigger = prepare_trigger(connection, automation_id, input, None, status, now_ms)?;
     let owner = super::agent_command::input_owner(
         connection,
@@ -1164,7 +1163,6 @@ fn update_definition(
         input,
         Some(current.notification_policy),
     )?;
-    require_unique_active_heartbeat(connection, automation_id, status, &definition)?;
     let (now_ms, committed_at) = core_now(connection)?;
     let trigger = prepare_trigger(
         connection,
@@ -2382,31 +2380,6 @@ fn normalize_optional_string(
         return Err(invalid(&format!("Automation {label} exceeds its bound")));
     }
     Ok(Some(value.to_owned()))
-}
-
-fn require_unique_active_heartbeat(
-    connection: &Connection,
-    automation_id: &str,
-    status: AutomationStatus,
-    definition: &NormalizedDefinition,
-) -> Result<(), StoreError> {
-    if definition.kind != AutomationExecutionKind::Heartbeat || status != AutomationStatus::Active {
-        return Ok(());
-    }
-    let duplicate = connection
-        .query_row(
-            "SELECT 1 FROM automations \
-             WHERE automation_id <> ?1 AND kind = 'heartbeat' AND status = 'ACTIVE' \
-               AND target_session_id = ?2",
-            params![automation_id, definition.target_session_id],
-            |_| Ok(()),
-        )
-        .optional()?
-        .is_some();
-    if duplicate {
-        return Err(conflict("Target Session already has an active heartbeat"));
-    }
-    Ok(())
 }
 
 fn automation_scope(
@@ -6787,6 +6760,93 @@ mod tests {
         };
         let items = window.items;
         assert_eq!(items.len(), 4);
+    }
+
+    #[test]
+    fn one_chat_holds_several_active_heartbeats_and_archiving_it_pauses_each() {
+        use nodex_core_contracts::workspace::{ProjectSessionIntent, ProjectWorkspaceIntent};
+        let harness = harness();
+        seed_session(&harness, "daily");
+        let heartbeat = |rrule: &str| {
+            let mut input = definition();
+            input.kind = AutomationExecutionKind::Heartbeat;
+            input.project_id = None;
+            input.cwds = None;
+            input.target_session_id = Some("daily".to_owned());
+            input.trigger = AutomationTriggerInput::Clock {
+                rrule: rrule.to_owned(),
+                timezone: Some("UTC".to_owned()),
+            };
+            input
+        };
+        for (id, rrule) in [
+            ("morning", "FREQ=DAILY;BYHOUR=8;BYMINUTE=30"),
+            ("midday", "FREQ=DAILY;BYHOUR=13;BYMINUTE=0"),
+        ] {
+            apply(
+                &harness,
+                &format!("create:{id}"),
+                AutomationIntent::CreateAutomation {
+                    automation_id: id.to_owned(),
+                    automation: heartbeat(rrule),
+                },
+            )
+            .unwrap();
+        }
+        let mut evening = heartbeat("FREQ=DAILY;BYHOUR=21;BYMINUTE=30");
+        evening.initial_status =
+            Some(nodex_core_contracts::automation::AutomationInitialStatus::Paused);
+        apply(
+            &harness,
+            "create:evening",
+            AutomationIntent::CreateAutomation {
+                automation_id: "evening".into(),
+                automation: evening,
+            },
+        )
+        .unwrap();
+        apply(
+            &harness,
+            "resume:evening",
+            AutomationIntent::UpdateAutomation {
+                automation_id: "evening".into(),
+                status: AutomationStatus::Active,
+                expected_revision: 1,
+                automation: heartbeat("FREQ=DAILY;BYHOUR=21;BYMINUTE=30"),
+            },
+        )
+        .unwrap();
+        let statuses = || {
+            harness
+                .kernel
+                .readers()
+                .read_default(|connection| {
+                    Ok(connection
+                        .prepare(
+                            "SELECT status FROM automations WHERE target_session_id='daily' ORDER BY automation_id",
+                        )?
+                        .query_map([], |row| row.get::<_, String>(0))?
+                        .collect::<rusqlite::Result<Vec<_>>>()?)
+                })
+                .unwrap()
+        };
+        assert_eq!(statuses(), ["ACTIVE", "ACTIVE", "ACTIVE"]);
+        ProjectWorkspaceModule::new("profile-1", "library-1", &harness.kernel)
+            .unwrap()
+            .apply(
+                &harness.context,
+                ModuleApplyRequest {
+                    contract_version: nodex_core_contracts::PROJECT_WORKSPACE_CONTRACT_VERSION,
+                    operation_id: "archive-daily".to_owned(),
+                    store_epoch: harness.store_epoch.clone(),
+                    intent: ProjectWorkspaceIntent::MutateSession {
+                        session_id: "daily".into(),
+                        intent: ProjectSessionIntent::SetArchived { archived: true },
+                    },
+                },
+            )
+            .unwrap();
+        assert_eq!(statuses(), ["PAUSED", "PAUSED", "PAUSED"]);
     }
 
     #[test]

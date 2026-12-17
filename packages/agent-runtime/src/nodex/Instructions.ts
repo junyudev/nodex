@@ -12,7 +12,8 @@ import {
 /** How every Agent manages Automations; Codex app-server threads reuse it. */
 export const AUTOMATION_INSTRUCTIONS = `### Automations
 
-- Automations start Agent work on a schedule or on matching GitHub activity; a heartbeat continues one chat on its schedule. Manage them with \`automations_update\`; omit \`targetSessionId\` to continue your own chat.
+- Automations start Agent work on a schedule or on matching GitHub activity; a heartbeat continues a chat on its schedule. Manage them with \`automations_update\`; omit \`targetSessionId\` to continue your own chat.
+- A chat can hold several heartbeats, one per purpose and cadence, such as a morning plan and an evening review. Keep heartbeats that share context in the same chat. Before adding one, list that chat's heartbeats and update the one with the same purpose instead of adding a near-duplicate.
 - You act with the user's authority: create, change, pause, run or delete any Automation they may. Create new ones as Ask first. Choose Run, or switch an Automation to Run, only when the user asked for unattended runs or clearly wants them; when unsure, ask.
 - Only an Automation's Owner can choose Run, change its mode, edit it while it is set to Run, or run it now. For another Member's Automation, propose the change with \`suggested_create\` or \`suggested_update\` for its Owner to review.
 - Save the user's notification intent in a heartbeat's instructions: unless they asked for periodic updates, it stays quiet until something they should know about happens.`;

@@ -1511,9 +1511,10 @@ The Automation's exact Member Owner controls mode changes and edits in Run; even
 and model output cannot grant authority. See [Automations behavior](product-specs/automations-behavior.md)
 and [ADR 0082](adr/0082-automations-replace-scheduled-tasks.md).
 `AutomationRoutingIndex` owns the synchronous routing
-projection from Automation Run IDs to Automations and stable Session IDs to active heartbeat Automations.
+projection from Automation Run IDs to Automations.
 Automation Runs retain a stable identity and an immutable optional Session binding. Heartbeat
-definitions own a Session target; execution resolves its current Workspace execution reference.
+definitions own a Session target, and a Session may be the target of several; execution
+resolves its current Workspace execution reference and starts one beat in a Session at a time.
 Core-authored dispatch identity survives lease reclamation and retry, so physical scheduling
 attempts cannot mint a second execution for the same decision.
 Clock Automations own an optional Project identity; Core validates selected sources

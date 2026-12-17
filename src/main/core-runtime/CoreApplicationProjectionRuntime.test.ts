@@ -50,7 +50,6 @@ it.effect(
         projectInvalidations: Stream.empty,
       });
       const automationRouting = AutomationRoutingIndex.of({
-        activeHeartbeatAutomationId: () => null,
         commit: () => undefined,
         runAutomationId: (runId) =>
           runId === "bound-automation-run" ? "observe-automation" : null,

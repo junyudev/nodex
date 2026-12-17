@@ -88,8 +88,16 @@ export const makeWithCapture = (capture: AppToolAuthorityCapture) =>
       operationId: string,
     ) {
       if (request.operation === "list") {
-        const { operation: _mode, ...query } = request;
-        const result = yield* application.automations.listWindow(query);
+        const { operation: _mode, targetSessionId, ...query } = request;
+        // A chat's heartbeats are few and bounded by the active collection, so they need no page.
+        const result = targetSessionId
+          ? {
+              items: (yield* application.automations.list()).filter(
+                (item) => item.kind === "heartbeat" && item.targetSessionId === targetSessionId,
+              ),
+              nextCursor: null,
+            }
+          : yield* application.automations.listWindow(query);
         return input.caller.isActive() ? toolSuccess({ ...result }) : toolFailure("call_withdrawn");
       }
       if (request.operation === "view") {

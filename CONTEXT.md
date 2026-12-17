@@ -1063,7 +1063,8 @@ target, mode, lifecycle and revision. Its trigger is exactly one of a clock, whi
 its schedule, explicit timezone and jitter salt and produces clock Triggers; an event
 filter, which selects Source Triggers and has no schedule; or a script, which the Host runs on an
 interval in a Project folder and whose new records produce script Triggers. A heartbeat continues
-one stable Session on a clock or a script; other Automations start new chats per configured folder.
+one stable Session on a clock or a script, and a Session may hold several heartbeats, one per
+purpose; other Automations start new chats per configured folder.
 
 Its mode is Dry run, Ask first or Run. Dry run records what Nodex would have
 done. Ask first holds an editable decision in the Owner's Inbox. Run starts under

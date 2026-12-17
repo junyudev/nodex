@@ -208,9 +208,12 @@ export const live = (
             claim.purpose === "hold" && isTransientCoreFailure(cause) ? intervalMs : null;
           yield* failClaim(claim, retry?.retryDelayMs ?? holdRetry, reason);
           yield* Effect.sync(() => {
-            if (retry?.reasonCode === "heartbeat_disabled") {
-              logger.debug("Clock heartbeat deferred while disabled", {
+            // A heartbeat waiting for its chat, or for heartbeats to be enabled, has not failed.
+            if (retry) {
+              logger.debug("Clock heartbeat deferred", {
                 automationId: claim.definition.id,
+                reason: retry.reasonCode,
+                retryDelayMs: retry.retryDelayMs,
               });
               return;
             }
