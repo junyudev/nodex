@@ -719,7 +719,9 @@ Scripted Claude Code and Codex peers run locally without credentials or model ca
 The checkout audit has 25 subagents, the release chat runs two workflows in the
 background, and the reconnect investigation delegates two levels deep. The webhook
 investigation starts two more chats with automatic work limited to one at a time,
-so the second waits in the queue. Four completed chats appear in Recent.
+so the second waits in the queue. Four completed chats appear in Recent. Several chats and
+subagents keep to-do lists, narrate after their opening, think under a named heading or leave
+a command running, so selecting them shows each state of the selection's command bar.
 
 The peers leave live work open for inspection. Stop work in Nodex or quit the
 instance. Reopening keeps the history and does not start the fleet again.

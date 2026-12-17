@@ -8,7 +8,7 @@ import {
 import type { AgentRuntimeLaunch } from "../../../src/shared/agent-runtime-api";
 import { createUuidV7 } from "../../../src/shared/uuid-v7";
 import type { ScenarioManifest } from "../contracts";
-import { FLEET_SCENARIO_ID, fleetChats, fleetId } from "../scenarios/agents-fleet";
+import { FLEET_SCENARIO_ID, fleetChats, fleetId, fleetWork } from "../scenarios/agents-fleet";
 import { prepareScenarioCodexAppServerRuntimeSync } from "./agent-runtime-fixture";
 import { installScriptedAgentPeer, scriptedRuntimeSource } from "./scripted-agent-peer";
 import {
@@ -37,6 +37,7 @@ export function prepareFleet(nodexHome: string, manifest: ScenarioManifest) {
     scenario: "fleet",
     clock: "manual",
     chats: fleetChats,
+    work: fleetWork,
     models,
     relay: fleetId(manifest, "Relay"),
   };

@@ -65,18 +65,27 @@ export async function runFleetTurn(plan, prompt, peer) {
   }
   const nested = !chat && prompt.includes("Inspect resume cursors");
   const tasks = nested ? ["Compare cursor encoding", "Check offset persistence"] : chat?.delegate;
-  if (!tasks) return;
-  await peer.call("list_agent_models", {});
-  for (const title of tasks) {
-    const model = peer.native ? plan.models.claude : plan.models.codex;
-    await peer.call("delegate_task", {
-      task: title,
-      title,
-      mode: "async",
-      mayDelegate: true,
-      target: { providerInstanceId: model.instanceId, model: model.model },
-      idempotencyKey: `fleet:${title}`,
-    });
+  if (tasks) {
+    await peer.call("list_agent_models", {});
+    for (const title of tasks) {
+      const model = peer.native ? plan.models.claude : plan.models.codex;
+      await peer.call("delegate_task", {
+        task: title,
+        title,
+        mode: "async",
+        mayDelegate: true,
+        target: { providerInstanceId: model.instanceId, model: model.model },
+        idempotencyKey: `fleet:${title}`,
+      });
+    }
+  }
+  // What the work says and does after its opening, as Aerial view's selection follows it.
+  const work = Object.entries(plan.work).find(([title]) => !chat && prompt.includes(title));
+  for (const beat of chat?.progress ?? work?.[1] ?? []) {
+    if (beat.say) await peer.say(beat.say);
+    if (beat.plan) peer.plan(beat.plan);
+    if (beat.think) peer.think(beat.think);
+    if (beat.run) peer.start(beat.run);
   }
   // Keep the native turn open. The peer still handles interrupts and task stops.
 }
