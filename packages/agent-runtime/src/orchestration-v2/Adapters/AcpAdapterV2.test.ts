@@ -3353,7 +3353,7 @@ describe("AcpAdapterV2", () => {
         assert.notInclude(methods, "session/new");
         assert.notInclude(methods, "session/cancel");
         assert.equal(methods.filter((method) => method === "session/prompt").length, 1);
-      }).pipe(Effect.timeout(ASYNC_WAIT_TIMEOUT_MS), Effect.provide(layerTest), Effect.scoped),
+      }).pipe(Effect.timeout(STANDARD_TEST_TIMEOUT_MS), Effect.provide(layerTest), Effect.scoped),
   );
 
   it.live("reaps detached native work when the provider exits before explicit teardown", () =>

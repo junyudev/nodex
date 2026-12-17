@@ -177,7 +177,8 @@ it.live("switching off a running credit utility waits for its native process cle
     const binaryPath = `${home}/fake-cli.cjs`;
     yield* fs.writeFileString(
       binaryPath,
-      `#!/usr/bin/env node\nconst fs = require('node:fs'); fs.writeFileSync(${JSON.stringify(home + "/started")}, 'started'); process.on('SIGTERM', () => { fs.writeFileSync(${JSON.stringify(home + "/stopped")}, 'stopped'); process.exit(0); }); setInterval(() => {}, 1000);\n`,
+      // Readiness follows the handler, so the policy's SIGTERM cannot arrive before it can be observed.
+      `#!/usr/bin/env node\nconst fs = require('node:fs'); process.on('SIGTERM', () => { fs.writeFileSync(${JSON.stringify(home + "/stopped")}, 'stopped'); process.exit(0); }); fs.writeFileSync(${JSON.stringify(home + "/started")}, 'started'); setInterval(() => {}, 1000);\n`,
     );
     yield* fs.chmod(binaryPath, 0o700);
     const selection = {
