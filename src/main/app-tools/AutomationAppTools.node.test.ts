@@ -413,11 +413,26 @@ describe("AutomationAppTools", () => {
             reads.push({ id, provenance: yield* CoreApplicationAgent });
             return item;
           }),
+        list: () => Effect.succeed([item, morning, elsewhere, evening]),
       });
+      const morning = {
+        ...item,
+        id: "morning",
+        kind: "heartbeat",
+        targetSessionId: "daily",
+      } as const;
+      const evening = { ...morning, id: "evening", status: "PAUSED" } as const;
+      const elsewhere = { ...morning, id: "elsewhere", targetSessionId: "other" } as const;
       const listed = yield* execute(
         input({ operation: "list", query: "build", cursor: "page", limit: 7 }),
       );
       assert.deepStrictEqual(listed.structuredContent, { items: [item], nextCursor: "older" });
+      // A chat's heartbeats come back together, paused ones included, so an Agent sees them all.
+      const chat = yield* execute(input({ operation: "list", targetSessionId: "daily" }));
+      assert.deepStrictEqual(chat.structuredContent, {
+        items: [morning, evening],
+        nextCursor: null,
+      });
       const viewed = yield* execute(input({ operation: "view", id: item.id }));
       assert.deepStrictEqual(viewed.structuredContent, { item });
       assert.deepStrictEqual(reads, [

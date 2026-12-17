@@ -32,6 +32,7 @@ import {
 } from "../../main/project-application/ProjectWorkspace";
 import { AutomationApplication, live as automationLive } from "./AutomationApplication";
 import { AutomationExecution, live } from "./AutomationExecution";
+import { AutomationRetryError } from "../../main/host-runtime/ClockAutomationPolicy";
 import { live as backendRegistryLive } from "../../main/agent-backend/AgentBackendRegistry";
 import { ApplicationSettings } from "../../main/settings/ApplicationSettings";
 import { readAutomationRunNowFailure } from "../../shared/automation-run-now-error";
@@ -894,6 +895,67 @@ it.effect(
     }).pipe(Effect.provide(fixture.layer));
   },
 );
+
+it.effect("heartbeats that share a chat take turns instead of queueing behind each other", () => {
+  const fixture = setup();
+  const morning = {
+    ...fixture.state.definition,
+    kind: "heartbeat" as const,
+    projectId: null,
+    targetSessionId: "daily",
+    cwds: [],
+  };
+  const evening = { ...morning, id: "evening", name: "Evening review" };
+  const beat = (dispatchId: string) => ({
+    ...context,
+    dispatchId,
+    leaseId: `physical:${dispatchId}`,
+    now: 1_000_000_000,
+    heartbeat: {
+      automationsEnabled: true,
+      rendererState: {
+        rendererClientId: "renderer",
+        isEligible: true,
+        reason: null,
+        updatedAtMs: 1000,
+      },
+      collaborationMode: null,
+    },
+  });
+  fixture.state.pendingOutcome = true;
+  return Effect.gen(function* () {
+    const execution = yield* AutomationExecution;
+    // The chat's record has not caught up with the first beat's Turn when the second arrives.
+    const running = yield* execution
+      .executeClaimed(morning, beat("morning"))
+      .pipe(Effect.exit, Effect.forkChild);
+    yield* TestClock.adjust(0);
+    assert.equal(fixture.messages.length, 1);
+    const waiting = yield* Effect.flip(execution.executeClaimed(evening, beat("evening")));
+    assert.instanceOf(waiting.cause, AutomationRetryError);
+    assert.equal(waiting.cause.reasonCode, "heartbeat_held");
+    // It tries again soon, not on the minute when a heartbeat on the same cadence beats again.
+    assert.equal(waiting.cause.retryDelayMs, 15_000);
+    assert.equal(fixture.messages.length, 1);
+
+    yield* Fiber.interrupt(running);
+    // A chat still looks busy for a moment after a beat settles.
+    fixture.state.busy = true;
+    const settling = yield* Effect.flip(execution.executeClaimed(evening, beat("evening")));
+    assert.instanceOf(settling.cause, AutomationRetryError);
+    assert.equal(settling.cause.retryDelayMs, 15_000);
+    // A person's long Turn keeps the ordinary wait.
+    yield* TestClock.adjust("20 seconds");
+    const person = yield* Effect.flip(execution.executeClaimed(evening, beat("evening")));
+    assert.instanceOf(person.cause, AutomationRetryError);
+    assert.equal(person.cause.retryDelayMs, 60_000);
+
+    fixture.state.busy = false;
+    fixture.state.pendingOutcome = false;
+    yield* execution.executeClaimed(evening, beat("evening"));
+    assert.equal(fixture.messages.length, 2);
+  }).pipe(Effect.provide(fixture.layer));
+});
 
 it.effect("heartbeat eligibility and current read-only authority refuse a fresh execution", () => {
   const fixture = setup();

@@ -140,6 +140,11 @@ export const automationSchema = z
     z.strictObject({
       operation: z.literal("list"),
       query: boundedText(512).optional(),
+      targetSessionId: id
+        .optional()
+        .describe(
+          "List every heartbeat that continues this Session, active or paused, in one page.",
+        ),
       cursor: z
         .string()
 
@@ -240,7 +245,7 @@ export type AutomationProposal = Extract<
 export const automationTool: Tool = {
   name: "automations_update",
   description:
-    "List, view, create, update or delete Automations, or propose changes with suggested_create or suggested_update. Modes: dry_run records decisions, ask_first holds each one in the Inbox, run works unattended. Create with ask_first; choose run only when the user asked for unattended runs. Only an Automation's Owner may choose run, change its mode or edit one set to run; otherwise propose. heartbeat continues a Session on a clock or per new script record; cron starts a new chat per run, on a clock, on matching GitHub events (with projectId, model and conditionText), or per new record a script prints (in a Project folder). Scripts run unattended on the Host. Apply one only when asked and in Full access. Otherwise propose it. View before update or delete and pass its revision as expectedRevision; update replaces the definition, so resend the viewed trigger without nextRunAt or nextCheckAt. Omitted optional fields keep their values.",
+    "List, view, create, update or delete Automations, or propose changes with suggested_create or suggested_update. Modes: dry_run records decisions, ask_first holds each one in the Inbox, run works unattended. Create with ask_first; choose run only when the user asked for unattended runs. Only an Automation's Owner may choose run, change its mode or edit one set to run; otherwise propose. heartbeat continues a Session on a clock or per new script record, and a Session may hold several; cron starts a new chat per run, on a clock, on matching GitHub events (with projectId, model and conditionText), or per new record a script prints (in a Project folder). Scripts run unattended on the Host. Apply one only when asked and in Full access. Otherwise propose it. View before update or delete and pass its revision as expectedRevision; update replaces the definition, so resend the viewed trigger without nextRunAt or nextCheckAt. Omitted optional fields keep their values.",
   inputSchema: toolInputSchema(automationSchema),
   annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
 };

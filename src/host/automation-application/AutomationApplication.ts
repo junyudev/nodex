@@ -358,26 +358,11 @@ export const make: Effect.Effect<
 
   const commitRouting = (
     committed: AutomationApplyResult,
-    removals: {
-      readonly definitionIds?: readonly string[];
-      readonly runIds?: readonly string[];
-    } = {},
+    removals: { readonly runIds?: readonly string[] } = {},
   ): void => {
-    const definitionIds = removals.definitionIds ?? [];
     const runIds = [...(removals.runIds ?? []), ...committed.outcome.deleted_run_ids];
-    if (
-      definitionIds.length === 0 &&
-      runIds.length === 0 &&
-      committed.outcome.automations.length === 0 &&
-      committed.outcome.runs.length === 0
-    ) {
-      return;
-    }
+    if (runIds.length === 0 && committed.outcome.runs.length === 0) return;
     routing.commit({
-      automations: {
-        removeIds: definitionIds,
-        upsert: committed.outcome.automations,
-      },
       runs: {
         removeRunIds: runIds,
         upsert: committed.outcome.runs,
@@ -389,10 +374,7 @@ export const make: Effect.Effect<
     operation: string,
     input: AutomationApplyInput,
     projectId?: string,
-    removals?: {
-      readonly definitionIds?: readonly string[];
-      readonly runIds?: readonly string[];
-    },
+    removals?: { readonly runIds?: readonly string[] },
   ) {
     const committed = yield* core.automation
       .apply(input, undefined, projectId)
@@ -573,28 +555,23 @@ export const make: Effect.Effect<
       },
       command !== undefined,
     );
-    const committed = yield* apply(
-      "automations.update",
-      {
-        operationId: command?.operationId ?? operationId(`update:${input.id}`),
-        intent:
-          input.status === "DELETED"
-            ? {
-                kind: "delete_automation",
-                automation_id: input.id,
-                expected_revision: expectedRevision,
-              }
-            : {
-                kind: "update_automation",
-                automation_id: input.id,
-                expected_revision: expectedRevision,
-                status: input.status,
-                automation: definition,
-              },
-      },
-      undefined,
-      input.status === "DELETED" ? { definitionIds: [input.id] } : undefined,
-    );
+    const committed = yield* apply("automations.update", {
+      operationId: command?.operationId ?? operationId(`update:${input.id}`),
+      intent:
+        input.status === "DELETED"
+          ? {
+              kind: "delete_automation",
+              automation_id: input.id,
+              expected_revision: expectedRevision,
+            }
+          : {
+              kind: "update_automation",
+              automation_id: input.id,
+              expected_revision: expectedRevision,
+              status: input.status,
+              automation: definition,
+            },
+    });
     const updated = yield* projectDefinition(
       "automations.update",
       yield* requireDefinition("automations.update", committed, input.id),
@@ -643,19 +620,14 @@ export const make: Effect.Effect<
         deletedRunCount: 0,
       };
     }
-    const committed = yield* apply(
-      "automations.delete",
-      {
-        operationId: command?.operationId ?? operationId(`delete:${automationId}`),
-        intent: {
-          kind: "delete_automation",
-          automation_id: automationId,
-          expected_revision: expectedRevision,
-        },
+    const committed = yield* apply("automations.delete", {
+      operationId: command?.operationId ?? operationId(`delete:${automationId}`),
+      intent: {
+        kind: "delete_automation",
+        automation_id: automationId,
+        expected_revision: expectedRevision,
       },
-      undefined,
-      { definitionIds: [automationId] },
-    );
+    });
     return {
       item: yield* projectDefinition(
         "automations.delete",

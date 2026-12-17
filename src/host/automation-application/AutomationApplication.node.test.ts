@@ -219,30 +219,15 @@ const noOp = (outcome: Partial<AutomationApplyResult["outcome"]>): AutomationApp
 };
 
 const routingIndex = () => {
-  const activeHeartbeats = new Map<string, string>();
   const runs = new Map<string, string>();
   return AutomationRoutingIndex.of({
     commit: (input) => {
-      for (const automationId of input.automations?.removeIds ?? []) {
-        for (const [runId, currentAutomationId] of activeHeartbeats) {
-          if (currentAutomationId === automationId) activeHeartbeats.delete(runId);
-        }
-      }
-      for (const item of input.automations?.upsert ?? []) {
-        for (const [runId, automationId] of activeHeartbeats) {
-          if (automationId === item.automation_id) activeHeartbeats.delete(runId);
-        }
-        if (item.kind === "heartbeat" && item.status === "ACTIVE" && item.target_session_id) {
-          activeHeartbeats.set(item.target_session_id, item.automation_id);
-        }
-      }
       for (const runId of input.runs?.removeRunIds ?? []) runs.delete(runId);
       for (const item of input.runs?.upsert ?? []) {
         runs.set(item.run_id, item.automation_id);
       }
     },
     synchronize: Effect.void,
-    activeHeartbeatAutomationId: (runId) => activeHeartbeats.get(runId) ?? null,
     runAutomationId: (runId) => runs.get(runId) ?? null,
   });
 };
@@ -396,67 +381,6 @@ it.effect(
     }),
 );
 
-it.effect("returns duplicate creation receipts without restoring stale Heartbeat routing", () =>
-  Effect.gen(function* () {
-    let creation: AutomationApplyResult | undefined;
-    const routing = routingIndex();
-    const application = yield* make.pipe(
-      Effect.provideService(
-        CoreModules,
-        coreModules({
-          read: () => Effect.die("Explicit commands must not reread Definitions"),
-          apply: ({ intent }) => {
-            if (intent.kind === "create_automation") {
-              if (creation) {
-                return Effect.succeed({
-                  ...creation,
-                  receipt: { ...creation.receipt, duplicate: true },
-                });
-              }
-              creation = committed({
-                automations: [definition({ automation_id: intent.automation_id })],
-              });
-              return Effect.succeed(creation);
-            }
-            if (intent.kind !== "update_automation") return Effect.die("unexpected intent");
-            return Effect.succeed(
-              committed({
-                automations: [
-                  definition({
-                    automation_id: intent.automation_id,
-                    status: "PAUSED",
-                    automation_revision: 2,
-                  }),
-                ],
-              }),
-            );
-          },
-        }),
-      ),
-      Effect.provideService(AutomationRoutingIndex, routing),
-    );
-    const input = {
-      kind: "heartbeat" as const,
-      trigger: clockTrigger,
-      name: "Daily Report",
-      targetSessionId: "session:source",
-    };
-    const command = { operationId: "create:daily-report" };
-    const created = yield* application.automations.create(input, command);
-    assert.strictEqual(routing.activeHeartbeatAutomationId("session:source"), created.id);
-
-    yield* application.automations.update(
-      { ...input, id: created.id, status: "PAUSED" },
-      { operationId: "pause:daily-report", expectedRevision: created.automationRevision },
-    );
-    assert.isNull(routing.activeHeartbeatAutomationId("session:source"));
-
-    const replayed = yield* application.automations.create(input, command);
-    assert.deepStrictEqual(replayed, created);
-    assert.isNull(routing.activeHeartbeatAutomationId("session:source"));
-  }),
-);
-
 it.effect("replays create identity across fresh owners without reading mutable Definitions", () =>
   Effect.gen(function* () {
     const requests: AutomationApplyInput[] = [];
@@ -596,7 +520,6 @@ it.effect("replays Definition deletion with its observed revision and committed 
   Effect.gen(function* () {
     const requests: AutomationApplyInput[] = [];
     const routing = routingIndex();
-    routing.commit({ automations: { upsert: [definition()] } });
     const createApplication = make.pipe(
       Effect.provideService(
         CoreModules,
@@ -638,7 +561,6 @@ it.effect("replays Definition deletion with its observed revision and committed 
     assert.strictEqual(recovered.item?.status, "DELETED");
     assert.strictEqual(recovered.item?.automationRevision, 8);
     assert.strictEqual(recovered.deletedRunCount, 1);
-    assert.isNull(routing.activeHeartbeatAutomationId("session:source"));
   }),
 );
 
@@ -718,7 +640,7 @@ it.effect("requires canonical Sessions for stable Heartbeat create and update co
   }),
 );
 
-it.effect("commits Definition and Run routing before mutations return", () =>
+it.effect("commits Run routing before mutations return", () =>
   Effect.gen(function* () {
     const reads: AutomationReadSnapshot[] = [readSnapshot({ kind: "automation", item: null })];
     const applies: AutomationApplyResult[] = [
@@ -746,7 +668,6 @@ it.effect("commits Definition and Run routing before mutations return", () =>
       cwds: ["/workspace"],
     });
     assert.strictEqual(created.id, "daily-report");
-    assert.strictEqual(routing.activeHeartbeatAutomationId("session:source"), "daily-report");
 
     assert.isTrue(
       yield* application.runs.begin({

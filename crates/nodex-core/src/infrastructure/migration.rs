@@ -590,6 +590,11 @@ const MIGRATION_STEPS: &[MigrationStep] = &[
         to_revision: 234,
         apply: migrate_v233_to_v234,
     },
+    MigrationStep {
+        from_revision: 234,
+        to_revision: 235,
+        apply: migrate_v234_to_v235,
+    },
 ];
 
 fn resolve_migration_path(
@@ -3001,6 +3006,21 @@ fn migrate_inline_color_projections(
     Ok(())
 }
 
+fn migrate_v234_to_v235(
+    connection: &Connection,
+    context: &MigrationContext,
+) -> Result<(), StoreError> {
+    connection.execute_batch(include_str!("../../schema/migrations/v234_to_v235.sql"))?;
+    connection.execute(
+        "INSERT INTO core_store_migration_history(source_revision,target_revision,source_schema_fingerprint,target_schema_fingerprint,backup_name,completed_at_unix_ms,evidence_json) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        params![context.source_revision, context.target_revision, context.source_schema_fingerprint,
+            context.target_schema_fingerprint, context.backup_name, context.completed_at_unix_ms,
+            r#"{"heartbeats_share_sessions":true}"#],
+    )?;
+    connection.pragma_update(None, "user_version", context.target_revision)?;
+    Ok(())
+}
+
 fn migrate_v233_to_v234(
     connection: &Connection,
     context: &MigrationContext,
@@ -4805,6 +4825,7 @@ fn rewind_inbox_turn_settlement_to_v232(connection: &Connection) -> Result<(), S
     rewind_tables(
         connection,
         &[
+            include_str!("../../tests/fixtures/rewind-v235-to-v234.sql"),
             include_str!("../../tests/fixtures/rewind-v234-to-v233.sql"),
             include_str!("../../tests/fixtures/rewind-v233-to-v232.sql"),
         ],
@@ -9882,6 +9903,7 @@ mod tests {
         let mut c = open_writer(&profile.path().join("nodex.db")).unwrap();
         prepare_profile_store(&mut c, profile.path()).unwrap();
         with_schema_rebuild_transaction(&mut c, |c| {
+            c.execute_batch(include_str!("../../tests/fixtures/rewind-v235-to-v234.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v234-to-v233.sql"))?;
             c.pragma_update(None, "user_version", 233)?;
             validate_schema_identity(c, 233)
@@ -9922,6 +9944,53 @@ mod tests {
             .is_err(),
             "a clock trigger cannot carry a script"
         );
+    }
+
+    #[test]
+    fn heartbeat_migration_lets_one_chat_hold_several_active_heartbeats() {
+        let profile = tempdir().unwrap();
+        let mut c = open_writer(&profile.path().join("nodex.db")).unwrap();
+        prepare_profile_store(&mut c, profile.path()).unwrap();
+        with_schema_rebuild_transaction(&mut c, |c| {
+            c.execute_batch(include_str!("../../tests/fixtures/rewind-v235-to-v234.sql"))?;
+            c.pragma_update(None, "user_version", 234)?;
+            validate_schema_identity(c, 234)
+        })
+        .unwrap();
+        c.execute_batch(ONE_SPACE).unwrap();
+        let heartbeat = |id: &str, status: &str| {
+            format!(
+                "INSERT INTO automations(automation_id,kind,status,target_session_id,name,rrule,created_at,updated_at,owner_member_id,condition_text,timezone,jitter_salt,trigger_kind)
+                 VALUES('{id}','heartbeat','{status}','chat','{id}','FREQ=DAILY',1,1,'owner','','UTC','salt','clock')"
+            )
+        };
+        c.execute_batch(r#"
+          UPDATE libraries SET space_kind='team' WHERE id='own-space';
+          INSERT INTO members(id,library_id,display_name,lifecycle,role) VALUES('owner','own-space','Owner','active','owner');
+        "#).unwrap();
+        c.execute_batch(&heartbeat("morning", "ACTIVE")).unwrap();
+        c.execute_batch(&heartbeat("evening", "PAUSED")).unwrap();
+        assert!(
+            c.execute_batch(&heartbeat("midday", "ACTIVE")).is_err(),
+            "v234 refuses a second active heartbeat on one chat"
+        );
+        let prepared = prepare_profile_store(&mut c, profile.path()).unwrap();
+        assert_eq!(prepared.migrated_from_version, Some(234));
+        validate_schema_identity(&c, CURRENT_STORE_REVISION).unwrap();
+        c.execute_batch(&heartbeat("midday", "ACTIVE")).unwrap();
+        c.execute(
+            "UPDATE automations SET status='ACTIVE' WHERE automation_id='evening'",
+            [],
+        )
+        .unwrap();
+        let active: i64 = c
+            .query_row(
+                "SELECT count(*) FROM automations WHERE kind='heartbeat' AND status='ACTIVE' AND target_session_id='chat'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(active, 3);
     }
 
     #[test]
@@ -10048,7 +10117,8 @@ mod tests {
                 (230, 231),
                 (231, 232),
                 (232, 233),
-                (233, 234)
+                (233, 234),
+                (234, 235)
             ]
         );
     }

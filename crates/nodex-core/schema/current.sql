@@ -5569,9 +5569,9 @@ CREATE UNIQUE INDEX idx_automation_execution_leases_active_occurrence
   WHERE status = 'claimed';
 CREATE INDEX idx_automation_execution_leases_inbox
   ON automation_execution_leases(status, expires_at_ms, scheduled_for_ms, lease_id);
-CREATE UNIQUE INDEX idx_automations_active_heartbeat
+CREATE INDEX idx_automations_heartbeat_session
            ON automations(target_session_id)
-           WHERE kind = 'heartbeat' AND status = 'ACTIVE' AND target_session_id IS NOT NULL;
+           WHERE kind = 'heartbeat' AND target_session_id IS NOT NULL;
 CREATE INDEX idx_inbox_entries_suggestion ON inbox_entries(library_id, suggestion_state, seq);
 CREATE INDEX idx_inbox_entries_source_budget ON inbox_entries(library_id, source_budget_key)
   WHERE source_budget_key IS NOT NULL;
@@ -6386,4 +6386,4 @@ BEGIN
   INSERT INTO page_turn_dirty SELECT page_id FROM page_active_chats WHERE session_id = OLD.session_id ON CONFLICT DO NOTHING;
 END;
 
-PRAGMA user_version=234;
+PRAGMA user_version=235;
