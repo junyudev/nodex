@@ -151,8 +151,8 @@ pub(super) fn personal_owner(
 }
 
 /// The Member a chat or Page event concerns: whoever may answer its request, whoever requested
-/// its Run, whoever set its reminder, or whoever's move a current Page Turn is. Archived or missing
-/// chats, and Turns that have moved on, concern no one.
+/// its Run or last asked it for work, whoever set its reminder, or whoever's move a current Page
+/// Turn is. Archived or missing chats, and Turns that have moved on, concern no one.
 pub(super) fn push_audience(
     connection: &Connection,
     library: &str,
@@ -185,6 +185,7 @@ pub(super) fn push_audience(
     let run = match audience {
         PhonePushAudience::Request { run_id, .. } => run_id.as_deref(),
         PhonePushAudience::RunRequester { run_id } => Some(run_id.as_str()),
+        PhonePushAudience::ChatRequester {} => None,
         PhonePushAudience::ChatSnoozeOwner { member_id } => {
             super::session_mutation::validate_id("member_id", member_id)?;
             None
@@ -204,7 +205,7 @@ pub(super) fn push_audience(
         PhonePushAudience::Request { request, .. } => {
             entitled_member(connection, library, session, run, *request)
         }
-        PhonePushAudience::RunRequester { .. } => {
+        PhonePushAudience::RunRequester { .. } | PhonePushAudience::ChatRequester {} => {
             match actors::session_requester(connection, session, run)? {
                 Some(member) => Ok(Some(member)),
                 None => personal_owner(connection, library),

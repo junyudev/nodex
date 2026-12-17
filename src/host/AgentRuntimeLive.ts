@@ -99,7 +99,7 @@ import {
 } from "../main/agent-runtime/AgentRuntimeProviderConfiguration";
 import { CoreAuthority } from "../main/core-runtime/CoreAuthority";
 import { readAutomationTurnPolicy } from "./automation-application/AutomationTurnPolicy";
-import { quietAutomationTurnReason } from "../shared/codex-thread-notification";
+import { turnReturnsToPerson } from "../shared/codex-thread-notification";
 import { readLiveWaits } from "./waits/WaitRuntime";
 import { CoreModules } from "../main/core-runtime/CoreModules";
 import { DatabaseNotifierRuntime } from "../main/host-runtime/DatabaseNotifierRuntime";
@@ -599,7 +599,7 @@ const supervisor = Layer.effectContext(
         // Session notifications finish their unread write before publishing read activity.
         if (
           event.type === "user-input-requested" ||
-          (event.type === "turn-completed" && !quietAutomationTurnReason(event))
+          (event.type === "turn-completed" && turnReturnsToPerson(event))
         )
           applicationEvents.publish({
             kind: "hostMessage",

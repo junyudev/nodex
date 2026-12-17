@@ -11621,6 +11621,9 @@ export interface components {
             readonly run_id: string;
         } | {
             /** @enum {string} */
+            readonly kind: "chat_requester";
+        } | {
+            /** @enum {string} */
             readonly kind: "chat_snooze_owner";
             readonly member_id: string;
         } | {

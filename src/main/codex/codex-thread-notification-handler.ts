@@ -176,6 +176,33 @@ export const makeCodexThreadNotificationHandler =
     const intl = getMainIntl();
     const title = normalizeDesktopNotificationText(event.conversation.title);
 
+    // Nothing in the chat shows that its wake never arrived, so having it in view holds nothing back.
+    if (event.type === "wake-failed") {
+      if (
+        settings.turnMode === "off" ||
+        (settings.turnMode === "background" && options.isAppForegrounded())
+      )
+        return;
+      const id = JSON.stringify(["wake-failed", event.hostId, event.waitId]);
+      showNotification(options, event, {
+        id,
+        occurrenceId: id,
+        kind: "chat-wake",
+        title:
+          title ??
+          intl.formatMessage({ id: "main.notification.chatWake.title", defaultMessage: "Chat" }),
+        body: intl.formatMessage(
+          {
+            id: "main.notification.chatWake.body",
+            defaultMessage:
+              "Nodex couldn't wake this chat after waiting for {condition, select, checks {CI on {subject}} review {a review on {subject}} merge {{subject} to merge} time {the time it chose} other {{subject}}}.",
+          },
+          { condition: event.condition, subject: event.label },
+        ),
+      });
+      return;
+    }
+
     if (event.type === "turn-completed") {
       const decision = decideCodexTurnNotification(event, {
         managed: facts.managed ?? false,

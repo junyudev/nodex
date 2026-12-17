@@ -33,6 +33,7 @@ import * as NodeServices from "../main/platform/node/NodeServices";
 import * as ScriptProbe from "./scripts/ScriptProbe";
 import * as ScriptWaits from "./waits/ScriptWaits";
 import * as WaitObserver from "./waits/WaitObserver";
+import * as StrandedWakes from "./waits/StrandedWakes";
 import * as Waits from "./waits/WaitRuntime";
 import * as Holds from "./work-application/ExecutionHoldRuntime";
 import * as Work from "./work-application/WorkApplication";
@@ -111,7 +112,7 @@ export const applications = Layer.mergeAll(
 
 const workers = Layer.mergeAll(
   ThreadDelivery.live,
-  Waits.live,
+  Waits.live.pipe(Layer.provide(StrandedWakes.live)),
   ChannelSender.live,
   InboxDispatcher.live,
   Assessments.live,

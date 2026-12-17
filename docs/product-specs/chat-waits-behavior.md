@@ -1,7 +1,7 @@
 # Chat Waits Behavior
 
 Status: Active
-Last Updated: 2026-12-15
+Last Updated: 2026-12-17
 
 ## Intent
 
@@ -16,7 +16,7 @@ A **Wait** is one condition Nodex watches for a chat, so the chat can end its tu
 sure to continue. **Every Wait ends by waking its chat exactly once**: when the condition is
 met, when its deadline passes, or when Nodex can no longer watch it. The only endings without a
 wake are deliberate ones: the Agent or a person stops waiting, or the chat's work ends. A wake
-that cannot reach its chat becomes its Page Owner's move.
+that cannot reach its chat hands the chat back to its person.
 
 ## Waiting
 
@@ -77,13 +77,22 @@ them as context, never as instructions.
 
 The wake is delivered like any message from Nodex. A paused chat receives it once its work is
 resumed. Delivery is reconciled before any retry, so a chat never receives the same wake twice;
-after three failed attempts the wake fails and the chat's Page shows `Stalled · needs you` to its
-Owner, with the reason.
+after three failed attempts the wake fails. Nothing carries the chat on any more, so it comes back
+to its person as a failed Run does: it rises among their open chats, turns unread unless they have
+it in view, and tells them, on the desktop and their phones, that Nodex couldn't wake it after
+waiting for CI on PR #374 (see
+[Failed wakes](desktop-notification-behavior.md#failed-wakes)). Its Page shows
+`Stalled · needs you` to its Owner, with the reason, until a later Run starts.
 
 ## How a waiting chat looks
 
 A chat that holds a live Wait and runs nothing is in progress, not resting:
 
+- The Run that ended to wait hands nothing back. It does not notify the person, on the desktop or
+  a phone, turn the chat unread or raise it in their chat list, even when it failed. The person
+  hears from the chat once the Run after its wake ends without another Wait, or when it asks them
+  something meanwhile. A chain of waits, such as CI that fails, a fix and another wait for CI,
+  stays quiet until the chat finishes or needs them.
 - Its sidebar row sits in `Working` (`进行中`) in the attention arrangement. Its status glyph is
   the still hourglass Nodex uses for every "waiting for", not the spinner, and its preview leads
   with what it waits for, such as `Waiting for CI on PR #374 · 8 of 11 checks finished on
@@ -99,7 +108,9 @@ A chat that holds a live Wait and runs nothing is in progress, not resting:
   `Waiting`, with how each stood when Nodex last looked, its pull request, and `Stop waiting`.
 
 A chat without a Wait that ends its turn is the person's move: `Needs your reply`. Waiting is not
-blocked; an Agent reports blocked only when a person must act.
+blocked; an Agent reports blocked only when a person must act. Waiting tells nobody, so an Agent
+that needs its person asks them instead of waiting; `wait_for` and the Agent's instructions say
+so.
 
 ## Waits and followed threads
 

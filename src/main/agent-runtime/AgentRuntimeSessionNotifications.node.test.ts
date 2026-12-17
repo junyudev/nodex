@@ -44,7 +44,10 @@ const harness = (options: {
   readonly sideChatSource?: AgentRuntimeNotificationSession["sideChatSource"];
   readonly unreadableSessionId?: string;
   readonly automationPolicy?: "when_reported";
+  /** The chat holds a live Wait until `wake()` ends it. */
+  readonly holdsWait?: boolean;
 }) => {
+  let holdsWait = options.holdsWait ?? false;
   const requests: string[] = [];
   const outcomeInputs: unknown[] = [];
   const connection = {
@@ -118,6 +121,7 @@ const harness = (options: {
           : Effect.succeed({
               title: sessionId === "session:source" ? "Source Session" : "Refine the board",
               archived: false,
+              holdsWait,
               sideChatSource: sessionId === "session:a" ? (options.sideChatSource ?? null) : null,
             }),
       recordAttention: (sessionId, seen, askedAt, inSource) =>
@@ -142,6 +146,10 @@ const harness = (options: {
     });
   return {
     deliver,
+    /** The Wait ended and woke the chat. */
+    wake: () => {
+      holdsWait = false;
+    },
     requests,
     outcomeInputs,
     unread,
@@ -210,7 +218,43 @@ it.effect("an automatic wake Run after delegated results notifies once it finish
       h.shown.map((notification) => notification.id),
       ["turn-run:wake"],
     );
-    assert.deepEqual(h.unread, ["session:a", "session:a"]);
+    assert.deepEqual(h.unread, ["session:a"]);
+  }),
+);
+
+it.effect("a chat that ends its turn holding a Wait stays quiet until its wake's Run ends", () =>
+  Effect.gen(function* () {
+    const h = harness({ holdsWait: true });
+    yield* h.deliver([
+      transition(activity("running"), null, { runId: "run:1", status: "completed" }),
+    ]);
+    // Waiting for CI is in progress: nothing tells the person, and the chat stays read.
+    assert.deepEqual(h.shown, []);
+    assert.deepEqual(h.attention, []);
+    const paused = h.events[0];
+    assert.isTrue(paused?.type === "turn-completed" && paused.hasPendingContinuation);
+    h.wake();
+    yield* h.deliver([
+      transition(null, activity("running", { activeRunId: "run:wake" })),
+      transition(activity("running", { activeRunId: "run:wake" }), null, {
+        runId: "run:wake",
+        status: "completed",
+      }),
+    ]);
+    assert.deepEqual(
+      h.shown.map((notification) => notification.id),
+      ["turn-run:wake"],
+    );
+    assert.deepEqual(h.unread, ["session:a"]);
+  }),
+);
+
+it.effect("a Run that fails while its chat holds a Wait leaves the failure to the wake", () =>
+  Effect.gen(function* () {
+    const h = harness({ holdsWait: true, runStatus: "failed" });
+    yield* h.deliver([transition(activity("running"), null, { runId: "run:1", status: "failed" })]);
+    assert.deepEqual(h.shown, []);
+    assert.deepEqual(h.attention, []);
   }),
 );
 

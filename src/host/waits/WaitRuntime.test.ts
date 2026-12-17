@@ -4,6 +4,7 @@ import * as TestClock from "effect/testing/TestClock";
 import type { components } from "@nodex/core-protocol";
 import { CoreModules } from "../../main/core-runtime/CoreModules";
 import { AgentRuntimeApplication } from "../../main/agent-runtime/AgentRuntimeApplication";
+import { StrandedWakes } from "./StrandedWakes";
 import { WaitObserver } from "./WaitObserver";
 import { make } from "./WaitRuntime";
 
@@ -44,7 +45,9 @@ const fixture = Effect.gen(function* () {
   const commands: Model["WaitCommand"][] = [];
   const receipts = new Map<string, { status: "accepted"; threadId: string }>();
   const sent: string[] = [];
+  const handedBack: string[] = [];
   let loseReply = false;
+  let refuseSend = false;
   const observed: string[] = [];
   const service = make.pipe(
     Effect.provideService(CoreModules, {
@@ -60,16 +63,24 @@ const fixture = Effect.gen(function* () {
             commands.push(intent.command);
             const command = intent.command;
             const current =
-              command.kind === "begin_wake"
-                ? waits.find((item) => item.id === command.wait_id)
-                : null;
-            if (current?.wake)
-              current.wake = {
-                ...current.wake,
-                attempts: current.wake.attempts + 1,
-                state: "delivering",
-              };
-            return { outcome: { wait: current } };
+              "wait_id" in command ? waits.find((item) => item.id === command.wait_id) : null;
+            const wake = current?.wake;
+            // Core's accounting: three attempts, and acceptance wins over a recorded failure.
+            if (current && wake) {
+              const outOf = wake.attempts >= 3;
+              if (command.kind === "begin_wake")
+                current.wake = outOf
+                  ? { ...wake, state: "failed" }
+                  : { ...wake, attempts: wake.attempts + 1, state: "delivering" };
+              if (command.kind === "settle_wake" && command.accepted)
+                current.wake = { ...wake, state: "accepted" };
+              if (
+                (command.kind === "settle_wake" && !command.accepted) ||
+                command.kind === "record_wake_failure"
+              )
+                current.wake = { ...wake, state: outOf ? "failed" : "pending" };
+            }
+            return { outcome: { wait: current ? { ...current } : undefined } };
           }),
       },
     } as never),
@@ -92,6 +103,7 @@ const fixture = Effect.gen(function* () {
         Effect.sync(() => receipts.get(messageId) ?? null),
       sendMessage: (input: { message: { messageId: string } }) =>
         Effect.gen(function* () {
+          if (refuseSend) return yield* Effect.fail(new Error("Runtime unavailable"));
           sent.push(input.message.messageId);
           receipts.set(input.message.messageId, { status: "accepted", threadId: "thread" });
           if (loseReply) {
@@ -101,6 +113,9 @@ const fixture = Effect.gen(function* () {
           return {};
         }),
     } as never),
+    Effect.provideService(StrandedWakes, {
+      handBack: (wait: Model["ChatWait"]) => Effect.sync(() => handedBack.push(wait.id)),
+    }),
   );
   return {
     now,
@@ -111,8 +126,12 @@ const fixture = Effect.gen(function* () {
     sent,
     observed,
     service,
+    handedBack,
     loseReply: () => {
       loseReply = true;
+    },
+    refuseSend: () => {
+      refuseSend = true;
     },
   };
 });
@@ -216,5 +235,32 @@ it.effect("keeps a paused chat's wake, and one broken Wait never stops the other
       f.commands.map((c) => c.kind === "record_observation" && c.wait_id),
       ["healthy"],
     );
+  }),
+);
+
+it.effect("a wake that runs out of attempts hands its chat back once", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    f.waits.push(
+      // Its third attempt failed outright; the next drain records that it never arrived.
+      f.wait("refused", { state: "met", wake: { ...wake("refused"), attempts: 2 } }),
+      // A third attempt left in flight: unconfirmed by admission, so it never arrived.
+      f.wait("lost", {
+        state: "met",
+        wake: { ...wake("lost"), state: "delivering", attempts: 3 },
+      }),
+      // A third attempt the chat accepted after all wins over running out of attempts.
+      f.wait("late", {
+        state: "met",
+        wake: { ...wake("late"), state: "delivering", attempts: 3 },
+      }),
+    );
+    f.receipts.set("wake-late", { status: "accepted", threadId: "thread-late" });
+    f.refuseSend();
+    const service = yield* f.service;
+    yield* service.drain;
+    yield* service.drain;
+    assert.sameMembers(f.handedBack, ["refused", "lost"]);
+    assert.equal(f.waits.find((wait) => wait.id === "late")?.wake?.state, "accepted");
   }),
 );

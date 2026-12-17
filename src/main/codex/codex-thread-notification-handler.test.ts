@@ -531,6 +531,30 @@ describe("codex-thread-notification-handler", () => {
     expect(disabled.shown).toHaveLength(0);
   });
 
+  test("a chat whose wake failed is told even in view, unless turn notifications are off", () => {
+    const runtime = setup({ turnMode: "unseen", questionsEnabled: true, readbackEnabled: true });
+    const event = {
+      type: "wake-failed" as const,
+      hostId: "local",
+      waitId: "wait",
+      condition: "checks" as const,
+      label: "PR #388",
+      conversation: conversation({ title: "Ship the fix", runtimeSessionId: "chat" }),
+    };
+    // Nothing in the chat shows that its wake never arrived.
+    runtime.setPresented(true);
+    runtime.source.eventListener!(event);
+    expect(runtime.shown[0]).toMatchObject({
+      kind: "chat-wake",
+      title: "Ship the fix",
+      body: "Nodex couldn't wake this chat after waiting for CI on PR #388.",
+      navigationPath: "session:chat/thread:thread-1",
+    });
+    const disabled = setup({ turnMode: "off", questionsEnabled: true, readbackEnabled: true });
+    disabled.source.eventListener!(event);
+    expect(disabled.shown).toHaveLength(0);
+  });
+
   test("managed chat completion stays quiet while questions and approvals keep notifying", () => {
     const runtime = setup({ turnMode: "always", questionsEnabled: true, readbackEnabled: true });
     const event = {

@@ -1,6 +1,18 @@
 export const CHAT_ATTENTION_LANES = ["pinned", "active", "working", "snoozed", "settled"] as const;
 export type ChatAttentionLane = (typeof CHAT_ATTENTION_LANES)[number];
 
+/**
+ * Whether a chat goes on without its person: its Agent runs or has background work that will wake
+ * it, or Nodex holds a Wait that will. Such a chat is in progress, not its person's move, so the
+ * Working lane holds it and a Run that ends meanwhile neither notifies nor turns it unread.
+ */
+export function chatContinues(
+  rootStatus: "running" | "waiting" | "background" | "queued" | null | undefined,
+  holdsWait: boolean,
+): boolean {
+  return rootStatus === "running" || rootStatus === "background" || holdsWait;
+}
+
 interface ChatAttentionState {
   readonly pinned: boolean;
   readonly settledAt?: number | null;

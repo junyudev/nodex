@@ -13,6 +13,7 @@ import { AgentRuntimeApplication } from "../../main/agent-runtime/AgentRuntimeAp
 import { DatabaseNotifierRuntime } from "../../main/host-runtime/DatabaseNotifierRuntime";
 import { getLogger } from "../../main/logging/logger";
 import { scriptWaitFolder } from "./ScriptWaits";
+import { StrandedWakes } from "./StrandedWakes";
 import { WaitObserver } from "./WaitObserver";
 
 type Model = components["schemas"];
@@ -70,13 +71,15 @@ export function dueWork(wait: ChatWait, now: number): "expire" | "observe" | "wa
 
 /**
  * Keeps every Wait's promise: reads each condition on its interval, ends Waits whose deadline
- * passed, and delivers each ended Wait's single wake to its chat through Runtime admission.
+ * passed, and delivers each ended Wait's single wake to its chat through Runtime admission. A wake
+ * that runs out of attempts hands its chat back to its person instead.
  * Core owns the policy (settling, failure counting, wake text); the Host only observes and sends.
  */
 export const make = Effect.gen(function* () {
   const core = yield* CoreModules;
   const runtime = yield* AgentRuntimeApplication;
   const observer = yield* WaitObserver;
+  const stranded = yield* StrandedWakes;
   const gate = yield* Semaphore.make(1);
   const logger = getLogger({ component: "chat-waits" });
 
@@ -106,10 +109,32 @@ export const make = Effect.gen(function* () {
     });
   });
 
+  /** The chat comes back to its person; the wake's own ending is already recorded either way. */
+  const handBack = (wait: ChatWait) =>
+    stranded.handBack(wait).pipe(
+      Effect.catchCause((cause) =>
+        Effect.sync(() =>
+          logger.warn("A chat whose wake failed could not be handed back", {
+            waitId: wait.id,
+            cause,
+          }),
+        ),
+      ),
+    );
+
+  /** Settling a wake that is on its way fails it only when it has just run out of attempts. */
+  const settle = (command: Model["WaitCommand"]) =>
+    apply(command).pipe(
+      Effect.tap(({ outcome }) =>
+        outcome.wait?.wake?.state === "failed" ? handBack(outcome.wait) : Effect.void,
+      ),
+    );
+
   const reconcile = Effect.fn("WaitRuntime.reconcile")(function* (
     wait: ChatWait,
     wake: NonNullable<ChatWait["wake"]>,
     execution: NonNullable<ChatWait["execution_ref"]>,
+    outOfAttempts = false,
   ) {
     const receipt = yield* runtime.messageAdmission({
       sessionId: wait.session_id,
@@ -117,7 +142,9 @@ export const make = Effect.gen(function* () {
       expectedExecutionRef: { runtimeId: execution.runtime_id, threadId: execution.thread_id },
     });
     if (!receipt) return false;
-    yield* apply({
+    // A wake out of attempts changes only if its last message was accepted after all.
+    if (outOfAttempts && receipt.status !== "accepted") return false;
+    yield* settle({
       kind: "settle_wake",
       wait_id: wait.id,
       accepted: receipt.status === "accepted",
@@ -137,9 +164,12 @@ export const make = Effect.gen(function* () {
     // A chat that is paused, or has no execution yet, keeps its wake until it can take it.
     if (!message || !execution || wait.held) return;
     // Acceptance wins over a lost reply: never send the same wake twice.
-    const claim = yield* apply({ kind: "begin_wake", wait_id: wait.id });
-    if (message.attempts > 0 && (yield* reconcile(wait, message, execution))) return;
-    if (claim.outcome.wait?.wake?.state !== "delivering") return;
+    const claimed = (yield* apply({ kind: "begin_wake", wait_id: wait.id })).outcome.wait;
+    const outOfAttempts = claimed?.wake?.state === "failed";
+    if (message.attempts > 0 && (yield* reconcile(wait, message, execution, outOfAttempts))) return;
+    // Its last attempt never reached the chat.
+    if (claimed?.wake?.state === "failed") return yield* handBack(claimed);
+    if (claimed?.wake?.state !== "delivering") return;
     yield* runtime.sendMessage({
       sessionId: wait.session_id,
       threadId: execution.thread_id,
@@ -160,7 +190,7 @@ export const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => false),
     );
     if (settled) return;
-    yield* apply({
+    yield* settle({
       kind: "record_wake_failure",
       wait_id: wait.id,
       reason: "The chat did not confirm the wake",

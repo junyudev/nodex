@@ -1,6 +1,10 @@
 import type { components } from "@nodex/core-protocol";
 import type { ThreadActiveFlag } from "@nodex/codex-app-server-protocol/v2";
-import { resolveChatAttentionLane, type ChatAttentionLane } from "../../shared/chat-attention-lane";
+import {
+  chatContinues,
+  resolveChatAttentionLane,
+  type ChatAttentionLane,
+} from "../../shared/chat-attention-lane";
 import type { SessionActivity } from "../agent-runtime/AgentRuntimeSessionActivity";
 
 type CoreSession = components["schemas"]["ProjectWorkspaceSessionSummary"];
@@ -93,7 +97,8 @@ export function projectSessionAttention(
             ...attention,
             settledAt,
             stopped: waitingOn !== null,
-            working: working !== null || waitingFor !== null,
+            // Native chats report only foreground work; Runtime chats and Waits share one rule.
+            working: working !== null || chatContinues(runtime?.status, session.wait != null),
           },
           now,
         ),
