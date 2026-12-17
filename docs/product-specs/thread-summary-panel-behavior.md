@@ -61,14 +61,18 @@ choice wins.
 
 ## Automations
 
-Automations shows the first active heartbeat Automation attached to the Chat. It
-comes from the canonical Automations read model, never from Board
-schedules or transcript tool labels.
+Automations lists every heartbeat that continues the Chat, in the order they were added. The order
+stays put as heartbeats beat, pause and resume, so a row never moves under the pointer. It comes
+from the canonical Automations read model, never from Board schedules or transcript tool labels.
+While collapsed, the section shows how many there are.
 
-The row shows the Automation name, optional schedule summary, and next-run
-information. Activating `Open Automation` opens the Workbench Automations
-route with that exact Automation selected. Automation definition and run behavior
-is specified in [Automations Behavior](automations-behavior.md).
+Each row shows the heartbeat's name and, beneath it, its schedule as the Automations list names
+it, or that it is paused; its tooltip adds when it next runs. Activating a row opens the Workbench
+Automations route with that exact Automation selected. Hovering a row offers Pause or Resume when
+the reader may change that heartbeat. The section header's Add heartbeat opens a new heartbeat for
+this Chat, on the Chat's Agent, in the side panel; nothing is saved until it is created.
+Automation definition and run behavior is specified in
+[Automations Behavior](automations-behavior.md).
 
 ## Environment and Git actions
 

@@ -188,6 +188,32 @@ export function ThreadSummaryPanelShowMoreButton({ onClick }: { onClick: () => v
   );
 }
 
+/** A compact icon control with a tooltip, for a row's hover actions or a section header. */
+export function ThreadSummaryPanelIconButton({
+  tooltip,
+  label,
+  onClick,
+  children,
+}: {
+  tooltip: string;
+  label: string;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <NodexTooltip tooltipContent={tooltip} side="top">
+      <button
+        type="button"
+        aria-label={label}
+        className={THREAD_SUMMARY_PANEL_ICON_BUTTON_CLASS_NAME}
+        onClick={onClick}
+      >
+        {children}
+      </button>
+    </NodexTooltip>
+  );
+}
+
 /** A row's hover-revealed Stop, named for what it stops. */
 export function ThreadSummaryPanelStopButton({
   tooltip,
@@ -199,15 +225,8 @@ export function ThreadSummaryPanelStopButton({
   onClick: () => void;
 }) {
   return (
-    <NodexTooltip tooltipContent={tooltip} side="top">
-      <button
-        type="button"
-        aria-label={label}
-        className={THREAD_SUMMARY_PANEL_ICON_BUTTON_CLASS_NAME}
-        onClick={onClick}
-      >
-        <StopIcon className="size-3" />
-      </button>
-    </NodexTooltip>
+    <ThreadSummaryPanelIconButton tooltip={tooltip} label={label} onClick={onClick}>
+      <StopIcon className="size-3" />
+    </ThreadSummaryPanelIconButton>
   );
 }

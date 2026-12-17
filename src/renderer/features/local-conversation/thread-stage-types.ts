@@ -158,12 +158,22 @@ export interface ThreadSummaryPanelBrowserRowOpenInput {
   leafId?: string | null;
 }
 
+/** One heartbeat that continues the chat. */
 export interface ThreadSummaryPanelAutomationRow {
   id: string;
   name: string;
-  scheduleSummary: string | null;
-  /** When a clock heartbeat next beats; null for one its script starts. */
+  /** Its schedule as the Automations list names it, such as “Daily at 8:30 AM”. */
+  scheduleSummary: string;
+  /** When an active clock heartbeat next beats; null for one its script starts or one paused. */
   nextRunLabel: string | null;
+  paused: boolean;
+  /** The reader may pause or resume it. */
+  canChangeStatus: boolean;
+}
+
+export interface ThreadSummaryPanelAutomationStatusInput {
+  automationId: string;
+  status: "ACTIVE" | "PAUSED";
 }
 
 export interface ThreadSummaryPanelAutomationOpenInput {
@@ -482,7 +492,8 @@ export interface ThreadStageRouteInput {
   searchOpenTick: number;
   summarySideChatRows?: readonly ThreadSummaryPanelAuxiliaryRow[];
   summaryBrowserRows?: readonly ThreadSummaryPanelBrowserRow[];
-  summaryAutomation?: ThreadSummaryPanelAutomationRow | null;
+  /** Every heartbeat that continues this chat. */
+  summaryHeartbeats?: readonly ThreadSummaryPanelAutomationRow[];
   summaryComputerUsePip?: ThreadSummaryPanelComputerUsePipState | null;
   planSidePanelState?: ThreadPlanSidePanelState | null;
   composerIntent: CodexComposerIntent | null;
@@ -595,6 +606,11 @@ export interface ThreadStageActions {
   onLoadMoreSummarySideChats?: () => void;
   onOpenSummaryBrowserRow?: (input: ThreadSummaryPanelBrowserRowOpenInput) => void | Promise<void>;
   onOpenSummaryAutomation?: (input: ThreadSummaryPanelAutomationOpenInput) => void | Promise<void>;
+  /** Drafts another heartbeat for this chat in its side panel, saved only when confirmed. */
+  onAddSummaryHeartbeat?: () => void | Promise<void>;
+  onSetSummaryAutomationStatus?: (
+    input: ThreadSummaryPanelAutomationStatusInput,
+  ) => void | Promise<void>;
   onOpenSummaryGitReview?: (input: ThreadSummaryPanelGitReviewOpenInput) => void | Promise<void>;
   onStartSummaryGitAction?: (input: ThreadSummaryPanelGitActionInput) => void | Promise<void>;
   /** Present for a chat in no Project: makes its folder a Project and moves the chat into it. */
@@ -722,6 +738,8 @@ export type ThreadStageHostActions = Pick<
   | "onOpenVoiceSettings"
   | "onOpenSummaryBrowserRow"
   | "onOpenSummaryAutomation"
+  | "onAddSummaryHeartbeat"
+  | "onSetSummaryAutomationStatus"
   | "onOpenSummaryGitReview"
   | "onOpenProcessManager"
   | "onOpenBackgroundTerminalOutput"

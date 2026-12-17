@@ -33,6 +33,7 @@ import type {
   ThreadSummaryPanelComputerUsePipState,
   ThreadSummaryPanelAutomationRow,
 } from "@/features/local-conversation/thread-stage-types";
+import { NO_HEARTBEATS } from "@/features/local-conversation/projection/thread-summary-panel-automation-model";
 import { useAgentInstances } from "@/features/local-conversation/use-agent-instances";
 import { useNewChatExecutionDraft } from "@/features/local-conversation/use-new-chat-execution-draft";
 import { useWorkbenchWindowOwner } from "@/lib/use-workbench-window-state";
@@ -107,12 +108,14 @@ function SharedConnectedSessionThread({
   summaryPanelContentShift,
   summarySideChatRows,
   summaryBrowserRows,
-  summaryAutomation,
+  summaryHeartbeats,
   summaryComputerUsePip,
   onOpenSummarySideChatRow,
   onLoadMoreSummarySideChats,
   onOpenSummaryBrowserRow,
   onOpenSummaryAutomation,
+  onAddSummaryHeartbeat,
+  onSetSummaryAutomationStatus,
   onOpenProcessManager,
   onOpenBackgroundTerminalOutput,
   onToggleSummaryComputerUsePip,
@@ -195,12 +198,14 @@ function SharedConnectedSessionThread({
   summaryPanelContentShift?: MotionValue<number>;
   summarySideChatRows: readonly ThreadSummaryPanelAuxiliaryRow[];
   summaryBrowserRows: readonly ThreadSummaryPanelBrowserRow[];
-  summaryAutomation: ThreadSummaryPanelAutomationRow | null;
+  summaryHeartbeats: readonly ThreadSummaryPanelAutomationRow[];
   summaryComputerUsePip: ThreadSummaryPanelComputerUsePipState | null;
   onOpenSummarySideChatRow: NonNullable<ThreadStageActions["onOpenSummarySideChatRow"]>;
   onLoadMoreSummarySideChats: (() => void) | null;
   onOpenSummaryBrowserRow: NonNullable<ThreadStageActions["onOpenSummaryBrowserRow"]>;
   onOpenSummaryAutomation: NonNullable<ThreadStageActions["onOpenSummaryAutomation"]>;
+  onAddSummaryHeartbeat?: ThreadStageActions["onAddSummaryHeartbeat"];
+  onSetSummaryAutomationStatus?: ThreadStageActions["onSetSummaryAutomationStatus"];
   onOpenProcessManager?: ThreadStageActions["onOpenProcessManager"];
   onOpenBackgroundTerminalOutput?: ThreadStageActions["onOpenBackgroundTerminalOutput"];
   onToggleSummaryComputerUsePip: NonNullable<ThreadStageActions["onToggleSummaryComputerUsePip"]>;
@@ -450,6 +455,8 @@ function SharedConnectedSessionThread({
       onOpenVoiceSettings,
       onOpenSummaryBrowserRow,
       onOpenSummaryAutomation,
+      onAddSummaryHeartbeat,
+      onSetSummaryAutomationStatus,
       onOpenSummaryGitReview,
       ...(summary && session.projectId === null && manageable
         ? {
@@ -570,7 +577,7 @@ function SharedConnectedSessionThread({
     searchOpenTick,
     summarySideChatRows,
     summaryBrowserRows,
-    summaryAutomation,
+    summaryHeartbeats,
     summaryComputerUsePip,
     planSidePanelState,
     actions,
@@ -998,7 +1005,7 @@ export function ProjectSessionThreadComposerDock({
       summaryPanelHideImmediately={false}
       summarySideChatRows={[]}
       summaryBrowserRows={[]}
-      summaryAutomation={null}
+      summaryHeartbeats={NO_HEARTBEATS}
       summaryComputerUsePip={null}
       onOpenSummarySideChatRow={noOp}
       onLoadMoreSummarySideChats={null}

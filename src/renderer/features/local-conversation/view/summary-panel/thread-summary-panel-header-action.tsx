@@ -20,8 +20,14 @@ export interface ThreadSummaryPanelHeaderActionProps {
   pinnedOpen: boolean;
   onPinnedOpenToggle?: () => void;
   popoverOpen?: boolean;
-  clockAutomation?: ThreadSummaryPanelAutomationRow | null;
-  actions?: Pick<ThreadStageActions, "onOpenSummaryAutomation" | "onOpenSubagentsPanel">;
+  heartbeats?: readonly ThreadSummaryPanelAutomationRow[];
+  actions?: Pick<
+    ThreadStageActions,
+    | "onOpenSummaryAutomation"
+    | "onAddSummaryHeartbeat"
+    | "onSetSummaryAutomationStatus"
+    | "onOpenSubagentsPanel"
+  >;
 }
 
 export function ThreadSummaryPanelHeaderAction({
@@ -32,7 +38,7 @@ export function ThreadSummaryPanelHeaderAction({
   pinnedOpen,
   onPinnedOpenToggle,
   popoverOpen,
-  clockAutomation,
+  heartbeats,
   actions,
 }: ThreadSummaryPanelHeaderActionProps) {
   const intl = useIntl();
@@ -44,11 +50,11 @@ export function ThreadSummaryPanelHeaderAction({
         ...content,
         activeThreadIsManagedWorktree:
           Boolean(content.activeThreadIsManagedWorktree) || activeThreadIsManagedWorktree,
-        clockAutomation: clockAutomation ?? content.clockAutomation ?? null,
+        heartbeats: heartbeats ?? content.heartbeats,
         // Header actions close the popover before navigating away from it.
         actions: { ...content.actions, ...actions },
       },
-    [actions, activeThreadIsManagedWorktree, content, clockAutomation],
+    [actions, activeThreadIsManagedWorktree, content, heartbeats],
   );
 
   if (mode === "hidden") return null;

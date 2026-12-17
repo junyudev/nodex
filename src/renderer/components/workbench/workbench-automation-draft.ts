@@ -52,6 +52,23 @@ export function workbenchAutomationClockTrigger(
   return { kind: "clock", rrule, timezone: localTimezone() };
 }
 
+/** Another heartbeat for a chat, on that chat's Agent, at the default time until the person sets it. */
+export function newHeartbeatCreateInput(
+  targetSessionId: string,
+  backendBinding?: AgentBackendBinding,
+): AutomationCreateInput {
+  return {
+    kind: "heartbeat",
+    targetSessionId,
+    ...(backendBinding ? { backendBinding } : {}),
+    name: "",
+    prompt: "",
+    model: null,
+    reasoningEffort: null,
+    trigger: workbenchAutomationClockTrigger(),
+  };
+}
+
 export function defaultWorkbenchAutomationTrigger(
   kind: WorkbenchAutomationTriggerDraft["kind"],
 ): WorkbenchAutomationTriggerDraft {

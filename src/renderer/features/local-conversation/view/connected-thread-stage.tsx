@@ -19,6 +19,7 @@ import { appScope, useScopeHandle } from "@/lib/maitai";
 import { RouteScope } from "@/lib/workbench-ui-scopes";
 import { openModal } from "@/lib/modal-registry";
 import { useBackgroundSubagentRows } from "../use-background-subagent-rows";
+import { NO_HEARTBEATS } from "../projection/thread-summary-panel-automation-model";
 import {
   ConversationImageInputContext,
   resolveConversationImageInput,
@@ -1710,7 +1711,7 @@ function ConnectedThreadStageContent({
       knownConversationsById,
       sideChatRows: input.summarySideChatRows ?? [],
       browserRows: input.summaryBrowserRows ?? [],
-      clockAutomation: input.summaryAutomation ?? null,
+      heartbeats: input.summaryHeartbeats ?? NO_HEARTBEATS,
       computerUsePip: input.summaryComputerUsePip ?? null,
       executionLocation:
         activeThreadId && (!runtimeSession || runtimeLocation)
@@ -1745,7 +1746,7 @@ function ConnectedThreadStageContent({
       childMemberships,
       input.summaryComputerUsePip,
       input.summaryBrowserRows,
-      input.summaryAutomation,
+      input.summaryHeartbeats,
       input.summarySideChatRows,
       knownConversationsById,
       cwd,

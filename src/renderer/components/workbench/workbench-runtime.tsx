@@ -4319,6 +4319,10 @@ export function WorkbenchRuntime({
     setPanelCollapsed: setActivePanelCollapsed,
     openAutomationSidePanel,
     openAutomations,
+    setAutomationStatus: async (automationId, status) => {
+      const task = automations.tasks.find((candidate) => candidate.id === automationId);
+      if (task) await automations.setTaskStatus(task, status);
+    },
     openProcessOutput: openProcessOutputInCurrentSession,
     openProcessManager: () => {
       setProcessManagerOpen(true);
@@ -4352,7 +4356,7 @@ export function WorkbenchRuntime({
     pinnedOpen: threadSummaryPanelPinnedOpen,
     sideChatTabs: activeSession ? (sideChatTabsBySession[activeSession.id] ?? []) : [],
     previewTabsByPanel,
-    clockAutomations: automations.tasks,
+    automations: automations.tasks,
     commands: threadSummaryCommands,
   });
   const {
@@ -4362,7 +4366,7 @@ export function WorkbenchRuntime({
     contentShift: threadSummaryPanelContentShift,
     sideChatRows: threadSummarySideChatRows,
     browserRows: threadSummaryBrowserRows,
-    clockAutomation: threadSummaryAutomation,
+    heartbeats: threadSummaryHeartbeats,
     onOpenSideChatRow: openSummarySideChatRow,
     onOpenBrowserRow: openSummaryBrowserRow,
     onOpenAutomation: openSummaryAutomation,
@@ -6855,12 +6859,14 @@ export function WorkbenchRuntime({
           summaryPanelContentShift: threadSummaryPanelContentShift,
           summarySideChatRows: threadSummarySideChatRows,
           summaryBrowserRows: threadSummaryBrowserRows,
-          summaryAutomation: threadSummaryAutomation,
+          summaryHeartbeats: threadSummaryHeartbeats,
           summaryComputerUsePip: threadSummary.summaryComputerUsePip,
           onOpenSummarySideChatRow: openSummarySideChatRow,
           onLoadMoreSummarySideChats: threadSummary.onLoadMoreSideChats,
           onOpenSummaryBrowserRow: openSummaryBrowserRow,
           onOpenSummaryAutomation: openSummaryAutomation,
+          onAddSummaryHeartbeat: threadSummary.onAddHeartbeat,
+          onSetSummaryAutomationStatus: threadSummary.onSetAutomationStatus,
           onOpenProcessManager: openSummaryProcessManager,
           onOpenBackgroundTerminalOutput: openSummaryBackgroundTerminalOutput,
           onToggleSummaryComputerUsePip: threadSummary.onToggleSummaryComputerUsePip,

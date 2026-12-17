@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vite-plus/test";
 import type { Automation } from "@/lib/types";
 import { sideChatTabsToReopen } from "@/lib/side-chat-selection";
-import { buildThreadSummaryPanelAutomationRow } from "./thread-summary-panel-automation-model";
+import { buildThreadSummaryPanelHeartbeatRows } from "./thread-summary-panel-automation-model";
 import {
   buildThreadSummaryPanelBrowserRow,
   buildThreadSummaryPanelBrowserRows,
@@ -66,65 +66,82 @@ describe("thread summary panel automation model", () => {
     };
   }
 
-  describe("thread summary clock Automation projection", () => {
-    test("selects the first active heartbeat automation for the current thread", () => {
-      const row = buildThreadSummaryPanelAutomationRow({
-        automations: [
-          automation({ id: "paused", status: "PAUSED" }),
-          automation({ id: "cron", kind: "cron" }),
-          automation({ id: "wrong-thread", targetSessionId: "thread-2" }),
-          automation({ id: "first-match", name: "First match" }),
-          automation({ id: "second-match", name: "Second match" }),
-        ],
+  describe("thread summary heartbeat projection", () => {
+    const rows = (automations: Automation[]) =>
+      buildThreadSummaryPanelHeartbeatRows({
+        automations,
         sessionId: "thread-1",
+        memberId: "member-owner",
         now: new Date(2026, 6, 8, 8, 0),
       });
 
-      expect(row?.id).toBe("first-match");
-      expect(row?.name).toBe("First match");
-      expect(row?.scheduleSummary).toBe("Daily");
-      expect(row?.nextRunLabel).toBe("today at 9:30 AM");
+    test("lists every heartbeat of the chat in the order they were added", () => {
+      const daily = (hour: number, minute = 0) => ({
+        ...clockTrigger,
+        rrule: `FREQ=DAILY;BYHOUR=${hour};BYMINUTE=${minute}`,
+        nextRunAt: new Date(2026, 6, 8, hour, minute).getTime(),
+      });
+      const listed = rows([
+        automation({ id: "evening", name: "Evening review", trigger: daily(21, 30), createdAt: 3 }),
+        automation({ id: "cron", kind: "cron" }),
+        automation({ id: "elsewhere", targetSessionId: "thread-2" }),
+        automation({
+          id: "midday",
+          name: "Midday check",
+          status: "PAUSED",
+          trigger: daily(13),
+          createdAt: 2,
+        }),
+        automation({ id: "morning", name: "Morning plan", trigger: daily(8, 30), createdAt: 1 }),
+        automation({ id: "deleted", status: "DELETED" }),
+      ]);
+
+      // The order stays put as heartbeats beat and pause, so rows never move under the pointer.
+      expect(listed.map((row) => row.id)).toEqual(["morning", "midday", "evening"]);
+      expect(listed[0]).toMatchObject({
+        name: "Morning plan",
+        scheduleSummary: "Daily at 8:30 AM",
+        nextRunLabel: "today at 8:30 AM",
+        paused: false,
+      });
+      // A paused heartbeat has no next beat to promise.
+      expect(listed[1]).toMatchObject({ paused: true, nextRunLabel: null });
     });
 
-    test("returns null when the current thread has no active heartbeat automation", () => {
-      const row = buildThreadSummaryPanelAutomationRow({
-        automations: [
-          automation({ id: "paused", status: "PAUSED" }),
-          automation({ id: "cron", kind: "cron" }),
-          automation({ id: "wrong-thread", targetSessionId: "thread-2" }),
-        ],
-        sessionId: "thread-1",
-        now: new Date(2026, 6, 8, 8, 0),
-      });
+    test("lets the reader pause only heartbeats they may change", () => {
+      const [own, shared, othersRun] = rows([
+        automation({ id: "a-own", name: "a" }),
+        automation({ id: "b-shared", name: "b", ownerMemberId: "member-other", mode: "ask_first" }),
+        automation({ id: "c-run", name: "c", ownerMemberId: "member-other", mode: "run" }),
+      ]);
 
-      expect(row).toBe(null);
+      expect([own?.canChangeStatus, shared?.canChangeStatus, othersRun?.canChangeStatus]).toEqual([
+        true,
+        true,
+        false,
+      ]);
     });
 
-    test("summarizes common heartbeat schedules and falls back for custom rules", () => {
-      const weekday = buildThreadSummaryPanelAutomationRow({
-        automations: [
-          automation({
-            trigger: { ...clockTrigger, rrule: "RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR" },
-          }),
-        ],
-        sessionId: "thread-1",
-        now: new Date(2026, 6, 7, 8, 0),
-      });
-      const custom = buildThreadSummaryPanelAutomationRow({
-        automations: [
-          automation({
-            id: "custom",
-            trigger: { ...clockTrigger, rrule: "FREQ=HOURLY", nextRunAt: null },
-          }),
-        ],
-        sessionId: "thread-1",
-        now: new Date(2026, 6, 7, 8, 0),
-      });
+    test("names schedules as the Automations list does", () => {
+      const [interval] = rows([
+        automation({
+          trigger: { ...clockTrigger, rrule: "FREQ=MINUTELY;INTERVAL=30", nextRunAt: null },
+        }),
+      ]);
+      const [weekday] = rows([
+        automation({
+          trigger: {
+            ...clockTrigger,
+            rrule: "RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;BYHOUR=9;BYMINUTE=30",
+            nextRunAt: new Date(2026, 6, 9, 9, 30).getTime(),
+          },
+        }),
+      ]);
 
-      expect(weekday?.scheduleSummary).toBe("Every weekday");
+      expect(interval?.scheduleSummary).toBe("Every 30 minutes");
+      expect(interval?.nextRunLabel).toBeNull();
+      expect(weekday?.scheduleSummary).toBe("Weekdays at 9:30 AM");
       expect(weekday?.nextRunLabel).toBe("tomorrow at 9:30 AM");
-      expect(custom?.scheduleSummary).toBe("Custom schedule");
-      expect(custom?.nextRunLabel).toBe("No upcoming run");
     });
   });
 });
@@ -363,7 +380,7 @@ describe("thread summary panel section model", () => {
     test("keeps the Codex summary section order and gates empty optional sections", () => {
       const kinds = sectionKinds({
         activeThreadId: "thread-1",
-        hasAutomation: true,
+        heartbeatCount: 2,
         hasEnvironment: true,
         hasPlan: true,
         outputCount: 2,
@@ -386,7 +403,7 @@ describe("thread summary panel section model", () => {
     test("shows deliverables alongside the Git environment summary", () => {
       const sections = buildThreadSummaryPanelSectionModel({
         activeThreadId: "thread-1",
-        hasAutomation: false,
+        heartbeatCount: 0,
         hasEnvironment: true,
         hasPlan: false,
         outputCount: 1,
@@ -405,7 +422,7 @@ describe("thread summary panel section model", () => {
     test("hides the Environment section when no git environment summary is available", () => {
       const sections = buildThreadSummaryPanelSectionModel({
         activeThreadId: "thread-1",
-        hasAutomation: false,
+        heartbeatCount: 0,
         hasEnvironment: false,
         hasPlan: false,
         outputCount: 1,
@@ -424,7 +441,7 @@ describe("thread summary panel section model", () => {
     test("marks completed non-inline subagents for auto-collapse", () => {
       const sections = buildThreadSummaryPanelSectionModel({
         activeThreadId: "thread-1",
-        hasAutomation: false,
+        heartbeatCount: 0,
         hasEnvironment: false,
         hasPlan: false,
         outputCount: 0,
@@ -447,7 +464,7 @@ describe("thread summary panel section model", () => {
     test("hides the Subagents header count when inline activity owns the compact summary", () => {
       const sections = buildThreadSummaryPanelSectionModel({
         activeThreadId: "thread-1",
-        hasAutomation: false,
+        heartbeatCount: 0,
         hasEnvironment: false,
         hasPlan: false,
         outputCount: 0,
@@ -470,7 +487,7 @@ describe("thread summary panel section model", () => {
     test("keeps Sources and blank-thread hint as explicit model entries", () => {
       const sections = buildThreadSummaryPanelSectionModel({
         activeThreadId: null,
-        hasAutomation: false,
+        heartbeatCount: 0,
         hasEnvironment: false,
         hasPlan: false,
         outputCount: 0,

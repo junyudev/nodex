@@ -21,6 +21,8 @@ export function composeNativeThreadStageActions(
     onOpenVoiceSettings: host.onOpenVoiceSettings,
     onOpenSummaryBrowserRow: host.onOpenSummaryBrowserRow,
     onOpenSummaryAutomation: host.onOpenSummaryAutomation,
+    onAddSummaryHeartbeat: host.onAddSummaryHeartbeat,
+    onSetSummaryAutomationStatus: host.onSetSummaryAutomationStatus,
     onOpenSummaryGitReview: host.onOpenSummaryGitReview,
     onOpenProcessManager: host.onOpenProcessManager,
     onOpenBackgroundTerminalOutput: host.onOpenBackgroundTerminalOutput,

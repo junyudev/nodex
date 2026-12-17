@@ -31,7 +31,8 @@ export interface ThreadSummaryPanelSectionModel {
 
 export interface ThreadSummaryPanelSectionModelInput {
   activeThreadId: string | null;
-  hasAutomation: boolean;
+  /** Heartbeats that continue this chat. */
+  heartbeatCount: number;
   hasEnvironment: boolean;
   /** A chat in no Project shows the Chat folder it works in. */
   hasFolder?: boolean;
@@ -96,7 +97,7 @@ export function buildThreadSummaryPanelSectionModel(
   input: ThreadSummaryPanelSectionModelInput,
 ): ThreadSummaryPanelSectionModel[] {
   const sections: Array<ThreadSummaryPanelSectionModel | null> = [
-    input.hasAutomation
+    input.heartbeatCount > 0
       ? {
           kind: "automations",
           sectionKey: "automation",

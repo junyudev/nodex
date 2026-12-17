@@ -29,7 +29,8 @@ import { useAutomations } from "./use-automations";
 export interface AutomationSidePanelProps {
   readonly automationId?: string | null;
   readonly createInput?: AutomationCreateInput | null;
-  /** `open` edits a saved task; the suggested modes review an Agent's proposal before saving it. */
+  /** `open` edits a saved task; the suggested modes review a draft before it is saved: an Agent's
+   * proposal, or a heartbeat a person adds from a chat's summary. */
   readonly mode?: "open" | "suggested-create" | "suggested-update";
   readonly projects: readonly Project[];
   readonly chats: readonly AutomationChatOption[];
