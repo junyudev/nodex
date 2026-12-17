@@ -89,6 +89,10 @@ overrides:
   "@tiptap/extension-floating-menu": 3.33.1
   rollup: 4.62.0
   sass: 1.101.0
+  # Keep every semver major on the release with bounded range parsing.
+  "semver@^5": 5.7.3
+  "semver@^6": 6.3.2
+  "semver@^7": 7.8.6
   # node-gyp streams checksummed headers through tar's input option.
   "node-gyp@12.4.0>tar": 8.0.5
   "node-gyp@13.1.0>tar": 8.0.5
