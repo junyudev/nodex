@@ -108,7 +108,7 @@ import {
   readExecution,
   waitExecution,
   readExecutionItemIds,
-  readLatestActivity,
+  readThreadNow,
 } from "./ExecutionRead.ts";
 import { EffectOutboxV2 } from "../orchestration-v2/EffectOutbox.ts";
 import { readDesktopToolSkills } from "../desktopTools/Skills.ts";
@@ -724,7 +724,7 @@ const AgentRequest = Schema.Union([
       ).check(Schema.isMaxLength(100)),
     }),
   ),
-  request("thread.latest-activity", Schema.Struct({ threadId: ThreadId })),
+  request("thread.now", Schema.Struct({ threadId: ThreadId })),
   request("thread.progress", Schema.Struct({ threadId: ThreadId, runId: Schema.optional(RunId) })),
   request(
     "thread.read-details",
@@ -2220,8 +2220,8 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
           Effect.provideService(Orchestrator.OrchestratorV2, orchestrator),
           Effect.provideService(EffectOutboxV2, effectOutbox),
         );
-      case "thread.latest-activity":
-        return yield* readLatestActivity(input.input.threadId).pipe(
+      case "thread.now":
+        return yield* readThreadNow(input.input.threadId).pipe(
           Effect.provideService(SqlClient.SqlClient, sql),
         );
       case "thread.progress": {

@@ -110,16 +110,61 @@ export interface AgentThreadExecution {
   readonly revision: string;
 }
 
-/** What a thread did last, for the reader to phrase in its own language. */
-export type AgentThreadActivityAction = "read" | "run" | "edit" | "call" | "search" | "reply";
+/** An action a thread can be in the middle of, for the reader to phrase in its own language. */
+export type AgentThreadAction =
+  | "read"
+  | "run"
+  | "edit"
+  | "call"
+  | "search"
+  | "delegate"
+  | "compact";
 
-export interface AgentThreadLatestActivity {
-  readonly kind: AgentTurnItem["type"];
-  readonly status: AgentTurnItem["status"];
-  readonly updatedAt: string;
-  readonly action: AgentThreadActivityAction;
-  /** The command, path, tool, query or reply excerpt, at most 140 characters; never a body. */
-  readonly detail: string;
+/**
+ * What a thread is doing at this moment of its latest Run. An action is a tool call still under
+ * way, or a subagent it delegated to that is still at work while it has done nothing since;
+ * between actions the thread thinks, and its latest summarized Thought may name what about. A Run
+ * that has ended its Turn while delegated or background work goes on is waiting.
+ */
+export type AgentThreadDoing =
+  | {
+      readonly kind: "action";
+      readonly action: AgentThreadAction;
+      /** The command, path, tool, query or subagent it acts on, at most 140 characters. */
+      readonly detail: string | null;
+      /** When the action began, for its elapsed time. */
+      readonly startedAt: string | null;
+    }
+  | {
+      readonly kind: "thinking";
+      /** The latest heading of its summarized Thought, as inline Markdown; null for prose. */
+      readonly heading: string | null;
+    }
+  | { readonly kind: "writing" }
+  | { readonly kind: "waiting" };
+
+/**
+ * Where one thread's own work stands now, for a person glancing at it from above: its latest
+ * words, what it is doing this moment and how far the plan it keeps has come, all from its
+ * latest Run that has begun. Every text is a bounded excerpt, never a body: no command output,
+ * tool arguments, diffs or thinking prose cross this boundary.
+ */
+export interface AgentThreadNow {
+  /**
+   * The Run's latest message with words in it, commentary or answer, as it streams. Markdown from
+   * its start, at most 320 characters; a longer message is cut and ends in `…`.
+   */
+  readonly said: { readonly itemId: string; readonly text: string } | null;
+  /** Null once the Run has ended. */
+  readonly doing: AgentThreadDoing | null;
+  /** The to-do list the Run keeps while steps remain: steps done, all steps and the current one. */
+  readonly plan: {
+    readonly done: number;
+    readonly total: number;
+    readonly step: string | null;
+  } | null;
+  /** Why the Run failed, in the provider's words, at most 140 characters. */
+  readonly failure: string | null;
 }
 
 export interface AgentThreadProgress {
@@ -1005,9 +1050,9 @@ export interface AgentRuntimeOperations
     };
     readonly output: { readonly acknowledged: number };
   };
-  readonly "thread.latest-activity": {
+  readonly "thread.now": {
     readonly input: { readonly threadId: string };
-    readonly output: AgentThreadLatestActivity | null;
+    readonly output: AgentThreadNow | null;
   };
   readonly "thread.progress": {
     readonly input: { readonly threadId: string; readonly runId?: string };

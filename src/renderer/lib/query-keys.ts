@@ -34,8 +34,9 @@ export const queryKeys = {
   providerKeyUsage: () => spaceQueryKey(["providerKeyUsage"] as const),
   /** Agent command lines found on this computer. */
   agentRuntime: {
-    latestActivity: (threadId: string | null) =>
-      spaceQueryKey(["agentRuntime", "latestActivity", threadId] as const),
+    /** Following a thread's work and reading it once it ends are separate reads. */
+    threadNow: (threadId: string | null, follow: boolean) =>
+      spaceQueryKey(["agentRuntime", "threadNow", threadId, follow] as const),
     providers: () => spaceQueryKey(["agentRuntime", "providers"] as const),
     creditWork: () => spaceQueryKey(["agentRuntime", "creditWork"] as const),
     subscriptionUsage: () => spaceQueryKey(["agentRuntime", "subscriptionUsage"] as const),

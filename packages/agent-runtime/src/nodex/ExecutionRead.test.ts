@@ -31,10 +31,11 @@ import { encodeTextChunk } from "../orchestration-v2/turnItemStorage.ts";
 import * as Outbox from "../orchestration-v2/EffectOutbox.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import {
-  activitySummary,
+  messageHead,
   readExecution,
   readExecutionItemIds,
-  readLatestActivity,
+  readThreadNow,
+  thoughtHeading,
   waitExecution,
 } from "./ExecutionRead.ts";
 import { readSessionDetails } from "../orchestration-v2/SessionReadDetails.ts";
@@ -298,111 +299,149 @@ it.effect(
     }).pipe(Effect.provide(layer)),
 );
 
-/** A latest activity the test expects to exist. */
+/** A read the test expects to exist. */
 const unwrap = <A>(value: A | null): A => {
   assert.isNotNull(value);
   return value as A;
 };
 
-it("names an activity's action and bounds its subject without splitting Unicode characters", () => {
-  const command = {
-    kind: "command_execution",
-    subject: " vp   run\ntypecheck ",
-    readPath: null,
-  } as const;
-  assert.deepEqual(activitySummary(command), { action: "run", detail: "vp run typecheck" });
-  assert.deepEqual(activitySummary({ ...command, readPath: "docs/README.md" }), {
-    action: "read",
-    detail: "docs/README.md",
-  });
-  assert.isNull(activitySummary({ ...command, subject: "  " }));
-  assert.deepEqual(
-    activitySummary({ ...command, kind: "assistant_message", subject: "🌳".repeat(141) }),
-    {
-      action: "reply",
-      detail: "…" + "🌳".repeat(139),
-    },
-  );
+it("bounds a message from its start and names only a Thought's whole heading lines", () => {
+  assert.equal(messageHead("\n  **Checking** the build  \n"), "**Checking** the build");
+  assert.isNull(messageHead(" \n "));
+  assert.equal(messageHead("🌳".repeat(321)), "🌳".repeat(319) + "…");
+  const thought = "**Reading the sc\n**Weighing the migration**\n\nI should check the rewind path.";
+  assert.equal(thoughtHeading(thought, false), "Weighing the migration");
+  // A window that starts mid-line never names the heading it cut into.
+  assert.isNull(thoughtHeading("ration options**\n\nprose", true));
+  assert.isNull(thoughtHeading("Prose thinking never becomes a status line.", false));
 });
 
 it.effect(
-  "reads only the selected thread's latest display fields and falls back to its reply",
+  "says what a thread's latest begun Run says and does, without bodies, prose or output",
   () =>
     Effect.gen(function* () {
       const { put } = yield* setup;
-      yield* put("run:live", 1, "running");
+      yield* put("run:old", 1, "completed");
+      yield* put("run:live", 2, "running");
+      yield* put("run:next", 3, "queued");
       const sql = yield* SqlClient.SqlClient;
-      const insert = (ordinal: number, type: string, payload: object) =>
-        sql`INSERT INTO orchestration_v2_projection_turn_items(turn_item_id,thread_id,run_id,ordinal,type,status,updated_at,payload_json)
-        VALUES(${"item:" + ordinal},${threadId},'run:live',${ordinal},${type},'completed','2026-10-27',${JSON.stringify(payload)})`;
-      yield* insert(1, "assistant_message", { text: "Checking the build" });
-      yield* insert(2, "file_change", { changes: [{ path: "src/foo.ts", diff: "private" }] });
-      assert.deepInclude(unwrap(yield* readLatestActivity(threadId)), {
-        action: "edit",
-        detail: "src/foo.ts",
-      });
-      yield* insert(3, "dynamic_tool", {
-        mcpToolCall: { server: "files", tool: "list", arguments: "private" },
+      let ordinal = 0;
+      const insert = (runId: string, type: string, status: string, payload: object) => {
+        ordinal += 1;
+        return sql`INSERT INTO orchestration_v2_projection_turn_items(turn_item_id,thread_id,run_id,ordinal,type,status,updated_at,payload_json)
+        VALUES(${`item:${ordinal}`},${threadId},${runId},${ordinal},${type},${status},'2026-10-27',${JSON.stringify(payload)})`;
+      };
+      yield* insert("run:old", "assistant_message", "completed", { text: "Done before" });
+      yield* insert("run:live", "assistant_message", "completed", { text: "Checking the build" });
+      yield* insert("run:live", "command_execution", "running", {
+        input: "vp   run typecheck",
         output: "private",
+        startedAt: "2026-10-27T10:00:00.000Z",
       });
-      assert.deepEqual(yield* readLatestActivity(threadId), {
-        kind: "dynamic_tool",
-        status: "completed",
-        updatedAt: "2026-10-27",
-        action: "call",
-        detail: "files.list",
+      assert.deepEqual(yield* readThreadNow(threadId), {
+        said: { itemId: "item:2", text: "Checking the build" },
+        doing: {
+          kind: "action",
+          action: "run",
+          detail: "vp run typecheck",
+          startedAt: "2026-10-27T10:00:00.000Z",
+        },
+        plan: null,
+        failure: null,
       });
-      yield* insert(4, "web_search", { action: { query: "SQLite" } });
-      yield* insert(5, "reasoning", { text: "private" });
-      assert.deepInclude(unwrap(yield* readLatestActivity(threadId)), {
-        action: "search",
-        detail: "SQLite",
+
+      // Between actions it thinks about its latest Thought, named only by a heading.
+      yield* sql`UPDATE orchestration_v2_projection_turn_items SET status = 'completed'
+        WHERE type = 'command_execution'`;
+      yield* insert("run:live", "reasoning", "completed", {
+        text: "**Weighing the migration**\n\nThe private reasoning.",
       });
-      yield* insert(6, "dynamic_tool", { input: "private", output: "private" });
-      assert.deepEqual(yield* readLatestActivity(threadId), {
-        kind: "assistant_message",
-        status: "completed",
-        updatedAt: "2026-10-27",
-        action: "reply",
-        detail: "Checking the build",
+      yield* insert("run:live", "file_change", "completed", {
+        changes: [{ path: "src/foo.ts", diff: "private" }],
       });
-      assert.isNull(yield* readLatestActivity(ThreadId.make("thread:other")));
+      assert.deepEqual(unwrap(yield* readThreadNow(threadId)).doing, {
+        kind: "thinking",
+        heading: "Weighing the migration",
+      });
+      yield* insert("run:live", "reasoning", "completed", { text: "Prose that stays private." });
+      assert.deepEqual(unwrap(yield* readThreadNow(threadId)).doing, {
+        kind: "thinking",
+        heading: null,
+      });
+
+      // The plan it keeps in this Run, and the subagent it delegated to by name.
+      yield* sql`INSERT INTO orchestration_v2_projection_plans(plan_id,thread_id,run_id,node_id,kind,status,payload_json)
+        VALUES('plan:old',${threadId},'run:old','node:plan','todo_list','active',${JSON.stringify({ steps: [{ text: "Stale", status: "running" }] })}),
+          ('plan:live',${threadId},'run:live','node:plan','todo_list','active',${JSON.stringify({
+            steps: [
+              { id: "1", text: "Read the schema", status: "completed" },
+              { id: "2", text: "Rewrite  the rewind path", status: "running" },
+              { id: "3", text: "Add a regression test", status: "pending" },
+            ],
+          })})`;
+      yield* sql`INSERT INTO orchestration_v2_projection_subagents(subagent_id,thread_id,run_id,parent_node_id,provider,origin,status,updated_at,payload_json)
+        VALUES('subagent:review',${threadId},'run:live','node:root','codex','app_owned','running','2026-10-27',${JSON.stringify({ title: "Review the migration", prompt: "private" })})`;
+      yield* insert("run:live", "subagent", "running", {
+        subagentId: "subagent:review",
+        prompt: "private",
+      });
+      assert.deepInclude(unwrap(yield* readThreadNow(threadId)), {
+        doing: {
+          kind: "action",
+          action: "delegate",
+          detail: "Review the migration",
+          startedAt: null,
+        },
+        plan: { done: 1, total: 3, step: "Rewrite the rewind path" },
+      });
+
+      yield* put("run:live", 2, "waiting");
+      assert.deepEqual(unwrap(yield* readThreadNow(threadId)).doing, { kind: "waiting" });
+      yield* insert("run:live", "error", "failed", { failure: { message: "Rate   limited" } });
+      yield* put("run:live", 2, "failed");
+      assert.deepEqual(yield* readThreadNow(threadId), {
+        said: { itemId: "item:2", text: "Checking the build" },
+        doing: null,
+        plan: null,
+        failure: "Rate limited",
+      });
+      assert.isNull(yield* readThreadNow(ThreadId.make("thread:other")));
     }).pipe(Effect.provide(layer)),
 );
 
-it.effect("shows the latest words across streamed chunks and after the reply settles", () =>
+it.effect("reads a streaming message from its start and a streaming Thought from its end", () =>
   Effect.gen(function* () {
     const { put } = yield* setup;
     yield* put("run:live", 1, "running");
     const sql = yield* SqlClient.SqlClient;
-    const chunks = [
-      "opening ".repeat(1000),
-      ...Array<string>(150).fill("🌳"),
-      '\n"done" ',
-      "\ud83c",
-      "\udf33",
-    ];
+    // A character split across chunks stays escaped until both halves are joined.
+    const chunks = ["Opening words ", "\ud83c", "\udf33", ...Array<string>(400).fill("🌳")];
     const reply = chunks.join("");
     yield* sql`INSERT INTO orchestration_v2_projection_turn_items
       (turn_item_id,thread_id,run_id,ordinal,type,status,updated_at,payload_json,text_length)
       VALUES ('reply',${threadId},'run:live',1,'assistant_message','running','2026-10-27','{"text":""}',${reply.length})`;
     yield* sql`INSERT INTO orchestration_v2_projection_turn_item_text_chunks
       SELECT ${threadId}, 'reply', key, value FROM json_each(${JSON.stringify(chunks.map(encodeTextChunk))})`;
-    // A revision outside the tail must never be decoded.
+    // A revision past what the head needs must never be decoded.
     yield* sql`UPDATE orchestration_v2_projection_turn_item_text_chunks
-      SET text_json = ${'"'.repeat(1000)} WHERE item_id = 'reply' AND revision = 0`;
-    const expected = { action: "reply" as const, detail: "…" + "🌳".repeat(130) + ' "done" 🌳' };
-    assert.deepInclude(unwrap(yield* readLatestActivity(threadId)), expected);
+      SET text_json = ${'"'.repeat(1000)} WHERE item_id = 'reply' AND revision = 401`;
+    assert.deepEqual(yield* readThreadNow(threadId), {
+      said: { itemId: "reply", text: "Opening words " + "🌳".repeat(305) + "…" },
+      doing: { kind: "writing" },
+      plan: null,
+      failure: null,
+    });
+
+    const thought = ["Private opening.\n", "**Checking the rew", "ind path**\n\nMore prose"];
+    const length = thought.join("").length;
     yield* sql`INSERT INTO orchestration_v2_projection_turn_items
-      (turn_item_id,thread_id,run_id,ordinal,type,status,updated_at,payload_json)
-      VALUES ('tool',${threadId},'run:live',2,'dynamic_tool','running','2026-10-27','{}')`;
-    assert.deepInclude(unwrap(yield* readLatestActivity(threadId)), expected);
-    yield* sql`UPDATE orchestration_v2_projection_turn_items
-      SET status = 'completed', text_length = NULL, payload_json = ${JSON.stringify({ text: reply })}
-      WHERE turn_item_id = 'reply'`;
-    assert.deepInclude(unwrap(yield* readLatestActivity(threadId)), {
-      ...expected,
-      status: "completed",
+      (turn_item_id,thread_id,run_id,ordinal,type,status,updated_at,payload_json,text_length)
+      VALUES ('thought',${threadId},'run:live',2,'reasoning','running','2026-10-27','{"text":""}',${length})`;
+    yield* sql`INSERT INTO orchestration_v2_projection_turn_item_text_chunks
+      SELECT ${threadId}, 'thought', key, value FROM json_each(${JSON.stringify(thought.map(encodeTextChunk))})`;
+    assert.deepEqual(unwrap(yield* readThreadNow(threadId)).doing, {
+      kind: "thinking",
+      heading: "Checking the rewind path",
     });
   }).pipe(Effect.provide(layer)),
 );

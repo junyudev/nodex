@@ -1,5 +1,10 @@
 import { createHash } from "node:crypto";
-import { ThreadId, type RunId, type OrchestrationV2Run } from "@nodex/runtime-contracts";
+import {
+  ThreadId,
+  type RunId,
+  type OrchestrationV2PlanStep,
+  type OrchestrationV2Run,
+} from "@nodex/runtime-contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -10,10 +15,13 @@ import { readOnly } from "@nodex/runtime-shared/nodeSqliteClient";
 import { EffectOutboxV2 } from "../orchestration-v2/EffectOutbox.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import type {
-  AgentThreadActivityAction,
+  AgentThreadAction,
+  AgentThreadDoing,
   AgentThreadExecution,
-  AgentThreadLatestActivity,
+  AgentThreadNow,
+  AgentTurnItem,
 } from "./Interface.ts";
+import { thoughtHeadingSources } from "../../../../src/shared/thought-heading.ts";
 import { readSessionAttention } from "../orchestration-v2/SessionAttention.ts";
 import * as PlanLiterals from "../persistence/PlanLiterals.ts";
 
@@ -206,125 +214,225 @@ export const readExecutionItemIds = Effect.fn("Runtime.readExecutionItemIds")(fu
   );
 });
 
-const LINE_LENGTH = 140;
-const REPLY_WINDOW = 512;
+const DETAIL_LENGTH = 140;
+const SAID_LENGTH = 320;
+/** Twice what a message shows, so whitespace and Markdown it sheds never leave it short. */
+const SAID_WINDOW = 2 * SAID_LENGTH;
+/** A summarized Thought's latest heading sits near its end, so only its end is read. */
+const THOUGHT_WINDOW = 1024;
 
-type ActivityRow = Pick<AgentThreadLatestActivity, "kind" | "status" | "updatedAt"> & {
-  readonly itemId: string;
-  readonly textLength: number | null;
-  readonly subject: string | null;
-  readonly readPath: string | null;
+/** One line, its whitespace collapsed, bounded without splitting a Unicode character. */
+const subjectLine = (value: string | null | undefined): string | null => {
+  const line = value?.trim().replace(/\s+/gu, " ");
+  if (!line) return null;
+  const chars = Array.from(line);
+  return chars.length > DETAIL_LENGTH ? chars.slice(0, DETAIL_LENGTH - 1).join("") + "…" : line;
+};
+
+/** The start of a message, as Markdown, bounded without splitting a Unicode character. */
+export const messageHead = (text: string): string | null => {
+  const head = text.trimStart();
+  if (!head.trim()) return null;
+  const chars = Array.from(head);
+  return chars.length > SAID_LENGTH
+    ? chars
+        .slice(0, SAID_LENGTH - 1)
+        .join("")
+        .trimEnd() + "…"
+    : head.trimEnd();
 };
 
 /**
- * What an activity row says, as an action and the bounded subject it acted on. Readers phrase it
- * in their own language; a thread's words never cross this boundary beyond the excerpt.
+ * The latest heading in the end of a Thought. A window that starts mid-line may start inside a
+ * heading, so a cut window skips its first line.
  */
-export function activitySummary({
-  kind,
-  subject,
-  readPath,
-  truncated = false,
-}: Pick<ActivityRow, "kind" | "subject" | "readPath"> & { truncated?: boolean }): Pick<
-  AgentThreadLatestActivity,
-  "action" | "detail"
-> | null {
-  const reading = kind === "command_execution" && readPath;
-  const detail = (reading || subject)?.trim().replace(/\s+/gu, " ");
-  if (!detail) return null;
-  const action: AgentThreadActivityAction =
-    kind === "assistant_message"
-      ? "reply"
-      : reading
-        ? "read"
-        : kind === "command_execution"
-          ? "run"
-          : kind === "file_change"
-            ? "edit"
-            : kind === "dynamic_tool"
-              ? "call"
-              : "search";
-  const chars = Array.from(detail);
-  if (action === "reply" && (truncated || chars.length > LINE_LENGTH))
-    return { action, detail: "…" + chars.slice(1 - LINE_LENGTH).join("") };
-  return {
-    action,
-    detail: chars.length > LINE_LENGTH ? chars.slice(0, LINE_LENGTH - 1).join("") + "…" : detail,
-  };
-}
+export const thoughtHeading = (text: string, cut: boolean): string | null => {
+  const lineBreak = text.search(/[\r\n]/u);
+  const source = !cut ? text : lineBreak < 0 ? "" : text.slice(lineBreak + 1);
+  for (const heading of thoughtHeadingSources(source)) {
+    const line = subjectLine(heading);
+    if (line) return line;
+  }
+  return null;
+};
 
-/** One thread's own work, without inherited history, command output, tool arguments or diffs. */
-export const readLatestActivity = Effect.fn("Runtime.readLatestActivity")(function* (
-  threadId: ThreadId,
-) {
+const ACTIONS = {
+  command_execution: "run",
+  file_change: "edit",
+  dynamic_tool: "call",
+  file_search: "search",
+  web_search: "search",
+  subagent: "delegate",
+  compaction: "compact",
+} as const satisfies Partial<Record<AgentTurnItem["type"], AgentThreadAction>>;
+
+type TextRow = {
+  readonly itemId: string;
+  readonly textLength: number | null;
+  /** The bounded window of a settled item's text; a streaming item's text is in chunks. */
+  readonly text: string | null;
+};
+
+type DoingRow = {
+  readonly kind: AgentTurnItem["type"];
+  /** Set while a message streams. */
+  readonly textLength: number | null;
+  readonly status: AgentTurnItem["status"];
+  readonly startedAt: string | null;
+  readonly readPath: string | null;
+  readonly subject: string | null;
+};
+
+const isActionKind = (kind: AgentTurnItem["type"]): kind is keyof typeof ACTIONS => kind in ACTIONS;
+
+/**
+ * Where one thread's own work stands, from its latest Run that has begun: the Run's latest words,
+ * the action under way or the Thought between actions, the to-do list it keeps and why it failed.
+ * A handful of indexed point reads; only bounded windows of text are ever decoded.
+ */
+export const readThreadNow = Effect.fn("Runtime.readThreadNow")(function* (threadId: ThreadId) {
   const sql = yield* SqlClient.SqlClient;
-  const latest = Effect.fnUntraced(function* (replyOnly: boolean) {
-    const [row] = yield* sql<ActivityRow>`
-    SELECT item.type AS kind, item.status, item.updated_at AS updatedAt,
-      item.turn_item_id AS itemId, item.text_length AS textLength,
-      CASE WHEN item.type = 'command_execution'
-        AND json_array_length(item.payload_json, '$.commandActions') = 1
-        AND json_extract(item.payload_json, '$.commandActions[0].type') = 'read'
-        THEN substr(json_extract(item.payload_json, '$.commandActions[0].path'), 1, 256) END AS readPath,
-      substr(CASE item.type
-        WHEN 'command_execution' THEN json_extract(item.payload_json, '$.input')
-        WHEN 'file_change' THEN COALESCE(json_extract(item.payload_json, '$.changes[0].path'),
-          json_extract(item.payload_json, '$.fileName'))
-        WHEN 'dynamic_tool' THEN COALESCE(
-          json_extract(item.payload_json, '$.mcpToolCall.server') || '.' || json_extract(item.payload_json, '$.mcpToolCall.tool'),
-          json_extract(item.payload_json, '$.toolName'))
-        WHEN 'file_search' THEN COALESCE(json_extract(item.payload_json, '$.pattern'), json_extract(item.payload_json, '$.directory'))
-        WHEN 'web_search' THEN COALESCE(json_extract(item.payload_json, '$.action.query'),
-          json_extract(item.payload_json, '$.action.queries[0]'), json_extract(item.payload_json, '$.patterns[0]'))
-        WHEN 'assistant_message' THEN CASE WHEN item.text_length IS NULL
-          THEN substr(json_extract(item.payload_json, '$.text'), ${-REPLY_WINDOW}) END
-      END, 1, 512) AS subject
-    FROM orchestration_v2_projection_turn_items item
-    LEFT JOIN orchestration_v2_projection_runs run ON run.run_id = item.run_id AND run.thread_id = item.thread_id
-    WHERE item.thread_id = ${threadId} AND run.status IS NOT 'rolled_back'
-      AND ${replyOnly ? sql`item.type = 'assistant_message'` : sql`item.type NOT IN ('user_message','reasoning')`}
-    ORDER BY item.ordinal DESC, item.turn_item_id DESC LIMIT 1`;
-    if (!row) return null;
-    if (row.kind !== "assistant_message" || !row.textLength)
-      return { row, summary: activitySummary(row) };
 
-    // Read backward on the chunk primary key. Keep short chunks escaped until JS can
-    // join split surrogate pairs, and bound even a large initial streaming snapshot.
+  // Read on the chunk primary key, from whichever end the reader needs. Keep short chunks
+  // escaped until JS can join split surrogate pairs, and bound even a large initial snapshot.
+  const itemText = Effect.fnUntraced(function* (
+    row: TextRow,
+    from: "start" | "end",
+    window: number,
+  ) {
+    if (row.textLength === null) return row.text ?? "";
     const chunks = yield* sql<{ quoted: string }>`
-      SELECT CASE WHEN octet_length(text_json) > ${REPLY_WINDOW}
-        THEN json_quote(substr(json_extract('"' || text_json || '"', '$'), ${-REPLY_WINDOW}))
+      SELECT CASE WHEN octet_length(text_json) > ${window}
+        THEN json_quote(substr(json_extract('"' || text_json || '"', '$'), ${from === "start" ? 1 : -window}, ${window}))
         ELSE '"' || text_json || '"' END AS quoted
       FROM orchestration_v2_projection_turn_item_text_chunks
       WHERE thread_id = ${threadId} AND item_id = ${row.itemId}
-      ORDER BY revision DESC LIMIT ${PlanLiterals.limit(sql, LINE_LENGTH + 1)}`;
-    let subject = "";
+      ORDER BY revision ${sql.literal(from === "start" ? "ASC" : "DESC")}
+      LIMIT ${PlanLiterals.limit(sql, from === "start" ? SAID_LENGTH + 1 : THOUGHT_WINDOW / 4)}`;
+    let text = "";
     for (const { quoted } of chunks) {
-      subject = (JSON.parse(quoted) as string) + subject;
-      if (subject.length >= REPLY_WINDOW) break;
+      const part = JSON.parse(quoted) as string;
+      text = from === "start" ? text + part : part + text;
+      if (text.length >= window) break;
     }
-    const summary = activitySummary({
-      ...row,
-      subject,
-      truncated: subject.length < row.textLength,
-    });
-    return { row, summary };
+    return text;
   });
+
+  const doingNow = Effect.fnUntraced(function* (runId: string) {
+    const [latest] = yield* sql<DoingRow>`
+      SELECT item.type AS kind, item.status, item.text_length AS textLength,
+        json_extract(item.payload_json, '$.startedAt') AS startedAt,
+        CASE WHEN item.type = 'command_execution'
+          AND json_array_length(item.payload_json, '$.commandActions') = 1
+          AND json_extract(item.payload_json, '$.commandActions[0].type') = 'read'
+          THEN substr(json_extract(item.payload_json, '$.commandActions[0].path'), 1, 256) END AS readPath,
+        substr(CASE item.type
+          WHEN 'command_execution' THEN json_extract(item.payload_json, '$.input')
+          WHEN 'file_change' THEN COALESCE(json_extract(item.payload_json, '$.changes[0].path'),
+            json_extract(item.payload_json, '$.fileName'))
+          WHEN 'dynamic_tool' THEN COALESCE(
+            json_extract(item.payload_json, '$.mcpToolCall.server') || '.' || json_extract(item.payload_json, '$.mcpToolCall.tool'),
+            json_extract(item.payload_json, '$.toolName'))
+          WHEN 'file_search' THEN COALESCE(json_extract(item.payload_json, '$.pattern'), json_extract(item.payload_json, '$.directory'))
+          WHEN 'web_search' THEN COALESCE(json_extract(item.payload_json, '$.action.query'),
+            json_extract(item.payload_json, '$.action.queries[0]'), json_extract(item.payload_json, '$.patterns[0]'))
+          WHEN 'subagent' THEN (SELECT json_extract(subagent.payload_json, '$.title')
+            FROM orchestration_v2_projection_subagents subagent
+            WHERE subagent.subagent_id = json_extract(item.payload_json, '$.subagentId'))
+        END, 1, 256) AS subject
+      FROM orchestration_v2_projection_turn_items item
+      WHERE item.thread_id = ${threadId} AND item.run_id = ${runId}
+        AND item.type IN ('command_execution', 'file_change', 'dynamic_tool', 'file_search',
+          'web_search', 'subagent', 'compaction', 'reasoning', 'assistant_message')
+      ORDER BY item.ordinal DESC, item.turn_item_id DESC LIMIT 1`;
+    if (latest && isActionKind(latest.kind)) {
+      // An action waiting on approval is still the one it is about to take.
+      if (latest.status === "running" || latest.status === "pending" || latest.status === "waiting")
+        return {
+          kind: "action",
+          action: latest.readPath ? "read" : ACTIONS[latest.kind],
+          detail: subjectLine(latest.readPath ?? latest.subject),
+          startedAt: latest.startedAt,
+        } satisfies AgentThreadDoing;
+    } else if (
+      latest?.kind === "assistant_message" &&
+      (latest.textLength !== null || latest.status === "running")
+    )
+      return { kind: "writing" } satisfies AgentThreadDoing;
+    // Between actions the thread thinks, as its transcript says, about its latest Thought.
+    const [thought] = yield* sql<TextRow>`
+      SELECT turn_item_id AS itemId, text_length AS textLength,
+        CASE WHEN text_length IS NULL
+          THEN substr(json_extract(payload_json, '$.text'), ${-THOUGHT_WINDOW}) END AS text
+      FROM orchestration_v2_projection_turn_items
+      WHERE thread_id = ${threadId} AND run_id = ${runId} AND type = 'reasoning'
+      ORDER BY ordinal DESC, turn_item_id DESC LIMIT 1`;
+    const text = thought ? yield* itemText(thought, "end", THOUGHT_WINDOW) : "";
+    return {
+      kind: "thinking",
+      heading: thoughtHeading(text, Array.from(text).length >= THOUGHT_WINDOW),
+    } satisfies AgentThreadDoing;
+  });
+
   return yield* readOnly(
     sql.withTransaction(
       Effect.gen(function* () {
-        // An activity with nothing to name falls back to the thread's latest reply.
-        const found = (yield* latest(false)) ?? null;
-        const chosen =
-          found && !found.summary && found.row.kind !== "assistant_message"
-            ? ((yield* latest(true)) ?? found)
-            : found;
-        if (!chosen?.summary) return null;
+        const [run] = yield* sql<{ runId: string; status: OrchestrationV2Run["status"] }>`
+          SELECT run_id AS runId, status FROM orchestration_v2_projection_runs
+          WHERE thread_id = ${threadId} AND status NOT IN ('queued', 'rolled_back')
+          ORDER BY ordinal DESC LIMIT 1`;
+        if (!run) return null;
+        const [message] = yield* sql<TextRow>`
+          SELECT turn_item_id AS itemId, text_length AS textLength,
+            CASE WHEN text_length IS NULL
+              THEN substr(json_extract(payload_json, '$.text'), 1, ${SAID_WINDOW}) END AS text
+          FROM orchestration_v2_projection_turn_items
+          WHERE thread_id = ${threadId} AND run_id = ${run.runId} AND type = 'assistant_message'
+            AND (text_length > 0 OR (text_length IS NULL AND json_extract(payload_json, '$.text') <> ''))
+          ORDER BY ordinal DESC, turn_item_id DESC LIMIT 1`;
+        const saidText = message
+          ? messageHead(yield* itemText(message, "start", SAID_WINDOW))
+          : null;
+        const ended = terminal(run.status);
+        const [plan] = ended
+          ? []
+          : yield* sql<{ steps: string | null }>`
+          SELECT json_extract(payload_json, '$.steps') AS steps
+          FROM orchestration_v2_projection_plans
+          WHERE run_id = ${run.runId} AND thread_id = ${threadId}
+            AND kind = 'todo_list' AND status = 'active'
+          ORDER BY rowid DESC LIMIT 1`;
+        const steps = plan?.steps
+          ? (JSON.parse(plan.steps) as ReadonlyArray<
+              Pick<OrchestrationV2PlanStep, "text" | "status">
+            >)
+          : [];
+        const done = steps.filter((step) => step.status === "completed").length;
+        const [failed] =
+          run.status === "failed"
+            ? yield* sql<{ message: string | null }>`
+          SELECT json_extract(payload_json, '$.failure.message') AS message
+          FROM orchestration_v2_projection_turn_items
+          WHERE thread_id = ${threadId} AND run_id = ${run.runId} AND type = 'error'
+          ORDER BY ordinal DESC, turn_item_id DESC LIMIT 1`
+            : [];
         return {
-          kind: chosen.row.kind,
-          status: chosen.row.status,
-          updatedAt: chosen.row.updatedAt,
-          ...chosen.summary,
-        } satisfies AgentThreadLatestActivity;
+          said: message && saidText ? { itemId: message.itemId, text: saidText } : null,
+          doing: ended
+            ? null
+            : run.status === "waiting"
+              ? { kind: "waiting" }
+              : yield* doingNow(run.runId),
+          plan:
+            done < steps.length
+              ? {
+                  done,
+                  total: steps.length,
+                  step: subjectLine(steps.find((step) => step.status === "running")?.text),
+                }
+              : null,
+          failure: subjectLine(failed?.message),
+        } satisfies AgentThreadNow;
       }),
     ),
   );

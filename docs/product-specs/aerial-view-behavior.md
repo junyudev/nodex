@@ -1,7 +1,7 @@
 # Aerial View Behavior
 
 Status: Active
-Last Updated: 2026-12-13
+Last Updated: 2026-12-17
 
 ## Intent
 
@@ -149,8 +149,10 @@ now.
 
 - A click **selects** a lead, a tile, or a cell that stands for a subagent; a click on a workflow's
   cells selects the workflow. Corner brackets mark the selection, and a command bar floats over the
-  board's lower edge without moving anything: what the selection is and how its work stands, what
-  it did last while it works, and its actions.
+  board's lower edge without moving anything. The board stays still and says how all work stands;
+  the bar is the one place that follows a single chat or subagent live, one step closer than the
+  board: what the selection is and how its work stands, its latest words, what it is doing this
+  moment, and its actions. See [The selection](#the-selection).
 - **Open chat** (Enter or a double-click) opens a lead's chat; in a Project Scene the chat opens in
   the Project's Agent Dock, so the tab stays in place, and anywhere else the window goes to the
   chat. While the chat waits on its person the action reads **Answer in chat**.
@@ -166,6 +168,30 @@ now.
 - Arrow keys move the selection: left and right through one formation, up and down between
   formations. A tile's details appear in a card after a short rest when the tile is too small to
   show them.
+
+### The selection
+
+The command bar names the selection: the Agent's mark and model with how many subagents have
+reported back for a lead, or the subagent's model and where it sits for a tile, then its title and
+how its work stands. Beneath that it says two things, each in the Agent's own terms:
+
+- **Its latest words**, up to two lines: the newest message of its current Run, commentary or
+  answer, from its start, as it streams. Until it says anything, a lead shows its card's line. A
+  chat waiting on its person shows its request instead, one resting on a Wait how that Wait stood,
+  and a queued one its card's line.
+- **What it is doing now**, one quieter line: the action under way in the present tense, such as
+  `Running pnpm test:load`, or the subagent it waits for, such as `Waiting for Review the
+  migration`, with how long it has run.
+  Between actions it names the heading of the Agent's latest summarized Thought, else the step
+  its to-do list is on, else `Thinking`; it says `Writing` while a message streams and
+  `Waiting for 2 subagents` once the Agent has handed off its turn. Thinking prose never shows.
+  When the Agent keeps a to-do list, cells lead the line: steps done recede, the step under way
+  takes its harness colour and steps still to come show hollow, as a workflow's cells do.
+
+A subagent that has come back shows the words it came back with and how long ago it ended, or
+why it failed, in the danger tone. A workflow shows how many of its agents have settled, run and
+wait to start. The bar follows its selection every two seconds while the tab shows and the work
+goes on, and reads once more when the work ends, so its final words arrive.
 
 ## Live updates
 
