@@ -1672,12 +1672,24 @@ in its pending request count. Each activity names the root Thread, active Run, p
 and up to 25 live background tasks with their owning conversation, name, command and start time.
 Core never stores these facts.
 
-For one selected chat or subagent, Aerial view reads its latest activity separately. The read
-returns what the thread did (read, ran, edited, called, searched or replied), how that item stands,
-and up to 140 characters of its command, path, tool name, search query or the end of its reply.
-When the latest item names nothing, the read falls back to the end of the latest reply. A leading
-ellipsis marks a shortened reply. The reader phrases the line in its own
-language. It excludes tool arguments, output, diffs and inherited conversation history.
+For one selected chat or subagent, Aerial view reads where its own work stands now. The read
+looks only at the thread's latest Run that has begun, never at queued Runs, earlier Runs or
+inherited history, and returns:
+
+- its latest words: the start of the Run's newest message with text, commentary or answer, as it
+  streams, up to 320 characters, ending in `…` when cut;
+- what it is doing, while the Run lasts: the action under way (reading, running, editing, calling,
+  searching or compacting context), or the subagent it delegated to and has waited on since, with
+  up to 140 characters of its path, command, tool, query or subagent title and when it began,
+  including an action waiting on approval; else writing while a message streams; else thinking, named by the latest heading of
+  its summarized Thought, never by thinking prose; or waiting once the Run has ended its Turn while
+  delegated or background work goes on;
+- the to-do list the Run keeps while steps remain: how many steps are done, how many there are
+  and the step under way;
+- why the Run failed, in up to 140 characters of the provider's words.
+
+The reader phrases each part in its own language. The read decodes only bounded windows of text
+and excludes tool arguments, output, diffs and thinking prose.
 
 The bounded subagent overview carries `attention` directly from live pending requests:
 `approval`, then `question_person`, then `question_agent`, otherwise null. Attention is

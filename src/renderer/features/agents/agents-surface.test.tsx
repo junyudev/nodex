@@ -26,7 +26,10 @@ vi.mock("./agents-map-source", () => ({
   useAgentsMapPulse: () => "idle",
 }));
 
-vi.mock("@/lib/use-thread-latest-activity", () => ({ useThreadLatestActivityText: () => null }));
+vi.mock("@/lib/use-thread-now", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/use-thread-now")>()),
+  useThreadNow: () => null,
+}));
 
 vi.mock("@/lib/use-projects", () => ({
   useProjects: () => ({

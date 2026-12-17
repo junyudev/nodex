@@ -21,7 +21,7 @@ export const AGENT_RUNTIME_WATCHABLE_READS: ReadonlySet<AgentRuntimeMethod> =
     "thread.item",
     "thread.item.full",
     "thread.item.content",
-    "thread.latest-activity",
+    "thread.now",
     "thread.attachment",
     "tasks.overview",
     "tasks.overviews",

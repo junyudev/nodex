@@ -122,8 +122,8 @@ export const live = Layer.effectDiscard(
     yield* ipc.handleQuery("agent-runtime:session:inspect", (_, input) =>
       call<"agent-runtime:session:inspect">("session_inspect", input),
     );
-    yield* ipc.handleQuery("agent-runtime:thread:latest-activity", (_, input) =>
-      call<"agent-runtime:thread:latest-activity">("thread_latest_activity", input),
+    yield* ipc.handleQuery("agent-runtime:thread:now", (_, input) =>
+      call<"agent-runtime:thread:now">("thread_now", input),
     );
     // A transcript names its senders, forks and answering chats by their host's current title.
     yield* ipc.handleQuery("agent-runtime:thread:identity", (_, input) =>
