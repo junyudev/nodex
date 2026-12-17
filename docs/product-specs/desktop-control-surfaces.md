@@ -140,6 +140,6 @@ Renderer windows read a bounded revisioned snapshot and submit intents. They do 
 
 ## Failure and privacy behavior
 
-Malformed or oversized Browser images are rejected before native decoding. Main bounds presentation count and estimated decoded bytes per session, task, and process. Diagnostics contain only bounded operation/result fields, coarse timing, backend/family, revision, and a salted task hash; they never contain screenshots, URLs, page titles, prompts, or raw extension payloads.
+Malformed or oversized Browser images are rejected before native decoding. Main bounds presentation count and estimated decoded bytes per session, task, and process. A built-in Browser page event too large for the Browser Use connection still reaches the Agent with each long text value shortened and marked as truncated, keeping its identifiers; an event that still does not fit is skipped and logged by its method name. Neither ends the Browser session. Diagnostics contain only bounded operation/result fields, coarse timing, backend/family, revision, and a salted task hash; they never contain screenshots, URLs, page titles, prompts, or raw extension payloads.
 
 If the native host, Computer Use service, or browser extension disconnects, Nodex keeps task and preference truth in Main, releases identities that can no longer be addressed, and reconciles only against a newly verified service or extension instance. Auxiliary UI failure cannot fail the Agent protocol generation.

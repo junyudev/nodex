@@ -32,6 +32,40 @@ import {
   makeWindowsBrowserPeerAuthorizer,
 } from "./browser-use-peer-authorizer";
 
+const connect = (pipePath: string): Promise<net.Socket> =>
+  new Promise((resolve, reject) => {
+    const socket = net.createConnection(pipePath);
+    socket.once("connect", () => resolve(socket));
+    socket.once("error", reject);
+  });
+
+const connectScoped = (pipePath: string) =>
+  Effect.acquireRelease(
+    Effect.promise(() => connect(pipePath)),
+    (socket) => Effect.sync(() => socket.destroy()),
+  );
+
+/** Reads decoded JSON-RPC messages from a native-pipe client socket in arrival order. */
+const readMessages = (socket: net.Socket) => {
+  const decoder = new BrowserUseNativePipeFrameDecoder();
+  const received: Record<string, unknown>[] = [];
+  const waiting: ((message: Record<string, unknown>) => void)[] = [];
+  socket.on("data", (chunk) => {
+    for (const message of decoder.push(chunk)) {
+      const parsed = JSON.parse(message) as Record<string, unknown>;
+      const waiter = waiting.shift();
+      if (waiter) waiter(parsed);
+      else received.push(parsed);
+    }
+  });
+  return (): Promise<Record<string, unknown>> => {
+    const next = received.shift();
+    return next ? Promise.resolve(next) : new Promise((resolve) => waiting.push(resolve));
+  };
+};
+
+const testUnixPipe = it.effect.skipIf(process.platform === "win32");
+
 describe("browser-use-session-runtime", () => {
   class FakeApi {
     activeControl = false;
@@ -45,9 +79,17 @@ describe("browser-use-session-runtime", () => {
     private resolveBlockedTurnEndStarted: (() => void) | null = null;
     private blockedTurnEndStarted: Promise<void> | null = null;
 
+    private readonly cdpListeners = new Set<(event: BrowserUseCdpEvent) => void>();
+
     addCdpEventListener(listener: (event: BrowserUseCdpEvent) => void) {
-      void listener;
-      return () => undefined;
+      this.cdpListeners.add(listener);
+      return () => {
+        this.cdpListeners.delete(listener);
+      };
+    }
+
+    emitCdpEvent(event: BrowserUseCdpEvent): void {
+      for (const listener of this.cdpListeners) listener(event);
     }
 
     async dispatch(method: string): Promise<unknown> {
@@ -135,9 +177,10 @@ describe("browser-use-session-runtime", () => {
       );
     }
 
-    broadcast(method: string, params?: unknown): void {
+    broadcast(method: string, params?: unknown): boolean {
       void method;
       void params;
+      return true;
     }
   }
 
@@ -228,6 +271,75 @@ describe("browser-use-session-runtime", () => {
       assert.strictEqual(apis[0]!.maxActiveDispatches, 2);
       yield* Scope.close(scope, Exit.void);
     }),
+  );
+
+  testUnixPipe(
+    "delivers an oversized CDP event with shortened strings instead of throwing into its emitter",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const directory = yield* Effect.acquireRelease(
+            Effect.promise(() => fs.mkdtemp(path.join("/tmp", "nxbu-cdp-"))),
+            (owned) => Effect.promise(() => fs.rm(owned, { recursive: true, force: true })),
+          );
+          const api = new FakeApi();
+          const runtime = yield* makeBrowserUseSessionRuntime(true, {
+            createApi: () => Effect.succeed(api),
+            createServer: (handler) =>
+              makeBrowserUseNativePipeServer({
+                handler,
+                nativePipeDirectory: directory,
+                platform: process.platform,
+                socketPeerAuthorizer: () => ({ authorized: true }),
+              }),
+          });
+          const { pipePath } = yield* runtime.captureRoute(capture());
+          const socket = yield* connectScoped(pipePath);
+          const next = readMessages(socket);
+          // A round trip proves the server has admitted this connection before events fan out.
+          socket.write(
+            encodeBrowserUseNativePipeFrame(
+              JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+            ),
+          );
+          expect(yield* Effect.promise(next)).toMatchObject({ id: 1, result: "ping" });
+
+          const prefix = "data:image/png;base64,";
+          const url = prefix + "A".repeat(9 * 1024 * 1024);
+          const longEntries = Array.from({ length: 160 }, () => "x".repeat(60 * 1024));
+          expect(() => {
+            api.emitCdpEvent({
+              method: "Network.requestWillBeSent",
+              params: { request: { method: "GET", url }, requestId: "request-1" },
+              source: { tabId: 3 },
+            });
+            api.emitCdpEvent({
+              method: "Runtime.consoleAPICalled",
+              params: { args: longEntries },
+              source: { tabId: 3 },
+            });
+            api.emitCdpEvent({ method: "Page.loadEventFired", source: { tabId: 3 } });
+          }).not.toThrow();
+
+          const truncated = yield* Effect.promise(next);
+          const truncatedEvent = truncated.params as BrowserUseCdpEvent;
+          const shortenedUrl = (truncatedEvent.params!.request as { url: string }).url;
+          expect(truncatedEvent).toMatchObject({
+            method: "Network.requestWillBeSent",
+            params: { request: { method: "GET" }, requestId: "request-1" },
+            source: { tabId: 3 },
+          });
+          expect(shortenedUrl.startsWith(prefix + "AAAA")).toBe(true);
+          expect(shortenedUrl.endsWith(`…[truncated ${url.length - 64 * 1024} characters]`)).toBe(
+            true,
+          );
+          // The event that still cannot fit is skipped without closing the client's stream.
+          expect(yield* Effect.promise(next)).toMatchObject({
+            method: "onCDPEvent",
+            params: { method: "Page.loadEventFired" },
+          });
+        }),
+      ),
   );
 
   it.effect("waits for in-flight commands before ending a Browser turn", () =>
@@ -416,8 +528,6 @@ describe("browser-use-session-runtime", () => {
 });
 
 describe("browser-use-native-pipe-server", () => {
-  const testUnixPipe = it.effect.skipIf(process.platform === "win32");
-
   const makeServer = (
     authorized: boolean,
     handler: BrowserUseNativePipeRequestHandler,
@@ -442,19 +552,6 @@ describe("browser-use-native-pipe-server", () => {
           }),
         }),
       ),
-    );
-
-  const connect = (pipePath: string): Promise<net.Socket> =>
-    new Promise((resolve, reject) => {
-      const socket = net.createConnection(pipePath);
-      socket.once("connect", () => resolve(socket));
-      socket.once("error", reject);
-    });
-
-  const connectScoped = (pipePath: string) =>
-    Effect.acquireRelease(
-      Effect.promise(() => connect(pipePath)),
-      (socket) => Effect.sync(() => socket.destroy()),
     );
 
   const readOne = (socket: net.Socket): Promise<Record<string, unknown>> => {

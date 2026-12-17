@@ -15,13 +15,23 @@ function writeFrameLength(buffer: Buffer, length: number, offset = 0): void {
   buffer.writeUInt32BE(length, offset);
 }
 
+export class BrowserUseNativePipeFrameTooLargeError extends Error {
+  constructor(
+    readonly payloadBytes: number,
+    readonly maxFrameBytes: number,
+  ) {
+    super(`Browser Use native-pipe frame of ${payloadBytes} bytes exceeds ${maxFrameBytes} bytes`);
+    this.name = "BrowserUseNativePipeFrameTooLargeError";
+  }
+}
+
 export function encodeBrowserUseNativePipeFrame(
   message: string,
   maxFrameBytes = BROWSER_USE_NATIVE_PIPE_MAX_FRAME_BYTES,
 ): Buffer {
   const payload = Buffer.from(message, "utf8");
   if (payload.byteLength > maxFrameBytes) {
-    throw new Error(`Browser Use native-pipe frame exceeds ${maxFrameBytes} bytes`);
+    throw new BrowserUseNativePipeFrameTooLargeError(payload.byteLength, maxFrameBytes);
   }
   const frame = Buffer.allocUnsafe(FRAME_HEADER_BYTES + payload.byteLength);
   writeFrameLength(frame, payload.byteLength);
@@ -46,7 +56,7 @@ export class BrowserUseNativePipeFrameDecoder {
       const payloadBytes = readFrameLength(this.pending, offset);
       if (payloadBytes > this.maxFrameBytes) {
         this.pending = Buffer.alloc(0);
-        throw new Error(`Browser Use native-pipe frame exceeds ${this.maxFrameBytes} bytes`);
+        throw new BrowserUseNativePipeFrameTooLargeError(payloadBytes, this.maxFrameBytes);
       }
       const frameBytes = FRAME_HEADER_BYTES + payloadBytes;
       if (this.pending.byteLength - offset < frameBytes) break;

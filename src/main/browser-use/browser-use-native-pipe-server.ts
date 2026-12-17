@@ -19,6 +19,7 @@ import {
 } from "./browser-use-json-rpc";
 import {
   BrowserUseNativePipeFrameDecoder,
+  BrowserUseNativePipeFrameTooLargeError,
   encodeBrowserUseNativePipeFrame,
 } from "./native-pipe-framing";
 import type {
@@ -142,7 +143,11 @@ async function removeOwnedUnixPipe(pipePath: string): Promise<void> {
 }
 
 export interface BrowserUseNativePipeServer {
-  readonly broadcast: (method: string, params?: unknown) => void;
+  /**
+   * Sends one notification to every connected peer. Returns false, sending nothing, when it does
+   * not fit in one frame, so an event source can degrade the notification instead of throwing.
+   */
+  readonly broadcast: (method: string, params?: unknown) => boolean;
   readonly pipePath: string;
 }
 
@@ -189,35 +194,35 @@ function makeServerState(
     };
     const startedAt = performance.now();
     events.onRequestStarted?.(requestEvent);
+    let outcome: BrowserUseNativePipeRequestCompletedEvent["outcome"];
+    let response: Buffer | null = null;
     try {
       const result = await options.handler(request, {
         connectionId: connection.id,
         notification,
       });
-      events.onRequestCompleted?.({
-        ...requestEvent,
-        durationMs: performance.now() - startedAt,
-        outcome: "success",
-      });
-      if (!accepting || notification || connection.socket.destroyed) return;
-      connection.socket.write(
-        encodeBrowserUseNativePipeFrame(
+      outcome = "success";
+      // A result too large for one frame becomes this request's error response.
+      if (!notification) {
+        response = encodeBrowserUseNativePipeFrame(
           JSON.stringify(makeBrowserUseRpcResult(request.id!, result)),
-        ),
-      );
+        );
+      }
     } catch (error) {
-      events.onRequestCompleted?.({
-        ...requestEvent,
-        durationMs: performance.now() - startedAt,
-        outcome: "error",
-      });
-      if (!accepting || notification || connection.socket.destroyed) return;
-      connection.socket.write(
-        encodeBrowserUseNativePipeFrame(
+      outcome = "error";
+      if (!notification) {
+        response = encodeBrowserUseNativePipeFrame(
           JSON.stringify(makeBrowserUseRpcError(request.id!, 1, boundedErrorMessage(error))),
-        ),
-      );
+        );
+      }
     }
+    events.onRequestCompleted?.({
+      ...requestEvent,
+      durationMs: performance.now() - startedAt,
+      outcome,
+    });
+    if (!accepting || response === null || connection.socket.destroyed) return;
+    connection.socket.write(response);
   };
 
   const handleSocketData = (connection: BrowserUseNativePipeConnection, chunk: Buffer): void => {
@@ -339,17 +344,24 @@ function makeServerState(
   return {
     port: {
       broadcast: (method, params) => {
-        if (!accepting) return;
-        const frame = encodeBrowserUseNativePipeFrame(
-          JSON.stringify({
-            jsonrpc: "2.0",
-            method,
-            ...(params === undefined ? {} : { params }),
-          }),
-        );
+        if (!accepting) return true;
+        let frame: Buffer;
+        try {
+          frame = encodeBrowserUseNativePipeFrame(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              method,
+              ...(params === undefined ? {} : { params }),
+            }),
+          );
+        } catch (error) {
+          if (error instanceof BrowserUseNativePipeFrameTooLargeError) return false;
+          throw error;
+        }
         for (const connection of connections.values()) {
           if (!connection.socket.destroyed) connection.socket.write(frame);
         }
+        return true;
       },
       pipePath,
     },

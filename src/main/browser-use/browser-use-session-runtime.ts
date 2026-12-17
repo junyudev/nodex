@@ -23,6 +23,31 @@ import type {
 
 const MAX_DEBUG_EVENTS = 200;
 const SESSION_ACTIVITY_PERMITS = Number.MAX_SAFE_INTEGER;
+/**
+ * The longest string an oversized CDP event keeps. Page-sized values such as data: URLs, console
+ * arguments and WebSocket messages are what push an event past one native-pipe frame; shortening
+ * only them keeps the event's identifiers and shape, so the client can still act on it.
+ */
+const OVERSIZED_CDP_EVENT_STRING_LIMIT = 64 * 1024;
+
+const truncateLongStrings = (value: unknown): unknown => {
+  if (typeof value === "string") {
+    if (value.length <= OVERSIZED_CDP_EVENT_STRING_LIMIT) return value;
+    const last = value.charCodeAt(OVERSIZED_CDP_EVENT_STRING_LIMIT - 1);
+    const end =
+      last >= 0xd800 && last <= 0xdbff
+        ? OVERSIZED_CDP_EVENT_STRING_LIMIT - 1
+        : OVERSIZED_CDP_EVENT_STRING_LIMIT;
+    return `${value.slice(0, end)}…[truncated ${value.length - end} characters]`;
+  }
+  if (Array.isArray(value)) return value.map(truncateLongStrings);
+  if (typeof value === "object" && value !== null) {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, entry]) => [key, truncateLongStrings(entry)]),
+    );
+  }
+  return value;
+};
 
 export interface BrowserUseRouteCapture extends BrowserUseRoute {
   readonly disposeAfterSessionActivity?: boolean;
@@ -235,7 +260,25 @@ const sessionLayer = (
       const disposeCdpListener = yield* Effect.try({
         try: () =>
           api.addCdpEventListener((event) => {
-            server.broadcast("onCDPEvent", event);
+            if (server.broadcast("onCDPEvent", event)) return;
+            // Electron emits CDP events synchronously, so an event too large for one frame must
+            // be resolved here rather than thrown into the WebContents debugger.
+            const truncated = server.broadcast("onCDPEvent", truncateLongStrings(event));
+            const details = { method: event.method };
+            runActivity(
+              record(
+                truncated ? "cdp-event-truncated" : "cdp-event-dropped",
+                sessionId,
+                details,
+              ).pipe(
+                Effect.andThen(
+                  truncated
+                    ? Effect.logInfo("Browser Use shortened an oversized CDP event")
+                    : Effect.logWarning("Browser Use dropped an oversized CDP event"),
+                ),
+                Effect.annotateLogs(details),
+              ),
+            );
           }),
         catch: (cause) => runtimeError("listen-cdp", sessionId, cause),
       });
