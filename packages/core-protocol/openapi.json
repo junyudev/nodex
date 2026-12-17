@@ -48647,6 +48647,21 @@
           },
           {
             "type": "object",
+            "description": "What becomes of a chat between Runs, such as a wake that could not reach it, belongs to\nthe Member who last asked it for work.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "chat_requester"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "A chat snooze belongs to the Member who set it, as Core's snooze delivery names them.",
             "required": [
               "member_id",

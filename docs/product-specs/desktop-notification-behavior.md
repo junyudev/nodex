@@ -32,6 +32,8 @@ Nodex has these task notification families:
   says the Session needs approval and the body names the requested action. It has its own public
   identity but shares the question preference, open-only action and persistent lifecycle; it
   never answers the approval itself.
+- `chat-wake`: a chat's Wait ended, but its wake could not reach the chat (see
+  [Failed wakes](#failed-wakes)).
 - `automation-problem`: an Automation's Problem opened because one of its occurrences failed.
   The title reads `“<Automation>” couldn't run` and the body is the failure's reason in the
   display language. It is sent once per opened Problem, never again for later failures while
@@ -383,10 +385,14 @@ title is the Session title, and its host is the local host.
 - `turn-complete`: the root's foreground Run ends completed, failed or
   interrupted, including an automatic wake Run after delegated results. A
   cancelled Run counts as interrupted; a Run rolled back by conversation rewind
-  does not notify. Live delegated or background work, or a delegated result
-  that will wake the root, is a pending continuation for every terminal state;
-  a queued follow-up that starts next suppresses completed and failed but not
-  interrupted. The body is the ended Run's last root assistant reply, read from its durable
+  does not notify. Live delegated or background work, a delegated result
+  that will wake the root, or a live [Wait](chat-waits-behavior.md) the chat holds
+  is a pending continuation for every terminal state; a queued follow-up that
+  starts next suppresses completed and failed but not interrupted. These are the
+  same facts that keep the chat in the Working lane. A Run with a pending
+  continuation does not hand the chat back to its person: it leaves the chat's
+  unread state and place in the chat list alone, and its failure asks for no
+  one. Whatever carries the chat on tells its person when it ends. The body is the ended Run's last root assistant reply, read from its durable
   outcome by exact Run identity whenever the Run has no pending continuation.
   This remains available after native execution authority is released, including
   failed or interrupted Runs. A newer Run or child reply cannot supply its body;
@@ -404,8 +410,9 @@ title is the Session title, and its host is the local host.
   question notification. One identity follows the waiting episode across Run changes and is
   withdrawn when the Session stops waiting.
 
-Questions, approvals, and completions that ask for attention mark the Session
-unread in Core unless its conversation is seen or the Session is archived. A Runtime conversation reports its presentation through
+Questions, approvals, and completions that hand the chat back to its person (no
+pending continuation and no quiet Automation decision) mark the Session unread in
+Core unless its conversation is seen or the Session is archived. A Runtime conversation reports its presentation through
 the same registry as native chats, so a visible root is not marked unread;
 showing a delegated child does not present its root. Process
 restarts and missed observations reread activity without producing notifications.
@@ -551,6 +558,23 @@ Member who snoozed the chat receives the notification on their phones while they
 
 Handback updates intake and its badge without creating a desktop notification of
 its own. Turn notifications continue to depend on current Member episodes.
+
+## Failed wakes
+
+A chat's [Wait](chat-waits-behavior.md#how-a-wait-ends) wakes it with one message. When that
+message cannot reach the chat after three attempts, nothing carries the chat on any more, so it
+comes back to its person the way a failed Run does: it rises among their open chats, reopens when
+it was Done, ends an earlier snooze and turns unread unless they have it in view. A side chat they
+see in neither chat turns its source unread.
+
+The Host then tells them once. The title is the chat's title and the body names what the chat
+waited for, such as `Nodex couldn't wake this chat after waiting for CI on PR #374.` It is
+open-only and opens the chat, a side chat as a tab of its source. It follows the turn
+preference's `Never` and `When Nodex is in the background` choices, but having the chat in view
+does not hold it back: nothing in the chat shows that its wake never arrived. A managed chat
+tells its Owner through its Page's Stalled Turn instead. Phones hear about it as a chat that needs
+you, addressed to whoever last asked the chat for work; see
+[Nodex Mobile Behavior](mobile-companion-behavior.md#notifications).
 
 ## Inbox returns
 

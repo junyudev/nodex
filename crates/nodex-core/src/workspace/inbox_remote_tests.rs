@@ -221,6 +221,11 @@ fn chat_events_concern_the_member_core_entitles_never_another() {
         .as_deref(),
         Some("alice")
     );
+    // What becomes of the chat between Runs belongs to whoever last asked it for work.
+    assert_eq!(
+        audience(PhonePushAudience::ChatRequester {}).as_deref(),
+        Some("bob")
+    );
     assert_eq!(
         audience(request(SessionExecutionRequestKind::Question)).as_deref(),
         Some("bob")

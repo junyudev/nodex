@@ -290,7 +290,9 @@ A Page's [Active chat](#active-chat) is its current work destination.
 
 Session attention is when a chat last came back to a person: when its Agent last
 stopped and asked for them, with a finished reply, a question or an approval, or its
-Session activity when that is later. It orders a Member's open chats in Attention
+Session activity when that is later. A Run that ends while background work, a queued
+follow-up or a [Wait](#wait) still carries the chat on does not bring it back; a wake
+that cannot reach its chat does. It orders a Member's open chats in Attention
 view. A quiet Automation run that asks for nobody, reading a chat
 and organizing it never change it.
 
@@ -1188,7 +1190,9 @@ Every Wait ends by waking its chat exactly once: when the condition is met, when
 passes (overdue), or when Nodex can no longer observe it (broken). The only endings without a
 wake are cancellation by the chat's Agent or a person who may manage the chat, and the end of
 the chat's work: archiving it, its Page becoming Done or Canceled, or its report of blocked,
-failed or dropped work. A Wait is live while it waits and until its wake is accepted.
+failed or dropped work. A Wait is live while it waits and until its wake is accepted. A live Wait
+keeps its chat in progress, so the Run that ended to wait neither notifies nor turns the chat
+unread. A wake that cannot reach its chat hands the chat back to its person instead.
 _Avoid_: watch, poll. A [Follow](#follow) carries people's updates, not conditions, and a
 Page's Waits for property names its [Prerequisites](#prerequisite).
 

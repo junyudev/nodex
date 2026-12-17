@@ -33,7 +33,8 @@ its turn.
   Nodex can no longer observe it, and each of these wakes the chat with exactly one message
   whose identity and hash never change. Only cancellation by the Agent or a person, or the
   chat's work ending, ends a Wait without a wake. A wake that cannot reach its chat after three
-  attempts becomes the Page Owner's Stalled Turn. Nothing waits silently.
+  attempts hands the chat back to its person, who is told, and becomes the Page Owner's Stalled
+  Turn. Nothing waits silently.
 - **Level-triggered.** The Host reads a Wait's condition as it stands now, directly: one GitHub
   request for a pull request's head, checks, statuses, reviews and state, with the Source's
   account; a script run for a script. It never depends on Source polling or Triggers, so a missed
@@ -47,7 +48,9 @@ its turn.
   before any retry.
 - **Waiting is in progress.** A Page whose active chat holds a live Wait has a `waiting` Turn
   owned by the Wait; it never enters the Inbox or notifies. The chat sits in the Working lane
-  with a still hourglass. Without a Wait, a quiet chat is its person's move.
+  with a still hourglass, and the Run that ended to wait neither notifies nor turns it unread:
+  the person hears from it when the Run after its wake ends. Without a Wait, a quiet chat is its
+  person's move.
 - **CI reaches chats only through Waits.** Followed threads keep delivering people's updates
   and milestones; CI-finished Triggers stay as history for Activity and event Automations but are
   no longer delivered to chats.

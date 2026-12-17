@@ -305,18 +305,18 @@ reviews and blocked reports still need their own decision. See [Settle](./inbox-
   phone needs no direct network path to the host for them.
 - The phone hears about exactly what the desktop considers worth telling, decided once for both: a
   chat finishing, failing or stopping, asking for an approval or an answer, a chat snooze
-  ending, and a Page Turn becoming yours for a question, approval, review, block, failure or
-  reply. Stalled and ready-to-start Turns stay quiet. Queued follow-ups and delegated work that
-  will wake the chat keep it active. Child and background work absent from the chat list stays
+  ending, a chat Nodex could not wake when its wait ended, and a Page Turn becoming yours for a
+  question, approval, review, block, failure or reply. Stalled and ready-to-start Turns stay quiet.
+  Queued follow-ups, delegated work and waits that will wake the chat keep it active. Child and background work absent from the chat list stays
   quiet, and a side chat's reply stays beside its source chat. A managed chat's notifications
   come from its Page Turn. A newer notification for the same chat replaces the one waiting
   for you.
 - A notification reaches only the Member it concerns, by the same rule that decides who may answer:
   a question goes to whoever asked for that Run, an approval to the Page Owner, each falling back to
   the other, a finished, failed or stopped Run to whoever asked for it, a reminder to whoever set
-  it, and a Page Turn to the Member whose move it is. In a team Space one Member's phone never hears
-  about another's question or Turn. A personal
-  Space's only Member hears about all of its chats.
+  it, a chat Nodex could not wake to whoever last asked it for work, and a Page Turn to the Member
+  whose move it is. In a team Space one Member's phone never hears about another's question or
+  Turn. A personal Space's only Member hears about all of its chats.
 - The phone is for when you are away from the computer. Something that happens while you are at it
   is left to the desktop, which shows it in the window or as its own notification. The phone is told
   at once when the screen of every computer you use with that Space is locked or nobody has used it
@@ -330,9 +330,9 @@ reviews and blocked reports still need their own decision. See [Settle](./inbox-
   nothing is sent to a Device with a live connection to that Space; the app shows it live instead.
   Another of the Member's phones still is told. Opening a chat on the phone also withdraws its
   desktop notifications and keeps it read on the desktop of a personal Space.
-- An approval or question says what is being asked, and a reminder says you asked to come back. A
-  Page Turn shows its Inbox title and the opening of its message, or what it waits for when it has
-  none.
+- An approval or question says what is being asked, a reminder says you asked to come back, and a
+  chat Nodex could not wake says so. A Page Turn shows its Inbox title and the opening of its
+  message, or what it waits for when it has none.
   These are attention notifications and are time-sensitive. A request for a secret says to answer on
   the desktop and never includes the question. A finished Run sends the start of its last assistant
   reply, or “Finished” (“Stopped” for a stopped Run) when there is none. A failed Run says “Run

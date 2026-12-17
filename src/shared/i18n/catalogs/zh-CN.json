@@ -7647,6 +7647,8 @@
   "main.mini.menu.show": "显示 Mini",
   "main.notification.chatSnooze.body": "你之前选择延后处理这段对话。",
   "main.notification.chatSnooze.title": "聊天",
+  "main.notification.chatWake.body": "等待{condition, select, checks {{subject} 的 CI} review {{subject} 的审查} merge {{subject} 合并} time {预定的时间} other {{subject}}}结束后，Nodex 没能唤醒这段对话。",
+  "main.notification.chatWake.title": "聊天",
   "main.notification.inbox.open": "打开",
   "main.notification.inbox.returned": "已回到你的收件箱",
   "main.notification.question.asyncBody": "Nodex 有一个问题",

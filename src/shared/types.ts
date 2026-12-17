@@ -2018,6 +2018,7 @@ export type DesktopNotificationKind =
   | "turn-complete"
   | "question"
   | "chat-snooze"
+  | "chat-wake"
   | "nodex"
   | "automation-problem";
 

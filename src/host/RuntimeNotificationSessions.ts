@@ -4,7 +4,7 @@ import { CoreModules } from "../main/core-runtime/CoreModules";
 import { ProjectWorkspace } from "../main/project-application/ProjectWorkspace";
 import type { AgentRuntimeNotificationSession } from "../main/agent-runtime/AgentRuntimeSessionNotifications";
 
-/** Core owns chat titles, archive state and the source of a temporary side chat. */
+/** Core owns chat titles, archive state, live Waits and the source of a temporary side chat. */
 export const makeSessionReader = Effect.gen(function* () {
   const projects = yield* ProjectWorkspace;
   const modules = yield* CoreModules;
@@ -26,6 +26,7 @@ export const makeSessionReader = Effect.gen(function* () {
     return {
       title: session.displayTitle,
       archived: session.archived,
+      holdsWait: session.wait != null,
       sideChatSource: sourceSessionId
         ? {
             sessionId: sourceSessionId,

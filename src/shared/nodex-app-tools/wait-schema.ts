@@ -58,7 +58,7 @@ export type WaitForInput = z.infer<typeof waitForSchema>;
 export const waitForTool: Tool = {
   name: "wait_for",
   description:
-    "Wait for something that takes minutes or longer, then end your turn. Nodex watches it and wakes this chat exactly once: when it happens, when the deadline passes, or if Nodex can no longer watch it. Use this instead of polling, sleeping or watching inside a turn, and never end a turn promising to check later without a wait. Give exactly one of pullRequest (its CI checks, a new review or its merge), at (a time) or script (a command Nodex runs every interval until it prints something; Full access chats only). If CI has already finished, the result returns at once and nothing waits. Fails with the reason when Nodex cannot watch it now.",
+    "Wait for something that takes minutes or longer, then end your turn. Nodex watches it and wakes this chat exactly once: when it happens, when the deadline passes, or if Nodex can no longer watch it. Use this instead of polling, sleeping or watching inside a turn, and never end a turn promising to check later without a wait. Waiting tells nobody until you finish after the wake; when you need the person, ask instead. Give exactly one of pullRequest (its CI checks, a new review or its merge), at (a time) or script (a command Nodex runs every interval until it prints something; Full access chats only). If CI has already finished, the result returns at once and nothing waits. Fails with the reason when Nodex cannot watch it now.",
   inputSchema: toolInputSchema(waitForSchema),
   annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
 };

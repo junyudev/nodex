@@ -44,6 +44,8 @@ export const pushAudience = (occurrence: Attention): components["schemas"]["Phon
       return { kind: "request", run_id: occurrence.turnId || null, request: "question" };
     case "session-snooze":
       return { kind: "chat_snooze_owner", member_id: occurrence.memberId };
+    case "wake-failed":
+      return { kind: "chat_requester" };
   }
 };
 
@@ -54,7 +56,7 @@ const pushKind = (occurrence: Attention, managed: boolean): PushMessage["kind"] 
     return occurrence.status === "failed" ? "failed" : "finished";
   }
   if (managed) return null;
-  if (occurrence.type === "session-snooze") return "needs_you";
+  if (occurrence.type === "session-snooze" || occurrence.type === "wake-failed") return "needs_you";
   return isCodexNotificationChildConversation(occurrence.conversation) ? null : "needs_you";
 };
 
@@ -163,6 +165,8 @@ export const makeMobilePushEvents = Effect.gen(function* () {
         return Effect.succeed("Nodex has a question");
       case "session-snooze":
         return Effect.succeed("You asked to come back to this chat.");
+      case "wake-failed":
+        return Effect.succeed("Nodex couldn't wake this chat after its wait ended.");
     }
   };
 

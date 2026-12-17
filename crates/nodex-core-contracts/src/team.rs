@@ -413,6 +413,9 @@ pub enum PhonePushAudience {
     RunRequester {
         run_id: String,
     },
+    /// What becomes of a chat between Runs, such as a wake that could not reach it, belongs to
+    /// the Member who last asked it for work.
+    ChatRequester {},
     /// A chat snooze belongs to the Member who set it, as Core's snooze delivery names them.
     ChatSnoozeOwner {
         member_id: String,

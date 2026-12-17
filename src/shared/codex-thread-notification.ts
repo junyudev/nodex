@@ -8,6 +8,7 @@ import { DEFAULT_CODEX_HOST_ID } from "./codex-host";
 import type { ThreadNotificationTurnMode } from "./types";
 import { extractCodexThreadSpawnMetadata } from "./codex-subagent-metadata";
 import { defineMessage } from "./i18n/messages";
+import type { ChatWaitCondition } from "./chat-wait";
 
 export const CODEX_THREAD_NOTIFICATION_MESSAGES = {
   turnTitle: { id: "shared.codexThreadNotification.turnTitle", defaultMessage: "Turn complete" },
@@ -63,6 +64,10 @@ export interface CodexTurnCompletedNotificationEvent {
   lastAgentMessage: string | null;
   heartbeatAssistantMessage: CodexHeartbeatAssistantMessage | null;
   automationNotificationDecision: CodexHeartbeatDecision | null;
+  /**
+   * The chat goes on without its person: a Run, background work or a Wait carries it on, so the
+   * turn neither notifies nor turns the chat unread. Whoever ends that continuation tells them.
+   */
   hasPendingContinuation: boolean;
 }
 
@@ -126,8 +131,23 @@ export interface SessionSnoozeNotificationEvent {
   memberId: string;
 }
 
+/**
+ * A Wait ended, but Nodex could not wake its chat with the result. Nothing carries the chat on any
+ * more, so it is its person's move.
+ */
+export interface ChatWakeFailedNotificationEvent {
+  type: "wake-failed";
+  hostId: string;
+  conversation: CodexNotificationConversationFacts;
+  waitId: string;
+  /** What the chat waited for: the condition and its subject, such as CI on `PR #374`. */
+  condition: ChatWaitCondition;
+  label: string;
+}
+
 export type CodexThreadNotificationEvent =
   | SessionSnoozeNotificationEvent
+  | ChatWakeFailedNotificationEvent
   | CodexAsyncQuestionNotificationEvent
   | CodexAsyncQuestionResolvedNotificationEvent
   | CodexTurnCompletedNotificationEvent
@@ -191,6 +211,23 @@ export function quietAutomationTurnReason(
   )
     return "heartbeat-dont-notify";
   return null;
+}
+
+/**
+ * Whether a finished turn hands its chat back to the person: nothing carries the chat on and no
+ * Automation asked for quiet. Only such a turn turns the chat unread, raises it in their chat list
+ * and is worth telling them about.
+ */
+export function turnReturnsToPerson(
+  event: Pick<
+    CodexTurnCompletedNotificationEvent,
+    | "status"
+    | "automationNotificationDecision"
+    | "heartbeatAssistantMessage"
+    | "hasPendingContinuation"
+  >,
+): boolean {
+  return !event.hasPendingContinuation && quietAutomationTurnReason(event) === null;
 }
 
 /**
