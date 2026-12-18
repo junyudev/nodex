@@ -626,13 +626,12 @@ export const AntigravityDriver: ProviderDriver<
           };
         }),
       });
-    // A sign-in made in a terminal loads the account's models once checks find it.
+    // Checks load the account's models: once for a sign-in made in a terminal, then periodically.
     const catalogLoader = yield* Deferred.make<Effect.Effect<void>>();
     const provider = yield* makeAntigravityProvider(settings, {
       environment: processEnvironment,
-      ...(storedSignIn
-        ? { storedSignIn, loadCatalog: Deferred.await(catalogLoader).pipe(Effect.flatten) }
-        : { readPrivateSignIn: readSignIn }),
+      ...(storedSignIn ? { storedSignIn } : { readPrivateSignIn: readSignIn }),
+      loadCatalog: Deferred.await(catalogLoader).pipe(Effect.flatten),
       stampIdentity: classifyModels,
       probe,
       probeUsage,

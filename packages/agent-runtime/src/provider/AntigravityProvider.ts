@@ -11,6 +11,7 @@ import {
   type ServerProviderUsageLimits,
 } from "@nodex/runtime-contracts";
 import { createModelCapabilities } from "@nodex/runtime-shared/model";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -47,6 +48,11 @@ import type { AntigravityStoredSignIn } from "./antigravityStoredSignIn.ts";
 
 const MAX_WORKSPACE_SNAPSHOTS = 32;
 const HEALTH_CHECK_TIMEOUT_MS = 90_000;
+/**
+ * Google enables models for an account without an agy release, so a signed-in account's models
+ * are reloaded this often. Loading starts agy, which checks every minute must not do.
+ */
+const CATALOG_REFRESH_INTERVAL_MS = 60 * 60 * 1_000;
 const SIGN_IN_MESSAGE = "Sign in with Google to use Antigravity.";
 const AUTH_UNCHECKED_MESSAGE =
   "Antigravity is installed. Google account access is not checked yet.";
@@ -172,8 +178,8 @@ interface AntigravityProviderOptions {
    */
   readonly storedSignIn?: Effect.Effect<AntigravityStoredSignIn>;
   /**
-   * Loads the account's models after it is found signed in outside a Nodex sign-in, superseding a
-   * load still running for an earlier sign-in.
+   * Loads the account's models in the background, superseding a load still running: once for a
+   * sign-in found outside Nodex, then periodically while signed in.
    */
   readonly loadCatalog?: Effect.Effect<void>;
 }
@@ -260,6 +266,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   // The stored sign-in checks last loaded models for. agy opens Google by itself for a
   // sign-in it cannot use, so checks only try to load models once for each stored sign-in.
   let catalogSignIn: string | undefined;
+  // When the account's models were last loaded or a load was started.
+  let catalogLoadedAt: number | undefined;
   // Addresses tell accounts apart when both sign-ins report one; otherwise only the sign-in can.
   const sharedAccountChanged = (
     signIn: Extract<AntigravityStoredSignIn, { status: "signed-in" }>,
@@ -270,9 +278,14 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const withEmail = (auth: ServerProviderDraft["auth"]): ServerProviderDraft["auth"] =>
     accountEmail ? { ...auth, email: accountEmail } : auth;
   const scope = yield* Effect.scope;
+  const loadCatalog = Effect.gen(function* () {
+    catalogLoadedAt = yield* Clock.currentTimeMillis;
+    yield* Effect.forkIn(options.loadCatalog ?? Effect.void, scope);
+  });
 
   const clearAccountMetadata = Effect.fn("AntigravityProvider.clearAccountMetadata")(function* () {
     accountEmail = undefined;
+    catalogLoadedAt = undefined;
     if (!settings.enabled) return;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     yield* SubscriptionRef.update(
@@ -326,7 +339,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         const key = signIn.key;
         if (changed || (auth.status !== "authenticated" && key !== catalogSignIn)) {
           catalogSignIn = key;
-          yield* Effect.forkIn(options.loadCatalog ?? Effect.void, scope);
+          yield* loadCatalog;
         }
       }
     }
@@ -404,6 +417,14 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       const stored = deferFailure && state.draft.status === "ready" ? state : checked;
       return [checked, stored === state ? Option.none() : Option.some(stored)];
     });
+    if (
+      initialized !== undefined &&
+      next.draft.auth.status === "authenticated" &&
+      (catalogLoadedAt === undefined ||
+        (yield* Clock.currentTimeMillis) - catalogLoadedAt >= CATALOG_REFRESH_INTERVAL_MS)
+    ) {
+      yield* loadCatalog;
+    }
     return yield* options.stampIdentity(next.draft);
   });
 
@@ -473,6 +494,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     cwd?: string,
   ) {
     if (!settings.enabled) return;
+    catalogLoadedAt = yield* Clock.currentTimeMillis;
     observeThinkingLevels(started.sessionSetupResult.configOptions);
     const before = yield* SubscriptionRef.get(metadata);
     const privateSignIn =

@@ -10,6 +10,7 @@ import {
   type ServerProviderUsageLimits,
 } from "@nodex/runtime-contracts";
 import * as Deferred from "effect/Deferred";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -574,6 +575,40 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         yield* check;
         expect(yield* Ref.get(catalogLoads)).toBe(3);
       }),
+  );
+
+  it.effect("reloads a signed-in account's models hourly, since Google enables new ones", () =>
+    Effect.gen(function* () {
+      const catalogLoads = yield* Ref.make(0);
+      const harness = yield* makeHarness({
+        loadCatalog: Ref.update(catalogLoads, (count) => count + 1),
+      });
+      const check = (elapsed: Duration.Input) =>
+        TestClock.adjust(elapsed).pipe(
+          Effect.andThen(harness.provider.snapshot.refresh),
+          Effect.andThen(Effect.repeat(Effect.yieldNow, { times: 10 })),
+        );
+      yield* harness.initialize;
+      // Before a sign-in, checks never start agy, which would open Google by itself.
+      yield* check("2 hours");
+      expect(yield* Ref.get(catalogLoads)).toBe(0);
+
+      yield* harness.provider.onSessionStarted(started, "/workspace");
+      yield* check("59 minutes");
+      expect(yield* Ref.get(catalogLoads)).toBe(0);
+      yield* check("1 minute");
+      expect(yield* Ref.get(catalogLoads)).toBe(1);
+      yield* check("1 minute");
+      expect(yield* Ref.get(catalogLoads)).toBe(1);
+
+      // A session start reports the full list too, so it postpones the next load.
+      yield* check("30 minutes");
+      yield* harness.provider.onSessionStarted(started, "/workspace");
+      yield* check("59 minutes");
+      expect(yield* Ref.get(catalogLoads)).toBe(1);
+      yield* check("1 minute");
+      expect(yield* Ref.get(catalogLoads)).toBe(2);
+    }),
   );
 
   it.effect("replaces live model choices and accepts an empty catalog", () =>

@@ -104,7 +104,9 @@ Settings shows, opened beneath its row.
 
 Antigravity chats use the models offered to their configured account, including Gemini
 and any Claude or GPT models the account offers. The picker uses the Antigravity mark
-and the model name. Antigravity has no custom models. A model's Thinking level appears
+and the model name. Antigravity has no custom models. While signed in, Nodex reloads the
+account's models at least hourly, so a model Google enables later appears without an update
+or a new sign-in. A model's Thinking level appears
 once Antigravity has reported the levels that model supports. The session default appears
 as the actual available model or as **Choose model**. An existing chat keeps its exact
 profile and model when either becomes unavailable. Scheduled chats can select a configured
