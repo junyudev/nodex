@@ -31,7 +31,6 @@ import {
   AgentRuntimeConversationOwner,
 } from "./agent-runtime-conversation-owner";
 import { MaitaiProvider, createMaitaiStore } from "../../lib/maitai";
-import { useWorkbenchWindowOwner } from "../../lib/use-workbench-window-state";
 import { clearPersistedAtomStoreForTests } from "../../lib/persisted-atom-store";
 import * as presentation from "../../lib/codex-turn-presentation";
 import { TestQueryProvider } from "../../test/query";
@@ -370,7 +369,6 @@ describe("Agent Runtime composer readiness", () => {
           instances,
           onRefresh: async () => {},
           onOpenThread: () => {},
-          ensureDraft: async () => ({ id: sessionId }),
         }),
       { wrapper },
     );
@@ -439,7 +437,6 @@ describe("Agent Runtime composer readiness", () => {
           instances: configured,
           onRefresh: async () => {},
           onOpenThread: () => {},
-          ensureDraft: async () => ({ id: sessionId }),
         }),
       {
         wrapper: ({ children }) => (
@@ -660,7 +657,6 @@ describe("Agent Runtime failed-provider settings", () => {
             instances: configuredInstances,
             onRefresh: async () => {},
             onOpenThread: () => {},
-            ensureDraft: async () => ({ id: sessionId }),
           });
           const transcript = adapter.runtime.transcriptReadOwner?.("engine-thread");
           useEffect(() => transcript?.subscribeStructure(() => {}), [transcript]);
@@ -789,7 +785,6 @@ describe("Agent Runtime response fork entrypoint", () => {
             instances: configured,
             onRefresh: async () => {},
             onOpenThread,
-            ensureDraft: async () => ({ id: sessionId }),
           });
           const transcript = adapter.runtime.transcriptReadOwner!("engine-thread");
           useEffect(() => transcript?.subscribeStructure(() => {}), [transcript]);
@@ -890,7 +885,6 @@ const mountDraft = (
         instances: agents,
         onRefresh: async () => {},
         onOpenThread: () => {},
-        ensureDraft: async () => ({ id: sessionId }),
       }),
     { wrapper: SavedSettingsWorkbench },
   );
@@ -1070,7 +1064,6 @@ describe("Agent Runtime Codex controls", () => {
           instances,
           onRefresh: async () => {},
           onOpenThread: () => {},
-          ensureDraft: async () => ({ id: "early-draft" }),
         }),
       { wrapper: SavedSettingsWorkbench },
     );
@@ -1099,74 +1092,56 @@ describe("Agent Runtime Codex controls", () => {
     await act(async () => unmount());
   });
 
-  it("leaves the window where the person went while their first message starts", async () => {
-    let resolveCatalog: (providers: AgentRuntimeProvider[]) => void = () => {};
-    vi.spyOn(agentRuntimeRuntime, "catalog").mockReturnValue(
-      new Promise((resolve) => {
-        resolveCatalog = resolve;
-      }),
-    );
+  it("starts a chat moved to another Project there, once its move lands", async () => {
+    vi.spyOn(agentRuntimeRuntime, "catalog").mockResolvedValue([codexProvider]);
     const launch = vi
       .spyOn(agentRuntimeRuntime, "launch")
-      .mockResolvedValue({ sessionId: "other-draft", projectId: "other", threadId: "thread" });
+      .mockResolvedValue({ sessionId: "early-draft", projectId: "other", threadId: "thread" });
     vi.spyOn(agentRuntimeRuntime, "control").mockResolvedValue({
-      sessionId: "other-draft",
+      sessionId: "early-draft",
       projectId: "other",
       threadId: "thread",
       snapshot,
     });
     vi.spyOn(agentRuntimeRuntime, "subscribe").mockResolvedValue(() => {});
-    const onOpenThread = vi.fn();
-    const ensureDraft = vi.fn(async () => ({ id: "other-draft" }));
+    let landMove: () => void = () => {};
+    const moveLanded = new Promise<void>((resolve) => {
+      landMove = resolve;
+    });
     const { result, unmount } = renderHook(
-      () => ({
-        adapter: useAgentRuntimeConversationAdapter({
+      () =>
+        useAgentRuntimeConversationAdapter({
           sessionId: "early-draft",
           sessionUnread: false,
+          // The chat's own projection has not caught up with its move yet.
           projectId: "project",
-          modelProjectId: "project",
+          modelProjectId: "other",
           instances,
           onRefresh: async () => {},
-          onOpenThread,
-          ensureDraft,
+          onOpenThread: () => {},
+          projectMoveLanded: () => moveLanded,
         }),
-        window: useWorkbenchWindowOwner(),
-      }),
       { wrapper: SavedSettingsWorkbench },
     );
     let started: Promise<void> | undefined;
     await act(async () => {
-      // The chat starts in another Project, so its draft there is shown while the person stays.
-      started = result.current.adapter.actions.onStartThreadForSession!({
+      started = result.current.actions.onStartThreadForSession!({
         projectId: "other",
         sessionId: "early-draft",
         prompt: "Go",
       });
       await Promise.resolve();
     });
-    const [, ensured] = ensureDraft.mock.calls[0] as unknown as [
-      string,
-      { readonly isSourceCurrent: () => boolean },
-    ];
-    expect(ensured.isSourceCurrent()).toBe(true);
-    // They move on while the Agent is still being checked.
-    act(() => {
-      result.current.window.navigate({
-        kind: "session",
-        sessionId: "elsewhere",
-        projectContextId: null,
-      });
-    });
-    expect(ensured.isSourceCurrent()).toBe(false);
+    expect(launch).not.toHaveBeenCalled();
     await act(async () => {
-      resolveCatalog([codexProvider]);
+      landMove();
       await started;
     });
+    // The same chat starts: no other draft is made for the chosen Project.
     expect(launch).toHaveBeenCalledOnce();
-    expect(onOpenThread).not.toHaveBeenCalled();
-    expect(result.current.window.read().windowState.location).toMatchObject({
-      kind: "session",
-      sessionId: "elsewhere",
+    expect(launch.mock.calls[0]![0]).toMatchObject({
+      sessionId: "early-draft",
+      projectId: "other",
     });
     await act(async () => unmount());
   });
@@ -1198,7 +1173,6 @@ describe("Agent Runtime Codex controls", () => {
           instances,
           onRefresh: async () => {},
           onOpenThread: () => {},
-          ensureDraft: async () => ({ id: "early-draft" }),
         }),
       { wrapper: SavedSettingsWorkbench },
     );
@@ -1245,7 +1219,6 @@ describe("Agent Runtime Codex controls", () => {
             instances,
             onRefresh: async () => {},
             onOpenThread: () => {},
-            ensureDraft: async () => ({ id: sessionId }),
           }),
         { wrapper: SavedSettingsWorkbench },
       );
@@ -1406,7 +1379,6 @@ describe("Agent Runtime Codex controls", () => {
             instances,
             onRefresh: async () => {},
             onOpenThread: () => {},
-            ensureDraft: async () => ({ id: `session-${threadId}` }),
           }),
         { wrapper: SavedSettingsWorkbench },
       );
@@ -1487,7 +1459,6 @@ describe("Agent Runtime Codex controls", () => {
           instances,
           onRefresh: async () => {},
           onOpenThread: () => {},
-          ensureDraft: async () => ({ id: "titled-session" }),
         }),
       { wrapper: SavedSettingsWorkbench, initialProps: { sessionTitle: "Fix the login" } },
     );
@@ -1522,7 +1493,6 @@ describe("Agent Runtime Codex controls", () => {
           instances,
           onRefresh: async () => {},
           onOpenThread: () => {},
-          ensureDraft: async () => ({ id: "codex-session" }),
         }),
       { wrapper: SavedSettingsWorkbench },
     );
@@ -1624,7 +1594,6 @@ describe("Agent Runtime Agent switching", () => {
           instances: configured,
           onRefresh: async () => {},
           onOpenThread: () => {},
-          ensureDraft: async () => ({ id: "switch-session" }),
         }),
       { wrapper: RuntimeWorkbench },
     );
@@ -1711,7 +1680,6 @@ describe("Agent Runtime Agent switching", () => {
         instances: configured,
         onRefresh: async () => {},
         onOpenThread: () => {},
-        ensureDraft: async () => ({ id: "switch-session" }),
       });
     const first = renderHook(useChat, { wrapper: SavedSettingsWorkbench });
     const { result } = first;
@@ -1834,7 +1802,6 @@ describe("Agent Runtime new chat memory", () => {
           instances: configured,
           onRefresh: async () => {},
           onOpenThread: () => {},
-          ensureDraft: async () => ({ id: "memory-chat" }),
         }),
       { wrapper: SavedSettingsWorkbench },
     );
@@ -1997,7 +1964,6 @@ describe("Agent Runtime background work", () => {
           instances,
           onRefresh: async () => {},
           onOpenThread: () => {},
-          ensureDraft: async () => ({ id: "background-session" }),
         }),
       { wrapper: RuntimeWorkbench },
     );
@@ -2079,7 +2045,6 @@ describe("Agent Runtime conversation adapter", () => {
             instances,
             onRefresh: async () => {},
             onOpenThread: () => {},
-            ensureDraft: async () => ({ id: sessionId }),
           }),
         { wrapper: RuntimeWorkbench, initialProps: { unread: true } },
       );
@@ -2397,7 +2362,6 @@ describe("Agent Runtime conversation adapter", () => {
         instances: configured,
         onRefresh: async () => {},
         onOpenThread: () => {},
-        ensureDraft: async () => ({ id: "shared-claude-intent-draft" }),
       });
     const main = renderHook(useDraft, { wrapper: RuntimeWorkbench });
     const dock = renderHook(useDraft, { wrapper: RuntimeWorkbench });
@@ -2527,9 +2491,6 @@ describe("Agent Runtime conversation adapter", () => {
         instances,
         onRefresh: async () => {},
         onOpenThread,
-        ensureDraft: async () => {
-          throw new Error("A child uses its root Session");
-        },
       });
       const transcript = adapter.runtime.transcriptReadOwner!(child.threadId);
       useEffect(() => transcript?.subscribeStructure(() => {}), [transcript]);
@@ -2677,9 +2638,6 @@ describe("Agent Runtime conversation adapter", () => {
           instances,
           onRefresh: async () => {},
           onOpenThread: open,
-          ensureDraft: async () => {
-            throw new Error("No child Session is created");
-          },
         }),
       { wrapper: RuntimeWorkbench },
     );
@@ -2739,7 +2697,6 @@ describe("Agent Runtime conversation adapter", () => {
           instances,
           onRefresh: refresh,
           onOpenThread: open,
-          ensureDraft: async () => ({ id: "replacement" }),
         }),
       { wrapper: RuntimeWorkbench },
     );
@@ -2821,7 +2778,6 @@ describe("Agent Runtime image capabilities", () => {
           instances,
           onRefresh: async () => {},
           onOpenThread: () => {},
-          ensureDraft: async () => ({ id: "image-capability-session" }),
         }),
       { wrapper: RuntimeWorkbench },
     );
@@ -2923,7 +2879,6 @@ describe("Host OpenCode setup", () => {
           instances: configured,
           onRefresh: async () => {},
           onOpenThread: () => {},
-          ensureDraft: async () => ({ id: "opencode-setup-draft" }),
         }),
       { wrapper: SavedSettingsWorkbench },
     );
@@ -3013,7 +2968,6 @@ it("offers a model's reasoning control as its effort levels, never as an option 
         instances: [{ binding, label: "OpenCode", enabled: true }],
         onRefresh: async () => {},
         onOpenThread: () => {},
-        ensureDraft: async () => ({ id: "opencode-reasoning-draft" }),
       }),
     { wrapper: RuntimeWorkbench },
   );
@@ -3088,7 +3042,6 @@ describe("Agent Runtime imported native history", () => {
             instances: [{ binding, label: "ACP personal", enabled: true }],
             onRefresh: async () => {},
             onOpenThread: () => {},
-            ensureDraft: async () => ({ id: "imported-session" }),
           });
           const transcript = adapter.runtime.transcriptReadOwner?.("engine-thread");
           useEffect(() => transcript?.subscribeStructure(() => {}), [transcript]);
@@ -3148,7 +3101,6 @@ describe("Agent Runtime sent-message editing capabilities", () => {
             instances: [{ binding, enabled: true, label: "Editing capability test" }],
             onRefresh: async () => {},
             onOpenThread: () => {},
-            ensureDraft: async () => ({ id: "edit-capability-session" }),
           }),
         { wrapper: RuntimeWorkbench },
       );
@@ -3230,7 +3182,6 @@ describe("Agent Runtime effective image capability", () => {
           instances: configured,
           onRefresh: async () => {},
           onOpenThread: () => {},
-          ensureDraft: async () => ({ id: sessionId }),
         }),
       { wrapper: RuntimeWorkbench },
     );
@@ -3400,7 +3351,6 @@ describe("Agent Runtime effective image capability", () => {
           instances,
           onRefresh: async () => {},
           onOpenThread: () => {},
-          ensureDraft: async () => ({ id: sessionId }),
         }),
       { wrapper: RuntimeWorkbench },
     );
@@ -3544,7 +3494,6 @@ describe("Agent Runtime sent-image edit admission", () => {
             instances,
             onRefresh: async () => {},
             onOpenThread: () => {},
-            ensureDraft: async () => ({ id: sessionId }),
           }),
         { wrapper: RuntimeWorkbench },
       );
@@ -3700,7 +3649,6 @@ it("separates off models, preserves provider switches, and enables only non-cred
         instances,
         onRefresh: async () => {},
         onOpenThread: () => {},
-        ensureDraft: async () => ({ id: "policy-draft" }),
       }),
     { wrapper: RuntimeWorkbench },
   );
@@ -3761,7 +3709,6 @@ it("filters Nodex choices by policy and keeps an off model selected in its own c
         instances,
         onRefresh: async () => {},
         onOpenThread: () => {},
-        ensureDraft: async () => ({ id: "nodex-draft" }),
       }),
     { wrapper: RuntimeWorkbench },
   );
@@ -3992,7 +3939,6 @@ describe("Runtime native approvals", () => {
             instances,
             onRefresh: async () => {},
             onOpenThread: async () => {},
-            ensureDraft: async () => ({ id: conversation.sessionId }),
           });
           const reader = adapter.runtime.transcriptReadOwner!(conversation.threadId);
           useEffect(() => reader?.subscribeStructure(() => {}), [reader]);
@@ -4056,7 +4002,6 @@ it("changes a started chat's execution mode through Main without changing its st
         instances,
         onRefresh: async () => {},
         onOpenThread: async () => {},
-        ensureDraft: async () => ({ id: conversation.sessionId }),
       }),
     { wrapper: RuntimeWorkbench },
   );

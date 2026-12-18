@@ -22,6 +22,13 @@ The New Chat home is one focused composition: a decorative Nodex mark, a Project
 
 The heading uses normal tracking and asks what to build in the selected Project. The entire trailing `Project?` text is the selector trigger with a dotted underline. Its searchable picker reuses the shared semantic dropdown surface, selected-row check, Project creation action, and conditional projectless action.
 
+The selected Project is the chat's own. Choosing another Project, or no Project, moves this
+unstarted chat there at once, with its Composer, attachments and tabs, so its sidebar row
+shows where it will run and no second chat is made when it starts. The choice shows
+immediately; a first message sent before the move lands waits for it. A move that fails
+returns the selector to the chat's Project and says so. The Project Agent Dock keeps its
+chats in its own Project and does not offer the choice.
+
 ## Execution context
 
 New Chat offers the local Project workspace or a new worktree. Both choices use
@@ -39,7 +46,7 @@ message; see [Projectless Chats](codex-workspace-behavior.md#projectless-chats).
 - Enter and the Send button share one submission lifecycle. After a successful start, both clear the current Composer draft and show the same first user message; a failed start preserves the draft.
 - A durable Session-to-Thread binding may arrive before the initiating renderer has committed the first optimistic turn. During that interval, the New Chat composition remains visible. It is replaced only when the first user turn can be shown, so the surface never passes through an empty attached-Thread frame.
 - Backend discovery and binding must preserve the active Codex Composer subtree while a New Chat Session becomes a Codex Thread. Draft cleanup follows the latest Composer identity after that binding, including the Project Agent Dock surface.
-- Starting a chat never moves the window. The chat is the Session the person sent from, or, when New Chat starts it in another Project, that Project's draft, which is shown at once only while the person is still where they sent. Someone who moves on while the Agent starts stays where they went; the reply makes the chat unread like any other.
+- Starting a chat never moves the window. The chat is the Session the person sent from. Someone who moves on while the Agent starts stays where they went; the reply makes the chat unread like any other.
 - Sending the first message makes the draft that chat at once, while its Agent is still being prepared: Core names it by the message and the next `New chat` opens a fresh draft. Its sidebar row shows that it is working from the moment of sending.
 - A first message that cannot start returns its draft to the Composer it was sent from. When the person has moved on, the `Message not sent` toast offers `Open` to go back to it.
 

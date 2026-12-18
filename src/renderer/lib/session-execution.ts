@@ -189,8 +189,8 @@ export type SessionProjectMove =
   | { readonly kind: "codex-thread"; readonly threadId: string };
 
 /**
- * Runtime Sessions move their product placement and keep their root; native Codex Threads move
- * through the sidebar Thread owner. Other native history and unstarted drafts stay in place. Only
+ * Runtime Sessions and unstarted chats move their product placement, keeping any root; native
+ * Codex Threads move through the sidebar Thread owner. Other native history stays in place. Only
  * the chat's owner or a Space Owner moves a chat every Member shares; Core decides which.
  */
 export function resolveSessionProjectMove(
@@ -198,7 +198,8 @@ export function resolveSessionProjectMove(
 ): SessionProjectMove | null {
   if (!session.canManage) return null;
   const execution = resolveSessionExecution(session);
-  if (execution.kind === "runtime") return { kind: "runtime", sessionId: execution.sessionId };
+  if (execution.kind === "runtime" || execution.kind === "unstarted")
+    return { kind: "runtime", sessionId: execution.sessionId };
   if (execution.kind === "native" && isCodexAgentBackendBinding(execution.backendBinding))
     return { kind: "codex-thread", threadId: execution.rootThreadId };
   return null;

@@ -465,27 +465,26 @@ pub(super) fn move_session(
             now,
         );
     }
-    if authority.is_default_draft {
+    // A New chat draft stays its opener's New chat wherever it moves. The draft it meets there
+    // keeps everything it holds as an ordinary unstarted chat.
+    let replaced_draft = if authority.is_default_draft {
         let opener = super::chat_stewardship::opener_sql;
-        let target_has_default = connection.query_row(
-            &format!(
-                "SELECT EXISTS(SELECT 1 FROM project_sessions draft \
-                 WHERE draft.project_id IS ?1 AND draft.is_default_draft = 1 AND draft.id <> ?2 \
-                   AND {} IS {})",
-                opener("draft.id"),
-                opener("?2")
-            ),
-            params![project_id, session_id],
-            |row| row.get::<_, i64>(0),
-        )? == 1;
-        if target_has_default {
-            return Err(StoreError::new(
-                StoreErrorCode::Conflict,
-                "Target scope already owns a default-draft Project Session",
-                false,
-            ));
-        }
-    }
+        connection
+            .query_row(
+                &format!(
+                    "SELECT draft.id FROM project_sessions draft \
+                     WHERE draft.project_id IS ?1 AND draft.is_default_draft = 1 AND draft.id <> ?2 \
+                       AND {} IS {}",
+                    opener("draft.id"),
+                    opener("?2")
+                ),
+                params![project_id, session_id],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?
+    } else {
+        None
+    };
     let source_project_id = connection.query_row(
         "SELECT source.project_id FROM project_session_side_chats side \
          JOIN project_sessions source ON source.id = side.source_session_id WHERE side.session_id = ?1",
@@ -496,7 +495,7 @@ pub(super) fn move_session(
             "A side chat must stay in its source Session's Project",
         ));
     }
-    let session_ids = super::session_side_chats::attached_session_ids(connection, session_id)?;
+    let mut session_ids = super::session_side_chats::attached_session_ids(connection, session_id)?;
     let mut thread_ids = authority.thread_id.iter().cloned().collect::<Vec<_>>();
     for id in session_ids.iter().filter(|id| id.as_str() != session_id) {
         let child = require_session(connection, library_id, id)?;
@@ -526,6 +525,13 @@ pub(super) fn move_session(
          )",
         params![project_id, session_id],
     )?;
+    if let Some(replaced) = replaced_draft {
+        connection.execute(
+            "UPDATE project_sessions SET is_default_draft = 0, updated_at = ?1 WHERE id = ?2",
+            params![now, replaced],
+        )?;
+        session_ids.push(replaced);
+    }
 
     if let Some(placement) = placement {
         super::session_order::place(

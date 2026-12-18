@@ -2413,7 +2413,6 @@ function HydratedThreadComposer({
               projectDraftId: target.projectDraftId,
               prompt,
               submittedPresentation,
-              isSourceCurrent,
               threadGoalDraft,
               ...(threadGoalMaterializedDraft === undefined ? {} : { threadGoalMaterializedDraft }),
               ...(threadGoalMaterializedDraft === undefined
@@ -3064,7 +3063,6 @@ function HydratedThreadComposer({
                 projectId: target.projectId,
                 sessionId: target.sessionId,
                 projectDraftId: target.projectDraftId,
-                isSourceCurrent,
                 prompt: nextPrompt,
                 promptInput: withComposerModelContext(
                   promptInput,
@@ -4339,12 +4337,10 @@ function HydratedThreadComposer({
             !actions.onStartThreadForSession
           )
             throw new Error("This chat is unavailable.");
-          const isSourceCurrent = workbenchOwner.holdPlace();
           await intelligenceController.flush();
           await actions.onStartThreadForSession({
             projectId: target.projectId,
             sessionId: target.sessionId,
-            isSourceCurrent,
             prompt: text,
             promptInput,
             runInTarget: target.runInTarget,

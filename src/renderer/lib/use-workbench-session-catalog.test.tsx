@@ -127,6 +127,7 @@ function makeWindowPort(
     presentAutomationSession: vi.fn(),
     selectProject: vi.fn(),
     reconcileMissingSession: vi.fn(),
+    reconcileSessionProject: vi.fn(),
     inheritForkedScene: vi.fn(),
   };
 }

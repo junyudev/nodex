@@ -4113,6 +4113,7 @@
   "conversation.useThreadOutputOpener.copyLink": "复制链接",
   "conversation.useThreadOutputOpener.saveCopy": "保存副本",
   "conversation.useToolCallOutputDetail.loadError": "无法加载工具输出",
+  "conversation.useUnstartedChatProject.moveFailed": "无法更改此聊天的项目",
   "conversation.userMessageAttachments.failed": "失败",
   "conversation.userMessageAttachments.loadError": "无法加载图片",
   "conversation.userMessageAttachments.loading": "正在加载 {alt}",

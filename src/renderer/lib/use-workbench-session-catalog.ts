@@ -97,6 +97,7 @@ export interface WorkbenchSessionCatalogWindowPort {
   }) => void;
   readonly selectProject: (projectId: string | null) => void;
   readonly reconcileMissingSession: (sessionId: string) => void;
+  readonly reconcileSessionProject: (sessionId: string, projectId: string) => void;
   readonly inheritForkedScene: WorkbenchWindowOwner["inheritForkedScene"];
 }
 
@@ -699,6 +700,12 @@ export function useWorkbenchSessionCatalog({
     if (!activeSessionId || selectedDetailQuery.data !== null) return;
     window.reconcileMissingSession(activeSessionId);
   }, [activeSessionId, selectedDetailQuery.data, window]);
+  const activeChatProjectId = active?.domain.projectId ?? null;
+  useEffect(() => {
+    if (!activeSessionId || activeChatProjectId === null || activeChatProjectId === activeProjectId)
+      return;
+    window.reconcileSessionProject(activeSessionId, activeChatProjectId);
+  }, [activeChatProjectId, activeProjectId, activeSessionId, window]);
 
   useEffect(() => {
     if (!active) return;

@@ -6628,7 +6628,6 @@ export function WorkbenchRuntime({
             onMaterializeProjectDraft={materializeProjectAgentDockDraft}
             onCommitMaterializedProjectDraft={commitMaterializedProjectAgentDockDraft}
             onRefreshProjectSessions={refreshProjectSessions}
-            onEnsureDefaultDraftSessionForProject={ensureDefaultDraftSessionForProject}
             onOpenPendingWorktree={(clientThreadId, projectSessionId) => {
               promoteThreadScopeToPending(
                 threadScopeIdentityRegistry,
@@ -6830,7 +6829,6 @@ export function WorkbenchRuntime({
           routeActive: true,
           threadBodyVisible: !activeSessionPanelModel.rightPanelFullWidth,
           onRefreshProjectSessions: refreshProjectSessions,
-          onEnsureDefaultDraftSessionForProject: ensureDefaultDraftSessionForProject,
           onStartNewChatWithPrompt: startNewChatWithPrompt,
           onOpenPendingWorktree: setPendingWorktreeClientThreadId,
           onRequestProjectPickerOpen,

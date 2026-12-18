@@ -24,7 +24,6 @@ import { composeNativeThreadStageActions } from "@/features/local-conversation/n
 import { resolveSessionExecution, resolveSessionForkAvailability } from "@/lib/session-execution";
 import { useOpenNativeRuntimeDiagnostics } from "@/components/shared/agent-runtime/native-runtime-diagnostics";
 import type {
-  EnsureDefaultDraftOptions,
   NewChatStartInSelectorModel,
   ThreadOpenSideChatInput,
   ThreadPlanSidePanelState,
@@ -36,6 +35,8 @@ import type {
 import { NO_HEARTBEATS } from "@/features/local-conversation/projection/thread-summary-panel-automation-model";
 import { useAgentInstances } from "@/features/local-conversation/use-agent-instances";
 import { useNewChatExecutionDraft } from "@/features/local-conversation/use-new-chat-execution-draft";
+import { useUnstartedChatProject } from "@/features/local-conversation/use-unstarted-chat-project";
+import { moveChatToProject } from "@/lib/chat-project-move";
 import { useWorkbenchWindowOwner } from "@/lib/use-workbench-window-state";
 import { buildSettingsPath } from "./workbench-settings-routes";
 import { useLocalEnvironmentConfigs } from "@/lib/use-local-environment-queries";
@@ -61,26 +62,15 @@ import {
 import { toastFailure } from "@/lib/failure-toast";
 import { turnSessionFolderIntoProject } from "@/lib/session-folders";
 
-function NewThreadProjectReset({
-  projectId,
-  hasSummary,
-  onReset,
-}: {
-  projectId: string | null;
-  hasSummary: boolean;
-  onReset: (projectId: string | null) => void;
-}) {
-  useEffect(() => {
-    if (hasSummary) return;
-    onReset(projectId);
-  }, [hasSummary, onReset, projectId]);
-  return null;
+/** The Project an unstarted chat works in, and how the person chooses another. */
+interface ChatProjectChoice {
+  readonly projectId: string | null;
+  readonly choose: ((projectId: string | null) => void) | null;
 }
 
 function SharedConnectedSessionThread({
   agent,
-  selectedNewThreadProjectId,
-  setSelectedNewThreadProjectId,
+  projectChoice,
   provider,
   session,
   project,
@@ -151,8 +141,7 @@ function SharedConnectedSessionThread({
     | "selectedEffort"
     | "reasoningEffortOptions"
   >;
-  selectedNewThreadProjectId: string | null;
-  setSelectedNewThreadProjectId: (projectId: string | null) => void;
+  projectChoice: ChatProjectChoice;
   provider?: ConversationProviderPresentation;
   session: WorkbenchSessionRenderProjection;
   project: Project | null;
@@ -162,10 +151,6 @@ function SharedConnectedSessionThread({
   onRefreshProjectSessions: (
     projectId: string | null,
   ) => Promise<WorkbenchSessionRenderProjection[]>;
-  onEnsureDefaultDraftSessionForProject: (
-    projectId: string | null,
-    options?: EnsureDefaultDraftOptions,
-  ) => Promise<WorkbenchSessionRenderProjection>;
   onStartNewChatWithPrompt?: NonNullable<ThreadStageActions["onStartNewChatWithPrompt"]>;
   onOpenPendingWorktree: (clientThreadId: string, projectSessionId: string) => void;
   onRequestProjectPickerOpen: () => void;
@@ -245,11 +230,9 @@ function SharedConnectedSessionThread({
     readLocalEnvironmentSelections,
   );
   const selectedNewThreadProject =
-    selectedNewThreadProjectId === null
-      ? null
-      : (projects.find((candidate) => candidate.id === selectedNewThreadProjectId) ??
-        project ??
-        null);
+    projectChoice.projectId === session.projectId
+      ? project
+      : (projects.find((candidate) => candidate.id === projectChoice.projectId) ?? null);
   const summary = attachedSummary;
   const sessionStart = useSessionStart(session, summary != null);
   const threadStartProgress = null;
@@ -260,7 +243,7 @@ function SharedConnectedSessionThread({
     sessionId: session.id,
     projectId: effectiveProjectId,
     workspaceRoot: newThreadEnvironmentWorkspaceRoot,
-    onProjectChange: setSelectedNewThreadProjectId,
+    onProjectChange: (projectId) => projectChoice.choose?.(projectId),
   });
   const {
     runInTarget: selectedNewThreadRunInTarget,
@@ -342,14 +325,6 @@ function SharedConnectedSessionThread({
       ),
     [resolvedCommandKeymapState],
   );
-
-  useEffect(() => {
-    if (selectedNewThreadProjectId === null) return;
-    if (projects.some((candidate) => candidate.id === selectedNewThreadProjectId)) {
-      return;
-    }
-    setSelectedNewThreadProjectId(session.projectId);
-  }, [projects, selectedNewThreadProjectId, session.projectId, setSelectedNewThreadProjectId]);
 
   const refetchEnvironmentConfigs = environmentConfigsQuery.refetch;
   const refreshNewThreadEnvironments = useCallback(async () => {
@@ -441,7 +416,7 @@ function SharedConnectedSessionThread({
   const actions = composeNativeThreadStageActions(
     {
       onQueueingEnabledChange,
-      onNewThreadProjectChange: executionDraft.changeProject,
+      ...(projectChoice.choose ? { onNewThreadProjectChange: executionDraft.changeProject } : {}),
       onRequestNewChatProjectCreate: onRequestProjectPickerOpen,
       onStartNewChatWithPrompt,
       onNewThreadStartInTargetChange: executionDraft.changeTarget,
@@ -554,8 +529,8 @@ function SharedConnectedSessionThread({
       : {
           projects: projectSelectorOptions,
           selectedProjectId: effectiveProjectId,
-          disabled: Boolean(projectDraftId),
-          canAddProject: !projectDraftId,
+          disabled: !projectChoice.choose,
+          canAddProject: Boolean(projectChoice.choose),
           sessionId: session.id,
           folder: session.projectId === null ? (session.folder ?? null) : null,
         },
@@ -588,80 +563,75 @@ function SharedConnectedSessionThread({
       }),
   } as const;
 
-  const projectReset = (
-    <NewThreadProjectReset
-      key={session.id}
-      projectId={session.projectId}
-      hasSummary={Boolean(summary)}
-      onReset={setSelectedNewThreadProjectId}
-    />
-  );
   if (composerDock) {
     // A decision run takes no messages, so it has no composer to dock.
-    if (session.decisionRun) return projectReset;
+    if (session.decisionRun) return null;
     return (
-      <>
-        {projectReset}
-        <ConnectedThreadComposerDock
-          {...connectedStageProps}
-          routeActive={routeActive}
-          visible={composerDock.visible}
-          overlayPlacement={composerDock.placement}
-          leadingContent={composerDock.leadingContent}
-          composerScopeIdentity={composerScopeIdentity}
-        />
-      </>
+      <ConnectedThreadComposerDock
+        {...connectedStageProps}
+        routeActive={routeActive}
+        visible={composerDock.visible}
+        overlayPlacement={composerDock.placement}
+        leadingContent={composerDock.leadingContent}
+        composerScopeIdentity={composerScopeIdentity}
+      />
     );
   }
 
-  if (sessionStart)
-    return (
-      <>
-        {projectReset}
-        <SessionStartNotice sessionId={session.id} start={sessionStart} />
-      </>
-    );
+  if (sessionStart) return <SessionStartNotice sessionId={session.id} start={sessionStart} />;
   return (
-    <>
-      {projectReset}
-      <div className="h-full min-h-0">
-        <ConnectedThreadStage
-          {...connectedStageProps}
-          decisionRecord={session.decisionRun != null}
-          visualizationSurfaceId={JSON.stringify([
-            "workbench-session",
-            session.id,
-            presentation,
-            composerScopeIdentity ?? null,
-          ])}
-          summaryPanelMounted={summaryPanelMounted}
-          summaryPanelOpen={summaryPanelOpen}
-          summaryPanelHideImmediately={summaryPanelHideImmediately}
-          summaryPanelContentShift={summaryPanelContentShift}
-          rightPanelComposerOverlayEnabled={rightPanelComposerOverlayEnabled}
-          rightPanelComposerOverlayPlacement={rightPanelComposerOverlayPlacement}
-          turnDiffHoverPreviewDisabled={turnDiffHoverPreviewDisabled}
-          routeActive={routeActive}
-          threadBodyVisible={threadBodyVisible}
-          presentation={presentation}
-        />
-      </div>
-    </>
+    <div className="h-full min-h-0">
+      <ConnectedThreadStage
+        {...connectedStageProps}
+        decisionRecord={session.decisionRun != null}
+        visualizationSurfaceId={JSON.stringify([
+          "workbench-session",
+          session.id,
+          presentation,
+          composerScopeIdentity ?? null,
+        ])}
+        summaryPanelMounted={summaryPanelMounted}
+        summaryPanelOpen={summaryPanelOpen}
+        summaryPanelHideImmediately={summaryPanelHideImmediately}
+        summaryPanelContentShift={summaryPanelContentShift}
+        rightPanelComposerOverlayEnabled={rightPanelComposerOverlayEnabled}
+        rightPanelComposerOverlayPlacement={rightPanelComposerOverlayPlacement}
+        turnDiffHoverPreviewDisabled={turnDiffHoverPreviewDisabled}
+        routeActive={routeActive}
+        threadBodyVisible={threadBodyVisible}
+        presentation={presentation}
+      />
+    </div>
   );
 }
 
 type ConnectedSessionThreadProps = Omit<
   Parameters<typeof SharedConnectedSessionThread>[0],
-  "agent" | "provider" | "selectedNewThreadProjectId" | "setSelectedNewThreadProjectId"
+  "agent" | "provider" | "projectChoice"
 >;
 
 /** One Session Interface owns execution for every configured Agent. */
 function ConnectedRuntimeSessionThread(props: ConnectedSessionThreadProps) {
   const instanceSettings = useAgentInstances();
   const windowOwner = useWorkbenchWindowOwner();
-  const [selectedNewThreadProjectId, setSelectedNewThreadProjectId] = useState<string | null>(
-    props.session.projectId,
-  );
+  const { session, onRefreshProjectSessions } = props;
+  const chatProject = useUnstartedChatProject({
+    sessionId: session.id,
+    projectId: session.projectId,
+    move: (projectId) =>
+      moveChatToProject({
+        sessionId: session.id,
+        from: session.projectId,
+        to: projectId,
+        refresh: onRefreshProjectSessions,
+      }),
+  });
+  // The Project Agent Dock shows its own Project's chats, so a chat there stays in it.
+  const projectChoice: ChatProjectChoice = {
+    projectId: chatProject.projectId,
+    choose:
+      session.canManage && !session.executionRef && !props.composerDock ? chatProject.choose : null,
+  };
   const adapter = useAgentRuntimeConversationAdapter({
     sessionId: props.session.id,
     sessionTitle: props.session.displayTitle,
@@ -669,13 +639,11 @@ function ConnectedRuntimeSessionThread(props: ConnectedSessionThreadProps) {
     workspaceRoot: projectWorkspaceRootOrNull(props.project),
     executionRef: props.session.executionRef,
     projectId: props.session.projectId,
-    modelProjectId: props.session.executionRef
-      ? props.session.projectId
-      : selectedNewThreadProjectId,
+    modelProjectId: chatProject.projectId,
     instances: instanceSettings.instances,
     onRefresh: props.onRefreshProjectSessions,
     onOpenThread: props.onOpenThread,
-    ensureDraft: props.onEnsureDefaultDraftSessionForProject,
+    projectMoveLanded: chatProject.landed,
     materializeDraft: props.onMaterializeProjectDraft,
     commitDraft: props.onCommitMaterializedProjectDraft,
   });
@@ -694,8 +662,7 @@ function ConnectedRuntimeSessionThread(props: ConnectedSessionThreadProps) {
       <SharedConnectedSessionThread
         {...props}
         agent={adapter}
-        selectedNewThreadProjectId={selectedNewThreadProjectId}
-        setSelectedNewThreadProjectId={setSelectedNewThreadProjectId}
+        projectChoice={projectChoice}
         provider={provider}
       />
     </ConversationRuntimeContext>
@@ -863,8 +830,7 @@ function ConnectedRemoteSessionThread(
   return (
     <SharedConnectedSessionThread
       {...props}
-      selectedNewThreadProjectId={props.session.projectId}
-      setSelectedNewThreadProjectId={() => {}}
+      projectChoice={{ projectId: props.session.projectId, choose: null }}
       agent={{
         summary,
         actions,
@@ -925,7 +891,6 @@ export function ProjectSessionThreadComposerDock({
   onMaterializeProjectDraft,
   onCommitMaterializedProjectDraft,
   onRefreshProjectSessions,
-  onEnsureDefaultDraftSessionForProject,
   onOpenPendingWorktree,
   onRequestProjectPickerOpen,
   onOpenLocalEnvironmentsSettings,
@@ -953,7 +918,6 @@ export function ProjectSessionThreadComposerDock({
   readonly onMaterializeProjectDraft?: SessionThreadCommands["onMaterializeProjectDraft"];
   readonly onCommitMaterializedProjectDraft?: SessionThreadCommands["onCommitMaterializedProjectDraft"];
   readonly onRefreshProjectSessions: ConnectedSessionThreadProps["onRefreshProjectSessions"];
-  readonly onEnsureDefaultDraftSessionForProject: ConnectedSessionThreadProps["onEnsureDefaultDraftSessionForProject"];
   readonly onOpenPendingWorktree: ConnectedSessionThreadProps["onOpenPendingWorktree"];
   readonly onRequestProjectPickerOpen: ConnectedSessionThreadProps["onRequestProjectPickerOpen"];
   readonly onOpenLocalEnvironmentsSettings: ConnectedSessionThreadProps["onOpenLocalEnvironmentsSettings"];
@@ -981,7 +945,6 @@ export function ProjectSessionThreadComposerDock({
       routeActive
       threadBodyVisible={false}
       onRefreshProjectSessions={onRefreshProjectSessions}
-      onEnsureDefaultDraftSessionForProject={onEnsureDefaultDraftSessionForProject}
       onOpenPendingWorktree={onOpenPendingWorktree}
       onRequestProjectPickerOpen={onRequestProjectPickerOpen}
       onOpenLocalEnvironmentsSettings={onOpenLocalEnvironmentsSettings}

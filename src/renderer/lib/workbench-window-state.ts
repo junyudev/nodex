@@ -496,6 +496,59 @@ export function reconcileMissingWorkbenchSession(
   return removeWorkbenchScene(state, { kind: "session", sessionId });
 }
 
+/**
+ * A shown chat that moves into another Project takes the window's Project context with it, as
+ * selecting it there would, so New chat and the sidebar follow the chat. History is unchanged.
+ */
+export function reconcileWorkbenchSessionProject(
+  state: WorkbenchWindowState,
+  sessionId: string,
+  projectId: string,
+): WorkbenchWindowState {
+  const location = withSessionProjectContext(state.location, sessionId, projectId);
+  if (location === state.location) return state;
+  return {
+    ...state,
+    location,
+    homeLocation: getWorkbenchHomeLocation(location) ?? state.homeLocation,
+  };
+}
+
+function withSessionProjectContext(
+  location: WorkbenchSceneLocation,
+  sessionId: string,
+  projectId: string,
+): WorkbenchSceneLocation;
+function withSessionProjectContext(
+  location: WorkbenchStableLocation,
+  sessionId: string,
+  projectId: string,
+): WorkbenchStableLocation;
+function withSessionProjectContext(
+  location: WorkbenchLocation,
+  sessionId: string,
+  projectId: string,
+): WorkbenchLocation;
+function withSessionProjectContext(
+  location: WorkbenchLocation,
+  sessionId: string,
+  projectId: string,
+): WorkbenchLocation {
+  if (location.kind === "settings") {
+    const returnTo = withSessionProjectContext(location.returnTo, sessionId, projectId);
+    return returnTo === location.returnTo ? location : { ...location, returnTo };
+  }
+  if ("returnTo" in location) {
+    const returnTo = withSessionProjectContext(location.returnTo, sessionId, projectId);
+    return returnTo === location.returnTo ? location : { ...location, returnTo };
+  }
+  return location.kind === "session" &&
+    location.sessionId === sessionId &&
+    location.projectContextId !== projectId
+    ? { ...location, projectContextId: projectId }
+    : location;
+}
+
 export function replaceWorkbenchWindowSnapshot(
   state: WorkbenchWindowState,
   snapshot: Parameters<typeof createWorkbenchWindowState>[0],

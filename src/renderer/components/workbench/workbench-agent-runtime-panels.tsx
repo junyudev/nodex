@@ -75,9 +75,6 @@ export function AgentRuntimeChildPanel(input: {
     instances: instances.instances,
     onRefresh: (projectId) => (projectId === null ? Promise.resolve() : input.onRefresh(projectId)),
     onOpenThread: input.onOpenThread,
-    ensureDraft: async () => {
-      throw new Error("A subagent uses its existing Session");
-    },
   });
   const actions = composeNativeThreadStageActions(
     {
@@ -198,9 +195,6 @@ export function AgentRuntimeSideChatPanel(input: {
       instances: instances.instances,
       onRefresh: input.onRefresh,
       onOpenThread: input.onOpenThread,
-      ensureDraft: async () => {
-        throw new Error("A side chat uses its captured conversation");
-      },
     });
   const summary = agent.summary;
   const startedInitialSubmission = useRef<string | null>(null);

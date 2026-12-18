@@ -548,8 +548,6 @@ export interface ThreadStageActions {
     };
     submittedPresentation?: WorkbenchSubmitPresentation;
     presentationTicket?: import("../../../shared/schemas/agent-runtime-api").CodexTurnPresentationTicket;
-    /** Where the person sent from; a chat that starts elsewhere is shown only while it holds. */
-    isSourceCurrent?: () => boolean;
     projectId: string | null;
     sessionId: string;
     projectDraftId?: string;

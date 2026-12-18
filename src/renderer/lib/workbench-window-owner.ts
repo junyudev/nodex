@@ -38,6 +38,7 @@ import {
   navigateWorkbenchWindow,
   openWorkbenchRoute,
   reconcileMissingWorkbenchSession,
+  reconcileWorkbenchSessionProject,
   removeWorkbenchScene,
   replaceWorkbenchWindowSnapshot,
   selectWorkbenchHome,
@@ -544,6 +545,8 @@ function createWorkbenchWindowOwner(scope: ScopeHandle, initialSnapshot?: Workbe
       updateWindow((state) => removeWorkbenchScene(state, owner)),
     reconcileMissingSession: (sessionId: string) =>
       updateWindow((state) => reconcileMissingWorkbenchSession(state, sessionId)),
+    reconcileSessionProject: (sessionId: string, projectId: string) =>
+      updateWindow((state) => reconcileWorkbenchSessionProject(state, sessionId, projectId)),
     replaceFromSnapshot: (snapshot: WorkbenchLayoutSnapshot) =>
       updateWindow((state) => replaceWorkbenchWindowSnapshot(state, snapshot)),
     registerSessionOpened: (record: (sessionId: string) => void) => {

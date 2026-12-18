@@ -82,6 +82,11 @@ The default-draft role does not reserve a visual slot: the Session participates
 in the same persistent Project or projectless Chat order as every other Chat.
 Dragging it changes that Session order, and first Thread attachment preserves
 the chosen position.
+An unstarted Chat moves between Projects like any Chat, whether from New Chat's
+Project selector, the sidebar menu or a drag, and keeps its identity. A default
+draft stays its Member's New chat in the scope it moves to and releases the slot
+it left. When that scope already has the Member's draft, that draft stays as an
+ordinary unstarted Chat with everything it holds.
 
 First submit starts the Thread and first Turn on the same Session and links them.
 Core refuses to replace an existing link with a different Thread, so concurrent

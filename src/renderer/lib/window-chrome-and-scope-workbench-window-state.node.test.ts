@@ -24,6 +24,7 @@ import {
   openWorkbenchRoute,
   presentWorkbenchAutomationSession,
   reconcileMissingWorkbenchSession,
+  reconcileWorkbenchSessionProject,
   selectWorkbenchProject,
   selectWorkbenchInbox,
   selectWorkbenchLibrary,
@@ -203,6 +204,22 @@ describe("WorkbenchWindowState", () => {
       kind: "project",
       projectId: "alpha",
     });
+  });
+
+  test("a shown chat that moves to another Project takes the window's Project with it", () => {
+    const session = selectWorkbenchSession(
+      createWorkbenchWindowState(createDefaultWorkbenchLayoutSnapshot()),
+      { id: "session-a", projectId: "alpha" },
+    );
+    const settings = openWorkbenchRoute(session, { kind: "settings", path: "/settings/general" });
+    const moved = reconcileWorkbenchSessionProject(settings, "session-a", "beta");
+    const beta = { kind: "session", sessionId: "session-a", projectContextId: "beta" };
+    expect(closeWorkbenchRoute(moved).location).toEqual(beta);
+    expect(moved.homeLocation).toEqual(beta);
+    // It records no history of its own, and another chat leaves the window as it is.
+    expect(moved.history).toBe(settings.history);
+    expect(reconcileWorkbenchSessionProject(moved, "session-b", "gamma")).toBe(moved);
+    expect(reconcileWorkbenchSessionProject(moved, "session-a", "beta")).toBe(moved);
   });
 
   test.each<WorkbenchHomeLocation>([

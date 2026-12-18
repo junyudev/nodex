@@ -202,7 +202,7 @@ describe("Sidebar Session moves", () => {
 
   test("retains a draft's Section if its destination rejects the move", async () => {
     commands.moveSession.mockRejectedValueOnce(
-      new Error("Target scope already owns a default-draft Project Session"),
+      new Error("A Page Workspace chat stays in its Project"),
     );
     await expect(
       moveSidebarSession({
@@ -210,7 +210,7 @@ describe("Sidebar Session moves", () => {
         session: session(),
         moveNativeThread: vi.fn(async () => null),
       }),
-    ).rejects.toThrow("Target scope already owns a default-draft Project Session");
+    ).rejects.toThrow("A Page Workspace chat stays in its Project");
     expect(commands.setPinned).not.toHaveBeenCalled();
     expect(commands.moveItem).not.toHaveBeenCalled();
   });

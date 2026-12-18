@@ -221,7 +221,10 @@ describe("session execution", () => {
         threadId: "codex-1",
       });
       expect(resolveSessionProjectMove({ ...nativeClaude, canManage: true })).toBeNull();
-      expect(resolveSessionProjectMove({ ...base, canManage: true })).toBeNull();
+      expect(resolveSessionProjectMove({ ...base, canManage: true })).toEqual({
+        kind: "runtime",
+        sessionId: base.id,
+      });
     });
 
     test("never offers a bound Runtime Session as a new launch target", () => {

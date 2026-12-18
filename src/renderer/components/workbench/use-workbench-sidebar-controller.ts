@@ -99,7 +99,7 @@ import { threadExecutionLocationQueryOptions } from "@/lib/use-session-execution
 import { gitRepositoryIdentityQueryOptions } from "@/lib/query-options";
 import { sessionForkDestinations } from "@/lib/session-fork";
 import { agentRuntimeRuntime } from "@/lib/agent-runtime-runtime";
-import { createUuidV7 } from "../../../shared/uuid-v7";
+import { moveChatToProject } from "@/lib/chat-project-move";
 import { readFileLinkOpener } from "@/lib/file-link-opener-settings";
 import { FILE_LINK_OPENER_ICON_URLS } from "@/lib/file-link-opener-icons";
 import {
@@ -236,6 +236,20 @@ export function useWorkbenchSidebarController({
     finishContextMenu,
   } = sidebarState;
   const { refresh: refreshSidebarThreadSnapshot, setPinned: setSidebarThreadPinned } = sidebarSync;
+  // A shown chat that moves into a Project opens that Project, as selecting it there would.
+  const shownChatId = catalog.active?.domain.id ?? null;
+  const shownChatProjectId = catalog.active?.domain.projectId ?? null;
+  const shownChatPlace = useRef({ sessionId: shownChatId, projectId: shownChatProjectId });
+  useEffect(() => {
+    const previous = shownChatPlace.current;
+    shownChatPlace.current = { sessionId: shownChatId, projectId: shownChatProjectId };
+    if (
+      shownChatProjectId !== null &&
+      previous.sessionId === shownChatId &&
+      previous.projectId !== shownChatProjectId
+    )
+      ensureProjectExpanded(shownChatProjectId);
+  }, [ensureProjectExpanded, shownChatId, shownChatProjectId]);
 
   const refreshProjectSessions = useCallback(
     async (projectId: string | null) => {
@@ -1310,26 +1324,19 @@ export function useWorkbenchSidebarController({
     if (moveTargetProjectId || actionId === SESSION_CONTEXT_MENU_ACTION_IDS.removeFromProject) {
       const move = resolveSessionProjectMove(session);
       if (move?.kind === "runtime") {
-        try {
-          await agentRuntimeRuntime.moveSession({
-            operationId: `session-move:${createUuidV7()}`,
-            sessionId: move.sessionId,
-            projectId: moveTargetProjectId,
-          });
-        } catch {
+        await moveChatToProject({
+          sessionId: move.sessionId,
+          from: session.projectId,
+          to: moveTargetProjectId,
+          refresh: catalog.refresh,
+        }).catch(() => {
           toast.danger(
             getIntl().formatMessage({
               id: "workbench.useWorkbenchSidebarController.moveFailed",
               defaultMessage: "Couldn’t move chat",
             }),
           );
-          return;
-        }
-        await Promise.all(
-          [...new Set([session.projectId, moveTargetProjectId])].map((projectId) =>
-            catalog.refresh(projectId).catch(() => undefined),
-          ),
-        );
+        });
         return;
       }
       if (move?.kind !== "codex-thread") return;

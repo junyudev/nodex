@@ -4770,11 +4770,11 @@ mod tests {
                 ),
             )
             .expect("pin default draft");
-        let move_conflict = module
+        let moved_into_beta = module
             .apply(
                 &context(),
                 request(
-                    "default-draft-move-conflict",
+                    "default-draft-move-into-beta",
                     ProjectWorkspaceIntent::MoveSession {
                         session_id: winner.clone(),
                         project_id: Some("project-beta".to_owned()),
@@ -4782,8 +4782,45 @@ mod tests {
                     },
                 ),
             )
-            .expect_err("reject moving a default draft into an occupied scope");
-        assert_eq!(move_conflict.code, CoreErrorCode::Conflict);
+            .expect("move a default draft into a scope that has one");
+        assert_eq!(
+            moved_into_beta.committed.value.affected_session_ids,
+            [winner.clone(), beta.clone()]
+        );
+        // The moved draft is now Beta's New chat; the one it met stays as an ordinary chat.
+        assert_eq!(
+            ensure(
+                "default-draft-beta-after-move",
+                "session:ignored-beta",
+                Some("project-beta")
+            ),
+            winner
+        );
+        let beta_is_default = {
+            let beta = beta.clone();
+            kernel
+                .writer()
+                .call(move |connection| {
+                    connection
+                        .query_row(
+                            "SELECT is_default_draft FROM project_sessions WHERE id = ?1",
+                            [&beta],
+                            |row| row.get::<_, i64>(0),
+                        )
+                        .map_err(Into::into)
+                })
+                .expect("read the replaced draft")
+        };
+        assert_eq!(beta_is_default, 0);
+        // Alpha's slot left with the draft.
+        assert_ne!(
+            ensure(
+                "default-draft-alpha-after-move",
+                "session:default-alpha-after-move",
+                Some("project-alpha")
+            ),
+            winner
+        );
         module
             .apply(
                 &context(),
@@ -4912,7 +4949,7 @@ mod tests {
                     },
                 ),
             )
-            .expect("delete beta default draft");
+            .expect("delete the draft the move replaced");
         assert_ne!(
             ensure(
                 "default-draft-after-delete",
@@ -4956,7 +4993,7 @@ mod tests {
                     .map_err(Into::into)
             })
             .expect("read default-draft invariants");
-        assert_eq!(counts, (0, 1, 1, 1, 0, 0, 0));
+        assert_eq!(counts, (1, 1, 1, 1, 0, 0, 0));
     }
 
     #[test]

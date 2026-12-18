@@ -1268,10 +1268,8 @@ export function useAgentRuntimeConversationAdapter(input: {
   readonly onRefresh: (projectId: string | null) => Promise<unknown>;
   readonly onSideChatTitle?: (title: string) => void;
   readonly onOpenThread: ThreadStageActions["onOpenThread"];
-  readonly ensureDraft: (
-    projectId: string | null,
-    options?: import("./thread-stage-types").EnsureDefaultDraftOptions,
-  ) => Promise<{ readonly id: string }>;
+  /** Settles a move of this unstarted chat to the Project chosen for it, rejecting if it failed. */
+  readonly projectMoveLanded?: () => Promise<void>;
   readonly materializeDraft?: import("./thread-stage-types").SessionThreadCommands["onMaterializeProjectDraft"];
   readonly commitDraft?: import("./thread-stage-types").SessionThreadCommands["onCommitMaterializedProjectDraft"];
 }) {
@@ -2138,7 +2136,6 @@ export function useAgentRuntimeConversationAdapter(input: {
     onStartThreadForSession: async (request) => {
       const submittedPresentation =
         request.submittedPresentation ?? readCodexSubmissionPresentation(workbenchOwner);
-      const isSourceCurrent = request.isSourceCurrent ?? workbenchOwner.holdPlace();
       if (request.runInTarget === "cloud")
         throw new Error(
           getIntl().formatMessage({
@@ -2146,6 +2143,8 @@ export function useAgentRuntimeConversationAdapter(input: {
             defaultMessage: "Choose a local workspace",
           }),
         );
+      // The chat starts where the person chose; a move to that Project lands first.
+      await input.projectMoveLanded?.();
       // The message shows at once. A draft still waiting for the catalog takes its default Agent's
       // model once that Agent is checked, without waiting for every other Agent's check.
       const pendingSelection =
@@ -2167,10 +2166,7 @@ export function useAgentRuntimeConversationAdapter(input: {
                 draftId: request.projectDraftId,
               })
             ).id
-          : request.projectId === input.projectId
-            ? request.sessionId
-            : // A chat that starts in another Project is shown only if the person is still here.
-              (await input.ensureDraft(request.projectId, { isSourceCurrent })).id;
+          : request.sessionId;
       if (request.projectDraftId && !input.materializeDraft)
         throw new Error(
           getIntl().formatMessage({
@@ -2178,12 +2174,6 @@ export function useAgentRuntimeConversationAdapter(input: {
             defaultMessage: "Project draft materialization is unavailable",
           }),
         );
-      if (sessionId !== request.sessionId && !request.projectDraftId) {
-        composerDraftIntents.moveFocusTransfer(
-          { kind: "session", sessionId: request.sessionId },
-          { kind: "session", sessionId },
-        );
-      }
       outgoingMessageOwner.update(submission.launchId, {
         targetSessionId: sessionId,
         targetProjectId: request.projectId,
@@ -2265,9 +2255,9 @@ export function useAgentRuntimeConversationAdapter(input: {
         },
       );
       // The chat exists from here, and the window already shows it wherever the person left it:
-      // its Session is the one they sent from, or was shown when its draft was ensured. Starting
-      // never moves the window, so someone who moved on stays where they went. A failed refresh
-      // must not restore the draft and invite a second send; Core's own updates catch up.
+      // its Session is the one they sent from. Starting never moves the window, so someone who
+      // moved on stays where they went. A failed refresh must not restore the draft and invite a
+      // second send; Core's own updates catch up.
       await input.onRefresh(request.projectId).catch(() => undefined);
       composerDraftIntents.completeFirstSend({ kind: "session", sessionId: launched.sessionId });
     },
