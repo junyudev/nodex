@@ -1,1 +1,0 @@
-Nodex now finds new versions while it stays open, instead of only when it starts. With **Check automatically** on in **Settings > About**, it checks once an hour and downloads an update in the background, so **Restart to update** is ready without quitting first. Waking your computer catches up on a check missed while it slept, a moment after the network returns.

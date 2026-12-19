@@ -2,6 +2,24 @@
 
 The notes of every Nodex release, newest first. Changes that have not been released yet are files in [`changes/`](changes/).
 
+## [0.6.9] - 2026-12-19
+
+Live Aerial view and multiple heartbeats
+
+### Changed
+
+- Selecting a chat or subagent in **Aerial view** now shows what it is actually doing. The bar along the bottom gives its latest words as it writes them, then what it is doing right now: the command it is running and for how long, the file it is editing, the subagent it is waiting for, or the heading of what it is thinking about. When it keeps a to-do list, a row of cells shows how far it has come. A subagent that has come back shows the words it came back with, or why it failed.
+- A chat can now hold several heartbeats, so one conversation can keep a morning plan, a midday check and an evening review together, with all of their context in one place. The chat's summary lists each heartbeat with when it next runs, pauses or resumes one from its row, and adds another with **Add heartbeat**. Heartbeats that come due together take turns instead of interrupting each other, and Agents check a chat's heartbeats before adding one so they update the matching one rather than starting a duplicate.
+- With the sidebar hidden, resting the pointer anywhere on the navigation rail now brings back the sidebar you were using, so you no longer have to find its small button. Hovering another destination still previews that destination's sidebar, and moving across empty rail keeps whichever sidebar is showing; the destination you are previewing stays highlighted on the rail. Sweeping along the rail to the controls at its foot does not flash the sidebar open, and Customize now previews its sidebar on hover too.
+
+### Fixed
+
+- A chat that stops to wait for CI, a review, a merge or a time no longer notifies you or turns unread at that moment, since nothing is needed from you yet. It stays in **Working** with its hourglass, and you hear from it once, when the Agent has picked up the result and finished, or sooner if it asks you something. The same now holds for a turn that ends while delegated work is still under way. If Nodex cannot wake a chat when its wait ends, the chat comes back to you unread and you are told on your desktop and phone, instead of it quietly dropping out of **Working**; its summary keeps the wait under **Waiting** with **Wake again**, which hands the chat the same result once more.
+- Choosing another Project for a new chat no longer leaves an empty **New chat** behind in the Project you started from. The chat itself moves to the Project you pick, with what you have typed and attached, so it shows in the sidebar where it will run and sending starts that same chat. Choosing a folder after **Don't work in a project** works too, and a chat you have not started yet can be moved from its sidebar menu's **Project** submenu like any other chat.
+- Antigravity models that Google turns on for your account now show up in the model picker within an hour. Before, they only appeared after you signed in again or started an Antigravity chat.
+- Nodex now finds new versions while it stays open, instead of only when it starts. With **Check automatically** on in **Settings > About**, it checks once an hour and downloads an update in the background, so **Restart to update** is ready without quitting first. Waking your computer catches up on a check missed while it slept, a moment after the network returns.
+- Reopening a chat now brings its history up to date in one step. Returning to a recently viewed subagent also keeps its conversation visible while Nodex checks which actions are available.
+
 ## [0.6.8] - 2026-12-15
 
 Faster chats and quieter GitHub updates
