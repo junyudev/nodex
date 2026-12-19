@@ -48,8 +48,9 @@ jobs:
           # shellcheck disable=SC2016
           node -e '
             const fs = require("node:fs");
-            const { decision, headSha, verified, newerFailure, identity } = require(process.argv[1]);
+            const { decision, headSha, verified, newerFailure, identity, supersededBy } = require(process.argv[1]);
             const summary = [`Nightly decision: \`${decision}\`.`];
+            if (supersededBy) summary.push(`Nightly \`${supersededBy}\` from later on main is already published.`);
             if (verified) {
               const { sourceSha, runUrl, commitsBehindHead } = verified;
               summary.push(`Verified source \`${sourceSha}\` ([Main CI](${runUrl})), ${commitsBehindHead} commit(s) behind main HEAD \`${headSha}\`.`);
@@ -178,10 +179,47 @@ jobs:
       retention_days: 14
       source_sha: ${{ needs.resolve.outputs.source_sha }}
 
-  tag:
-    name: create release tag
+  # A rerun keeps its first resolution, so the candidate is admitted again before anything public.
+  # Nightly runs share one queue, so no other Nightly publishes between admission and the tag.
+  admit:
+    name: admit candidate ahead of published Nightlies
     needs: [resolve, assemble]
     if: needs.resolve.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      admitted: ${{ steps.admission.outputs.admitted }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: "${{ github.workflow_sha }}" }
+      - uses: ./.github/actions/setup-vite-plus
+      - run: vp install --frozen-lockfile
+      - name: Skip a candidate behind a published Nightly
+        id: admission
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          result="${RUNNER_TEMP}/nightly-admission.json"
+          vp run release:admit:nightly -- --repo "${GITHUB_REPOSITORY}" --tag "${TAG}" --output "${result}"
+          # shellcheck disable=SC2016
+          node -e '
+            const fs = require("node:fs");
+            const { decision, supersededBy } = require(process.argv[1]);
+            const summary = decision === "superseded"
+              ? `Nightly decision: \`superseded\`. Nightly \`${supersededBy}\` from later on main is already published, so \`${process.env.TAG}\` stays unpublished.`
+              : `Nightly \`${process.env.TAG}\` is ahead of every published Nightly.`;
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + "\n");
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `admitted=${decision === "eligible"}\n`);
+          ' "${result}"
+
+  tag:
+    name: create release tag
+    needs: [resolve, admit]
+    if: needs.admit.outputs.admitted == 'true'
     runs-on: ubuntu-latest
     environment: release-publish
     permissions:

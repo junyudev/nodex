@@ -53,7 +53,7 @@ import { publishAppcastsToR2, verifyPublishedAppcasts } from "./feeds";
 import { openReleaseBucket } from "./r2";
 import { publishReleaseBundleToR2 } from "./r2-publication";
 import { runNightlyRetention } from "./retention";
-import { resolveNightlyRelease } from "./nightly";
+import { admitNightly, resolveNightlyRelease } from "./nightly";
 
 const projectRoot = resolve(import.meta.dirname, "../..");
 
@@ -204,6 +204,10 @@ const main = async (): Promise<void> => {
         headSha: required(flags, "head"),
       }),
     );
+    return;
+  }
+  if (command === "admit-nightly") {
+    writeJson(flags.get("output"), admitNightly(required(flags, "repo"), required(flags, "tag")));
     return;
   }
   if (command === "verify-identity") {

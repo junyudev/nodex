@@ -66,8 +66,9 @@ Electron E2E, stress, performance, or macOS runtime in the merge loop.
 Reliability CI, Nightly Release, Release, or Distribution Rehearsal run on
 `main` when GitHub confirms that a hosted runner was never assigned and any other
 failures came from downstream aggregate checks. The retry preserves completed
-work and retained artifacts. The decision is recorded in the retry job summary,
-and automatic retries stop at three total attempts.
+work and retained artifacts. It leaves a Nightly Release to a later run of that
+workflow, which resolves the newest verified candidate. The decision is recorded
+in the retry job summary, and automatic retries stop at three total attempts.
 
 ## Main CI verdict
 

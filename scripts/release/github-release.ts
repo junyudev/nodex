@@ -14,6 +14,7 @@ import {
   RELEASE_BUNDLE_SCHEMA_VERSION,
 } from "./bundle";
 import { sha256File, type ReleaseIdentity } from "./model";
+import { nightlyTagOrdinal } from "../../src/shared/release-download";
 
 interface GitHubAsset {
   readonly digest?: string | null;
@@ -377,6 +378,33 @@ export function inspectNightlyRemoteCandidate(
   }
   return { decision: "already-published", tagPlan };
 }
+
+/**
+ * The newest published Nightly from later on main than `tag`. A Nightly never publishes behind
+ * one: its tag and prerelease would stay behind while the Nightly feeds refuse to move back.
+ */
+export function newestNightlyAfter(releases: readonly GitHubRelease[], tag: string): string | null {
+  const ordinal = nightlyTagOrdinal(tag);
+  if (ordinal === null) throw new Error(`${tag} is not a Nightly release tag.`);
+  let newest: { readonly tag: string; readonly ordinal: number } | null = null;
+  for (const release of releases) {
+    const published =
+      release.draft || !release.prerelease ? null : nightlyTagOrdinal(release.tag_name);
+    if (published !== null && published > (newest?.ordinal ?? ordinal))
+      newest = { tag: release.tag_name, ordinal: published };
+  }
+  return newest?.tag ?? null;
+}
+
+export const newerPublishedNightly = (repo: string, tag: string): string | null =>
+  newestNightlyAfter(
+    (
+      JSON.parse(
+        gh(["api", `repos/${repo}/releases?per_page=100`, "--paginate", "--slurp"]),
+      ) as GitHubRelease[][]
+    ).flat(),
+    tag,
+  );
 
 const verifyPublishedReleaseIndex = (
   repo: string,

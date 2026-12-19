@@ -35,6 +35,13 @@ export function releaseTagChannel(tag: string): ReleaseChannel | null {
   return null;
 }
 
+/** A Nightly tag ends with its source's mainline ordinal, which orders Nightly builds. */
+export function nightlyTagOrdinal(tag: string): number | null {
+  if (!NIGHTLY_RELEASE_TAG.test(tag)) return null;
+  const ordinal = Number(tag.slice(tag.lastIndexOf(".") + 1));
+  return Number.isSafeInteger(ordinal) ? ordinal : null;
+}
+
 const CHANNEL_PREFIX = { stable: "releases", nightly: "nightly" } as const;
 
 /** The release bucket key of one asset of a stable or Nightly release. */

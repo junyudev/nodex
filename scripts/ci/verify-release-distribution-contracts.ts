@@ -60,6 +60,20 @@ function verifyNightlySource(jobs: UnknownRecord): void {
     "Nightly distribution",
   );
 
+  // A rerun keeps its first resolution, so admission rechecks the channel before the first tag.
+  const admit = requireRecord(jobs.admit, "Nightly admission");
+  assertNeeds(admit, ["assemble"], "Nightly admission");
+  const tag = requireRecord(jobs.tag, "Nightly tag");
+  assertNeeds(tag, ["admit"], "Nightly tag");
+  if (
+    tag.if !== "needs.admit.outputs.admitted == 'true'" ||
+    !jobSteps(admit).some(
+      (step) => typeof step.run === "string" && step.run.includes("vp run release:admit:nightly"),
+    )
+  ) {
+    throw new Error("Nightly must tag only a candidate admitted ahead of published Nightlies.");
+  }
+
   const publish = requireRecord(jobs.publish, "Nightly publication");
   assertNeeds(publish, ["resolve", "tag"], "Nightly publication");
   const download = jobSteps(publish).find(

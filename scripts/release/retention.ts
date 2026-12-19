@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   parseImmutableReleaseDownloadUrl,
+  nightlyTagOrdinal,
   RELEASE_DOWNLOAD_ORIGIN,
   releaseTagChannel,
 } from "../../src/shared/release-download";
@@ -92,9 +93,6 @@ export function extractNightlyTagsFromAppcasts(appcasts: readonly string[]): Rea
   return tags;
 }
 
-/** The tag's mainline ordinal gives the same build order regardless of backfill order. */
-const nightlyOrdinal = (tag: string): bigint => BigInt(tag.slice(tag.lastIndexOf(".") + 1));
-
 export function planR2NightlyRetention(
   keys: readonly string[],
   protectedTags: ReadonlySet<string>,
@@ -110,10 +108,11 @@ export function planR2NightlyRetention(
     if (assets) assets.push(key);
     else byTag.set(asset.tag, [key]);
   }
-  const tags = [...byTag.keys()].sort((left, right) => {
-    const order = nightlyOrdinal(right) - nightlyOrdinal(left);
-    return order > 0n ? 1 : order < 0n ? -1 : left.localeCompare(right);
-  });
+  // The mainline ordinal gives the same build order regardless of backfill order.
+  const tags = [...byTag.keys()].sort(
+    (left, right) =>
+      (nightlyTagOrdinal(right) ?? 0) - (nightlyTagOrdinal(left) ?? 0) || left.localeCompare(right),
+  );
   const keep = tags.slice(0, keepCount);
   const candidates = tags.slice(keepCount);
   return {
