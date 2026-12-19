@@ -4,7 +4,9 @@ import { join, resolve } from "node:path";
 import { createPackagedWindowsAppUpdaterPlatform } from "../windows-app-updater";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as FiberHandle from "effect/FiberHandle";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
@@ -27,12 +29,15 @@ import { getLogger } from "../logging/logger";
 import { ApplicationSettings } from "../settings/ApplicationSettings";
 import type { AppUpdaterEvent, AppUpdaterPlatform } from "../app-updater";
 import { ElectronApp } from "../platform/electron/ElectronApp";
+import { ElectronDesktop } from "../platform/electron/ElectronDesktop";
 import { ElectronWindowHost } from "../platform/electron/ElectronWindowHost";
 import { createPackagedMacAppUpdaterPlatform } from "../sparkle-mac-app-updater";
 import {
+  AUTOMATIC_CHECK_INTERVAL,
   initialAppUpdateState,
   reduceAppUpdateStatus,
   resetStatusForChannel,
+  WAKE_CHECK_DELAY,
   withChannelChangeAvailability,
   type AppUpdateRuntimeState,
 } from "./AppUpdatePolicy";
@@ -91,7 +96,12 @@ export const layer = (
 ): Layer.Layer<
   AppUpdateRuntime,
   never,
-  ApplicationSettings | ElectronApp | ElectronWindowHost | MainConfig | ScopedCallbackRuntime
+  | ApplicationSettings
+  | ElectronApp
+  | ElectronDesktop
+  | ElectronWindowHost
+  | MainConfig
+  | ScopedCallbackRuntime
 > =>
   Layer.effect(
     AppUpdateRuntime,
@@ -100,6 +110,7 @@ export const layer = (
       const app = yield* ElectronApp;
       const callbacks = yield* ScopedCallbackRuntime;
       const config = yield* MainConfig;
+      const desktop = yield* ElectronDesktop;
       const windows = yield* ElectronWindowHost;
       const isInApplicationsFolder = yield* app.isInApplicationsFolder;
       const logger = getLogger({ component: "app-update-runtime" });
@@ -230,7 +241,7 @@ export const layer = (
       });
 
       const check = Effect.fn("AppUpdateRuntime.check")(function* (
-        reason: "startup" | "manual" = "manual",
+        reason: "automatic" | "manual" = "manual",
       ) {
         const current = yield* Ref.get(state);
         if (!current.status.supported || updater === null) return current.status;
@@ -252,13 +263,13 @@ export const layer = (
         yield* publishStatus(
           reduceAppUpdateStatus(
             current.status,
-            { kind: reason === "startup" ? "background" : "user", type: "check-started" },
+            { kind: reason === "automatic" ? "background" : "user", type: "check-started" },
             checkedAt,
           ),
         );
         const result = yield* Effect.result(
           fromUpdater("check-for-updates", () =>
-            updater.check(reason === "startup" ? "background" : "user"),
+            updater.check(reason === "automatic" ? "background" : "user"),
           ),
         );
         if (Result.isFailure(result)) {
@@ -269,8 +280,9 @@ export const layer = (
         }
         return (yield* Ref.get(state)).status;
       });
-      const serializedCheck = (reason: "startup" | "manual" = "manual") =>
-        lock.withPermits(1)(check(reason));
+      // A check stopped partway would stay `checking`, and every later check would wait behind it.
+      const serializedCheck = (reason: "automatic" | "manual" = "manual") =>
+        lock.withPermits(1)(Effect.uninterruptible(check(reason)));
 
       const install = lock.withPermits(1)(
         Effect.gen(function* () {
@@ -299,26 +311,59 @@ export const layer = (
         }),
       );
 
-      const startAutomaticChecks = Effect.fn("AppUpdateRuntime.startAutomaticChecks")(function* () {
-        const all = yield* windows.all;
-        if (all.length === 0) return;
-        const shouldStart = yield* lock.withPermits(1)(
-          Ref.modify(state, (current) => {
-            const start =
-              current.applicationReady &&
-              current.settings.automaticChecksEnabled &&
-              !current.automaticCheckStarted;
-            return [start, start ? { ...current, automaticCheckStarted: true } : current];
-          }),
-        );
-        if (!shouldStart) return;
-        yield* serializedCheck("startup");
-      });
+      const automaticChecks = yield* FiberHandle.make();
+      const lastAutomaticCheck = yield* Ref.make<number | null>(null);
+      /** After `delay`, checks once per interval for as long as the cadence runs. */
+      const cadence = (delay: Duration.Input) =>
+        Effect.gen(function* () {
+          yield* Ref.set(lastAutomaticCheck, yield* Clock.currentTimeMillis);
+          yield* serializedCheck("automatic");
+          yield* Effect.sleep(AUTOMATIC_CHECK_INTERVAL);
+        }).pipe(Effect.forever, Effect.delay(delay));
+
+      /**
+       * Keeps one cadence of automatic checks while they are enabled. The first starts with the
+       * first window; a channel change checks at once. A wake recomputes the next check from the
+       * clock, because the cadence's timer cannot be trusted to have counted the time asleep.
+       * Decisions share the settings lock, so a wake cannot restart checks the person turned off.
+       */
+      const scheduleAutomaticChecks = Effect.fn("AppUpdateRuntime.scheduleAutomaticChecks")(
+        function* (trigger: "start" | "restart" | "wake") {
+          const current = yield* Ref.get(state);
+          if (
+            !current.status.supported ||
+            updater === null ||
+            !current.applicationReady ||
+            !current.settings.automaticChecksEnabled
+          ) {
+            return yield* FiberHandle.clear(automaticChecks);
+          }
+          if (trigger === "start") {
+            if ((yield* windows.all).length === 0) return;
+            yield* FiberHandle.run(automaticChecks, cadence(0), { onlyIfMissing: true });
+            return;
+          }
+          if (trigger === "restart") {
+            yield* FiberHandle.run(automaticChecks, cadence(0));
+            return;
+          }
+          const last = yield* Ref.get(lastAutomaticCheck);
+          if (last === null) return;
+          const due = last + Duration.toMillis(AUTOMATIC_CHECK_INTERVAL);
+          const delay = Math.max(
+            Duration.toMillis(WAKE_CHECK_DELAY),
+            due - (yield* Clock.currentTimeMillis),
+          );
+          yield* FiberHandle.run(automaticChecks, cadence(Duration.millis(delay)));
+        },
+        lock.withPermits(1),
+      );
+      yield* desktop.onPowerEvent("resume", scheduleAutomaticChecks("wake"));
 
       const updateSettings = Effect.fn("AppUpdateRuntime.updateSettings")(function* (
         input: UpdateAppUpdateSettingsInput,
       ) {
-        const persisted = yield* lock.withPermits(1)(
+        const change = yield* lock.withPermits(1)(
           Effect.gen(function* () {
             const current = yield* Ref.get(state);
             const next = { ...current.settings, ...input };
@@ -348,20 +393,16 @@ export const layer = (
                     : Effect.void,
                 ),
               );
-            yield* Ref.update(state, (value) => ({
-              ...value,
-              automaticCheckStarted: channelChanged ? false : value.automaticCheckStarted,
-              settings: persisted,
-            }));
+            yield* Ref.update(state, (value) => ({ ...value, settings: persisted }));
             if (channelChanged) {
               const latest = yield* Ref.get(state);
               yield* publishStatus(resetStatusForChannel(latest.status, persisted.channel));
             }
-            return persisted;
+            return { channelChanged, persisted };
           }),
         );
-        yield* startAutomaticChecks();
-        return persisted;
+        yield* scheduleAutomaticChecks(change.channelChanged ? "restart" : "start");
+        return change.persisted;
       });
 
       return AppUpdateRuntime.of({
@@ -373,8 +414,8 @@ export const layer = (
         markApplicationReady: Ref.update(state, (current) => ({
           ...current,
           applicationReady: true,
-        })).pipe(Effect.andThen(startAutomaticChecks())),
-        startAutomaticChecks: startAutomaticChecks(),
+        })).pipe(Effect.andThen(scheduleAutomaticChecks("start"))),
+        startAutomaticChecks: scheduleAutomaticChecks("start"),
         updateSettings,
       });
     }),
