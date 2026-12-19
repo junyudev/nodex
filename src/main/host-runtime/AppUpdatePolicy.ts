@@ -3,9 +3,13 @@ import { hostCapabilities } from "../../shared/host-capabilities";
 import type { AppUpdateSettings, AppUpdateStatus } from "../../shared/types";
 import type { AppUpdaterEvent } from "../app-updater";
 
+/** Automatic checks repeat at this cadence while Nodex runs. */
+export const AUTOMATIC_CHECK_INTERVAL = "1 hour";
+/** A wake waits this long for the network to return before it catches up on a missed check. */
+export const WAKE_CHECK_DELAY = "30 seconds";
+
 export interface AppUpdateRuntimeState {
   readonly applicationReady: boolean;
-  readonly automaticCheckStarted: boolean;
   readonly errorAllowsChannelChange: boolean;
   readonly settings: AppUpdateSettings;
   readonly status: AppUpdateStatus;
@@ -52,7 +56,6 @@ export const initialAppUpdateState = (input: {
     input.updaterAvailable;
   return {
     applicationReady: false,
-    automaticCheckStarted: false,
     errorAllowsChannelChange: false,
     settings: input.settings,
     status: {

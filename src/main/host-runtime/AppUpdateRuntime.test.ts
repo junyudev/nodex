@@ -1,10 +1,12 @@
 import * as Stream from "effect/Stream";
 import { assert, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
+import type * as TestClock from "effect/testing/TestClock";
 import type { AppUpdateSettings, AppUpdateStatus } from "../../shared/types";
 import type { AppComponentUpdate } from "../app-components/AppComponentPrefetch";
 import { parseSparkleNativeEvent } from "../sparkle-native-binding";
@@ -12,6 +14,7 @@ import { testLayer as mainConfigLayer } from "../app/MainConfig";
 import { layer as callbackRuntimeLayer } from "../app/ScopedCallbackRuntime";
 import type { AppUpdaterCheckKind, AppUpdaterEvent, AppUpdaterPlatform } from "../app-updater";
 import { ElectronApp } from "../platform/electron/ElectronApp";
+import { ElectronDesktop } from "../platform/electron/ElectronDesktop";
 import { ElectronWindowHost } from "../platform/electron/ElectronWindowHost";
 import {
   ApplicationSettings,
@@ -102,6 +105,13 @@ const buildHarness = (input: {
     const windows = ElectronWindowHost.of({
       all: Effect.succeed([window] as never),
     } as unknown as ElectronWindowHost["Service"]);
+    const powerEvents = new Map<string, Effect.Effect<void>>();
+    const desktop = ElectronDesktop.of({
+      onPowerEvent: (event: string, handler: Effect.Effect<void>) =>
+        Effect.sync(() => {
+          powerEvents.set(event, handler);
+        }),
+    } as unknown as ElectronDesktop["Service"]);
     const scope = yield* Scope.make();
     const settings = ApplicationSettings.of({
       miniSettingsChanges: Stream.empty,
@@ -140,6 +150,7 @@ const buildHarness = (input: {
         Layer.provide(
           Layer.mergeAll(
             Layer.succeed(ElectronApp, app),
+            Layer.succeed(ElectronDesktop, desktop),
             Layer.succeed(ElectronWindowHost, windows),
             Layer.succeed(ApplicationSettings, settings),
             mainConfigLayer({
@@ -162,8 +173,39 @@ const buildHarness = (input: {
       (input.platform === "win32" || (input.inApplicationsFolder ?? true)) &&
       updater !== null;
     yield* waitUntil("app updater initialization", () => !supported || updater?.acquireCount === 1);
-    return { broadcasts, prefetches, runtime, scope, updater };
+    const wake = Effect.suspend(
+      () => powerEvents.get("resume") ?? Effect.die(new Error("No wake handler")),
+    );
+    return { broadcasts, prefetches, runtime, scope, updater, wake };
   });
+
+type Harness = Effect.Success<ReturnType<typeof buildHarness>>;
+
+/** Waits for the `count`th check to reach the updater, then answers that Nodex is up to date. */
+const finishCheck = (harness: Harness, count: number) =>
+  Effect.gen(function* () {
+    yield* waitUntil(`check ${count}`, () => harness.updater?.checkKinds.length === count);
+    harness.updater?.emit({ type: "up-to-date", version: "0.2.1" });
+    yield* waitUntil(
+      `check ${count} completion`,
+      () => harness.broadcasts.at(-1)?.status === "upToDate",
+    );
+  });
+
+/** Wall time that also counts the time the computer slept, which timers do not. */
+const sleepingClock = (clock: Clock.Clock, slept: { millis: number }): Clock.Clock => {
+  const millis = () => clock.currentTimeMillisUnsafe() + slept.millis;
+  const nanos = () => clock.currentTimeNanosUnsafe() + BigInt(slept.millis) * 1_000_000n;
+  return {
+    currentTimeMillisUnsafe: millis,
+    currentTimeMillis: Effect.sync(millis),
+    currentTimeNanosUnsafe: nanos,
+    currentTimeNanos: Effect.sync(nanos),
+    monotonicTimeNanosUnsafe: () => clock.monotonicTimeNanosUnsafe(),
+    monotonicTimeNanos: clock.monotonicTimeNanos,
+    sleep: (duration) => clock.sleep(duration),
+  };
+};
 
 it.effect("keeps unsupported runtimes offline", () =>
   Effect.gen(function* () {
@@ -192,7 +234,7 @@ it.effect("keeps unsupported runtimes offline", () =>
   }),
 );
 
-it.effect("starts exactly one automatic check after application readiness", () =>
+it.effect("starts one cadence of automatic checks after application readiness", () =>
   Effect.gen(function* () {
     const harness = yield* buildHarness({});
     yield* harness.runtime.markApplicationReady;
@@ -200,10 +242,52 @@ it.effect("starts exactly one automatic check after application readiness", () =
       [harness.runtime.startAutomaticChecks, harness.runtime.startAutomaticChecks],
       { concurrency: "unbounded", discard: true },
     );
+    yield* finishCheck(harness, 1);
+    const clock = (yield* Clock.Clock) as TestClock.TestClock;
+    yield* clock.adjust("59 minutes");
+    assert.strictEqual(harness.updater?.checkKinds.length, 1);
+    yield* clock.adjust("1 minute");
+    yield* finishCheck(harness, 2);
 
     assert.strictEqual(harness.updater?.acquireCount, 1);
-    assert.deepEqual(harness.updater?.checkKinds, ["background"]);
+    assert.deepEqual(harness.updater?.checkKinds, ["background", "background"]);
     yield* Scope.close(harness.scope, Exit.void);
+  }),
+);
+
+it.effect("counts time asleep and catches up on a missed check once the network returns", () =>
+  Effect.gen(function* () {
+    const clock = (yield* Clock.Clock) as TestClock.TestClock;
+    const slept = { millis: 0 };
+    yield* Effect.gen(function* () {
+      const harness = yield* buildHarness({});
+      yield* harness.runtime.markApplicationReady;
+      yield* finishCheck(harness, 1);
+
+      // A ten-minute nap counts toward the hour, so the next check stays on schedule.
+      yield* clock.adjust("20 minutes");
+      slept.millis = 10 * 60_000;
+      yield* harness.wake;
+      yield* clock.adjust("29 minutes");
+      assert.strictEqual(harness.updater?.checkKinds.length, 1);
+      yield* clock.adjust("1 minute");
+      yield* finishCheck(harness, 2);
+
+      // A night asleep makes a check due; it waits for the network to come back first.
+      slept.millis += 8 * 60 * 60_000;
+      yield* harness.wake;
+      yield* clock.adjust("29 seconds");
+      assert.strictEqual(harness.updater?.checkKinds.length, 2);
+      yield* clock.adjust("1 second");
+      yield* finishCheck(harness, 3);
+
+      // Disabled checks stop the cadence, and a wake does not restart it.
+      yield* harness.runtime.updateSettings({ automaticChecksEnabled: false });
+      yield* harness.wake;
+      yield* clock.adjust("2 hours");
+      assert.strictEqual(harness.updater?.checkKinds.length, 3);
+      yield* Scope.close(harness.scope, Exit.void);
+    }).pipe(Effect.provideService(Clock.Clock, sleepingClock(clock, slept)));
   }),
 );
 
@@ -252,12 +336,10 @@ it.effect("starts a fresh automatic check after switching channels", () =>
   Effect.gen(function* () {
     const harness = yield* buildHarness({});
     yield* harness.runtime.markApplicationReady;
-    harness.updater?.emit({ type: "up-to-date", version: "0.2.1" });
-    yield* waitUntil("first automatic check completion", () =>
-      harness.broadcasts.some((status) => status.status === "upToDate"),
-    );
+    yield* finishCheck(harness, 1);
 
     yield* harness.runtime.updateSettings({ channel: "nightly" });
+    yield* waitUntil("channel check", () => harness.updater?.checkKinds.length === 2);
     assert.deepEqual(harness.updater?.checkKinds, ["background", "background"]);
     yield* Scope.close(harness.scope, Exit.void);
   }),

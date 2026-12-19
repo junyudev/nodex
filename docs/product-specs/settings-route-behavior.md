@@ -305,8 +305,16 @@ recommended default for stable builds, while Nightly builds default to Nightly
 until the user makes an explicit persisted choice. Main-owned updater status is
 the authority for the selected channel and whether it may change. Changes are
 allowed only while idle, up to date, or in a recoverable error state. A
-successful change clears stale update metadata and admits a new automatic check
-when the app is ready and automatic checks are enabled.
+successful change clears stale update metadata and, when automatic checks are
+enabled, checks the new channel at once and restarts their hourly cadence.
+
+While automatic checks are enabled, Main checks once the app is ready and its
+first window has loaded, then every hour while Nodex runs, with or without open
+windows. A check is skipped while one is already running, an update downloads,
+or a downloaded update waits to install. Time asleep counts toward the hour: a
+wake that finds a check due runs it after 30 seconds, so the network can return,
+and otherwise keeps the remaining wait. Turning automatic checks off stops them;
+turning them on checks at once.
 Switching from Nightly to Stable never offers an older Stable build.
 
 The selector uses the shared Settings dropdown and is disabled during checks,
