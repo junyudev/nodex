@@ -5,6 +5,7 @@ import type {
   AgentHistoryPage,
   AgentRuntimeOperations,
   AgentSnapshot,
+  AgentTranscriptResume,
   AgentTurnItem,
   AgentDispatchModeLimit,
   RuntimeMode,
@@ -384,6 +385,13 @@ export type AgentRuntimeObserveInput = AgentRuntimeSessionTarget & {
   readonly delivery?: "transcript";
 };
 export type AgentRuntimeSessionEvent =
+  | {
+      readonly type: "resume";
+      readonly subscriptionId?: string;
+      readonly sessionId: string;
+      readonly threadId: string;
+      readonly resume: AgentTranscriptResume;
+    }
   | {
       readonly type: "event";
       readonly subscriptionId?: string;

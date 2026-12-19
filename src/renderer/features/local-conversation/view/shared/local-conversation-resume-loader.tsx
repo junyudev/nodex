@@ -7,7 +7,7 @@ const RESUME_LOADER_DELAY_MS = 400;
 
 interface LocalConversationResumeLoaderProps {
   title: string;
-  description: string;
+  description?: string;
   fillParent?: boolean;
 }
 
@@ -21,7 +21,7 @@ export function LocalConversationResumeLoader({
     <div
       role="status"
       aria-live="polite"
-      aria-label={`${title}. ${description}`}
+      aria-label={description ? `${title}. ${description}` : title}
       className={cn("flex items-center justify-center", fillParent ? "absolute inset-0" : "flex-1")}
     >
       {visible ? <NodexLogoShimmer /> : null}

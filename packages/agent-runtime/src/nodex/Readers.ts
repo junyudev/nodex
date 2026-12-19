@@ -64,6 +64,7 @@ const isReaderNotification = (
   notification: AgentRuntimeNotification,
 ): notification is ReaderNotification =>
   notification.type === "event" ||
+  notification.type === "event.resume" ||
   notification.type === "event.item-patch" ||
   notification.type === "event.invalidation" ||
   notification.type === "event.error";

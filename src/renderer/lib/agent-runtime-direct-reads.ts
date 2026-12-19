@@ -267,6 +267,8 @@ export function createAgentRuntimeDirectReads(
             if (observation.type === "event.error") return reset("stream-failed");
             if (observation.type === "event")
               return listener({ type: "event", ...address, event: observation.event });
+            if (observation.type === "event.resume")
+              return listener({ type: "resume", ...address, resume: observation.resume });
             if (observation.type === "event.item-patch")
               listener({
                 type: "item-patch",

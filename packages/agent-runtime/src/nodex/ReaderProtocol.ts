@@ -64,7 +64,14 @@ export type ReaderClientFrame =
 /** Observation notifications a reader receives for the subscriptions it opened. */
 export type ReaderNotification = Extract<
   AgentRuntimeNotification,
-  { readonly type: "event" | "event.item-patch" | "event.invalidation" | "event.error" }
+  {
+    readonly type:
+      | "event"
+      | "event.resume"
+      | "event.item-patch"
+      | "event.invalidation"
+      | "event.error";
+  }
 >;
 
 export type ReaderServerFrame =

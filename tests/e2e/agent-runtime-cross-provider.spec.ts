@@ -95,7 +95,14 @@ test("delegates across Codex and Claude through the Session UI and restores chil
             ? { sequence: value.event.sequence, eventType: value.event.event.type }
             : value.type === "item-patch"
               ? { sequence: value.sequence, eventType: "turn-item.updated" }
-              : { reason: value.reason }),
+              : value.type === "resume"
+                ? {
+                    sequence:
+                      value.resume.kind === "items"
+                        ? value.resume.sequence
+                        : value.resume.snapshotSequence,
+                  }
+                : { reason: value.reason }),
         });
       });
     });
@@ -206,7 +213,7 @@ test("delegates across Codex and Claude through the Session UI and restores chil
     // The work tree says whether its subagents may delegate, and one chat can answer for itself.
     const overview = page.locator("[data-subagents-panel-overview]").first();
     const delegation = overview.getByRole("switch", {
-      name: "Subagents can delegate",
+      name: "Let subagents delegate",
       exact: true,
     });
     const chosen = async () =>

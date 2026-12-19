@@ -31,6 +31,11 @@ import { CODEX_CLIENT_THREAD_ID_PREFIX } from "../../shared/codex-client-thread"
 import { useAgentRuntimeSessionLaunch } from "./use-agent-runtime-session-launch";
 import { useWorkbenchWindowOwner } from "./use-workbench-window-state";
 import type { WorkbenchWindowOwner } from "./workbench-window-owner";
+import {
+  isResidentAgentRuntimeChild,
+  openAgentRuntimeConversation,
+  prefetchAgentRuntimeConversation,
+} from "../features/local-conversation/agent-runtime-conversation-owner";
 import { agentRuntimeRuntime } from "./agent-runtime-runtime";
 import { readAgentRuntimeEffort } from "../../shared/agent-runtime-provider";
 import {
@@ -1143,17 +1148,29 @@ export function useWorkbenchSessionCommands({
         );
       };
 
+      // Only the chosen child starts a read. An unverified link may warm storage, but must
+      // wait for inspection before asking the Runtime for another Thread's transcript.
+      const target =
+        selectedThreadId && sourceSession.executionRef?.threadId === normalizedRootThreadId
+          ? { sessionId: sourceSession.id, threadId: selectedThreadId }
+          : null;
+      const resident = target && isResidentAgentRuntimeChild(target, normalizedRootThreadId);
+      if (target && !resident) {
+        if (subagent?.status === "unknown") prefetchAgentRuntimeConversation(target);
+        else openAgentRuntimeConversation(target, { settled: subagent?.status === "done" });
+      }
       panelControllerRef.current.upsertEphemeralTab(
         routeTab({
           selectedThreadId,
           selectedDisplayName: subagent?.displayName.trim() || null,
+          ...(subagent?.workflowRun ? { selectedWorkflowParent: subagent.workflowRun } : {}),
           selectedCanInteract: false,
           selectedHydration: selectedThreadId
             ? {
                 status: "pending",
                 requestId: requestSequence,
                 showLoading: sourceSession.executionRef
-                  ? true
+                  ? !resident
                   : !readLocalConversation(
                       normalizedRootThreadId,
                       sourceSession.thread?.executionHostId,

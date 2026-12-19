@@ -498,6 +498,16 @@ export const live = Layer.effectDiscard(
                       event: notification.event,
                     });
                   if (
+                    notification.type === "event.resume" &&
+                    notification.subscriptionId === admitted.subscriptionId
+                  )
+                    yield* send({
+                      type: "resume",
+                      sessionId: target.sessionId,
+                      threadId: target.threadId,
+                      resume: notification.resume,
+                    });
+                  if (
                     notification.type === "event.item-patch" &&
                     notification.subscriptionId === admitted.subscriptionId
                   )

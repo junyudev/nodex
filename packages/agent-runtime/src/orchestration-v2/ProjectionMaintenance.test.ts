@@ -28,6 +28,7 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
+import { readTranscriptChanges } from "../nodex/TranscriptResume.ts";
 import { makeObservedEventDelivery } from "../nodex/ObservedEvents.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { runMigrations } from "../persistence/Migrations.ts";
@@ -342,6 +343,41 @@ it.effect("makes a client whose cursor predates pruning reload instead of skippi
   }).pipe(Effect.provide(Layer.fresh(layerTest))),
 );
 
+it.effect(
+  "limits catch-up by the selected thread’s history before coalescing repeated output",
+  () =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:behind");
+      const other = ThreadId.make("thread:busy");
+      const [first] = yield* sink.write({
+        events: [
+          threadCreated(makeThread(threadId, now), now),
+          threadCreated(makeThread(other, now), now),
+        ],
+      });
+      const changes = (count: number) =>
+        Array.from({ length: count }, (_, i) => commandItem(threadId, now, i));
+      const [second] = yield* sink.write({ events: changes(129) });
+      const resume = (after: number) => readTranscriptChanges(sql, threadId, after);
+      assert.isNull(yield* resume(first!.sequence));
+      yield* sink.write({ events: [commandItem(other, now, 1)] });
+      const small = yield* resume(second!.sequence);
+      assert.equal(small?.kind, "items");
+      if (small?.kind !== "items") return;
+      assert.lengthOf(small.items, 1);
+      assert.notProperty(small.items[0], "output");
+      yield* sink.write({
+        events: Array.from({ length: 5 }, (_, i) =>
+          commandItem(threadId, now, 130 + i, "x".repeat(240000)),
+        ),
+      });
+      assert.isNull(yield* resume(small.sequence));
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
+);
+
 it.effect("replays a live child's text, repairs a cold observer, and fences a pruned base", () =>
   Effect.gen(function* () {
     const sink = yield* EventSink.EventSinkV2;
@@ -429,6 +465,16 @@ it.effect("replays a live child's text, repairs a cold observer, and fences a pr
     const [advanced] = yield* sink.write({
       events: [append("text-advanced", 2, 'One 🧠 \nTwo "quoted"'.length, "\nThree")],
     });
+    const reader = yield* SqlClient.SqlClient;
+    const resume = (sequence: number) => readTranscriptChanges(reader, threadId, sequence);
+    const caughtUp = yield* resume(created!.sequence);
+    assert.equal(caughtUp?.kind, "items");
+    if (caughtUp?.kind !== "items") return;
+    assert.equal(caughtUp.sequence, advanced!.sequence);
+    assert.lengthOf(caughtUp.items, 1);
+    assert.deepInclude(caughtUp.items[0], { text: 'One 🧠 \nTwo "quoted"\nThree' });
+    assert.deepEqual(yield* resume(advanced!.sequence), { kind: "current" });
+    assert.isNull(yield* resume(0)); // Thread creation cannot be replayed as output.
     const cold = makeObservedEventDelivery("cold", "transcript", projections.getTurnItemAtSequence);
     const repaired = yield* cold(delta!);
     assert.equal(repaired?.type, "event");
@@ -449,6 +495,7 @@ it.effect("replays a live child's text, repairs a cold observer, and fences a pr
     );
     assert.deepInclude(yield* projections.getTurnItem({ threadId, itemId }), { text: "Rewritten" });
 
+    assert.isNull(yield* resume(created!.sequence));
     // Replacing the base invalidates outstanding deltas even if their offsets could match.
     const invalid = yield* sink
       .write({ events: [append("text-stale", 3, 9, "ignored")] })

@@ -69,6 +69,10 @@ export type AgentSnapshot = Extract<
   AgentWire<OrchestrationV2ThreadStreamItem>,
   { readonly kind: "snapshot" }
 >;
+/** One catch-up precedes live delivery. Item versions already include every intervening append. */
+export type AgentTranscriptResume =
+  | AgentSnapshot
+  | { readonly kind: "items"; readonly sequence: number; readonly items: readonly AgentTurnItem[] };
 export type AgentHistoryPage = AgentWire<OrchestrationV2ThreadHistoryPage>;
 /** An exclusive position in the visible timeline: a page cursor, or an item the reader holds. */
 export type AgentHistoryPosition =
@@ -1464,6 +1468,11 @@ export type AgentRuntimeNotification =
       readonly providerSessionId: string;
       readonly nativeGeneration: number;
       readonly incarnationId: string;
+    }
+  | {
+      readonly type: "event.resume";
+      readonly subscriptionId: string;
+      readonly resume: AgentTranscriptResume;
     }
   | { readonly type: "event"; readonly subscriptionId: string; readonly event: AgentEvent }
   | {

@@ -177,6 +177,7 @@ import {
   buildBoundedThreadStreamSnapshot,
   encodeBoundedThreadStreamSnapshot,
 } from "../orchestration-v2/ThreadStream.ts";
+import { readTranscriptChanges } from "./TranscriptResume.ts";
 import { makeObservedEventDelivery } from "./ObservedEvents.ts";
 import { Readers } from "./Readers.ts";
 import {
@@ -192,6 +193,7 @@ import {
 import type {
   AgentRuntimeIdentity,
   AgentRuntimeNotification,
+  AgentSnapshot,
   AgentSubagentOverviewItem,
 } from "./Interface.ts";
 import { AGENT_RUNTIME_STRUCTURED_GENERATION_MAX_TIMEOUT_MS } from "./TextGenerationLimits.ts";
@@ -1295,6 +1297,30 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
     );
   });
 
+  const readSnapshot = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    control?: {
+      readonly runId?: RunId | undefined;
+      readonly requestId?: RuntimeRequestId | undefined;
+    },
+  ) {
+    const snapshot = yield* orchestrator.getThreadSnapshotWindow(threadId, {
+      rowLimit: control !== undefined ? 0 : THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
+      controlOnly: control !== undefined,
+      requiredRunId: control?.runId,
+      requiredRequestId: control?.requestId,
+      userTurnLimit: THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
+    });
+    return yield* encodeBoundedThreadStreamSnapshot(
+      buildBoundedThreadStreamSnapshot({
+        ...snapshot,
+        compactTurnItems: true,
+        requiredRunId: control?.runId,
+        requiredRequestId: control?.requestId,
+      }),
+    );
+  });
+
   const execute = Effect.fn("AgentRuntime.executeRequest")(function* (
     input: typeof AgentRequest.Type,
     client: AgentRuntimeClient,
@@ -2163,24 +2189,9 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
         return { requestIds: pendingUserQuestionIds(projection.runtimeRequests) };
       }
       case "thread.control":
-      case "thread.snapshot": {
-        const snapshot = yield* orchestrator.getThreadSnapshotWindow(input.input.threadId, {
-          rowLimit: input.method === "thread.control" ? 0 : THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
-          controlOnly: input.method === "thread.control",
-          requiredRunId: input.method === "thread.control" ? input.input.runId : undefined,
-          requiredRequestId: input.method === "thread.control" ? input.input.requestId : undefined,
-          userTurnLimit: THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
-        });
-        return yield* encodeBoundedThreadStreamSnapshot(
-          buildBoundedThreadStreamSnapshot({
-            ...snapshot,
-            compactTurnItems: true,
-            requiredRunId: input.method === "thread.control" ? input.input.runId : undefined,
-            requiredRequestId:
-              input.method === "thread.control" ? input.input.requestId : undefined,
-          }),
-        );
-      }
+        return yield* readSnapshot(input.input.threadId, input.input);
+      case "thread.snapshot":
+        return yield* readSnapshot(input.input.threadId);
       case "thread.history":
         return yield* orchestrator
           .getThreadHistoryPage(
@@ -2450,7 +2461,25 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
       case "execution.observe":
       case "events.observe": {
         yield* FiberMap.remove(client.observations, input.id);
-        const afterSequence = input.input.afterSequence ?? (yield* eventSink.latestSequence());
+        let afterSequence = input.input.afterSequence ?? (yield* eventSink.latestSequence());
+        // Capture a finite prefix before subscribing. The normal cursor stream closes the
+        // read/subscribe race, including commits made while writing this one resume frame.
+        if (
+          input.method === "events.observe" &&
+          input.input.delivery === "transcript" &&
+          input.input.threadId &&
+          input.input.afterSequence !== undefined &&
+          !input.input.subagentTree &&
+          !input.input.eventTypes
+        ) {
+          const changes = yield* readTranscriptChanges(sql, input.input.threadId, afterSequence);
+          if (changes?.kind !== "current") {
+            const resume =
+              changes ?? ((yield* readSnapshot(input.input.threadId)) as AgentSnapshot);
+            afterSequence = resume.kind === "items" ? resume.sequence : resume.snapshotSequence;
+            yield* client.notify({ type: "event.resume", subscriptionId: input.id, resume });
+          }
+        }
         const treeLead =
           input.method === "events.observe" && input.input.subagentTree
             ? input.input.threadId

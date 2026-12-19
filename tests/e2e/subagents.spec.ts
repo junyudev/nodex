@@ -565,7 +565,10 @@ test("keeps delegated work compact while hover and direct navigation expose each
     const restarted = await harness.restart();
     await restarted.setViewportSize({ width: 1440, height: 960 });
     await restarted.emulateMedia({ colorScheme: "light" });
-    const restoredGroup = restarted.getByTestId("delegated-task-group");
+    // Recovery can separate still-working children from settled ones. Follow this child.
+    const restoredGroup = restarted.getByTestId("delegated-task-group").filter({
+      has: restarted.getByLabel(selectedName, { exact: true }),
+    });
     await expect(restoredGroup).toBeVisible({ timeout: 30_000 });
     claim(
       "Restart reconstructs the same identity from persisted child metadata",

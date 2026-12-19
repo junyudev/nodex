@@ -28,6 +28,7 @@ import {
 import {
   acquireAgentRuntimeConversationOwner,
   coolWarmConversations,
+  isResidentAgentRuntimeChild,
   AgentRuntimeConversationOwner,
 } from "./agent-runtime-conversation-owner";
 import { MaitaiProvider, createMaitaiStore } from "../../lib/maitai";
@@ -2453,7 +2454,15 @@ describe("Agent Runtime conversation adapter", () => {
         ...snapshot,
         projection: {
           ...snapshot.projection,
-          thread: { ...snapshot.projection.thread, id: "strict-child-thread" },
+          thread: {
+            ...snapshot.projection.thread,
+            id: "strict-child-thread",
+            lineage: {
+              rootThreadId: "root-thread",
+              parentThreadId: "root-thread",
+              relationshipToParent: "subagent" as const,
+            },
+          },
           visibleTurnItems: [
             {
               position: 0,
@@ -2585,6 +2594,12 @@ describe("Agent Runtime conversation adapter", () => {
     // A conversation the window just left stays current, so returning shows it with no reads.
     expect(observers.size).toBe(1);
     expect(transcript?.readStructure()).not.toBeNull();
+    // Only its owning Session and root may show the transcript ahead of inspection.
+    expect(isResidentAgentRuntimeChild(child, "root-thread")).toBe(true);
+    expect(isResidentAgentRuntimeChild(child, "other-root")).toBe(false);
+    expect(isResidentAgentRuntimeChild({ ...child, sessionId: "other" }, "root-thread")).toBe(
+      false,
+    );
     const back = renderHook(useChildConversation, { wrapper });
     expect(back.result.current.transcript).toBe(transcript);
     expect(back.result.current.adapter.state.connection).toBe("ready");
@@ -2600,6 +2615,7 @@ describe("Agent Runtime conversation adapter", () => {
     });
     expect(observers.size).toBe(0);
     expect(source?.isCurrent()).toBe(false);
+    expect(isResidentAgentRuntimeChild(child, "root-thread")).toBe(false);
     expect(transcript?.readStructure()).toBeNull();
     expect(
       transcript?.readItem(JSON.stringify(["agent-run", answer.threadId, answer.runId]), answer.id),

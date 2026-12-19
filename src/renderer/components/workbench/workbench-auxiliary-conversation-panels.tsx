@@ -2,7 +2,7 @@ import { NativeChildWorkDetail } from "@/features/local-conversation/view/subage
 
 import { useIntl } from "@/lib/i18n";
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
-import { ActivitySpinnerIcon, NodexLogoMarkIcon } from "@/components/shared/icons";
+import { LocalConversationResumeLoader } from "@/features/local-conversation/view/shared/local-conversation-resume-loader";
 import { toast } from "@/components/ui/toast";
 import { ConversationContentFrame } from "@/components/ui/conversation-content-frame";
 import {
@@ -224,7 +224,10 @@ export function SubagentsPanelSessionTab(
       id: "workbench.workbenchAuxiliaryConversationPanels.subagent",
       defaultMessage: "Subagent",
     });
-  const pending = props.tab.selectedHydration?.status !== "ready";
+  const hydration = props.tab.selectedHydration;
+  const pending = hydration?.status !== "ready";
+  const showLoading =
+    !hydration || (hydration.status === "pending" && hydration.showLoading !== false);
   const workflowParent = props.tab.selectedWorkflowParent ?? null;
   const back = () =>
     void props.onRouteSubagent(
@@ -246,7 +249,7 @@ export function SubagentsPanelSessionTab(
       data-subagents-side-panel-tab={props.tab.id}
       data-subagents-selected-hydration={pending ? "pending" : "ready"}
     >
-      {pending ? (
+      {showLoading ? (
         <>
           <SubagentsPanelDetailHeader
             threadId={props.tab.selectedThreadId}
@@ -299,7 +302,7 @@ export function SubagentsPanelSessionTab(
           threadId={props.tab.selectedThreadId}
           title={displayName}
           project={props.projects.find((value) => value.id === props.tab.projectId) ?? null}
-          canInteract={props.tab.selectedCanInteract === true}
+          canInteract={!pending && props.tab.selectedCanInteract === true}
           workflowParent={workflowParent}
           onBackToSubagents={back}
           composerEnterBehavior={props.composerEnterBehavior}
@@ -594,17 +597,8 @@ function NativeSubagentsPanelSessionTab({
 
 function BackgroundAgentLoadingPanel({ title }: { title: string }) {
   return (
-    <div className="flex h-full min-h-0 flex-col bg-token-main-surface-primary p-6 select-none">
-      <div className="mx-auto flex h-full w-full max-w-2xl flex-col items-center justify-center text-center">
-        <div className="relative mb-3 flex size-10 items-center justify-center rounded-xl bg-token-bg-secondary text-token-text-secondary">
-          <NodexLogoMarkIcon monochrome className="icon-md shrink-0 opacity-40" />
-          <ActivitySpinnerIcon
-            className="icon-xs text-token-text-secondary"
-            containerClassName="absolute"
-          />
-        </div>
-        <div className="text-base font-semibold text-token-text-primary">{title}</div>
-      </div>
+    <div className="flex h-full min-h-0 bg-token-main-surface-primary">
+      <LocalConversationResumeLoader title={title} />
     </div>
   );
 }

@@ -330,6 +330,24 @@ const typedFrameSchema = z.discriminatedUnion("type", [
     sequence: z.number().int().nonnegative(),
   }),
   z.object({
+    type: z.literal("event.resume"),
+    subscriptionId: z.string(),
+    resume: z.discriminatedUnion("kind", [
+      z.object({
+        kind: z.literal("items"),
+        sequence: z.number().int().nonnegative(),
+        items: z.array(z.unknown()),
+      }),
+      z
+        .object({
+          kind: z.literal("snapshot"),
+          snapshotSequence: z.number().int().nonnegative(),
+          projection: z.unknown(),
+        })
+        .passthrough(),
+    ]),
+  }),
+  z.object({
     type: z.literal("event.item-patch"),
     subscriptionId: z.string(),
     sequence: z.number().int().nonnegative(),

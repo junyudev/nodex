@@ -262,6 +262,9 @@ function transport(initial: AgentRuntimeConversation, pages: readonly AgentHisto
     patch(sequence: number, value: ItemPatch) {
       listener?.({ type: "item-patch", ...target, sequence, patch: value });
     },
+    resume(resume: Extract<AgentRuntimeSessionEvent, { type: "resume" }>["resume"]) {
+      listener?.({ type: "resume", ...target, resume });
+    },
     refresh() {
       listener?.({ type: "reset-required", ...target, reason: "host-refresh" });
     },
@@ -463,14 +466,93 @@ describe("Agent Runtime stored conversations", () => {
       expect(owner.readOwner.readItem(entityKey, "assistant")).toMatchObject({
         text: "Stored reply",
       });
-      // What changed after the stored sequence arrives as ordinary observation.
-      wire.emit(event(assistant("Stored reply, continued"), 8));
+      wire.resume({ kind: "items", sequence: 8, items: [assistant("Stored reply, continued")] });
       expect(owner.readOwner.readItem(entityKey, "assistant")).toMatchObject({
         text: "Stored reply, continued",
       });
       expect(store.write).not.toHaveBeenCalled();
     } finally {
       release();
+      owner.dispose();
+    }
+  });
+
+  test.each(["items", "snapshot"] as const)(
+    "publishes a %s catch-up once and keeps the first live event",
+    async (kind) => {
+      const { store } = memoryStore(storedAt([command(0)], 1));
+      const wire = transport(conversation([]));
+      const owner = new AgentRuntimeConversationOwner(target, wire.port, store);
+      const reader = owner.readOwner;
+      const sizes: number[] = [];
+      const release = reader.subscribeStructure(() => {
+        const key = reader.readStructure()?.turnEntityKeys[0];
+        if (key) sizes.push(reader.readTurn(key)!.items.length);
+      });
+      try {
+        await owner.resume();
+        const sequence = kind === "items" ? 4 : 201;
+        const items = Array.from({ length: sequence }, (_, index) => command(index));
+        wire.resume(
+          kind === "items"
+            ? { kind, sequence, items: items.slice(1) }
+            : storedAt(items, sequence).snapshot,
+        );
+        wire.emit(event(command(300), sequence));
+        wire.emit(event(command(sequence), sequence + 1));
+        expect(sizes).toEqual([1, sequence, sequence + 1]);
+        if (kind === "snapshot")
+          expect((await store.read(target))?.snapshot.snapshotSequence).toBe(sequence);
+      } finally {
+        release();
+        owner.dispose();
+      }
+    },
+  );
+
+  test("a batch of output without a Run groups into the same Turn as a fresh read", async () => {
+    const items = [1, 2, 3].map((ordinal) => ({ ...command(ordinal), runId: null }));
+    const cold = await open(conversation(items));
+    const resumed = await open(conversation([]));
+    try {
+      resumed.wire.resume({ kind: "items", sequence: 4, items });
+      const groups = ({ owner }: typeof cold) =>
+        owner.readOwner
+          .readStructure()
+          ?.turnEntityKeys.map((key) =>
+            owner.readOwner.readItemSlots(key)?.entries.map(({ itemId }) => itemId),
+          );
+      expect(groups(cold)).toEqual([items.map((item) => item.id)]);
+      expect(groups(resumed)).toEqual(groups(cold));
+    } finally {
+      resumed.release();
+      cold.release();
+    }
+  });
+
+  test("a child known to be done never shows the working copy left in storage", async () => {
+    const { store } = memoryStore(storedAt([assistant("Still working")], 1));
+    const current = storedAt([assistant("Finished")], 7);
+    const wire = transport({
+      ...current,
+      snapshot: {
+        ...current.snapshot,
+        projection: { ...current.snapshot.projection, runs: [settledRun("completed")] },
+      },
+    });
+    const owner = new AgentRuntimeConversationOwner(target, wire.port, store);
+    const seen: string[] = [];
+    const release = owner.subscribe(() => {
+      const run = owner.getSnapshot().conversation?.snapshot.projection.runs[0];
+      if (run) seen.push(run.status);
+    });
+    const stop = owner.holdTranscript({ attended: true, settled: true });
+    try {
+      await owner.resume();
+      expect(new Set(seen)).toEqual(new Set(["completed"]));
+    } finally {
+      release();
+      stop();
       owner.dispose();
     }
   });

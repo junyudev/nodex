@@ -94,10 +94,16 @@ it.live("tells an observer to reload when pruning removed events after its curso
     const path = yield* Path.Path;
     const home = yield* fs.makeTempDirectoryScoped({ prefix: "nodex-agent-runtime-pruned-" });
     const failed = yield* Deferred.make<string>();
+    const restored =
+      yield* Deferred.make<Extract<AgentRuntimeNotification, { type: "event.resume" }>>();
+    const next = yield* Deferred.make<Extract<AgentRuntimeNotification, { type: "event" }>>();
     const notify = (notification: AgentRuntimeNotification) =>
-      notification.type === "event.error"
-        ? Deferred.succeed(failed, notification.subscriptionId).pipe(Effect.asVoid)
-        : Effect.void;
+      Effect.gen(function* () {
+        if (notification.type === "event.error")
+          yield* Deferred.succeed(failed, notification.subscriptionId);
+        if (notification.type === "event.resume") yield* Deferred.succeed(restored, notification);
+        if (notification.type === "event") yield* Deferred.succeed(next, notification);
+      });
     yield* Effect.scoped(
       Effect.gen(function* () {
         const runtime = yield* AgentRuntime;
@@ -142,6 +148,32 @@ it.live("tells an observer to reload when pruning removed events after its curso
           input: { threadId: "thread:pruned", afterSequence: 0 },
         });
         expect(yield* Deferred.await(failed)).toBe("behind");
+        // A transcript resumes on the same subscription even if its cursor was pruned.
+        yield* runtime.handle({
+          id: "restored",
+          method: "events.observe",
+          input: { threadId: "thread:pruned", afterSequence: 0, delivery: "transcript" },
+        });
+        const recovery = yield* Deferred.await(restored);
+        expect(recovery.subscriptionId).toBe("restored");
+        expect(recovery.resume.kind).toBe("snapshot");
+        if (recovery.resume.kind !== "snapshot") return;
+        yield* runtime.handle({
+          id: "mode",
+          method: "command.dispatch",
+          input: {
+            command: {
+              type: "thread.interaction-mode.set",
+              commandId: "mode:restored",
+              threadId: "thread:pruned",
+              interactionMode: "plan",
+            },
+          },
+        });
+        const live = yield* Deferred.await(next);
+        expect(live.subscriptionId).toBe("restored");
+        expect(live.event.sequence).toBeGreaterThan(recovery.resume.snapshotSequence);
+        expect(live.event.event.threadId).toBe("thread:pruned");
       }).pipe(Effect.provide(Application.layer({ home, cwd: home, providers: {} }, notify))),
     );
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),

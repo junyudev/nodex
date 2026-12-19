@@ -642,10 +642,11 @@ never waits on a busy Runtime when the window already holds it:
 - It stores the latest snapshot it read of each chat it shows, up to 400 chats, the least recently
   shown leaving first, and one fresh snapshot after each of its Runs settles. Opening a chat it
   does not hold shows that stored copy at once and observes from the copy's sequence, which brings
-  it exactly up to date. A copy the Runtime cannot resume from, such as one older than its retained
-  events or from a database since replaced, stays on screen while the chat is read again. Copies
-  belong to the window's personal Space and are only ever replaced by a newer one; team Space
-  chats are not stored.
+  it up to date in one step. The Runtime sends the latest version of each changed item together
+  when the gap contains only ordinary output and fits within 128 events and 1 MiB. A larger gap,
+  a change of state such as a Run ending or a question arriving, or an invalid cursor brings one
+  current snapshot instead. Only events after that update stream live. Copies belong to the
+  window's personal Space. Team Space chats are not stored.
 
 Reads for a chat nobody is looking at wait behind those someone is. A transcript that must still be
 read shows its loading indicator only after 400 ms.
@@ -1611,6 +1612,13 @@ the owning provider session, without configuration overrides or starting a Turn.
 settings observation wins over an older lookup; an explicit Standard tier remains distinct
 from an unknown tier. Opening read-only details reads stored Runtime history and never
 performs that native rejoin itself.
+
+Choosing a subagent starts opening its transcript alongside inspection. A child still held by
+the window under the same Session and root Thread is readable immediately. Inspection confirms
+whether the person can interact with it. A child listed as done skips a stored copy that still
+shows it working. The panel keeps its header and Back action while waiting for content and uses
+the same delayed loading indicator as other chats.
+
 A delivery gap or Runtime restart attaches the panel again,
 and a failed read keeps the last pages visible with Retry, which also happens automatically
 when the Runtime is ready again.
