@@ -148,6 +148,7 @@
     "media:prune": "tsx scripts/media/prune.ts",
     "media:publish": "tsx scripts/media/publish.ts",
     "release:check": "tsx scripts/release/cli.ts check",
+    "release:admit:nightly": "tsx scripts/release/cli.ts admit-nightly",
     "release:resolve:nightly": "tsx scripts/release/cli.ts resolve-nightly",
     "release:resolve:source": "tsx scripts/release/cli.ts resolve-source",
     "release:verify:identity": "tsx scripts/release/cli.ts verify-identity",

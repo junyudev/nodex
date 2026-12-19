@@ -52,6 +52,27 @@ test.each([
   );
 });
 
+test("rejects tagging a Nightly that was not admitted ahead of published Nightlies", () => {
+  const files = workflows();
+  const nightly = requireRecord(files.get("nightly-release.yml"), "Nightly");
+  const jobs = requireRecord(nightly.jobs, "Nightly jobs");
+  const tag = requireRecord(jobs.tag, "Nightly tag");
+  files.set("nightly-release.yml", {
+    ...nightly,
+    jobs: {
+      ...jobs,
+      tag: {
+        ...tag,
+        needs: ["resolve", "admit"],
+        if: "needs.resolve.outputs.should_release == 'true'",
+      },
+    },
+  });
+  expect(() => verifyReleaseDistributionWorkflows(files)).toThrow(
+    "Nightly must tag only a candidate admitted ahead of published Nightlies",
+  );
+});
+
 test("rejects finalizing Nightly from the dispatch checkout", () => {
   const files = workflows();
   const nightly = requireRecord(files.get("nightly-release.yml"), "Nightly");

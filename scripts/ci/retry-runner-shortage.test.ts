@@ -104,3 +104,10 @@ test("keeps the failure when the third attempt has already completed", () => {
     unacquired: [shortage],
   });
 });
+
+test("leaves a superseded Nightly Release to the later run", () => {
+  expect(decideRunnerShortageRetry(1, [shortage, gate], hostedShortages, true)).toMatchObject({
+    retry: false,
+    reason: "a later Nightly Release resolves a newer candidate",
+  });
+});

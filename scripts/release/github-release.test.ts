@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import {
+  newestNightlyAfter,
   planPublication,
   planTag,
   readGitHubRelease,
@@ -61,6 +62,28 @@ test("release tag planning never moves an existing tag", () => {
   expect(planTag(null, sourceSha)).toBe("create");
   expect(planTag(sourceSha, sourceSha)).toBe("reuse");
   expect(() => planTag("b".repeat(40), sourceSha)).toThrow("never move");
+});
+
+test("a Nightly is superseded only by a published Nightly from later on main", () => {
+  const release = (tag_name: string, draft = false, prerelease = true) => ({
+    assets: [],
+    draft,
+    prerelease,
+    tag_name,
+  });
+  const releases = [
+    release("v0.6.8", false, false),
+    release("v0.6.9-nightly.20261218.3624", true),
+    release("v0.6.9-nightly.20261217.3621"),
+    release("v0.6.9-nightly.20261218.3623"),
+    release("browser-runtime-v1.2"),
+  ];
+  expect(newestNightlyAfter(releases, "v0.6.9-nightly.20261217.3617")).toBe(
+    "v0.6.9-nightly.20261218.3623",
+  );
+  expect(newestNightlyAfter(releases, "v0.6.9-nightly.20261218.3623")).toBeNull();
+  expect(newestNightlyAfter(releases, "v0.6.9-nightly.20261219.3625")).toBeNull();
+  expect(() => newestNightlyAfter(releases, "v0.6.9")).toThrow("not a Nightly release tag");
 });
 
 const repo = "junyudev/nodex";

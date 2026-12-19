@@ -592,10 +592,16 @@ A newer failure leaves the verified commit eligible.
 
 The summary reports `eligible` when a candidate can proceed,
 `no-verified-commit` when no successful push run verifies a reachable commit,
-or `already-published` when the exact Nightly is already published and its
-remote identity and assets verify. A commit that only advances a Stable release
+`already-published` when the exact Nightly is already published and its
+remote identity and assets verify, or `superseded` when a Nightly from later on
+`main` is already published. A commit that only advances a Stable release
 reports `version-advance-only`. Certification independently verifies the exact
 source on protected `main` before the build starts.
+
+A Nightly publishes only ahead of every published Nightly. A rerun keeps the
+candidate its run first resolved, so the run admits that candidate again after
+assembly and before its tag; a `superseded` candidate leaves no tag, prerelease
+or R2 object, and its run still succeeds.
 
 ## Rehearse a candidate
 

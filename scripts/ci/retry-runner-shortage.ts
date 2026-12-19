@@ -3,6 +3,8 @@ import { appendFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 const MAX_RUN_ATTEMPTS = 3;
+// Each Nightly Release resolves the newest verified candidate, so a later run makes a retry moot.
+const NIGHTLY_RELEASE_WORKFLOW = ".github/workflows/nightly-release.yml";
 const HOSTED_RUNNER_NOT_ACQUIRED =
   "The job was not acquired by Runner of type hosted even after multiple attempts";
 
@@ -55,6 +57,7 @@ export function decideRunnerShortageRetry(
   attempt: number,
   jobs: readonly WorkflowJob[],
   hostedShortages: ReadonlySet<number>,
+  superseded = false,
 ): {
   readonly retry: boolean;
   readonly reason: string;
@@ -63,6 +66,13 @@ export function decideRunnerShortageRetry(
   const unacquired = jobs.filter((job) => couldBeUnacquired(job) && hostedShortages.has(job.id));
   if (attempt >= MAX_RUN_ATTEMPTS) {
     return { retry: false, reason: "attempt limit reached", unacquired };
+  }
+  if (superseded) {
+    return {
+      retry: false,
+      reason: "a later Nightly Release resolves a newer candidate",
+      unacquired,
+    };
   }
   if (unacquired.length === 0) {
     return { retry: false, reason: "no confirmed hosted runner shortages", unacquired };
@@ -85,9 +95,12 @@ export function decideRunnerShortageRetry(
 }
 
 interface WorkflowRun {
+  readonly path: string;
   readonly run_attempt: number;
+  readonly run_number: number;
   readonly status: string;
   readonly conclusion: string | null;
+  readonly workflow_id: number;
 }
 
 function githubApi(...args: string[]): string {
@@ -130,13 +143,11 @@ function main(): void {
 
   const repositoryPath = `repos/${repository}`;
   const runPath = `${repositoryPath}/actions/runs/${runId}`;
-  const isCurrentFailure = () => {
-    const run = JSON.parse(githubApi(runPath)) as WorkflowRun;
-    return (
-      run.run_attempt === attempt && run.status === "completed" && run.conclusion === "failure"
-    );
-  };
-  if (!isCurrentFailure()) {
+  const readRun = () => JSON.parse(githubApi(runPath)) as WorkflowRun;
+  const isCurrentFailure = (run = readRun()) =>
+    run.run_attempt === attempt && run.status === "completed" && run.conclusion === "failure";
+  const run = readRun();
+  if (!isCurrentFailure(run)) {
     writeSummary(
       runId,
       attempt,
@@ -168,7 +179,21 @@ function main(): void {
       .map((job) => job.id),
   );
 
-  const { retry, reason, unacquired } = decideRunnerShortageRetry(attempt, jobs, hostedShortages);
+  const superseded =
+    run.path === NIGHTLY_RELEASE_WORKFLOW &&
+    (
+      JSON.parse(
+        githubApi(
+          `${repositoryPath}/actions/workflows/${run.workflow_id}/runs?branch=main&per_page=1`,
+        ),
+      ) as { workflow_runs: WorkflowRun[] }
+    ).workflow_runs.some((later) => later.run_number > run.run_number);
+  const { retry, reason, unacquired } = decideRunnerShortageRetry(
+    attempt,
+    jobs,
+    hostedShortages,
+    superseded,
+  );
   if (!retry) {
     writeSummary(runId, attempt, `No retry because ${reason}`, unacquired);
     return;
