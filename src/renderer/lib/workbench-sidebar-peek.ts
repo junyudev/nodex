@@ -1,31 +1,51 @@
-import type { WorkbenchPrimaryDestination } from "../../shared/workbench-layout";
+import {
+  isWorkbenchPrimaryDestination,
+  type WorkbenchPrimaryDestination,
+} from "../../shared/workbench-layout";
 
 /**
  * Hover peek for a collapsed contextual sidebar.
  *
- * A rail destination opens its sidebar as a floating peek after a short dwell.
- * The peek stays open while the pointer travels from the rail toward the
- * surface (a safe triangle aimed at the surface's near edge), while it rests on
- * the surface or the rail's destination band, while a sidebar-owned menu is
- * open, while focus is inside, and during a drag that started inside. Leaving
- * all of those closes it after a short grace period; Escape, leaving the
- * window, or clicking a non-destination rail button closes it immediately.
+ * While the sidebar is collapsed, the navigation rail is its handle. Resting
+ * anywhere on the rail peeks the routed destination's sidebar once the pointer
+ * settles, so the whole column, not one button, reveals what was pinned.
+ * Resting on a destination peeks that destination's sidebar, and once a peek
+ * shows, moving onto another destination switches it. Empty rail never switches
+ * an open peek, so crossing it keeps what is showing. Rail controls that are not
+ * destinations close the peek at once.
+ *
+ * The peek stays open while the pointer is on the rail or the surface, while it
+ * travels from the peeked destination toward the surface (a safe triangle aimed
+ * at the surface's near edge, which also delays switching to a destination
+ * crossed on the way), while a sidebar-owned menu is open, while focus is
+ * inside, and during a drag that started inside. Leaving all of those closes it
+ * after a short grace period. Escape and explicit closes end it at once and keep
+ * it closed until the pointer leaves the rail and the surface or reaches a
+ * destination.
  */
 
-export type WorkbenchSidebarPeekArea = WorkbenchPrimaryDestination;
-
-export const WORKBENCH_SIDEBAR_PEEK_AREA_ATTRIBUTE = "data-workbench-sidebar-peek-area";
+/** Marks a rail destination; its value is the destination whose sidebar it peeks. */
+export const WORKBENCH_SIDEBAR_PEEK_DESTINATION_ATTRIBUTE = "data-workbench-destination";
+/** Marks the rail; its value is the routed destination, which empty rail peeks. */
+export const WORKBENCH_SIDEBAR_PEEK_ZONE_ATTRIBUTE = "data-workbench-sidebar-peek-zone";
 export const WORKBENCH_SIDEBAR_PEEK_SURFACE_ATTRIBUTE = "data-workbench-sidebar-peek-surface";
 
 export const WORKBENCH_SIDEBAR_PEEK_OPEN_DELAY_MS = 100;
 export const WORKBENCH_SIDEBAR_PEEK_SWITCH_DELAY_MS = 300;
 export const WORKBENCH_SIDEBAR_PEEK_CLOSE_DELAY_MS = 100;
 export const WORKBENCH_SIDEBAR_PEEK_AIM_TIMEOUT_MS = 1_000;
+/**
+ * Empty rail opens only once the pointer rests: it must stay this close to where
+ * it slowed for the open delay, so travel along the rail to another control
+ * passes without a flash.
+ */
+export const WORKBENCH_SIDEBAR_PEEK_SETTLE_RADIUS_PX = 8;
 const SAFE_TRIANGLE_EDGE_SLOP_PX = 8;
 
-const PEEK_AREA_SELECTOR = `[${WORKBENCH_SIDEBAR_PEEK_AREA_ATTRIBUTE}]`;
-const PEEK_SURFACE_SELECTOR = `[${WORKBENCH_SIDEBAR_PEEK_SURFACE_ATTRIBUTE}]`;
-const RAIL_SELECTOR = "[data-app-navigation-rail]";
+const DESTINATION_SELECTOR = `[${WORKBENCH_SIDEBAR_PEEK_DESTINATION_ATTRIBUTE}]`;
+const ZONE_SELECTOR = `[${WORKBENCH_SIDEBAR_PEEK_ZONE_ATTRIBUTE}]`;
+const SURFACE_SELECTOR = `[${WORKBENCH_SIDEBAR_PEEK_SURFACE_ATTRIBUTE}]`;
+const ZONE_CONTROL_SELECTOR = "button, a[href], [role='button']";
 
 interface Point {
   readonly x: number;
@@ -80,7 +100,7 @@ export interface WorkbenchSidebarPeekControllerOptions {
   readonly document: Document;
   /** Peek is available only while the contextual sidebar is collapsed and settled. */
   readonly isEnabled: () => boolean;
-  readonly onPeekChange: (area: WorkbenchSidebarPeekArea | null) => void;
+  readonly onPeekChange: (destination: WorkbenchPrimaryDestination | null) => void;
   readonly timers?: PeekTimers;
 }
 
@@ -93,9 +113,12 @@ export interface WorkbenchSidebarPeekController {
   readonly dispose: () => void;
 }
 
-function readPeekArea(element: Element | null): WorkbenchSidebarPeekArea | null {
-  const value = element?.getAttribute(WORKBENCH_SIDEBAR_PEEK_AREA_ATTRIBUTE);
-  return value === "home" || value === "space" || value === "automations" ? value : null;
+function readDestination(
+  element: Element | null,
+  attribute: string,
+): WorkbenchPrimaryDestination | null {
+  const value = element?.getAttribute(attribute);
+  return isWorkbenchPrimaryDestination(value) ? value : null;
 }
 
 export function createWorkbenchSidebarPeekController({
@@ -107,16 +130,20 @@ export function createWorkbenchSidebarPeekController({
     clearTimeout: (handle) => globalThis.clearTimeout(handle as ReturnType<typeof setTimeout>),
   },
 }: WorkbenchSidebarPeekControllerOptions): WorkbenchSidebarPeekController {
-  let current: WorkbenchSidebarPeekArea | null = null;
-  let hovered: WorkbenchSidebarPeekArea | null = null;
+  let current: WorkbenchPrimaryDestination | null = null;
+  // The destination under the pointer.
+  let hovered: WorkbenchPrimaryDestination | null = null;
+  // The routed destination while a hovering pointer is on empty rail.
+  let railZone: WorkbenchPrimaryDestination | null = null;
+  let pointerOnRail = false;
   let pointerInSurface = false;
   let dragging = false;
   let menuOpen = false;
   let focusWithin = false;
-  // Escape and explicit rail actions suppress hover reopening until the pointer
-  // leaves the rail destinations and the surface.
   let suppressed = false;
   let lastPointer: Point | null = null;
+  // Where the pointer slowed on empty rail; the open delay restarts when it moves on.
+  let settleAnchor: Point | null = null;
   let openTimer: unknown = null;
   let closeTimer: unknown = null;
   let aimTimer: unknown = null;
@@ -137,7 +164,7 @@ export function createWorkbenchSidebarPeekController({
     releaseAim = null;
   };
 
-  const publish = (next: WorkbenchSidebarPeekArea | null) => {
+  const publish = (next: WorkbenchPrimaryDestination | null) => {
     if (current === next) return;
     current = next;
     onPeekChange(next);
@@ -148,17 +175,22 @@ export function createWorkbenchSidebarPeekController({
     clearCloseTimer();
     dropAim();
     pointerInSurface = false;
+    settleAnchor = null;
     publish(null);
   };
 
-  const open = (area: WorkbenchSidebarPeekArea) => {
+  const open = (destination: WorkbenchPrimaryDestination) => {
     clearOpenTimer();
     dropAim();
-    publish(area);
+    settleAnchor = null;
+    publish(destination);
   };
 
+  // Empty rail opens the routed destination but never switches an open peek.
+  const target = () => hovered ?? (current === null ? railZone : null);
+
   const keptAlive = () =>
-    pointerInSurface || dragging || menuOpen || focusWithin || releaseAim !== null;
+    pointerInSurface || pointerOnRail || dragging || menuOpen || focusWithin || releaseAim !== null;
 
   const reconcile = () => {
     if (!isEnabled() || suppressed) {
@@ -170,19 +202,22 @@ export function createWorkbenchSidebarPeekController({
       clearCloseTimer();
       return;
     }
-    if (hovered !== null) {
+    const next = target();
+    if (next !== null) {
       clearCloseTimer();
-      if (hovered === current) return;
+      if (next === current) {
+        clearOpenTimer();
+        return;
+      }
       if (current !== null && releaseAim === null) {
-        open(hovered);
+        open(next);
         return;
       }
       if (openTimer === null) {
-        const target = hovered;
         openTimer = timers.setTimeout(
           () => {
             openTimer = null;
-            if (hovered === target) open(target);
+            if (target() === next) open(next);
           },
           current === null
             ? WORKBENCH_SIDEBAR_PEEK_OPEN_DELAY_MS
@@ -200,7 +235,7 @@ export function createWorkbenchSidebarPeekController({
     if (closeTimer === null) {
       closeTimer = timers.setTimeout(() => {
         closeTimer = null;
-        if (hovered === null && !keptAlive()) publish(null);
+        if (target() === null && !keptAlive()) publish(null);
       }, WORKBENCH_SIDEBAR_PEEK_CLOSE_DELAY_MS);
     }
   };
@@ -217,7 +252,7 @@ export function createWorkbenchSidebarPeekController({
 
   /** Keep the peek while the pointer heads from `origin` toward the surface. */
   const aimAtSurface = (origin: Point, source: Element | null) => {
-    const surface = document.querySelector(PEEK_SURFACE_SELECTOR);
+    const surface = document.querySelector(SURFACE_SELECTOR);
     if (!surface) return;
     const triangle = buildSafeTriangle(origin, surface.getBoundingClientRect());
     if (!triangle) return;
@@ -240,58 +275,74 @@ export function createWorkbenchSidebarPeekController({
     restartAimTimeout();
   };
 
-  const isInRailDestinationBand = (rail: Element, clientY: number) => {
-    let top = Number.POSITIVE_INFINITY;
-    let bottom = Number.NEGATIVE_INFINITY;
-    for (const area of rail.querySelectorAll(PEEK_AREA_SELECTOR)) {
-      const rect = area.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) continue;
-      top = Math.min(top, rect.top);
-      bottom = Math.max(bottom, rect.bottom);
-    }
-    return clientY >= top && clientY <= bottom;
-  };
-
   const handlePointerMove = (event: PointerEvent) => {
     const coarse = event.pointerType === "touch" || event.buttons > 0;
     if (coarse) dropAim();
-    const target = event.target instanceof Element ? event.target : null;
-    lastPointer = { x: event.clientX, y: event.clientY };
-    pointerInSurface = target?.closest(PEEK_SURFACE_SELECTOR) != null;
-    const rail = target?.closest(RAIL_SELECTOR) ?? null;
-    const areaElement = target?.closest(PEEK_AREA_SELECTOR) ?? null;
-    if (rail !== null && areaElement === null && target?.closest("button") != null) {
+    const element = event.target instanceof Element ? event.target : null;
+    const point = { x: event.clientX, y: event.clientY };
+    lastPointer = point;
+    pointerInSurface = element?.closest(SURFACE_SELECTOR) != null;
+    const zone = element?.closest(ZONE_SELECTOR) ?? null;
+    const destination = zone === null ? null : (element?.closest(DESTINATION_SELECTOR) ?? null);
+    const control = zone === null ? null : (element?.closest(ZONE_CONTROL_SELECTOR) ?? null);
+    if (destination === null && control !== null && zone?.contains(control)) {
       hovered = null;
+      railZone = null;
+      pointerOnRail = false;
       closeNow();
       return;
     }
-    if (!pointerInSurface && current !== null && rail !== null) {
-      pointerInSurface = isInRailDestinationBand(rail, event.clientY);
-    }
-    const nextHovered = coarse ? null : readPeekArea(areaElement);
+    pointerOnRail = zone !== null;
+    const nextHovered = coarse
+      ? null
+      : readDestination(destination, WORKBENCH_SIDEBAR_PEEK_DESTINATION_ATTRIBUTE);
+    railZone =
+      coarse || zone === null || destination !== null
+        ? null
+        : readDestination(zone, WORKBENCH_SIDEBAR_PEEK_ZONE_ATTRIBUTE);
     if (nextHovered !== hovered) {
       clearOpenTimer();
-      suppressed = false;
+      if (nextHovered !== null) suppressed = false;
     }
     hovered = nextHovered;
-    if (!pointerInSurface && areaElement === null) suppressed = false;
+    if (!pointerInSurface && zone === null) suppressed = false;
+    if (railZone !== null && hovered === null && current === null) {
+      const movedOn =
+        settleAnchor === null ||
+        Math.hypot(point.x - settleAnchor.x, point.y - settleAnchor.y) >
+          WORKBENCH_SIDEBAR_PEEK_SETTLE_RADIUS_PX;
+      if (movedOn) {
+        settleAnchor = point;
+        clearOpenTimer();
+      }
+    } else {
+      settleAnchor = null;
+    }
     reconcile();
   };
 
   const handlePointerOut = (event: PointerEvent) => {
     if (event.pointerType !== "mouse" || event.buttons > 0 || current === null) return;
-    const areaElement =
-      event.target instanceof Element ? event.target.closest(PEEK_AREA_SELECTOR) : null;
-    if (areaElement === null || readPeekArea(areaElement) !== current) return;
-    if (event.relatedTarget instanceof Node && areaElement.contains(event.relatedTarget)) return;
-    aimAtSurface(lastPointer ?? { x: event.clientX, y: event.clientY }, areaElement);
+    const destination =
+      event.target instanceof Element ? event.target.closest(DESTINATION_SELECTOR) : null;
+    if (
+      destination === null ||
+      readDestination(destination, WORKBENCH_SIDEBAR_PEEK_DESTINATION_ATTRIBUTE) !== current
+    ) {
+      return;
+    }
+    if (event.relatedTarget instanceof Node && destination.contains(event.relatedTarget)) return;
+    aimAtSurface(lastPointer ?? { x: event.clientX, y: event.clientY }, destination);
   };
 
   // Leaving the web contents (including onto a native menu) only ends hover; an
   // open sidebar menu or focus inside still keeps the peek.
   const handleDocumentLeave = () => {
     hovered = null;
+    railZone = null;
+    pointerOnRail = false;
     pointerInSurface = false;
+    settleAnchor = null;
     dropAim();
     reconcile();
   };
@@ -306,8 +357,7 @@ export function createWorkbenchSidebarPeekController({
 
   const handlePointerDown = () => dropAim();
   const handleDragStart = (event: DragEvent) => {
-    dragging =
-      event.target instanceof Element && event.target.closest(PEEK_SURFACE_SELECTOR) != null;
+    dragging = event.target instanceof Element && event.target.closest(SURFACE_SELECTOR) != null;
   };
   const handleDragEnd = () => {
     dragging = false;
@@ -330,7 +380,7 @@ export function createWorkbenchSidebarPeekController({
       if (menuOpen === next) return;
       menuOpen = next;
       // A menu can close with the pointer outside the surface (for example after
-      // choosing an item); give it the same aimed path back as the rail button.
+      // choosing an item); give it the same aimed path back as a rail destination.
       if (!next && current !== null && lastPointer !== null && !pointerInSurface) {
         aimAtSurface(lastPointer, null);
       }
@@ -342,7 +392,6 @@ export function createWorkbenchSidebarPeekController({
       reconcile();
     },
     close: () => {
-      hovered = null;
       suppressed = true;
       closeNow();
     },

@@ -10,12 +10,14 @@ import { useDistinctState } from "@/lib/use-distinct-state";
 import {
   WORKBENCH_SIDEBAR_PEEK_SURFACE_ATTRIBUTE,
   createWorkbenchSidebarPeekController,
-  type WorkbenchSidebarPeekArea,
   type WorkbenchSidebarPeekController,
 } from "@/lib/workbench-sidebar-peek";
+import type { WorkbenchPrimaryDestination } from "../../../shared/workbench-layout";
 import type { SidebarResizePhase, SidebarResizeSurface } from "./workbench-session-sidebar";
 
 interface WorkbenchSidebarChromeInput {
+  /** The route shows a contextual sidebar; Settings and plugin apps do not, so nothing peeks. */
+  readonly routeHostsSidebar: boolean;
   readonly persistedCollapsed?: boolean;
   readonly persistedWidth?: number;
   readonly reducedMotion: boolean | null;
@@ -30,6 +32,7 @@ interface WorkbenchSidebarChromeInput {
  * outside React state, so editor gestures do not cause Workbench re-renders.
  */
 export function useWorkbenchSidebarChrome({
+  routeHostsSidebar,
   persistedCollapsed,
   persistedWidth,
   reducedMotion,
@@ -39,14 +42,14 @@ export function useWorkbenchSidebarChrome({
 }: WorkbenchSidebarChromeInput) {
   const [localSidebarCollapsed, setLocalSidebarCollapsed] = useState(false);
   const [localSidebarWidth, setLocalSidebarWidth] = useState(CODEX_SIDEBAR_WIDTH_DEFAULT_PX);
-  const [peekArea, setPeekArea] = useDistinctState<WorkbenchSidebarPeekArea | null>(null);
+  const [peekArea, setPeekArea] = useDistinctState<WorkbenchPrimaryDestination | null>(null);
   const [floatingSidebarResizing, setFloatingSidebarResizing] = useDistinctState(false);
   const [sidebarClickInFlight, setSidebarClickInFlight] = useState(false);
   const [sidebarDragWidth, setSidebarDragWidth] = useState<number | null>(null);
   const peekControllerRef = useRef<WorkbenchSidebarPeekController | null>(null);
   // The floating surface keeps its last destination through its exit animation.
-  const [peekDestination, setPeekDestination] = useState<WorkbenchSidebarPeekArea | null>(null);
-  const peekAvailabilityRef = useRef({ collapsed: false, animating: false });
+  const [peekDestination, setPeekDestination] = useState<WorkbenchPrimaryDestination | null>(null);
+  const peekAvailabilityRef = useRef({ hosted: false, collapsed: false, animating: false });
   const pendingSidebarPersistedOpenRef = useRef<boolean | null>(null);
 
   const sidebarCollapsed = persistedCollapsed ?? localSidebarCollapsed;
@@ -153,8 +156,10 @@ export function useWorkbenchSidebarChrome({
   useEffect(() => {
     const controller = createWorkbenchSidebarPeekController({
       document,
-      isEnabled: () =>
-        peekAvailabilityRef.current.collapsed && !peekAvailabilityRef.current.animating,
+      isEnabled: () => {
+        const { hosted, collapsed, animating } = peekAvailabilityRef.current;
+        return hosted && collapsed && !animating;
+      },
       onPeekChange: (area) => {
         setPeekArea(area);
         if (area !== null) setPeekDestination(area);
@@ -180,11 +185,12 @@ export function useWorkbenchSidebarChrome({
 
   useEffect(() => {
     peekAvailabilityRef.current = {
+      hosted: routeHostsSidebar,
       collapsed: sidebarLogicalCollapsed,
       animating: sidebarAnimating,
     };
     peekControllerRef.current?.reconcile();
-  }, [sidebarAnimating, sidebarLogicalCollapsed]);
+  }, [routeHostsSidebar, sidebarAnimating, sidebarLogicalCollapsed]);
 
   const setPeekMenuOpen = useCallback((open: boolean) => {
     peekControllerRef.current?.setMenuOpen(open);

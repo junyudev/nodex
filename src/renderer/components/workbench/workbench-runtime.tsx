@@ -1426,6 +1426,7 @@ export function WorkbenchRuntime({
   const codexAccountActions = useCodexAccountActions();
   const reducedMotion = useResolvedReducedMotion();
   const sidebarChrome = useWorkbenchSidebarChrome({
+    routeHostsSidebar: workbenchWindow.location.kind !== "settings" && !activePlugin,
     persistedCollapsed: sidebar?.collapsed,
     persistedWidth: sidebar?.width,
     reducedMotion,
@@ -5144,11 +5145,13 @@ export function WorkbenchRuntime({
     </div>
   ) : null;
 
+  const primaryDestination = getWorkbenchPrimaryDestination(workbenchWindow.location);
   const showFloatingSidebar =
     !activePlugin &&
     sidebarLogicalCollapsed &&
     !realSidebarMounted &&
     (peekArea !== null || floatingSidebarResizing);
+  const floatingSidebarDestination = peekDestination ?? primaryDestination;
   const showInlineSidebar = !activePlugin && realSidebarMounted;
 
   const floatingSidebarOuterClassName =
@@ -7264,7 +7267,10 @@ export function WorkbenchRuntime({
                         rail={
                           <WorkbenchAppRail
                             contentOnly={isRemoteSpace()}
-                            destination={getWorkbenchPrimaryDestination(workbenchWindow.location)}
+                            destination={primaryDestination}
+                            peekedDestination={
+                              showFloatingSidebar ? floatingSidebarDestination : null
+                            }
                             pluginProjectId={
                               activePlugin ? activePlugin.projectId : activeProjectId
                             }
@@ -7319,7 +7325,7 @@ export function WorkbenchRuntime({
                           pluginApp={pluginAppRouteShell}
                           sidebar={
                             <WorkbenchSidebar
-                              destination={getWorkbenchPrimaryDestination(workbenchWindow.location)}
+                              destination={primaryDestination}
                               body={sidebarBody}
                               automations={automationsSidebarNavigation}
                               customize={customizeNavigation}
@@ -7331,9 +7337,7 @@ export function WorkbenchRuntime({
                               }}
                               floating={{
                                 visible: showFloatingSidebar,
-                                destination:
-                                  peekDestination ??
-                                  getWorkbenchPrimaryDestination(workbenchWindow.location),
+                                destination: floatingSidebarDestination,
                                 outerClassName: floatingSidebarOuterClassName,
                                 resizing: floatingSidebarResizing,
                                 reducedMotion: Boolean(reducedMotion),

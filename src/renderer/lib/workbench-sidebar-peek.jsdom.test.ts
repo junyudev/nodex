@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import type { WorkbenchPrimaryDestination } from "../../shared/workbench-layout";
 import {
   WORKBENCH_SIDEBAR_PEEK_AIM_TIMEOUT_MS,
   WORKBENCH_SIDEBAR_PEEK_CLOSE_DELAY_MS,
   WORKBENCH_SIDEBAR_PEEK_OPEN_DELAY_MS,
+  WORKBENCH_SIDEBAR_PEEK_SETTLE_RADIUS_PX,
   buildSafeTriangle,
   createWorkbenchSidebarPeekController,
   isPointInSafeTriangle,
-  type WorkbenchSidebarPeekArea,
   type WorkbenchSidebarPeekController,
 } from "./workbench-sidebar-peek";
 
@@ -24,19 +25,21 @@ function rect(left: number, top: number, width: number, height: number): DOMRect
   } as DOMRect;
 }
 
-// Rail x0..52 with Home (8,52) and Space (8,96) buttons; peek surface x56..340, y48..812.
+// Rail x0..52 routed to Home, with Home (8,52), Space (8,96) and Customize (8,140) buttons;
+// peek surface x56..340, y48..812.
 function mountShell() {
   document.body.innerHTML = `
-    <nav data-app-navigation-rail>
-      <button data-workbench-sidebar-peek-area="home">Home</button>
-      <button data-workbench-sidebar-peek-area="space">Space</button>
-      <button data-testid="other-rail-action">Settings</button>
+    <nav data-app-navigation-rail data-workbench-sidebar-peek-zone="home">
+      <button data-workbench-destination="home">Home</button>
+      <button data-workbench-destination="space">Space</button>
+      <button data-workbench-destination="customize">Customize</button>
+      <div data-testid="rail-foot"><button data-testid="other-rail-action">Settings</button></div>
     </nav>
     <main data-testid="content"><span data-testid="content-text">Content</span></main>
     <aside data-workbench-sidebar-peek-surface><button data-testid="row">Row</button></aside>
   `;
-  const home = document.querySelector<HTMLElement>('[data-workbench-sidebar-peek-area="home"]')!;
-  const space = document.querySelector<HTMLElement>('[data-workbench-sidebar-peek-area="space"]')!;
+  const home = document.querySelector<HTMLElement>('[data-workbench-destination="home"]')!;
+  const space = document.querySelector<HTMLElement>('[data-workbench-destination="space"]')!;
   const surface = document.querySelector<HTMLElement>("[data-workbench-sidebar-peek-surface]")!;
   home.getBoundingClientRect = () => rect(8, 52, 36, 36);
   space.getBoundingClientRect = () => rect(8, 96, 36, 36);
@@ -45,6 +48,9 @@ function mountShell() {
     home,
     space,
     surface,
+    rail: document.querySelector<HTMLElement>("[data-app-navigation-rail]")!,
+    railFoot: document.querySelector<HTMLElement>('[data-testid="rail-foot"]')!,
+    customize: document.querySelector<HTMLElement>('[data-workbench-destination="customize"]')!,
     row: document.querySelector<HTMLElement>('[data-testid="row"]')!,
     content: document.querySelector<HTMLElement>('[data-testid="content-text"]')!,
     otherRailAction: document.querySelector<HTMLElement>('[data-testid="other-rail-action"]')!,
@@ -65,7 +71,7 @@ function pointer(type: string, target: Element, x: number, y: number, init: Poin
 
 describe("sidebar peek controller", () => {
   let enabled = true;
-  let peek: WorkbenchSidebarPeekArea | null = null;
+  let peek: WorkbenchPrimaryDestination | null = null;
   let controller: WorkbenchSidebarPeekController;
   let shell: ReturnType<typeof mountShell>;
 
@@ -176,22 +182,68 @@ describe("sidebar peek controller", () => {
     openHome();
     pointer("pointerover", shell.space, 26, 114);
     expect(peek).toBe("space");
+    pointer("pointerover", shell.customize, 26, 158);
+    expect(peek).toBe("customize");
   });
 
-  test("Escape and other rail actions dismiss until the pointer leaves the destinations", () => {
+  test("resting on empty rail peeks the routed destination; travel along it does not", () => {
+    // Moving on along the rail keeps restarting the dwell.
+    for (let y = 300; y <= 700; y += WORKBENCH_SIDEBAR_PEEK_SETTLE_RADIUS_PX * 2) {
+      pointer("pointermove", shell.rail, 26, y);
+      vi.advanceTimersByTime(WORKBENCH_SIDEBAR_PEEK_OPEN_DELAY_MS / 2);
+    }
+    expect(peek).toBe(null);
+
+    // A pointer that settles within the radius opens after the dwell.
+    pointer("pointermove", shell.rail, 20, 500);
+    vi.advanceTimersByTime(WORKBENCH_SIDEBAR_PEEK_OPEN_DELAY_MS / 2);
+    pointer("pointermove", shell.railFoot, 23, 503);
+    vi.advanceTimersByTime(WORKBENCH_SIDEBAR_PEEK_OPEN_DELAY_MS / 2);
+    expect(peek).toBe("home");
+
+    // The rail keeps it as long as the pointer rests there.
+    vi.advanceTimersByTime(WORKBENCH_SIDEBAR_PEEK_AIM_TIMEOUT_MS * 2);
+    expect(peek).toBe("home");
+    pointer("pointermove", shell.content, 600, 500);
+    vi.advanceTimersByTime(WORKBENCH_SIDEBAR_PEEK_CLOSE_DELAY_MS);
+    expect(peek).toBe(null);
+  });
+
+  test("empty rail keeps an open peek without switching it", () => {
+    pointer("pointerover", shell.space, 26, 114);
+    vi.advanceTimersByTime(WORKBENCH_SIDEBAR_PEEK_OPEN_DELAY_MS);
+    expect(peek).toBe("space");
+    pointer("pointermove", shell.rail, 4, 114);
+    pointer("pointermove", shell.rail, 4, 500);
+    vi.advanceTimersByTime(WORKBENCH_SIDEBAR_PEEK_AIM_TIMEOUT_MS * 2);
+    expect(peek).toBe("space");
+
+    // A rail control that is not a destination closes it at once.
+    pointer("pointerover", shell.otherRailAction, 26, 700);
+    expect(peek).toBe(null);
+  });
+
+  test("Escape and explicit closes hold until the pointer leaves the rail or reaches a destination", () => {
     openHome();
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     expect(peek).toBe(null);
     pointer("pointermove", shell.home, 26, 72);
+    pointer("pointermove", shell.rail, 26, 400);
     vi.advanceTimersByTime(WORKBENCH_SIDEBAR_PEEK_OPEN_DELAY_MS * 2);
     expect(peek).toBe(null);
-    pointer("pointermove", shell.content, 600, 72);
-    pointer("pointerover", shell.home, 26, 70);
+    pointer("pointermove", shell.content, 600, 400);
+    pointer("pointermove", shell.rail, 26, 400);
     vi.advanceTimersByTime(WORKBENCH_SIDEBAR_PEEK_OPEN_DELAY_MS);
     expect(peek).toBe("home");
 
-    pointer("pointerover", shell.otherRailAction, 26, 200);
+    // Hiding the sidebar with the pointer on the rail leaves the peek closed until Space.
+    controller.close();
+    pointer("pointermove", shell.rail, 30, 404);
+    vi.advanceTimersByTime(WORKBENCH_SIDEBAR_PEEK_OPEN_DELAY_MS * 2);
     expect(peek).toBe(null);
+    pointer("pointerover", shell.space, 26, 114);
+    vi.advanceTimersByTime(WORKBENCH_SIDEBAR_PEEK_OPEN_DELAY_MS);
+    expect(peek).toBe("space");
   });
 
   test("safe triangle covers the path to the surface's near edge", () => {

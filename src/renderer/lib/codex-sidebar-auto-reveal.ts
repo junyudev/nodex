@@ -21,7 +21,11 @@ export const CODEX_SIDEBAR_FLOATING_PANEL_EXIT_TRANSITION = {
   bounce: 0.1,
 } as const;
 
-export const CODEX_SIDEBAR_FLOATING_OUTER_BASE_CLASS = `pointer-events-auto fixed bottom-2 left-14 ${APP_SHELL_FLOATING_LEFT_PANEL_LAYER_CLASS} min-h-0`;
+/**
+ * The peek sits one spacing unit beyond the rail; an invisible bridge fills that gap so the pointer
+ * never leaves the rail and the peek on its way between them.
+ */
+export const CODEX_SIDEBAR_FLOATING_OUTER_BASE_CLASS = `pointer-events-auto fixed bottom-2 left-14 ${APP_SHELL_FLOATING_LEFT_PANEL_LAYER_CLASS} min-h-0 before:absolute before:inset-y-0 before:right-full before:w-1 before:content-['']`;
 
 export const CODEX_SIDEBAR_FLOATING_OUTER_CLASS = `${CODEX_SIDEBAR_FLOATING_OUTER_BASE_CLASS} top-[calc(var(--height-toolbar)+var(--spacing))]`;
 

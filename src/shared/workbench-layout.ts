@@ -323,12 +323,21 @@ export type WorkbenchHomeLocation = Exclude<
 >;
 
 /** Rail destinations. Insights shares Home's sidebar; the others own a contextual sidebar. */
-export type WorkbenchPrimaryDestination =
-  | "home"
-  | "space"
-  | "automations"
-  | "customize"
-  | "insights";
+export const WORKBENCH_PRIMARY_DESTINATIONS = [
+  "home",
+  "space",
+  "automations",
+  "customize",
+  "insights",
+] as const;
+
+export type WorkbenchPrimaryDestination = (typeof WORKBENCH_PRIMARY_DESTINATIONS)[number];
+
+export function isWorkbenchPrimaryDestination(
+  value: string | null | undefined,
+): value is WorkbenchPrimaryDestination {
+  return value != null && (WORKBENCH_PRIMARY_DESTINATIONS as readonly string[]).includes(value);
+}
 
 export interface WorkbenchLayoutSnapshot {
   readonly version: 13;

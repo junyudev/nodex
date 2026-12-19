@@ -17,14 +17,18 @@ import { NodexButton } from "@/components/ui/button";
 import { NodexTooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import {
-  WORKBENCH_SIDEBAR_PEEK_AREA_ATTRIBUTE,
-  type WorkbenchSidebarPeekArea,
+  WORKBENCH_SIDEBAR_PEEK_DESTINATION_ATTRIBUTE,
+  WORKBENCH_SIDEBAR_PEEK_ZONE_ATTRIBUTE,
 } from "@/lib/workbench-sidebar-peek";
 import type { WorkbenchPrimaryDestination } from "../../../shared/workbench-layout";
 
 /** Every rail control shares the destinations' quiet ghost treatment. */
 export const WORKBENCH_RAIL_BUTTON_CLASS =
   "no-drag rounded-lg text-(--color-text-secondary-ghost) hover:text-(--color-text-secondary-ghost-hover)";
+
+/** The routed destination, and the one whose sidebar is peeking, hold the hover look at rest. */
+const WORKBENCH_RAIL_BUTTON_HELD_CLASS =
+  "bg-(--color-background-secondary-ghost-hover) text-(--color-text-secondary-ghost-hover)";
 
 /** A short hairline between the rail's groups. */
 export function WorkbenchRailDivider() {
@@ -45,6 +49,8 @@ export function WorkbenchRailEdge() {
 export interface WorkbenchAppRailProps {
   contentOnly?: boolean;
   destination: WorkbenchPrimaryDestination;
+  /** The destination whose sidebar is peeking beside the rail; its button keeps the hover look. */
+  peekedDestination?: WorkbenchPrimaryDestination | null;
   pluginProjectId?: string | null;
   activePlugin?: Extract<PluginAppBinding, { kind: "global" }>;
   onOpenPluginApp?: (binding: Extract<PluginAppBinding, { kind: "global" }>, title: string) => void;
@@ -62,7 +68,6 @@ export interface WorkbenchAppRailProps {
 interface WorkbenchRailEntry {
   readonly id: WorkbenchPrimaryDestination;
   readonly label: string;
-  readonly peekArea: WorkbenchSidebarPeekArea;
   /** Places are where work happens; tools, below the hairline, read across it. */
   readonly group: "places" | "tools";
   readonly icon: (active: boolean) => ReactNode;
@@ -72,6 +77,7 @@ interface WorkbenchRailEntry {
 
 export function WorkbenchAppRail({
   destination,
+  peekedDestination = null,
   pluginProjectId,
   activePlugin,
   onOpenPluginApp,
@@ -89,7 +95,6 @@ export function WorkbenchAppRail({
     {
       id: "home",
       label: intl.formatMessage({ id: "workbench.workbenchAppRail.home", defaultMessage: "Home" }),
-      peekArea: "home",
       group: "places",
       icon: (active) => <WorkbenchHomeIcon filled={active} />,
       onSelect: onHome,
@@ -100,7 +105,6 @@ export function WorkbenchAppRail({
         id: "workbench.workbenchAppRail.space",
         defaultMessage: "Space",
       }),
-      peekArea: "space",
       group: "places",
       icon: (active) => <WorkbenchSpaceIcon filled={active} />,
       onSelect: onSpace,
@@ -111,7 +115,6 @@ export function WorkbenchAppRail({
         id: "workbench.workbenchAppRail.automations",
         defaultMessage: "Automations",
       }),
-      peekArea: "automations",
       group: "places",
       icon: (active) => <WorkbenchAutomationsIcon filled={active} />,
       onSelect: onAutomations,
@@ -122,7 +125,6 @@ export function WorkbenchAppRail({
         id: "workbench.workbenchAppRail.insights",
         defaultMessage: "Insights",
       }),
-      peekArea: "insights",
       group: "tools",
       icon: (active) => <WorkbenchInsightsIcon filled={active} />,
       onSelect: onInsights,
@@ -133,7 +135,6 @@ export function WorkbenchAppRail({
         id: "workbench.workbenchAppRail.customize",
         defaultMessage: "Customize",
       }),
-      peekArea: "customize",
       group: "places",
       icon: (active) => <PluginsIcon filled={active} className="size-5" />,
       onSelect: onCustomize,
@@ -159,27 +160,26 @@ export function WorkbenchAppRail({
         defaultMessage: "App navigation",
       })}
       data-app-navigation-rail
+      {...{ [WORKBENCH_SIDEBAR_PEEK_ZONE_ATTRIBUTE]: destination }}
       className="flex h-full min-h-0 w-13 shrink-0 flex-col items-center gap-2 bg-transparent px-2 pt-[calc((var(--sidebar-navigation-header-height)-var(--spacing)*9)/2)] pb-1 select-none"
     >
       {groups.map((entries, index) => (
         <Fragment key={entries[0]?.group}>
           {index > 0 ? <WorkbenchRailDivider /> : null}
           <div className="flex flex-col items-center gap-2">
-            {entries.map(({ id, label, peekArea, icon, onSelect, onIntent }) => {
+            {entries.map(({ id, label, icon, onSelect, onIntent }) => {
               const active = !activePlugin && destination === id;
               return (
                 <NodexTooltip key={id} tooltipContent={label} side="right">
                   <NodexButton
                     aria-label={label}
                     aria-current={active ? "page" : undefined}
-                    data-workbench-destination={id}
-                    {...{ [WORKBENCH_SIDEBAR_PEEK_AREA_ATTRIBUTE]: peekArea }}
+                    {...{ [WORKBENCH_SIDEBAR_PEEK_DESTINATION_ATTRIBUTE]: id }}
                     variant="ghostSecondary"
                     size="icon"
                     className={cn(
                       WORKBENCH_RAIL_BUTTON_CLASS,
-                      active &&
-                        "bg-(--color-background-secondary-ghost-hover) text-(--color-text-secondary-ghost-hover)",
+                      (active || peekedDestination === id) && WORKBENCH_RAIL_BUTTON_HELD_CLASS,
                     )}
                     onClick={onSelect}
                     onPointerEnter={onIntent}
@@ -238,8 +238,7 @@ function PluginAppRailEntries({
           className={cn(
             WORKBENCH_RAIL_BUTTON_CLASS,
             "group",
-            active &&
-              "bg-(--color-background-secondary-ghost-hover) text-(--color-text-secondary-ghost-hover)",
+            active && WORKBENCH_RAIL_BUTTON_HELD_CLASS,
           )}
           onClick={() =>
             onOpen({ kind: "global", pluginId, entryId: entry.id, projectId, presentation }, label)
