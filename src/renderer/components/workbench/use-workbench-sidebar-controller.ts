@@ -31,6 +31,7 @@ import {
   readLocalEnvironmentSelections,
 } from "./local-environment-selection";
 import { archiveChatWithFeedback } from "./archive-chat-feedback";
+import { forkChatWithFeedback } from "./fork-chat-feedback";
 import {
   resolveChatAfterLeaving,
   resolveNextChatNeedingReader,
@@ -1256,8 +1257,14 @@ export function useWorkbenchSidebarController({
     ) {
       const target =
         actionId === SESSION_CONTEXT_MENU_ACTION_IDS.forkInNewWorktree ? "newWorktree" : "local";
+      const availability = resolveSessionForkAvailability(resolveSessionExecution(session));
+      const forkNow = () => forkSession(session, { target });
+      // A chat that cannot fork says why at once, without first showing progress.
+      const fork = availability.available
+        ? () => forkChatWithFeedback(availability.source.threadId, forkNow)
+        : forkNow;
       try {
-        await forkSession(session, { target });
+        await fork();
       } catch (error) {
         toast.danger(
           getIntl().formatMessage({

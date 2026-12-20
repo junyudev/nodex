@@ -219,8 +219,11 @@ for (const kind of ["claude", "opencode"] as const) {
         page.getByRole("menuitem", { name: "Fork chat in new worktree", exact: true }),
       ).toHaveCount(0);
       await screenshot(page, testInfo, `${kind}-header-fork.png`);
+      const forkProgress = page.locator('[data-slot="toast-item"]', { hasText: "Forking chat…" });
       await fork.click();
       const firstForkId = await waitForForkSession(page, sourceId);
+      // The fork's progress notice leaves once the fork is made.
+      await expect(forkProgress).toHaveCount(0);
       await expect(filesTab).toBeVisible();
       await screenshot(page, testInfo, `${kind}-fork-side-panel.png`);
       const firstFork = await invoke(page, "project-sessions:get", firstForkId);

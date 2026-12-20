@@ -263,6 +263,14 @@ durable surface bound to that chat. A file viewer is a durable surface bound to 
 selected workspace file. Restoring an unreachable app keeps its tab or route so the
 person can retry or open Customize.
 
+### Fork chat shows its progress
+
+A fork a person makes from the sidebar, `Chat actions`, `/fork` or a reply shows `Forking chat…`
+with a spinner from the moment they choose it until the fork settles, because the menu or command
+they chose it from has already closed. The notice has no close button: it leaves once the fork
+is made, or when it fails and the surface that asked reports why. While a chat's fork runs, choosing
+Fork for that chat again does nothing, and `Chat actions` shows its Fork items unavailable.
+
 ### Fork chat carries its side panel
 
 A fork starts with the side panel its source chat has in the window that forks it, so the work

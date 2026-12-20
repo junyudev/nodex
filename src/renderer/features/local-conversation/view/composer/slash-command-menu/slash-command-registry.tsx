@@ -29,6 +29,7 @@ import { AgentInstanceIcon, AgentProviderIcon } from "@/components/shared/icons/
 import { NativeMenuIcon } from "@/components/shared/icons/native-menu-icon";
 import type { AgentIntelligenceMenu } from "@/components/shared/agent-runtime/use-agent-intelligence-menu";
 import { toast } from "@/components/ui/toast";
+import { forkChatWithFeedback } from "@/components/workbench/fork-chat-feedback";
 import { sessionForkDestinations } from "@/lib/session-fork";
 import type { ThreadFooterModel, ThreadStageActions } from "../../../thread-stage-types";
 import { getThreadGoalMessage, THREAD_GOAL_DEFAULT_MESSAGES } from "../../../thread-goal-copy";
@@ -672,9 +673,11 @@ function buildForkCommand(input: BuildSlashCommandsInput, intl: IntlShape): Comp
       }),
       async () => {
         if (!threadId) return;
-        if (actions.onForkThread) await actions.onForkThread(target);
-        else if (latestTurnId)
-          await actions.onForkFromTurn({ threadId, turnId: latestTurnId, message: "" });
+        await forkChatWithFeedback(threadId, async () => {
+          if (actions.onForkThread) await actions.onForkThread(target);
+          else if (latestTurnId)
+            await actions.onForkFromTurn({ threadId, turnId: latestTurnId, message: "" });
+        });
       },
     );
   return {

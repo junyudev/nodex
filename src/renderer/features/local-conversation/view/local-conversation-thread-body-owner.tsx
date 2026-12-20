@@ -1,6 +1,7 @@
 import { FormattedMessage, defineMessage, getIntl, useIntl } from "@/lib/i18n";
 import { useAsyncQuestions } from "./composer/async-question-surface";
 import { toastFailure } from "@/lib/failure-toast";
+import { forkChatWithFeedback } from "@/components/workbench/fork-chat-feedback";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
 import { useChatMessageReveal } from "./use-chat-message-reveal";
 import { ThreadForkSubmissionContext } from "./shared/thread-fork-state";
@@ -1451,15 +1452,19 @@ export function LocalConversationThreadBodyOwner({
   );
 
   const runForkChoice = useCallback(
-    async (turnId: string, fork: () => Promise<void>, failureTitle: string) => {
+    async (
+      source: { readonly threadId: string; readonly turnId: string },
+      fork: () => Promise<void>,
+      failureTitle: string,
+    ) => {
       if (forkSubmissionInFlightRef.current) return;
 
       forkSubmissionInFlightRef.current = true;
-      setForkingTurnId(turnId);
+      setForkingTurnId(source.turnId);
       await runWithCleanup(
         async () => {
           try {
-            await fork();
+            await forkChatWithFeedback(source.threadId, fork);
             setForkDialogState(null);
           } catch (error) {
             toastFailure(failureTitle, error);
@@ -1479,7 +1484,7 @@ export function LocalConversationThreadBodyOwner({
   const runForkFromTurn = useCallback(
     async (input: { threadId: string; turnId: string; message: string }) => {
       await runForkChoice(
-        input.turnId,
+        input,
         () => actions.onForkFromTurn(input),
         getIntl().formatMessage({
           id: "conversation.threadBodyOwner.forkFailed",
@@ -1495,7 +1500,7 @@ export function LocalConversationThreadBodyOwner({
       if (!onForkFromTurnIntoWorktree) return;
 
       await runForkChoice(
-        input.turnId,
+        input,
         () =>
           onForkFromTurnIntoWorktree({
             threadId: input.threadId,

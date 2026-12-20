@@ -36,6 +36,8 @@ export interface ToastOptions {
   secondaryAction?: ToastAction;
   /** Milliseconds before the toast closes itself; `0` keeps it until it is dismissed. */
   duration?: number;
+  /** `false` leaves closing to the toast's owner: no close button, and no swiping it away. */
+  dismissible?: boolean;
   /** Logical identity: showing a toast replaces the visible one with the same id. */
   id?: string;
 }
@@ -100,6 +102,7 @@ class NodexToastStore {
       leading: options.leading,
       action: options.action,
       secondaryAction: options.secondaryAction,
+      dismissible: options.dismissible,
       duration: resolveToastDuration(options.duration),
     };
     this.records = [record, ...this.records];
@@ -151,6 +154,7 @@ class NodexToastStore {
     toastEngine.custom(() => <ToastSurface record={record} />, {
       id: record.id,
       duration: record.duration === 0 ? Number.POSITIVE_INFINITY : record.duration,
+      dismissible: record.dismissible !== false,
       onAutoClose: () => this.forget(record.id),
       onDismiss: () => this.forget(record.id),
     });
@@ -279,17 +283,19 @@ function ToastSurface({ record }: { record: ToastRecord }) {
               <div className="flex shrink-0 items-center gap-2">{actions}</div>
             ) : null}
           </div>
-          <button
-            type="button"
-            aria-label={intl.formatMessage({
-              id: "ui.toast.dismiss",
-              defaultMessage: "Dismiss notification",
-            })}
-            className="flex size-6 shrink-0 grow-0 cursor-interaction items-center justify-center rounded-full hover:bg-(--color-background-primary-ghost-hover)/5"
-            onClick={() => nodexToastStore.close(record.id)}
-          >
-            <Close16Icon className="size-4 shrink-0" />
-          </button>
+          {record.dismissible === false ? null : (
+            <button
+              type="button"
+              aria-label={intl.formatMessage({
+                id: "ui.toast.dismiss",
+                defaultMessage: "Dismiss notification",
+              })}
+              className="flex size-6 shrink-0 grow-0 cursor-interaction items-center justify-center rounded-full hover:bg-(--color-background-primary-ghost-hover)/5"
+              onClick={() => nodexToastStore.close(record.id)}
+            >
+              <Close16Icon className="size-4 shrink-0" />
+            </button>
+          )}
         </div>
         {actions && description ? (
           <div className="flex items-center justify-end gap-2">{actions}</div>

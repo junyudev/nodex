@@ -10237,6 +10237,7 @@
   "workbench.fileTreeContextMenu.openIn": "在 {app} 中打开",
   "workbench.fileTreeContextMenu.openWith": "打开方式",
   "workbench.fileTreeContextMenu.saveAs": "保存副本",
+  "workbench.forkChatFeedback.forking": "正在分叉聊天…",
   "workbench.keyboardShortcutHelpDialog.application": "应用",
   "workbench.keyboardShortcutHelpDialog.board": "看板",
   "workbench.keyboardShortcutHelpDialog.customize": "自定义快捷键",

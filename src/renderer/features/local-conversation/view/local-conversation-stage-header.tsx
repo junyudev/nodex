@@ -1,7 +1,6 @@
 import { presentSessionTitle } from "@/lib/session-title-presentation";
 import { FormattedMessage, getIntl, useIntl } from "@/lib/i18n";
 import { QueuedRunStatus } from "./queued-run-label";
-import { runWithCleanup } from "@/lib/run-with-cleanup";
 import { toastFailure } from "@/lib/failure-toast";
 import { Fragment, memo, useCallback, useRef, useState, type ReactNode } from "react";
 import {
@@ -40,6 +39,10 @@ import {
   buildChatActionGroups,
   SESSION_CONTEXT_MENU_ACTION_IDS as actionIds,
 } from "@/components/workbench/session-context-menu-model";
+import {
+  forkChatWithFeedback,
+  useChatForkPending,
+} from "@/components/workbench/fork-chat-feedback";
 import type { NativeContextMenuItem } from "../../../../shared/native-context-menu";
 import { useNodexReferenceRouter } from "@/lib/nodex-reference-router";
 import { canShowNativeContextMenu } from "@/lib/native-context-menu";
@@ -77,8 +80,6 @@ function ThreadStageHeaderComponent({ model, actions, provider }: ThreadStageHea
     }
     setMenuOpen(open);
   }, []);
-  const [forking, setForking] = useState(false);
-  const forkInFlight = useRef(false);
   const pendingModal = useRef<(() => void) | null>(null);
   // Each identifier or working directory supplies a Copy action, even in read-only Chats.
   const showThreadActions = Boolean(
@@ -100,22 +101,11 @@ function ThreadStageHeaderComponent({ model, actions, provider }: ThreadStageHea
   const customSnooze = useCustomSnoozeHandoff(snoozeChat);
 
   const forkThread = (target: "local" | "newWorktree") => {
-    if (forkInFlight.current) return;
-    forkInFlight.current = true;
-    setForking(true);
+    const { threadId } = model;
+    const fork = actions.onForkThread;
+    if (!threadId || !fork) return;
     void handleAction(
-      () =>
-        runWithCleanup(
-          async () => {
-            await actions.onForkThread?.(target);
-          },
-          {
-            cleanup: () => {
-              forkInFlight.current = false;
-              setForking(false);
-            },
-          },
-        ),
+      () => forkChatWithFeedback(threadId, () => fork(target)),
       intl.formatMessage({
         id: "conversation.stageHeader.forkFailed",
         defaultMessage: "Couldn’t fork the conversation",
@@ -170,7 +160,6 @@ function ThreadStageHeaderComponent({ model, actions, provider }: ThreadStageHea
         actions={actions}
         provider={provider}
         menuOpenedAt={menuOpenedAt}
-        forking={forking}
         forkThread={forkThread}
         snoozeChat={snoozeChat}
         onCustomSnooze={customSnooze.request}
@@ -230,14 +219,12 @@ function ChatActionItems({
   actions,
   provider,
   menuOpenedAt,
-  forking,
   forkThread,
   snoozeChat,
   onCustomSnooze,
   afterClose,
 }: ThreadStageHeaderProps & {
   menuOpenedAt: Date;
-  forking: boolean;
   forkThread: (target: "local" | "newWorktree") => void;
   snoozeChat: (until: string) => void;
   onCustomSnooze: () => void;
@@ -259,6 +246,7 @@ function ChatActionItems({
   const canTogglePin = Boolean(model.threadId && actions.onToggleThreadPin);
   const canSetSnooze = Boolean(model.threadId && actions.onSetThreadSnooze);
   const canForkThread = Boolean(model.threadId && actions.onForkThread);
+  const forking = useChatForkPending(model.threadId ?? null);
   const canClearContext = Boolean(model.threadId && actions.onClearContext);
   const handleCopyText = useCallback(async (value: string | null, successMessage: string) => {
     if (!value) return;
