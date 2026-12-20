@@ -17,6 +17,7 @@ import {
   OrchestrationV2ProviderCapabilities,
   OrchestrationV2ProviderFailure,
   OrchestrationV2ProviderRetry,
+  OrchestrationV2ProviderGoal,
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderTurn,
   OrchestrationV2RuntimeRequest,
@@ -872,6 +873,14 @@ export interface ProviderAdapterV2SessionRuntime {
     readonly modelSelection?: ModelSelection;
     readonly runtimePolicy?: ProviderAdapterV2RuntimePolicy;
   }) => Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapterV2Error>;
+  /** Change a native goal without admitting a Turn. Idle callers persist the returned sample. */
+  readonly controlGoal?: (input: {
+    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly action: "pause" | "clear";
+  }) => Effect.Effect<{
+    readonly changed: boolean;
+    readonly goal: OrchestrationV2ProviderGoal | null;
+  }, ProviderAdapterV2Error>;
   /** False means the native protocol explicitly does not support history injection. */
   readonly injectHistory?: (
     input: ProviderAdapterV2HistoricalContext & {

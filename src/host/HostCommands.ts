@@ -100,6 +100,8 @@ export const executeHostCommand = (
       case "session_respond":
         return yield* sessions.respond(response.parse(input));
       // Core admits these only from the Run's requester, the chat's owner or a Space Owner.
+      case "session_goal":
+        return yield* sessions.goal(Inputs.AgentRuntimeGoalSchema.parse(input));
       case "session_stop":
         return yield* sessions.stop(Inputs.AgentRuntimeStopSchema.parse(input));
       case "session_stop_task":

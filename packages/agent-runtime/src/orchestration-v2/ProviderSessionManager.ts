@@ -2382,6 +2382,12 @@ export const layerWithOptions = (
           events: Stream.unwrap(
             subscribeEvents.pipe(Effect.map((subscription) => subscription.events)),
           ),
+          ...(runtime.controlGoal === undefined
+            ? {}
+            : {
+                controlGoal: (input) =>
+                  requireCurrentRuntime.pipe(Effect.andThen(runtime.controlGoal!(input))),
+              }),
           ensureThread: (input) =>
             observeActivity(
               providerSessionId,

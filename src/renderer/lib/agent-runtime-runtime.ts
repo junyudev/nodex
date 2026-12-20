@@ -8,6 +8,7 @@ import type {
   AgentRuntimeSessionTarget,
   AgentRuntimeMessageInput,
   AgentRuntimePrewarmInput,
+  AgentRuntimeGoalInput,
   AgentRuntimeStopInput,
   AgentRuntimeResponseInput,
   AgentRuntimeModeInput,
@@ -143,6 +144,14 @@ const deleteSideChat = defineRendererCommand({
 const promoteSideChat = defineRendererCommand({
   key: "agent_runtime.session.promote_side_chat",
   channel: "agent-runtime:session:promote-side-chat",
+  authority: "external",
+  owner: "AgentRuntimeConversationOwner",
+  protocol: { kind: "returned_value" },
+  trace: { scopeKind: "session" },
+});
+const goal = defineRendererCommand({
+  key: "agent_runtime.session.goal",
+  channel: "agent-runtime:session:goal",
   authority: "external",
   owner: "AgentRuntimeConversationOwner",
   protocol: { kind: "returned_value" },
@@ -326,6 +335,7 @@ export interface AgentRuntimeRendererTransport {
   readonly promoteSideChat: (
     input: AgentRuntimeSideChatPromoteInput,
   ) => Promise<{ readonly promoted: boolean }>;
+  readonly goal: (input: AgentRuntimeGoalInput) => Promise<{ readonly changed: boolean }>;
   readonly stop: (input: AgentRuntimeStopInput) => Promise<{ readonly stopped: boolean }>;
   readonly respond: (input: AgentRuntimeResponseInput) => Promise<{ readonly sequence: number }>;
   readonly setModes: (input: AgentRuntimeModeInput) => Promise<{ readonly changed: boolean }>;
@@ -481,6 +491,7 @@ export const agentRuntimeRuntime: AgentRuntimeRendererTransport = {
   createSideChat: (input) => invokePlainCommand(createSideChat, input),
   deleteSideChat: (input) => invokePlainCommand(deleteSideChat, input),
   promoteSideChat: (input) => invokePlainCommand(promoteSideChat, input),
+  goal: (input) => invokePlainCommand(goal, input),
   stop: (input) => invokePlainCommand(stop, input),
   respond: (input) => invokePlainCommand(respond, input),
   setModes: (input) => invokePlainCommand(setModes, input),

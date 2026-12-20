@@ -27,6 +27,8 @@ pub enum HostChatAction<'a> {
     Manage { session: &'a str },
     /// Compact or clear the context of an active chat: whoever may manage it.
     ManageContext { session: &'a str },
+    /// Control the chat’s goal with the authority to stop its current work.
+    Goal { session: &'a str },
     /// Stop a Run's work: its requester, the chat's owner and the Space Owners. Work whose Run is
     /// not named stops only for those who may manage the chat.
     Stop {
@@ -77,6 +79,7 @@ pub(super) fn authorize(
             active(session)?;
             steward(session, ChatControl::Manage)
         }
+        HostChatAction::Goal { session } => steward(session, ChatControl::Goal),
         HostChatAction::Stop { session, run } => steward(session, ChatControl::Stop { run }),
         HostChatAction::Edit { session, run } => {
             active(session)?;

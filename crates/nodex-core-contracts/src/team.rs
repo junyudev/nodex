@@ -86,6 +86,7 @@ pub enum HostOperation {
     SessionRespond,
     /// Stopping a chat's work; Core admits only the Run's requester, the chat's owner or a
     /// Space Owner.
+    SessionGoal,
     SessionStop,
     SessionStopTask,
     SessionCancelTask,

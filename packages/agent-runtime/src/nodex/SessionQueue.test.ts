@@ -1,4 +1,11 @@
 import { readModelPolicyFailure } from "../../../../src/shared/model-policy.ts";
+import * as IdAllocator from "@nodex/provider-core/server/IdAllocator";
+import * as RuntimePolicy from "../orchestration-v2/RuntimePolicy.ts";
+import {
+  type ManagedProviderSession,
+  ProviderSessionManagerV2,
+} from "../orchestration-v2/ProviderSessionManager.ts";
+import { make as makeGoal } from "./SessionGoal.ts";
 import { make as makeStop } from "./SessionStop.ts";
 import { assert, it } from "@effect/vitest";
 import {
@@ -151,6 +158,70 @@ const setup = Effect.gen(function* () {
   });
   return { send, call, queued, orchestrator, queue, markCompletion };
 });
+
+it.effect(
+  "goal control persists a native reply without a Run observer and rejects unsupported Agents",
+  () =>
+    Effect.gen(function* () {
+      const { orchestrator } = yield* setup;
+      const sink = yield* EventSink.EventSinkV2;
+      const sessions = yield* ProviderSessionManagerV2;
+      const { providerThreads } = yield* orchestrator.getThreadRecords(threadId, [
+        "providerThreads",
+      ]);
+      const original = providerThreads[0]!;
+      const bind = (driver: ProviderDriverKind) =>
+        sink.write({
+          events: [
+            {
+              type: "provider-thread.updated",
+              id: EventId.make(`bind:${driver}`),
+              threadId,
+              driver,
+              providerInstanceId: original.providerInstanceId,
+              occurredAt: original.updatedAt,
+              payload: {
+                ...original,
+                driver,
+                nativeThreadRef: { driver, nativeId: "native", strength: "strong" },
+                goal: { objective: "ship", status: "active" },
+              },
+            },
+          ],
+        });
+      const paused = {
+        objective: "ship",
+        status: "paused" as const,
+        updatedAt: DateTime.makeUnsafe(1234000),
+      };
+      const controlGoal: ManagedProviderSession["controlGoal"] = ({ action }) =>
+        Effect.succeed({ changed: true, goal: action === "clear" ? null : paused });
+      const goal = yield* makeGoal.pipe(
+        Effect.provideService(ProviderSessionManagerV2, {
+          ...sessions,
+          open: () => Effect.succeed({ controlGoal } as ManagedProviderSession),
+        }),
+      );
+      yield* bind(ProviderDriverKind.make("codex"));
+      yield* goal({ threadId, action: "pause", commandId: CommandId.make("pause") });
+      assert.deepEqual((yield* orchestrator.getThreadShell(threadId))?.goal, paused);
+      yield* goal({ threadId, action: "clear", commandId: CommandId.make("clear") });
+      assert.isNull((yield* orchestrator.getThreadShell(threadId))?.goal);
+      yield* bind(ProviderDriverKind.make("claudeAgent"));
+      const result = yield* goal({
+        threadId,
+        action: "pause",
+        commandId: CommandId.make("unsupported"),
+      }).pipe(Effect.result);
+      assert.equal(result._tag, "Failure");
+      if (result._tag === "Failure")
+        assert.deepInclude(result.failure, { _tag: "SessionGoalError", reason: "unsupported" });
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(layer, ThreadCommandExecutor.layer, IdAllocator.layer, RuntimePolicy.layer),
+      ),
+    ),
+);
 
 it.effect("pages in send order, bounds Unicode text and retains attachments when edited", () =>
   Effect.gen(function* () {

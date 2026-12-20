@@ -5,6 +5,7 @@ import {
   type OrchestrationV2AppThread,
   OrchestrationV2ExecutionNode,
   type OrchestrationV2Run,
+  OrchestrationV2ProviderGoal,
   OrchestrationV2ProviderThreadJson,
   OrchestrationV2DomainEvent,
   OrchestrationV2StoredEvent,
@@ -119,6 +120,10 @@ function providerRequestArtifact(event: OrchestrationV2DomainEvent) {
 const sameNode = Schema.toEquivalence(OrchestrationV2ExecutionNode);
 
 export interface EventSinkV2Shape {
+  readonly writeProviderGoal: (
+    commandId: CommandId,
+    event: ProviderThreadUpdate,
+  ) => Effect.Effect<void, EventSinkV2Error>;
   readonly writeProviderBackgroundTasks: (
     event: ProviderThreadUpdate,
   ) => Effect.Effect<{ readonly bound: boolean; readonly changed: boolean }, EventSinkV2Error>;
@@ -750,6 +755,44 @@ const layerBase: Layer.Layer<
       );
     });
 
+    // A native response can race Run settlement and other metadata writes. Merge only
+    // the goal into the current binding and skip an already ingested notification.
+    const sameGoal = Schema.toEquivalence(Schema.NullOr(OrchestrationV2ProviderGoal));
+    const writeProviderGoal = (commandId: CommandId, event: ProviderThreadUpdate) =>
+      commitThenPublish(
+        Effect.gen(function* () {
+          const offered = event.payload;
+          const rows = yield* sql<{ payload_json: string }>`
+            SELECT payload_json FROM orchestration_v2_projection_provider_threads
+            WHERE thread_id = ${event.threadId} AND provider_thread_id = ${offered.id}
+              AND provider_session_id = ${offered.providerSessionId} AND status <> 'closed'
+          `;
+          if (!rows[0]) return [];
+          const current = yield* decodeProviderThread(rows[0].payload_json);
+          if (
+            current.nativeThreadRef?.nativeId !== offered.nativeThreadRef?.nativeId ||
+            current.providerInstanceId !== offered.providerInstanceId ||
+            sameGoal(current.goal ?? null, offered.goal ?? null)
+          )
+            return [];
+          const committed = yield* eventStore.append({
+            commandId,
+            events: [
+              {
+                ...event,
+                payload: { ...current, goal: offered.goal, updatedAt: event.occurredAt },
+              },
+            ],
+          });
+          yield* applyStoredEvents(committed);
+          return committed;
+        }),
+        publishStoredEvents,
+      ).pipe(
+        Effect.asVoid,
+        Effect.mapError((cause) => new EventSinkWriteError({ eventCount: 1, commandId, cause })),
+      );
+
     const writeProviderBackgroundTasks = (event: ProviderThreadUpdate) =>
       commitThenPublish(
         Effect.gen(function* () {
@@ -1344,6 +1387,7 @@ const layerBase: Layer.Layer<
     };
 
     return EventSinkV2.of({
+      writeProviderGoal,
       writeProviderBackgroundTasks,
       write: (input) =>
         writeEffect({ ...input, effects: [] }).pipe(

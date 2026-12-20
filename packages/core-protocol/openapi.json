@@ -22427,6 +22427,7 @@
           "session_workflow_run",
           "session_message",
           "session_respond",
+          "session_goal",
           "session_stop",
           "session_stop_task",
           "session_cancel_task",

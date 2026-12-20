@@ -14037,6 +14037,218 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       ),
     );
 
+    const goalRead = (id: number, type: "idle" | "active" | "notLoaded") =>
+      request(
+        id,
+        "thread/read",
+        { threadId: nativeThreadId, includeTurns: false },
+        {
+          thread: { id: nativeThreadId, status: { type } },
+        },
+      );
+
+    it.effect.each(["pause", "clear"] as const)(
+      "%s releases a held Run from the native reply without a goal notification",
+      (action) =>
+        Effect.gen(function* () {
+          const threadId = nativeThreadId;
+          const prompt = "Keep going";
+          const transcript = makeCodexReplayTranscript({
+            scenario: `goal-direct-${action}`,
+            entries: [
+              ...codexReplayPreamble({ nativeThreadId, nativeTurnId: "first", prompt }),
+              notification("active", "thread/goal/updated", {
+                threadId,
+                turnId: "first",
+                goal: codexGoal("active", 10),
+              }),
+              notification("turn done", "turn/completed", {
+                threadId,
+                turn: makeCodexReplayTurn({ id: "first", status: "completed" }),
+              }),
+              notification("accounted", "thread/goal/updated", {
+                threadId,
+                turnId: null,
+                goal: codexGoal("active", 11),
+              }),
+              ...goalRead(4, "idle"),
+              ...(action === "clear"
+                ? request(5, "thread/goal/clear", { threadId }, { cleared: true })
+                : [
+                    ...request(
+                      5,
+                      "thread/goal/get",
+                      { threadId },
+                      { goal: codexGoal("active", 11) },
+                    ),
+                    ...request(
+                      6,
+                      "thread/goal/set",
+                      { threadId, status: "paused" },
+                      {
+                        goal: codexGoal("paused", 12),
+                      },
+                    ),
+                  ]),
+            ],
+          });
+          const harness = yield* makeCodexReplayHarness(transcript);
+          yield* harness.runtime.startTurn(yield* goalTurnInput(harness, prompt));
+          yield* awaitUntil(
+            () =>
+              harness.events.some(
+                (event) =>
+                  event.type === "provider_thread.updated" &&
+                  event.providerThread.goal?.tokensUsed === 11,
+              ),
+            "the completed Turn to be held",
+          );
+          assert.isEmpty(harness.terminalEvents());
+          const result = yield* harness.runtime.controlGoal!({
+            providerThread: harness.providerThread,
+            action,
+          });
+          yield* harness.firstTerminal;
+          assert.isTrue(result.changed);
+          assert.deepEqual(
+            result.goal,
+            action === "clear"
+              ? null
+              : {
+                  objective,
+                  status: "paused",
+                  tokensUsed: 12,
+                  tokenBudget: null,
+                  timeUsedSeconds: 3,
+                  updatedAt: DateTime.makeUnsafe(1782622450000),
+                },
+          );
+          assert.deepEqual(
+            harness.terminalEvents().map((event) => event.status),
+            ["completed"],
+          );
+          assert.equal(providerGoals(harness.events).at(-1), action === "clear" ? null : "paused");
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer, NodeServices.layer),
+          ),
+        ),
+    );
+
+    it.effect(
+      "clear lets a live goal Turn finish and interrupts only an unowned continuation",
+      () =>
+        Effect.gen(function* () {
+          const threadId = nativeThreadId;
+          const prompt = "Keep going";
+          const interrupted: unknown[] = [];
+          const transcript = makeCodexReplayTranscript({
+            scenario: "goal-late-continuation",
+            entries: [
+              ...codexReplayPreamble({ nativeThreadId, nativeTurnId: "first", prompt }),
+              notification("active", "thread/goal/updated", {
+                threadId,
+                turnId: "first",
+                goal: codexGoal("active", 10),
+              }),
+              ...goalRead(4, "active"),
+              ...request(5, "thread/goal/clear", { threadId }, { cleared: true }),
+              notification("cleared", "thread/goal/cleared", { threadId }),
+              notification("turn done", "turn/completed", {
+                threadId,
+                turn: makeCodexReplayTurn({ id: "first", status: "completed" }),
+              }),
+              notification("late continuation", "turn/started", {
+                threadId,
+                turn: makeCodexReplayTurn({ id: "late", status: "inProgress" }),
+              }),
+              ...request(6, "turn/interrupt", { threadId, turnId: "late" }, {}),
+            ],
+          });
+          const harness = yield* makeCodexReplayHarness(
+            transcript,
+            () => Effect.void,
+            (method, params) =>
+              Effect.sync(() => {
+                if (method === "turn/interrupt") interrupted.push(params);
+              }),
+          );
+          yield* harness.runtime.startTurn(yield* goalTurnInput(harness, prompt));
+          yield* awaitUntil(() => providerGoals(harness.events).includes("active"), "active goal");
+          yield* harness.runtime.controlGoal!({
+            providerThread: harness.providerThread,
+            action: "clear",
+          });
+          yield* harness.firstTerminal;
+          yield* awaitUntil(() => interrupted.length > 0, "late continuation to stop");
+          assert.deepEqual(interrupted, [{ threadId, turnId: "late" }]);
+          assert.deepEqual(
+            harness.terminalEvents().map((event) => event.status),
+            ["completed"],
+          );
+          assert.isNull(providerGoals(harness.events).at(-1));
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer, NodeServices.layer),
+          ),
+        ),
+    );
+
+    it.effect(
+      "loads an idle native thread and reconciles repeated controls without starting a Turn",
+      () =>
+        Effect.gen(function* () {
+          const threadId = nativeThreadId;
+          const transcript = makeCodexReplayTranscript({
+            scenario: "idle-goal",
+            entries: [
+              ...sessionStart,
+              ...goalRead(3, "notLoaded"),
+              ...request(
+                4,
+                "thread/resume",
+                {
+                  threadId,
+                  excludeTurns: true,
+                  cwd: CODEX_TEST_RUNTIME_POLICY.cwd,
+                  model: CODEX_TEST_MODEL_SELECTION.model,
+                  config: CodexAdapterV2.CODEX_THREAD_CONFIG,
+                },
+                { thread: { id: threadId, updatedAt: 1782622450 } },
+              ),
+              ...request(5, "thread/goal/get", { threadId }, { goal: codexGoal("active", 10) }),
+              ...request(
+                6,
+                "thread/goal/set",
+                { threadId, status: "paused" },
+                { goal: codexGoal("paused", 11) },
+              ),
+              ...goalRead(7, "idle"),
+              ...request(8, "thread/goal/get", { threadId }, { goal: codexGoal("paused", 11) }),
+              ...goalRead(9, "idle"),
+              ...request(10, "thread/goal/clear", { threadId }, { cleared: true }),
+              ...goalRead(11, "idle"),
+              ...request(12, "thread/goal/clear", { threadId }, { cleared: false }),
+            ],
+          });
+          const harness = yield* makeCodexReplayHarness(transcript);
+          const control = (action: "pause" | "clear") =>
+            harness.runtime.controlGoal!({ providerThread: harness.providerThread, action });
+          assert.equal((yield* control("pause")).goal?.status, "paused");
+          assert.isFalse((yield* control("pause")).changed);
+          assert.deepEqual(yield* control("clear"), { changed: true, goal: null });
+          assert.deepEqual(yield* control("clear"), { changed: false, goal: null });
+          assert.isEmpty(harness.terminalEvents());
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer, NodeServices.layer),
+          ),
+        ),
+    );
+
     it.effect("settles a run held for the next goal turn when Stop arrives in between", () =>
       Effect.gen(function* () {
         const prompt = "Keep going";
