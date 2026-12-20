@@ -28,6 +28,12 @@ export interface AgentCapabilities {
   readonly desktopCatalogs?: true;
   readonly subscriptionUsage?: true;
   readonly modelsOptIn?: true;
+  /**
+   * How a person steers the Agent's native `/goal`. `pause` lets an active goal pause at once and
+   * a stopped one resume with `/goal resume`. `clear` is `control` when the Runtime clears the
+   * goal at once, even mid-run, or `command` when only running `/goal clear` as a Turn can.
+   */
+  readonly goals?: { readonly pause?: true; readonly clear: "control" | "command" };
 }
 
 export type AgentAnalyticsFamily = "codex" | "claude" | "opencode" | "antigravity" | "acp";

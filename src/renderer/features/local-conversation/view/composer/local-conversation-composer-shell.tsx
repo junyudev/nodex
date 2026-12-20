@@ -91,6 +91,10 @@ import {
 import { buildCodexCanonicalRequestIdentityKey } from "../../../../../shared/codex-conversation-state/codex-conversation-state";
 import { usePortalHost } from "../use-portal-host";
 import { ThreadGoalStatusRow } from "./local-conversation-thread-goal-status-row";
+import {
+  isConversationGoalOpen,
+  selectConversationGoal,
+} from "../../../../../shared/conversation-goal";
 
 import {
   ComposerScope,
@@ -1091,8 +1095,8 @@ function ScopedLocalConversationComposerShell({
   const showQueuePanel =
     model.composerShell.queuedFollowUpRows.some((row) => !row.preloading) ||
     Boolean(model.composerShell.queuedFollowUpPause);
-  const threadGoal = model.conversation?.threadGoal ?? null;
-  const showThreadGoalStatusRow = threadGoal !== null && threadGoal.status !== "complete";
+  const threadGoal = selectConversationGoal(model.conversation);
+  const showThreadGoalStatusRow = isConversationGoalOpen(threadGoal);
   const showAuxiliaryLaneStack = showQueuePanel || showThreadGoalStatusRow;
   const auxiliaryLaneStack =
     mountQueuePanel || showThreadGoalStatusRow ? (
@@ -1107,7 +1111,7 @@ function ScopedLocalConversationComposerShell({
       >
         {mountQueuePanel ? <QueuePanel model={model} actions={actions} /> : null}
         {showThreadGoalStatusRow ? (
-          <ThreadGoalStatusRow goal={threadGoal} hostId={model.hostId} actions={actions} />
+          <ThreadGoalStatusRow goal={threadGoal} actions={actions} />
         ) : null}
       </div>
     ) : null;

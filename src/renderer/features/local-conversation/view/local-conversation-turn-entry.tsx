@@ -141,13 +141,14 @@ function LocalConversationTurnEntryComponent({
     isTimelineEntry && includeTurnExtras ? entityKey : null,
     turn,
   );
-  const goalTimeUsedSeconds = useCodexConversationValue(conversationId, (conversation) =>
-    includeTurnExtras &&
-    conversation?.canonicalState?.completedThreadGoalTurnId === entry.turnId &&
-    entry.turnId != null
+  const goalTimeUsedSeconds = useCodexConversationValue(conversationId, (conversation) => {
+    if (!includeTurnExtras || entry.turnId == null || !conversation) return undefined;
+    if (conversation.goal?.achievedTurnId === entry.turnId)
+      return conversation.goal.timeUsedSeconds ?? undefined;
+    return conversation.canonicalState?.completedThreadGoalTurnId === entry.turnId
       ? conversation.completedThreadGoal?.timeUsedSeconds
-      : undefined,
-  );
+      : undefined;
+  });
   const hostId = useCodexConversationValue(
     conversationId,
     (conversation) => conversation?.canonicalState?.hostId ?? "local",

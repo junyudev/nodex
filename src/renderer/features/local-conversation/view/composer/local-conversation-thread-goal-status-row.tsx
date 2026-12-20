@@ -1,7 +1,11 @@
 import { useIntl, type IntlShape } from "@/lib/i18n";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
 import { useEffect, useLayoutEffect, useState, type FormEvent, type ReactNode } from "react";
-import type { ThreadGoal } from "@nodex/codex-app-server-protocol/v2";
+import {
+  conversationGoalToggleTarget,
+  conversationGoalWorkedMs,
+  type ConversationGoal,
+} from "../../../../../shared/conversation-goal";
 import {
   GoalChevronRightIcon,
   DeleteIcon,
@@ -28,40 +32,32 @@ import { cn } from "@/lib/utils";
 import type { ThreadStageActions } from "../../thread-stage-types";
 import { formatCompactDurationUnit, formatWorkedForTimeLabel } from "../../thread-worked-for-time";
 import {
+  formatThreadGoalChecks,
   formatThreadGoalStatusLabel,
   formatThreadGoalTokenProgress,
   getThreadGoalMessage,
 } from "../../thread-goal-copy";
-import {
-  cleanupMaterializedThreadGoalDraft,
-  materializeThreadGoalDraft,
-  readThreadGoalEditableObjective,
-} from "../../thread-goal-materialization";
 
 type GoalRowPendingAction = "edit" | "status" | "clear" | null;
 
-function resolveThreadGoalToggleTarget(status: ThreadGoal["status"]): ThreadGoal["status"] | null {
-  if (status === "active") return "paused";
-  if (status === "paused" || status === "blocked" || status === "usageLimited") return "active";
-  return null;
-}
-
-function resolveThreadGoalMetaText(goal: ThreadGoal, nowMs: number, intl: IntlShape): string {
-  if (goal.tokenBudget !== null && (goal.status === "active" || goal.status === "budgetLimited")) {
-    return formatThreadGoalTokenProgress(
-      {
-        used: goal.tokensUsed,
-        budget: goal.tokenBudget,
-      },
-      intl,
-    );
+/** What the row says after the objective: budget progress, time spent, or the checks so far. */
+function resolveThreadGoalMetaText(
+  goal: ConversationGoal,
+  nowMs: number,
+  intl: IntlShape,
+): string | null {
+  if (
+    goal.tokenBudget !== null &&
+    goal.tokensUsed !== null &&
+    (goal.status === "active" || goal.status === "budgetLimited")
+  ) {
+    return formatThreadGoalTokenProgress({ used: goal.tokensUsed, budget: goal.tokenBudget }, intl);
   }
-
-  const elapsedMs =
-    goal.status === "active"
-      ? goal.timeUsedSeconds * 1000 + nowMs - goal.updatedAt * 1000
-      : goal.timeUsedSeconds * 1000;
-  return formatWorkedForTimeLabel(elapsedMs, intl) ?? formatCompactDurationUnit("second", 0, intl);
+  const workedMs = conversationGoalWorkedMs(goal, nowMs);
+  if (workedMs !== null) {
+    return formatWorkedForTimeLabel(workedMs, intl) ?? formatCompactDurationUnit("second", 0, intl);
+  }
+  return goal.checks ? formatThreadGoalChecks(goal.checks, intl) : null;
 }
 
 function useThreadGoalNowMs(ticking: boolean): number {
@@ -224,12 +220,13 @@ function ThreadGoalEditDialog({
 
 export function ThreadGoalStatusRow({
   goal,
-  hostId,
   actions,
 }: {
-  goal: ThreadGoal | null;
-  hostId: string;
-  actions: ThreadStageActions;
+  goal: ConversationGoal;
+  actions: Pick<
+    ThreadStageActions,
+    "onPauseGoal" | "onResumeGoal" | "onClearGoal" | "onReadGoalObjective" | "onSaveGoalObjective"
+  >;
 }) {
   const intl = useIntl();
   const [expandedObjective, setExpandedObjective] = useState<string | null>(null);
@@ -237,78 +234,43 @@ export function ThreadGoalStatusRow({
   const [editOpen, setEditOpen] = useState(false);
   const [editInitialObjective, setEditInitialObjective] = useState("");
 
-  const hasGoal = goal !== null && goal.status !== "complete";
-  const isExpanded = hasGoal && expandedObjective === goal.objective;
+  const isExpanded = expandedObjective === goal.objective;
   const { objectiveRef, isObjectiveTruncated } = useIsObjectiveTruncated({
-    disabled: !hasGoal || isExpanded,
+    disabled: isExpanded,
   });
-  const nowMs = useThreadGoalNowMs(goal?.status === "active");
-  const toggleTarget = goal ? resolveThreadGoalToggleTarget(goal.status) : null;
-  const metaText = goal ? resolveThreadGoalMetaText(goal, nowMs, intl) : "";
-
-  const [previousHasGoal, setPreviousHasGoal] = useState(hasGoal);
-  if (previousHasGoal !== hasGoal) {
-    setPreviousHasGoal(hasGoal);
-    if (!hasGoal) {
-      setExpandedObjective(null);
-      setEditOpen(false);
-    }
-  }
-
-  if (!hasGoal || !goal) {
-    return null;
-  }
+  const nowMs = useThreadGoalNowMs(goal.working);
+  const toggleTarget = conversationGoalToggleTarget(goal);
+  const toggleAction = toggleTarget === "paused" ? actions.onPauseGoal : actions.onResumeGoal;
+  const clearGoal = goal.controls.clear ? actions.onClearGoal : undefined;
+  const { onReadGoalObjective: readObjective, onSaveGoalObjective: saveObjective } = actions;
+  const canEdit = goal.controls.edit && Boolean(readObjective && saveObjective);
+  const metaText = resolveThreadGoalMetaText(goal, nowMs, intl);
+  const canExpand = isObjectiveTruncated || isExpanded || goal.lastCheck !== null;
 
   const isBusy = pendingAction !== null;
 
-  const handleSetStatus = async () => {
-    const setGoal = actions.onSetThreadGoal;
-    if (!toggleTarget || !setGoal) return;
-
-    setPendingAction("status");
-    return runWithCleanup(
-      async () => {
-        await setGoal({
-          threadId: goal.threadId,
-          status: toggleTarget,
-        });
+  const runGoalAction = async (
+    action: Exclude<GoalRowPendingAction, null>,
+    run: () => Promise<void>,
+    errorMessage: Parameters<typeof getThreadGoalMessage>[0],
+  ) => {
+    setPendingAction(action);
+    return runWithCleanup(run, {
+      onError: () => {
+        toast.danger(getThreadGoalMessage(errorMessage, intl));
       },
-      {
-        onError: () => {
-          toast.danger(getThreadGoalMessage("composer.threadGoal.statusUpdateError"));
-        },
-        cleanup: () => {
-          setPendingAction(null);
-        },
+      cleanup: () => {
+        setPendingAction(null);
       },
-    );
-  };
-
-  const handleClear = async () => {
-    const clearGoal = actions.onClearThreadGoal;
-    if (!clearGoal) return;
-
-    setPendingAction("clear");
-    return runWithCleanup(
-      async () => {
-        await clearGoal(goal.threadId);
-      },
-      {
-        onError: () => {
-          toast.danger(getThreadGoalMessage("composer.threadGoal.clearError"));
-        },
-        cleanup: () => {
-          setPendingAction(null);
-        },
-      },
-    );
+    });
   };
 
   const handleOpenEdit = async () => {
+    if (!readObjective) return;
     setPendingAction("edit");
     return runWithCleanup(
       async () => {
-        setEditInitialObjective(await readThreadGoalEditableObjective(hostId, goal.objective));
+        setEditInitialObjective(await readObjective(goal.objective));
         setEditOpen(true);
       },
       {
@@ -324,36 +286,14 @@ export function ThreadGoalStatusRow({
   };
 
   const handleSaveEdit = async (objective: string) => {
-    const setGoal = actions.onSetThreadGoal;
-    if (!setGoal) return;
-
-    setPendingAction("edit");
-    let materialized: Awaited<ReturnType<typeof materializeThreadGoalDraft>> | null = null;
-    return runWithCleanup(
+    if (!saveObjective) return;
+    return runGoalAction(
+      "edit",
       async () => {
-        materialized = await materializeThreadGoalDraft(hostId, {
-          objective,
-          pastedTextAttachments: [],
-          imageAttachments: [],
-        });
-        await setGoal({
-          threadId: goal.threadId,
-          objective: materialized.objective,
-          status: "active",
-          appendTranscriptItem: false,
-        });
-        materialized = null;
+        await saveObjective(objective);
         setEditOpen(false);
       },
-      {
-        onError: async () => {
-          await cleanupMaterializedThreadGoalDraft(hostId, materialized);
-          toast.danger(getThreadGoalMessage("composer.threadGoal.editSaveError"));
-        },
-        cleanup: () => {
-          setPendingAction(null);
-        },
-      },
+      "composer.threadGoal.editSaveError",
     );
   };
 
@@ -367,7 +307,11 @@ export function ThreadGoalStatusRow({
       : getThreadGoalMessage("composer.threadGoal.resume", intl);
 
   return (
-    <div className="flex min-w-0 flex-col" data-thread-goal-status-row="true">
+    <div
+      className="flex min-w-0 flex-col"
+      data-thread-goal-status-row="true"
+      data-thread-goal-status={goal.status}
+    >
       <div className="relative min-w-0 overflow-clip text-token-foreground">
         <div className="flex items-center justify-between gap-2 px-3 py-row-y">
           <div className="flex min-w-0 flex-1 items-center gap-2">
@@ -382,32 +326,40 @@ export function ThreadGoalStatusRow({
               >
                 {isExpanded ? null : goal.objective}
               </span>
-              <span className="ml-1.5 shrink-0 whitespace-nowrap text-token-description-foreground">
-                {!isExpanded && !isObjectiveTruncated ? " | " : null}
-                {metaText}
-              </span>
+              {metaText ? (
+                <span className="ml-1.5 shrink-0 whitespace-nowrap text-token-description-foreground tabular-nums">
+                  {!isExpanded && !isObjectiveTruncated ? " | " : null}
+                  {metaText}
+                </span>
+              ) : null}
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            <ThreadGoalRowIconButton
-              ariaLabel={getThreadGoalMessage("composer.threadGoal.edit", intl)}
-              tooltip={getThreadGoalMessage("composer.threadGoal.editTooltip", intl)}
-              disabled={isBusy || !actions.onSetThreadGoal}
-              loading={pendingAction === "edit"}
-              onClick={() => {
-                void handleOpenEdit();
-              }}
-            >
-              <EditIcon className="icon-2xs" />
-            </ThreadGoalRowIconButton>
-            {toggleTarget ? (
+            {canEdit ? (
+              <ThreadGoalRowIconButton
+                ariaLabel={getThreadGoalMessage("composer.threadGoal.edit", intl)}
+                tooltip={getThreadGoalMessage("composer.threadGoal.editTooltip", intl)}
+                disabled={isBusy}
+                loading={pendingAction === "edit"}
+                onClick={() => {
+                  void handleOpenEdit();
+                }}
+              >
+                <EditIcon className="icon-2xs" />
+              </ThreadGoalRowIconButton>
+            ) : null}
+            {toggleTarget && toggleAction ? (
               <ThreadGoalRowIconButton
                 ariaLabel={toggleLabel}
                 tooltip={toggleTooltip}
-                disabled={isBusy || !actions.onSetThreadGoal}
+                disabled={isBusy}
                 loading={pendingAction === "status"}
                 onClick={() => {
-                  void handleSetStatus();
+                  void runGoalAction(
+                    "status",
+                    toggleAction,
+                    "composer.threadGoal.statusUpdateError",
+                  );
                 }}
               >
                 {toggleTarget === "paused" ? (
@@ -417,18 +369,20 @@ export function ThreadGoalStatusRow({
                 )}
               </ThreadGoalRowIconButton>
             ) : null}
-            <ThreadGoalRowIconButton
-              ariaLabel={getThreadGoalMessage("composer.threadGoal.clear", intl)}
-              tooltip={getThreadGoalMessage("composer.threadGoal.clearTooltip", intl)}
-              disabled={isBusy || !actions.onClearThreadGoal}
-              loading={pendingAction === "clear"}
-              onClick={() => {
-                void handleClear();
-              }}
-            >
-              <DeleteIcon className="icon-2xs" />
-            </ThreadGoalRowIconButton>
-            {isObjectiveTruncated || isExpanded ? (
+            {clearGoal ? (
+              <ThreadGoalRowIconButton
+                ariaLabel={getThreadGoalMessage("composer.threadGoal.clear", intl)}
+                tooltip={getThreadGoalMessage("composer.threadGoal.clearTooltip", intl)}
+                disabled={isBusy}
+                loading={pendingAction === "clear"}
+                onClick={() => {
+                  void runGoalAction("clear", clearGoal, "composer.threadGoal.clearError");
+                }}
+              >
+                <DeleteIcon className="icon-2xs" />
+              </ThreadGoalRowIconButton>
+            ) : null}
+            {canExpand ? (
               <ThreadGoalRowIconButton
                 ariaLabel={
                   isExpanded
@@ -455,19 +409,29 @@ export function ThreadGoalStatusRow({
         {isExpanded ? (
           <div className="text-size-chat max-h-30 overflow-y-auto px-3 pb-2 leading-5 break-words whitespace-pre-wrap text-token-description-foreground">
             {goal.objective}
+            {goal.lastCheck ? (
+              <p className="mt-1.5">
+                <span className="text-token-foreground">
+                  {getThreadGoalMessage("composer.threadGoal.lastCheck", intl)}
+                </span>{" "}
+                {goal.lastCheck}
+              </p>
+            ) : null}
           </div>
         ) : null}
       </div>
-      <ThreadGoalEditDialog
-        initialObjective={editInitialObjective || goal.objective}
-        open={editOpen}
-        pending={pendingAction === "edit"}
-        onOpenChange={(open) => {
-          if (!open && pendingAction === "edit") return;
-          setEditOpen(open);
-        }}
-        onSubmit={handleSaveEdit}
-      />
+      {canEdit ? (
+        <ThreadGoalEditDialog
+          initialObjective={editInitialObjective || goal.objective}
+          open={editOpen}
+          pending={pendingAction === "edit"}
+          onOpenChange={(open) => {
+            if (!open && pendingAction === "edit") return;
+            setEditOpen(open);
+          }}
+          onSubmit={handleSaveEdit}
+        />
+      ) : null}
     </div>
   );
 }

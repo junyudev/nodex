@@ -5,7 +5,7 @@ import {
   type IntlShape,
   type MessageDescriptor,
 } from "@/lib/i18n";
-import type { ThreadGoal } from "@nodex/codex-app-server-protocol/v2";
+import type { ConversationGoalStatus } from "../../../shared/conversation-goal";
 
 export const THREAD_GOAL_DEFAULT_MESSAGES = defineMessages({
   "composer.goalModeIndicator": {
@@ -31,6 +31,14 @@ export const THREAD_GOAL_DEFAULT_MESSAGES = defineMessages({
   "composer.placeholder.goal": {
     id: "conversation.threadGoalCopy.placeholderGoal",
     defaultMessage: "Describe your goal, define measurable outcomes for best results",
+  },
+  "composer.threadGoal.checks": defineMessage<{ count: number }>({
+    id: "conversation.threadGoalCopy.threadGoalChecks",
+    defaultMessage: "{count, plural, one {# check} other {# checks}}",
+  }),
+  "composer.threadGoal.lastCheck": {
+    id: "conversation.threadGoalCopy.threadGoalLastCheck",
+    defaultMessage: "Last check",
   },
   "composer.threadGoal.clear": {
     id: "conversation.threadGoalCopy.threadGoalClear",
@@ -197,7 +205,7 @@ export const THREAD_GOAL_DEFAULT_MESSAGES = defineMessages({
 
 export type ThreadGoalMessageId = keyof typeof THREAD_GOAL_DEFAULT_MESSAGES;
 
-export const THREAD_GOAL_STATUS_LABELS: Record<ThreadGoal["status"], MessageDescriptor> = {
+export const THREAD_GOAL_STATUS_LABELS: Record<ConversationGoalStatus, MessageDescriptor> = {
   active: THREAD_GOAL_DEFAULT_MESSAGES["composer.threadGoal.summary.active"],
   paused: THREAD_GOAL_DEFAULT_MESSAGES["composer.threadGoal.summary.paused"],
   blocked: THREAD_GOAL_DEFAULT_MESSAGES["composer.threadGoal.summary.blocked"],
@@ -210,6 +218,9 @@ export function getThreadGoalMessage(
   messageId: ThreadGoalMessageId,
   intl: IntlShape = getIntl(),
 ): string {
+  if (messageId === "composer.threadGoal.checks") {
+    return intl.formatMessage(THREAD_GOAL_DEFAULT_MESSAGES[messageId], { count: 0 });
+  }
   if (messageId === "composer.threadGoal.tokenProgress") {
     return intl.formatMessage(THREAD_GOAL_DEFAULT_MESSAGES[messageId], {
       used: "{used}",
@@ -220,10 +231,14 @@ export function getThreadGoalMessage(
 }
 
 export function formatThreadGoalStatusLabel(
-  status: ThreadGoal["status"],
+  status: ConversationGoalStatus,
   intl: IntlShape = getIntl(),
 ): string {
   return intl.formatMessage(THREAD_GOAL_STATUS_LABELS[status]);
+}
+
+export function formatThreadGoalChecks(count: number, intl: IntlShape = getIntl()): string {
+  return intl.formatMessage(THREAD_GOAL_DEFAULT_MESSAGES["composer.threadGoal.checks"], { count });
 }
 
 export function formatThreadGoalTokenProgress(

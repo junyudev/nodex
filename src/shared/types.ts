@@ -4882,6 +4882,11 @@ export interface CodexConversationSnapshot extends CodexThreadSummary {
   latestCollaborationMode?: CodexCollaborationModeState;
   latestThreadSettings?: CodexConversationThreadSettings | null;
   latestTokenUsageInfo?: CodexThreadTokenUsage | null;
+  /**
+   * The goal as every Agent reports it. Runtime chats set it; native Codex conversations keep
+   * theirs in `threadGoal`, and `selectConversationGoal` reads either.
+   */
+  goal?: import("./conversation-goal").ConversationGoal | null;
   threadGoal?: CodexAppServerThreadGoal | null;
   completedThreadGoal?: CodexAppServerThreadGoal | null;
   threadGoalResumeConfirmation?: CodexAppServerThreadGoal | null;

@@ -580,13 +580,13 @@ describe("LocalConversationComposerShell", () => {
   test("opens thread goal edit dialog and saves the changed objective", async () => {
     installComposerShellWindowApi();
     const model = buildComposerShellModelWithThreadGoal("active");
-    const setGoalCalls: Parameters<NonNullable<ThreadStageActions["onSetThreadGoal"]>>[0][] = [];
+    const savedObjectives: string[] = [];
     const view = renderComposerShell(
       model,
       buildActions({
-        onSetThreadGoal: async (input) => {
-          setGoalCalls.push(input);
-          return null;
+        onReadGoalObjective: async (displayed) => displayed,
+        onSaveGoalObjective: async (objective) => {
+          savedObjectives.push(objective);
         },
       }),
     );
@@ -615,10 +615,6 @@ describe("LocalConversationComposerShell", () => {
       await Promise.resolve();
     });
 
-    expect(setGoalCalls.length).toBe(1);
-    expect(setGoalCalls[0]?.threadId).toBe(model.threadId);
-    expect(setGoalCalls[0]?.objective).toBe(nextObjective);
-    expect(setGoalCalls[0]?.status).toBe("active");
-    expect(setGoalCalls[0]?.appendTranscriptItem).toBe(false);
+    expect(savedObjectives).toEqual([nextObjective]);
   });
 });

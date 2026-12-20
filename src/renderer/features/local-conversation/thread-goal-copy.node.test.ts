@@ -8,7 +8,7 @@ import {
 
 describe("thread-goal-copy", () => {
   test("keeps the Codex Electron goal message surface complete", () => {
-    expect(Object.keys(THREAD_GOAL_DEFAULT_MESSAGES).length).toBe(46);
+    expect(Object.keys(THREAD_GOAL_DEFAULT_MESSAGES).length).toBe(48);
     expect(getThreadGoalMessage("composer.goalSlashCommand.setDescription")).toBe(
       "Set a goal that Nodex will keep working towards",
     );

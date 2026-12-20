@@ -976,6 +976,26 @@ usage is shown as unavailable, never as zero or 100% remaining. A measured zero 
 valid. Context observations travel with bounded control metadata and live events;
 reading or updating the ring does not hydrate transcript bodies.
 
+### Goals
+
+Codex and Claude Code can keep working toward a goal on their own, whether the person sets it
+with `/goal` or the Agent sets one when asked to. While a chat's goal is not yet achieved, a
+row above the Composer shows its status (Pursuing goal, Paused goal, Goal blocked, Goal usage
+limited or Goal limited), its objective, and the progress the Agent reports: Codex reports the
+time spent, which keeps counting only while a Run works on the goal, or the tokens used
+against a budget; Claude Code reports how many checks found the goal unmet, and expanding the
+row shows the latest reason. Nothing the Agent does not report is estimated. The row follows
+the Agent carrying the chat, so changing Agent shows that Agent's goal, if any. It disappears
+once the goal is achieved, and the reply that achieved a Codex goal says Goal achieved with
+the time it took. The goal restores on reopening and after restart, like the rest of the
+chat's control metadata.
+
+Whoever may stop the chat may pause, resume or clear a Codex goal from the row. Pause and
+clear reach Codex at once, even while it works toward the goal: the current step finishes and
+no further goal turn starts. Resume sends `/goal resume` as the chat's next message, which runs
+as its own Turn after any reply in progress. A Claude Code goal can be cleared, which sends
+`/goal clear`; Claude Code has no pause, so the row never offers one.
+
 ### Changing Agent in a chat
 
 The model menu of a started chat lists every configured Agent. Choosing another Agent's
