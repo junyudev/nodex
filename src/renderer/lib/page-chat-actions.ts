@@ -1,3 +1,4 @@
+import { createContext, useContext } from "react";
 import { defineMessage } from "@/lib/i18n";
 import type { CodexPromptInput } from "@/lib/types";
 
@@ -37,6 +38,15 @@ export interface SendPageToChatInput extends OpenPageInNewChatInput {
 export interface ShowPagesInChatInput {
   readonly sessionId: string;
   readonly pages: readonly { readonly pageId: string; readonly titleSnapshot?: string }[];
+}
+
+export type ShowPagesInChat = (input: ShowPagesInChatInput) => Promise<void>;
+
+/** The Workbench's command that shows Pages beside a chat while the person stays where they are. */
+export const ShowPagesInChatContext = createContext<ShowPagesInChat | null>(null);
+
+export function useShowPagesInChat(): ShowPagesInChat | null {
+  return useContext(ShowPagesInChatContext);
 }
 
 /** One Page to open beside its chat, taking the person to that chat. */

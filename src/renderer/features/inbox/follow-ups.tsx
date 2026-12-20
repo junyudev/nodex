@@ -18,7 +18,7 @@ import type {
   SessionFollowUpState,
 } from "../../../shared/inbox";
 import { describeInboxSnoozedOutcome } from "./inbox-snooze";
-import { invalidateInbox } from "./use-inbox";
+import { invalidateInbox, useShowPagesBesideNewChat } from "./use-inbox";
 
 /**
  * Follow-ups are the Inbox messages a chat's Agent left for later. The chat that raised them
@@ -64,7 +64,10 @@ export interface FollowUpActions {
   readonly isPending: (pageId: string) => boolean;
   /** Sends the follow-up to the chat that raised it, through that chat's queue. */
   readonly continueHere: (followUp: SessionFollowUp) => void;
-  /** Starts a fork of the chat that raised it, with the follow-up as its first message. */
+  /**
+   * Starts a fork of the chat that raised it, with the follow-up as its first message and its Page
+   * beside it, as a fork the Inbox starts has.
+   */
   readonly fork: (followUp: SessionFollowUp) => void;
 }
 
@@ -98,6 +101,7 @@ export function useFollowUpActions(input: {
   const intl = useIntl();
   const queryClient = useQueryClient();
   const router = useNodexReferenceRouter();
+  const showPagesBesideNewChat = useShowPagesBesideNewChat();
   const [pending, setPending] = useState<ReadonlySet<string>>(() => new Set());
   const mark = (pageId: string, busy: boolean) =>
     setPending((current) => {
@@ -147,6 +151,10 @@ export function useFollowUpActions(input: {
         }),
       ).then((forkSessionId) => {
         if (!forkSessionId) return;
+        showPagesBesideNewChat({
+          sessionId: forkSessionId,
+          pages: [{ pageId: followUp.pageId, titleSnapshot: followUp.title }],
+        });
         toast.success(
           getIntl().formatMessage({
             id: "inbox.followUps.forked",

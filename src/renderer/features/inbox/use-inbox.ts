@@ -14,7 +14,7 @@ import type {
   InboxScope,
   UpdateInboxSettingsInput,
 } from "../../../shared/inbox";
-import { inboxScopeKey } from "../../../shared/inbox";
+import { DEFAULT_INBOX_SETTINGS, inboxScopeKey } from "../../../shared/inbox";
 import { subscribeInboxChanges } from "@/lib/api";
 import {
   readInboxCounts,
@@ -25,6 +25,7 @@ import {
   readInboxActivity,
   updateInboxSettings,
 } from "@/lib/inbox-runtime";
+import { useShowPagesInChat, type ShowPagesInChatInput } from "@/lib/page-chat-actions";
 import { queryKeys } from "@/lib/query-keys";
 
 const INBOX_WINDOW_SIZE = 50;
@@ -91,6 +92,18 @@ export function useInboxSettingsQuery() {
     queryFn: readInboxSettings,
     staleTime: 30_000,
   });
+}
+
+/**
+ * Shows the Pages an Inbox decision started a chat for in that chat's right panel, the first one
+ * active, while the person stays where they decided. `Settings → Inbox` can turn it off.
+ */
+export function useShowPagesBesideNewChat(): (input: ShowPagesInChatInput) => void {
+  const show = useShowPagesInChat();
+  const { showPageBesideNewChats } = useInboxSettingsQuery().data ?? DEFAULT_INBOX_SETTINGS;
+  return (input) => {
+    if (show && showPageBesideNewChats && input.pages.length > 0) void show(input);
+  };
 }
 
 export function useUpdateInboxSettings() {

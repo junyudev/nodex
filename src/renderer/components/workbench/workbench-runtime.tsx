@@ -349,6 +349,7 @@ import {
 } from "@/features/skills/open-skill";
 import { skillTryPrompt } from "@/features/plugins/model/skill-model";
 import { FileReferenceRouterProvider } from "@/lib/file-reference-router";
+import { ShowPagesInChatContext } from "@/lib/page-chat-actions";
 import {
   openWorkbenchWindow,
   type OpenPageInNewWindowHandler,
@@ -5708,7 +5709,6 @@ export function WorkbenchRuntime({
             onOpenInstructions={
               isRemoteSpace() ? undefined : () => openCustomize(buildInstructionsPath())
             }
-            onShowPagesInChat={sessionCommands.showPagesInChat}
             onOpenAutomation={
               isRemoteSpace()
                 ? undefined
@@ -6164,7 +6164,6 @@ export function WorkbenchRuntime({
               isRemoteSpace() ? undefined : () => openCustomize(buildInstructionsPath())
             }
             onOpenProject={openProjectInbox}
-            onShowPagesInChat={sessionCommands.showPagesInChat}
             onOpenAutomation={
               isRemoteSpace()
                 ? undefined
@@ -7477,7 +7476,9 @@ export function WorkbenchRuntime({
                   >
                     <LinkOpeningProvider router={linkRouter}>
                       <CustomizeItemOpenerContext value={openCustomizeItem}>
-                        {workbench}
+                        <ShowPagesInChatContext value={sessionCommands.showPagesInChat}>
+                          {workbench}
+                        </ShowPagesInChatContext>
                       </CustomizeItemOpenerContext>
                     </LinkOpeningProvider>
                   </GitHubSettingsNavigationProvider>

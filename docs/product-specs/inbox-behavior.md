@@ -1125,7 +1125,8 @@ instructions.
   new managed worktree when the sending chat's directory is a Git repository, and
   in the same directory otherwise, unless the decision names one. A sending chat
   that was deleted, cannot be forked, or has no finished Run to fork from fails
-  the delivery with that reason. The fork owns the Pages’ work for its whole
+  the delivery with that reason. Like a new chat, the fork starts with the
+  message Pages in its right panel. The fork owns the Pages’ work for its whole
   conversation.
 - All three make every message Page a Linked Page of the receiving chat in the same
   transaction. If the Page has no Assignee, that transaction assigns it to the
@@ -1361,7 +1362,8 @@ became of it, and the person can hand it back without leaving the chat.
   Board, Activity and the chat agree on where it went. The chat receives the
   message as any send from the Inbox composes it, with the prompt asking it to
   handle the follow-up it left. Forking confirms with a notice that opens the new
-  chat.
+  chat, and the fork starts with the follow-up's Page in its right panel, as a
+  chat the Inbox starts does, unless `Settings → Inbox` turned that off.
 - In the Inbox, a waiting message from an Agent keeps its source chat at hand.
   Its menu offers `Send back to “<chat>”` and `Fork “<chat>”`, less whichever
   its open suggestion already proposes for that chat, and the dispatch editor

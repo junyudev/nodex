@@ -68,7 +68,6 @@ import {
   TOOLBAR_BUTTON_GHOST_CLASS,
 } from "@/lib/workbench-toolbar-control-styles";
 import { useRowFolds } from "@/lib/use-row-folds";
-import type { ShowPagesInChatInput } from "@/lib/page-chat-actions";
 import { usePageChatActivitySummaries } from "@/lib/use-page-chat-activity-summaries";
 import { cn } from "@/lib/utils";
 import { ThreadTimestampSeparator } from "@/features/local-conversation/view/shared/thread-timestamp-separator";
@@ -125,7 +124,13 @@ import { useInboxActions } from "./use-inbox-actions";
 import { useOpenInboxNotes } from "./use-open-inbox-notes";
 import { useAutomationsQuery } from "@/lib/use-automations-query";
 import { useInboxDepartures } from "./use-inbox-departures";
-import { useInboxActivity, useInboxSnooze, useInboxStream, useInboxSummary } from "./use-inbox";
+import {
+  useInboxActivity,
+  useInboxSnooze,
+  useInboxStream,
+  useInboxSummary,
+  useShowPagesBesideNewChat,
+} from "./use-inbox";
 import { SnoozeMenu } from "@/components/shared/snooze-menu";
 import { InboxSnoozeView } from "./inbox-snooze-view";
 import { INBOX_STICK_TO_BOTTOM_PX, type InboxView } from "./inbox-viewport";
@@ -190,8 +195,6 @@ export interface InboxRouteProps {
   /** Opens an automation in Automations, from a run of it waiting here. */
   readonly onOpenAutomation?: (automationId: string) => void;
   readonly onOpenPage: (pageId: string) => void;
-  /** Shows a new chat's message Pages beside it, without leaving the Inbox. */
-  readonly onShowPagesInChat: (input: ShowPagesInChatInput) => Promise<void>;
   readonly onOpenDatabase: (databaseId: string) => void;
   readonly onOpenSettings: () => void;
   /** Opens Customize → Instructions, where this desktop's Agents are customized. */
@@ -511,7 +514,6 @@ export function InboxRoute({
   onOpenProject,
   onOpenAutomation,
   onOpenPage,
-  onShowPagesInChat,
   onOpenDatabase,
   onOpenSettings,
   onOpenInstructions,
@@ -576,6 +578,7 @@ export function InboxRoute({
   // The Inbox's preferences arrive with the Agents they name.
   const agents = useInboxAgents();
   const settings = agents.settings;
+  const showPagesBesideNewChat = useShowPagesBesideNewChat();
   // A review the reader accepted leaves at once, while its Undo is still offered.
   const reviewDecisions = useReviewDecisions();
   const streamItems = stream.items.filter(
@@ -598,10 +601,9 @@ export function InboxRoute({
       onDecided: (pageIds, decision) => {
         if (
           decision.kind === "chat" &&
-          (decision.type === "new_chat" || decision.type === "fork_chat") &&
-          settings.showPageBesideNewChats
+          (decision.type === "new_chat" || decision.type === "fork_chat")
         )
-          void onShowPagesInChat({
+          showPagesBesideNewChat({
             sessionId: decision.sessionId,
             // The Pages open as this Inbox opens them beside itself.
             pages: pageIds.map((pageId) => ({
