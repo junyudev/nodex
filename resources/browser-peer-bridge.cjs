@@ -62,11 +62,14 @@ socket.once("connect", () => {
 });
 
 socket.once("error", (error) => {
-  if (!connected) fail("socket", error);
-  process.exit(0);
+  if (connected) process.exit(0);
+  const connectError = error.code ?? "unknown";
+  process.stdout.write(`${JSON.stringify({ version: 1, connectError })}\n`, () => process.exit(2));
 });
 
-socket.once("close", () => process.exit(0));
+socket.once("close", () => {
+  if (connected) process.exit(0);
+});
 
 process.stdin.once("end", () => socket.end());
 process.stdin.on("error", () => process.exit(0));

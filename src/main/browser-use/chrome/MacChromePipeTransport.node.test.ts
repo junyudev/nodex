@@ -1,12 +1,16 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs/promises";
 import net, { type Server } from "node:net";
 import type { Duplex } from "node:stream";
 import path from "node:path";
-import { afterEach, describe, expect, test } from "vite-plus/test";
+import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import {
   BrowserUseNativePipeFrameDecoder,
   encodeBrowserUseNativePipeFrame,
 } from "../native-pipe-framing";
+import { ChromeExtensionPipeRegistry } from "./ChromeExtensionPipeRegistry";
+import { TEST_CHROME_AUTHORITY } from "./chrome-test-fixture";
 import {
   createMacChromePipeTransport,
   isSafeChromeExtensionSocketDirectoryMetadata,
@@ -163,34 +167,36 @@ describe.runIf(process.platform === "darwin")("macOS Chrome extension pipe trans
     ).toBe(false);
   });
 
-  test("enumerates the shared sticky directory and treats a missing one as unavailable", async () => {
+  test("finds a live extension beyond 64 stale sockets in a shared sticky directory", async () => {
     const root = await makeRoot();
     await fs.chmod(root, 0o1777);
-    const { socketPath } = await makeBackend(root);
-    const addonPath = await makeAddon(expectedPeerIdentity);
+    for (let index = 0; index < 70; index++) {
+      const stale = await makeBackend(root);
+      await fs.rename(stale.socketPath, path.join(root, `dead-${index}.sock`));
+      await stale.close();
+    }
+    const { connections } = await makeBackend(root);
     const transport = createMacChromePipeTransport({
-      addonPath,
+      addonPath: await makeAddon(expectedPeerIdentity),
       bridgeScriptPath,
       directory: root,
       expectedPeerIdentity,
       nodePath: process.execPath,
+      matchesHostPeer: () => true,
+    });
+    const registry = new ChromeExtensionPipeRegistry({
+      authority: TEST_CHROME_AUTHORITY,
+      transport,
     });
 
-    expect(await transport.enumerate(64)).toEqual([socketPath]);
-
-    const missing = createMacChromePipeTransport({
-      addonPath,
-      bridgeScriptPath,
-      directory: path.join(root, "missing"),
-      expectedPeerIdentity,
-      nodePath: process.execPath,
-    });
-    await expect(missing.enumerate(64)).rejects.toMatchObject({ code: "ENOENT" });
+    expect((await registry.refresh()).providerReady).toBe(true);
+    expect((await registry.refresh()).providerReady).toBe(true);
+    expect(connections.count).toBe(3);
   });
 
   test("runs the signed-node bridge and reports the host and browser identities", async () => {
     const root = await makeRoot();
-    const { requests, socketPath } = await makeBackend(root);
+    const { requests, socketPath, connections } = await makeBackend(root);
     const addonPath = await makeAddon(expectedPeerIdentity);
     const transport = createMacChromePipeTransport({
       addonPath,
@@ -198,9 +204,13 @@ describe.runIf(process.platform === "darwin")("macOS Chrome extension pipe trans
       directory: root,
       expectedPeerIdentity,
       nodePath: process.execPath,
-      readHostPeer: () => expectedPeerIdentity,
+      matchesHostPeer: () => true,
     });
 
+    await Promise.all([
+      transport.discover(AbortSignal.timeout(5_000), null),
+      transport.discover(AbortSignal.timeout(5_000), null),
+    ]);
     const result = await transport.withPeer(
       socketPath,
       AbortSignal.timeout(5_000),
@@ -219,6 +229,7 @@ describe.runIf(process.platform === "darwin")("macOS Chrome extension pipe trans
       result: { metadata: { extensionInstanceId: "profile" } },
     });
     expect(requests).toHaveLength(1);
+    expect(connections.count).toBe(2);
   });
 
   test("connects from a child of the signed runtime so the host sees a trusted parent", async () => {
@@ -231,9 +242,10 @@ describe.runIf(process.platform === "darwin")("macOS Chrome extension pipe trans
       directory: root,
       expectedPeerIdentity,
       nodePath: process.execPath,
-      readHostPeer: () => expectedPeerIdentity,
+      matchesHostPeer: () => true,
     });
 
+    await transport.discover(AbortSignal.timeout(5_000), null);
     await transport.withPeer(socketPath, AbortSignal.timeout(5_000), requestInfo);
 
     const parentPid = Number(await fs.readFile(recordParentPath, "utf8"));
@@ -241,109 +253,151 @@ describe.runIf(process.platform === "darwin")("macOS Chrome extension pipe trans
     expect(parentPid).not.toBe(process.pid);
   });
 
-  test("attests a socket once and keeps later health checks to the bridge connection", async () => {
-    const root = await makeRoot();
-    const { connections, socketPath } = await makeBackend(root);
-    let attestations = 0;
-    const transport = createMacChromePipeTransport({
-      addonPath: await makeAddon(expectedPeerIdentity),
-      bridgeScriptPath,
-      directory: root,
-      expectedPeerIdentity,
-      nodePath: process.execPath,
-      readHostPeer: () => {
-        attestations += 1;
-        return expectedPeerIdentity;
-      },
-    });
-
-    await transport.withPeer(socketPath, AbortSignal.timeout(5_000), requestInfo);
-    await transport.withPeer(socketPath, AbortSignal.timeout(5_000), requestInfo);
-
-    expect(attestations).toBe(1);
-    expect(connections.count).toBe(3);
-  });
-
-  test("re-attests a socket recreated at the same path", async () => {
+  test("ignores a foreign peer for its lifetime and reclassifies a replacement at the same path", async () => {
     const root = await makeRoot();
     const first = await makeBackend(root);
-    let attestations = 0;
-    const transport = createMacChromePipeTransport({
-      addonPath: await makeAddon(expectedPeerIdentity),
-      bridgeScriptPath,
-      directory: root,
-      expectedPeerIdentity,
-      nodePath: process.execPath,
-      readHostPeer: () => {
-        attestations += 1;
-        return expectedPeerIdentity;
-      },
+    let trusted = false;
+    const registry = new ChromeExtensionPipeRegistry({
+      authority: TEST_CHROME_AUTHORITY,
+      transport: createMacChromePipeTransport({
+        addonPath: await makeAddon(expectedPeerIdentity),
+        bridgeScriptPath,
+        directory: root,
+        expectedPeerIdentity,
+        nodePath: process.execPath,
+        matchesHostPeer: () => trusted,
+      }),
     });
-
-    await transport.withPeer(first.socketPath, AbortSignal.timeout(5_000), requestInfo);
-    expect(attestations).toBe(1);
-
+    expect((await registry.refresh()).probeFailure).toBeUndefined();
+    trusted = true;
+    expect((await registry.refresh()).providerReady).toBe(false);
+    expect(first.connections.count).toBe(1);
     await first.close();
     const second = await makeBackend(root);
-    await transport.withPeer(second.socketPath, AbortSignal.timeout(5_000), requestInfo);
-
-    expect(attestations).toBe(2);
+    expect((await registry.refresh()).providerReady).toBe(true);
+    expect(second.connections.count).toBe(2);
   });
 
-  test("rejects a bridge whose host identity does not match the attested native host", async () => {
+  test("backs off unreadable peers without a fault or a bridge connection and recovers", async () => {
     const root = await makeRoot();
-    const { requests, socketPath } = await makeBackend(root);
-    const addonPath = await makeAddon({
-      signingIdentifier: "extension-host",
-      teamId: "OTHERTEAM",
+    const { connections } = await makeBackend(root);
+    let readable = false;
+    const registry = new ChromeExtensionPipeRegistry({
+      authority: TEST_CHROME_AUTHORITY,
+      transport: createMacChromePipeTransport({
+        addonPath: await makeAddon(expectedPeerIdentity),
+        bridgeScriptPath,
+        directory: root,
+        expectedPeerIdentity,
+        nodePath: process.execPath,
+        matchesHostPeer: () => (readable ? true : null),
+      }),
     });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const disconnected = { instances: [], providerReady: false, revision: 0 };
+      expect(await registry.refresh()).toEqual(disconnected);
+      vi.advanceTimersByTime(5_000);
+      expect(await registry.refresh()).toEqual(disconnected);
+      expect(connections.count).toBe(1);
+      vi.advanceTimersByTime(5_000);
+      expect(await registry.refresh()).toEqual(disconnected);
+      readable = true;
+      vi.advanceTimersByTime(10_000);
+      expect(await registry.refresh()).toEqual(disconnected);
+      expect(connections.count).toBe(2);
+      vi.advanceTimersByTime(10_000);
+      expect((await registry.refresh()).providerReady).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("a host that exits without unlinking its socket disappears without a fault", async () => {
+    const root = await makeRoot();
+    const socketPath = path.join(root, "exiting.sock");
+    const child = spawn(process.execPath, [
+      "-e",
+      `
+      require("node:net").createServer(socket => socket.resume().on("end", () => process.exit(0)))
+        .listen(process.argv[1], () => process.stdout.write("ready"));
+    `,
+      socketPath,
+    ]);
+    try {
+      const exited = once(child, "exit");
+      await once(child.stdout, "data");
+      await fs.chmod(socketPath, 0o600);
+      const transport = createMacChromePipeTransport({
+        addonPath: await makeAddon(expectedPeerIdentity),
+        bridgeScriptPath,
+        directory: root,
+        expectedPeerIdentity,
+        nodePath: process.execPath,
+        matchesHostPeer: () => true,
+      });
+      expect((await transport.discover(AbortSignal.timeout(5_000), null)).endpoints).toEqual([
+        socketPath,
+      ]);
+      await exited;
+      expect((await fs.lstat(socketPath)).isSocket()).toBe(true);
+      const diagnostics: string[] = [];
+      const registry = new ChromeExtensionPipeRegistry({
+        authority: TEST_CHROME_AUTHORITY,
+        onDiagnostic: ({ code }) => diagnostics.push(code),
+        transport,
+      });
+      const result = await registry.refresh();
+      expect(result.providerReady).toBe(false);
+      expect(result.probeFailure).toBeUndefined();
+      expect(diagnostics).toEqual([]);
+      expect((await transport.discover(AbortSignal.timeout(5_000), null)).endpoints).toEqual([]);
+    } finally {
+      child.kill();
+    }
+  });
+
+  test.each([
+    [null, "probe-failed"],
+    [{ signingIdentifier: "extension-host", teamId: "OTHERTEAM" }, "peer-rejected"],
+  ] as const)("rejects bridge identity %j as %s and retains discovery", async (host, code) => {
+    const root = await makeRoot();
+    const { requests, socketPath, connections } = await makeBackend(root);
     const transport = createMacChromePipeTransport({
-      addonPath,
+      addonPath: await makeAddon(host),
       bridgeScriptPath,
       directory: root,
       expectedPeerIdentity,
       nodePath: process.execPath,
+      matchesHostPeer: () => true,
     });
-
+    await transport.discover(AbortSignal.timeout(5_000), null);
     await expect(
-      transport.withPeer(socketPath, AbortSignal.timeout(5_000), async () => undefined),
-    ).rejects.toMatchObject({ code: "peer-rejected" });
+      transport.withPeer(socketPath, AbortSignal.timeout(5_000), requestInfo),
+    ).rejects.toMatchObject({ code });
+    await transport.discover(AbortSignal.timeout(5_000), null);
+    expect(connections.count).toBe(2);
     expect(requests).toEqual([]);
   });
 
-  test("skips a socket owned by another host before starting the signed bridge", async () => {
+  test("never connects to unselected sockets or a non-socket replacement", async () => {
     const root = await makeRoot();
-    const { requests, socketPath } = await makeBackend(root);
+    const { socketPath, connections, close } = await makeBackend(root);
     const transport = createMacChromePipeTransport({
       addonPath: await makeAddon(expectedPeerIdentity),
-      bridgeScriptPath: path.join(root, "missing-bridge.cjs"),
-      directory: root,
-      expectedPeerIdentity,
-      nodePath: path.join(root, "missing-node"),
-      readHostPeer: () => ({ signingIdentifier: "com.openai.codex", teamId: "OTHERTEAM" }),
-    });
-
-    await expect(
-      transport.withPeer(socketPath, AbortSignal.timeout(5_000), async () => undefined),
-    ).rejects.toMatchObject({ code: "not-native-host" });
-    expect(requests).toEqual([]);
-  });
-
-  test("rejects a socket that is not a private Unix socket", async () => {
-    const root = await makeRoot();
-    const socketPath = path.join(root, "not-a-socket");
-    await fs.writeFile(socketPath, "file", { mode: 0o600 });
-    const addonPath = await makeAddon(expectedPeerIdentity);
-    const transport = createMacChromePipeTransport({
-      addonPath,
       bridgeScriptPath,
       directory: root,
       expectedPeerIdentity,
       nodePath: process.execPath,
+      matchesHostPeer: () => true,
     });
-
+    await transport.discover(AbortSignal.timeout(5_000), new Set(["other.sock"]));
+    expect(connections.count).toBe(0);
+    await transport.discover(AbortSignal.timeout(5_000), null);
+    await close();
+    await fs.writeFile(socketPath, "file", { mode: 0o600 });
     await expect(
-      transport.withPeer(socketPath, AbortSignal.timeout(5_000), async () => undefined),
-    ).rejects.toMatchObject({ code: "unsafe-socket" });
+      transport.withPeer(socketPath, AbortSignal.timeout(5_000), requestInfo),
+    ).rejects.toMatchObject({ code: "not-extension-host" });
   });
 });

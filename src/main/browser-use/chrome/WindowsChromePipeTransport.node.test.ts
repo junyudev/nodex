@@ -10,6 +10,7 @@ import {
   encodeBrowserUseNativePipeFrame,
 } from "../native-pipe-framing";
 import { ChromeExtensionPipeRegistry } from "./ChromeExtensionPipeRegistry";
+import { WindowsChromeHostRejected } from "./WindowsChromeNativeHost";
 import { createWindowsChromePipeTransport } from "./WindowsChromePipeTransport";
 import { TEST_CHROME_EXTENSION_IDS, TEST_CHROME_AUTHORITY } from "./chrome-test-fixture";
 
@@ -30,6 +31,7 @@ test("discovers a trusted foreign host and focuses the exact instance on the sam
   const untrustedPath = path.join(root, "untrusted-extension-host.exe");
   await Promise.all([trustedPath, untrustedPath].map((file) => fs.writeFile(file, "image")));
   const writes: Array<{ endpoint: string; connection: number; method: string }> = [];
+  let listed = [good, wrongPeer, wrongExtension, "\\\\.\\pipe\\other"];
   let connections = 0;
   let currentInstance = "exact";
   const windows = createWindowsChromePipeTransport({
@@ -37,16 +39,15 @@ test("discovers a trusted foreign host and focuses the exact instance on the sam
     nativeHostPath: ownPath,
     verifyHost: async () => {},
     verifyForeignHost: async (image) => {
-      if (image !== trustedPath) throw new Error("Untrusted publisher");
+      if (image !== trustedPath) throw new WindowsChromeHostRejected("Untrusted publisher");
     },
     native: {
       ...unsupportedWindowsDesktopTools,
-      enumeratePipes: (prefix, limit) =>
+      enumeratePipes: (prefix) =>
         Effect.sync(() => {
           expect(prefix).toBe("codex-browser-use");
-          expect(limit).toBe(64);
           return {
-            names: [good, wrongPeer, wrongExtension, "\\\\.\\pipe\\other"],
+            names: listed,
             truncated: false,
           };
         }),
@@ -129,7 +130,17 @@ test("discovers a trusted foreign host and focuses the exact instance on the sam
     await expect(registry.focusPresentation(focus)).rejects.toThrow("instance changed");
     expect(writes.at(-1)?.method).toBe("getInfo");
 
-    expect((await registry.refresh()).providerReady).toBe(true);
+    listed = [wrongPeer];
+    const before = connections;
+    const disconnected = await registry.refresh();
+    expect(disconnected.providerReady).toBe(false);
+    expect(disconnected.probeFailure).toBeUndefined();
+    expect(connections).toBe(before);
+    listed = [];
+    await registry.refresh();
+    listed = [wrongPeer];
+    expect((await registry.refresh()).probeFailure).toBeUndefined();
+    expect(connections).toBe(before + 1);
   } finally {
     registry.stop();
   }
@@ -183,8 +194,8 @@ test("reuses positive image verification until the path, size, or modification t
   expect(verifyForeignHost).toHaveBeenCalledTimes(3);
 
   await fs.utimes(original, timestamp, new Date("2026-01-02T00:00:00Z"));
-  verifyForeignHost.mockRejectedValueOnce(new Error("Publisher rejected"));
-  await expect(access()).rejects.toThrow("Publisher rejected");
+  verifyForeignHost.mockRejectedValueOnce(new Error("Verification service unavailable"));
+  await expect(access()).rejects.toThrow("Verification service unavailable");
   await expect(access()).resolves.toBe(true);
   expect(verifyForeignHost).toHaveBeenCalledTimes(5);
 

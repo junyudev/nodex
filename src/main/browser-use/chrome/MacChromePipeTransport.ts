@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { watch, type FSWatcher } from "node:fs";
 import fs from "node:fs/promises";
 import net, { type Socket } from "node:net";
@@ -7,6 +8,7 @@ import { Duplex, type Readable } from "node:stream";
 import { resolveBrowserUseNativePipeDirectory } from "../browser-use-native-pipe-server";
 import {
   ChromeExtensionPipeError,
+  mapConcurrent,
   type ChromeBrowserPeerIdentity,
   type ChromeExtensionPipeTransport,
   type ChromeNativeHostPeerIdentity,
@@ -15,6 +17,10 @@ import {
 const BRIDGE_ENV = { PATH: "/usr/bin:/bin:/usr/sbin:/sbin" } as const;
 const HANDSHAKE_TIMEOUT_MS = 5_000;
 const ATTESTATION_TIMEOUT_MS = 1_000;
+const MAX_DISCOVERY_SOCKETS = 1_024;
+const DISCOVERY_CONCURRENCY = 8;
+const INITIAL_RETRY_MS = 10_000;
+const MAX_RETRY_MS = 60_000;
 const MAX_HANDSHAKE_BYTES = 64 * 1024;
 const MAX_STDERR_BYTES = 4 * 1024;
 const WATCH_DEBOUNCE_MS = 25;
@@ -26,8 +32,11 @@ export interface MacChromePipeTransportOptions {
   readonly bridgeScriptPath: string;
   readonly expectedPeerIdentity: ChromeNativeHostPeerIdentity;
   readonly directory?: string;
-  /** Reads the connected peer in-process so mismatched sockets never spawn the signed bridge. */
-  readonly readHostPeer?: (socket: Socket) => ChromeNativeHostPeerIdentity | null;
+  /** True only after full validation, false for foreign peers, null when unreadable. */
+  readonly matchesHostPeer: (
+    socket: Socket,
+    expected: ChromeNativeHostPeerIdentity,
+  ) => boolean | null;
 }
 
 export function isSafeChromeExtensionSocketDirectoryMetadata(
@@ -59,155 +68,82 @@ function parseBrowserIdentity(value: unknown): ChromeBrowserPeerIdentity | null 
   return bundleId && teamId && iconPath ? { bundleId, iconPath, teamId } : null;
 }
 
-async function validateSocketPath(directory: string, socketPath: string): Promise<void> {
-  const resolvedDirectory = path.resolve(directory);
-  const resolvedSocket = path.resolve(socketPath);
-  if (path.dirname(resolvedSocket) !== resolvedDirectory) {
+async function validateDirectory(directory: string): Promise<void> {
+  const stats = await fs.lstat(directory);
+  if (
+    !stats.isDirectory() ||
+    !isSafeChromeExtensionSocketDirectoryMetadata(stats, process.getuid?.())
+  ) {
     throw new ChromeExtensionPipeError(
-      "unsafe-socket",
-      "Chrome extension socket escaped the controlled directory",
-    );
-  }
-
-  const [directoryStats, socketStats] = await Promise.all([
-    fs.lstat(resolvedDirectory),
-    fs.lstat(resolvedSocket),
-  ]);
-  if (!directoryStats.isDirectory() || directoryStats.isSymbolicLink()) {
-    throw new ChromeExtensionPipeError(
-      "unsafe-socket",
-      "Chrome extension socket directory is invalid",
-    );
-  }
-  if (!socketStats.isSocket() || socketStats.isSymbolicLink()) {
-    throw new ChromeExtensionPipeError(
-      "unsafe-socket",
-      "Chrome extension endpoint is not a Unix socket",
-    );
-  }
-  const currentUserId = process.getuid?.();
-  if (!isSafeChromeExtensionSocketDirectoryMetadata(directoryStats, currentUserId)) {
-    throw new ChromeExtensionPipeError(
-      "unsafe-socket",
-      "Chrome extension socket directory has unsafe ownership or permissions",
-    );
-  }
-  if (currentUserId !== undefined && socketStats.uid !== currentUserId) {
-    throw new ChromeExtensionPipeError(
-      "unsafe-socket",
-      "Chrome extension endpoint is owned by another user",
-    );
-  }
-  if ((socketStats.mode & 0o022) !== 0) {
-    throw new ChromeExtensionPipeError(
-      "unsafe-socket",
-      "Chrome extension endpoint has unsafe write permissions",
+      "not-extension-host",
+      "Chrome extension socket directory is unsafe",
     );
   }
 }
 
-function authorizeHost(
-  host: ChromeNativeHostPeerIdentity | null,
-  expected: ChromeNativeHostPeerIdentity,
-): ChromeNativeHostPeerIdentity {
-  if (host?.teamId !== expected.teamId) {
-    throw new ChromeExtensionPipeError(
-      "peer-rejected",
-      "Chrome extension pipe peer signing team does not match the native host",
-    );
-  }
-  if (host.signingIdentifier !== expected.signingIdentifier) {
-    throw new ChromeExtensionPipeError(
-      "peer-rejected",
-      "Chrome extension pipe peer signing identifier does not match the native host",
-    );
-  }
-  return host;
+async function inspectSocket(endpoint: string) {
+  const stats = await fs.lstat(endpoint, { bigint: true }).catch(() => null);
+  if (!stats?.isSocket() || (stats.mode & 0o022n) !== 0n) return null;
+  const uid = process.getuid?.();
+  if (uid !== undefined && stats.uid !== BigInt(uid)) return null;
+  // ctime distinguishes a fast recreate that reuses the same inode.
+  return { endpoint, identity: `${stats.dev}:${stats.ino}:${stats.ctimeNs}`, ctime: stats.ctimeNs };
 }
 
-function sameHost(
-  host: ChromeNativeHostPeerIdentity,
-  expected: ChromeNativeHostPeerIdentity,
-): boolean {
-  return host.teamId === expected.teamId && host.signingIdentifier === expected.signingIdentifier;
+function isGone(code: unknown): boolean {
+  return code === "ENOENT" || code === "ECONNREFUSED";
 }
 
-/**
- * Attests the socket's peer before paying for a signed Node process. The host
- * only requires that identity be read from the connected socket, which the
- * in-process addon does without sending a frame the host would reject.
- */
-async function attestCandidate(input: {
-  readonly endpoint: string;
-  readonly expected: ChromeNativeHostPeerIdentity;
-  readonly readHostPeer: (socket: Socket) => ChromeNativeHostPeerIdentity | null;
-  readonly signal: AbortSignal;
-}): Promise<void> {
-  const socket = net.createConnection(input.endpoint);
+async function validateSocketPath(
+  directory: string,
+  endpoint: string,
+  identity: string,
+): Promise<void> {
+  if (path.dirname(endpoint) !== directory) {
+    throw new ChromeExtensionPipeError(
+      "not-extension-host",
+      "Chrome extension socket is outside the controlled directory",
+    );
+  }
+  await validateDirectory(directory).catch((error: NodeJS.ErrnoException) => {
+    if (!isGone(error.code)) throw error;
+    throw new ChromeExtensionPipeError(
+      "not-extension-host",
+      "Chrome extension socket directory disappeared",
+    );
+  });
+  if ((await inspectSocket(endpoint))?.identity !== identity) {
+    throw new ChromeExtensionPipeError(
+      "not-extension-host",
+      "Chrome extension socket changed or disappeared",
+    );
+  }
+}
+
+type Verdict = "host" | "foreign" | "stale" | { readonly retryAt: number; readonly delay: number };
+
+async function classifySocket(
+  endpoint: string,
+  options: MacChromePipeTransportOptions,
+  signal: AbortSignal,
+  delay: number,
+): Promise<Verdict> {
+  signal.throwIfAborted();
+  const socket = net.createConnection(endpoint);
   socket.on("error", () => undefined);
   try {
-    await new Promise<void>((resolve, reject) => {
-      let timeout: NodeJS.Timeout | null = null;
-      const finish = (error?: unknown): void => {
-        if (timeout !== null) clearTimeout(timeout);
-        input.signal.removeEventListener("abort", onAbort);
-        socket.off("connect", onConnect);
-        socket.off("error", onError);
-        if (error !== undefined) reject(error);
-        else resolve();
-      };
-      const onConnect = () => finish();
-      const onAbort = () =>
-        finish(
-          new ChromeExtensionPipeError(
-            "probe-timeout",
-            "Chrome extension peer attestation timed out",
-          ),
-        );
-      const onError = (error: NodeJS.ErrnoException) =>
-        finish(
-          new ChromeExtensionPipeError(
-            error.code === "ENOENT" || error.code === "ECONNREFUSED"
-              ? "stale-socket"
-              : "probe-failed",
-            "Chrome extension peer could not be attested",
-          ),
-        );
-      timeout = setTimeout(
-        () =>
-          finish(
-            new ChromeExtensionPipeError(
-              "probe-timeout",
-              "Chrome extension peer attestation timed out",
-            ),
-          ),
-        ATTESTATION_TIMEOUT_MS,
-      );
-      timeout.unref();
-      if (input.signal.aborted) {
-        onAbort();
-        return;
-      }
-      input.signal.addEventListener("abort", onAbort, { once: true });
-      socket.once("connect", onConnect);
-      socket.once("error", onError);
+    await once(socket, "connect", {
+      signal: AbortSignal.any([signal, AbortSignal.timeout(ATTESTATION_TIMEOUT_MS)]),
     });
-
-    let host: ChromeNativeHostPeerIdentity | null = null;
-    try {
-      host = input.readHostPeer(socket);
-    } catch {
-      host = null;
-    }
-    if (host && !sameHost(host, input.expected)) {
-      throw new ChromeExtensionPipeError(
-        "not-native-host",
-        "Chrome extension socket belongs to a different host",
-      );
-    }
+    const matches = options.matchesHostPeer(socket, options.expectedPeerIdentity);
+    if (matches !== null) return matches ? "host" : "foreign";
+  } catch (error) {
+    signal.throwIfAborted();
+    if (error instanceof Error && "code" in error && isGone(error.code)) return "stale";
   } finally {
     socket.destroy();
   }
+  return { retryAt: Date.now() + delay, delay };
 }
 
 function readHandshake(stream: Readable, signal: AbortSignal): Promise<unknown> {
@@ -288,11 +224,9 @@ function readHandshake(stream: Readable, signal: AbortSignal): Promise<unknown> 
 
 async function openVerifiedPeer<T>(input: {
   readonly addonPath: string;
-  readonly directory: string;
   readonly endpoint: string;
   readonly expectedPeerIdentity: ChromeNativeHostPeerIdentity;
   readonly nodePath: string;
-  readonly readHostPeer?: (socket: Socket) => ChromeNativeHostPeerIdentity | null;
   readonly bridgeScriptPath: string;
   readonly signal: AbortSignal;
   readonly use: (stream: Duplex, browser: ChromeBrowserPeerIdentity | null) => Promise<T>;
@@ -303,17 +237,6 @@ async function openVerifiedPeer<T>(input: {
       "Chrome extension peer connection timed out",
     );
   }
-  await validateSocketPath(input.directory, input.endpoint);
-
-  if (input.readHostPeer) {
-    await attestCandidate({
-      endpoint: input.endpoint,
-      expected: input.expectedPeerIdentity,
-      readHostPeer: input.readHostPeer,
-      signal: input.signal,
-    });
-  }
-
   try {
     await fs.access(input.bridgeScriptPath);
   } catch {
@@ -378,7 +301,28 @@ async function openVerifiedPeer<T>(input: {
         "Chrome extension peer bridge handshake is invalid",
       );
     }
-    authorizeHost(parseHostIdentity(handshake.host), input.expectedPeerIdentity);
+    if ("connectError" in handshake) {
+      throw new ChromeExtensionPipeError(
+        isGone(handshake.connectError) ? "not-extension-host" : "probe-failed",
+        "Chrome extension peer bridge could not connect",
+      );
+    }
+    const host = parseHostIdentity(handshake.host);
+    if (!host) {
+      throw new ChromeExtensionPipeError(
+        "probe-failed",
+        "Chrome extension host identity is unavailable",
+      );
+    }
+    if (
+      host.teamId !== input.expectedPeerIdentity.teamId ||
+      host.signingIdentifier !== input.expectedPeerIdentity.signingIdentifier
+    ) {
+      throw new ChromeExtensionPipeError(
+        "peer-rejected",
+        "Chrome extension host signature changed",
+      );
+    }
     stream = Duplex.from({ readable: child.stdout, writable: child.stdin }) as Duplex;
     stream.on("error", () => undefined);
     return await input.use(stream, parseBrowserIdentity(handshake.browser));
@@ -447,64 +391,90 @@ export function createMacChromePipeTransport(
   const directory = path.resolve(
     options.directory ?? resolveBrowserUseNativePipeDirectory("darwin"),
   );
-  // A socket's peer is fixed for its lifetime, so one successful attestation
-  // keeps later health checks to the single connection the bridge needs. Key by
-  // device and inode so a recreated socket at the same path is attested again.
-  const attestedEndpoints = new Map<string, string>();
+  const cache = new Map<string, { identity: string; verdict: Verdict | Promise<Verdict> }>();
+
+  // Registries may share a transport. Publish the pending lookup before yielding so
+  // even overlapping discoveries make just one in-process connection to the host.
+  async function classify(
+    endpoint: string,
+    identity: string,
+    signal: AbortSignal,
+  ): Promise<Verdict> {
+    signal.throwIfAborted();
+    const cached = cache.get(endpoint);
+    const previous = cached?.identity === identity ? cached.verdict : undefined;
+    if (typeof previous === "string" || previous instanceof Promise) return previous;
+    if (previous && previous.retryAt > Date.now()) return previous;
+    const delay = previous ? Math.min(MAX_RETRY_MS, previous.delay * 2) : INITIAL_RETRY_MS;
+    const pending = classifySocket(endpoint, options, signal, delay);
+    cache.set(endpoint, { identity, verdict: pending });
+    try {
+      const verdict = await pending;
+      if (cache.get(endpoint)?.verdict === pending) cache.set(endpoint, { identity, verdict });
+      return verdict;
+    } catch (error) {
+      if (cache.get(endpoint)?.verdict === pending) cache.delete(endpoint);
+      throw error;
+    }
+  }
+
   return {
-    enumerate: async (limit) => {
-      const directoryStats = await fs.lstat(directory);
-      const currentUserId = process.getuid?.();
-      if (
-        !directoryStats.isDirectory() ||
-        directoryStats.isSymbolicLink() ||
-        !isSafeChromeExtensionSocketDirectoryMetadata(directoryStats, currentUserId)
-      ) {
-        throw new ChromeExtensionPipeError(
-          "unsafe-socket",
-          "Chrome extension socket directory failed ownership checks",
-        );
+    discover: async (signal, names) => {
+      signal.throwIfAborted();
+      await validateDirectory(directory);
+      const present = new Set(await fs.readdir(directory));
+      for (const endpoint of cache.keys()) {
+        if (!present.has(path.basename(endpoint))) cache.delete(endpoint);
       }
-      const endpoints = (await fs.readdir(directory))
-        .sort()
-        .slice(0, limit)
-        .map((name) => path.join(directory, name));
-      const present = new Set(endpoints);
-      for (const endpoint of attestedEndpoints.keys()) {
-        if (!present.has(endpoint)) attestedEndpoints.delete(endpoint);
+
+      const entries = await mapConcurrent(
+        [...present].filter((name) => !names || names.has(name)),
+        DISCOVERY_CONCURRENCY,
+        async (name) => {
+          signal.throwIfAborted();
+          return inspectSocket(path.join(directory, name));
+        },
+      );
+      const sockets = entries.filter((entry) => entry !== null);
+      if (sockets.length > MAX_DISCOVERY_SOCKETS) {
+        sockets.sort((a, b) => Number(b.ctime - a.ctime));
+        sockets.length = MAX_DISCOVERY_SOCKETS;
       }
-      return endpoints;
+
+      const verdicts = await mapConcurrent(
+        sockets,
+        DISCOVERY_CONCURRENCY,
+        ({ endpoint, identity }) => classify(endpoint, identity, signal),
+      );
+      signal.throwIfAborted();
+      return {
+        endpoints: sockets
+          .filter((_, index) => verdicts[index] === "host")
+          .map(({ endpoint }) => endpoint),
+        retryPending: verdicts.some((verdict) => typeof verdict !== "string"),
+      };
     },
     subscribe: (listener) => watchPipeDirectory(directory, listener),
     withPeer: async (endpoint, signal, use) => {
-      // Include the inode change time: the filesystem can reuse an inode for a
-      // socket recreated at the same path, but the recreated file has a new
-      // ctime. Without it a fast recreate would reuse a stale attestation.
-      const socketIdentity = await fs.lstat(endpoint, { bigint: true }).then(
-        (stats) => `${stats.dev}:${stats.ino}:${stats.ctimeNs}`,
-        () => null,
-      );
-      const shouldAttest =
-        options.readHostPeer !== undefined &&
-        (socketIdentity === null || attestedEndpoints.get(endpoint) !== socketIdentity);
+      signal.throwIfAborted();
+      const host = cache.get(endpoint);
+      if (host?.verdict !== "host") {
+        throw new ChromeExtensionPipeError(
+          "not-extension-host",
+          "Chrome extension host is no longer available",
+        );
+      }
       try {
-        const result = await openVerifiedPeer({
-          addonPath: options.addonPath,
-          bridgeScriptPath: options.bridgeScriptPath,
-          directory,
-          endpoint,
-          expectedPeerIdentity: options.expectedPeerIdentity,
-          nodePath: options.nodePath,
-          ...(shouldAttest && options.readHostPeer ? { readHostPeer: options.readHostPeer } : {}),
-          signal,
-          use,
-        });
-        if (shouldAttest && socketIdentity !== null) {
-          attestedEndpoints.set(endpoint, socketIdentity);
-        }
-        return result;
+        await validateSocketPath(directory, endpoint, host.identity);
+        return await openVerifiedPeer({ ...options, endpoint, signal, use });
       } catch (error) {
-        attestedEndpoints.delete(endpoint);
+        if (
+          error instanceof ChromeExtensionPipeError &&
+          error.code === "not-extension-host" &&
+          cache.get(endpoint) === host
+        ) {
+          cache.set(endpoint, { identity: host.identity, verdict: "stale" });
+        }
         throw error;
       }
     },

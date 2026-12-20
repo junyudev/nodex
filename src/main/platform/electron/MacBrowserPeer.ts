@@ -1,18 +1,19 @@
 import { createRequire } from "node:module";
-import type { Socket } from "node:net";
 import path from "node:path";
 import { readSocketFileDescriptor } from "../../browser-use/browser-use-peer-authorizer";
+import type { MacChromePipeTransportOptions } from "../../browser-use/chrome/MacChromePipeTransport";
 import type { ChromeNativeHostPeerIdentity } from "../../browser-use/chrome/ChromeExtensionPipeTransport";
 
 export interface MacBrowserPeerPlatform {
   readonly addonPath: string;
   readonly bridgeScriptPath: string;
   readonly isBrowserRunning: (bundleId: string) => boolean | null;
-  readonly readHostPeer: (socket: Socket) => ChromeNativeHostPeerIdentity | null;
+  readonly matchesHostPeer: MacChromePipeTransportOptions["matchesHostPeer"];
 }
 
 interface NativeMacBrowserPeerAddon {
   isBrowserRunning(bundleId: string): boolean | null;
+  matchesPeerIdentity(fd: number, identifier: string, teamId: string): boolean | null;
   readPeerIdentity(fd: number): ChromeNativeHostPeerIdentity | null;
 }
 
@@ -38,6 +39,7 @@ export function loadMacBrowserPeer(options: {
     const addon = createRequire(import.meta.url)(addonPath) as NativeMacBrowserPeerAddon;
     if (
       typeof addon.isBrowserRunning !== "function" ||
+      typeof addon.matchesPeerIdentity !== "function" ||
       typeof addon.readPeerIdentity !== "function"
     ) {
       return undefined;
@@ -46,11 +48,11 @@ export function loadMacBrowserPeer(options: {
       addonPath,
       bridgeScriptPath,
       isBrowserRunning: (bundleId) => addon.isBrowserRunning(bundleId),
-      readHostPeer: (socket) => {
+      matchesHostPeer: (socket, expected) => {
         const fd = readSocketFileDescriptor(socket);
         if (fd === null) return null;
         try {
-          return addon.readPeerIdentity(fd);
+          return addon.matchesPeerIdentity(fd, expected.signingIdentifier, expected.teamId);
         } catch {
           return null;
         }

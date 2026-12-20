@@ -18,6 +18,9 @@ import {
   type ChromeNativeHostRuntimePaths,
 } from "./ChromeNativeHostInstaller";
 
+/** A conclusive policy rejection, distinct from a failure to inspect an image. */
+export class WindowsChromeHostRejected extends Error {}
+
 export interface WindowsChromeFileSecurity {
   readonly verify: (candidate: string) => Promise<void>;
   readonly ensureDirectory: (candidate: string) => Promise<void>;
@@ -47,7 +50,9 @@ export function windowsChromeFileSecurity(
   const verify = async (candidate: string) => {
     const security = await inspect(candidate);
     if (security.reparsePoint || security.grantsForeignWrite || !hasTrustedWindowsOwner(security)) {
-      throw new Error("Browser control files must belong to this Windows user or the system");
+      throw new WindowsChromeHostRejected(
+        "Browser control files must belong to this Windows user or the system",
+      );
     }
   };
   return {

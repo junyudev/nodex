@@ -5,6 +5,7 @@
 #include <sys/un.h>
 #import <AppKit/AppKit.h>
 #import <Security/Security.h>
+#import <Security/SecTask.h>
 
 namespace {
 
@@ -24,17 +25,7 @@ NSString *ExecutablePath(pid_t pid) {
   return [[NSFileManager defaultManager] stringWithFileSystemRepresentation:name length:strlen(name)];
 }
 
-NSDictionary *CopyAppleGenericSigningInfo(SecCodeRef code) {
-  if (!code) return nil;
-  SecRequirementRef appleSigned = nullptr;
-  if (SecRequirementCreateWithString(CFSTR("anchor apple generic"), kSecCSDefaultFlags,
-                                     &appleSigned) != errSecSuccess) {
-    return nil;
-  }
-  const OSStatus status = SecCodeCheckValidity(code, kSecCSDefaultFlags, appleSigned);
-  CFRelease(appleSigned);
-  if (status != errSecSuccess) return nil;
-
+NSDictionary *CopySigningInfo(SecCodeRef code) {
   CFDictionaryRef info = nullptr;
   if (SecCodeCopySigningInformation(code, kSecCSSigningInformation, &info) != errSecSuccess ||
       !info) {
@@ -48,6 +39,20 @@ NSDictionary *CopyAppleGenericSigningInfo(SecCodeRef code) {
     return nil;
   }
   return @{@"teamId": teamId, @"signingIdentifier": signingIdentifier};
+}
+
+NSDictionary *CopyAppleGenericSigningInfo(SecCodeRef code) {
+  if (!code) return nil;
+  SecRequirementRef appleSigned = nullptr;
+  if (SecRequirementCreateWithString(CFSTR("anchor apple generic"), kSecCSDefaultFlags,
+                                     &appleSigned) != errSecSuccess) {
+    return nil;
+  }
+  const OSStatus status = SecCodeCheckValidity(code, kSecCSDefaultFlags, appleSigned);
+  CFRelease(appleSigned);
+  if (status != errSecSuccess) return nil;
+
+  return CopySigningInfo(code);
 }
 
 NSDictionary *CopyPidSigningInfo(pid_t pid) {
@@ -181,22 +186,72 @@ napi_value ReadSocketIdentity(napi_env env, napi_callback_info info) {
   }
 }
 
+NSString *ReadIdentifier(napi_env env, napi_value value, size_t maxLength = 1024) {
+  char buffer[1025];
+  size_t length = 0;
+  if (napi_get_value_string_utf8(env, value, nullptr, 0, &length) != napi_ok ||
+      length == 0 || length > maxLength || length >= sizeof(buffer) ||
+      napi_get_value_string_utf8(env, value, buffer, sizeof(buffer), &length) != napi_ok ||
+      strlen(buffer) != length) return nil;
+  return [NSString stringWithUTF8String:buffer];
+}
+
+napi_value MatchesPeerIdentity(napi_env env, napi_callback_info info) {
+  @autoreleasepool {
+    size_t argc = 3;
+    napi_value argv[3], result;
+    napi_get_null(env, &result);
+    int32_t fd;
+    audit_token_t token{};
+    if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok || argc != 3 ||
+        napi_get_value_int32(env, argv[0], &fd) != napi_ok || fd < 0 ||
+        !ReadPeerAuditToken(fd, token)) return result;
+    NSString *identifier = ReadIdentifier(env, argv[1]);
+    NSString *teamId = ReadIdentifier(env, argv[2]);
+    if (!identifier || !teamId) return result;
+
+    // The kernel can rule out unrelated apps without opening their bundles.
+    SecTaskRef task = SecTaskCreateWithAuditToken(nullptr, token);
+    if (!task) return result;
+    NSString *claimedId = CFBridgingRelease(SecTaskCopySigningIdentifier(task, nullptr));
+    CFRelease(task);
+    if (!claimedId) return result;
+    if (![claimedId isEqualToString:identifier]) {
+      napi_get_boolean(env, false, &result);
+      return result;
+    }
+
+    // Unvalidated metadata can only exclude a peer. Re-read both fields after validation.
+    SecCodeRef peer = CopyAuditTokenCode(token);
+    if (!peer) return result;
+    NSDictionary *expected = @{@"signingIdentifier": identifier, @"teamId": teamId};
+    NSDictionary *claims = CopySigningInfo(peer);
+    if ([claims isEqualToDictionary:expected]) {
+      NSDictionary *validated = CopyAppleGenericSigningInfo(peer);
+      if (validated) napi_get_boolean(env, [validated isEqualToDictionary:expected], &result);
+    } else if (claims) {
+      napi_get_boolean(env, false, &result);
+    }
+    CFRelease(peer);
+    return result;
+  }
+}
+
 napi_value IsBrowserRunning(napi_env env, napi_callback_info info) {
   @autoreleasepool {
-    size_t argc = 1, length = 0;
+    size_t argc = 1;
     napi_value argv[1], result;
-    char bundleId[256];
-    if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok || argc != 1 ||
-        napi_get_value_string_utf8(env, argv[0], nullptr, 0, &length) != napi_ok ||
-        length == 0 || length >= sizeof(bundleId) ||
-        napi_get_value_string_utf8(env, argv[0], bundleId, sizeof(bundleId), &length) != napi_ok ||
-        strlen(bundleId) != length) {
+    if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok || argc != 1) {
       napi_get_null(env, &result);
       return result;
     }
-    NSString *identifier = [NSString stringWithUTF8String:bundleId];
-    NSArray<NSRunningApplication *> *apps = identifier
-        ? [NSRunningApplication runningApplicationsWithBundleIdentifier:identifier] : nil;
+    NSString *identifier = ReadIdentifier(env, argv[0], 255);
+    if (!identifier) {
+      napi_get_null(env, &result);
+      return result;
+    }
+    NSArray<NSRunningApplication *> *apps =
+        [NSRunningApplication runningApplicationsWithBundleIdentifier:identifier];
     napi_get_boolean(env, apps.count != 0, &result);
     return result;
   }
@@ -205,6 +260,7 @@ napi_value IsBrowserRunning(napi_env env, napi_callback_info info) {
 napi_value Init(napi_env env, napi_value exports) {
   const napi_property_descriptor methods[] = {
     {"readBrowserIdentity", nullptr, ReadSocketIdentity<BrowserIdentity>, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"matchesPeerIdentity", nullptr, MatchesPeerIdentity, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"readPeerIdentity", nullptr, ReadSocketIdentity<PeerIdentity>, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"isBrowserRunning", nullptr, IsBrowserRunning, nullptr, nullptr, nullptr, napi_default, nullptr},
   };

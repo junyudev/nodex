@@ -3,9 +3,14 @@ import path from "node:path";
 import * as Effect from "effect/Effect";
 import type { ScopedCallbackRuntime } from "../../app/ScopedCallbackRuntime";
 import type { WindowsDesktopToolsService } from "../../platform/node/WindowsDesktopTools";
-import type { ChromeExtensionPipeTransport } from "./ChromeExtensionPipeTransport";
+import { WindowsChromeHostRejected } from "./WindowsChromeNativeHost";
+import {
+  ChromeExtensionPipeError,
+  type ChromeExtensionPipeTransport,
+} from "./ChromeExtensionPipeTransport";
 
 const WINDOWS_CHROME_PIPE_PREFIX = "codex-browser-use";
+const MAX_PIPE_NAMES = 256;
 const maxVerifiedImages = 64;
 const normalizeImagePath = (image: string) => path.win32.normalize(image).toLowerCase();
 
@@ -24,8 +29,9 @@ export function createWindowsChromePipeTransport(options: {
 }): ChromeExtensionPipeTransport {
   const { callbacks, native, nativeHostPath, verifyHost, verifyForeignHost } = options;
   const ownImage = normalizeImagePath(nativeHostPath);
+  const foreignPipes = new Set<string>();
   const verifiedImages = new Map<string, string>();
-  const authorize = async (image: string, signal: AbortSignal) => {
+  const authorize = async (endpoint: string, image: string, signal: AbortSignal) => {
     if (!path.win32.isAbsolute(image))
       throw new Error("Browser extension pipe image path is not absolute");
     const key = normalizeImagePath(image);
@@ -38,7 +44,12 @@ export function createWindowsChromePipeTransport(options: {
       (image === nativeHostPath ||
         (await imageVersion(nativeHostPath).catch(() => null)) === version);
     if (ownCopy) await verifyHost();
-    else await verifyForeignHost(image, signal);
+    else
+      await verifyForeignHost(image, signal).catch((error: unknown) => {
+        if (!(error instanceof WindowsChromeHostRejected)) throw error;
+        foreignPipes.add(endpoint);
+        throw new ChromeExtensionPipeError("not-extension-host", error.message);
+      });
     if ((await imageVersion(image)) !== version)
       throw new Error("Browser extension pipe image changed during verification");
 
@@ -49,20 +60,25 @@ export function createWindowsChromePipeTransport(options: {
   };
 
   return {
-    enumerate: async (limit) => {
+    discover: async (signal, names) => {
       const prefix = `\\\\.\\pipe\\${WINDOWS_CHROME_PIPE_PREFIX}`;
-      return [
-        ...new Set(
-          (await callbacks.runPromise(native.enumeratePipes(WINDOWS_CHROME_PIPE_PREFIX, limit)))
-            .names,
-        ),
-      ]
-        .filter(
+      const listed = await callbacks.runPromise(
+        native.enumeratePipes(WINDOWS_CHROME_PIPE_PREFIX, MAX_PIPE_NAMES),
+        { signal },
+      );
+      const present = new Set(listed.names);
+      for (const endpoint of foreignPipes) {
+        if (!present.has(endpoint)) foreignPipes.delete(endpoint);
+      }
+      return {
+        endpoints: [...present].filter(
           (endpoint) =>
             endpoint.toLowerCase().startsWith(prefix) &&
-            /^[a-z0-9_.-]*$/iu.test(endpoint.slice(prefix.length)),
-        )
-        .slice(0, limit);
+            /^[a-z0-9_.-]*$/iu.test(endpoint.slice(prefix.length)) &&
+            (!names || names.has(path.win32.basename(endpoint))) &&
+            !foreignPipes.has(endpoint),
+        ),
+      };
     },
     withPeer: (endpoint, signal, use) =>
       callbacks.runPromise(
@@ -73,7 +89,7 @@ export function createWindowsChromePipeTransport(options: {
           stream.on("error", () => undefined);
           return yield* Effect.tryPromise({
             try: async () => {
-              await authorize(peer.imagePath, signal);
+              await authorize(endpoint, peer.imagePath, signal);
               signal.throwIfAborted();
               return use(stream, null);
             },

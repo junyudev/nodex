@@ -12,6 +12,8 @@ import {
 } from "./ChromeBrowserFamilyRegistry";
 import {
   ChromeExtensionPipeError,
+  mapConcurrent,
+  type ChromeHostDiscovery,
   type ChromeBrowserPeerIdentity,
   type ChromeExtensionPipeFailureCode,
   type ChromeExtensionPipeTransport,
@@ -28,8 +30,6 @@ const PROBE_FAILURE_REASONS = [
   ["peer-rejected", "The ChatGPT extension’s host doesn’t have the expected signature."],
   ["probe-timeout", "The ChatGPT extension’s host didn’t respond in time."],
   ["probe-failed", "Nodex couldn’t talk to the ChatGPT extension’s host."],
-  ["stale-socket", undefined],
-  ["unsafe-socket", undefined],
 ] as const;
 
 interface JsonRpcResponse {
@@ -138,13 +138,9 @@ function safeErrorDetail(error: unknown): string {
   return message ? `${code}: ${message}`.slice(0, 200) : code;
 }
 
-function probeFailureCode(error: unknown): ChromeExtensionPipeFailureCode {
+function probeFailureCode(error: unknown): ChromeExtensionPipeError["code"] {
   if (error instanceof ChromeExtensionPipeError) return error.code;
   switch (safeErrorCode(error)) {
-    // A socket file without a listener is left behind by a host that exited.
-    case "ENOENT":
-    case "ECONNREFUSED":
-      return "stale-socket";
     case "ECONNRESET":
     case "EPIPE":
       return "peer-closed";
@@ -228,28 +224,6 @@ async function requestStream(
   });
 }
 
-async function mapConcurrent<A, B>(
-  values: readonly A[],
-  concurrency: number,
-  transform: (value: A) => Promise<B>,
-): Promise<B[]> {
-  const results = new Array<B>(values.length);
-  let nextIndex = 0;
-  await Promise.all(
-    Array.from({ length: Math.min(concurrency, values.length) }, async () => {
-      for (;;) {
-        const index = nextIndex;
-        nextIndex += 1;
-        if (index >= values.length) return;
-        const value = values[index];
-        if (value === undefined) return;
-        results[index] = await transform(value);
-      }
-    }),
-  );
-  return results;
-}
-
 function publicSnapshot(
   instances: readonly RegisteredChromeExtension[],
   revision: number,
@@ -296,6 +270,7 @@ export class ChromeExtensionPipeRegistry {
   private readonly listeners = new Set<(snapshot: ChromeExtensionPipeRegistrySnapshot) => void>();
   private probeFailure: string | undefined;
   private probeFailureCodes = new Set<ChromeExtensionPipeFailureCode>();
+  private discovery = new AbortController();
   private refreshPromise: Promise<ChromeExtensionPipeRegistrySnapshot> | null = null;
   private revision = 0;
   private started = false;
@@ -332,14 +307,14 @@ export class ChromeExtensionPipeRegistry {
     this.stopped = false;
     this.unsubscribeTransport =
       this.transport.subscribe?.(() => this.scheduleWatchedRefresh()) ?? null;
-    const snapshot = await this.refresh();
-    this.updateHealthCheck(snapshot.providerReady || snapshot.probeFailure !== undefined);
-    return snapshot;
+    if (this.discovery.signal.aborted) this.discovery = new AbortController();
+    return this.refresh();
   }
 
   stop(): void {
     this.started = false;
     this.stopped = true;
+    this.discovery.abort();
     this.unsubscribeTransport?.();
     this.unsubscribeTransport = null;
     if (this.healthCheckTimer !== null) clearInterval(this.healthCheckTimer);
@@ -458,10 +433,11 @@ export class ChromeExtensionPipeRegistry {
   }
 
   private async refreshUnlocked(): Promise<ChromeExtensionPipeRegistrySnapshot> {
-    let endpoints: readonly string[];
+    let discovery: ChromeHostDiscovery;
     try {
-      endpoints = await this.transport.enumerate(MAX_CANDIDATE_SOCKETS);
+      discovery = await this.transport.discover(this.discovery.signal, this.candidateSocketNames);
     } catch (error) {
+      if (this.stopped) return this.snapshot();
       if (!isObject(error) || error.code !== "ENOENT") {
         this.onDiagnostic({ code: "pipe-enumeration-failed", detail: safeErrorCode(error) });
       }
@@ -469,9 +445,8 @@ export class ChromeExtensionPipeRegistry {
       return this.replaceInstances([]);
     }
 
-    const candidates = endpoints
-      .filter((endpoint) => this.candidateSocketNames?.has(path.basename(endpoint)) ?? true)
-      .slice(0, MAX_CANDIDATE_SOCKETS);
+    if (this.stopped) return this.snapshot();
+    const candidates = discovery.endpoints.slice(0, MAX_CANDIDATE_SOCKETS);
     const failures = new Map<ChromeExtensionPipeFailureCode, string>();
     const inspected = await mapConcurrent(candidates, MAX_CONCURRENT_PROBES, async (socketPath) => {
       const params = { session_id: PROBE_SESSION_ID, turn_id: PROBE_SESSION_ID };
@@ -491,6 +466,7 @@ export class ChromeExtensionPipeRegistry {
         } satisfies RegisteredChromeExtension;
       } catch (error) {
         const code = probeFailureCode(error);
+        if (code === "not-extension-host") return null;
         if (!failures.has(code)) failures.set(code, safeErrorDetail(error));
         return null;
       }
@@ -523,13 +499,19 @@ export class ChromeExtensionPipeRegistry {
       probeFailure ??= reason;
     }
     this.probeFailureCodes = new Set(failures.keys());
-    return this.replaceInstances(instances, instances.length === 0 ? probeFailure : undefined);
+    return this.replaceInstances(
+      instances,
+      instances.length === 0 ? probeFailure : undefined,
+      discovery.retryPending,
+    );
   }
 
   private replaceInstances(
     instances: readonly RegisteredChromeExtension[],
     probeFailure?: string,
+    retryPending = false,
   ): ChromeExtensionPipeRegistrySnapshot {
+    this.updateHealthCheck(retryPending || instances.length > 0 || probeFailure !== undefined);
     if (sameInstances(this.instances, instances) && this.probeFailure === probeFailure) {
       return this.snapshot();
     }
@@ -537,7 +519,6 @@ export class ChromeExtensionPipeRegistry {
     this.probeFailure = probeFailure;
     this.revision += 1;
     const snapshot = this.snapshot();
-    this.updateHealthCheck(snapshot.providerReady || snapshot.probeFailure !== undefined);
     this.onSnapshot(snapshot);
     for (const listener of this.listeners) listener(snapshot);
     return snapshot;

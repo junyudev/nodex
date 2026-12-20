@@ -1048,13 +1048,13 @@ provides attribution, and removing it drops Agent authorship.
   The macOS extension reverse-pipe directory may be current-user private or
   current-user-owned sticky shared storage; every candidate must still be a
   non-symlink Unix socket owned by the current user with no group/world write
-  permission. Nodex attests the connected peer in-process, records that
-  attestation for the socket's current device and inode, and starts a
-  short-lived bridge only for a socket owned by the attested native host; a new
-  socket at the same path is attested again. The host accepts a signed `node`
-  client only when its immediate parent is also a runtime the host trusts, so
-  the signed bridge starts the connecting process as its own child before
-  opening the socket. That connection re-attests the host through the kernel
+  permission. Nodex uses unvalidated signing metadata only to exclude unrelated
+  peers. It validates the host signature before starting a short-lived bridge
+  and remembers the classification for the socket’s path, device, inode and
+  change time. A replacement at the same path is classified independently.
+  The host accepts a signed `node` client only when its immediate parent is
+  also a runtime the host trusts, so the signed bridge starts the connecting
+  process as its own child before opening the socket. That connection re-attests the host through the kernel
   audit token, and Nodex matches the signature's team and identifier before the
   bridge sends a frame. The pipe rejects frames above 8 MiB, malformed
   host-endian lengths, and a different extension instance from the one selected
