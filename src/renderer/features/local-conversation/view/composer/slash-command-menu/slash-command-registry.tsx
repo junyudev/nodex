@@ -308,17 +308,22 @@ export function buildComposerSlashCommands(
           ),
       },
     },
-    {
-      id: "goal",
-      title: THREAD_GOAL_DEFAULT_MESSAGES["composer.goalSlashCommand.title"].defaultMessage,
-      titleMessage: THREAD_GOAL_DEFAULT_MESSAGES["composer.goalSlashCommand.title"],
-      description: getThreadGoalMessage("composer.goalSlashCommand.setDescription", intl),
-      icon: <GoalTargetIcon className={iconClassName} />,
-      supersedes: ["goal"],
-      requiresEmptyComposer: false,
-      isVisible: canUseComposerGoal(model, actions),
-      action: { kind: "run", run: input.activateGoalMode },
-    },
+    // A chat without Goal mode keeps its Agent's own `/goal`.
+    ...(model.provider?.controls?.goals === false
+      ? []
+      : [
+          {
+            id: "goal",
+            title: THREAD_GOAL_DEFAULT_MESSAGES["composer.goalSlashCommand.title"].defaultMessage,
+            titleMessage: THREAD_GOAL_DEFAULT_MESSAGES["composer.goalSlashCommand.title"],
+            description: getThreadGoalMessage("composer.goalSlashCommand.setDescription", intl),
+            icon: <GoalTargetIcon className={iconClassName} />,
+            supersedes: ["goal"],
+            requiresEmptyComposer: false,
+            isVisible: canUseComposerGoal(model, actions),
+            action: { kind: "run" as const, run: input.activateGoalMode },
+          },
+        ]),
     {
       id: "mcp",
       title: "MCP",
