@@ -1303,6 +1303,8 @@ describe("LocalConversationThreadBody", () => {
   });
 });
 
-vi.mock("@/components/ui/toast", () => ({
-  toast: { danger: vi.fn(), success: vi.fn(), info: vi.fn(), warning: vi.fn() },
-}));
+vi.mock("@/components/ui/toast", () => {
+  // Owners close the progress toasts they open, so every level returns a handle.
+  const show = () => vi.fn(() => ({ close: vi.fn() }));
+  return { toast: { danger: show(), success: show(), info: show(), warning: show() } };
+});
