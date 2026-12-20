@@ -12,14 +12,12 @@ import {
   ChromeExtensionPipeError,
   type ChromeBrowserPeerIdentity,
   type ChromeExtensionPipeTransport,
-  type ChromeNativeHostPeerIdentity,
 } from "./ChromeExtensionPipeTransport";
 import { withMacChromiumFamilies } from "./ChromeBrowserFamilyRegistry";
 import { TEST_CHROME_AUTHORITY } from "./chrome-test-fixture";
 
 const roots: string[] = [];
 const servers: Server[] = [];
-const peerIdentity = { signingIdentifier: "com.openai.chrome-host", teamId: "TESTTEAM" };
 
 afterEach(async () => {
   for (const server of servers.splice(0)) {
@@ -94,28 +92,17 @@ async function makeBackend(
 interface TestTransportOptions {
   readonly browser?: () => ChromeBrowserPeerIdentity | null;
   readonly directory: string;
-  readonly host?: () => ChromeNativeHostPeerIdentity | null;
   readonly onConnection?: () => void;
 }
 
 function makeTransport(options: TestTransportOptions): ChromeExtensionPipeTransport {
   return {
-    enumerate: async (limit) =>
-      (await fs.readdir(options.directory))
-        .sort()
-        .slice(0, limit)
+    discover: async (_signal, names) => ({
+      endpoints: (await fs.readdir(options.directory))
+        .filter((name) => !names || names.has(name))
         .map((name) => path.join(options.directory, name)),
+    }),
     withPeer: async (endpoint, signal, use) => {
-      const host = options.host ? options.host() : peerIdentity;
-      if (
-        host?.teamId !== peerIdentity.teamId ||
-        host.signingIdentifier !== peerIdentity.signingIdentifier
-      ) {
-        throw new ChromeExtensionPipeError(
-          "peer-rejected",
-          "Chrome extension pipe peer signing team does not match the native host",
-        );
-      }
       options.onConnection?.();
       const socket = net.createConnection(endpoint);
       const onAbort = () => socket.destroy();
@@ -363,4 +350,27 @@ test("treats a missing controlled directory as a healthy disconnected provider",
     transport: makeTransport({ directory }),
   });
   expect(await registry.refresh()).toEqual({ instances: [], providerReady: false, revision: 0 });
+});
+
+test("only host failures reach diagnostics and clear when the host disappears", async () => {
+  let present = true;
+  const diagnostics: string[] = [];
+  const registry = new ChromeExtensionPipeRegistry({
+    authority: TEST_CHROME_AUTHORITY,
+    onDiagnostic: ({ code }) => diagnostics.push(code),
+    transport: {
+      discover: async () => ({ endpoints: ["other", "host"] }),
+      withPeer: async (endpoint) => {
+        if (endpoint === "host" && present)
+          throw new ChromeExtensionPipeError("peer-rejected", "Signature changed");
+        throw new ChromeExtensionPipeError("not-extension-host", "Host unavailable");
+      },
+    },
+  });
+  expect((await registry.refresh()).probeFailure).toBe(
+    "The ChatGPT extension’s host doesn’t have the expected signature.",
+  );
+  present = false;
+  expect((await registry.refresh()).probeFailure).toBeUndefined();
+  expect(diagnostics).toEqual(["peer-rejected"]);
 });

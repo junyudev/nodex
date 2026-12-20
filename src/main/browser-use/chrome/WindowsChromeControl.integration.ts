@@ -12,7 +12,7 @@ import {
   WindowsDesktopTools,
   windowsDesktopToolsLayer,
 } from "../../platform/node/WindowsDesktopTools";
-import { windowsChromeFileSecurity } from "./WindowsChromeNativeHost";
+import { windowsChromeFileSecurity, WindowsChromeHostRejected } from "./WindowsChromeNativeHost";
 import { createWindowsChromePipeTransport } from "./WindowsChromePipeTransport";
 import { createWindowsChromeRegistration } from "./WindowsChromeRegistration";
 
@@ -93,12 +93,14 @@ testOnWindows("binds the outgoing pipe transport to the OS-reported server image
           verifyHost: async () => {},
           verifyForeignHost: async (image) => {
             if (image.toLowerCase() !== trustedImage?.toLowerCase()) {
-              throw new Error("Untrusted native host publisher");
+              throw new WindowsChromeHostRejected("Untrusted native host publisher");
             }
           },
         });
       const wrong = transport(process.execPath);
-      expect(yield* Effect.promise(() => wrong.enumerate(4))).toContain(listener.endpoint);
+      expect(
+        (yield* Effect.promise(() => wrong.discover(AbortSignal.timeout(5000), null))).endpoints,
+      ).toContain(listener.endpoint);
       const accepted = yield* listener.accept.pipe(Effect.forkScoped);
       try {
         yield* Effect.promise(() =>

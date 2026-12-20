@@ -15,14 +15,11 @@ export type ChromeExtensionPipeFailureCode =
   | "peer-closed"
   | "peer-rejected"
   | "probe-timeout"
-  | "probe-failed"
-  | "not-native-host"
-  | "stale-socket"
-  | "unsafe-socket";
+  | "probe-failed";
 
 export class ChromeExtensionPipeError extends Error {
   constructor(
-    readonly code: ChromeExtensionPipeFailureCode,
+    readonly code: ChromeExtensionPipeFailureCode | "not-extension-host",
     message: string,
   ) {
     super(message);
@@ -30,16 +27,48 @@ export class ChromeExtensionPipeError extends Error {
   }
 }
 
+export interface ChromeHostDiscovery {
+  readonly endpoints: readonly string[];
+  /** Keep checking unreadable peers even when there is no connected host yet. */
+  readonly retryPending?: boolean;
+}
+
 /**
  * Connects Nodex to a Chrome-compatible extension host only after attesting the
  * host on the same connection, then reports the browser application that owns it.
  */
 export interface ChromeExtensionPipeTransport {
-  readonly enumerate: (limit: number) => Promise<readonly string[]>;
+  /** Restrict by basename before making any connection, including for discovery. */
+  readonly discover: (
+    signal: AbortSignal,
+    names: ReadonlySet<string> | null,
+  ) => Promise<ChromeHostDiscovery>;
   readonly subscribe?: (listener: () => void) => () => void;
   readonly withPeer: <T>(
     endpoint: string,
     signal: AbortSignal,
     use: (stream: Duplex, browser: ChromeBrowserPeerIdentity | null) => Promise<T>,
   ) => Promise<T>;
+}
+
+export async function mapConcurrent<A, B>(
+  values: readonly A[],
+  concurrency: number,
+  transform: (value: A) => Promise<B>,
+): Promise<B[]> {
+  const results = new Array<B>(values.length);
+  let nextIndex = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(concurrency, values.length) }, async () => {
+      for (;;) {
+        const index = nextIndex;
+        nextIndex += 1;
+        if (index >= values.length) return;
+        const value = values[index];
+        if (value === undefined) return;
+        results[index] = await transform(value);
+      }
+    }),
+  );
+  return results;
 }

@@ -33,6 +33,7 @@ import {
 import {
   createWindowsChromeNativeHost,
   matchWindowsChromeHostPublisher,
+  WindowsChromeHostRejected,
   releaseWindowsChromeNativeHost,
   windowsChromeFileSecurity,
 } from "../browser-use/chrome/WindowsChromeNativeHost";
@@ -614,7 +615,7 @@ export interface ChromeControlRuntimeOptions {
   readonly macBrowserPeer?: {
     readonly addonPath: string;
     readonly bridgeScriptPath: string;
-    readonly readHostPeer: MacChromePipeTransportOptions["readHostPeer"];
+    readonly matchesHostPeer: MacChromePipeTransportOptions["matchesHostPeer"];
   };
   readonly localAppData?: string;
   readonly runtimeStateHome: string;
@@ -862,7 +863,7 @@ const chromeControlLayer = (
               const verifyForeignHost = async (candidate: string, signal?: AbortSignal) => {
                 await security.verify(candidate);
                 const signature = await verifyAuthenticode(candidate, policy.publisher, signal);
-                if (!signature.ok) throw new Error(signature.reason);
+                if (!signature.ok) throw new WindowsChromeHostRejected(signature.reason);
               };
               const verifier = createBrowserRuntimePlatformArtifactVerifier({
                 platform: "win32",
@@ -975,7 +976,7 @@ const chromeControlLayer = (
               bridgeScriptPath: options.macBrowserPeer.bridgeScriptPath,
               expectedPeerIdentity: peerIdentity,
               nodePath: bundle.paths.node,
-              readHostPeer: options.macBrowserPeer.readHostPeer,
+              matchesHostPeer: options.macBrowserPeer.matchesHostPeer,
             }),
             onDiagnostic: (diagnostic) => logger.warn("Chrome provider diagnostic", diagnostic),
             onSnapshot: (snapshot) =>

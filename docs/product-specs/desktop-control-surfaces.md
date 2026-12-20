@@ -19,9 +19,11 @@ pointing to another existing host stays with that owner. When that host carries
 the same signature as Nodex's host, Nodex connects through it, and Browser
 Settings shows the usual waiting-for-extension and ready states. **Registered
 elsewhere** appears only when no browser has a registration Nodex can use.
-When a host is running but doesn't answer Nodex, Browser Settings shows **Needs
-repair** with the host's reason instead of waiting silently. A leftover socket
-from a host that has exited is ignored.
+Nodex identifies the ChatGPT extension host by its signature. Other programs’
+sockets and sockets left behind by hosts that have exited never affect the
+connection status. Browser Settings shows **Needs repair** only when the trusted
+host fails to answer Nodex or presents a different signature on the connection
+Nodex uses.
 Development instances leave the user's registration alone by default. An
 explicitly opted-in development instance shares a trusted existing registration
 and registers anywhere else for the duration of that launch. On clean exit it

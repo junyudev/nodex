@@ -4,6 +4,7 @@ import { constants as fsConstants, promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { loadMacBrowserPeer } from "../../src/main/platform/electron/MacBrowserPeer";
 import { chromium, type BrowserContext, type Worker } from "playwright";
 import {
   BrowserUseNativePipeFrameDecoder,
@@ -43,14 +44,6 @@ const EVIDENCE_PATH_ENV = "NODEX_CHROME_CONTROL_E2E_EVIDENCE_PATH";
 const REEXEC_ENV = "NODEX_CHROME_CONTROL_E2E_SIGNED_NODE";
 const SOCKET_DIRECTORY = "/tmp/codex-browser-use";
 const REPOSITORY_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const MAC_PEER_ADDON_PATH = path.join(
-  REPOSITORY_ROOT,
-  ".generated",
-  "browser-peer-runtime",
-  process.arch,
-  "nodex-browser-peer.node",
-);
-const MAC_PEER_BRIDGE_PATH = path.join(REPOSITORY_ROOT, "resources", "browser-peer-bridge.cjs");
 const REQUEST_TIMEOUT_MS = 2_000;
 const RUN_TIMEOUT_MS = 20_000;
 const MAX_CRX_BYTES = 64 * 1024 * 1024;
@@ -995,9 +988,14 @@ async function runSignedGate(config: ChromeControlDisposableE2EConfig): Promise<
     const newSocketNames = await waitForNewSocketNames(beforeSockets);
     createdSocketNames = newSocketNames;
     const expectedPeerIdentity = install.peerIdentity;
+    const peer = loadMacBrowserPeer({
+      isPackaged: false,
+      projectRootPath: REPOSITORY_ROOT,
+      resourcesPath: REPOSITORY_ROOT,
+    });
+    if (!peer) throw new Error("Chrome peer transport is unavailable");
     const transport = createMacChromePipeTransport({
-      addonPath: MAC_PEER_ADDON_PATH,
-      bridgeScriptPath: MAC_PEER_BRIDGE_PATH,
+      ...peer,
       directory: SOCKET_DIRECTORY,
       expectedPeerIdentity,
       nodePath: selection.paths.node,
