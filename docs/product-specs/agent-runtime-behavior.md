@@ -733,7 +733,10 @@ Queue holds and execution pauses still apply to the work they cover.
 Send Now on an idle chat starts the selected queued message.
 Drafts that need their own Turn offer Queue up front, including standalone compaction, sign-out
 and goal commands, image edits, app context, Agent configuration, an interaction mode change and
-drafts a provider cannot steer. Explicit restart and promotion of a queued message into a steer require content that can
+drafts a provider cannot steer. Pausing or clearing a Codex goal takes effect immediately,
+even in an idle chat. The current Turn finishes normally. If the Run is waiting for another
+goal Turn, it ends. Neither action sends a message or starts a Turn.
+Explicit restart and promotion of a queued message into a steer require content that can
 join the active Turn. Codex can retry a corrected provider ID when it still identifies the same
 Run and attempt. A draft's first message retains its prepared model, mode, context and
 owned attachment bytes before Core binds the Session; execution still starts only after

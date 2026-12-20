@@ -140,6 +140,7 @@ import type {
   AgentRuntimePrewarmInput,
   AgentRuntimeWorkspaceMissingRetryInput,
   AgentRuntimeConversation,
+  AgentRuntimeGoalInput,
   AgentRuntimeControlInput,
   AgentRuntimeResponseInput,
   AgentRuntimeBackgroundStopInput,
@@ -668,7 +669,8 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
         }
         if (
           Schema.is(AgentRuntimeProcessError)(cause) &&
-          cause.engineReason === "member_admission_unavailable"
+          (cause.engineReason === "member_admission_unavailable" ||
+            cause.engineTag === "SessionGoalError")
         )
           return failure(operation, cause.message, cause);
         if (
@@ -4110,6 +4112,18 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
       holdQueue: true,
     });
 
+  const goal = Effect.fn("AgentRuntimeApplication.goal")(function* (input: AgentRuntimeGoalInput) {
+    yield* assertWritableChat(input.sessionId, "goal");
+    const connection = yield* options.connect;
+    yield* authorizeSession(input.sessionId);
+    const { threadId } = yield* targetInfo(connection, input);
+    return yield* connection.request("thread.goal", {
+      threadId,
+      commandId: createOperationId("agent-runtime.goal"),
+      action: input.action,
+    });
+  });
+
   const stop = Effect.fn("AgentRuntimeApplication.stop")(function* (
     input: import("../../shared/agent-runtime-api").AgentRuntimeStopInput,
   ) {
@@ -6110,6 +6124,7 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
             );
         }),
       ),
+    goal: (input: Parameters<typeof goal>[0]) => ownedWrite("goal", goal(input)),
     stop: (input: Parameters<typeof stop>[0]) => ownedWrite("stop", stop(input)),
     stopHostInput: (input: Parameters<typeof stopHostInput>[0]) =>
       ownedWrite("stop-host-input", stopHostInput(input)),

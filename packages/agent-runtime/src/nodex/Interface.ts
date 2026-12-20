@@ -939,6 +939,10 @@ export interface AgentRuntimeOperations
     readonly input: { readonly threadId: string };
     readonly output: { readonly status: "requested" | "resumed" };
   };
+  readonly "thread.goal": {
+    readonly input: AgentWire<import("./SessionGoal.ts").SessionGoalInput>;
+    readonly output: { readonly changed: boolean };
+  };
   readonly "thread.stop": {
     readonly input: {
       readonly threadId: string;

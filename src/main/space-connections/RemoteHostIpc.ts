@@ -262,6 +262,9 @@ export const live = Layer.effectDiscard(
     });
     // Only the Run's requester, the chat's owner or a Space Owner stops its work; Core checks
     // each call.
+    yield* ipc.handlePlainCommand("agent-runtime:session:goal", (_, input) =>
+      call<"agent-runtime:session:goal">("session_goal", input),
+    );
     yield* ipc.handlePlainCommand("agent-runtime:session:stop", (_, input) =>
       call<"agent-runtime:session:stop">("session_stop", input),
     );

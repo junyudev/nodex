@@ -682,6 +682,7 @@ const setup = (
           method === "tasks.cancel")
       )
         return yield* state.taskOperationError;
+      if (method === "thread.goal") return { changed: true } as AgentRuntimeOperations[M]["output"];
       if (method === "thread.stop" || method === "thread.stop-host-input")
         return { stopped: true } as AgentRuntimeOperations[M]["output"];
       if (method === "background.stop") {
@@ -4186,6 +4187,22 @@ it.effect(
         "Failure",
       );
     }),
+);
+
+it.effect("a goal control cannot use another Session’s thread", () =>
+  Effect.gen(function* () {
+    const fixture = setup();
+    const owner = yield* fixture.owner;
+    const result = yield* owner.launch(launch);
+    const target = { sessionId: result.sessionId, action: "clear" as const };
+    assert.isTrue(yield* owner.goal({ ...target, threadId: "foreign" }).pipe(Effect.isFailure));
+    assert.isFalse(fixture.calls.some(({ method }) => method === "thread.goal"));
+    assert.deepEqual(yield* owner.goal(target), { changed: true });
+    assert.deepInclude(fixture.calls.find(({ method }) => method === "thread.goal")?.input, {
+      threadId: result.threadId,
+      action: "clear",
+    });
+  }),
 );
 
 it.effect("Stop targets the selected Run and never substitutes a newer foreground Run", () =>

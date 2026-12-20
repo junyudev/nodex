@@ -174,6 +174,9 @@ export const AgentRuntimeMessageInputSchema = AgentRuntimeTargetSchema.extend({
     .optional(),
   presentationTicket: CodexTurnPresentationTicketSchema.optional(),
 });
+export const AgentRuntimeGoalSchema = AgentRuntimeTargetSchema.extend({
+  action: z.enum(["pause", "clear"]),
+});
 export const AgentRuntimeStopSchema = z.union([
   AgentRuntimeTargetSchema.extend({ runId: id }),
   AgentRuntimeTargetSchema.extend({ openingMessageId: id }),

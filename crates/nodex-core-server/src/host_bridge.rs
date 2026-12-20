@@ -343,6 +343,9 @@ fn authorize_call(
                     .ok_or_else(|| unauthorized("Stopping work requires its Run"))?,
             ),
         }),
+        HostOperation::SessionGoal => chat(HostChatAction::Goal {
+            session: session(&["sessionId"])?,
+        }),
         // A delegated or background task answers for the Run that started it, which the host
         // checks it belongs to; one whose Run is unknown stops only for those who manage the chat.
         HostOperation::SessionCancelTask | HostOperation::SessionStopBackground => {

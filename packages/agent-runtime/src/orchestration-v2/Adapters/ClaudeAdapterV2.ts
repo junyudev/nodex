@@ -6034,12 +6034,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
           const next = nextClaudeGoal(current, input.message);
           if (next === undefined || providerGoalsEqual(current, next)) return;
-          goalsByNativeThread.set(input.nativeThreadId, next);
+          const updatedAt = yield* DateTime.now;
+          const goal = next === null ? null : { ...next, updatedAt };
+          goalsByNativeThread.set(input.nativeThreadId, goal);
           const providerThread = (yield* Ref.get(lastProviderThreadByNativeThread)).get(
             input.nativeThreadId,
           );
           if (providerThread === undefined) return;
-          const updated = { ...providerThread, goal: next, updatedAt: yield* DateTime.now };
+          const updated = { ...providerThread, goal, updatedAt };
           yield* rememberProviderThread(updated);
           yield* emitProviderEvent({
             type: "provider_thread.updated",
@@ -7839,6 +7841,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   goalsByNativeThread.set(nativeThreadId, {
                     objective: goal.objective,
                     status: "complete",
+                    updatedAt: input.completedAt,
                     ...(goal.checks === undefined ? {} : { checks: goal.checks }),
                   });
                 }

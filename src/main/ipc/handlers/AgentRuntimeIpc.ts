@@ -267,6 +267,9 @@ export const live = Layer.effectDiscard(
     yield* ipc.handlePlainCommand("agent-runtime:session:merge-back", (event, value) =>
       handle(event, Inputs.AgentRuntimeMergeBackSchema, value, application.mergeBack),
     );
+    yield* ipc.handlePlainCommand("agent-runtime:session:goal", (event, value) =>
+      handle(event, Inputs.AgentRuntimeGoalSchema, value, application.goal),
+    );
     yield* ipc.handlePlainCommand("agent-runtime:session:stop", (event, value) =>
       handle(event, Inputs.AgentRuntimeStopSchema, value, application.stop),
     );

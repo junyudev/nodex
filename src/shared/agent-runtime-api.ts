@@ -217,6 +217,10 @@ export type AgentRuntimeSendMessageResult = AgentRuntimeOperations["thread.send"
   readonly threadId: string;
   readonly sideChatTitle?: string;
 };
+export type AgentRuntimeGoalInput = AgentRuntimeSessionTarget & {
+  readonly action: "pause" | "clear";
+};
+
 export type AgentRuntimeStopInput = AgentRuntimeSessionTarget &
   (
     | { readonly runId: string; readonly openingMessageId?: never }
@@ -579,6 +583,10 @@ export interface AgentRuntimeIpcApi {
   "agent-runtime:session:merge-back": {
     args: [input: AgentRuntimeMergeBackInput];
     result: AgentRuntimeLaunchResult;
+  };
+  "agent-runtime:session:goal": {
+    args: [input: AgentRuntimeGoalInput];
+    result: { readonly changed: boolean };
   };
   "agent-runtime:session:stop": {
     args: [input: AgentRuntimeStopInput];

@@ -3903,6 +3903,10 @@ fn a_hosted_chat_stays_its_owners_when_another_member_replies() {
         json!({"sessionId":"alice-chat","threadId":"thread","requestId":"task","taskId":"task",
             "runId":run})
     };
+    let goal = json!({"sessionId":"alice-chat","threadId":"thread","action":"pause"});
+    chats.admitted(bob, "session_goal", goal.clone(), |_| ());
+    chats.refused(&carol, "session_goal", goal.clone());
+    chats.admitted(alice, "session_goal", goal.clone(), |_| ());
     chats.admitted(bob, "session_stop", stop("bob-run"), |_| ());
     chats.admitted(bob, "session_cancel_task", task(Some("bob-run")), |_| ());
     let refused = chats.refused(bob, "session_stop", stop("alice-run"));
@@ -3929,6 +3933,7 @@ fn a_hosted_chat_stays_its_owners_when_another_member_replies() {
     chats.run_in("alice-chat", "alice-run-2", "alice-again");
     chats.working("alice-chat", "alice-run-2", 2);
     assert_eq!(chats.capabilities(bob, "alice-chat"), (false, false));
+    chats.refused(bob, "session_goal", goal);
     let stoppable = |member: &RemoteMember| {
         let read = chats.member_read(
             member,

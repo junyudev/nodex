@@ -1312,6 +1312,8 @@ export type OrchestrationV2ProviderGoalStatus = typeof OrchestrationV2ProviderGo
 export const OrchestrationV2ProviderGoal = Schema.Struct({
   objective: TrimmedNonEmptyString,
   status: OrchestrationV2ProviderGoalStatus,
+  /** Time of the latest native goal sample, independent of other thread changes. */
+  updatedAt: Schema.optional(Schema.DateTimeUtc),
   /** Codex accounting for the goal across its turns. */
   tokensUsed: Schema.optional(NonNegativeInt),
   tokenBudget: Schema.optional(Schema.NullOr(NonNegativeInt)),
@@ -2894,6 +2896,7 @@ export type OrchestrationV2ProviderSessionDetachedJson =
 export const OrchestrationV2ProviderThreadJson = OrchestrationV2ProviderThread.mapFields(
   (fields) => ({
     ...fields,
+    goal: Schema.toCodecJson(fields.goal),
     pendingBackgroundTasks: Schema.optional(
       Schema.Array(Schema.toCodecJson(OrchestrationV2PendingBackgroundTask)),
     ).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
@@ -3273,6 +3276,7 @@ export type OrchestrationV2LatestVisibleMessageSummaryJson =
 
 export const OrchestrationV2ThreadShellJson = OrchestrationV2ThreadShell.mapFields((fields) => ({
   ...fields,
+  goal: Schema.toCodecJson(fields.goal),
   pendingBackgroundTasks: Schema.optional(
     Schema.Array(Schema.toCodecJson(OrchestrationV2PendingBackgroundTask)),
   ).pipe(Schema.withDecodingDefault(Effect.succeed([]))),

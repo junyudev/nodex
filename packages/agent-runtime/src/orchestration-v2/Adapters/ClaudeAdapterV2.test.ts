@@ -18291,15 +18291,17 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         }
         const terminal = yield* Queue.take(harness.terminalReceipts);
         assert.equal(terminal.status, "completed");
+        const updatedAt = yield* DateTime.now;
         assert.deepEqual(goalStatuses(harness.events), [
-          { objective: condition, status: "active", checks: 0 },
+          { objective: condition, status: "active", checks: 0, updatedAt },
           {
             objective: condition,
             status: "active",
             checks: 1,
             lastCheck: "One test still fails.",
+            updatedAt,
           },
-          { objective: condition, status: "complete", checks: 1 },
+          { objective: condition, status: "complete", checks: 1, updatedAt },
         ]);
       }).pipe(
         Effect.scoped,
@@ -18338,6 +18340,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         assert.deepEqual(goalStatuses(harness.events).at(-1), {
           objective: condition,
           status: "active",
+          updatedAt: yield* DateTime.now,
           checks: 0,
         });
       }).pipe(

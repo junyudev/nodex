@@ -34,6 +34,7 @@ const STOP_REFUSAL: &str = "Only the person who started this, or a Space Owner, 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum ChatControl<'a> {
     Manage,
+    Goal,
     /// Stop work of `run`; with no Run known, only those who may manage the chat may.
     Stop {
         run: Option<&'a str>,
@@ -140,6 +141,7 @@ pub(super) fn allows(
 ) -> Result<bool, StoreError> {
     let (predicate, run) = match control {
         ChatControl::Manage => (may_manage_sql("?1", "?3"), None),
+        ChatControl::Goal => (may_stop_sql("?1", &current_run_sql("?1"), "?3"), None),
         ChatControl::Stop { run } => (may_stop_sql("?1", "?2", "?3"), run),
     };
     Ok(connection.query_row(
@@ -207,7 +209,7 @@ pub(super) fn authorize(
 fn refused(control: ChatControl<'_>) -> StoreError {
     let message = match control {
         ChatControl::Manage => MANAGE_REFUSAL,
-        ChatControl::Stop { .. } => STOP_REFUSAL,
+        ChatControl::Goal | ChatControl::Stop { .. } => STOP_REFUSAL,
     };
     StoreError::new(StoreErrorCode::Unauthorized, message, false)
 }

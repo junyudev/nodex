@@ -774,6 +774,7 @@ describe("RemoteHostIpc", () => {
           );
         const host = {
           sessions: {
+            goal: (input: unknown) => record("goal", input, { changed: true }),
             renameSession: (input: unknown) =>
               record("renameSession", input, { value: { id: "session" }, apply }),
             archiveSession: (input: unknown) =>
@@ -868,7 +869,16 @@ describe("RemoteHostIpc", () => {
           invoke("project-sessions:rename", { ...rename, payload: { sessionId: "session" } }),
         );
         assert.strictEqual(malformed._tag, "Failure");
-        assert.strictEqual(received.length, 4);
+        assert.deepStrictEqual(
+          yield* invoke("agent-runtime:session:goal", { ...target, action: "pause" }),
+          { changed: true },
+        );
+        assert.deepStrictEqual(received.at(-1), {
+          method: "goal",
+          invocation: "proof:bob",
+          input: { ...target, action: "pause" },
+        });
+        assert.strictEqual(received.length, 5);
       }).pipe(Effect.scoped),
   );
 

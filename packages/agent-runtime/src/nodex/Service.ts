@@ -119,6 +119,7 @@ import { ClaudePredictions } from "../orchestration-v2/ClaudePredictions.ts";
 import * as NativeInteraction from "./NativeInteraction.ts";
 import * as ExecutionLocation from "./ExecutionLocation.ts";
 import * as NativeImport from "./NativeImport.ts";
+import * as SessionGoal from "./SessionGoal.ts";
 import * as SessionQueue from "./SessionQueue.ts";
 import * as SessionControlReceipts from "./SessionControlReceipts.ts";
 import * as NativeMessageReceipts from "./NativeMessageReceipts.ts";
@@ -262,6 +263,7 @@ const AgentRequest = Schema.Union([
   request("thread.execution-hold", Schema.Struct({ threadId: ThreadId })),
   request("thread.pause", Schema.Struct({ threadId: ThreadId, revision: Schema.String })),
   request("thread.resume", Schema.Struct({ threadId: ThreadId })),
+  request("thread.goal", SessionGoal.SessionGoalInput),
   request("thread.queue-control", SessionQueue.SessionQueueInput),
   request("session-control.receipt", SessionControlReceipts.SessionControlReceiptInput),
   request(
@@ -1145,6 +1147,9 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
   const prewarmSession = yield* SessionPrewarm.make().pipe(
     Effect.provide(NativeRuntimePolicy.layerFromProjectStore),
   );
+  const sessionGoal = yield* SessionGoal.make.pipe(
+    Effect.provide(NativeRuntimePolicy.layerFromProjectStore),
+  );
   const sessionStop = yield* SessionStop.make;
   const sessionQueue = yield* SessionQueue.make;
   const sessionControlReceipt = yield* SessionControlReceipts.make;
@@ -1462,6 +1467,8 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
         return yield* sessionPause.pause(input.input);
       case "thread.resume":
         return yield* sessionPause.resume(input.input);
+      case "thread.goal":
+        return yield* sessionGoal(input.input);
       case "thread.stop":
         return yield* sessionStop(input.input);
       case "native-message.receipt":
