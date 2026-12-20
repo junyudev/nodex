@@ -99,3 +99,25 @@ export async function readThreadGoalEditableObjective(
   }
   return editableObjective;
 }
+
+/**
+ * Saves an edited objective through a native Codex host. A long objective travels as a file the
+ * host writes; that file is removed again when the save fails.
+ */
+export async function saveThreadGoalObjective(
+  hostId: string,
+  objective: string,
+  save: (materializedObjective: string) => Promise<unknown>,
+): Promise<void> {
+  const materialized = await materializeThreadGoalDraft(hostId, {
+    objective,
+    pastedTextAttachments: [],
+    imageAttachments: [],
+  });
+  try {
+    await save(materialized.objective);
+  } catch (error) {
+    await cleanupMaterializedThreadGoalDraft(hostId, materialized);
+    throw error;
+  }
+}

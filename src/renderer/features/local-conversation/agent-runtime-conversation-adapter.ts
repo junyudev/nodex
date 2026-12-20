@@ -3,6 +3,7 @@ import { componentReadinessLabel } from "../app-components/provider-component-se
 import { CODEX_AGENT_BACKEND_BINDING } from "../../../shared/agent-backend";
 import { agentDefinition } from "../../../shared/agents/registry";
 import { firstMessageChatTitle } from "../../../shared/session-title";
+import { activeRuntimeGoalThread } from "../../../shared/conversation-goal";
 import { formatComposerSkillDisplayName } from "../../../shared/composer-skill-display";
 import { getIntl, useIntl, type IntlShape } from "@/lib/i18n";
 import { agentRuntimeImageInputUnavailableMessage } from "../../../shared/agent-runtime-image-input";
@@ -674,6 +675,18 @@ export function createAgentRuntimeStageActions(input: {
     if (admitted.accepted.sideChatTitle !== undefined)
       input.onSideChatTitle?.(admitted.accepted.sideChatTitle);
   };
+  /** The Agent whose goal the chat shows: the one carrying the conversation now. */
+  const goalAgent = () => {
+    const projection = input.owner()?.getSnapshot().conversation?.snapshot.projection;
+    return projection ? activeRuntimeGoalThread(projection)?.driver : undefined;
+  };
+  const controlGoal = async (action: "pause" | "clear") => {
+    await transport.goal({ ...requireTarget(), action });
+  };
+  const sendGoalCommand = (command: "resume" | "clear") =>
+    dispatch(`/goal ${command}`, undefined, undefined, undefined, undefined, {
+      messageId: createUuidV7(),
+    });
   const continueAfterFailure = async (turnId: string, compact = false): Promise<void> => {
     const target = { ...requireTarget() };
     const owner = input.owner();
@@ -943,6 +956,14 @@ export function createAgentRuntimeStageActions(input: {
     onClearContext: async () => {
       await transport.clearContext({ ...requireTarget(), requestId: createUuidV7() });
     },
+    // Pause and clear reach the Agent at once, even while it works toward the goal. Resuming
+    // starts goal work, so it is a `/goal` command message that the chat runs as its own turn.
+    onPauseGoal: () => controlGoal("pause"),
+    onResumeGoal: () => sendGoalCommand("resume"),
+    onClearGoal: () =>
+      agentDefinition(goalAgent()).capabilities.goals?.clear === "command"
+        ? sendGoalCommand("clear")
+        : controlGoal("clear"),
     onSendPrompt: (text, options) =>
       dispatch(
         text,

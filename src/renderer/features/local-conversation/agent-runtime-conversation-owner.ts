@@ -27,6 +27,7 @@ import {
   retainAgentRuntimeContextMetadata,
 } from "./agent-runtime-context-usage";
 import { readRuntimeThreadTextSelections } from "../../../shared/thread-text-selection";
+import { conversationGoalFromRuntime } from "../../../shared/conversation-goal";
 import {
   resolveAgentReplyPhases,
   type AgentReplyItemRole,
@@ -2974,6 +2975,7 @@ export class AgentRuntimeConversationOwner {
       linkedAt: thread.createdAt,
       resumeState: "resumed",
       contextUsage: projectAgentRuntimeContextUsage(projection),
+      goal: conversationGoalFromRuntime(projection),
       turns: [],
       canonicalRequests: [],
       requests,

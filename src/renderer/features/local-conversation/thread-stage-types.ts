@@ -703,6 +703,16 @@ export interface ThreadStageActions {
   onCompactThread?: (threadId: string) => Promise<void>;
   /** Ends the conversation's context; the next message starts every Agent fresh. */
   onClearContext?: () => Promise<void>;
+  /**
+   * The chat's goal controls, whatever its Agent. Each acts on the goal the conversation shows,
+   * as `ConversationGoal.controls` allows; the Agent's report then updates it.
+   */
+  onPauseGoal?: () => Promise<void>;
+  onResumeGoal?: () => Promise<void>;
+  onClearGoal?: () => Promise<void>;
+  /** The objective in full, as the goal editor shows it, from the one the goal row displays. */
+  onReadGoalObjective?: (displayedObjective: string) => Promise<string>;
+  onSaveGoalObjective?: (objective: string) => Promise<void>;
   onGetThreadGoal?: (threadId: string) => Promise<ThreadGoal | null>;
   onSetThreadGoal?: (input: CodexThreadGoalSetActionInput) => Promise<ThreadGoal | null>;
   onClearThreadGoal?: (threadId: string) => Promise<void>;

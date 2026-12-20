@@ -8,6 +8,10 @@ import { composeNativeThreadStageActions } from "./native-thread-stage-actions";
 import type { ThreadStageActions, ThreadStageHostActions } from "./thread-stage-types";
 import { sideChatRequestTitle } from "../../../shared/side-chat-title";
 import { splitCodexPromptAgentConfigLines } from "../../../shared/codex-prompt-preparation";
+import {
+  readThreadGoalEditableObjective,
+  saveThreadGoalObjective,
+} from "./thread-goal-materialization";
 
 /** An attached remote owner controls its own native conversation; it cannot launch a local Session. */
 export function createRemoteCodexStageActions(input: {
@@ -189,6 +193,23 @@ export function createRemoteCodexStageActions(input: {
     onCompactThread: async (requested) => {
       await control.compactThread(requireThread(requested));
     },
+    onPauseGoal: async () => {
+      await control.setThreadGoal({ threadId, status: "paused" });
+    },
+    onResumeGoal: async () => {
+      await control.setThreadGoal({ threadId, status: "active" });
+    },
+    onClearGoal: () => control.clearThreadGoal(threadId),
+    onReadGoalObjective: (displayed) => readThreadGoalEditableObjective(input.hostId, displayed),
+    onSaveGoalObjective: (objective) =>
+      saveThreadGoalObjective(input.hostId, objective, (materialized) =>
+        control.setThreadGoal({
+          threadId,
+          objective: materialized,
+          status: "active",
+          appendTranscriptItem: false,
+        }),
+      ),
     onGetThreadGoal: control.getThreadGoal,
     onSetThreadGoal: control.setThreadGoal,
     onClearThreadGoal: control.clearThreadGoal,

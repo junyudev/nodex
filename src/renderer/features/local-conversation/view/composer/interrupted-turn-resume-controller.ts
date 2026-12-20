@@ -1,3 +1,4 @@
+import { selectConversationGoal } from "../../../../../shared/conversation-goal";
 import type { ThreadFooterModel } from "../../thread-stage-types";
 
 export function isInterruptedTurnResumeEligible(input: {
@@ -6,7 +7,7 @@ export function isInterruptedTurnResumeEligible(input: {
 }): boolean {
   const { model, hasResumeAction } = input;
   if (!hasResumeAction || !model.conversation || model.isThreadRunning) return false;
-  if (model.conversation.threadGoal) return false;
+  if (selectConversationGoal(model.conversation)) return false;
   return model.conversation.turns.at(-1)?.status === "interrupted";
 }
 
