@@ -2693,10 +2693,9 @@ function HydratedThreadComposer({
     }
     const hasPromptAttachments = promptInput !== undefined || hasAppModelContextInput;
     const target = model.newThreadTarget;
+    // Only a chat with Goal mode reads `/goal` itself; elsewhere the text is the Agent's command.
     const goalActionAvailable =
-      model.conversation !== null
-        ? Boolean(actions.onSetThreadGoal)
-        : Boolean(actions.onStartThreadForSession) && canStartNewThread;
+      canUseComposerGoal(model, actions) && (model.conversation !== null || canStartNewThread);
     const goalDraftResult = buildComposerThreadGoalDraft({
       promptRaw: nextPrompt,
       goalActionAvailable:

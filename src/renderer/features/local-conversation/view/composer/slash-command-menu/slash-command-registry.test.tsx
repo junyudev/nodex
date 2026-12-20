@@ -209,8 +209,8 @@ describe("buildComposerSlashCommands", () => {
     {
       kind: "codex",
       label: "Codex",
-      names: ["Compact", "goal", "feedback"],
-      hidden: ["compact", "goal", "feedback"],
+      names: ["Compact", "feedback"],
+      hidden: ["compact", "feedback"],
     },
     {
       kind: "claude",
@@ -243,6 +243,26 @@ describe("buildComposerSlashCommands", () => {
       expect(commands.filter((command) => command.section?.kind === "agent")).toEqual([]);
     },
   );
+
+  test("keeps the Agent's own /goal where the chat has no Goal mode", () => {
+    const provider = {
+      kind: "codex",
+      label: "Codex",
+      selection: "codex",
+      commands: [providerCommand("goal")],
+    } as const;
+    const agentCommandIds = (controls: { goals?: boolean }) =>
+      buildCommands({
+        model: buildNewThreadModel({ provider: { ...provider, controls } }),
+        actions: buildActions({ onStartThreadForSession: async () => undefined }),
+      })
+        .filter((command) => command.section?.kind === "agent")
+        .map((command) => command.title);
+
+    // Goal mode stands for the Agent's command; without it, `/goal` reaches the Agent as typed.
+    expect(agentCommandIds({})).toEqual([]);
+    expect(agentCommandIds({ goals: false })).toEqual(["goal"]);
+  });
 
   test("finds an Agent command by alias and inserts its canonical name with room for arguments", () => {
     const commands = buildCommands({
