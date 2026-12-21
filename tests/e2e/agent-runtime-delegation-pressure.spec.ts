@@ -12,6 +12,7 @@ import {
 import { prepareScenarioCodexAppServerRuntimeSync } from "../../scripts/scenarios/runtime/agent-runtime-fixture";
 import { scriptedRuntimeSource } from "../../scripts/scenarios/runtime/scripted-agent-peer";
 import type { IpcApi } from "../../src/shared/ipc-api";
+import { waitForCodexRuntimeCatalog } from "./support/agent-runtime-catalog";
 import { waitForDraftScene } from "./support/new-chat-draft";
 
 const FANOUT = 24;
@@ -120,7 +121,7 @@ test("fans out, batches completions, times out waits and steers while staying on
         providers: found.providers.length,
       });
     };
-    const codexModel = (await invoke(page, "agent-runtime:providers:read", { refresh: true })).find(
+    const codexModel = (await waitForCodexRuntimeCatalog(page)).find(
       (provider) => provider.instanceId === "codex",
     )?.models[0];
     if (!codexModel) throw new Error("The Codex fixture catalog must be available");
@@ -247,9 +248,12 @@ test("fans out, batches completions, times out waits and steers while staying on
     const activeRunId = (
       await invoke(page, "agent-runtime:session:inspect", { sessionId: steered })
     ).thread.activeRunId!;
-    const nativeRoot = records().find(
-      (row) => row.event === "prompt" && row.prompt === "Hold child root for steer",
-    )?.threadId;
+    // The Run is active before its native turn starts; steer once the turn has its prompt.
+    const nativeRootThread = () =>
+      records().find((row) => row.event === "prompt" && row.prompt === "Hold child root for steer")
+        ?.threadId;
+    await expect.poll(nativeRootThread).toBeTruthy();
+    const nativeRoot = nativeRootThread();
     await invoke(page, "agent-runtime:session:message", {
       sessionId: steered,
       message: { messageId: randomUUID(), text: "Steer pressure" },

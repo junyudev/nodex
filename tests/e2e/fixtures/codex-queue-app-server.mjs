@@ -63,8 +63,28 @@ const extraSkills = () => {
 };
 
 
+// A standalone tool output stands in for the prompt of the Turn it starts or joins.
+const toolOutputText = (output) =>
+  typeof output === "string"
+    ? output
+    : (output ?? []).filter((part) => part?.type === "input_text").map((part) => part.text).join("\n");
+
 const promptText = (params) =>
-  params.input?.find((item) => item?.type === "text" && typeof item.text === "string")?.text ?? "";
+  params.toolOutput != null
+    ? toolOutputText(params.toolOutput.output)
+    : params.input?.find((item) => item?.type === "text" && typeof item.text === "string")?.text ?? "";
+
+// Like Codex, a tool output is recorded as an item of the Turn that consumes it.
+const toolOutputItem = (toolOutput) => {
+  state.toolOutputSequence = (state.toolOutputSequence ?? 0) + 1;
+  return {
+    type: "functionCallOutput",
+    id: `fco-queue-parity-${state.toolOutputSequence}`,
+    name: toolOutput.name,
+    namespace: toolOutput.namespace ?? null,
+    output: toolOutput.output,
+  };
+};
 
 const record = (method, params) => {
   fs.mkdirSync(path.dirname(logPath), { recursive: true });
@@ -160,7 +180,26 @@ const queuedSubmissions = () =>
 
 let startQueuedSubmission;
 
+/** Tool outputs queued into an active Turn, which consumes them before its next request. */
+const queuedToolOutputs = new Map();
+
+const consumeToolOutputs = (turnId) => {
+  const items = queuedToolOutputs.get(turnId) ?? [];
+  queuedToolOutputs.delete(turnId);
+  state = readState();
+  const current = state.turns.find((entry) => entry.id === turnId);
+  if (!current || current.status !== "inProgress" || items.length === 0) return;
+  current.items.push(...items);
+  persist();
+  for (const item of items) {
+    notify("item/started", { threadId: thread().id, turnId, item, startedAtMs: Date.now() });
+    notify("item/completed", { threadId: thread().id, turnId, item, completedAtMs: Date.now() });
+  }
+};
+
 const completeTurn = (turnId, status) => {
+  // A Turn that completes has consumed every output queued into it.
+  if (status === "completed") consumeToolOutputs(turnId);
   state = readState();
   const current = state.turns.find((entry) => entry.id === turnId);
   if (!current || current.status !== "inProgress") return;
@@ -211,7 +250,8 @@ const startTurn = (params, source = "turn/start") => {
   const controlled = controlledPrompt !== null && promptText(params).includes(controlledPrompt);
   const shouldAutoComplete =
     process.env.NODEX_FAKE_CODEX_AUTO_COMPLETE_FIRST_TURN === "1" || state.turnSequence > 1;
-  const userMessage = {
+  // A tool output opens the Turn it starts in place of a user message.
+  const opening = params.toolOutput != null ? toolOutputItem(params.toolOutput) : {
     type: "userMessage",
     id: `item-user-queue-parity-${state.turnSequence}`,
     clientId: params.clientUserMessageId ?? null,
@@ -221,7 +261,7 @@ const startTurn = (params, source = "turn/start") => {
     `turn-queue-parity-${state.turnSequence}`,
     "inProgress",
     {},
-    process.env.NODEX_FAKE_CODEX_BLOCKED_HOOK_TURN === "1" ? [] : [userMessage],
+    process.env.NODEX_FAKE_CODEX_BLOCKED_HOOK_TURN === "1" ? [] : [opening],
   );
   state.turns.push(next);
   persist();
@@ -235,18 +275,21 @@ const startTurn = (params, source = "turn/start") => {
       persist();
       controlledTurnStarted(next.id, state.executedCommands ?? 0);
     }
-    if (params.queuedSubmissionId != null) {
+    if (
+      (params.queuedSubmissionId != null || params.toolOutput != null) &&
+      next.items.includes(opening)
+    ) {
       const timestamp = Date.now();
       notify("item/started", {
         threadId: thread().id,
         turnId: next.id,
-        item: userMessage,
+        item: opening,
         startedAtMs: timestamp,
       });
       notify("item/completed", {
         threadId: thread().id,
         turnId: next.id,
-        item: userMessage,
+        item: opening,
         completedAtMs: timestamp,
       });
     }
@@ -830,7 +873,11 @@ const handle = (message) => {
       release.unref();
       return;
     }
-    case "turn/start":
+    case "turn/start": {
+      if (params.toolOutput != null && (params.input?.length ?? 0) > 0) {
+        write({ id, error: { code: -32600, message: "`toolOutput` cannot be combined with nonempty `input`" } });
+        return;
+      }
       if (
         process.env.NODEX_FAKE_CODEX_FAIL_ONCE_PROMPT === promptText(params) &&
         state.failedOnce !== true
@@ -841,8 +888,25 @@ const handle = (message) => {
         write({ id, error: { code: -32000, message: "Scenario delivery failure" } });
         return;
       }
+      // Like Codex, a tool output joins the active Turn as a steer does, and the response
+      // names that Turn; it starts a Turn only when the thread is idle.
+      const active =
+        params.toolOutput != null && state.turns.findLast((entry) => entry.status === "inProgress");
+      if (active) {
+        record("turn/steer", params);
+        const item = toolOutputItem(params.toolOutput);
+        persist();
+        queuedToolOutputs.set(active.id, [...(queuedToolOutputs.get(active.id) ?? []), item]);
+        respond(id, { turn: active });
+        setTimeout(
+          () => consumeToolOutputs(active.id),
+          Number(process.env.NODEX_FAKE_CODEX_ASYNC_ECHO_DELAY_MS ?? 20),
+        );
+        return;
+      }
       respond(id, { turn: startTurn(params) });
       return;
+    }
     case "turn/steer":
       record(method, params);
       if (process.env.NODEX_FAKE_CODEX_ASYNC_STEER_FAILURE === "mismatch-once" && params.expectedTurnId !== "replacement-turn") {

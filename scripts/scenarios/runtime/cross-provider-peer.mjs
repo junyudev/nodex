@@ -58,7 +58,10 @@ const configValue = (config, key) => {
   return key.split(".").reduce((value, part) => value?.[part], config ?? undefined);
 };
 const servers = new Map();
-/** Input steered into an active turn, read by that turn before it finishes. */
+/**
+ * Input queued into each turn this server runs, read by that turn before it finishes: steered
+ * text, or a tool output with the item Codex records when the turn consumes it.
+ */
 const steered = new Map();
 const mcpProfiles = new WeakMap();
 const config = Object.fromEntries(
@@ -371,6 +374,8 @@ async function callTool(server, name, args, native) {
         completedAtMs: Date.now(),
       });
     else await invokeClaudeHook("PostToolUse", name, args, callId);
+    // The request that follows the call carries what was queued into the turn meanwhile.
+    if (kind === "codex") consumeQueued(native.threadId, native.turnId);
   }
   if (!response.ok || !json || json.error || json.result?.isError)
     throw new Error(
@@ -892,7 +897,44 @@ async function answer(prompt, server, native) {
   return `${kind === "claude" ? "Claude" : "Codex"} received ${result.summary ?? result.status}`;
 }
 
+/** The text of a standalone tool output, as the model reads it. */
+const toolOutputText = (output) =>
+  typeof output === "string"
+    ? output
+    : output
+        .filter((part) => part.type === "input_text")
+        .map((part) => part.text)
+        .join("\n");
+
+/** Like Codex, records a tool output in the turn that consumes it, before its next request. */
+function consumeToolOutput(threadId, turnId, item) {
+  state = load();
+  const turn = state.threads[threadId]?.turns.find((value) => value.id === turnId);
+  if (turn?.status !== "inProgress") return;
+  turn.items.push(item);
+  persist();
+  notify("item/started", { threadId, turnId, item, startedAtMs: Date.now() });
+  notify("item/completed", { threadId, turnId, item, completedAtMs: Date.now() });
+}
+
+/** Like Codex, a turn takes every tool output queued into it before its next request. */
+function consumeQueued(threadId, turnId) {
+  for (const entry of steered.get(turnId) ?? [])
+    if (entry.item && !entry.consumed) {
+      entry.consumed = true;
+      consumeToolOutput(threadId, turnId, entry.item);
+    }
+}
+
+/** Takes the next input queued into a turn, as the text the turn answers. */
+function takeQueued(threadId, turnId) {
+  consumeQueued(threadId, turnId);
+  return steered.get(turnId)?.shift()?.text;
+}
+
 function finishCodex(threadId, turnId, status, text) {
+  // A turn that completes has consumed every output queued into it.
+  if (status === "completed") consumeQueued(threadId, turnId);
   state = load();
   const thread = state.threads[threadId];
   const turn = thread?.turns.find((value) => value.id === turnId);
@@ -1289,11 +1331,49 @@ async function handleCodex(message) {
     }
     case "turn/start": {
       const turnId = randomUUID();
-      const prompt =
-        params.input
-          ?.filter((value) => value.type === "text")
-          .map((value) => value.text)
-          .join("\n") ?? "";
+      const toolOutput = params.toolOutput ?? null;
+      if (toolOutput && (params.input?.length ?? 0) > 0) {
+        emit({
+          id,
+          error: { code: -32600, message: "`toolOutput` cannot be combined with nonempty `input`" },
+        });
+        return;
+      }
+      const parts = toolOutput
+        ? [toolOutputText(toolOutput.output)]
+        : (params.input ?? []).filter((value) => value.type === "text").map((value) => value.text);
+      const prompt = parts.join("\n");
+      const outputItem = toolOutput && {
+        type: "functionCallOutput",
+        id: `fco_${randomUUID()}`,
+        name: toolOutput.name,
+        namespace: toolOutput.namespace ?? null,
+        output: toolOutput.output,
+      };
+      const outputSource = toolOutput && {
+        name: toolOutput.name,
+        namespace: toolOutput.namespace ?? null,
+      };
+      state = load();
+      // Like Codex, a tool output joins the regular turn this server is running, which
+      // consumes it before its next request; the response names that turn.
+      const joined =
+        outputItem &&
+        state.threads[params.threadId]?.turns.findLast(
+          (value) => value.status === "inProgress" && steered.has(value.id),
+        );
+      if (joined) {
+        record({
+          event: "steer",
+          threadId: params.threadId,
+          turnId: joined.id,
+          text: prompt,
+          toolOutput: outputSource,
+        });
+        steered.get(joined.id).push({ text: prompt, item: outputItem, consumed: false });
+        reply({ turn: joined });
+        return;
+      }
       if (plan().scenario === "team-host" && prompt.includes("Refuse this hosted reply")) {
         record({ event: "host.refused", threadId: params.threadId });
         emit({
@@ -1305,23 +1385,31 @@ async function handleCodex(message) {
         });
         return;
       }
-      state = load();
       const priorItems = [
         ...(state.threads[params.threadId].injectedItems ?? []),
         ...state.threads[params.threadId].turns.flatMap((entry) => entry.items),
       ];
-      const turn = nativeTurn(turnId, "inProgress", [
-        {
-          type: "userMessage",
-          id: randomUUID(),
-          clientId: params.clientUserMessageId ?? null,
-          content: params.input ?? [],
-        },
-      ]);
+      // An idle thread starts a turn with the tool output in place of a user message.
+      const turn = nativeTurn(
+        turnId,
+        "inProgress",
+        outputItem
+          ? []
+          : [
+              {
+                type: "userMessage",
+                id: randomUUID(),
+                clientId: params.clientUserMessageId ?? null,
+                content: params.input ?? [],
+              },
+            ],
+      );
       state.threads[params.threadId].turns.push(turn);
       persist();
+      steered.set(turnId, []);
       reply({ turn });
       notify("turn/started", { threadId: params.threadId, turn });
+      if (outputItem) consumeToolOutput(params.threadId, turnId, outputItem);
       // Pictures arrive beside the text; the record keeps each one's kind and media type.
       const inputs = (params.input ?? [])
         .filter((value) => value.type !== "text")
@@ -1329,17 +1417,23 @@ async function handleCodex(message) {
           type: value.type,
           mimeType: /^data:([^;,]+)/u.exec(value.url ?? "")?.[1] ?? null,
         }));
-      record({ event: "prompt", threadId: params.threadId, turnId, prompt, priorItems, inputs });
+      record({
+        event: "prompt",
+        threadId: params.threadId,
+        turnId,
+        prompt,
+        priorItems,
+        inputs,
+        ...(outputSource ? { toolOutput: outputSource } : {}),
+      });
       const heldPrompt = process.env.NODEX_TEST_NATIVE_HOLD_PROMPT;
       const releaseFile = process.env.NODEX_TEST_NATIVE_RELEASE_FILE;
       if (
         heldPrompt &&
         releaseFile &&
-        params.input?.some(
-          (part) =>
-            part.type === "text" &&
-            (part.text.split("\n\nUser message:\n").at(-1) ?? part.text).split("\n", 1)[0] ===
-              heldPrompt,
+        parts.some(
+          (text) =>
+            (text.split("\n\nUser message:\n").at(-1) ?? text).split("\n", 1)[0] === heldPrompt,
         )
       ) {
         record({ event: "response.held", prompt: heldPrompt });
@@ -1357,11 +1451,11 @@ async function handleCodex(message) {
       const native = { threadId: params.threadId, turnId };
       if (fleet()) return fleetTurn(prompt, servers.get(params.threadId), native);
       const texts = [await answer(prompt, servers.get(params.threadId), native)];
-      // Like Codex, the turn answers what was steered into it before it finishes.
+      // Like Codex, the turn answers what was queued into it before it finishes.
       for (
-        let next = steered.get(turnId)?.shift();
+        let next = takeQueued(params.threadId, turnId);
         next !== undefined;
-        next = steered.get(turnId)?.shift()
+        next = takeQueued(params.threadId, turnId)
       )
         texts.push(await answer(next, servers.get(params.threadId), native));
       finishCodex(params.threadId, turnId, "completed", texts);
@@ -1386,7 +1480,10 @@ async function handleCodex(message) {
           .map((value) => value.text)
           .join("\n") ?? "";
       record({ event: "steer", threadId: params.threadId, turnId: params.expectedTurnId, text });
-      steered.set(params.expectedTurnId, [...(steered.get(params.expectedTurnId) ?? []), text]);
+      steered.set(params.expectedTurnId, [
+        ...(steered.get(params.expectedTurnId) ?? []),
+        { text, item: null },
+      ]);
       reply({ turnId: params.expectedTurnId });
       const item = {
         type: "userMessage",

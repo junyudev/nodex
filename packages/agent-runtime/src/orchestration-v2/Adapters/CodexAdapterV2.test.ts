@@ -2090,6 +2090,20 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       }
       return yield* Effect.die(`Timed out waiting for ${label}.`);
     });
+  const notification = (
+    label: string,
+    method: string,
+    params: unknown,
+  ): CodexReplay.CodexAppServerReplayEntry => ({
+    type: "emit_inbound",
+    label,
+    frame: { method, params },
+  });
+  const request = (id: number, method: string, params: unknown, result: unknown) =>
+    [
+      { type: "expect_outbound", label: method, frame: { id, method, params } },
+      { type: "emit_inbound", label: method, frame: { id, result } },
+    ] satisfies Array<CodexReplay.CodexAppServerReplayEntry>;
 
   const makeCodexReplayHarness = (
     transcript: CodexReplay.CodexAppServerReplayTranscript,
@@ -6226,7 +6240,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         yield* harness.runtime.resumeThread({
           providerThread: harness.providerThread,
           threadId: harness.threadId,
-          pendingDeliveryMessageIds: [messageId],
+          pendingDeliveries: [{ messageId, text: "same answer", attachments: [] }],
           modelSelection: CODEX_TEST_MODEL_SELECTION,
           runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
         });
@@ -13832,20 +13846,6 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       createdAt: 1782622440,
       updatedAt: 1782622450,
     });
-    const notification = (
-      label: string,
-      method: string,
-      params: unknown,
-    ): CodexReplay.CodexAppServerReplayEntry => ({
-      type: "emit_inbound",
-      label,
-      frame: { method, params },
-    });
-    const request = (id: number, method: string, params: unknown, result: unknown) =>
-      [
-        { type: "expect_outbound", label: method, frame: { id, method, params } },
-        { type: "emit_inbound", label: method, frame: { id, result } },
-      ] satisfies Array<CodexReplay.CodexAppServerReplayEntry>;
     const withReplayRequestId = (
       entries: ReadonlyArray<CodexReplay.CodexAppServerReplayEntry>,
       id: number,
@@ -14910,6 +14910,874 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer, NodeServices.layer),
         ),
       ),
+    );
+
+    it.effect("delivers a notice between goal turns into the turn Codex continues with", () =>
+      Effect.gen(function* () {
+        const prompt = "Keep going";
+        const toolOutput = {
+          name: "delegate_task",
+          namespace: "nodex",
+          output: "Delegated task finished.",
+          retain: true,
+        };
+        const transcript = makeCodexReplayTranscript({
+          scenario: "goal-gap-notice",
+          entries: [
+            ...codexReplayPreamble({ nativeThreadId, nativeTurnId: "goal-turn-1", prompt }),
+            notification("goal active", "thread/goal/updated", {
+              threadId: nativeThreadId,
+              turnId: "goal-turn-1",
+              goal: codexGoal("active", 10),
+            }),
+            notification("turn done", "turn/completed", {
+              threadId: nativeThreadId,
+              turn: makeCodexReplayTurn({ id: "goal-turn-1", status: "completed" }),
+            }),
+            notification("goal accounted", "thread/goal/updated", {
+              threadId: nativeThreadId,
+              turnId: null,
+              goal: codexGoal("active", 11),
+            }),
+            {
+              type: "expect_outbound",
+              label: "turn/start",
+              frame: {
+                id: 4,
+                method: "turn/start",
+                params: { threadId: nativeThreadId, input: [], toolOutput },
+              },
+            },
+            // Codex queued the notice into its own continuation and names
+            // that turn before reporting its start.
+            {
+              type: "emit_inbound",
+              label: "turn/start",
+              frame: {
+                id: 4,
+                result: {
+                  turn: {
+                    ...makeCodexReplayTurn({ id: "goal-turn-2", status: "inProgress" }),
+                    startedAt: null,
+                  },
+                },
+              },
+            },
+            notification("continuation", "turn/started", {
+              threadId: nativeThreadId,
+              turn: makeCodexReplayTurn({ id: "goal-turn-2", status: "inProgress" }),
+            }),
+            notification("goal complete", "thread/goal/updated", {
+              threadId: nativeThreadId,
+              turnId: "goal-turn-2",
+              goal: codexGoal("complete", 1200),
+            }),
+            notification("continuation done", "turn/completed", {
+              threadId: nativeThreadId,
+              turn: makeCodexReplayTurn({ id: "goal-turn-2", status: "completed" }),
+            }),
+          ],
+        });
+        const harness = yield* makeCodexReplayHarness(transcript);
+        const turnInput = yield* goalTurnInput(harness, prompt);
+        yield* harness.runtime.startTurn(turnInput);
+        yield* awaitUntil(
+          () =>
+            harness.events.some(
+              (event) =>
+                event.type === "provider_thread.updated" &&
+                event.providerThread.goal?.tokensUsed === 11,
+            ),
+          "the completed turn to be held",
+        );
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const providerTurnId = (nativeTurnId: string) =>
+          idAllocator.derive.providerTurn({
+            driver: CodexAdapterV2.CODEX_DRIVER_KIND,
+            nativeTurnId,
+          });
+        yield* harness.runtime.steerTurn({
+          delivery: "boundary",
+          threadId: harness.threadId,
+          runId: turnInput.runId,
+          providerThread: harness.providerThread,
+          providerTurnId: providerTurnId("goal-turn-1"),
+          message: {
+            ...turnInput.message,
+            messageId: MessageId.make("goal-gap-notice"),
+            createdBy: "system",
+            creationSource: "server",
+            text: toolOutput.output,
+            notice: { source: "delegated_task" },
+          },
+        });
+        yield* harness.firstTerminal;
+
+        assert.deepEqual(
+          harness.terminalEvents().map((event) => [event.providerTurnId, event.status]),
+          [[providerTurnId("goal-turn-2"), "completed"]],
+        );
+        assert.deepEqual(
+          harness.events.flatMap((event) =>
+            event.type === "provider_turn.updated" && event.providerTurn.status === "running"
+              ? [[event.providerTurn.id, event.providerTurn.ordinal]]
+              : [],
+          ),
+          [
+            [providerTurnId("goal-turn-1"), 1],
+            [providerTurnId("goal-turn-2"), 2],
+          ],
+        );
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer, NodeServices.layer),
+        ),
+      ),
+    );
+  });
+
+  describe("notices", () => {
+    const nativeThreadId = "notice-thread";
+    const noticeText = "Delegated task finished: the build is green.";
+    const noticeOutput = (name: string) => ({
+      name,
+      namespace: "nodex",
+      output: noticeText,
+      retain: true,
+    });
+    // Codex names the turn before it reports the turn's start.
+    const noticeResponse = (id: number, nativeTurnId: string) =>
+      ({
+        type: "emit_inbound",
+        label: "turn/start",
+        frame: {
+          id,
+          result: {
+            turn: {
+              ...makeCodexReplayTurn({ id: nativeTurnId, status: "inProgress" }),
+              startedAt: null,
+            },
+          },
+        },
+      }) satisfies CodexReplay.CodexAppServerReplayEntry;
+    const steerNotice = (id: number, name: string) =>
+      ({
+        type: "expect_outbound",
+        label: "turn/start",
+        frame: {
+          id,
+          method: "turn/start",
+          params: { threadId: nativeThreadId, input: [], toolOutput: noticeOutput(name) },
+        },
+      }) satisfies CodexReplay.CodexAppServerReplayEntry;
+    const recordedNotice = (nativeTurnId: string, name: string) => {
+      const item = {
+        type: "functionCallOutput",
+        id: "notice-output",
+        name,
+        namespace: "nodex",
+        output: noticeText,
+      };
+      return [
+        notification("notice recorded", "item/started", {
+          threadId: nativeThreadId,
+          turnId: nativeTurnId,
+          item,
+          startedAtMs: 1782622441000,
+        }),
+        notification("notice recorded", "item/completed", {
+          threadId: nativeThreadId,
+          turnId: nativeTurnId,
+          item,
+          completedAtMs: 1782622441000,
+        }),
+      ];
+    };
+    /** Codex sends `entry` once `afterMs` passed on the test clock. */
+    const later = (
+      afterMs: number,
+      entry: CodexReplay.CodexAppServerReplayEntry,
+    ): CodexReplay.CodexAppServerReplayEntry =>
+      entry.type === "emit_inbound" ? { ...entry, afterMs } : entry;
+    const turnStarted = (nativeTurnId: string) =>
+      notification("turn started", "turn/started", {
+        threadId: nativeThreadId,
+        turn: makeCodexReplayTurn({ id: nativeTurnId, status: "inProgress" }),
+      });
+    const turnCompleted = (
+      nativeTurnId: string,
+      status: "completed" | "interrupted" = "completed",
+    ) =>
+      notification("turn done", "turn/completed", {
+        threadId: nativeThreadId,
+        turn: makeCodexReplayTurn({ id: nativeTurnId, status }),
+      });
+    const userTurn = (prompt: string, nativeTurnId = "notice-turn-1") =>
+      codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt });
+    const noticeMessage = (
+      turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
+      source: NonNullable<ProviderAdapter.ProviderAdapterV2TurnMessage["notice"]>["source"],
+    ): ProviderAdapter.ProviderAdapterV2TurnMessage => ({
+      ...turnInput.message,
+      messageId: MessageId.make("notice-message"),
+      createdBy: "system",
+      creationSource: "server",
+      text: noticeText,
+      notice: { source },
+    });
+    const providerTurnId = (nativeTurnId: string) =>
+      IdAllocator.IdAllocatorV2.pipe(
+        Effect.map((idAllocator) =>
+          idAllocator.derive.providerTurn({
+            driver: CodexAdapterV2.CODEX_DRIVER_KIND,
+            nativeTurnId,
+          }),
+        ),
+      );
+    const runningTurns = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>) =>
+      events.flatMap((event) =>
+        event.type === "provider_turn.updated" && event.providerTurn.status === "running"
+          ? [[event.providerTurn.id, event.providerTurn.runAttemptId, event.providerTurn.ordinal]]
+          : [],
+      );
+    const projectedNoticeItems = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>) =>
+      events.filter(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.nativeItemRef?.nativeId === "notice-output",
+      );
+    const testLayer = Layer.mergeAll(
+      IdAllocator.layer,
+      McpProviderSessions.layer,
+      NodeServices.layer,
+    );
+
+    /**
+     * Starts a person's turn, and returns the steer of a notice into the run that turn belongs
+     * to. `handled` lists the notifications the adapter finished handling.
+     */
+    const startNoticeScenario = (
+      scenario: string,
+      entries: ReadonlyArray<CodexReplay.CodexAppServerReplayEntry>,
+      options: {
+        readonly onRequest?: (method: string, params: unknown) => Effect.Effect<void>;
+        /** Codex takes the notice, but its answer never reaches Nodex. */
+        readonly loseAnswer?: boolean;
+        readonly userTurnId?: string;
+      } = {},
+    ) =>
+      Effect.gen(function* () {
+        const userTurnId = options.userTurnId ?? "notice-turn-1";
+        const handled: Array<string> = [];
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario,
+            entries: [...userTurn("Fix the build.", userTurnId), ...entries],
+          }),
+          undefined,
+          options.onRequest,
+          undefined,
+          (client) => ({
+            ...client,
+            request: (method, params) =>
+              Predicate.isObject(params) && "toolOutput" in params && options.loseAnswer === true
+                ? client.request(method, params).pipe(
+                    Effect.andThen(
+                      Effect.fail(
+                        new CodexError.CodexAppServerRequestError({
+                          code: -32602,
+                          errorMessage: "Undecodable answer",
+                          method,
+                          operation: "decode-payload",
+                        }),
+                      ),
+                    ),
+                  )
+                : client.request(method, params),
+            handleServerNotification: (method, handler) =>
+              client.handleServerNotification(method, (payload) =>
+                handler(payload).pipe(
+                  Effect.ensuring(
+                    Effect.sync(() => {
+                      handled.push(method);
+                    }),
+                  ),
+                ),
+              ),
+          }),
+        );
+        const turnInput = makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make(`${scenario}-attempt`),
+          text: "Fix the build.",
+        });
+        yield* harness.runtime.startTurn(turnInput);
+        const steer = harness.runtime.steerTurn({
+          delivery: "boundary",
+          threadId: harness.threadId,
+          runId: turnInput.runId,
+          providerThread: harness.providerThread,
+          providerTurnId: yield* providerTurnId(userTurnId),
+          message: noticeMessage(turnInput, "wait"),
+        });
+        const handledCount = (method: string) =>
+          handled.filter((candidate) => candidate === method).length;
+        return { harness, turnInput, steer, handledCount };
+      });
+
+    /** Starts a person's turn, then steers a notice into the run that turn belongs to. */
+    const steerNoticeIntoUserTurn = (
+      scenario: string,
+      entries: ReadonlyArray<CodexReplay.CodexAppServerReplayEntry>,
+      onRequest?: (method: string, params: unknown) => Effect.Effect<void>,
+    ) =>
+      Effect.gen(function* () {
+        const { harness, turnInput, steer } = yield* startNoticeScenario(
+          scenario,
+          entries,
+          onRequest === undefined ? {} : { onRequest },
+        );
+        yield* steer;
+        yield* harness.firstTerminal;
+        return { harness, attemptId: turnInput.attemptId };
+      });
+    const noticeReceipts = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>) =>
+      events.flatMap((event) =>
+        event.type === "message.delivery.updated"
+          ? [[event.messageId, event.delivery, event.nativeItemRef?.nativeId]]
+          : [],
+      );
+    const steerDelivery = (exit: Exit.Exit<void, unknown>) => {
+      if (Exit.isSuccess(exit)) return "accepted";
+      if (Cause.hasInterruptsOnly(exit.cause)) return "interrupted";
+      const error = Cause.squash(exit.cause);
+      return error instanceof ProviderAdapter.ProviderAdapterSteerRunError
+        ? error.delivery
+        : "other";
+    };
+
+    it.effect("starts an idle chat's turn with a notice as Nodex tool output", () =>
+      Effect.gen(function* () {
+        const preamble = codexReplayPreamble({
+          nativeThreadId,
+          nativeTurnId: "notice-turn-1",
+          prompt: noticeText,
+        });
+        const start = preamble[5]!;
+        if (start.type !== "expect_outbound" || !Predicate.isObject(start.frame))
+          return yield* Effect.die("Missing start fixture");
+        const frame = start.frame as { readonly params: Record<string, unknown> };
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario: "notice-idle-start",
+            entries: [
+              ...preamble.slice(0, 5),
+              {
+                ...start,
+                frame: {
+                  ...frame,
+                  // The run's full turn configuration, with the notice in place of user input.
+                  params: { ...frame.params, input: [], toolOutput: noticeOutput("delegate_task") },
+                },
+              },
+              noticeResponse(3, "notice-turn-1"),
+              turnStarted("notice-turn-1"),
+              ...recordedNotice("notice-turn-1", "delegate_task"),
+              turnCompleted("notice-turn-1"),
+            ],
+          }),
+        );
+        const turnInput = makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("notice-idle-attempt"),
+          text: noticeText,
+        });
+        yield* harness.runtime.startTurn({
+          ...turnInput,
+          message: noticeMessage(turnInput, "delegated_task"),
+        });
+        yield* harness.firstTerminal;
+
+        assert.deepEqual(
+          harness.terminalEvents().map((event) => [event.providerTurnId, event.status]),
+          [[yield* providerTurnId("notice-turn-1"), "completed"]],
+        );
+        // The chat shows the notice as its message, not as a tool call.
+        assert.lengthOf(projectedNoticeItems(harness.events), 0);
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
+    );
+
+    it.effect("joins a running turn with a notice instead of the person's words", () =>
+      Effect.gen(function* () {
+        const requests: Array<string> = [];
+        const { harness, attemptId } = yield* steerNoticeIntoUserTurn(
+          "notice-join",
+          [
+            steerNotice(4, "wait_for"),
+            noticeResponse(4, "notice-turn-1"),
+            ...recordedNotice("notice-turn-1", "wait_for"),
+            turnCompleted("notice-turn-1"),
+          ],
+          (method) =>
+            Effect.sync(() => {
+              requests.push(method);
+            }),
+        );
+
+        assert.notInclude(requests, "turn/steer");
+        assert.deepEqual(runningTurns(harness.events), [
+          [yield* providerTurnId("notice-turn-1"), attemptId, 1],
+        ]);
+        assert.deepEqual(
+          harness.terminalEvents().map((event) => [event.providerTurnId, event.status]),
+          [[yield* providerTurnId("notice-turn-1"), "completed"]],
+        );
+        assert.lengthOf(projectedNoticeItems(harness.events), 0);
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
+    );
+
+    it.effect.each([
+      ["after", "the joined turn reports its end first"],
+      ["before", "Codex names the new turn first"],
+    ] as const)(
+      "continues the run with the turn a notice starts when its turn ends meanwhile (%s: %s)",
+      ([order]) =>
+        Effect.gen(function* () {
+          const { harness, attemptId } = yield* steerNoticeIntoUserTurn(
+            `notice-successor-${order}`,
+            [
+              steerNotice(4, "wait_for"),
+              ...(order === "after"
+                ? [turnCompleted("notice-turn-1"), noticeResponse(4, "notice-turn-2")]
+                : [noticeResponse(4, "notice-turn-2"), turnCompleted("notice-turn-1")]),
+              turnStarted("notice-turn-2"),
+              ...recordedNotice("notice-turn-2", "wait_for"),
+              turnCompleted("notice-turn-2"),
+            ],
+          );
+
+          // One run, two turns: the notice is never a run of its own or delivered twice.
+          assert.deepEqual(runningTurns(harness.events), [
+            [yield* providerTurnId("notice-turn-1"), attemptId, 1],
+            [yield* providerTurnId("notice-turn-2"), attemptId, 2],
+          ]);
+          assert.deepEqual(
+            harness.terminalEvents().map((event) => [event.providerTurnId, event.status]),
+            [[yield* providerTurnId("notice-turn-2"), "completed"]],
+          );
+        }).pipe(Effect.scoped, Effect.provide(testLayer)),
+    );
+
+    it.effect("stops a turn a notice starts after Stop ended its run", () =>
+      Effect.gen(function* () {
+        const requests: Array<string> = [];
+        const { harness } = yield* steerNoticeIntoUserTurn(
+          "notice-after-stop",
+          [
+            steerNotice(4, "wait_for"),
+            turnCompleted("notice-turn-1", "interrupted"),
+            noticeResponse(4, "notice-turn-2"),
+            ...request(
+              5,
+              "turn/interrupt",
+              { threadId: nativeThreadId, turnId: "notice-turn-2" },
+              {},
+            ),
+          ],
+          (method) =>
+            Effect.sync(() => {
+              requests.push(method);
+            }),
+        );
+        // The notice stays in the conversation; its turn does not work out of sight.
+        yield* awaitUntil(() => requests.includes("turn/interrupt"), "the notice turn to stop");
+
+        assert.deepEqual(
+          harness.terminalEvents().map((event) => [event.providerTurnId, event.status]),
+          [[yield* providerTurnId("notice-turn-1"), "interrupted"]],
+        );
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
+    );
+
+    it.effect.each(["undecodable", "interrupted"] as const)(
+      "continues the run with the turn Codex starts for a notice whose answer was lost (%s)",
+      (lost) =>
+        Effect.gen(function* () {
+          const { harness, turnInput, steer, handledCount } = yield* startNoticeScenario(
+            `notice-lost-answer-${lost}`,
+            [
+              steerNotice(4, "wait_for"),
+              // Repeats the running turn's start once Codex read the notice request.
+              turnStarted("notice-turn-1"),
+              later(1000, noticeResponse(4, "notice-turn-2")),
+              turnCompleted("notice-turn-1"),
+              turnStarted("notice-turn-2"),
+              ...recordedNotice("notice-turn-2", "wait_for"),
+              turnCompleted("notice-turn-2"),
+            ],
+            { loseAnswer: lost === "undecodable" },
+          );
+          const steering = yield* Effect.forkChild(Effect.exit(steer));
+          yield* awaitUntil(() => handledCount("turn/started") === 2, "the notice request");
+          if (lost === "interrupted") yield* Fiber.interrupt(steering);
+          yield* TestClock.adjust("1 second");
+          yield* harness.firstTerminal;
+
+          if (lost === "undecodable")
+            assert.equal(steerDelivery(yield* Fiber.join(steering)), "unknown");
+          // Codex took the notice: the run continues with its turn, which never runs unowned.
+          assert.deepEqual(runningTurns(harness.events), [
+            [yield* providerTurnId("notice-turn-1"), turnInput.attemptId, 1],
+            [yield* providerTurnId("notice-turn-2"), turnInput.attemptId, 2],
+          ]);
+          assert.deepEqual(
+            harness.terminalEvents().map((event) => [event.providerTurnId, event.status]),
+            [[yield* providerTurnId("notice-turn-2"), "completed"]],
+          );
+          assert.deepEqual(noticeReceipts(harness.events), [
+            [MessageId.make("notice-message"), "accepted", "notice-output"],
+          ]);
+        }).pipe(Effect.scoped, Effect.provide(testLayer)),
+    );
+
+    it.effect(
+      "settles the run when Codex starts no turn for a lost notice, and stops a late one",
+      () =>
+        Effect.gen(function* () {
+          const requests: Array<string> = [];
+          const { harness, steer, handledCount } = yield* startNoticeScenario(
+            "notice-lost-answer-late-turn",
+            [
+              steerNotice(4, "wait_for"),
+              noticeResponse(4, "notice-turn-2"),
+              turnCompleted("notice-turn-1"),
+              later(11_000, turnStarted("notice-turn-2")),
+              ...request(
+                5,
+                "turn/interrupt",
+                { threadId: nativeThreadId, turnId: "notice-turn-2" },
+                {},
+              ),
+            ],
+            {
+              loseAnswer: true,
+              onRequest: (method) =>
+                Effect.sync(() => {
+                  requests.push(method);
+                }),
+            },
+          );
+          assert.equal(steerDelivery(yield* Effect.exit(steer)), "unknown");
+          yield* awaitUntil(() => handledCount("turn/completed") === 1, "the joined turn to end");
+          // Codex may still start the notice's turn, so the run waits for it within the grace.
+          yield* TestClock.adjust("9 seconds");
+          assert.lengthOf(harness.terminalEvents(), 0);
+          yield* TestClock.adjust("2 seconds");
+          yield* harness.firstTerminal;
+          yield* awaitUntil(() => requests.includes("turn/interrupt"), "the late turn to stop");
+
+          assert.deepEqual(
+            harness.terminalEvents().map((event) => [event.providerTurnId, event.status]),
+            [[yield* providerTurnId("notice-turn-1"), "completed"]],
+          );
+          assert.lengthOf(runningTurns(harness.events), 1);
+        }).pipe(Effect.scoped, Effect.provide(testLayer)),
+    );
+
+    it.effect(
+      "settles the run when Codex never answers a notice, and stops the turn it names late",
+      () =>
+        Effect.gen(function* () {
+          const requests: Array<string> = [];
+          const { harness, steer, handledCount } = yield* startNoticeScenario(
+            "notice-unanswered",
+            [
+              steerNotice(4, "wait_for"),
+              turnCompleted("notice-turn-1"),
+              later(11_000, noticeResponse(4, "notice-turn-2")),
+              ...request(
+                5,
+                "turn/interrupt",
+                { threadId: nativeThreadId, turnId: "notice-turn-2" },
+                {},
+              ),
+            ],
+            {
+              onRequest: (method) =>
+                Effect.sync(() => {
+                  requests.push(method);
+                }),
+            },
+          );
+          const steering = yield* Effect.forkChild(steer);
+          yield* awaitUntil(() => handledCount("turn/completed") === 1, "the joined turn to end");
+          yield* TestClock.adjust("9 seconds");
+          assert.lengthOf(harness.terminalEvents(), 0);
+          yield* TestClock.adjust("2 seconds");
+          yield* harness.firstTerminal;
+          yield* Fiber.join(steering);
+          yield* awaitUntil(() => requests.includes("turn/interrupt"), "the late turn to stop");
+
+          assert.deepEqual(
+            harness.terminalEvents().map((event) => [event.providerTurnId, event.status]),
+            [[yield* providerTurnId("notice-turn-1"), "completed"]],
+          );
+          assert.lengthOf(runningTurns(harness.events), 1);
+        }).pipe(Effect.scoped, Effect.provide(testLayer)),
+    );
+
+    it.effect(
+      "joins the running turn Codex names by the identity it carries the turn on under",
+      () =>
+        Effect.gen(function* () {
+          const { harness, turnInput, steer } = yield* startNoticeScenario(
+            "notice-continued-turn",
+            [
+              steerNotice(4, "wait_for"),
+              noticeResponse(4, "notice-turn-1"),
+              ...recordedNotice("notice-turn-1", "wait_for"),
+              turnCompleted("notice-turn-1"),
+            ],
+            { userTurnId: "notice-turn-1-berry-display-1" },
+          );
+          yield* steer;
+          // The run settles with its turn, without waiting out the grace for another one.
+          yield* harness.firstTerminal;
+
+          assert.deepEqual(runningTurns(harness.events), [
+            [yield* providerTurnId("notice-turn-1-berry-display-1"), turnInput.attemptId, 1],
+          ]);
+          assert.deepEqual(
+            harness.terminalEvents().map((event) => [event.providerTurnId, event.status]),
+            [[yield* providerTurnId("notice-turn-1-berry-display-1"), "completed"]],
+          );
+        }).pipe(Effect.scoped, Effect.provide(testLayer)),
+    );
+
+    it.effect(
+      "confirms a notice whose answer was lost from its tool output when the chat resumes",
+      () =>
+        Effect.gen(function* () {
+          const { harness, turnInput, steer } = yield* startNoticeScenario(
+            "notice-resume-receipt",
+            [
+              steerNotice(4, "wait_for"),
+              noticeResponse(4, "notice-turn-1"),
+              turnCompleted("notice-turn-1", "interrupted"),
+              {
+                type: "expect_outbound",
+                frame: {
+                  id: 5,
+                  method: "thread/resume",
+                  params: {
+                    threadId: nativeThreadId,
+                    excludeTurns: true,
+                    config: CodexAdapterV2.CODEX_THREAD_CONFIG,
+                  },
+                },
+              },
+              {
+                type: "emit_inbound",
+                frame: { id: 5, result: { thread: { id: nativeThreadId, updatedAt: 1782622450 } } },
+              },
+              {
+                type: "expect_outbound",
+                frame: {
+                  id: 6,
+                  method: "thread/items/list",
+                  params: { threadId: nativeThreadId, limit: 100, sortDirection: "desc" },
+                },
+              },
+              {
+                type: "emit_inbound",
+                frame: {
+                  id: 6,
+                  result: {
+                    nextCursor: null,
+                    backwardsCursor: null,
+                    data: [
+                      {
+                        turnId: "notice-turn-1",
+                        startedAtMs: null,
+                        completedAtMs: null,
+                        item: {
+                          type: "functionCallOutput",
+                          id: "notice-output",
+                          name: "wait_for",
+                          namespace: "nodex",
+                          output: noticeText,
+                        },
+                      },
+                    ],
+                  },
+                },
+              },
+            ],
+            { loseAnswer: true },
+          );
+          assert.equal(steerDelivery(yield* Effect.exit(steer)), "unknown");
+          yield* harness.firstTerminal;
+          assert.lengthOf(noticeReceipts(harness.events), 0);
+          yield* harness.runtime.resumeThread({
+            providerThread: harness.providerThread,
+            threadId: harness.threadId,
+            pendingDeliveries: [noticeMessage(turnInput, "wait")],
+            modelSelection: CODEX_TEST_MODEL_SELECTION,
+            runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+          });
+          yield* awaitUntil(() => noticeReceipts(harness.events).length > 0, "the notice receipt");
+
+          assert.deepEqual(noticeReceipts(harness.events), [
+            [MessageId.make("notice-message"), "accepted", "notice-output"],
+          ]);
+        }).pipe(Effect.scoped, Effect.provide(testLayer)),
+    );
+
+    it.effect(
+      "confirms a notice sent before a restart from its tool output when the chat resumes",
+      () =>
+        Effect.gen(function* () {
+          const recorded = (id: string, output: string) => ({
+            turnId: "notice-turn-1",
+            startedAtMs: null,
+            completedAtMs: null,
+            item: { type: "functionCallOutput", id, name: "wait_for", namespace: "nodex", output },
+          });
+          // A new process: this session never sent the notice, so only the resume input
+          // carries what it reached Codex as.
+          const harness = yield* makeCodexReplayHarness(
+            makeCodexReplayTranscript({
+              scenario: "notice-restart-receipt",
+              entries: [
+                ...userTurn("unused").slice(0, 5),
+                {
+                  type: "expect_outbound",
+                  frame: {
+                    id: 3,
+                    method: "thread/resume",
+                    params: {
+                      threadId: nativeThreadId,
+                      excludeTurns: true,
+                      config: CodexAdapterV2.CODEX_THREAD_CONFIG,
+                    },
+                  },
+                },
+                {
+                  type: "emit_inbound",
+                  frame: {
+                    id: 3,
+                    result: { thread: { id: nativeThreadId, updatedAt: 1782622450 } },
+                  },
+                },
+                {
+                  type: "expect_outbound",
+                  frame: {
+                    id: 4,
+                    method: "thread/items/list",
+                    params: { threadId: nativeThreadId, limit: 100, sortDirection: "desc" },
+                  },
+                },
+                {
+                  type: "emit_inbound",
+                  frame: {
+                    id: 4,
+                    result: {
+                      nextCursor: null,
+                      backwardsCursor: null,
+                      data: [
+                        recorded("earlier-wait-output", "Chat Wait ended: the deploy finished."),
+                        recorded("notice-output", noticeText),
+                      ],
+                    },
+                  },
+                },
+              ],
+            }),
+          );
+          yield* harness.runtime.resumeThread({
+            providerThread: harness.providerThread,
+            threadId: harness.threadId,
+            pendingDeliveries: [
+              {
+                messageId: MessageId.make("notice-message"),
+                text: noticeText,
+                attachments: [],
+                notice: { source: "wait" },
+              },
+            ],
+            modelSelection: CODEX_TEST_MODEL_SELECTION,
+            runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+          });
+          yield* awaitUntil(() => noticeReceipts(harness.events).length > 0, "the notice receipt");
+
+          assert.deepEqual(noticeReceipts(harness.events), [
+            [MessageId.make("notice-message"), "accepted", "notice-output"],
+          ]);
+        }).pipe(Effect.scoped, Effect.provide(testLayer)),
+    );
+
+    it.effect("reconciles a run held for a notice as still running", () =>
+      Effect.gen(function* () {
+        const { harness, turnInput, steer, handledCount } = yield* startNoticeScenario(
+          "notice-held-reconcile",
+          [
+            steerNotice(4, "wait_for"),
+            turnCompleted("notice-turn-1"),
+            {
+              type: "expect_outbound",
+              frame: {
+                id: 5,
+                method: "thread/turns/list",
+                params: {
+                  threadId: nativeThreadId,
+                  limit: 10,
+                  sortDirection: "desc",
+                  itemsView: "full",
+                },
+              },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                id: 5,
+                result: {
+                  data: [makeCodexReplayTurn({ id: "notice-turn-1", status: "completed" })],
+                  nextCursor: null,
+                  backwardsCursor: null,
+                },
+              },
+            },
+            noticeResponse(4, "notice-turn-2"),
+            turnStarted("notice-turn-2"),
+            turnCompleted("notice-turn-2"),
+          ],
+        );
+        const steering = yield* Effect.forkChild(steer);
+        yield* awaitUntil(() => handledCount("turn/completed") === 1, "the joined turn to end");
+        const reconciled = yield* harness.runtime.reconcileTurn!({
+          providerThread: harness.providerThread,
+          providerTurnId: yield* providerTurnId("notice-turn-1"),
+        });
+        // Its turn ended, but the run goes on with the turn Codex starts for the notice.
+        assert.equal(reconciled.status, "active");
+        assert.isFalse(reconciled.events.some((event) => event.type === "turn.terminal"));
+        yield* Fiber.join(steering);
+        yield* harness.firstTerminal;
+
+        assert.deepEqual(runningTurns(harness.events), [
+          [yield* providerTurnId("notice-turn-1"), turnInput.attemptId, 1],
+          [yield* providerTurnId("notice-turn-2"), turnInput.attemptId, 2],
+        ]);
+        assert.deepEqual(
+          harness.terminalEvents().map((event) => [event.providerTurnId, event.status]),
+          [[yield* providerTurnId("notice-turn-2"), "completed"]],
+        );
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
     );
   });
 });
