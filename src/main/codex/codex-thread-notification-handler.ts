@@ -5,6 +5,7 @@ import type {
   DesktopNotificationPayload,
   ThreadNotificationSettings,
 } from "../../shared/types";
+import { isWaitMomentLabel } from "../../shared/chat-wait";
 import { normalizeDesktopNotificationText } from "../../shared/codex-turn-notification";
 import { getMainIntl } from "../i18n/main-intl";
 import { nativeSideChatTabId, runtimeSideChatTabId } from "../../shared/side-chat-tab";
@@ -197,7 +198,14 @@ export const makeCodexThreadNotificationHandler =
             defaultMessage:
               "Nodex couldn't wake this chat after waiting for {condition, select, checks {CI on {subject}} review {a review on {subject}} merge {{subject} to merge} time {the time it chose} other {{subject}}}.",
           },
-          { condition: event.condition, subject: event.label },
+          {
+            // A time Wait labelled in words reads as what it waited for.
+            condition:
+              event.condition === "time" && !isWaitMomentLabel(event.label)
+                ? "other"
+                : event.condition,
+            subject: event.label,
+          },
         ),
       });
       return;

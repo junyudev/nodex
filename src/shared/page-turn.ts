@@ -22,7 +22,7 @@ const actor = z.discriminatedUnion("kind", [
     kind: z.literal("wait"),
     wait_id: z.string(),
     label: z.string(),
-    condition: z.enum(["checks", "review", "merge", "time", "script"]),
+    condition: z.enum(["checks", "review", "merge", "time"]),
   }),
   z.object({ kind: z.literal("none") }),
 ]);

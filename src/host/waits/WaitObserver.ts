@@ -15,7 +15,6 @@ import {
   type PullRequestWaitResponse,
   type WaitReading,
 } from "./pull-request-wait";
-import { ScriptWaits } from "./ScriptWaits";
 
 type Model = components["schemas"];
 export type WaitCondition = Model["WaitCondition"];
@@ -71,7 +70,6 @@ export const make = Effect.gen(function* () {
   const api = yield* GitHubApi;
   const accounts = yield* GitHubAccount;
   const core = yield* CoreModules;
-  const scripts = yield* ScriptWaits;
 
   const readPullRequest = Effect.fn("WaitObserver.readPullRequest")(function* (
     pull: WaitPullRequest,
@@ -144,8 +142,6 @@ export const make = Effect.gen(function* () {
       case "time":
         // The deadline is the time itself; Core ends the Wait when the Host reports it due.
         return { probe: { kind: "pending" }, summary: "Scheduled" } satisfies WaitReading;
-      case "script":
-        return yield* scripts.observe(condition);
     }
   });
   return { observe };

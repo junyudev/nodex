@@ -1088,8 +1088,8 @@ function resolveFollowThread(call: CodexDynamicToolCallView): NodexToolActivity 
   );
 }
 
-/** What a wait is for, in the words the chat's sidebar row and Page use. */
-function waitTarget(call: CodexDynamicToolCallView): string {
+/** What a wait is for, in the words the chat's sidebar row and Page use, once its arguments say. */
+function waitTarget(call: CodexDynamicToolCallView): string | null {
   const args = asRecord(call.arguments);
   const pull = asRecord(args?.pullRequest);
   const url = stringValue(pull, "url");
@@ -1104,21 +1104,22 @@ function waitTarget(call: CodexDynamicToolCallView): string {
       { until: stringValue(pull, "until") ?? "checks", number: number ?? "?" },
     );
   const at = stringValue(args, "at");
-  if (at)
-    return getIntl().formatMessage(
-      { id: "conversation.nodexToolActivity.waitTime", defaultMessage: "{time, time, short}" },
-      { time: Date.parse(at) },
-    );
-  return (
-    stringValue(asRecord(args?.script), "label") ??
-    getIntl().formatMessage({
-      id: "conversation.nodexToolActivity.waitScript",
-      defaultMessage: "a script",
-    })
-  );
+  return at
+    ? getIntl().formatMessage(
+        { id: "conversation.nodexToolActivity.waitTime", defaultMessage: "{time, time, short}" },
+        { time: Date.parse(at) },
+      )
+    : null;
 }
 
 function resolveWaitFor(call: CodexDynamicToolCallView): NodexToolActivity {
+  const target = waitTarget(call);
+  if (target === null)
+    return activity(call, "task", {
+      id: "conversation.nodexToolActivity.wait",
+      defaultMessage:
+        "{phase, select, active {Setting up a wait} failed {Couldn't set up a wait} other {Waiting}}",
+    });
   return activity(
     call,
     "task",
@@ -1127,7 +1128,7 @@ function resolveWaitFor(call: CodexDynamicToolCallView): NodexToolActivity {
       defaultMessage:
         "{phase, select, active {Setting up a wait for} failed {Couldn't wait for} other {Waiting for}}",
     },
-    [text(waitTarget(call))],
+    [text(target)],
   );
 }
 

@@ -2331,8 +2331,8 @@ export interface components {
             readonly held: boolean;
             readonly id: string;
             /**
-             * @description The condition's subject — "PR #374", the Agent's words for a script, or a time — which
-             *     interfaces phrase with the condition kind, such as "Waiting for CI on PR #374".
+             * @description The condition's subject — "PR #374" or a time — which interfaces phrase with the
+             *     condition kind, such as "Waiting for CI on PR #374".
              */
             readonly label: string;
             readonly last_error?: string | null;
@@ -16852,16 +16852,9 @@ export interface components {
             readonly at_ms: number;
             /** @enum {string} */
             readonly kind: "time";
-        } | {
-            readonly command: string;
-            /** Format: int64 */
-            readonly interval_ms: number;
-            /** @enum {string} */
-            readonly kind: "script";
-            readonly working_directory: string;
         };
         /** @enum {string} */
-        readonly WaitConditionKind: "checks" | "review" | "merge" | "time" | "script";
+        readonly WaitConditionKind: "checks" | "review" | "merge" | "time";
         /** @description The condition's state as the Host last saw it, such as "8 of 11 checks finished". */
         readonly WaitObservation: {
             /** Format: int64 */

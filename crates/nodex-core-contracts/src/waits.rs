@@ -29,12 +29,6 @@ pub enum WaitCondition {
     Merge { pull_request: WaitPullRequest },
     /// A moment arrives.
     Time { at_ms: i64 },
-    /// A command the Host runs every interval prints something on stdout and exits 0.
-    Script {
-        command: String,
-        interval_ms: i64,
-        working_directory: String,
-    },
 }
 
 #[derive(
@@ -46,7 +40,6 @@ pub enum WaitConditionKind {
     Review,
     Merge,
     Time,
-    Script,
 }
 
 impl WaitConditionKind {
@@ -56,7 +49,6 @@ impl WaitConditionKind {
             Self::Review => "review",
             Self::Merge => "merge",
             Self::Time => "time",
-            Self::Script => "script",
         }
     }
 }
@@ -68,7 +60,6 @@ impl WaitCondition {
             Self::Review { .. } => WaitConditionKind::Review,
             Self::Merge { .. } => WaitConditionKind::Merge,
             Self::Time { .. } => WaitConditionKind::Time,
-            Self::Script { .. } => WaitConditionKind::Script,
         }
     }
 
@@ -77,7 +68,7 @@ impl WaitCondition {
             Self::Checks { pull_request }
             | Self::Review { pull_request }
             | Self::Merge { pull_request } => Some(pull_request),
-            Self::Time { .. } | Self::Script { .. } => None,
+            Self::Time { .. } => None,
         }
     }
 }
@@ -142,8 +133,8 @@ pub struct ChatWait {
     pub id: String,
     pub session_id: String,
     pub condition: WaitCondition,
-    /// The condition's subject — "PR #374", the Agent's words for a script, or a time — which
-    /// interfaces phrase with the condition kind, such as "Waiting for CI on PR #374".
+    /// The condition's subject — "PR #374" or a time — which interfaces phrase with the
+    /// condition kind, such as "Waiting for CI on PR #374".
     pub label: String,
     pub created_at_ms: i64,
     pub deadline_at_ms: i64,

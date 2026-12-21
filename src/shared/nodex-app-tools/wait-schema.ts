@@ -12,7 +12,7 @@ const withinMinutes = z
   .min(1)
   .max(MAX_WAIT_MINUTES)
   .describe(
-    "Deadline in minutes. Defaults: checks 120, review 1440, merge 10080, script 60. Past it, Nodex wakes you anyway.",
+    "Deadline in minutes. Defaults: checks 120, review 1440, merge 10080. Past it, Nodex wakes you anyway.",
   );
 
 export const waitForSchema = z.union([
@@ -33,32 +33,13 @@ export const waitForSchema = z.union([
     at: z.iso.datetime({ offset: true }).describe("Wake at this time (ISO 8601), within a week."),
     idempotencyKey: idempotencyKeySchema.optional(),
   }),
-  z.strictObject({
-    script: z.strictObject({
-      command: z
-        .string()
-        .regex(/\S/, "Command is empty")
-        .max(4000)
-        .describe(
-          "Shell command run in this chat's folder. Print something and exit 0 when the condition holds; print nothing while it does not; a non-zero exit is a failure.",
-        ),
-      label: z
-        .string()
-        .regex(/\S/, "Label is empty")
-        .max(120)
-        .describe("What you are waiting for, in a few words, such as 'staging deploy healthy'."),
-      everySeconds: z.number().int().min(30).max(3600).optional().describe("Default 60."),
-    }),
-    withinMinutes: withinMinutes.optional(),
-    idempotencyKey: idempotencyKeySchema.optional(),
-  }),
 ]);
 export type WaitForInput = z.infer<typeof waitForSchema>;
 
 export const waitForTool: Tool = {
   name: "wait_for",
   description:
-    "Wait for something that takes minutes or longer, then end your turn. Nodex watches it and wakes this chat exactly once: when it happens, when the deadline passes, or if Nodex can no longer watch it. Use this instead of polling, sleeping or watching inside a turn, and never end a turn promising to check later without a wait. Waiting tells nobody until you finish after the wake; when you need the person, ask instead. Give exactly one of pullRequest (its CI checks, a new review or its merge), at (a time) or script (a command Nodex runs every interval until it prints something; Full access chats only). If CI has already finished, the result returns at once and nothing waits. Fails with the reason when Nodex cannot watch it now.",
+    "Wait for something outside this computer that takes minutes or longer, or for a time that must survive restarts, then end your turn. Give exactly one of pullRequest (its CI checks, a new review or its merge) or at (a time). Nodex watches it and wakes this chat exactly once: when it happens, when the deadline passes, or if Nodex can no longer watch it. Commands, builds, tests and processes on this computer are not waits: run them with your own background tools, which tell you when they end. Use this instead of polling or sleeping, and never end a turn promising to check later without a wait. Waiting tells nobody until you finish after the wake; when you need the person, ask instead. If CI has already finished, the result returns at once and nothing waits. Fails with the reason when Nodex cannot watch it now.",
   inputSchema: toolInputSchema(waitForSchema),
   annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
 };

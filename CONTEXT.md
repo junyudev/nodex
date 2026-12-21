@@ -1183,9 +1183,10 @@ unavailability is distinct from failure. After terminal stages, the most specifi
 
 ### Wait
 
-A Wait is one condition Nodex watches for a chat, registered by its Agent with `wait_for`:
-CI finishing on a pull request's current head, a review, a merge, a time, or a script that
-prints something. The Host observes the condition directly while Core decides every change.
+A Wait is one condition outside the Agent's view that Nodex watches for a chat, registered by
+its Agent with `wait_for`: CI finishing on a pull request's current head, a review, a merge, or a
+time. Work on the Agent's own computer is not a Wait; the Agent watches it with its own
+background tools. The Host observes the condition directly while Core decides every change.
 Every Wait ends by waking its chat exactly once: when the condition is met, when its deadline
 passes (overdue), or when Nodex can no longer observe it (broken). The only endings without a
 wake are cancellation by the chat's Agent or a person who may manage the chat, and the end of

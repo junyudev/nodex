@@ -954,8 +954,9 @@ names one of the moves the Turn already offers, or none:
   call it done.
 - **Settle:** for a reply or failed Turn whose chat only reported progress or answered the
   reader: it asks nothing of them and leaves nothing pending, so the chat and its Turn can
-  [rest](#settle) until the chat asks again. A chat that waits for CI, a review, a time or a
-  script registers a wait and never reaches the Inbox, so a chat that says it is waiting or
+  [rest](#settle) until the chat asks again. A chat that waits for CI, a review or a time
+  registers a wait, and one running work on its own computer is woken by its Agent's background
+  tools; neither reaches the Inbox, so a chat that says it is waiting or
   will check back later has nothing to wake it: Nodex advises Reply instead, asking it to
   check now or to register the wait before it ends its turn. Review, question, approval and
   blocked Turns are never settled.

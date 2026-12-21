@@ -600,6 +600,11 @@ const MIGRATION_STEPS: &[MigrationStep] = &[
         to_revision: 236,
         apply: migrate_v235_to_v236,
     },
+    MigrationStep {
+        from_revision: 236,
+        to_revision: 237,
+        apply: migrate_v236_to_v237,
+    },
 ];
 
 fn resolve_migration_path(
@@ -3027,6 +3032,74 @@ fn migrate_v235_to_v236(
     Ok(())
 }
 
+/// Nodex no longer runs commands for Waits. A command Wait still waiting ends broken with the one
+/// wake a broken Wait gets, so its chat hears why and what to do instead; the Host delivers it as
+/// it delivers any wake. Ended ones stay in their chats' history.
+fn migrate_v236_to_v237(
+    connection: &Connection,
+    context: &MigrationContext,
+) -> Result<(), StoreError> {
+    // A live command Wait's chat shows it on its Page's Turn, which reads the Wait's kind.
+    connection.execute(
+        "INSERT INTO page_turn_dirty(page_id) SELECT active.page_id FROM page_active_chats active
+         WHERE active.session_id IN (SELECT session_id FROM chat_waits WHERE condition_kind='script'
+           AND (state='waiting' OR wake_state IN ('pending','delivering')))
+         ON CONFLICT DO NOTHING",
+        [],
+    )?;
+    let now: i64 = connection.query_row(
+        "SELECT CAST(unixepoch('subsec')*1000 AS INTEGER)",
+        [],
+        |row| row.get(0),
+    )?;
+    let waiting = connection
+        .prepare(
+            "SELECT id,label,json_extract(condition_json,'$.command') FROM chat_waits
+             WHERE condition_kind='script' AND state='waiting' ORDER BY id",
+        )?
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    const REASON: &str = "Nodex no longer runs commands for Waits";
+    for (id, label, command) in &waiting {
+        let body = format!(
+            "Nodex · Can no longer watch {label}\n\n{REASON}. Run this command with your own background tools, which tell you when it ends, or check it yourself:\n{command}"
+        );
+        connection.execute(
+            "UPDATE chat_waits SET state='broken',ended_at_ms=?2,end_reason=?3,wake_message_id=?4,
+               wake_body=?5,wake_body_hash=?6,wake_state='pending',wake_attempts=0,revision=revision+1
+             WHERE id=?1",
+            params![
+                id,
+                now,
+                REASON,
+                crate::domain::identity::stable_uuid_v7("wait-wake", "wake", id),
+                body,
+                crate::document::sha256(body.as_bytes()),
+            ],
+        )?;
+    }
+    connection.execute_batch(include_str!("../../schema/migrations/v236_to_v237.sql"))?;
+    let at = connection.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')", [], |row| {
+        row.get::<_, String>(0)
+    })?;
+    let turns = crate::workspace::page_turn::initialize(connection, "migration:v237", &at)?;
+    crate::workspace::inbox::snooze::retire_episodes(connection, &turns.affected)?;
+    connection.execute(
+        "INSERT INTO core_store_migration_history(source_revision,target_revision,source_schema_fingerprint,target_schema_fingerprint,backup_name,completed_at_unix_ms,evidence_json) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        params![context.source_revision, context.target_revision, context.source_schema_fingerprint,
+            context.target_schema_fingerprint, context.backup_name, context.completed_at_unix_ms,
+            json!({"command_waits_ended": waiting.len()}).to_string()],
+    )?;
+    connection.pragma_update(None, "user_version", context.target_revision)?;
+    Ok(())
+}
+
 fn migrate_v234_to_v235(
     connection: &Connection,
     context: &MigrationContext,
@@ -4846,6 +4919,7 @@ fn rewind_inbox_turn_settlement_to_v232(connection: &Connection) -> Result<(), S
     rewind_tables(
         connection,
         &[
+            include_str!("../../tests/fixtures/rewind-v237-to-v236.sql"),
             include_str!("../../tests/fixtures/rewind-v235-to-v234.sql"),
             include_str!("../../tests/fixtures/rewind-v234-to-v233.sql"),
             include_str!("../../tests/fixtures/rewind-v233-to-v232.sql"),
@@ -5529,8 +5603,12 @@ mod tests {
                 params![initial_board("status"), now],
             )
             .unwrap();
-        connection.pragma_update(None, "user_version", 235).unwrap();
-        validate_schema_identity(&connection, 235).unwrap();
+        with_schema_rebuild_transaction(&mut connection, |c| {
+            c.execute_batch(include_str!("../../tests/fixtures/rewind-v237-to-v236.sql"))?;
+            c.pragma_update(None, "user_version", 235)?;
+            validate_schema_identity(c, 235)
+        })
+        .unwrap();
 
         let prepared = prepare_profile_store(&mut connection, profile.path()).unwrap();
         assert_eq!(prepared.migrated_from_version, Some(235));
@@ -10065,6 +10143,7 @@ mod tests {
         let mut c = open_writer(&profile.path().join("nodex.db")).unwrap();
         prepare_profile_store(&mut c, profile.path()).unwrap();
         with_schema_rebuild_transaction(&mut c, |c| {
+            c.execute_batch(include_str!("../../tests/fixtures/rewind-v237-to-v236.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v235-to-v234.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v234-to-v233.sql"))?;
             c.pragma_update(None, "user_version", 233)?;
@@ -10109,11 +10188,160 @@ mod tests {
     }
 
     #[test]
+    fn command_wait_migration_wakes_each_waiting_chat_once_and_keeps_ended_history() {
+        let profile = tempdir().unwrap();
+        let mut c = open_writer(&profile.path().join("nodex.db")).unwrap();
+        prepare_profile_store(&mut c, profile.path()).unwrap();
+        with_schema_rebuild_transaction(&mut c, |c| {
+            c.execute_batch(include_str!("../../tests/fixtures/rewind-v237-to-v236.sql"))?;
+            c.pragma_update(None, "user_version", 236)?;
+            validate_schema_identity(c, 236)
+        })
+        .unwrap();
+        let script = r#"{"kind":"script","command":"vp run build","interval_ms":60000,"working_directory":"/work"}"#;
+        let checks = r#"{"kind":"checks","pull_request":{"source_id":"github","host":"github.com","repository":"alice/repo","repository_id":"10","number":1,"url":"https://github.com/alice/repo/pull/1"}}"#;
+        c.execute_batch(ONE_SPACE).unwrap();
+        c.execute_batch(
+            "INSERT INTO project_sessions(id,no_thread_fallback_title,created_at,updated_at,activity_at)
+             VALUES('chat','Chat','2026-11-03T00:00:00.000Z','2026-11-03T00:00:00.000Z',1793664000000);",
+        )
+        .unwrap();
+        let wait = |id: &str, condition: &str, label: &str, ended: &str| {
+            c.execute(
+                &format!(
+                    "INSERT INTO chat_waits(id,library_id,session_id,condition_kind,condition_key,condition_json,
+                       label,created_at_ms,deadline_at_ms,state,ended_at_ms,report,wake_message_id,wake_body,
+                       wake_body_hash,wake_state,wake_attempts,wake_receipt)
+                     SELECT ?1,'own-space','chat',json_extract(?2,'$.kind'),json_extract(?2,'$.kind')||':'||?1,?2,
+                       ?3,1000,3601000,{ended}"
+                ),
+                params![id, condition, label],
+            )
+            .unwrap();
+        };
+        wait(
+            "building",
+            script,
+            "the build finishes",
+            "'waiting',NULL,NULL,NULL,NULL,NULL,NULL,0,NULL",
+        );
+        wait(
+            "built",
+            script,
+            "tests pass",
+            &format!(
+                "'met',2000,'The script printed:\nok','built-wake','wake','{}','accepted',1,'{{}}'",
+                "a".repeat(64)
+            ),
+        );
+        wait(
+            "ci",
+            checks,
+            "PR #1",
+            "'waiting',NULL,NULL,NULL,NULL,NULL,NULL,0,NULL",
+        );
+
+        let prepared = prepare_profile_store(&mut c, profile.path()).unwrap();
+        assert_eq!(prepared.migrated_from_version, Some(236));
+        validate_schema_identity(&c, CURRENT_STORE_REVISION).unwrap();
+        let row = |id: &str| {
+            c.query_row(
+                "SELECT condition_kind,condition_json,state,end_reason,wake_message_id,wake_body,
+                   wake_body_hash,wake_state,wake_attempts,revision FROM chat_waits WHERE id=?1",
+                [id],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        serde_json::from_str::<nodex_core_contracts::waits::WaitCondition>(
+                            &r.get::<_, String>(1)?,
+                        )
+                        .expect("a current condition"),
+                        r.get::<_, String>(2)?,
+                        r.get::<_, Option<String>>(3)?,
+                        r.get::<_, Option<String>>(4)?,
+                        r.get::<_, Option<String>>(5)?,
+                        r.get::<_, Option<String>>(6)?,
+                        r.get::<_, Option<String>>(7)?,
+                        r.get::<_, i64>(8)?,
+                        r.get::<_, i64>(9)?,
+                    ))
+                },
+            )
+            .unwrap()
+        };
+        use nodex_core_contracts::waits::{WaitCondition, WaitConditionKind};
+
+        // A waiting command Wait ends broken with the one wake a broken Wait gets.
+        let building = row("building");
+        let body = building.5.clone().unwrap();
+        assert_eq!(
+            (building.0.as_str(), &building.1, building.2.as_str()),
+            ("time", &WaitCondition::Time { at_ms: 3_601_000 }, "broken")
+        );
+        assert_eq!(
+            building.3.as_deref(),
+            Some("Nodex no longer runs commands for Waits")
+        );
+        assert_eq!(
+            building.4,
+            Some(crate::domain::identity::stable_uuid_v7(
+                "wait-wake",
+                "wake",
+                "building"
+            ))
+        );
+        assert!(body.starts_with("Nodex · Can no longer watch the build finishes\n\n"));
+        assert!(body.ends_with("\nvp run build"));
+        assert_eq!(building.6, Some(crate::document::sha256(body.as_bytes())));
+        assert_eq!(
+            (building.7.as_deref(), building.8, building.9),
+            (Some("pending"), 0, 2)
+        );
+
+        // An ended one keeps its history and its settled wake.
+        let built = row("built");
+        assert_eq!(built.1.kind(), WaitConditionKind::Time);
+        assert_eq!(
+            (
+                built.2.as_str(),
+                built.5.as_deref(),
+                built.7.as_deref(),
+                built.9
+            ),
+            ("met", Some("wake"), Some("accepted"), 1)
+        );
+
+        // Other Waits are untouched.
+        let ci = row("ci");
+        assert_eq!(
+            (ci.1.kind(), ci.2.as_str(), ci.7, ci.9),
+            (WaitConditionKind::Checks, "waiting", None, 1)
+        );
+        assert!(
+            c.execute(
+                "UPDATE chat_waits SET condition_kind='script' WHERE id='ci'",
+                []
+            )
+            .is_err(),
+            "v237 holds no command Waits"
+        );
+        let evidence: String = c
+            .query_row(
+                "SELECT evidence_json FROM core_store_migration_history WHERE target_revision=237",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(evidence, r#"{"command_waits_ended":1}"#);
+    }
+
+    #[test]
     fn heartbeat_migration_lets_one_chat_hold_several_active_heartbeats() {
         let profile = tempdir().unwrap();
         let mut c = open_writer(&profile.path().join("nodex.db")).unwrap();
         prepare_profile_store(&mut c, profile.path()).unwrap();
         with_schema_rebuild_transaction(&mut c, |c| {
+            c.execute_batch(include_str!("../../tests/fixtures/rewind-v237-to-v236.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v235-to-v234.sql"))?;
             c.pragma_update(None, "user_version", 234)?;
             validate_schema_identity(c, 234)
@@ -10281,7 +10509,8 @@ mod tests {
                 (232, 233),
                 (233, 234),
                 (234, 235),
-                (235, 236)
+                (235, 236),
+                (236, 237)
             ]
         );
     }
