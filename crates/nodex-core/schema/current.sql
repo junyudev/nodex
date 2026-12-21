@@ -6289,7 +6289,7 @@ CREATE TABLE chat_waits (
   id TEXT PRIMARY KEY CHECK (length(id) BETWEEN 1 AND 512),
   library_id TEXT NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
   session_id TEXT NOT NULL REFERENCES project_sessions(id) ON DELETE CASCADE,
-  condition_kind TEXT NOT NULL CHECK (condition_kind IN ('checks','review','merge','time','script')),
+  condition_kind TEXT NOT NULL CHECK (condition_kind IN ('checks','review','merge','time')),
   condition_key TEXT NOT NULL,
   condition_json TEXT NOT NULL CHECK (json_valid(condition_json)),
   label TEXT NOT NULL CHECK (length(label) BETWEEN 1 AND 200),
@@ -6386,4 +6386,4 @@ BEGIN
   INSERT INTO page_turn_dirty SELECT page_id FROM page_active_chats WHERE session_id = OLD.session_id ON CONFLICT DO NOTHING;
 END;
 
-PRAGMA user_version=236;
+PRAGMA user_version=237;

@@ -1,6 +1,6 @@
 # ADR 0095: A Wait always ends in one wake
 
-- Status: Accepted
+- Status: Accepted; script Waits superseded by [ADR 0096](0096-nodex-reports-only-what-the-agent-cannot-see.md)
 - Date: 2026-12-15
 - Owners: Nodex maintainers
 

@@ -20,6 +20,13 @@ export interface ChatWait {
   readonly summary: string | null;
 }
 
+/**
+ * Whether a time Wait's label is its ISO moment. Any other label is words, such as the subject of a
+ * Wait that watched a command before Waits watched only pull requests and times.
+ */
+export const isWaitMomentLabel = (label: string): boolean =>
+  /^\d{4}-\d{2}-\d{2}T/u.test(label) && Number.isFinite(Date.parse(label));
+
 /** One of a chat's Waits, as its Thread Summary lists it. */
 export interface ChatWaitEntry extends ChatWait {
   /** `waiting`, or how it ended. A live Wait that has ended is waking its chat. */

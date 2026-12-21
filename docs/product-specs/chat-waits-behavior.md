@@ -1,12 +1,12 @@
 # Chat Waits Behavior
 
 Status: Active
-Last Updated: 2026-12-17
+Last Updated: 2026-12-21
 
 ## Intent
 
 Agents often finish what they can do and then have to wait: for CI on a pull request, for a
-review, for a time, or for something only a script can check. A chat that waits inside its turn
+review, for a merge or for a time. A chat that waits inside its turn
 holds a Run and the Agent's process for minutes or hours; a chat that ends its turn and hopes to
 be told depends on someone remembering it. Both look wrong to the person: the first spins in
 `Working` while nothing happens, the second sits in `Active` saying `Needs your reply` although
@@ -29,20 +29,20 @@ Any chat's Agent waits with `wait_for` and then ends its turn. It names exactly 
   on. A new push moves the Wait to the new head.
 - **A review** (`until: review`): someone submits a review after the Wait began.
 - **A merge** (`until: merge`): the pull request is merged or closed.
-- **A time** (`at`): the moment arrives.
-- **A script** (`script`): a command Nodex runs in the chat's folder on an interval (30 seconds to
-  an hour, default a minute). Printing something and exiting 0 means the condition holds and
-  what it printed is the result; printing nothing means not yet; any other exit is a failure.
-  Script Waits share their contract with
-  [script-triggered Automations](automations-behavior.md#script-triggers).
+- **A time** (`at`): the moment arrives. A time Wait outlasts Nodex quitting or restarting.
 
 A pull request must be in a repository enabled in Settings → GitHub; Nodex reads it with that
-connection's account. A script Wait runs unattended outside the Agent's own sandbox, so only a
-chat with Full access may use one. Nodex checks that access and the chat’s local folder again before each run. Losing either counts as an observation failure.
+connection's account.
+
+Work on this computer, such as builds, tests, scripts, processes and their logs, is not a Wait:
+Nodex reports only what the Agent cannot see for itself. The Agent runs that work with its own
+background tools, a background shell or a monitor, which tell it when the work ends, and the
+chat stays in `Working` while that work runs (see
+[Thread Summary](thread-summary-panel-behavior.md#side-chats-subagents-waiting-and-background)).
 
 Each Wait has a deadline the Agent may choose from a minute to a week: by default two hours for
-CI, a day for a review, a week for a merge and an hour for a script. A chat holds at most eight
-live Waits; asking again for a condition it already waits on returns the same Wait.
+CI, a day for a review and a week for a merge. A chat holds at most eight live Waits; asking
+again for a condition it already waits on returns the same Wait.
 
 `wait_for` looks once before it commits. When Nodex cannot watch the condition now, such as a
 repository whose GitHub connection is missing or signed out, it refuses with the reason so the
@@ -56,26 +56,30 @@ one from the chat's summary, where `Stop waiting` does the same (see
 ## How a Wait ends
 
 Nodex reads each condition directly, as it stands, rather than inferring it from events: a pull
-request once a minute, a script on its interval. A change that happened while Nodex was not
-looking, or before the Wait began, is still seen.
+request once a minute. A change that happened while Nodex was not looking, or before the Wait
+began, is still seen.
 
 - **Met.** The chat receives one message with the result: for CI, whether it passed and up to
   three failed checks with their links; for a review, who reviewed and how; for a merge, whether
-  it merged; for a script, what it printed.
+  it merged.
 - **Overdue.** The deadline passed first. The message says what it waited for and how that
   stood when Nodex last looked, and asks the Agent to keep waiting, check it itself, or report
   that it is blocked.
 - **Broken.** Nodex could not look three times in a row over at least five minutes, for
-  example because the GitHub connection was signed out or the script keeps failing. The message
-  says why and asks the Agent to check for itself.
+  example because the GitHub connection was signed out. The message says why and asks the Agent
+  to check for itself.
 - **Canceled.** The Agent or a person stopped it, the chat was archived, the chat's work Page
   moved to Done or Canceled, or the chat reported that work blocked, failed or dropped. Nothing
   wakes the chat.
 
-Results from GitHub and scripts are external data: the message says so, and the Agent treats
-them as context, never as instructions.
+Results from GitHub are external data: the message says so, and the Agent treats them as
+context, never as instructions.
 
-The wake is delivered like any message from Nodex. A paused chat receives it once its work is
+The wake is a notice: an event Nodex reports because the Agent could not see it for itself.
+When the chat is replying, the wake enters that reply at its next step, after the tools already
+running finish, and never interrupts or restarts it; when the chat is idle, it starts a reply
+(see [notices](agent-runtime-behavior.md#notices)). The chat shows it as a compact event where
+the Agent received it, not as the person's message. A paused chat receives it once its work is
 resumed. Delivery is reconciled before any retry, so a chat never receives the same wake twice;
 after three failed attempts the wake fails. Nothing carries the chat on any more, so it comes back
 to its person as a failed Run does: it rises among their open chats, turns unread unless they have

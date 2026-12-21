@@ -1,5 +1,5 @@
 import { defineMessage, getIntl, type MessageDescriptor } from "@/lib/i18n";
-import type { ChatWait } from "../../shared/chat-wait";
+import { isWaitMomentLabel, type ChatWait } from "../../shared/chat-wait";
 
 type WaitWording = Pick<ChatWait, "label" | "condition">;
 
@@ -74,17 +74,12 @@ function wordWait(
   messages: Readonly<Record<keyof typeof PHRASE, MessageDescriptor>>,
 ): string {
   const intl = getIntl();
-  if (wait.condition === "time") {
-    const at = Date.parse(wait.label);
-    if (Number.isFinite(at))
-      return intl.formatMessage(messages.until, { time: formatWaitTime(at) });
-  }
-  return intl.formatMessage(
-    wait.condition === "time" || wait.condition === "script"
-      ? messages.for
-      : messages[wait.condition],
-    { what: wait.label },
-  );
+  if (wait.condition === "time" && isWaitMomentLabel(wait.label))
+    return intl.formatMessage(messages.until, { time: formatWaitTime(Date.parse(wait.label)) });
+  // A time Wait labelled in words rather than a moment reads as what it waited for.
+  return intl.formatMessage(wait.condition === "time" ? messages.for : messages[wait.condition], {
+    what: wait.label,
+  });
 }
 
 /** Today's times read as a time; later ones carry their day. */

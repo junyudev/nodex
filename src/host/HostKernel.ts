@@ -31,7 +31,6 @@ import * as Sources from "./sources/SourceSupervisor";
 import * as ThreadDelivery from "./sources/ThreadDeliveryRuntime";
 import * as NodeServices from "../main/platform/node/NodeServices";
 import * as ScriptProbe from "./scripts/ScriptProbe";
-import * as ScriptWaits from "./waits/ScriptWaits";
 import * as WaitObserver from "./waits/WaitObserver";
 import * as StrandedWakes from "./waits/StrandedWakes";
 import * as Waits from "./waits/WaitRuntime";
@@ -94,16 +93,12 @@ const schedules = maintenance({}).pipe(Layer.provideMerge(scripts));
 const decisions = Layer.merge(Decisions.live, notificationIntents).pipe(
   Layer.provideMerge(schedules),
 );
-/** A Wait observes its condition directly: GitHub through the Source's account, scripts on this Host. */
-const waitObserver = WaitObserver.live.pipe(
-  Layer.provide(ScriptWaits.live),
-  Layer.provide(scriptProbe),
-);
+/** A Wait observes its condition directly: a pull request through its Source's account. */
 export const applications = Layer.mergeAll(
   GitHubSource.live,
   GitHubChannel.live,
   GitHubThreads.live,
-  waitObserver,
+  WaitObserver.live,
 ).pipe(
   Layer.provide(GitHubAccount.live),
   Layer.provide(GitHubPlatform.live),

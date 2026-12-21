@@ -9376,7 +9376,7 @@
           },
           "label": {
             "type": "string",
-            "description": "The condition's subject — \"PR #374\", the Agent's words for a script, or a time — which\ninterfaces phrase with the condition kind, such as \"Waiting for CI on PR #374\"."
+            "description": "The condition's subject — \"PR #374\" or a time — which interfaces phrase with the\ncondition kind, such as \"Waiting for CI on PR #374\"."
           },
           "last_error": {
             "type": [
@@ -71796,34 +71796,6 @@
                 ]
               }
             }
-          },
-          {
-            "type": "object",
-            "description": "A command the Host runs every interval prints something on stdout and exits 0.",
-            "required": [
-              "command",
-              "interval_ms",
-              "working_directory",
-              "kind"
-            ],
-            "properties": {
-              "command": {
-                "type": "string"
-              },
-              "interval_ms": {
-                "type": "integer",
-                "format": "int64"
-              },
-              "kind": {
-                "type": "string",
-                "enum": [
-                  "script"
-                ]
-              },
-              "working_directory": {
-                "type": "string"
-              }
-            }
           }
         ],
         "description": "What a Wait waits for."
@@ -71834,8 +71806,7 @@
           "checks",
           "review",
           "merge",
-          "time",
-          "script"
+          "time"
         ]
       },
       "WaitObservation": {

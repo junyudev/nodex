@@ -188,8 +188,9 @@ turn. A Wait watches one condition:
 - **A review**: a review submitted after the Wait began.
 - **A merge**: the pull request is merged or closed.
 - **A time** arrives.
-- **A script**: a command Nodex runs every interval prints something and exits 0. Nothing
-  printed means not yet; a non-zero exit is a failed observation.
+
+Work on the Agent's own computer is not a Wait: the Agent watches it with its own background
+tools.
 
 Nodex observes the condition itself, reading the pull request with its Source's account; it
 never waits for repository polling. `wait_for` observes once before it registers, so a
@@ -208,7 +209,7 @@ Nodex · Still waiting after 2 h: CI on PR #374
 Nodex · Can no longer watch CI on PR #374
 ```
 
-followed by what Nodex saw. Text from GitHub or a script is marked as untrusted data, and an
+followed by what Nodex saw. Text from GitHub is marked as untrusted data, and an
 overdue or broken Wait ends with the next step: keep waiting with `wait_for`, check it
 yourself, or report blocked. A wake keeps one message identity and body, honors the chat's
 holds, and waits until the chat has an Agent to wake. After three failed deliveries the wake

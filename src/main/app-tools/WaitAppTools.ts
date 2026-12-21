@@ -13,8 +13,6 @@ import { CoreModules } from "../core-runtime/CoreModules";
 import { CoreAuthority } from "../core-runtime/CoreAuthority";
 import { CoreApplicationAgent } from "../core-runtime/CoreApplicationAgent";
 import { CodexTurnAuthority } from "../codex-application/CodexTurnAuthority";
-import { AgentRuntimeApplication } from "../agent-runtime/AgentRuntimeApplication";
-import { scriptWaitFolder } from "../../host/waits/ScriptWaits";
 import { toCoreAgentTurnProvenance } from "../core-client/core-agent-execution-authorization";
 import { captureAppToolAuthority, type AppToolCaller } from "./AppToolCaller";
 import { make as makeOperation } from "./AppToolOperation";
@@ -28,7 +26,7 @@ type WaitCondition = Model["WaitCondition"];
 const MINUTE = 60_000;
 /** A settled CI result older than this needs no Wait: it is not going to change by itself. */
 const SETTLED_RESULT_AGE_MS = 60_000;
-const DEFAULT_MINUTES = { checks: 120, review: 1440, merge: 10080, script: 60 } as const;
+const DEFAULT_MINUTES = { checks: 120, review: 1440, merge: 10080 } as const;
 
 const PULL_REQUEST_PATH = /^\/([^/]+)\/([^/]+)\/pull\/([1-9][0-9]*)\/?$/;
 
@@ -43,8 +41,6 @@ function waitSentence(condition: WaitCondition, label: string) {
       return `${label} to merge`;
     case "time":
       return `until ${label}`;
-    case "script":
-      return label;
   }
 }
 
@@ -64,14 +60,9 @@ export const makeWithCapture = (
     const core = yield* CoreModules;
     const identity = yield* CoreAuthority;
     const observer = yield* WaitObserver;
-    const runtime = yield* AgentRuntimeApplication;
     const admit = yield* makeOperation;
 
-    const resolve = Effect.fn("WaitAppTools.resolve")(function* (
-      input: WaitForInput,
-      sessionId: string,
-      now: number,
-    ) {
+    const resolve = Effect.fn("WaitAppTools.resolve")(function* (input: WaitForInput, now: number) {
       if ("pullRequest" in input) {
         const url = URL.canParse(input.pullRequest.url) ? new URL(input.pullRequest.url) : null;
         const match = url ? PULL_REQUEST_PATH.exec(url.pathname) : null;
@@ -121,40 +112,18 @@ export const makeWithCapture = (
           minutes: input.withinMinutes ?? DEFAULT_MINUTES[until],
         } satisfies Resolved;
       }
-      if ("at" in input) {
-        const at = Date.parse(input.at);
-        if (!(at >= now + MINUTE) || at > now + 7 * 24 * 60 * MINUTE)
-          return {
-            ok: false,
-            code: "invalid_input",
-            message: "Choose a time at least a minute away and within a week.",
-          } satisfies Resolved;
-        return {
-          ok: true,
-          condition: { kind: "time", at_ms: at },
-          label: new Date(at).toISOString(),
-          minutes: (at - now) / MINUTE,
-        } satisfies Resolved;
-      }
-      // Scripts run unattended, outside the Agent's own sandbox: only where the person already
-      // lets this chat run commands without one.
-      const folder = yield* scriptWaitFolder(runtime, sessionId);
-      if (!folder)
+      const at = Date.parse(input.at);
+      if (!(at >= now + MINUTE) || at > now + 7 * 24 * 60 * MINUTE)
         return {
           ok: false,
-          code: "full_access_required",
-          message: "Script waits need Full access and a folder on this Host.",
+          code: "invalid_input",
+          message: "Choose a time at least a minute away and within a week.",
         } satisfies Resolved;
       return {
         ok: true,
-        condition: {
-          kind: "script",
-          command: input.script.command,
-          interval_ms: (input.script.everySeconds ?? 60) * 1000,
-          working_directory: folder,
-        },
-        label: input.script.label.trim(),
-        minutes: input.withinMinutes ?? DEFAULT_MINUTES.script,
+        condition: { kind: "time", at_ms: at },
+        label: new Date(at).toISOString(),
+        minutes: (at - now) / MINUTE,
       } satisfies Resolved;
     });
 
@@ -167,7 +136,7 @@ export const makeWithCapture = (
         const operation = yield* admit(input, authority, identity.identity.profileId, parsed.data);
         if (!operation.success) return operation.result;
         const now = yield* Clock.currentTimeMillis;
-        const resolved = yield* resolve(parsed.data, authority.runtime.sessionId, now);
+        const resolved = yield* resolve(parsed.data, now);
         if (!resolved.ok) return toolFailure(resolved.code, resolved.message);
         // Honest acceptance: look once now. A Wait Nodex cannot watch is refused with the reason.
         const reading = yield* observer.observe(resolved.condition, now);
