@@ -145,8 +145,9 @@ test("Filter and Sort authoring stays inline, typed, draggable, and personally s
       await createRail.getByLabel("Name", { exact: true }).fill("Empty rules");
       await createRail.getByRole("button", { name: "Create view", exact: true }).click();
       await expect(page.getByRole("tab", { name: "Empty rules", exact: true })).toBeVisible();
-      const closeSettings = createRail.getByRole("button", { name: "Close settings", exact: true });
-      if (await closeSettings.isVisible()) await closeSettings.click();
+      // The New view route outlives the View it created, so the rail reopens once that View loads.
+      await createRail.getByRole("button", { name: "Close settings", exact: true }).click();
+      await expect(createRail).toHaveCount(0);
 
       const ruleBar = page.getByTestId("database-view-rules-bar");
       await expect(ruleBar).toHaveCount(0);
