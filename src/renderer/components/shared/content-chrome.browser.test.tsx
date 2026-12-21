@@ -98,7 +98,7 @@ describe("content issues control", () => {
   }
 
   test("ordinary save progress stays local and never moves the content", async () => {
-    let activity = { pending: 0, acknowledged: 0, unknown: 0 };
+    let activity = { pending: 0, acknowledged: 0, awaitingView: 0, unknown: 0 };
     const listeners = new Set<() => void>();
     const source = {
       getActivity: () => activity,
@@ -123,19 +123,25 @@ describe("content issues control", () => {
     try {
       expect(view.queryByRole("button", { name: "Content issues" })).toBeNull();
       await act(async () => {
-        activity = { pending: 1, acknowledged: 0, unknown: 0 };
+        activity = { pending: 1, acknowledged: 0, awaitingView: 0, unknown: 0 };
         listeners.forEach((listener) => listener());
       });
       expect(view.queryByRole("status")).toBeNull();
       await waitFor(() => expect(view.getByRole("status").textContent).toBe("Saving…"));
       await act(async () => {
-        activity = { pending: 0, acknowledged: 1, unknown: 0 };
+        activity = { pending: 0, acknowledged: 1, awaitingView: 1, unknown: 0 };
         listeners.forEach((listener) => listener());
       });
       expect(view.getByRole("status").textContent).toBe("Changes saved. Updating view…");
+      // An acknowledged edit the View already presents needs no catch-up status.
+      await act(async () => {
+        activity = { pending: 0, acknowledged: 1, awaitingView: 0, unknown: 0 };
+        listeners.forEach((listener) => listener());
+      });
+      expect(view.queryByRole("status")).toBeNull();
       expect(content.getBoundingClientRect().toJSON()).toEqual(original);
       await act(async () => {
-        activity = { pending: 0, acknowledged: 0, unknown: 0 };
+        activity = { pending: 0, acknowledged: 0, awaitingView: 0, unknown: 0 };
         listeners.forEach((listener) => listener());
       });
       expect(view.queryByRole("status")).toBeNull();

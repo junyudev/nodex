@@ -157,6 +157,47 @@ export const groupScopeKeyForPath = (groupKey: string | null, subgroupKey: strin
     ? groupScopeKeyForColumn(groupKey)
     : `${groupScopeKeyForColumn(groupKey)}/sub:${JSON.stringify(subgroupKey)}`;
 
+/**
+ * Group totals for the rows a surface presents. Core counts its canonical
+ * rows, so a Page presented in another group, or already out of the View,
+ * moves the totals with it: column counts, empty-column collapse and "Show
+ * more" stay true to what is on screen.
+ */
+export const presentDatabaseGroupPagination = <
+  Group extends { readonly loadedRows: number; readonly totalRows: number | null },
+>(
+  pagination: ReadonlyMap<string, Group>,
+  canonicalRows: readonly DataSourcePageRowV2[],
+  presentedRows: readonly DataSourcePageRowV2[],
+): ReadonlyMap<string, Group> => {
+  if (canonicalRows === presentedRows) return pagination;
+  const deltas = new Map<string, number>();
+  const count = (rows: readonly DataSourcePageRowV2[], step: 1 | -1) => {
+    for (const row of rows) {
+      const scopeKey = groupScopeKeyForPath(row.effectiveGroupKey, row.effectiveSubgroupKey);
+      deltas.set(scopeKey, (deltas.get(scopeKey) ?? 0) + step);
+    }
+  };
+  count(canonicalRows, -1);
+  count(presentedRows, 1);
+  if ([...deltas.values()].every((delta) => delta === 0)) return pagination;
+  return new Map(
+    [...pagination].map(([scopeKey, group]) => {
+      const delta = deltas.get(scopeKey) ?? 0;
+      return [
+        scopeKey,
+        delta === 0
+          ? group
+          : {
+              ...group,
+              loadedRows: Math.max(0, group.loadedRows + delta),
+              totalRows: group.totalRows === null ? null : Math.max(0, group.totalRows + delta),
+            },
+      ] as const;
+    }),
+  );
+};
+
 export interface DatabaseViewRenderColumn {
   readonly id: string;
   readonly groupKey: string | null;

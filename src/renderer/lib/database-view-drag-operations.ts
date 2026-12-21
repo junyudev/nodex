@@ -134,11 +134,12 @@ export const compileDatabaseViewBoardDropProjection = (
     );
   };
   const conflictKeys = projection.pageIds.map((pageId) => `page:${pageId}:position`);
-  if ((!projection.target.beforePageId && options.targetComplete !== true) || !hasEvidence(model))
-    return { apply: (canonical) => canonical, conflictKeys, predictable: false };
+  if (!hasEvidence(model)) return { apply: (canonical) => canonical, conflictKeys, proof: "read" };
   return {
     conflictKeys,
-    predictable: true,
+    // An append to a group with unloaded rows has no visible tail to prove.
+    // It still presents at the loaded tail until the covering read places it.
+    proof: projection.target.beforePageId || options.targetComplete === true ? "exact" : "read",
     acknowledge: (receipt) => {
       committedRevisions = receipt.committedRevisions;
     },

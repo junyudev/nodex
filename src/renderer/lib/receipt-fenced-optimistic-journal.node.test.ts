@@ -114,6 +114,24 @@ describe("receipt-fenced optimistic journal", () => {
     expect(journal.getActivity().acknowledged).toBe(0);
   });
 
+  test("only acknowledged intent the presentation cannot show waits for the View", async () => {
+    const journal = createJournal();
+    const command = {
+      apply: (model: number) => model,
+      runRemote: async () => cursor,
+      getCommitCursor: (result: typeof cursor) => result,
+      isCommitMaterialized: () => false,
+    };
+    await journal.run({ ...command, conflictKeys: ["shown"], presented: true });
+    await journal.run({ ...command, conflictKeys: ["hidden"] });
+    expect(journal.getActivity()).toEqual({
+      pending: 0,
+      unknown: 0,
+      acknowledged: 2,
+      awaitingView: 1,
+    });
+  });
+
   test("raw canonical proof cannot settle while another visible overlay hides the result", async () => {
     const journal = createJournal();
     await journal.run({
@@ -143,7 +161,12 @@ describe("receipt-fenced optimistic journal", () => {
       refresh: () => repair.promise,
     });
     expect((await first).ok).toBe(true);
-    expect(journal.getActivity()).toEqual({ pending: 0, unknown: 0, acknowledged: 1 });
+    expect(journal.getActivity()).toEqual({
+      pending: 0,
+      unknown: 0,
+      acknowledged: 1,
+      awaitingView: 1,
+    });
     const second = journal.run({
       conflictKeys: ["b"],
       apply: () => 2,
@@ -254,7 +277,12 @@ describe("receipt-fenced optimistic journal", () => {
     expect(retry.opId).toBe(first.opId);
     expect(retry.superseded).toBe(false);
     expect(journal.project(0, cursor)).toEqual({ model: 1, renderToken: null });
-    expect(journal.getActivity()).toEqual({ pending: 0, unknown: 0, acknowledged: 1 });
+    expect(journal.getActivity()).toEqual({
+      pending: 0,
+      unknown: 0,
+      acknowledged: 1,
+      awaitingView: 1,
+    });
     const rendered = journal.project(1, cursor);
     journal.markRendered(rendered.renderToken!);
     expect(journal.getActivity().acknowledged).toBe(0);
@@ -299,7 +327,12 @@ describe("receipt-fenced optimistic journal", () => {
     expect(journal.discard("missing")).toBe(false);
     expect(journal.discard("unknown")).toBe(true);
     expect(journal.project(0, cursor).model).toBe(2);
-    expect(journal.getActivity()).toEqual({ pending: 1, unknown: 0, acknowledged: 0 });
+    expect(journal.getActivity()).toEqual({
+      pending: 1,
+      unknown: 0,
+      acknowledged: 0,
+      awaitingView: 0,
+    });
     remote.resolve(2);
     expect((await pending).ok).toBe(true);
   });

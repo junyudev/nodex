@@ -186,6 +186,15 @@ action and product semantics.
   a render acknowledgement: keep the overlay until the subscribed React owner
   has committed props that contain the result, and fence settlement by operation
   identity so an older completion cannot clear newer intent.
+- Present a local edit in the frame that admits it. When a bounded projection
+  cannot prove where Core will place the result, as with filters, sorts,
+  grouping, or unloaded rows, present it provisionally rather than withholding
+  it, and let the first canonical read covering the receipt replace it; reserve
+  identity proof for transforms whose post-image cannot move rows. Surface a
+  pending status only for acknowledged intent the presentation could not show.
+  Keep a control enabled while its own edit is pending and chain the next edit
+  from the owner's acknowledged revisions; Core's revision fence still rejects
+  edits built over someone else's write.
 - When history owns submission, presentation observes the admitted command handle
   through exact-attempt recovery. An initial unknown result is not terminal.
   Source and target projections maintain independent receipt/render fences via

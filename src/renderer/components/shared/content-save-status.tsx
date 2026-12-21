@@ -7,14 +7,17 @@ interface ContentSaveStatusSource {
   subscribe(listener: () => void): () => void;
 }
 
-/** Local projection progress stays beside its content without shifting the editor or View. */
+/**
+ * Local projection progress stays beside its content without shifting the editor or View.
+ * An acknowledged edit the View already presents is silent while canonical repair catches up.
+ */
 export function ContentSaveStatus({ source }: { readonly source: ContentSaveStatusSource }) {
   const intl = useIntl();
   const phase = useSyncExternalStore(source.subscribe, () => {
     const activity = source.getActivity();
     if (activity.unknown > 0) return "unconfirmed";
     if (activity.pending > 0) return "saving";
-    if (activity.acknowledged > 0) return "updating";
+    if (activity.awaitingView > 0) return "updating";
     return "idle";
   });
   const active = phase !== "idle";

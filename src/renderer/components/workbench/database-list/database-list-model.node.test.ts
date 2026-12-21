@@ -4,7 +4,10 @@ import type {
   DatabaseViewRenderColumn,
   DatabaseViewRenderRow,
 } from "@/lib/database-view-render-model";
+import type { DataSourcePageRowV2 } from "../../../../shared/database-module-v2";
+import type { DatabaseListProjectionRowSnapshot } from "../../../../shared/database-views";
 import {
+  applyDatabaseListValueEcho,
   applyOptimisticDatabaseListDrop,
   buildDatabaseListProjection,
   captureDatabaseListScrollAnchor,
@@ -13,6 +16,7 @@ import {
   databaseListScrollTopForOccurrence,
   databaseListMountedActiveOccurrenceKey,
   databaseListGroupKey,
+  databaseListRowIdentities,
   emptyDatabaseListSelection,
   moveDatabaseListActiveOccurrence,
   isDatabaseListOccurrenceSelected,
@@ -23,6 +27,8 @@ import {
   resolveDatabaseListAuthority,
   syncDatabaseListSelection,
   type DatabaseListPageRow,
+  type DatabaseListProjectionRow,
+  type DatabaseListValueEchoContext,
 } from "./database-list-model";
 
 const row = (
@@ -359,6 +365,141 @@ describe("Database List projection", () => {
   });
 });
 
+describe("Database List value echo", () => {
+  const source = (pageId: string, status: string, rankKey: string) =>
+    ({
+      page: { pageId },
+      membership: { membershipId: pageId },
+      position: { rankKey, revision: 1 },
+      values: { status: { propertyId: "status", valueType: "select", value: status, revision: 3 } },
+      effectiveGroupKey: status,
+      effectiveSubgroupKey: null,
+    }) as unknown as DataSourcePageRowV2;
+  const group = (groupKey: string, totalRows: number, collapsed = false) =>
+    ({
+      kind: "group",
+      key: `group:${groupKey}`,
+      groupKey,
+      label: groupKey,
+      totalRows,
+      collapsed,
+      height: 38,
+    }) as const;
+  const page = (pageId: string, groupKey: string, input: Partial<DatabaseListPageRow> = {}) => ({
+    ...listPage({ key: pageId, pageId, groupKey, depth: 0 }),
+    ...input,
+  });
+  const snapshot = (row: DataSourcePageRowV2): DatabaseListProjectionRowSnapshot =>
+    ({ kind: "page", occurrenceKey: row.page.pageId, row }) as DatabaseListProjectionRowSnapshot;
+  const context: DatabaseListValueEchoContext = {
+    properties: [{ propertyId: "status", valueType: "select" }] as never,
+    groupPropertyId: "status",
+    subgroupPropertyId: null,
+    manualDirection: "asc",
+    rules: { propertyFilters: [], advancedFilter: null, sorts: [] },
+    projectRow: (sourceRow) =>
+      row(sourceRow.page.pageId, { status: sourceRow.values.status?.value as never }),
+  };
+  const setStatus = (pageId: string, status: string) => ({
+    pageId,
+    propertyId: "status",
+    next: () => status,
+  });
+  const shape = (rows: readonly DatabaseListProjectionRow[]) =>
+    rows.map((item) =>
+      item.kind === "page"
+        ? [item.pageId, item.groupKey, item.row.status ?? null]
+        : [item.key, item.kind === "group" ? item.totalRows : null],
+    );
+  const receiptRows = [
+    snapshot(source("a", "todo", "1")),
+    snapshot(source("b", "todo", "3")),
+    snapshot(source("c", "done", "2")),
+    snapshot(source("d", "done", "4")),
+  ];
+
+  test("moves a leaf root into its new group by rank and keeps counts in step", () => {
+    const rows = [
+      group("todo", 2),
+      page("a", "todo"),
+      page("b", "todo"),
+      group("done", 2),
+      page("c", "done"),
+      page("d", "done"),
+    ];
+    const echoed = applyDatabaseListValueEcho({
+      rows,
+      receiptRows,
+      echoes: [setStatus("b", "done")],
+      context,
+    });
+    expect(shape(echoed.rows)).toEqual([
+      ["group:todo", 1],
+      ["a", "todo", null],
+      ["group:done", 3],
+      ["c", "done", null],
+      ["b", "done", "done"],
+      ["d", "done", null],
+    ]);
+    const moved = echoed.receiptRows.find(
+      (item) => item.kind === "page" && item.row.page.pageId === "b",
+    );
+    expect(moved?.kind === "page" && moved.row.values.status).toMatchObject({
+      value: "done",
+      revision: 3,
+    });
+    expect(moved?.kind === "page" && moved.row.effectiveGroupKey).toBe("done");
+  });
+
+  test("patches structural occurrences in place and hides moves into a collapsed group", () => {
+    const parent = page("a", "todo", { hasChildren: true, subtreeOccurrenceCount: 2 });
+    const rows = [group("todo", 2), parent, page("b", "todo"), group("done", 2, true)];
+    const echoed = applyDatabaseListValueEcho({
+      rows,
+      receiptRows,
+      echoes: [setStatus("a", "done"), setStatus("b", "done")],
+      context,
+    });
+    expect(shape(echoed.rows)).toEqual([
+      ["group:todo", 1],
+      ["a", "todo", "done"],
+      ["group:done", 3],
+    ]);
+  });
+
+  test("a leaf root the edit filters out leaves at once, while a parent waits for Core", () => {
+    const rules: DatabaseListValueEchoContext["rules"] = {
+      propertyFilters: [],
+      advancedFilter: {
+        kind: "group",
+        operator: "and",
+        children: [
+          { kind: "clause", propertyId: "status", operator: "select_is_not", value: "done" },
+        ],
+      },
+      sorts: [],
+    };
+    const parent = page("a", "todo", { hasChildren: true, subtreeOccurrenceCount: 2 });
+    const echoed = applyDatabaseListValueEcho({
+      rows: [group("todo", 2), parent, page("b", "todo"), group("done", 0)],
+      receiptRows,
+      echoes: [setStatus("a", "done"), setStatus("b", "done")],
+      context: { ...context, rules },
+    });
+    expect(shape(echoed.rows)).toEqual([
+      ["group:todo", 1],
+      ["a", "todo", "done"],
+      ["group:done", 0],
+    ]);
+  });
+
+  test("is an identity once canonical rows carry the value", () => {
+    const rows = [group("todo", 2), page("a", "todo"), page("b", "todo")];
+    const input = { rows, receiptRows, echoes: [setStatus("a", "todo")], context };
+    expect(applyDatabaseListValueEcho(input)).toBe(input);
+  });
+});
+
 describe("Database List occurrence selection", () => {
   const projection = buildDatabaseListProjection({
     columns: [column([row("one"), row("two"), row("three")])],
@@ -443,6 +584,44 @@ describe("Database List occurrence selection", () => {
     };
 
     expect(syncDatabaseListSelection(state, [...projection], projection)).toBe(state);
+  });
+
+  test("a regrouped Page keeps its row identity and selection under Core's new occurrence key", () => {
+    // Core keys an occurrence by its group path: the edited Page returns from
+    // the covering read under a new key in its new group.
+    const echoed = [
+      listPage({ key: "ITEM_doing/edited", pageId: "edited", groupKey: "review", depth: 0 }),
+      listPage({ key: "ITEM_review/other", pageId: "other", groupKey: "review", depth: 0 }),
+      listPage({ key: "ITEM_a/shared", pageId: "shared", groupKey: "a", depth: 0 }),
+      listPage({ key: "ITEM_b/shared", pageId: "shared", groupKey: "b", depth: 0 }),
+    ];
+    const canonical = [
+      listPage({ key: "ITEM_review/edited", pageId: "edited", groupKey: "review", depth: 0 }),
+      echoed[1]!,
+      listPage({ key: "ITEM_c/shared", pageId: "shared", groupKey: "c", depth: 0 }),
+      echoed[3]!,
+    ];
+    const identity = (rows: readonly DatabaseListProjectionRow[], key: string) =>
+      databaseListRowIdentities(rows).get(key);
+
+    expect(identity(echoed, "ITEM_doing/edited")).toBe(identity(canonical, "ITEM_review/edited"));
+    // A Page shown more than once keeps per-occurrence identities.
+    expect(identity(canonical, "ITEM_c/shared")).toBe("ITEM_c/shared");
+
+    const synced = syncDatabaseListSelection(
+      {
+        selectedOccurrenceKeys: new Set(["ITEM_doing/edited", "ITEM_a/shared"]),
+        allMatching: false,
+        excludedOccurrenceKeys: new Set<string>(),
+        anchorOccurrenceKey: "ITEM_doing/edited",
+        activeOccurrenceKey: "ITEM_doing/edited",
+      },
+      canonical,
+      echoed,
+    );
+    expect(synced.selectedOccurrenceKeys).toEqual(new Set(["ITEM_review/edited"]));
+    expect(synced.anchorOccurrenceKey).toBe("ITEM_review/edited");
+    expect(synced.activeOccurrenceKey).toBe("ITEM_review/edited");
   });
 });
 

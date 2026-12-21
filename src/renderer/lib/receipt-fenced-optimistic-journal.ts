@@ -9,6 +9,8 @@ export interface ReceiptOptimisticActivity {
   readonly pending: number;
   readonly unknown: number;
   readonly acknowledged: number;
+  /** Acknowledged intent the owner's presentation cannot show before canonical repair. */
+  readonly awaitingView: number;
 }
 
 export interface ReceiptOptimisticMutationResult<T> {
@@ -24,6 +26,11 @@ export interface ReceiptOptimisticCommand<Model, Result> {
   readonly operationIdentity?: string;
   readonly conflictKeys: readonly string[];
   readonly apply: (model: Model) => Model;
+  /**
+   * Whether `apply` presents this intent before canonical materialization. A
+   * presented intent needs no "updating" status once acknowledged.
+   */
+  readonly presented?: boolean;
   readonly runRemote: () => Promise<Result>;
   readonly getCommitCursor?: (result: Result) => ReceiptProjectionCursor | null | undefined;
   readonly isCommitMaterialized?: (canonical: Model, result: Result) => boolean;
@@ -49,6 +56,7 @@ interface Entry<Model> {
   readonly operationIdentity: string | undefined;
   readonly conflictKeys: readonly string[];
   readonly apply: (model: Model) => Model;
+  readonly presented: boolean;
   readonly trace: ((event: RendererCausalTraceEventInput) => void) | undefined;
   readonly receiptProof: (result: unknown) => {
     readonly cursor: ReceiptProjectionCursor | null;
@@ -83,10 +91,12 @@ export class ReceiptFencedOptimisticJournal<Model> {
   ) {}
 
   getActivity(): ReceiptOptimisticActivity {
+    const acknowledged = this.entries.filter((entry) => entry.phase === "acknowledged");
     return {
       pending: this.entries.filter((entry) => entry.phase === "pending").length,
       unknown: this.entries.filter((entry) => entry.phase === "unknown").length,
-      acknowledged: this.entries.filter((entry) => entry.phase === "acknowledged").length,
+      acknowledged: acknowledged.length,
+      awaitingView: acknowledged.filter((entry) => !entry.presented).length,
     };
   }
 
@@ -105,6 +115,7 @@ export class ReceiptFencedOptimisticJournal<Model> {
     this.supersede(input.conflictKeys);
     this.entries.push({
       ...input,
+      presented: true,
       opId: this.nextId++,
       operationIdentity: undefined,
       trace: undefined,
@@ -129,6 +140,7 @@ export class ReceiptFencedOptimisticJournal<Model> {
     if (!retained) this.supersede(command.conflictKeys);
     const entry: Entry<Model> = retained ?? {
       ...command,
+      presented: command.presented ?? false,
       operationIdentity: command.operationIdentity,
       trace: command.trace,
       // An operation identity fixes its result type and interpretation. A retry

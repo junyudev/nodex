@@ -456,7 +456,7 @@ class BoardProjectStore {
     hasMore: false,
     error: null,
     pendingMutationCount: 0,
-    mutationActivity: { pending: 0, unknown: 0, acknowledged: 0 },
+    mutationActivity: { pending: 0, unknown: 0, acknowledged: 0, awaitingView: 0 },
     lastMutationError: null,
     materializationRenderToken: null,
     groupPagination: new Map(),
@@ -646,7 +646,7 @@ class BoardProjectStore {
       hasMore: false,
       error: null,
       pendingMutationCount: 0,
-      mutationActivity: { pending: 0, unknown: 0, acknowledged: 0 },
+      mutationActivity: { pending: 0, unknown: 0, acknowledged: 0, awaitingView: 0 },
       lastMutationError: null,
       materializationRenderToken: null,
       groupPagination: new Map(),
@@ -1680,6 +1680,7 @@ class BoardProjectStore {
       previous.pendingMutationCount === next.pendingMutationCount &&
       previous.mutationActivity.unknown === next.mutationActivity.unknown &&
       previous.mutationActivity.acknowledged === next.mutationActivity.acknowledged &&
+      previous.mutationActivity.awaitingView === next.mutationActivity.awaitingView &&
       previous.lastMutationError === next.lastMutationError &&
       previous.materializationRenderToken === next.materializationRenderToken &&
       previous.totalRows === next.totalRows &&

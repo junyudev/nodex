@@ -4,8 +4,18 @@ import type {
   DatabaseViewRenderRow,
 } from "@/lib/database-view-render-model";
 import { projectDataSourcePageRowToDatabaseViewRenderRow } from "@/lib/database-view-render-model";
-import type { DataSourcePropertyRecordV2 } from "../../../../shared/database-module-v2";
-import type { DatabaseViewConditionalColorRule } from "../../../../shared/database-kernel";
+import { databaseEditLeavesFilter } from "@/lib/database-view-operation-projection";
+import type {
+  DataSourcePageRowV2,
+  DataSourcePropertyRecordV2,
+} from "../../../../shared/database-module-v2";
+import {
+  databaseGroupKeyForValue,
+  stableStringifyDatabaseJson,
+  type DatabaseJsonValue,
+  type DatabaseViewConditionalColorRule,
+  type DatabaseViewRules,
+} from "../../../../shared/database-kernel";
 import type { DatabaseListProjectionRowSnapshot } from "../../../../shared/database-views";
 
 export const DATABASE_LIST_GROUP_HEIGHT = 38;
@@ -541,6 +551,202 @@ export const applyOptimisticDatabaseListDrop = (input: {
   return withListGroupBoundaries(result);
 };
 
+export interface DatabaseListValueEcho {
+  readonly pageId: string;
+  readonly propertyId: string;
+  readonly next: (current: DatabaseJsonValue | undefined) => DatabaseJsonValue;
+}
+
+/** The List presentation a value echo re-renders through, frozen at the gesture. */
+export interface DatabaseListValueEchoContext {
+  readonly properties: readonly DataSourcePropertyRecordV2[];
+  readonly groupPropertyId: string | null;
+  readonly subgroupPropertyId: string | null;
+  readonly manualDirection: "asc" | "desc" | null;
+  readonly rules: DatabaseViewRules;
+  readonly projectRow: (row: DataSourcePageRowV2) => DatabaseViewRenderRow;
+}
+
+type PageSnapshot = Extract<DatabaseListProjectionRowSnapshot, { readonly kind: "page" }>;
+
+const patchSourceRow = (
+  row: DataSourcePageRowV2,
+  echoes: readonly DatabaseListValueEcho[],
+  context: DatabaseListValueEchoContext,
+): DataSourcePageRowV2 => {
+  let values = row.values;
+  for (const echo of echoes) {
+    const property = context.properties.find((item) => item.propertyId === echo.propertyId);
+    if (!property) continue;
+    const current = values[echo.propertyId];
+    const value = echo.next(current?.value);
+    if (stableStringifyDatabaseJson(current?.value ?? null) === stableStringifyDatabaseJson(value))
+      continue;
+    values = {
+      ...values,
+      [echo.propertyId]: {
+        propertyId: property.propertyId,
+        valueType: property.valueType,
+        revision: current?.revision ?? 0,
+        value,
+      },
+    };
+  }
+  if (values === row.values) return row;
+  const keyOf = (propertyId: string | null, fallback: string | null) =>
+    propertyId !== null && values[propertyId] !== row.values[propertyId]
+      ? databaseGroupKeyForValue(values[propertyId]?.value)
+      : fallback;
+  return {
+    ...row,
+    values,
+    effectiveGroupKey: keyOf(context.groupPropertyId, row.effectiveGroupKey),
+    effectiveSubgroupKey: keyOf(context.subgroupPropertyId, row.effectiveSubgroupKey),
+  };
+};
+
+/** The header that owns a List section, or the collapsed group that hides it. */
+const sectionHeaderIndex = (
+  rows: readonly DatabaseListProjectionRow[],
+  groupKey: string | null,
+  subgroupKey: string | null,
+  subgrouped: boolean,
+): number => {
+  const group = rows.findIndex((row) => row.kind === "group" && row.groupKey === groupKey);
+  const header = rows[group];
+  if (header?.kind !== "group" || !subgrouped || header.collapsed) return group;
+  for (let index = group + 1; index < rows.length; index += 1) {
+    const row = rows[index]!;
+    if (row.kind === "group") break;
+    if (row.kind === "subgroup" && row.subgroupKey === subgroupKey) return index;
+  }
+  return -1;
+};
+
+const adjustSectionTotals = (
+  rows: DatabaseListProjectionRow[],
+  groupKey: string | null,
+  subgroupKey: string | null,
+  delta: number,
+): void => {
+  for (const [index, row] of rows.entries()) {
+    if (row.kind === "group" && row.groupKey === groupKey)
+      rows[index] = { ...row, totalRows: Math.max(0, row.totalRows + delta) };
+    if (row.kind === "subgroup" && row.groupKey === groupKey && row.subgroupKey === subgroupKey)
+      rows[index] = { ...row, totalRows: Math.max(0, row.totalRows + delta) };
+  }
+};
+
+/**
+ * Presents value edits over the List's Core occurrence projection while Core
+ * re-reads it. Every occurrence shows the new value at once. A leaf root
+ * occurrence whose grouping value changed moves into its new group: by its
+ * View-global rank under manual order, otherwise at the group's loaded end,
+ * and only the covering read decides its final slot. One the edit takes out of
+ * the View's filter leaves at once. Nested or parent
+ * occurrences, and moves to a group this window does not show, keep their
+ * place until that read, because their structure is Core's to decide.
+ */
+export const applyDatabaseListValueEcho = (input: {
+  readonly rows: readonly DatabaseListProjectionRow[];
+  readonly receiptRows: readonly DatabaseListProjectionRowSnapshot[];
+  readonly echoes: readonly DatabaseListValueEcho[];
+  readonly context: DatabaseListValueEchoContext;
+}): {
+  readonly rows: readonly DatabaseListProjectionRow[];
+  readonly receiptRows: readonly DatabaseListProjectionRowSnapshot[];
+} => {
+  const { context } = input;
+  const echoesByPage = new Map<string, DatabaseListValueEcho[]>();
+  for (const echo of input.echoes)
+    echoesByPage.set(echo.pageId, [...(echoesByPage.get(echo.pageId) ?? []), echo]);
+  const sources = new Map<string, DataSourcePageRowV2>();
+  const patched = new Map<string, DataSourcePageRowV2>();
+  const ranks = new Map<string, string>();
+  for (const snapshot of input.receiptRows) {
+    if (snapshot.kind !== "page") continue;
+    const { pageId } = snapshot.row.page;
+    if (snapshot.row.position) ranks.set(pageId, snapshot.row.position.rankKey);
+    const echoes = echoesByPage.get(pageId);
+    if (!echoes || sources.has(pageId)) continue;
+    sources.set(pageId, snapshot.row);
+    const next = patchSourceRow(snapshot.row, echoes, context);
+    if (next !== snapshot.row) patched.set(pageId, next);
+  }
+  if (patched.size === 0) return input;
+  const receiptRows = input.receiptRows.map((snapshot): DatabaseListProjectionRowSnapshot => {
+    if (snapshot.kind !== "page") return snapshot;
+    const row = patched.get(snapshot.row.page.pageId);
+    return row ? ({ ...snapshot, row } satisfies PageSnapshot) : snapshot;
+  });
+  const renderRows = new Map([...patched].map(([id, row]) => [id, context.projectRow(row)]));
+  const subgrouped = context.subgroupPropertyId !== null;
+  let rows = input.rows.map((row) => {
+    if (row.kind !== "page") return row;
+    const renderRow = renderRows.get(row.pageId);
+    return renderRow ? { ...row, row: renderRow } : row;
+  });
+  for (const [pageId, source] of patched) {
+    const original = sources.get(pageId)!;
+    const target = (propertyId: string | null, current: string | null) =>
+      propertyId !== null && source.values[propertyId] !== original.values[propertyId]
+        ? databaseGroupKeyForValue(source.values[propertyId]?.value)
+        : current;
+    const index = rows.findIndex(
+      (row) =>
+        row.kind === "page" &&
+        row.pageId === pageId &&
+        row.depth === 0 &&
+        row.transientKind === "none" &&
+        row.subtreeOccurrenceCount === 1 &&
+        !row.hasChildren,
+    );
+    const occurrence = rows[index];
+    if (occurrence?.kind !== "page") continue;
+    if (databaseEditLeavesFilter(context.rules, original, source)) {
+      rows = [...rows.slice(0, index), ...rows.slice(index + 1)];
+      adjustSectionTotals(rows, occurrence.groupKey, occurrence.subgroupKey, -1);
+      continue;
+    }
+    const groupKey = target(context.groupPropertyId, occurrence.groupKey);
+    const subgroupKey = target(context.subgroupPropertyId, occurrence.subgroupKey);
+    if (groupKey === occurrence.groupKey && subgroupKey === occurrence.subgroupKey) continue;
+    const remaining = [...rows.slice(0, index), ...rows.slice(index + 1)];
+    const header = sectionHeaderIndex(remaining, groupKey, subgroupKey, subgrouped);
+    if (header < 0) continue;
+    adjustSectionTotals(remaining, occurrence.groupKey, occurrence.subgroupKey, -1);
+    adjustSectionTotals(remaining, groupKey, subgroupKey, 1);
+    const headerRow = remaining[header]!;
+    if (headerRow.kind === "group" && headerRow.collapsed) {
+      rows = remaining;
+      continue;
+    }
+    let end = header + 1;
+    while (end < remaining.length) {
+      const row = remaining[end]!;
+      if (row.kind === "group" || (subgrouped && row.kind === "subgroup")) break;
+      end += 1;
+    }
+    let insertAt = end;
+    const rank = ranks.get(pageId);
+    if (context.manualDirection && rank !== undefined) {
+      for (let candidate = header + 1; candidate < end; candidate += 1) {
+        const row = remaining[candidate]!;
+        if (row.kind !== "page" || row.depth !== 0) continue;
+        const other = ranks.get(row.pageId);
+        if (other === undefined) continue;
+        if (context.manualDirection === "asc" ? other > rank : other < rank) {
+          insertAt = candidate;
+          break;
+        }
+      }
+    }
+    remaining.splice(insertAt, 0, { ...occurrence, groupKey, subgroupKey });
+    rows = remaining;
+  }
+  return { rows: withListGroupBoundaries(rows), receiptRows };
+};
+
 /**
  * Compares only the structural coordinates authored by a List move. Live
  * titles and Properties are deliberately excluded so they can continue to
@@ -732,6 +938,37 @@ export const emptyDatabaseListSelection = (): DatabaseListSelectionState => ({
 const selectableKeys = (rows: readonly DatabaseListProjectionRow[]): readonly string[] =>
   rows.flatMap((row) => (row.kind === "page" ? [row.key] : []));
 
+/** The occurrence key of every Page the rows show exactly once. */
+const soleOccurrenceKeys = (
+  rows: readonly DatabaseListProjectionRow[],
+): ReadonlyMap<string, string> => {
+  const keys = new Map<string, string | null>();
+  for (const row of rows)
+    if (row.kind === "page") keys.set(row.pageId, keys.has(row.pageId) ? null : row.key);
+  return new Map(
+    [...keys].flatMap(([pageId, key]) => (key === null ? [] : [[pageId, key] as const])),
+  );
+};
+
+/**
+ * React identity for List rows. Core keys an occurrence by its group path, so
+ * a Page whose grouping value changes returns from Core under a new occurrence
+ * key. A Page the List shows once is still one row across that read: it keeps
+ * its identity, so an open picker, editor or focus survives the regroup.
+ * Repeated occurrences of one Page stay distinct by occurrence key.
+ */
+export const databaseListRowIdentities = (
+  rows: readonly DatabaseListProjectionRow[],
+): ReadonlyMap<string, string> => {
+  const sole = soleOccurrenceKeys(rows);
+  return new Map(
+    rows.map((row) => [
+      row.key,
+      row.kind === "page" && sole.get(row.pageId) === row.key ? `page:${row.pageId}` : row.key,
+    ]),
+  );
+};
+
 export const selectDatabaseListOccurrence = (input: {
   readonly state: DatabaseListSelectionState;
   readonly rows: readonly DatabaseListProjectionRow[];
@@ -893,7 +1130,23 @@ export const syncDatabaseListSelection = (
   const valid = new Set(selectableKeys(rows));
   const nextKeys = selectableKeys(rows);
   const previousKeys = selectableKeys(previousRows);
-  const selected = new Set([...state.selectedOccurrenceKeys].filter((key) => valid.has(key)));
+  // A regrouped Page shown once before and after is the same row under a new
+  // occurrence key: its selection, anchor and focus follow it.
+  const previousSole = new Map(
+    [...soleOccurrenceKeys(previousRows)].map(([pageId, key]) => [key, pageId] as const),
+  );
+  const sole = soleOccurrenceKeys(rows);
+  const follow = (key: string | null): string | null => {
+    if (key === null || valid.has(key)) return key;
+    const pageId = previousSole.get(key);
+    return pageId === undefined ? null : (sole.get(pageId) ?? null);
+  };
+  const selected = new Set(
+    [...state.selectedOccurrenceKeys].flatMap((key) => {
+      const next = follow(key);
+      return next === null ? [] : [next];
+    }),
+  );
   const previousActiveIndex = state.activeOccurrenceKey
     ? previousKeys.indexOf(state.activeOccurrenceKey)
     : -1;
@@ -903,14 +1156,8 @@ export const syncDatabaseListSelection = (
           Math.min(previousActiveIndex < 0 ? 0 : previousActiveIndex, nextKeys.length - 1)
         ] ?? null)
       : null;
-  const anchorOccurrenceKey =
-    state.anchorOccurrenceKey && valid.has(state.anchorOccurrenceKey)
-      ? state.anchorOccurrenceKey
-      : null;
-  const activeOccurrenceKey =
-    state.activeOccurrenceKey && valid.has(state.activeOccurrenceKey)
-      ? state.activeOccurrenceKey
-      : fallbackActiveKey;
+  const anchorOccurrenceKey = follow(state.anchorOccurrenceKey);
+  const activeOccurrenceKey = follow(state.activeOccurrenceKey) ?? fallbackActiveKey;
   const selectionUnchanged =
     selected.size === state.selectedOccurrenceKeys.size &&
     [...selected].every((key) => state.selectedOccurrenceKeys.has(key));

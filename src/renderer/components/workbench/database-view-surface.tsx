@@ -37,7 +37,6 @@ import {
   type DatabaseViewLayout,
   type EffectiveDatabaseView,
   type DatabaseJsonValue,
-  databaseGroupKeyForValue,
 } from "../../../shared/database-kernel";
 import type {
   DataSourcePageRowV2,
@@ -54,6 +53,7 @@ import {
 import {
   buildDatabaseViewColumns,
   groupScopeKeyForPath,
+  presentDatabaseGroupPagination,
   withEffectiveDatabaseView,
   type DatabaseViewRenderColumn,
   type DatabaseViewRenderModel,
@@ -339,7 +339,7 @@ function BoardDatabaseViewSurface({
   canonicalModel,
   canonicalReadGeneration,
   effectivePresentation,
-  groupPagination,
+  groupPagination: canonicalGroupPagination,
   onLoadMoreGroup,
   searchQuery,
   onOpenPage,
@@ -447,6 +447,16 @@ function BoardDatabaseViewSurface({
     canonicalModel ?? model,
   );
   const mutationModel = presentationOwner.model;
+  const groupPagination = useMemo(
+    () =>
+      canonicalGroupPagination &&
+      presentDatabaseGroupPagination(
+        canonicalGroupPagination,
+        canonicalMutationModel.query.rows,
+        mutationModel.query.rows,
+      ),
+    [canonicalGroupPagination, canonicalMutationModel.query.rows, mutationModel.query.rows],
+  );
   const members = useMembers().data ?? NO_MEMBERS;
   const hiddenStructuralPageIds = useHiddenDatabasePageIds({
     storeEpoch: model.storeEpoch,
@@ -892,23 +902,6 @@ function BoardDatabaseViewSurface({
       }),
       [`value:${pageId}:${propertyId}`],
     );
-  const setStructuralValue = (pageId: string, propertyId: string, value: DatabaseJsonValue) => {
-    const row = model.query.rows.find((candidate) => candidate.page.pageId === pageId);
-    if (!row) return;
-    const operations = buildDatabaseViewBoardDropOperations({
-      model: mutationModel,
-      pageIds: [pageId],
-      target: {
-        groupKey:
-          propertyId === groupPropertyId ? databaseGroupKeyForValue(value) : row.effectiveGroupKey,
-        subgroupKey:
-          propertyId === subgroupPropertyId
-            ? databaseGroupKeyForValue(value)
-            : row.effectiveSubgroupKey,
-      },
-    });
-    void commit(operations, [`page:${pageId}`, `value:${pageId}:${propertyId}`]);
-  };
   const isPageRunGroupComplete = (pageIds: readonly string[]): boolean => {
     const owningColumns = pageIds.map((pageId) =>
       columns.find((column) => column.rows.some((row) => row.pageId === pageId)),
@@ -1459,7 +1452,6 @@ function BoardDatabaseViewSurface({
       onRemovePageChatRelation: (sessionId: string) =>
         onRemovePageChatRelation(row.pageId, sessionId),
       onSetValue: setValue,
-      onSetStructuralValue: setStructuralValue,
       onPatchOptions: patchOptions,
       onPatchRelation: patchRelation,
       onReplaceOneRelation: replaceRelation,

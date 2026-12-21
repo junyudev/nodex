@@ -190,12 +190,14 @@ describe("List mutation presentation lifecycle", () => {
       ],
     } as unknown as DatabaseViewMutationReceipt;
     await store.submitMutation(positionRequest("move"), async () => receipt, {
-      occurrenceKeys: new Set(["page-1"]),
-      rootPageIds: ["page-1"],
-      targetOccurrenceKey: "old-anchor",
-      position: "before",
-      groupKey: null,
-      subgroupKey: null,
+      move: {
+        occurrenceKeys: new Set(["page-1"]),
+        rootPageIds: ["page-1"],
+        targetOccurrenceKey: "old-anchor",
+        position: "before",
+        groupKey: null,
+        subgroupKey: null,
+      },
     });
     await waitForStore();
     expect(store.hasPendingPlacement()).toBe(true);
@@ -205,6 +207,121 @@ describe("List mutation presentation lifecycle", () => {
     expect(presented.renderToken).not.toBeNull();
     store.markRendered(presented.renderToken!);
     expect(store.hasPendingPlacement()).toBe(false);
+    unsubscribe();
+    registry.reset();
+  });
+
+  test("echoes value edits before acknowledgement and chains this List's own revisions", async () => {
+    const statusId = "p_STATUS01";
+    const pageSnapshot = (status: string, revision: number, commitSeq: number) => ({
+      ...snapshot({ rows: [], windowStart: 0, commitSeq }),
+      rows: [
+        {
+          kind: "page",
+          occurrenceKey: "page-1",
+          transientKind: "none",
+          groupPath: [],
+          row: {
+            page: { pageId: "page-1" },
+            membership: { dataSourceId: "source-1", membershipId: "membership:page-1" },
+            position: { rankKey: "a", revision: 1 },
+            values: {
+              [statusId]: { propertyId: statusId, valueType: "select", value: status, revision },
+            },
+          },
+        },
+      ] as unknown as DatabaseListWindowSnapshot["rows"],
+    });
+    let reads = 0;
+    const registry = createDatabaseListWindowStoreRegistry({
+      readWindow: async () => {
+        reads += 1;
+        return reads === 1 ? pageSnapshot("todo", 1, 4) : pageSnapshot("done", 3, 6);
+      },
+    });
+    const store = registry.getStore(model(4));
+    const unsubscribe = store.subscribe(() => undefined);
+    store.setRequest(model(4), effective);
+    await waitForStore();
+    const values = {
+      properties: [{ propertyId: statusId, valueType: "select", lifecycle: "active" }] as never,
+      groupPropertyId: null,
+      subgroupPropertyId: null,
+      manualDirection: "asc" as const,
+      rules: { propertyFilters: [], advancedFilter: null, sorts: [] },
+      projectRow: () => ({}) as never,
+    };
+    const edit = (operationId: string, optionId: string) => ({
+      model: model(4),
+      operationId,
+      operations: [
+        {
+          kind: "edit_property_values" as const,
+          edits: [
+            {
+              pageId: "page-1",
+              dataSourceId: "source-1",
+              propertyId: statusId,
+              edit: {
+                kind: "replace" as const,
+                expectedValueRevision: 1,
+                value: { kind: "select" as const, optionId },
+              },
+            },
+          ],
+        },
+      ],
+    });
+    const presentedStatus = () => {
+      const [first] = store.projectRows([], [], store.getSnapshot().rows).receiptRows;
+      return first?.kind === "page" ? first.row.values[statusId]?.value : undefined;
+    };
+    let acknowledge!: () => void;
+    const sent: unknown[] = [];
+    const first = store.submitMutation(
+      edit("first", "doing") as never,
+      async (request) => {
+        sent.push(request.operations);
+        await new Promise<void>((resolve) => {
+          acknowledge = resolve;
+        });
+        return {
+          ...mutationReceipt("first"),
+          committedRevisions: { [`value:source-1:membership:page-1:${statusId}`]: 2 },
+        };
+      },
+      { values },
+    );
+    await waitForStore();
+    expect(presentedStatus()).toBe("doing");
+    acknowledge();
+    await first;
+    expect(store.getActivity()).toMatchObject({ acknowledged: 1, awaitingView: 0 });
+    // Built from the presented value, whose revision still reads 1.
+    await store.submitMutation(
+      edit("second", "done") as never,
+      async (request) => {
+        sent.push(request.operations);
+        return {
+          ...mutationReceipt("second", 6),
+          committedRevisions: { [`value:source-1:membership:page-1:${statusId}`]: 3 },
+        };
+      },
+      { values },
+    );
+    expect(
+      sent.map(
+        (operations) =>
+          (operations as ReturnType<typeof edit>["operations"])[0].edits[0].edit
+            .expectedValueRevision,
+      ),
+    ).toEqual([1, 2]);
+    await waitForStore();
+    expect(presentedStatus()).toBe("done");
+    const handoff = store.projectRows([], [], store.getSnapshot().rows);
+    expect(handoff.renderToken).not.toBeNull();
+    store.markRendered(handoff.renderToken!);
+    expect(store.hasPendingPresentation()).toBe(false);
     unsubscribe();
     registry.reset();
   });

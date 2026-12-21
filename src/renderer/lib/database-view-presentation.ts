@@ -4,6 +4,7 @@ import { contentRoutingContextKey } from "../../shared/content-routing-context";
 import type { DatabaseApplyOperationV2 } from "../../shared/database-module-v2";
 import type { DatabaseViewRenderModel } from "./database-view-render-model";
 import { compileDatabaseViewOperationProjection } from "./database-view-operation-projection";
+import { DatabaseOwnRevisionChain } from "./database-own-revision-chain";
 import {
   commitDatabaseViewOperations,
   DatabaseViewMutationError,
@@ -67,6 +68,11 @@ export class DatabaseViewPresentationStore {
   private presentations = 0;
   private refresh: (() => Promise<void> | void) | undefined;
   private readonly pendingDependencyPageIds = new Set<string>();
+  private readonly revisions = new DatabaseOwnRevisionChain((dataSourceId, pageId) =>
+    dataSourceId === this.model.dataSourceId
+      ? this.model.query.rows.find((row) => row.page.pageId === pageId)?.membership.membershipId
+      : undefined,
+  );
   private readonly journal = new ReceiptFencedOptimisticJournal<DatabaseViewRenderModel>({
     onChange: () => {
       if (!this.journal.hasWork()) this.pendingDependencyPageIds.clear();
@@ -105,6 +111,7 @@ export class DatabaseViewPresentationStore {
         if (this.presentations === 0) return;
         this.authorityGeneration += 1;
         this.journal.revoke("authority_revoked");
+        this.revisions.clear();
         this.pendingDependencyPageIds.clear();
         for (const listener of this.authorityListeners) listener();
         this.revision += 1;
@@ -140,6 +147,7 @@ export class DatabaseViewPresentationStore {
       this.releaseRevocations = null;
       this.previousRead = undefined;
       this.journal.revoke("authority_revoked");
+      this.revisions.clear();
       this.pendingDependencyPageIds.clear();
       for (const listener of this.authorityListeners) listener();
     };
@@ -225,22 +233,30 @@ export class DatabaseViewPresentationStore {
   ): ReturnType<typeof commitDatabaseViewOperations> => {
     if (this.presentations === 0) return transport(request);
     for (const row of this.model.query.rows) this.pendingDependencyPageIds.add(row.page.pageId);
-    const plan =
-      projection ?? compileDatabaseViewOperationProjection(this.model, request.operations);
-    const placement = databaseOperationsRequirePlacementFence(request.operations);
+    const sent = {
+      ...request,
+      operations: this.revisions.rebase(request.operationId, request.operations),
+    };
+    const plan = projection ?? compileDatabaseViewOperationProjection(this.model, sent.operations);
+    const placement = databaseOperationsRequirePlacementFence(sent.operations);
     let pendingReadFloor = Infinity;
     const result = await this.journal.run({
       operationIdentity: request.operationId,
       conflictKeys: placement ? [...plan.conflictKeys, "database:placement"] : plan.conflictKeys,
       apply: plan.apply,
-      runRemote: () => transport(request),
+      // A non-identity fallback over incomplete data keeps the query itself.
+      presented: plan.apply(this.model).query !== this.model.query,
+      runRemote: () => transport(sent),
       getCommitCursor: (receipt) => {
         if (receipt) plan.acknowledge?.(receipt);
+        this.revisions.acknowledge(request.operationId, sent.operations, receipt);
         pendingReadFloor = this.readGeneration + 1;
         return receipt && { storeEpoch: receipt.storeEpoch, commitSeq: receipt.commitSeq };
       },
       isCommitMaterialized: (model) =>
-        plan.predictable ? plan.apply(model) === model : this.readGeneration >= pendingReadFloor,
+        plan.proof === "exact"
+          ? plan.apply(model) === model
+          : this.readGeneration >= pendingReadFloor,
       remoteLane: placement ? "database-view:position" : undefined,
       classifyFailure: classifyDatabasePresentationFailure,
       refresh: async (cursor) => {
@@ -249,7 +265,10 @@ export class DatabaseViewPresentationStore {
         return await this.waitForAuthority(cursor.storeEpoch, cursor.commitSeq);
       },
     });
-    if (!result.ok) throw databasePresentationFailure(result.error, result.outcome);
+    if (!result.ok) {
+      if (result.outcome === "rejected") this.revisions.reject(request.operationId);
+      throw databasePresentationFailure(result.error, result.outcome);
+    }
     if (result.result === null && request.operationId) this.discard(request.operationId);
     return result.result ?? null;
   };

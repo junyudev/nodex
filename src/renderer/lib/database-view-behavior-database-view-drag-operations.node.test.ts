@@ -1,5 +1,7 @@
 import { describe, expect, test, vi } from "vite-plus/test";
 import {
+  groupScopeKeyForPath,
+  presentDatabaseGroupPagination,
   withEffectiveDatabaseView,
   type DatabaseViewRenderModel,
 } from "./database-view-render-model";
@@ -659,7 +661,7 @@ describe("database view drag operations", () => {
       ).toEqual(["page-1", "page-3", "page-2"]);
     });
 
-    test("requires authoritative target completeness for an unanchored tail preview", () => {
+    test("presents an unanchored tail at once but proves it only for a complete target", () => {
       const canonical = prioritySortedModel();
       const projection = {
         pageIds: ["page-3"],
@@ -667,15 +669,17 @@ describe("database view drag operations", () => {
         target: { groupKey: "o_DONE0001", subgroupKey: null },
         propertyValues: [],
       } as const;
-      expect(compileDatabaseViewBoardDropProjection(canonical, projection).predictable).toBe(false);
+      const provisional = compileDatabaseViewBoardDropProjection(canonical, projection);
+      expect(provisional.proof).toBe("read");
+      expect(provisional.apply(canonical).query.rows.at(-1)?.effectiveGroupKey).toBe("o_DONE0001");
       expect(
         compileDatabaseViewBoardDropProjection(canonical, projection, { targetComplete: false })
-          .predictable,
-      ).toBe(false);
+          .proof,
+      ).toBe("read");
       expect(
         compileDatabaseViewBoardDropProjection(canonical, projection, { targetComplete: true })
-          .predictable,
-      ).toBe(true);
+          .proof,
+      ).toBe("exact");
     });
 
     test("does not mistake an unavailable drop anchor for canonical tail materialization", () => {
@@ -687,7 +691,7 @@ describe("database view drag operations", () => {
         propertyValues: [],
       } as const;
       const plan = compileDatabaseViewBoardDropProjection(canonical, projection);
-      expect(plan.predictable).toBe(true);
+      expect(plan.proof).toBe("exact");
       const missing = {
         ...canonical,
         query: {
@@ -696,7 +700,9 @@ describe("database view drag operations", () => {
         },
       };
       expect(plan.apply(missing)).not.toBe(missing);
-      expect(compileDatabaseViewBoardDropProjection(missing, projection).predictable).toBe(false);
+      const unavailable = compileDatabaseViewBoardDropProjection(missing, projection);
+      expect(unavailable.proof).toBe("read");
+      expect(unavailable.apply(missing)).toBe(missing);
       const materialized = applyOptimisticDatabaseViewBoardDrop(canonical, projection);
       expect(plan.apply(materialized)).toBe(materialized);
     });
@@ -898,6 +904,122 @@ describe("database view drag operations", () => {
         }),
       ).toBe(false);
     });
+  });
+
+  test("presents a grouping edit in its new group by manual rank until Core's read", () => {
+    const select = (
+      pageId: string,
+      propertyId: typeof statusId,
+      optionId: string,
+    ): DatabaseApplyOperationV2 => ({
+      kind: "edit_property_values",
+      edits: [
+        {
+          pageId,
+          dataSourceId,
+          propertyId,
+          edit: {
+            kind: "replace",
+            expectedValueRevision: 2,
+            value: {
+              kind: "select",
+              optionId: parseDataSourceOptionId({ propertyId, value: optionId }),
+            },
+          },
+        },
+      ],
+    });
+    const cells = (value: DatabaseViewRenderModel) =>
+      value.query.rows.map((row) => [
+        row.page.pageId,
+        row.effectiveGroupKey,
+        row.effectiveSubgroupKey,
+      ]);
+    // page-3 ranks after page-1, so it joins Doing/High behind it.
+    const regroup = compile(model, [
+      select("page-3", statusId, "o_DOING001"),
+      select("page-3", priorityId, "o_HIGH0001"),
+    ]);
+    expect(regroup.proof).toBe("read");
+    const projected = regroup.apply(model);
+    expect(cells(projected)).toEqual([
+      ["page-1", "o_DOING001", "o_HIGH0001"],
+      ["page-3", "o_DOING001", "o_HIGH0001"],
+      ["page-2", "o_DONE0001", "o_LOW00001"],
+    ]);
+    expect(projected.columns.find((column) => column.groupKey === "o_DOING001")?.rows).toHaveLength(
+      2,
+    );
+    // Once canonical rows carry the edit, the presentation yields to Core's order.
+    const canonical = {
+      ...model,
+      query: {
+        ...model.query,
+        rows: [
+          model.query.rows[1]!,
+          ...projected.query.rows.filter((row) => row.page.pageId !== "page-2"),
+        ],
+      },
+    };
+    expect(regroup.apply(canonical)).toBe(canonical);
+    // An empty target cell receives the row at the end.
+    const empty = compile(model, [select("page-2", statusId, "o_DOING001")]).apply(model);
+    expect(cells(empty).at(-1)).toEqual(["page-2", "o_DOING001", "o_LOW00001"]);
+
+    // Group totals follow the presented rows, so a column that was empty opens for its first Page.
+    const scope = (row: DataSourcePageRowV2) =>
+      groupScopeKeyForPath(row.effectiveGroupKey, row.effectiveSubgroupKey);
+    const from = scope(model.query.rows.find((row) => row.page.pageId === "page-2")!);
+    const to = scope(empty.query.rows.at(-1)!);
+    const totals = new Map([
+      [from, { loadedRows: 1, totalRows: 60 }],
+      [to, { loadedRows: 0, totalRows: 0 }],
+    ]);
+    expect(presentDatabaseGroupPagination(totals, model.query.rows, empty.query.rows)).toEqual(
+      new Map([
+        [from, { loadedRows: 0, totalRows: 59 }],
+        [to, { loadedRows: 1, totalRows: 1 }],
+      ]),
+    );
+    expect(presentDatabaseGroupPagination(totals, model.query.rows, [...model.query.rows])).toBe(
+      totals,
+    );
+
+    // An edit that breaks the View's filter takes the Page out at once, unless
+    // the local evaluator already disagrees with Core about the Page it returned.
+    const filtered = {
+      ...model,
+      query: {
+        ...model.query,
+        view: {
+          ...model.query.view,
+          config: {
+            ...model.query.view.config,
+            rules: {
+              ...model.query.view.config.rules,
+              advancedFilter: {
+                kind: "group" as const,
+                operator: "and" as const,
+                children: [
+                  {
+                    kind: "clause" as const,
+                    propertyId: statusId,
+                    operator: "select_is_not" as const,
+                    value: "o_DONE0001",
+                  },
+                ],
+              },
+            },
+          },
+        },
+      },
+    };
+    const pageIds = (operations: readonly DatabaseApplyOperationV2[]) =>
+      compile(filtered, operations)
+        .apply(filtered)
+        .query.rows.map((row) => row.page.pageId);
+    expect(pageIds([select("page-1", statusId, "o_DONE0001")])).not.toContain("page-1");
+    expect(pageIds([select("page-2", priorityId, "o_HIGH0001")])).toContain("page-2");
   });
 });
 
@@ -1155,7 +1277,12 @@ describe("database view operation projection", () => {
         ),
       ).resolves.toMatchObject({ commitSeq: 5 });
       expect(owner.project(canonical).model.query.rows[0]?.values[propertyId]?.value).toBe(12);
-      expect(owner.getActivity()).toEqual({ pending: 0, unknown: 0, acknowledged: 1 });
+      expect(owner.getActivity()).toEqual({
+        pending: 0,
+        unknown: 0,
+        acknowledged: 1,
+        awaitingView: 0,
+      });
       const unrelated = { ...canonical, commitSeq: 5 };
       expect(owner.project(unrelated).renderToken).toBeNull();
       const materialized = { ...compile(canonical, operations).apply(canonical), commitSeq: 5 };
@@ -1215,6 +1342,60 @@ describe("database view operation projection", () => {
       detach();
     });
 
+    test("chains rapid edits of one value through this owner's own receipts only", async () => {
+      const canonical = model();
+      const owner = new DatabaseViewPresentationStore(canonical, () => ({
+        register: () => () => undefined,
+      }));
+      const detach = owner.attach();
+      const expected: (number | undefined)[] = [];
+      const commitAt =
+        (operationId: string, revision: number) =>
+        async (input: { readonly operations: readonly DatabaseApplyOperationV2[] }) => {
+          const [operation] = input.operations;
+          const edit = operation?.kind === "edit_property_values" ? operation.edits[0]?.edit : null;
+          expected.push(
+            edit && "expectedValueRevision" in edit ? edit.expectedValueRevision : undefined,
+          );
+          return {
+            ...receipt(operationId),
+            committedRevisions: { [`value:${dataSourceId}:a:${propertyId}`]: revision },
+          };
+        };
+      // Each edit was built from the presented value, whose revision trails
+      // this owner's own acknowledged write.
+      await owner.submit(
+        { model: canonical, operations: [valueEdit("a", 12)], operationId: "first" },
+        commitAt("first", 2),
+      );
+      await owner.submit(
+        { model: canonical, operations: [valueEdit("a", 13)], operationId: "second" },
+        commitAt("second", 3),
+      );
+      // An edit built over someone else's newer revision keeps Core's fence.
+      const foreign: DatabaseApplyOperationV2 = {
+        kind: "edit_property_values",
+        edits: [
+          {
+            pageId: "a",
+            dataSourceId,
+            propertyId,
+            edit: {
+              kind: "replace",
+              expectedValueRevision: 7,
+              value: { kind: "number", value: 1 },
+            },
+          },
+        ],
+      };
+      await owner.submit(
+        { model: canonical, operations: [foreign], operationId: "foreign" },
+        commitAt("foreign", 8),
+      );
+      expect(expected).toEqual([1, 2, 7]);
+      detach();
+    });
+
     test("detachment retires presentation only and a retained history Adapter can still submit", async () => {
       const canonical = model();
       const owner = new DatabaseViewPresentationStore(canonical, () => ({
@@ -1228,7 +1409,12 @@ describe("database view operation projection", () => {
         }),
       ).rejects.toThrow("Offline");
       detach();
-      expect(owner.getActivity()).toEqual({ pending: 0, unknown: 0, acknowledged: 0 });
+      expect(owner.getActivity()).toEqual({
+        pending: 0,
+        unknown: 0,
+        acknowledged: 0,
+        awaitingView: 0,
+      });
       const transport = vi.fn(async () => receipt("detached"));
       await owner.submit(request, transport);
       expect(transport).toHaveBeenCalledWith(request);
@@ -1348,7 +1534,7 @@ describe("database view operation projection", () => {
     test("projects scalar edits without changing canonical revisions and recognizes exact materialization", () => {
       const canonical = model();
       const plan = compile(canonical, [valueEdit()]);
-      expect(plan.predictable).toBe(true);
+      expect(plan.proof).toBe("exact");
       const projected = plan.apply(canonical);
       expect(projected.query.rows[0]?.values[propertyId]).toMatchObject({ value: 12, revision: 1 });
       expect(canonical.query.rows[0]?.values[propertyId]?.value).toBe(0);
@@ -1359,7 +1545,7 @@ describe("database view operation projection", () => {
     test("replays an ordered run before its visible anchor and preserves unrelated rows", () => {
       const canonical = model();
       const plan = compile(canonical, [move("b")]);
-      expect(plan.predictable).toBe(true);
+      expect(plan.proof).toBe("exact");
       const projected = plan.apply(canonical);
       expect(order(projected)).toEqual(["c", "a", "b", "d"]);
       expect(plan.apply(projected)).toBe(projected);
@@ -1392,7 +1578,7 @@ describe("database view operation projection", () => {
           },
         },
       ]);
-      expect(plan.predictable).toBe(true);
+      expect(plan.proof).toBe("exact");
       const projected = plan.apply(canonical);
       expect(order(projected)).toEqual(["c", "a", "b", "d"]);
       expect(projected.query.rows[0]?.values[propertyId]?.value).toBe(19);
@@ -1432,24 +1618,25 @@ describe("database view operation projection", () => {
       expect(plan.apply(changed)).not.toBe(changed);
     });
 
-    test("falls back atomically when a row, anchor, or tail completeness is unavailable", () => {
+    test("leaves a missing row, anchor, or unloaded tail to Core's covering read", () => {
       const canonical = model();
-      for (const operations of [
-        [valueEdit("missing")],
-        [move("missing")],
-        [move()],
-        [valueEdit(), move()],
-      ]) {
+      for (const operations of [[valueEdit("missing")], [move("missing")], [move()]]) {
         const plan = compile(canonical, operations);
-        expect(plan.predictable).toBe(false);
+        expect(plan.proof).toBe("read");
         expect(plan.apply(canonical)).toBe(canonical);
       }
+      // The value still presents while Core places the unanchored run.
+      const mixed = compile(canonical, [valueEdit(), move()]);
+      expect(mixed.proof).toBe("read");
+      const projected = mixed.apply(canonical);
+      expect(projected.query.rows[0]?.values[propertyId]?.value).toBe(12);
+      expect(order(projected)).toEqual(order(canonical));
     });
 
     test("recognizes the final post-image of repeated replacements, including a whole-batch no-op", () => {
       const canonical = model();
       const noOp = compile(canonical, [valueEdit("a", 12), valueEdit("a", 0)]);
-      expect(noOp.predictable).toBe(true);
+      expect(noOp.proof).toBe("exact");
       expect(noOp.apply(canonical)).toBe(canonical);
       const changed = compile(canonical, [valueEdit("a", 12), valueEdit("a", 19)]);
       const projected = changed.apply(canonical);
@@ -1496,7 +1683,7 @@ describe("database view operation projection", () => {
           ],
         },
       ]);
-      expect(plan.predictable).toBe(true);
+      expect(plan.proof).toBe("exact");
       const projected = plan.apply(source);
       expect(projected.query.rows[0]?.values[propertyId]?.value).toEqual([first, second]);
       expect(plan.apply(projected)).toBe(projected);
@@ -1542,7 +1729,7 @@ describe("database view operation projection", () => {
             },
           },
         ]);
-        expect(plan.predictable).toBe(true);
+        expect(plan.proof).toBe("exact");
         const projected = plan.apply(source);
         expect(order(projected)).toEqual(["c", "a", "d", "b"]);
         expect(plan.apply(projected)).toBe(projected);
@@ -1561,7 +1748,7 @@ describe("database view operation projection", () => {
       expect(plan.apply(projectRead)).not.toBe(projectRead);
     });
 
-    test("leaves query-changing property edits and nonmanual positions pending", () => {
+    test("presents query-changing property edits provisionally and leaves nonmanual order to Core", () => {
       const canonical = model();
       const sorted = {
         ...canonical,
@@ -1585,8 +1772,15 @@ describe("database view operation projection", () => {
           },
         },
       };
-      expect(compile(sorted, [valueEdit()]).predictable).toBe(false);
-      expect(compile(sorted, [move("b")]).predictable).toBe(false);
+      const sortedEdit = compile(sorted, [valueEdit()]);
+      expect(sortedEdit.proof).toBe("read");
+      // The row keeps its slot until Core re-sorts it.
+      const resorted = sortedEdit.apply(sorted);
+      expect(resorted.query.rows[0]?.values[propertyId]?.value).toBe(12);
+      expect(order(resorted)).toEqual(order(sorted));
+      const sortedMove = compile(sorted, [move("b")]);
+      expect(sortedMove.proof).toBe("read");
+      expect(sortedMove.apply(sorted)).toBe(sorted);
       const grouped = {
         ...canonical,
         query: {
@@ -1600,7 +1794,11 @@ describe("database view operation projection", () => {
           },
         },
       };
-      expect(compile(grouped, [valueEdit()]).predictable).toBe(false);
+      // A number's group key is Core's text rendering, which the renderer does
+      // not derive, so a grouping number edit waits for Core.
+      const groupedEdit = compile(grouped, [valueEdit()]);
+      expect(groupedEdit.proof).toBe("read");
+      expect(groupedEdit.apply(grouped)).toBe(grouped);
     });
   });
 });

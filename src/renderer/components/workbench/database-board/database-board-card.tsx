@@ -89,11 +89,6 @@ export interface DatabaseBoardCardProps {
   readonly pageChatActivity?: PageChatActivitySummary;
   readonly onRemovePageChatRelation?: (sessionId: string) => Promise<void> | void;
   readonly onSetValue: (pageId: string, propertyId: string, value: DatabaseJsonValue) => void;
-  readonly onSetStructuralValue: (
-    pageId: string,
-    propertyId: string,
-    value: DatabaseJsonValue,
-  ) => void;
   readonly onPatchRelation: (
     pageId: string,
     propertyId: string,
@@ -159,17 +154,14 @@ const createDatabaseBoardPropertyEditorBinding = (
   property: DataSourcePropertyRecordV2,
 ): DataSourcePropertyEditorBinding => {
   const current = authority.values[property.propertyId];
-  const structural =
-    property.propertyId === props.groupPropertyId ||
-    property.propertyId === props.subgroupPropertyId;
   return {
     property,
     value: current?.value,
     revision: current?.revision ?? 0,
     disabled: property.lifecycle !== "active",
-    pending:
-      props.pendingMutationKeys.has(`value:${props.row.pageId}:${property.propertyId}`) ||
-      props.pendingMutationKeys.has(`property:${property.propertyId}`),
+    // Value edits present at once and chain their own revisions, so only a
+    // pending Property definition change holds this editor.
+    pending: props.pendingMutationKeys.has(`property:${property.propertyId}`),
     error: props.mutationErrors.get(`value:${props.row.pageId}:${property.propertyId}`),
     options: props.optionRegistries[property.propertyId] ?? readDatabasePropertyOptions(property),
     optionRegistryState: props.optionRegistryStates[property.propertyId] ?? "ready",
@@ -185,24 +177,9 @@ const createDatabaseBoardPropertyEditorBinding = (
           }))
         : undefined,
     relationSourcePageId: props.row.pageId,
-    onChange: (value) =>
-      structural
-        ? props.onSetStructuralValue(props.row.pageId, property.propertyId, value)
-        : props.onSetValue(props.row.pageId, property.propertyId, value),
+    onChange: (value) => props.onSetValue(props.row.pageId, property.propertyId, value),
     onCreateOption: (option) => props.onCreateOption(props.row.pageId, property, option),
-    onPatchOptions: (delta) => {
-      if (!structural) {
-        props.onPatchOptions(props.row.pageId, property, delta);
-        return;
-      }
-      const selectedIds = Array.isArray(current?.value)
-        ? current.value.filter((entry): entry is string => typeof entry === "string")
-        : [];
-      const next = new Set(selectedIds);
-      for (const optionId of delta.removeOptionIds) next.delete(optionId);
-      for (const optionId of delta.addOptionIds) next.add(optionId);
-      props.onSetStructuralValue(props.row.pageId, property.propertyId, [...next]);
-    },
+    onPatchOptions: (delta) => props.onPatchOptions(props.row.pageId, property, delta),
     onPatchRelation: (delta) => props.onPatchRelation(props.row.pageId, property.propertyId, delta),
     onReplaceOneRelation: (targetPageId) =>
       props.onReplaceOneRelation(props.row.pageId, property, targetPageId),
@@ -243,9 +220,7 @@ export const createDatabaseBoardPageMenuSession = (
     descriptors: activeProperties.map((property) => ({
       property,
       disabled: property.lifecycle !== "active",
-      pending:
-        props.pendingMutationKeys.has(`value:${props.row.pageId}:${property.propertyId}`) ||
-        props.pendingMutationKeys.has(`property:${property.propertyId}`),
+      pending: props.pendingMutationKeys.has(`property:${property.propertyId}`),
     })),
     resolveBinding(propertyId) {
       const property = activeProperties.find((candidate) => candidate.propertyId === propertyId);

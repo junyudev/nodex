@@ -142,9 +142,9 @@ input/calendar or search content immediately and never add a nested `Empty` or
 value trigger. Every root menu and Property submenu has one floating-surface
 owner for collision bounds, scrolling, ring, radius, and shadow; editor bodies
 do not add a second fixed-width shell or horizontal scrollbar.
-Changing the Board grouping Property uses the same semantic Page move that owns
-group membership and rank; other Board and List Properties use receipt-backed
-value mutations.
+Changing any Property from a Card, row, or Page menu, including the Board
+grouping Property, is a receipt-backed value mutation that keeps the Page's
+View-global rank; only a drag or an explicit move writes order.
 Right-click edits only the Page under the pointer and never implicitly applies
 to the current multi-selection. Selection mutation remains in explicit row and
 bulk-selection controls, not the Page context menu. Page title remains Document
@@ -595,6 +595,18 @@ undoes a newer action.
 Board and List forward edits and replay use the same receipt-fenced presentation
 lifecycle. Each returns the complete authoritative receipt to the content owner;
 neither rebuilds the admitted request nor maintains a separate history.
+Every value edit, Undo, and Redo presents in the frame that admits it. When the
+edited Property cannot change the View's filters, completion range, sorts, or
+grouping, that presentation is exact and retires as soon as a canonical frame
+contains the receipt's post-image. Otherwise it is provisional: the Page shows
+its new value where it is, and a changed grouping value moves a top-level Page
+into its new group, at its View-global rank under manual order or else after
+that group's loaded rows. A top-level Page whose edit breaks the View's filter
+leaves at once. Group counts, empty-column collapse, and `Show more` follow the
+presented rows. Nested and parent occurrences, groups the window does not show,
+Relation values, and grouping values whose key only Core derives wait for Core.
+The first canonical read covering the receipt replaces a provisional frame, and
+that is when a sorted Page takes its final slot.
 An uncertain response keeps its place and blocks dependent commands
 and older Undo. Recovery resends the frozen request and operation identity.
 Only a known non-commit or supported no-op removes a pending action. If its
@@ -634,7 +646,11 @@ Each data inverse is bounded to 4,096 affected identities and 8 MiB. Shared cont
 history retains at most 500 completed entries and 64 MiB of evidence, evicting a
 contiguous oldest prefix; an oversized gesture never uncovers an older action.
 Independent controls remain interactive while another command is pending;
-accepted commands wait in gesture order. A position-dependent drag waits for
+accepted commands wait in gesture order. A value control also stays interactive
+while its own edit is pending. Each edit is built from the presented value; when
+that value's revision trails the surface's own acknowledged write, the next edit
+chains from that write, so a later choice replaces an earlier one while a write
+from anyone else still fails the revision check. A position-dependent drag waits for
 the preceding placement's canonical rendered handoff, so a new gesture never
 captures stale projection or position revisions. Scalar, multi-select, manual-order and
 whole List-move inverses return the evidence for Redo. List replay restores
@@ -650,7 +666,9 @@ released; the success notification offers Undo only for a complete inverse.
 Consumed inverses are not released twice. Retiring the surface or a Redo branch
 releases the remaining reachable capabilities through Main's cleanup owner.
 Routine edits do not insert status sections into Board or List. A local status
-shows delayed saving or `Changes saved. Updating view…` without moving content.
+shows delayed saving, and `Changes saved. Updating view…` only while an
+acknowledged edit is one the View could not present itself, without moving
+content.
 Unconfirmed saves remain visibly distinct from committed projection catch-up.
 The Workbench `Content issues` control appears only for actionable problems,
 identifies the original View and Library/Project, and delegates recovery to the

@@ -58,9 +58,11 @@ import {
 import { resolveDatabaseTaskFilterCapabilities } from "@/lib/database-view-task-filter";
 import {
   buildDatabaseViewColumns,
+  projectDataSourcePageRowToDatabaseViewRenderRow,
   type DatabaseViewRenderColumn,
   type DatabaseViewRenderModel,
 } from "@/lib/database-view-render-model";
+import { databaseViewPrimaryManualOrderDirection } from "../../../../shared/database-view-presentation";
 import {
   buildDatabaseViewMovePageRunOperations,
   buildDatabaseViewPropertyValueOperations,
@@ -95,6 +97,7 @@ import {
   databaseListScrollTopForOccurrence,
   databaseListMountedActiveOccurrenceKey,
   databaseListGroupKey,
+  databaseListRowIdentities,
   emptyDatabaseListSelection,
   isDatabaseListOccurrenceSelected,
   moveDatabaseListActiveOccurrence,
@@ -109,6 +112,7 @@ import {
   type DatabaseListPageRow,
   type DatabaseListProjectionRow,
   type DatabaseListSelectionState,
+  type DatabaseListValueEchoContext,
 } from "./database-list-model";
 import {
   createDatabaseListPropertyEditorBinding,
@@ -724,17 +728,19 @@ export function DatabaseList({
     if (presented.renderToken !== null)
       coreWindow.presentationOwner.markRendered(presented.renderToken);
   }, [coreWindow.presentationOwner, presented.renderToken]);
+  // Cells, editors and later edits read the presented rows, so an echoed
+  // value is what the next edit replaces and the revision it chains from.
   const authorityByPageId = useMemo(() => {
     const authority = new Map(model.query.rows.map((row) => [row.page.pageId, row] as const));
-    for (const [pageId, row] of coreProjection.authorityByPageId) {
-      authority.set(pageId, row);
+    for (const snapshot of presented.receiptRows) {
+      if (snapshot.kind === "page") authority.set(snapshot.row.page.pageId, snapshot.row);
     }
     return authority;
-  }, [coreProjection.authorityByPageId, model.query.rows]);
+  }, [presented.receiptRows, model.query.rows]);
   const mutationModel = useMemo<DatabaseViewRenderModel>(() => {
     const orderedAuthority = new Map<string, DataSourcePageRowV2>();
     if (coreWindow.active) {
-      for (const snapshot of coreWindow.rows) {
+      for (const snapshot of presented.receiptRows) {
         if (snapshot.kind !== "page") continue;
         if (!orderedAuthority.has(snapshot.row.page.pageId)) {
           orderedAuthority.set(snapshot.row.page.pageId, snapshot.row);
@@ -761,7 +767,7 @@ export function DatabaseList({
         rows: [...orderedAuthority.values()],
       },
     };
-  }, [coreWindow.active, coreWindow.rows, effective.layout, model, presentation]);
+  }, [coreWindow.active, presented.receiptRows, effective.layout, model, presentation]);
   const mutationModelRef = useRef(mutationModel);
   const effectiveRef = useRef(effective);
   const coreWindowRef = useRef(coreWindow);
@@ -959,6 +965,7 @@ export function DatabaseList({
     () => new Map(projection.map((row, index) => [row.key, index] as const)),
     [projection],
   );
+  const rowIdentities = useMemo(() => databaseListRowIdentities(projection), [projection]);
   const nestingContinuationsByKey = useMemo(
     () => databaseListNestingContinuations(projection),
     [projection],
@@ -1171,6 +1178,21 @@ export function DatabaseList({
     )
       return null;
     const mutationKeys = [...new Set(options.mutationKeys ?? [])];
+    const valueEchoContext: DatabaseListValueEchoContext = {
+      properties: model.query.properties,
+      groupPropertyId: presentation.group?.propertyId ?? null,
+      subgroupPropertyId: presentation.subgroup?.propertyId ?? null,
+      manualDirection: databaseViewPrimaryManualOrderDirection(
+        mutationModel.query.view.config.rules.sorts,
+      ),
+      rules: mutationModel.query.view.config.rules,
+      projectRow: (row) =>
+        projectDataSourcePageRowToDatabaseViewRenderRow(
+          row,
+          model.query.properties,
+          presentation.conditionalColors,
+        ),
+    };
     setPendingMutationCount((current) => current + 1);
     setPendingMutationKeys((current) => updateMutationCounts(current, mutationKeys, 1));
     setMutationError(null);
@@ -1189,11 +1211,11 @@ export function DatabaseList({
           operations,
           commitOperations: (request) => {
             if (forwardOperationId === undefined) forwardOperationId = request.operationId;
-            return coreWindow.presentationOwner.submitMutation(
-              request,
-              commitOperations,
-              request.operationId === forwardOperationId ? options.movePresentation : undefined,
-            );
+            return coreWindow.presentationOwner.submitMutation(request, commitOperations, {
+              move:
+                request.operationId === forwardOperationId ? options.movePresentation : undefined,
+              values: valueEchoContext,
+            });
           },
           discardPresentation: coreWindow.presentationOwner.discard,
         });
@@ -1438,8 +1460,9 @@ export function DatabaseList({
   };
 
   const propertyRuntime: DatabaseListPropertyRuntime = {
-    isPending: (pageId, propertyId) =>
-      pendingMutationKeys.has(propertyValueMutationKey(pageId, propertyId)) ||
+    // Value edits present at once and chain their own revisions; only a pending
+    // Property definition change holds that Property's editors.
+    isPending: (_pageId, propertyId) =>
       pendingMutationKeys.has(propertyDefinitionMutationKey(propertyId)),
     errorFor: (pageId, propertyId) =>
       inlineMutationErrors.get(propertyValueMutationKey(pageId, propertyId)) ??
@@ -1836,7 +1859,7 @@ export function DatabaseList({
       nextRow?.kind === "page" && isDatabaseListOccurrenceSelected(selection, nextRow.key);
     const row = (
       <DatabaseListRow
-        key={item.key}
+        key={rowIdentities.get(item.key) ?? item.key}
         item={item}
         libraryId={model.libraryId}
         rawTitle={authority.page.title}
@@ -1882,12 +1905,6 @@ export function DatabaseList({
         priorityOptions={priorityOptions}
         onSetStatus={(optionId) => setProperty(item.pageId, "status", optionId)}
         onSetPriority={(optionId) => setProperty(item.pageId, "priority", optionId)}
-        statusMutationDisabled={pendingMutationKeys.has(
-          propertyValueMutationKey(item.pageId, "status"),
-        )}
-        priorityMutationDisabled={pendingMutationKeys.has(
-          propertyValueMutationKey(item.pageId, "priority"),
-        )}
         showPriority={coreColumnVisibility.priority}
         showStatus={coreColumnVisibility.status}
         identity={pageIdentityByOccurrenceKey.get(item.key) ?? EMPTY_DATABASE_LIST_PAGE_IDENTITY}

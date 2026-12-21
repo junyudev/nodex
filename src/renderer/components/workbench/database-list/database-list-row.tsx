@@ -56,8 +56,6 @@ export function DatabaseListRow({
   priorityOptions,
   onSetStatus,
   onSetPriority,
-  statusMutationDisabled,
-  priorityMutationDisabled,
   showPriority,
   showStatus,
   identity,
@@ -87,8 +85,6 @@ export function DatabaseListRow({
   readonly priorityOptions: readonly { readonly id: string; readonly name: string }[];
   readonly onSetStatus: (optionId: string | null) => void;
   readonly onSetPriority: (optionId: string | null) => void;
-  readonly statusMutationDisabled: boolean;
-  readonly priorityMutationDisabled: boolean;
   readonly showPriority: boolean;
   readonly showStatus: boolean;
   readonly identity: DatabaseListPageIdentity;
@@ -291,7 +287,6 @@ export function DatabaseListRow({
             mode="single"
             options={priorityOptions}
             selectedIds={item.row.priority ? [item.row.priority] : []}
-            disabled={priorityMutationDisabled}
             allowClear
             emptyOptionLabel={intl.formatMessage({
               id: "database.databaseListRow.noPriority",
@@ -362,7 +357,6 @@ export function DatabaseListRow({
             mode="single"
             options={statusOptions}
             selectedIds={item.row.status ? [item.row.status] : []}
-            disabled={statusMutationDisabled}
             allowClear={false}
             searchPlaceholder={intl.formatMessage({
               id: "database.databaseListRow.searchStatuses",

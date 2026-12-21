@@ -12,9 +12,18 @@ import {
   databasePresentationFailure,
 } from "@/lib/database-view-presentation";
 import { commitDatabaseViewOperations } from "@/lib/database-view-row-mutations";
+import { DatabaseOwnRevisionChain } from "@/lib/database-own-revision-chain";
 import {
+  canPresentDatabaseValueIntent,
+  databaseValueIntentPostImage,
+  parseDatabaseOperationIntents,
+} from "@/lib/database-view-operation-projection";
+import {
+  applyDatabaseListValueEcho,
   applyOptimisticDatabaseListDrop,
   type DatabaseListProjectionRow,
+  type DatabaseListValueEcho,
+  type DatabaseListValueEchoContext,
 } from "./database-list-model";
 import { databaseListProjectionReflectsMove } from "./database-list-drag-model";
 import { databaseListRowsCoverMoveReceipt } from "./database-list-receipt-proof";
@@ -262,11 +271,42 @@ export interface DatabaseListMovePresentation {
   readonly subgroupKey: string | null;
 }
 
+/** How one List mutation presents before Core's covering read. */
+export interface DatabaseListMutationPresentation {
+  readonly move?: DatabaseListMovePresentation;
+  readonly values?: DatabaseListValueEchoContext;
+}
+
 interface DatabaseListPresentationModel {
   readonly rows: readonly DatabaseListProjectionRow[];
   readonly authorityRows: readonly DatabaseListProjectionRow[];
   readonly receiptRows: readonly DatabaseListProjectionRowSnapshot[];
 }
+
+/** Value edits a List can echo by itself; any edit that needs Core echoes none. */
+const listValueEchoes = (
+  operations: Parameters<typeof commitDatabaseViewOperations>[0]["operations"],
+  context: DatabaseListValueEchoContext,
+  dataSourceId: string | undefined,
+): readonly DatabaseListValueEcho[] => {
+  const { values, supported } = parseDatabaseOperationIntents(operations);
+  const presentable = values.every(
+    (intent) =>
+      intent.dataSourceId === dataSourceId &&
+      canPresentDatabaseValueIntent(
+        context.properties.find((property) => property.propertyId === intent.propertyId),
+        intent,
+        intent.propertyId === context.groupPropertyId ||
+          intent.propertyId === context.subgroupPropertyId,
+      ),
+  );
+  if (!supported || !presentable) return [];
+  return values.map((intent) => ({
+    pageId: intent.pageId,
+    propertyId: intent.propertyId,
+    next: (current) => databaseValueIntentPostImage(intent, current),
+  }));
+};
 
 export interface DatabaseListWindowStoreDependencies {
   readonly readWindow: (
@@ -283,6 +323,14 @@ export class DatabaseListWindowStore {
       this.presentationRevision += 1;
       this.publish({ ...this.state });
     },
+  });
+
+  private readonly revisions = new DatabaseOwnRevisionChain((dataSourceId, pageId) => {
+    if (dataSourceId !== this.descriptor?.resource.dataSourceId) return undefined;
+    for (const snapshot of this.state.rows)
+      if (snapshot.kind === "page" && snapshot.row.page.pageId === pageId)
+        return snapshot.row.membership.membershipId;
+    return undefined;
   });
 
   getActivity = () => this.journal.getActivity();
@@ -305,29 +353,67 @@ export class DatabaseListWindowStore {
         : null,
       this.state.active && !this.state.loading,
     );
-    return { model: projected.model.rows, renderToken: projected.renderToken };
+    return {
+      model: projected.model.rows,
+      receiptRows: projected.model.receiptRows,
+      renderToken: projected.renderToken,
+    };
   };
 
   submitMutation = async (
     request: Parameters<typeof commitDatabaseViewOperations>[0],
     transport: typeof commitDatabaseViewOperations = commitDatabaseViewOperations,
-    preview?: DatabaseListMovePresentation,
+    presentation: DatabaseListMutationPresentation = {},
   ): ReturnType<typeof commitDatabaseViewOperations> => {
     if (this.listeners.size === 0) return transport(request);
-    const placement = databaseOperationsRequirePlacementFence(request.operations);
+    const sent = {
+      ...request,
+      operations: this.revisions.rebase(request.operationId, request.operations),
+    };
+    const preview = presentation.move;
+    const echoes =
+      !preview && presentation.values
+        ? listValueEchoes(
+            sent.operations,
+            presentation.values,
+            this.descriptor?.resource.dataSourceId,
+          )
+        : [];
+    const echoContext = presentation.values;
+    const apply = (model: DatabaseListPresentationModel): DatabaseListPresentationModel => {
+      if (preview)
+        return {
+          ...model,
+          rows: applyOptimisticDatabaseListDrop({ ...preview, rows: model.rows }),
+        };
+      if (echoes.length === 0 || !echoContext) return model;
+      const echoed = applyDatabaseListValueEcho({
+        rows: model.rows,
+        receiptRows: model.receiptRows,
+        echoes,
+        context: echoContext,
+      });
+      return echoed.rows === model.rows && echoed.receiptRows === model.receiptRows
+        ? model
+        : { ...model, ...echoed };
+    };
+    const placement = databaseOperationsRequirePlacementFence(sent.operations);
     let pendingReadFloor = Infinity;
     const result = await this.journal.run({
       operationIdentity: request.operationId,
       conflictKeys: [
         ...(preview?.rootPageIds.map((id) => `page:${id}:position`) ?? []),
+        ...echoes.map((echo) => `value:${echo.pageId}:${echo.propertyId}`),
         ...(placement ? ["database:placement"] : []),
       ],
-      apply: (model) =>
-        preview
-          ? { ...model, rows: applyOptimisticDatabaseListDrop({ ...preview, rows: model.rows }) }
-          : model,
-      runRemote: () => transport(request),
+      apply,
+      presented:
+        preview !== undefined ||
+        apply({ rows: [], authorityRows: [], receiptRows: this.state.rows }).receiptRows !==
+          this.state.rows,
+      runRemote: () => transport(sent),
       getCommitCursor: (receipt) => {
+        this.revisions.acknowledge(request.operationId, sent.operations, receipt);
         pendingReadFloor = this.canonicalReadGeneration + 1;
         return receipt && { storeEpoch: receipt.storeEpoch, commitSeq: receipt.commitSeq };
       },
@@ -396,7 +482,10 @@ export class DatabaseListWindowStore {
         );
       },
     });
-    if (!result.ok) throw databasePresentationFailure(result.error, result.outcome);
+    if (!result.ok) {
+      if (result.outcome === "rejected") this.revisions.reject(request.operationId);
+      throw databasePresentationFailure(result.error, result.outcome);
+    }
     if (result.result === null && request.operationId) this.discard(request.operationId);
     return result.result ?? null;
   };
@@ -442,6 +531,7 @@ export class DatabaseListWindowStore {
       this.listeners.delete(listener);
       if (this.listeners.size === 0) {
         this.journal.revoke("authority_revoked");
+        this.revisions.clear();
         this.onInactive();
       }
     };
@@ -453,6 +543,7 @@ export class DatabaseListWindowStore {
 
   dispose(): void {
     this.journal.revoke("authority_revoked");
+    this.revisions.clear();
     this.generation += 1;
     this.firstWindowRequested = false;
     this.listeners.clear();
@@ -482,7 +573,10 @@ export class DatabaseListWindowStore {
       descriptor.resource.storeEpoch !== this.descriptor.resource.storeEpoch;
     if (this.descriptor && descriptor.presentationIdentity !== this.descriptor.presentationIdentity)
       this.journal.revoke("authority_revoked");
-    if (storeEpochChanged) this.journal.revoke("store_reset");
+    if (storeEpochChanged) {
+      this.journal.revoke("store_reset");
+      this.revisions.clear();
+    }
     this.descriptor = descriptor;
     if (storeEpochChanged) {
       this.acceptedRequestIdentity = null;
@@ -594,6 +688,7 @@ export class DatabaseListWindowStore {
   private clearUnavailableAuthority(): void {
     if (this.descriptor === null && this.state === EMPTY_WINDOW_STATE) return;
     this.journal.revoke("authority_revoked");
+    this.revisions.clear();
     this.generation += 1;
     this.descriptor = null;
     this.acceptedRequestIdentity = null;

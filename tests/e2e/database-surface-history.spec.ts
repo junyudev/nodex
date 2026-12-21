@@ -114,14 +114,14 @@ test("replays Board, List, and editor transfers through their content participan
           await page.getByRole("option", { name: "In Progress", exact: true }).click();
           await expect(doing.locator(card)).toBeVisible();
           await expect(triage.locator(card)).toHaveCount(0);
-          await invokeHistoryMenu(harness, "undo", "Move Pages");
+          await invokeHistoryMenu(harness, "undo", "Change Properties");
           await expect(triage.locator(card)).toBeVisible();
         },
       );
       await expect(doing.locator(card)).toHaveCount(0);
-      await invokeHistoryMenu(harness, "redo", "Move Pages");
+      await invokeHistoryMenu(harness, "redo", "Change Properties");
       await expect(doing.locator(card)).toBeVisible();
-      await invokeHistoryMenu(harness, "undo", "Move Pages");
+      await invokeHistoryMenu(harness, "undo", "Change Properties");
       await expect(triage.locator(card)).toBeVisible();
     });
 
