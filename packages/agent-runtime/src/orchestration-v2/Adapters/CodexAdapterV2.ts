@@ -103,6 +103,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -863,6 +864,8 @@ function codexExecutionPolicy(
 export function buildCodexTurnStartParams(input: {
   readonly nativeThreadId: string;
   readonly codexInput: ReadonlyArray<CodexSchema.V2TurnStartParams__UserInput>;
+  /** A notice the turn opens with, in place of user input. */
+  readonly toolOutput?: CodexSchema.V2TurnStartParams__TurnToolOutput;
   readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
   readonly modelSelection: ModelSelection;
   readonly hasAppTools?: boolean;
@@ -941,6 +944,7 @@ export function buildCodexTurnStartParams(input: {
     return yield* decodeCodexTurnStartParams({
       threadId: input.nativeThreadId,
       input: input.codexInput,
+      ...(input.toolOutput === undefined ? {} : { toolOutput: input.toolOutput }),
       ...(additionalContext ? { additionalContext } : {}),
       cwd: input.runtimePolicy.cwd,
       model: input.modelSelection.model,
@@ -1106,6 +1110,78 @@ function describeCodexGoal(goal: OrchestrationV2ProviderGoal): string {
 // Codex starts the next goal turn milliseconds after the last one completes.
 // A run waits this long for it before settling, in case Codex declines.
 const CODEX_GOAL_CONTINUATION_GRACE = "5 seconds";
+// Codex answers a notice and starts its turn at once. A held run waits this long for that
+// turn, and once the run stops waiting, a turn Codex starts for the notice within as long
+// again is stopped.
+const CODEX_NOTICE_GRACE = "10 seconds";
+
+/**
+ * Codex can carry an active turn on under a new identity: `<id>-berry-display-<n>` continues
+ * as `<id>`. The identity it continues as, for a turn tracked under a display identity.
+ */
+const codexContinuedTurnId = (nativeTurnId: string) =>
+  /^(.*)-berry-display-\d+$/.exec(nativeTurnId)?.[1];
+
+/**
+ * Whether Codex got a request that failed after it was sent: it never left (encoding failed),
+ * Codex refused it, or anything else, which leaves open that Codex took it.
+ */
+const codexSentRequestDispatch = (cause: unknown): "not_dispatched" | "rejected" | "unknown" => {
+  const operation =
+    Predicate.isTagged(cause, "CodexAppServerRequestError") &&
+    Predicate.hasProperty(cause, "operation")
+      ? cause.operation
+      : undefined;
+  return operation === "encode-payload"
+    ? "not_dispatched"
+    : operation === "receive-response"
+      ? "rejected"
+      : "unknown";
+};
+
+/**
+ * A notice reaches Codex as the output of a Nodex tool, never as the person's words: a
+ * standalone `function_call_output` that Codex queues into the active turn before its next
+ * model request, or starts a turn with when the thread is idle.
+ */
+const CODEX_NOTICE_NAMESPACE = "nodex";
+const CODEX_NOTICE_TOOL_NAMES = {
+  delegated_task: "delegate_task",
+  wait: "wait_for",
+  followed_thread: "followed_thread",
+  command: "background_command",
+} as const satisfies Record<ProviderAdapter.ProviderAdapterV2NoticeSource, string>;
+
+/** What the delivery of a notice is confirmed by: the tool output Codex records for it. */
+interface CodexNoticeOutput {
+  readonly name: string;
+  readonly output: string;
+}
+
+/**
+ * A notice whose turn Codex has not yet settled. Until it does, a root turn of its run that
+ * completes holds the run open, for at most `CODEX_NOTICE_GRACE`: Codex starts a turn with
+ * the notice when the turn it joined ended first.
+ */
+interface CodexNoticeDelivery {
+  readonly runId: ProviderAdapter.ProviderAdapterV2TurnInput["runId"];
+  readonly messageId: MessageId;
+  /** The run's newest turn when the notice joined it. */
+  readonly joinedTurnId: ProviderTurnId;
+  /**
+   * What Codex answered: nothing yet, a turn after the run's current one, or nothing it ever
+   * will (the request ended without a usable answer, so Codex may have taken the notice).
+   */
+  answer:
+    | { readonly type: "pending" }
+    | { readonly type: "successor"; readonly nativeTurnId: string }
+    | { readonly type: "unknown" };
+  /**
+   * The run no longer waits for the notice: it ended, or Codex did not start the notice's turn
+   * within the grace. A turn Codex still starts for it is stopped, never run out of sight.
+   */
+  expired: boolean;
+}
 
 const providerTurnsForThread = (
   providerTurns: ReadonlyArray<OrchestrationV2ProviderTurn>,
@@ -1370,8 +1446,11 @@ type CodexRootTerminalEvent = Extract<
   { readonly type: "turn.terminal" }
 >;
 
-/** A completed root turn whose run stays open for the goal turn Codex starts next. */
-interface CodexGoalHold {
+/**
+ * A completed root turn whose run stays open for the turn Codex starts next: the next turn of an
+ * active goal, or the turn a notice in flight starts.
+ */
+interface CodexRunHold {
   readonly context: ActiveCodexTurnContext;
   readonly event: Extract<CodexRootTerminalEvent, { readonly failure: null }>;
   /** Sent when the hold resolves, so until then Stop still targets this turn. */
@@ -2229,7 +2308,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   !voiceNativeThreads.has(frame.threadId) ||
                   hiddenNativeHelpers.has(frame.threadId) ||
                   (yield* Ref.get(pendingRootTurns)).has(frame.threadId) ||
-                  goalHolds.has(frame.threadId) ||
+                  runHolds.has(frame.threadId) ||
+                  noticeDeliveries.has(frame.threadId) ||
                   goalStops.has(frame.threadId) ||
                   goalsByNativeThread.get(frame.threadId)?.status === "active" ||
                   (yield* Ref.get(activeTurns)).has(turnId) ||
@@ -2472,12 +2552,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             return;
           sessionApprovals.delete(nativeThreadId);
         };
+        // A steered message is confirmed by the user message Codex echoes with its client id, a
+        // steered notice by the tool output Codex records for it.
         const pendingMessageDeliveries = new Map<
           string,
           {
             readonly nativeThreadId: string;
             readonly threadId: ThreadId;
             readonly messageId: MessageId;
+            readonly notice?: CodexNoticeOutput;
           }
         >();
         yield* Effect.addFinalizer(() => Effect.sync(() => pendingMessageDeliveries.clear()));
@@ -2533,21 +2616,36 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         // each goal change is written onto.
         const goalsByNativeThread = new Map<string, OrchestrationV2ProviderGoal | null>();
         const rootProviderThreads = new Map<string, OrchestrationV2ProviderThread>();
-        // A completed root turn whose goal is still active. Its run stays open
-        // for the turn Codex starts next, so goal phases do not read as Done.
-        const goalHolds = new Map<string, CodexGoalHold>();
-        // The root turns of each continued goal run, keyed by each of its turns.
+        // A completed root turn whose goal is still active, or whose run has a
+        // notice in flight. Its run stays open for the turn Codex starts next,
+        // so goal phases do not read as Done and a notice joins its run.
+        const runHolds = new Map<string, CodexRunHold>();
+        // Notices by native thread, until Codex settles their turn or, once expired, the
+        // grace ends.
+        const noticeDeliveries = new Map<string, Set<CodexNoticeDelivery>>();
+        const hasNoticeInFlight = (nativeThreadId: string, runId: CodexNoticeDelivery["runId"]) =>
+          [...(noticeDeliveries.get(nativeThreadId) ?? [])].some(
+            (delivery) => delivery.runId === runId && !delivery.expired,
+          );
+        const isNoticeTracked = (nativeThreadId: string, delivery: CodexNoticeDelivery) =>
+          noticeDeliveries.get(nativeThreadId)?.has(delivery) === true;
+        const dropNoticeDelivery = (nativeThreadId: string, delivery: CodexNoticeDelivery) => {
+          const deliveries = noticeDeliveries.get(nativeThreadId);
+          deliveries?.delete(delivery);
+          if (deliveries?.size === 0) noticeDeliveries.delete(nativeThreadId);
+        };
+        // The root turns of each run Codex continued, keyed by each of its turns.
         // A Stop or steer that names an earlier turn reaches the newest one, and
         // Stop also reaches work an earlier turn left running. Dropped when the
         // run settles.
-        const goalRuns = new Map<ProviderTurnId, Array<ActiveCodexTurnContext>>();
+        const continuedRuns = new Map<ProviderTurnId, Array<ActiveCodexTurnContext>>();
         // `/goal` runs whose goal turns active after the first turn starts.
         const goalActivations = new Map<string, { stopped: boolean }>();
         // Stops in progress by native thread. Until a Stop resolves its target,
         // a held run must not settle as completed.
         const goalStops = new Map<string, number>();
-        const latestGoalTurnId = (providerTurnId: ProviderTurnId) =>
-          goalRuns.get(providerTurnId)?.at(-1)?.providerTurnId ?? providerTurnId;
+        const latestRunTurnId = (providerTurnId: ProviderTurnId) =>
+          continuedRuns.get(providerTurnId)?.at(-1)?.providerTurnId ?? providerTurnId;
 
         const backgroundThreads = new Map<string, OrchestrationV2ProviderThread>();
         const unpublishedBackgroundThreads = new Set<string>();
@@ -4328,6 +4426,23 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             return inputItems;
           });
 
+        /** The tool output a notice reaches Codex as; the model keeps it in the conversation. */
+        const codexNoticeToolOutput = (
+          message: Pick<ProviderAdapter.ProviderAdapterV2TurnMessage, "text" | "attachments">,
+          notice: NonNullable<ProviderAdapter.ProviderAdapterV2TurnMessage["notice"]>,
+        ) =>
+          ({
+            name: CODEX_NOTICE_TOOL_NAMES[notice.source],
+            namespace: CODEX_NOTICE_NAMESPACE,
+            output: providerMessageTextWithAttachmentPaths({
+              text: message.text,
+              attachments: message.attachments,
+              resolveAttachmentPath: (attachment) =>
+                resolveAttachmentPath({ attachmentsDir: serverConfig.attachmentsDir, attachment }),
+            }),
+            retain: true,
+          }) satisfies CodexSchema.V2TurnStartParams__TurnToolOutput & CodexNoticeOutput;
+
         const buildAgentMessageArtifacts = (
           context: ActiveCodexTurnContext,
           item: {
@@ -4596,18 +4711,42 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             }),
         });
 
-        const acceptCorrelatedUserMessage = (
+        /**
+         * Confirms a steered message Codex did not acknowledge, from the item Codex records for
+         * it: the user message carrying its client id, or the tool output of a notice. A tool
+         * output carries no client id, so it confirms the oldest pending notice with the same
+         * name and output; identical notices are interchangeable.
+         */
+        const acceptCorrelatedDelivery = (
           nativeThreadId: string,
           item: Extract<
             CodexSchema.V2ItemCompletedNotification__ThreadItem,
-            { type: "userMessage" }
+            { type: "userMessage" | "functionCallOutput" }
           >,
         ) =>
           Effect.gen(function* () {
-            if (typeof item.clientId !== "string" || item.clientId.length === 0) return;
-            const pending = pendingMessageDeliveries.get(item.clientId);
+            const messageId =
+              item.type === "userMessage"
+                ? typeof item.clientId === "string" && item.clientId.length > 0
+                  ? item.clientId
+                  : undefined
+                : item.namespace === CODEX_NOTICE_NAMESPACE
+                  ? [...pendingMessageDeliveries].find(
+                      ([, pending]) =>
+                        pending.nativeThreadId === nativeThreadId &&
+                        pending.notice?.name === item.name &&
+                        pending.notice.output === item.output,
+                    )?.[0]
+                  : undefined;
+            if (messageId === undefined) return;
+            const pending = pendingMessageDeliveries.get(messageId);
             if (!pending || pending.nativeThreadId !== nativeThreadId) return;
-            pendingMessageDeliveries.delete(item.clientId);
+            pendingMessageDeliveries.delete(messageId);
+            // Codex took a notice whose answer was lost into the turn recording it, which is
+            // still running: its run no longer waits for another turn.
+            for (const delivery of noticeDeliveries.get(nativeThreadId) ?? [])
+              if (delivery.messageId === messageId && delivery.answer.type === "unknown")
+                dropNoticeDelivery(nativeThreadId, delivery);
             yield* emitProviderEvent({
               type: "message.delivery.updated",
               driver: CODEX_PROVIDER,
@@ -5960,6 +6099,79 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           nameSubagent(payload.thread.id, payload.thread.agentNickname),
         );
 
+        /**
+         * Binds the turn Codex started next to a held run, as that run's next root turn. Call
+         * with the terminalization permit, after removing the hold from `runHolds`.
+         */
+        const continueHeldRun = Effect.fnUntraced(function* (
+          hold: CodexRunHold,
+          next: {
+            readonly nativeThreadId: string;
+            readonly nativeTurnId: string;
+            readonly startedAt: DateTime.Utc;
+            readonly waitForNativeStart?: boolean;
+          },
+        ) {
+          yield* emitProviderEvent({
+            type: "provider_turn.updated",
+            driver: CODEX_PROVIDER,
+            threadId: hold.context.projectionThreadId,
+            providerTurn: hold.completedTurn,
+          });
+          const context = yield* registerRootTurnWithPermitHeld({
+            turnInput: {
+              ...hold.context.input,
+              providerTurnOrdinal: hold.context.providerTurnOrdinal + 1,
+            },
+            nativeTurnId: next.nativeTurnId,
+            startedAt: next.startedAt,
+            ...(next.waitForNativeStart === true ? { waitForNativeStart: true } : {}),
+          });
+          const run = continuedRuns.get(hold.context.providerTurnId) ?? [hold.context];
+          run.push(context);
+          continuedRuns.set(hold.context.providerTurnId, run);
+          continuedRuns.set(context.providerTurnId, run);
+          // Notices Codex named this turn for are now delivered into the run, and so are
+          // notices whose answer was lost: Codex took each into a turn of the run or none.
+          for (const delivery of noticeDeliveries.get(next.nativeThreadId) ?? [])
+            if (
+              delivery.runId === hold.context.input.runId &&
+              (delivery.answer.type === "unknown" ||
+                (delivery.answer.type === "successor" &&
+                  delivery.answer.nativeTurnId === next.nativeTurnId))
+            )
+              dropNoticeDelivery(next.nativeThreadId, delivery);
+        });
+
+        /**
+         * Stops a turn a notice started after its run ended, as Stop or a failure ended it.
+         * The notice stays in the conversation for the next turn; nothing works out of sight.
+         * A run Nodex is starting meanwhile keeps the turn, which Codex gives its input to, so
+         * ownership is checked right before the stop is sent, after the caller's permit.
+         */
+        const stopNoticeTurnWithoutRun = (nativeThreadId: string, nativeTurnId: string) =>
+          Effect.gen(function* () {
+            if (
+              (yield* Ref.get(pendingRootTurns)).has(nativeThreadId) ||
+              (yield* Ref.get(activeTurns)).has(nativeTurnId)
+            )
+              return;
+            yield* Effect.logWarning("orchestration-v2.codex-notice-turn-without-run", {
+              nativeThreadId,
+              nativeTurnId,
+            });
+            yield* client.request("turn/interrupt", {
+              threadId: nativeThreadId,
+              turnId: codexTurnId(nativeTurnId),
+            });
+          }).pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("orchestration-v2.codex-notice-turn-stop-failed", { cause }),
+            ),
+            Effect.forkIn(scope),
+            Effect.asVoid,
+          );
+
         yield* registerNotification("turn/started", (payload) =>
           Effect.gen(function* () {
             const context = (yield* Ref.get(activeTurns)).get(payload.turn.id);
@@ -5983,29 +6195,17 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               });
               return;
             }
-            // Codex continues an active goal on its own. The next turn joins the
-            // run its previous turn belongs to.
-            const goalHold = goalHolds.get(payload.threadId);
-            if (goalHold !== undefined) {
-              goalHolds.delete(payload.threadId);
-              yield* emitProviderEvent({
-                type: "provider_turn.updated",
-                driver: CODEX_PROVIDER,
-                threadId: goalHold.context.projectionThreadId,
-                providerTurn: goalHold.completedTurn,
-              });
-              const next = yield* registerRootTurnWithPermitHeld({
-                turnInput: {
-                  ...goalHold.context.input,
-                  providerTurnOrdinal: goalHold.context.providerTurnOrdinal + 1,
-                },
+            // Codex continues an active goal on its own, or starts a turn with
+            // a notice whose turn ended first. The next turn joins the run its
+            // previous turn belongs to.
+            const hold = runHolds.get(payload.threadId);
+            if (hold !== undefined) {
+              runHolds.delete(payload.threadId);
+              yield* continueHeldRun(hold, {
+                nativeThreadId: payload.threadId,
                 nativeTurnId: payload.turn.id,
                 startedAt: codexTimestamp(payload.turn.startedAt),
               });
-              const goalRun = goalRuns.get(goalHold.context.providerTurnId) ?? [goalHold.context];
-              goalRun.push(next);
-              goalRuns.set(goalHold.context.providerTurnId, goalRun);
-              goalRuns.set(next.providerTurnId, goalRun);
               return;
             }
             // A goal turn with no run to own it (Codex continued after the run
@@ -6043,6 +6243,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               );
               return;
             }
+            // A turn Codex starts for a notice its run stopped waiting for.
+            const expiredNotice = [...(noticeDeliveries.get(payload.threadId) ?? [])].find(
+              (delivery) => delivery.expired,
+            );
+            if (expiredNotice !== undefined) {
+              dropNoticeDelivery(payload.threadId, expiredNotice);
+              return yield* stopNoticeTurnWithoutRun(payload.threadId, payload.turn.id);
+            }
             yield* rememberSubagentTurnStarted({
               nativeThreadId: payload.threadId,
               nativeTurnId: payload.turn.id,
@@ -6064,7 +6272,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 endedGoalThreads.add(threadId);
               goalsByNativeThread.set(threadId, goal);
               yield* emitGoalUpdate(threadId);
-              if (goal?.status !== "active") yield* releaseGoalHold(threadId);
+              if (goal?.status !== "active") yield* releaseRunHold(threadId);
             }),
           );
         yield* registerNotification("thread/goal/updated", (payload) =>
@@ -6181,7 +6389,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         yield* registerNotification("item/started", (payload) =>
           Effect.gen(function* () {
             if (payload.item.type === "userMessage")
-              yield* acceptCorrelatedUserMessage(payload.threadId, payload.item);
+              yield* acceptCorrelatedDelivery(payload.threadId, payload.item);
+            // A standalone tool output is input to the turn, not work in it: the chat shows a
+            // notice as its message.
+            if (payload.item.type === "functionCallOutput")
+              return yield* acceptCorrelatedDelivery(payload.threadId, payload.item);
             const resolved = yield* resolveItemEventContext(payload.turnId);
             if (resolved === undefined) return;
             const context = resolved.context;
@@ -6364,7 +6576,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         ) =>
           Effect.gen(function* () {
             if (payload.item.type === "userMessage")
-              yield* acceptCorrelatedUserMessage(payload.threadId, payload.item);
+              yield* acceptCorrelatedDelivery(payload.threadId, payload.item);
+            if (payload.item.type === "functionCallOutput")
+              return yield* acceptCorrelatedDelivery(payload.threadId, payload.item);
             if (payload.item.type === "mcpToolCall") {
               yield* releaseNativeMcpCall(
                 JSON.stringify([payload.threadId, payload.turnId, payload.item.id]),
@@ -7125,11 +7339,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 }
               : event;
           yield* emitProviderEvent(current);
-          for (const turn of goalRuns.get(context.providerTurnId) ?? []) {
-            goalRuns.delete(turn.providerTurnId);
+          for (const turn of continuedRuns.get(context.providerTurnId) ?? []) {
+            continuedRuns.delete(turn.providerTurnId);
           }
-          // Later goal updates must not mark the settled thread active again.
           const nativeThreadId = context.providerThread.nativeThreadRef?.nativeId;
+          if (nativeThreadId != null) yield* endNoticeRun(nativeThreadId, context.input.runId);
+          // Later goal updates must not mark the settled thread active again.
           const rootProviderThread =
             nativeThreadId == null ? undefined : rootProviderThreads.get(nativeThreadId);
           if (nativeThreadId != null && rootProviderThread !== undefined) {
@@ -7163,9 +7378,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             readonly failureInfo?: CodexErrorInfo | null;
             readonly additionalDetails?: string | null | undefined;
             readonly providerRetry?: ActiveCodexProviderRetry;
-            readonly goalHoldTurn?: OrchestrationV2ProviderTurn;
+            readonly heldTurn?: OrchestrationV2ProviderTurn;
           }) {
             const event = yield* makeRootTerminalEvent(input);
+            const nativeThreadId = input.context.providerThread.nativeThreadRef?.nativeId;
             const hasActiveDescendants = Array.from((yield* Ref.get(activeTurns)).values()).some(
               (candidate) => isDescendantCodexTurn(candidate, input.context),
             );
@@ -7175,25 +7391,31 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 updated.set(input.nativeTurnId, { context: input.context, event });
                 return updated;
               });
+              // The run ends once its descendants do; no turn continues it.
+              if (nativeThreadId != null)
+                yield* endNoticeRun(nativeThreadId, input.context.input.runId);
               return;
             }
-            const nativeThreadId = input.context.providerThread.nativeThreadRef?.nativeId;
             if (
-              input.goalHoldTurn !== undefined &&
+              input.heldTurn !== undefined &&
               event.status === "completed" &&
               nativeThreadId != null
             ) {
-              goalHolds.set(nativeThreadId, {
+              const hold: CodexRunHold = {
                 context: input.context,
                 event,
-                completedTurn: input.goalHoldTurn,
-              });
+                completedTurn: input.heldTurn,
+              };
+              runHolds.set(nativeThreadId, hold);
               yield* Effect.sleep(CODEX_GOAL_CONTINUATION_GRACE).pipe(
                 Effect.andThen(
-                  turnTerminalizationPermit.withPermits(1)(releaseGoalHold(nativeThreadId, event)),
+                  turnTerminalizationPermit.withPermits(1)(releaseRunHold(nativeThreadId, event)),
                 ),
                 Effect.forkIn(scope),
               );
+              for (const delivery of noticeDeliveries.get(nativeThreadId) ?? [])
+                if (delivery.runId === input.context.input.runId && !delivery.expired)
+                  yield* boundNoticeHold(nativeThreadId, hold, delivery);
               return;
             }
             yield* emitRootTerminal(input.context, event);
@@ -7201,11 +7423,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         );
 
         /**
-         * Settles a held goal run with its last turn. Call with the
-         * terminalization permit, after removing the hold from `goalHolds`.
+         * Settles a held run with its last turn. Call with the
+         * terminalization permit, after removing the hold from `runHolds`.
          */
-        const settleGoalHold = Effect.fnUntraced(function* (
-          hold: CodexGoalHold,
+        const settleRunHold = Effect.fnUntraced(function* (
+          hold: CodexRunHold,
           status: "completed" | "interrupted",
         ) {
           yield* emitProviderEvent({
@@ -7217,16 +7439,267 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           yield* emitRootTerminal(hold.context, { ...hold.event, status });
         });
 
-        /** Settles a held goal run unless Stop owns it or a newer hold replaced it. */
-        const releaseGoalHold = Effect.fnUntraced(function* (
+        /**
+         * Settles a held run unless Stop owns it, a newer hold replaced it, or a notice in
+         * flight may still start its next turn.
+         */
+        const releaseRunHold = Effect.fnUntraced(function* (
           nativeThreadId: string,
           expected?: CodexRootTerminalEvent,
         ) {
-          const hold = goalHolds.get(nativeThreadId);
-          if (hold === undefined || goalStops.has(nativeThreadId)) return;
+          const hold = runHolds.get(nativeThreadId);
+          if (
+            hold === undefined ||
+            goalStops.has(nativeThreadId) ||
+            hasNoticeInFlight(nativeThreadId, hold.context.input.runId)
+          )
+            return;
           if (expected !== undefined && hold.event !== expected) return;
-          goalHolds.delete(nativeThreadId);
-          yield* settleGoalHold(hold, "completed");
+          runHolds.delete(nativeThreadId);
+          yield* settleRunHold(hold, "completed");
+        });
+
+        /** Whether Codex will continue the thread's goal with another turn. */
+        const goalContinues = (nativeThreadId: string) => {
+          const activation = goalActivations.get(nativeThreadId);
+          return (
+            goalsByNativeThread.get(nativeThreadId)?.status === "active" ||
+            (activation !== undefined && !activation.stopped)
+          );
+        };
+
+        /**
+         * Lets a run held for a notice go on without it: the run settles, unless its goal
+         * continues it. Call with the terminalization permit.
+         */
+        const releaseNoticeHold = Effect.fnUntraced(function* (
+          nativeThreadId: string,
+          runId: CodexNoticeDelivery["runId"],
+        ) {
+          const hold = runHolds.get(nativeThreadId);
+          if (hold === undefined || hold.context.input.runId !== runId) return;
+          if (!goalContinues(nativeThreadId)) return yield* releaseRunHold(nativeThreadId);
+          // The goal's own grace may have lapsed while the notice was in flight.
+          yield* Effect.sleep(CODEX_GOAL_CONTINUATION_GRACE).pipe(
+            Effect.andThen(
+              turnTerminalizationPermit.withPermits(1)(releaseRunHold(nativeThreadId, hold.event)),
+            ),
+            Effect.forkIn(scope),
+          );
+        });
+
+        /**
+         * Once Codex settled the turn for a notice, or refused it, its run no longer waits for
+         * that notice. Call with the terminalization permit.
+         */
+        const settleNoticeDelivery = Effect.fnUntraced(function* (
+          nativeThreadId: string,
+          delivery: CodexNoticeDelivery,
+        ) {
+          dropNoticeDelivery(nativeThreadId, delivery);
+          yield* releaseNoticeHold(nativeThreadId, delivery.runId);
+        });
+
+        /** Forgets an expired notice Codex no longer answers for, once the grace ends. */
+        const forgetExpiredNotice = (nativeThreadId: string, delivery: CodexNoticeDelivery) =>
+          Effect.sleep(CODEX_NOTICE_GRACE).pipe(
+            Effect.andThen(
+              turnTerminalizationPermit.withPermits(1)(
+                Effect.sync(() => dropNoticeDelivery(nativeThreadId, delivery)),
+              ),
+            ),
+            Effect.forkIn(scope),
+            Effect.asVoid,
+          );
+
+        /**
+         * Stops waiting for a notice. A turn Codex still starts for it is stopped: right away
+         * when Codex names it, otherwise when it starts within the grace. Call with the
+         * terminalization permit.
+         */
+        const expireNoticeDelivery = Effect.fnUntraced(function* (
+          nativeThreadId: string,
+          delivery: CodexNoticeDelivery,
+        ) {
+          if (delivery.expired) return;
+          delivery.expired = true;
+          if (delivery.answer.type !== "pending")
+            yield* forgetExpiredNotice(nativeThreadId, delivery);
+        });
+
+        /**
+         * A run ended, so no turn continues it: a turn Codex named for one of its notices is
+         * stopped, and the run no longer waits for the others. Call with the terminalization
+         * permit.
+         */
+        const endNoticeRun = Effect.fnUntraced(function* (
+          nativeThreadId: string,
+          runId: CodexNoticeDelivery["runId"],
+        ) {
+          for (const delivery of [...(noticeDeliveries.get(nativeThreadId) ?? [])]) {
+            if (delivery.runId !== runId || delivery.expired) continue;
+            if (delivery.answer.type !== "successor") {
+              yield* expireNoticeDelivery(nativeThreadId, delivery);
+              continue;
+            }
+            dropNoticeDelivery(nativeThreadId, delivery);
+            yield* stopNoticeTurnWithoutRun(nativeThreadId, delivery.answer.nativeTurnId);
+          }
+        });
+
+        /**
+         * Bounds how long a held run waits for a notice's turn. Codex answers a notice and
+         * starts its turn at once, so a run still waiting after the grace settles without it:
+         * Codex did not get the notice, or lost it.
+         */
+        const boundNoticeHold = (
+          nativeThreadId: string,
+          hold: CodexRunHold,
+          delivery: CodexNoticeDelivery,
+        ) =>
+          Effect.sleep(CODEX_NOTICE_GRACE).pipe(
+            Effect.andThen(
+              turnTerminalizationPermit.withPermits(1)(
+                Effect.gen(function* () {
+                  if (runHolds.get(nativeThreadId) !== hold) return;
+                  if (!delivery.expired && isNoticeTracked(nativeThreadId, delivery)) {
+                    yield* Effect.logWarning("orchestration-v2.codex-notice-turn-not-started", {
+                      nativeThreadId,
+                      answer: delivery.answer.type,
+                    });
+                    yield* expireNoticeDelivery(nativeThreadId, delivery);
+                  }
+                  // Also settles a run whose notice was confirmed without a release.
+                  yield* releaseNoticeHold(nativeThreadId, delivery.runId);
+                }),
+              ),
+            ),
+            Effect.forkIn(scope),
+            Effect.asVoid,
+          );
+
+        /**
+         * Puts a notice in flight for the run it is steered into, when that run is still open:
+         * its turn is active, or it is held between the turns Codex continues it with. From
+         * then on, the run waits for the turn Codex names for the notice.
+         */
+        const joinNoticeRun = (
+          nativeThreadId: string,
+          turnInput: ProviderAdapter.ProviderAdapterV2SteerInput,
+        ) =>
+          turnTerminalizationPermit.withPermits(1)(
+            Effect.gen(function* () {
+              const providerTurnId = latestRunTurnId(turnInput.providerTurnId);
+              const activeTurn = Array.from((yield* Ref.get(activeTurns)).values()).find(
+                (candidate) => candidate.providerTurnId === providerTurnId,
+              );
+              const hold = runHolds.get(nativeThreadId);
+              const held =
+                hold?.context.providerTurnId === providerTurnId &&
+                hold.context.input.runId === turnInput.runId &&
+                !goalStops.has(nativeThreadId);
+              if (activeTurn === undefined ? !held : activeTurn.input.runId !== turnInput.runId)
+                return undefined;
+              const delivery: CodexNoticeDelivery = {
+                runId: turnInput.runId,
+                messageId: turnInput.message.messageId,
+                joinedTurnId: providerTurnId,
+                answer: { type: "pending" },
+                expired: false,
+              };
+              noticeDeliveries.set(
+                nativeThreadId,
+                new Set([...(noticeDeliveries.get(nativeThreadId) ?? []), delivery]),
+              );
+              if (activeTurn === undefined && hold !== undefined)
+                yield* boundNoticeHold(nativeThreadId, hold, delivery);
+              return delivery;
+            }),
+          );
+
+        /**
+         * Settles a notice whose request ended without an answer. Codex refused it or never
+         * received it: the run no longer waits. Otherwise Codex may have taken it, so the run
+         * keeps waiting within its grace and continues with the turn Codex starts next. Call
+         * with the terminalization permit.
+         */
+        const endUnansweredNotice = Effect.fnUntraced(function* (
+          nativeThreadId: string,
+          delivery: CodexNoticeDelivery,
+          dispatch: "not_dispatched" | "rejected" | "unknown",
+        ) {
+          if (
+            dispatch !== "unknown" ||
+            // Codex recorded the notice, or the run went on with a newer turn, which carries
+            // the notice unless the turn it joined did.
+            !pendingMessageDeliveries.has(delivery.messageId) ||
+            latestRunTurnId(delivery.joinedTurnId) !== delivery.joinedTurnId
+          )
+            return yield* settleNoticeDelivery(nativeThreadId, delivery);
+          delivery.answer = { type: "unknown" };
+          if (delivery.expired && isNoticeTracked(nativeThreadId, delivery))
+            yield* forgetExpiredNotice(nativeThreadId, delivery);
+        });
+
+        /**
+         * Settles the turn Codex named for a notice. It is the turn the notice joined, a turn
+         * the run already continued with, or one Codex started because the joined turn ended
+         * first: the held run continues with it. When that turn's end has not arrived yet,
+         * the run holds for it then. A turn started after the run ended is stopped. Call with
+         * the terminalization permit.
+         */
+        const resolveNoticeTurn = Effect.fnUntraced(function* (
+          nativeThreadId: string,
+          delivery: CodexNoticeDelivery,
+          turn: { readonly id: string; readonly startedAt?: number | null },
+        ) {
+          // The turn already started with the run, or was stopped, before the answer arrived.
+          if (!isNoticeTracked(nativeThreadId, delivery)) return;
+          const turns = yield* Ref.get(activeTurns);
+          const isTracked = (nativeTurnId: string) =>
+            turns.has(nativeTurnId) ||
+            recentRootTurns.has(
+              idAllocator.derive.providerTurn({ driver: CODEX_PROVIDER, nativeTurnId }),
+            );
+          let nativeTurnId = trackedNativeTurnId(turn.id);
+          // Codex can name a turn of the run by the identity it carries that turn on under.
+          const continued = isTracked(nativeTurnId)
+            ? undefined
+            : [...turns.values(), ...recentRootTurns.values()].find(
+                (context) =>
+                  context.subagent === null &&
+                  context.input.runId === delivery.runId &&
+                  codexContinuedTurnId(context.nativeTurnId) === turn.id,
+              );
+          if (continued !== undefined) {
+            if (turns.has(continued.nativeTurnId))
+              currentNativeTurnIds.set(continued.nativeTurnId, turn.id);
+            nativeTurnId = continued.nativeTurnId;
+          }
+          if (isTracked(nativeTurnId)) return yield* settleNoticeDelivery(nativeThreadId, delivery);
+          const hold = runHolds.get(nativeThreadId);
+          if (hold?.context.input.runId === delivery.runId) {
+            runHolds.delete(nativeThreadId);
+            dropNoticeDelivery(nativeThreadId, delivery);
+            yield* continueHeldRun(hold, {
+              nativeThreadId,
+              nativeTurnId,
+              startedAt: codexTimestamp(turn.startedAt),
+              waitForNativeStart: turn.startedAt == null,
+            });
+            return;
+          }
+          if (
+            Array.from(turns.values()).some(
+              (context) => context.subagent === null && context.input.runId === delivery.runId,
+            )
+          ) {
+            delivery.answer = { type: "successor", nativeTurnId };
+            if (delivery.expired) yield* forgetExpiredNotice(nativeThreadId, delivery);
+            return;
+          }
+          dropNoticeDelivery(nativeThreadId, delivery);
+          yield* stopNoticeTurnWithoutRun(nativeThreadId, nativeTurnId);
         });
 
         const flushReadyRootTerminals = Effect.fn("CodexAdapterV2.flushReadyRootTerminals")(
@@ -7329,16 +7802,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 if (part.turnId === input.nativeTurnId) reasoningParts.delete(key);
               }
               const nativeThreadId = input.context.providerThread.nativeThreadRef?.nativeId;
-              // Codex continues an active goal with another turn, so the run stays
-              // open and this turn reads as running until that turn starts.
-              const activation =
-                nativeThreadId == null ? undefined : goalActivations.get(nativeThreadId);
-              const holdsForGoal =
+              // Codex continues an active goal with another turn, and starts one
+              // with a notice in flight when the turn it joined ended first. The
+              // run stays open and this turn reads as running until that turn starts.
+              const holdsRun =
                 input.context.subagent === null &&
                 input.status === "completed" &&
                 nativeThreadId != null &&
-                (goalsByNativeThread.get(nativeThreadId)?.status === "active" ||
-                  (activation !== undefined && !activation.stopped));
+                (goalContinues(nativeThreadId) ||
+                  hasNoticeInFlight(nativeThreadId, input.context.input.runId));
               const completedTurn: OrchestrationV2ProviderTurn = {
                 id: input.context.providerTurnId,
                 providerThreadId: input.context.providerThread.id,
@@ -7363,7 +7835,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   input.status === "completed",
                 ),
               };
-              if (!holdsForGoal) {
+              if (!holdsRun) {
                 yield* emitProviderEvent({
                   type: "provider_turn.updated",
                   driver: CODEX_PROVIDER,
@@ -7453,7 +7925,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 yield* emitOrDeferRootTerminal({
                   ...input,
                   ...(providerRetry === undefined ? {} : { providerRetry }),
-                  ...(holdsForGoal ? { goalHoldTurn: completedTurn } : {}),
+                  ...(holdsRun ? { heldTurn: completedTurn } : {}),
                 });
               }
               const waiter = (yield* Ref.get(turnWaiters)).get(input.nativeTurnId);
@@ -7680,10 +8152,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           goalStops.set(goalThreadId, (goalStops.get(goalThreadId) ?? 0) + 1);
           return yield* Effect.gen(function* () {
             // The run can settle while the pause is in flight, which drops its record.
-            const requestedTurnId = latestGoalTurnId(turnInput.providerTurnId);
-            const heldBefore = goalHolds.get(goalThreadId)?.context;
+            const requestedTurnId = latestRunTurnId(turnInput.providerTurnId);
+            const heldBefore = runHolds.get(goalThreadId)?.context;
             const turnsBefore = [
-              ...(goalRuns.get(requestedTurnId) ?? []),
+              ...(continuedRuns.get(requestedTurnId) ?? []),
               ...Array.from((yield* Ref.get(activeTurns)).values()).filter(
                 (context) => context.providerTurnId === requestedTurnId,
               ),
@@ -7703,19 +8175,19 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             }
             return yield* turnTerminalizationPermit.withPermits(1)(
               Effect.gen(function* () {
-                const providerTurnId = latestGoalTurnId(turnInput.providerTurnId);
-                const hold = goalHolds.get(goalThreadId);
+                const providerTurnId = latestRunTurnId(turnInput.providerTurnId);
+                const hold = runHolds.get(goalThreadId);
                 const held = hold !== undefined && hold.context.providerTurnId === providerTurnId;
                 const goalTurns: ReadonlyArray<ActiveCodexTurnContext> = Array.from(
                   new Set([
                     ...turnsBefore,
-                    ...(goalRuns.get(providerTurnId) ?? []),
+                    ...(continuedRuns.get(providerTurnId) ?? []),
                     ...(held ? [hold.context] : []),
                   ]),
                 );
                 if (!held) return { turnInput: { ...turnInput, providerTurnId }, goalTurns };
-                goalHolds.delete(goalThreadId);
-                yield* settleGoalHold(hold, "interrupted");
+                runHolds.delete(goalThreadId);
+                yield* settleRunHold(hold, "interrupted");
                 return {
                   turnInput: { ...turnInput, providerTurnId, requestRuntimeRestart: true },
                   goalTurns,
@@ -7738,6 +8210,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         const startNativeTurn = (
           turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
           codexInput: ReadonlyArray<CodexSchema.V2TurnStartParams__UserInput>,
+          toolOutput?: CodexSchema.V2TurnStartParams__TurnToolOutput,
         ) =>
           Effect.gen(function* () {
             if (windowsSandbox && turnInput.runtimePolicy.runtimeMode !== "full-access") {
@@ -7753,6 +8226,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const turnStartParams = yield* buildCodexTurnStartParams({
               nativeThreadId: threadId,
               codexInput,
+              ...(toolOutput === undefined ? {} : { toolOutput }),
               runtimePolicy: turnInput.runtimePolicy,
               attachmentsDir: serverConfig.attachmentsDir,
               ...(turnInput.hostSourceRoots === undefined
@@ -7901,7 +8375,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     }
                     // A run held for an activation that did not happen settles now.
                     if (goalsByNativeThread.get(threadId)?.status !== "active") {
-                      yield* releaseGoalHold(threadId);
+                      yield* releaseRunHold(threadId);
                     }
                   }),
                 ),
@@ -8374,17 +8848,27 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               );
               const runtimeThreadId =
                 threadInput.threadId ?? threadInput.providerThread.appThreadId;
-              const pendingIds = threadInput.pendingDeliveryMessageIds ?? [];
-              if (runtimeThreadId !== null && pendingIds.length > 0) {
-                for (const messageId of pendingIds.slice(
+              const pending = threadInput.pendingDeliveries ?? [];
+              if (runtimeThreadId !== null && pending.length > 0) {
+                for (const delivery of pending.slice(
                   0,
                   Math.max(0, 256 - pendingMessageDeliveries.size),
-                ))
-                  pendingMessageDeliveries.set(messageId, {
+                )) {
+                  // A notice is confirmed by the tool output it reached Codex as, rebuilt from
+                  // the delivery so the evidence outlives the process that sent it.
+                  const notice =
+                    delivery.notice === undefined
+                      ? undefined
+                      : codexNoticeToolOutput(delivery, delivery.notice);
+                  pendingMessageDeliveries.set(delivery.messageId, {
                     nativeThreadId,
                     threadId: runtimeThreadId,
-                    messageId,
+                    messageId: delivery.messageId,
+                    ...(notice === undefined
+                      ? {}
+                      : { notice: { name: notice.name, output: notice.output } }),
                   });
+                }
                 // Resume carries metadata only. One bounded page can confirm recent
                 // receipts; absent evidence remains unknown and is never resent.
                 yield* client
@@ -8398,8 +8882,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                       Effect.forEach(
                         page.data,
                         (entry) =>
-                          entry.item.type === "userMessage"
-                            ? acceptCorrelatedUserMessage(nativeThreadId, entry.item)
+                          entry.item.type === "userMessage" ||
+                          entry.item.type === "functionCallOutput"
+                            ? acceptCorrelatedDelivery(nativeThreadId, entry.item)
                             : Effect.void,
                         { discard: true },
                       ),
@@ -8535,9 +9020,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   });
                 for (const frame of pending.frames) yield* frame.pipe(Effect.orDie);
               });
+            const notice = turnInput.message.notice;
             const goalCommand =
               turnInput.message.attachments.length === 0 &&
-              turnInput.restartContinuationOfRunId === undefined
+              turnInput.restartContinuationOfRunId === undefined &&
+              notice === undefined
                 ? parseCodexGoalCommand(turnInput.message.text)
                 : null;
             return Effect.gen(function* () {
@@ -8564,13 +9051,20 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 const threadId = yield* getNativeThreadId(turnInput.providerThread);
                 return yield* goalWrites.withLock(threadId, runGoalCommand(turnInput, goalCommand));
               }
-              yield* startNativeTurn(
-                turnInput,
+              if (
                 turnInput.continuation === "empty" ||
-                  turnInput.restartContinuationOfRunId !== undefined
-                  ? []
-                  : yield* toCodexInput(turnInput),
-              );
+                turnInput.restartContinuationOfRunId !== undefined
+              )
+                return yield* startNativeTurn(turnInput, []);
+              // The new turn belongs to the run being started, as one Codex
+              // starts for user input does.
+              if (notice !== undefined)
+                return yield* startNativeTurn(
+                  turnInput,
+                  [],
+                  codexNoticeToolOutput(turnInput.message, notice),
+                );
+              yield* startNativeTurn(turnInput, yield* toCodexInput(turnInput));
             }).pipe(
               Effect.mapError((cause) =>
                 cause instanceof ProviderAdapter.ProviderTurnOwnershipConflictError
@@ -8597,8 +9091,58 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     "This message is still awaiting native delivery confirmation.",
                   );
                 }
+                const notice = turnInput.message.notice;
+                if (notice !== undefined) {
+                  if (pendingMessageDeliveries.size >= 256)
+                    return yield* toProtocolError(
+                      "Too many messages are awaiting native delivery confirmation.",
+                    );
+                  const toolOutput = codexNoticeToolOutput(turnInput.message, notice);
+                  // Once in flight, a notice always ends in one of the outcomes below, even
+                  // when the steer is interrupted: only its request can be.
+                  return yield* Effect.uninterruptibleMask((restore) =>
+                    Effect.gen(function* () {
+                      const delivery = yield* joinNoticeRun(threadId, turnInput);
+                      if (delivery === undefined) {
+                        targetEnded = true;
+                        return yield* toProtocolError(
+                          `Provider turn ${turnInput.providerTurnId} is not active and cannot be steered.`,
+                        );
+                      }
+                      pendingMessageDeliveries.set(turnInput.message.messageId, {
+                        nativeThreadId: threadId,
+                        threadId: turnInput.threadId,
+                        messageId: turnInput.message.messageId,
+                        notice: { name: toolOutput.name, output: toolOutput.output },
+                      });
+                      dispatched = true;
+                      // Codex queues the notice into the active turn without
+                      // preempting it, or starts a turn with it when idle.
+                      const started = yield* Effect.exit(
+                        restore(client.request("turn/start", { threadId, input: [], toolOutput })),
+                      );
+                      if (Exit.isFailure(started)) {
+                        const failure = Cause.findErrorOption(started.cause);
+                        yield* turnTerminalizationPermit.withPermits(1)(
+                          endUnansweredNotice(
+                            threadId,
+                            delivery,
+                            Option.isSome(failure)
+                              ? codexSentRequestDispatch(failure.value)
+                              : "unknown",
+                          ),
+                        );
+                        return yield* Effect.failCause(started.cause);
+                      }
+                      pendingMessageDeliveries.delete(turnInput.message.messageId);
+                      return yield* turnTerminalizationPermit.withPermits(1)(
+                        resolveNoticeTurn(threadId, delivery, started.value.turn),
+                      );
+                    }),
+                  );
+                }
                 // A goal may have already bound a new Turn within this Run.
-                const providerTurnId = latestGoalTurnId(turnInput.providerTurnId);
+                const providerTurnId = latestRunTurnId(turnInput.providerTurnId);
                 const activeTurn = Array.from((yield* Ref.get(activeTurns)).values()).find(
                   (candidate) => candidate.providerTurnId === providerTurnId,
                 );
@@ -8634,13 +9178,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     const actual = parseSteerTurnMismatchActualTurnId(cause);
                     return Effect.gen(function* () {
                       const current = (yield* Ref.get(activeTurns)).get(activeTurn.nativeTurnId);
-                      const corrected = /^(.*)-berry-display-\d+$/.exec(
-                        activeTurn.nativeTurnId,
-                      )?.[1];
                       if (
                         actual === null ||
                         actual === expectedTurnId ||
-                        actual !== corrected ||
+                        actual !== codexContinuedTurnId(activeTurn.nativeTurnId) ||
                         current?.providerTurnId !== activeTurn.providerTurnId ||
                         current.input.attemptId !== activeTurn.input.attemptId
                       )
@@ -8653,15 +9194,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 pendingMessageDeliveries.delete(turnInput.message.messageId);
               }).pipe(
                 Effect.mapError((cause) => {
-                  const delivery =
-                    !dispatched ||
-                    (cause._tag === "CodexAppServerRequestError" &&
-                      cause.operation === "encode-payload")
-                      ? "not_dispatched"
-                      : cause._tag === "CodexAppServerRequestError" &&
-                          cause.operation === "receive-response"
-                        ? "rejected"
-                        : "unknown";
+                  const delivery = dispatched ? codexSentRequestDispatch(cause) : "not_dispatched";
                   if (delivery === "rejected")
                     targetEnded =
                       parseSteerTurnMismatchActualTurnId(cause) !== null ||
@@ -9312,6 +9845,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 return undefined;
               });
               if (turn === undefined) return { status: "unknown" as const, events: [] };
+              // A held run waits for the turn Codex continues it with, and a continued run
+              // settles with its newest turn: until then the run is active, whatever its
+              // earlier turns' status.
+              const runOpen = () =>
+                runHolds.get(threadId)?.context.providerTurnId === context.providerTurnId ||
+                latestRunTurnId(context.providerTurnId) !== context.providerTurnId;
               const replay = { context, events: [] as ProviderAdapter.ProviderAdapterV2Event[] };
               yield* Effect.gen(function* () {
                 for (const item of turn.items)
@@ -9321,6 +9860,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   yield* normalizeCompletedTurn({ threadId, turn });
                   return;
                 }
+                if (runOpen()) return;
                 const status = mapCodexTurnStatus(turn.status);
                 yield* emitProviderEvent({
                   type: "provider_turn.updated",
@@ -9360,7 +9900,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               return {
                 status:
                   turn.status === "inProgress" ||
-                  (yield* Ref.get(deferredRootTerminals)).has(turn.id)
+                  (yield* Ref.get(deferredRootTerminals)).has(turn.id) ||
+                  runOpen()
                     ? ("active" as const)
                     : turn.status,
                 events: replay.events,
