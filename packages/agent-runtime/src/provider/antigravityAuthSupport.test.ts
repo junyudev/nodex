@@ -25,6 +25,7 @@ import {
   ANTIGRAVITY_AUTH_STDOUT_PREFIX,
   ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE,
   type AntigravityAuthConfig,
+  type AntigravityLaunch,
   type AntigravityProfile,
   buildAntigravityAcpSpawnInput,
   isAntigravitySignInRequiredError,
@@ -114,30 +115,55 @@ describe("Antigravity process environment", () => {
     });
   });
 
-  it("runs this computer's sign-in from the OS keyring, as agy in a terminal does", () => {
+  it("runs this computer's sign-in from the OS keyring, opening a browser only for a sign-in", () => {
     const shared: AntigravityProfile = {
       ...profile,
       geminiHome: "/home/person/.gemini",
       shared: true,
     };
-    const spawn = buildAntigravityAcpSpawnInput({
-      installation: { executablePath: "/usr/bin/agy" },
-      profile: shared,
-      cwd: "/project",
-      baseEnv: { PATH: "/usr/bin", GEMINI_API_KEY: "ambient-key" },
-      auth: { authMethod: "computer", apiKey: "", gcpProject: "", gcpLocation: "" },
-    });
-    expect(spawn.args).toEqual([
+    const spawnFor = (launch?: AntigravityLaunch) =>
+      buildAntigravityAcpSpawnInput({
+        installation: { executablePath: "/usr/bin/agy" },
+        profile: shared,
+        cwd: "/project",
+        baseEnv: { PATH: "/usr/bin", GEMINI_API_KEY: "ambient-key" },
+        auth: { authMethod: "computer", apiKey: "", gcpProject: "", gcpLocation: "" },
+        ...(launch ? { launch } : {}),
+      });
+    const background = spawnFor({ runtimeVersion: "1.6.1" });
+    expect(background.args).toEqual([
       "acp",
       "--gemini-dir",
       "/home/person/.gemini",
       "--app-data-dir",
       "antigravity-acp",
     ]);
-    expect(spawn.env?.GEMINI_HOME).toBe("/home/person/.gemini");
-    expect(spawn.env?.SSH_CONNECTION).toBeUndefined();
-    expect(spawn.env?.AGY_ACP_FORCE_FILE_STORAGE).toBeUndefined();
-    expect(spawn.env?.GEMINI_API_KEY).toBeUndefined();
+    expect(background.env?.GEMINI_HOME).toBe("/home/person/.gemini");
+    expect(background.env?.AGY_ACP_FORCE_FILE_STORAGE).toBeUndefined();
+    expect(background.env?.GEMINI_API_KEY).toBeUndefined();
+    // agy opens Google by itself when it can't renew a sign-in, even on a dropped connection; a
+    // remote session makes it report the sign-in instead, while it still reads the keyring.
+    for (const launch of [undefined, { runtimeVersion: "1.6.1" }, { runtimeVersion: null }]) {
+      expect(spawnFor(launch).env?.SSH_CONNECTION).toBe("127.0.0.1 0 127.0.0.1 0");
+    }
+    // A sign-in the person starts opens the browser, as agy in a terminal does, and so does a
+    // runtime that would look past the keyring in a remote session.
+    for (const launch of [
+      { signIn: true, runtimeVersion: "1.6.1" },
+      { runtimeVersion: "1.5.32" },
+    ]) {
+      expect(spawnFor(launch).env?.SSH_CONNECTION).toBeUndefined();
+    }
+    // A profile with its own sign-in reads it only in a remote session, its sign-in included.
+    expect(
+      buildAntigravityAcpSpawnInput({
+        installation: { executablePath: "/usr/bin/agy" },
+        profile,
+        cwd: "/project",
+        baseEnv: { PATH: "/usr/bin" },
+        launch: { signIn: true, runtimeVersion: "1.5.32" },
+      }).env?.SSH_CONNECTION,
+    ).toBe("127.0.0.1 0 127.0.0.1 0");
   });
 
   it("passes only the configured method's credential and keeps the GCP pair out of the environment", () => {

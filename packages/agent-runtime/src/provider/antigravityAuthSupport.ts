@@ -4,6 +4,7 @@ import * as NodeFSP from "node:fs/promises";
 
 import type { AntigravityAuthMethod } from "@nodex/runtime-contracts";
 import * as HostProcess from "@nodex/runtime-shared/HostProcess";
+import { compareSemverVersions, parseSemver } from "@nodex/runtime-shared/semver";
 import {
   resolveNodeExecutable,
   nodeRuntimeUnavailableMessage,
@@ -195,10 +196,46 @@ function quoteBrowserArgument(value: string): string {
   return `'${value.replaceAll("'", `'"'"'`)}'`;
 }
 
+/** What agy takes for a remote session, where it has no browser to open. */
+const REMOTE_SESSION = "127.0.0.1 0 127.0.0.1 0";
+/**
+ * The first release verified to keep reading this computer's keyring sign-in in a remote session.
+ * Earlier runtimes look only for their own sign-in file there, which would hide the sign-in.
+ */
+const KEYRING_IN_REMOTE_SESSION_RELEASE = "1.6.1";
+
+/** Why Nodex starts agy, which decides whether agy may open Google in the browser. */
+export interface AntigravityLaunch {
+  /** A sign-in the person started, the one launch that may open the browser. */
+  readonly signIn?: boolean;
+  /** The runtime's version when it is known before agy starts. */
+  readonly runtimeVersion?: string | null;
+}
+
+/**
+ * Whether agy runs as in a remote session. A profile with its own sign-in always does, since agy
+ * reads that sign-in only there. agy on this computer opens Google in the browser by itself
+ * whenever it can't renew its sign-in, even when only the connection dropped, and nothing tells the
+ * person the page comes from Nodex; in a remote session it reports that a sign-in is needed
+ * instead. So only a sign-in the person starts runs it locally, as does a runtime too old to read
+ * the keyring in a remote session.
+ */
+function antigravityRunsRemote(profile: AntigravityProfile, launch: AntigravityLaunch): boolean {
+  if (!profile.shared) return true;
+  if (launch.signIn === true) return false;
+  const version = launch.runtimeVersion;
+  return !(
+    version &&
+    parseSemver(version) !== null &&
+    compareSemverVersions(version, KEYRING_IN_REMOTE_SESSION_RELEASE) < 0
+  );
+}
+
 function antigravityEnvironment(
   profile: AntigravityProfile,
   baseEnv: NodeJS.ProcessEnv,
   auth: AntigravityAuthConfig,
+  launch: AntigravityLaunch,
   runtimeTempDirectory?: string,
 ) {
   const environment: NodeJS.ProcessEnv = {};
@@ -223,15 +260,12 @@ function antigravityEnvironment(
     baseEnv.SSL_CERT_DIR === undefined
       ? { SSL_CERT_FILE: profile.caBundlePath }
       : {}),
+    ...(antigravityRunsRemote(profile, launch)
+      ? { SSH_CONNECTION: baseEnv.SSH_CONNECTION || REMOTE_SESSION }
+      : {}),
     // This computer's sign-in lives in the OS keyring, as agy in a terminal keeps it. Every other
-    // method stores its own: the CLI's shared storage bypass detects SSH before touching the
-    // keyring, so force it, including for Enterprise and credential-chain fallbacks.
-    ...(profile.shared
-      ? {}
-      : {
-          SSH_CONNECTION: baseEnv.SSH_CONNECTION || "127.0.0.1 0 127.0.0.1 0",
-          AGY_ACP_FORCE_FILE_STORAGE: "1",
-        }),
+    // method stores its own, including Enterprise and credential-chain fallbacks.
+    ...(profile.shared ? {} : { AGY_ACP_FORCE_FILE_STORAGE: "1" }),
     GEMINI_HOME: profile.geminiHome,
     AGY_CLI_DISABLE_AUTO_UPDATE: "1",
     BROWSER: profile.browserCommand,
@@ -543,6 +577,7 @@ export function buildAntigravityAcpSpawnInput(input: {
   readonly baseEnv?: NodeJS.ProcessEnv;
   readonly auth?: AntigravityAuthConfig;
   readonly runtimeTempDirectory?: string;
+  readonly launch?: AntigravityLaunch;
 }): AcpSessionRuntime.AcpSpawnInput {
   return {
     command: input.installation.executablePath,
@@ -559,6 +594,7 @@ export function buildAntigravityAcpSpawnInput(input: {
       input.profile,
       input.baseEnv ?? process.env,
       input.auth ?? ANTIGRAVITY_PERSONAL_AUTH,
+      input.launch ?? {},
       input.runtimeTempDirectory,
     ),
     extendEnv: false,

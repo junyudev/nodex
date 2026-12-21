@@ -46,9 +46,15 @@ URL. Gemini API key and Agent Platform profiles use **Connect** to verify their 
 directly.
 
 A profile that uses agy on this computer is ready as soon as agy is signed in: its models load by
-themselves, and while agy is signed out its chats ask for a sign-in instead of opening a browser.
-They load once per sign-in, since agy opens Google in the browser for a sign-in it can't use; after
-a failed load, starting a chat, refreshing models or signing in again tries again.
+themselves, and while agy is signed out its chats ask for a sign-in without starting agy. Models
+load once for each sign-in found this way; after a failed load, starting a chat, refreshing models
+or signing in again tries again.
+
+Only **Sign in** opens Google in the browser. agy otherwise opens Google's sign-in page by itself
+whenever it can't renew its sign-in, even when only the connection dropped, with nothing saying
+the page comes from Nodex. So every other time Nodex runs agy, for a chat, a model load, a title or
+usage limits, it tells agy there is no browser to open: a sign-in agy can't use then fails that
+work, and Nodex asks for a sign-in in the Account row and the chat.
 
 Nodex shows the active sign-in or verification step and puts any failure in the Account row.
 The window that starts sign-in owns the response and can cancel it. Closing the last surface
