@@ -3456,17 +3456,31 @@ fn refresh_effective_presentation(
     connection: &Connection,
     view: &mut ResolvedView,
 ) -> Result<(), StoreError> {
-    let mut properties = connection
+    let mut ranked = connection
         .prepare(
-            "SELECT id, value_type FROM data_source_properties \
-             WHERE data_source_id = ?1 AND lifecycle = 'active' ORDER BY rank_key, id",
+            "SELECT rank_key, id, value_type FROM data_source_properties \
+             WHERE data_source_id = ?1 AND lifecycle = 'active'",
         )?
         .query_map([&view.data_source_id], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    properties
-        .extend(super::page_work_fields::IDS.map(|id| (id.to_owned(), "assignment".to_owned())));
+    for id in super::page_work_fields::IDS {
+        let (_, rank_key) = super::page_work_fields::presentation(id)
+            .ok_or_else(|| corrupt("Page work field has no presentation"))?;
+        ranked.push((rank_key.to_owned(), id.to_owned(), "assignment".to_owned()));
+    }
+    // Property reads list Owner and Assignee by their ranks too, so an observed
+    // View's property order is the order every reader derives.
+    ranked.sort();
+    let properties = ranked
+        .into_iter()
+        .map(|(_, id, value_type)| (id, value_type))
+        .collect::<Vec<_>>();
     if !view.task_status_capable {
         super::view_contract::remove_workflow_status(&mut view.config);
     }

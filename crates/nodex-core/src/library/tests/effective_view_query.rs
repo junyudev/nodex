@@ -451,6 +451,26 @@ fn effective_queries_bind_saved_schema_and_committed_personal_rule_revisions() {
 fn complete_captured_rules_match_shared_filters_and_personal_list_sort() {
     let fixture = ViewFixture::new();
     fixture.titles(&["needle a", "needle z", "other"]);
+    // A View without a saved Property order presents Properties in the order its
+    // read lists them, Owner and Assignee included; the renderer captures that order.
+    let DatabaseReadValue::PropertyWindow { properties } =
+        fixture.db_read(DatabaseRead::PropertyWindow {
+            data_source_id: SOURCE.into(),
+            window: CollectionWindowRequest {
+                after: None,
+                first: Some(100),
+            },
+        })
+    else {
+        panic!("Property window")
+    };
+    let read_order = properties
+        .items
+        .iter()
+        .filter(|property| property.lifecycle == "active")
+        .map(|property| property.property_id.clone())
+        .collect::<Vec<_>>();
+    assert!(read_order.ends_with(&["assignee".to_owned(), "owner".to_owned()]));
     let captured: DatabaseViewPreferencesOverrideInput = serde_json::from_value(json!({
         "rules_override": {
             "property_filters": [{"filterId":"01a07f1c-cb02-7456-8e8c-1145e321eb35","clause":{"kind":"clause","propertyId":"status","operator":"select_is","value":"triage"}}],
@@ -462,7 +482,7 @@ fn complete_captured_rules_match_shared_filters_and_personal_list_sort() {
             "completion":{"range":"all","order_by_recency":false},
             "hierarchy":{"show_sub_pages":true,"nested_sub_pages":false},
             "display":{"fields":[{"kind":"intrinsic","field":"page_key"},{"kind":"property","property_id":"status"},{"kind":"property","property_id":"priority"},{"kind":"property","property_id":"estimate"},{"kind":"property","property_id":"tags"}],
-            "property_order":["status","priority","estimate","tags","due_date","scheduled_start","scheduled_end","task_parent","blocked_by","owner","assignee"],"show_empty_groups":false,"show_description":false}
+            "property_order":read_order,"show_empty_groups":false,"show_description":false}
         }
     })).unwrap();
     let mut definition = fixture.definition();
@@ -542,8 +562,8 @@ fn captured_property_order_preserves_overrides_and_completes_fields_before_sourc
                 "scheduled_end",
                 "task_parent",
                 "blocked_by",
-                "owner",
                 "assignee",
+                "owner",
             ],
         ),
         (
@@ -559,8 +579,8 @@ fn captured_property_order_preserves_overrides_and_completes_fields_before_sourc
                 "scheduled_end",
                 "task_parent",
                 "blocked_by",
-                "owner",
                 "assignee",
+                "owner",
             ],
         ),
     ] {
