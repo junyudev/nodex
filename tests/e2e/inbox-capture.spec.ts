@@ -112,7 +112,7 @@ test("C captures a message to the Project's Inbox from one of its chats without 
       });
 
       await test.step("keeps the sender's title on the Board", async () => {
-        await page.getByRole("button", { name: "Open Board", exact: true }).click();
+        await page.getByRole("button", { name: "Open Database", exact: true }).click();
         await expect(page.getByText("Release prep", { exact: true }).first()).toBeVisible();
       });
     },

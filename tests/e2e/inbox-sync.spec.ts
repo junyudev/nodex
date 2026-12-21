@@ -51,7 +51,7 @@ test("keeps a Project Inbox current with its message Pages and keeps the reader'
     await expect.poll(() => offsetOf(page, "Message 3 for later")).toBeLessThan(40);
     const offset = await offsetOf(page, "Message 3 for later");
     await page.waitForTimeout(400);
-    await page.getByRole("button", { name: "Open Board" }).click();
+    await page.getByRole("button", { name: "Open Database" }).click();
     await expect(page.locator('[data-inbox-scope="project"]:visible')).toHaveCount(0);
     await page.getByRole("tab", { name: "Inbox", exact: true }).click();
     await expect(stream(page).getByTestId("inbox-message")).toHaveCount(MESSAGE_COUNT);

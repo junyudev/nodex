@@ -4783,7 +4783,7 @@ mod tests {
                 layout,
                 is_default: true,
                 ..
-            } if title == "Board" && layout == "board"
+            } if title == "List" && layout == "list"
         ));
         kernel
             .readers()

@@ -50,7 +50,7 @@ pub(crate) use mutation::{
     place_copied_page_in_data_source, place_staged_page_in_data_source, plan_page_task_shorthand,
     refresh_transferred_page_projection as refresh_copied_page_projection,
     repair_required_workflow_statuses, repair_scheduled_page_indexes,
-    resolve_page_transfer_board_destination, resolve_page_transfer_data_source_destination,
+    resolve_page_transfer_data_source_destination, resolve_page_transfer_direct_destination,
     resolve_page_transfer_list_destination, synchronize_membership_completion_timestamp,
     synchronize_relation_value_projections, transfer_existing_page_for_agent_move,
     transfer_existing_page_for_block_transfer, validate_page_copy_data_source_destination,
@@ -72,7 +72,7 @@ pub(crate) use projection_delta::{
 pub(crate) use relation::{
     RelationValueRevision, copy_relation_edges, remove_membership_task_parent_edges,
 };
-pub(crate) use view_contract::is_exact_primary_board_config;
+pub(crate) use view_contract::is_exact_primary_view_config;
 pub(crate) use window::{
     default_page_move_view_id, mint_page_move_etag_prevalidated, page_relocation_database_targets,
     presented_list_projection,
@@ -4345,9 +4345,9 @@ mod tests {
             .iter()
             .find(|view| view.view_id == SECOND_DUPLICATE_VIEW_ID)
             .expect("second duplicate");
-        assert_eq!(duplicate.name, "Board copy");
-        assert_eq!(second_duplicate.name, "Board copy 2");
-        assert_eq!(duplicate.layout, DatabaseViewLayout::Board);
+        assert_eq!(duplicate.name, "List copy");
+        assert_eq!(second_duplicate.name, "List copy 2");
+        assert_eq!(duplicate.layout, DatabaseViewLayout::List);
         assert_eq!(duplicate.definition, views.items[0].definition);
         assert_eq!(views.items[0].view_id, VIEW_ID);
         assert_eq!(
@@ -4369,7 +4369,7 @@ mod tests {
                         database_id: DATABASE_ID.to_owned(),
                         view_id: DUPLICATE_VIEW_ID.to_owned(),
                         expected_revision: 1,
-                        layout: DatabaseViewLayout::List,
+                        layout: DatabaseViewLayout::Board,
                     }],
                 },
             )
@@ -4388,9 +4388,9 @@ mod tests {
         let DatabaseReadValue::View { value: converted } = converted.value else {
             panic!("converted View");
         };
-        assert_eq!(converted.layout, DatabaseViewLayout::List);
+        assert_eq!(converted.layout, DatabaseViewLayout::Board);
         assert_eq!(converted.revision, 2);
-        assert!(!converted.definition.presentation.display.show_description);
+        assert!(converted.definition.presentation.display.show_description);
         assert_eq!(converted.definition.rules, duplicate.definition.rules);
     }
 
@@ -8279,9 +8279,14 @@ mod tests {
                 .iter()
                 .map(|group| (group.group_key.clone(), group.total_rows))
                 .collect::<Vec<_>>(),
+            // Every Status stays present, including stages that hold no rows.
             vec![
                 (Some("[\"x\"]".to_owned()), 1),
+                (Some("canceled".to_owned()), 0),
+                (Some("doing".to_owned()), 0),
                 (Some("done".to_owned()), 1),
+                (Some("plan".to_owned()), 0),
+                (Some("review".to_owned()), 0),
                 (Some("triage".to_owned()), 1),
                 (None, 5),
             ],

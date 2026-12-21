@@ -13,6 +13,10 @@ import type { LibraryPageFileInventory } from "../../../src/shared/library-files
 import type { IpcApi, IpcArgs } from "../../../src/shared/ipc-api";
 import type { ProjectAccessedDocumentDescriptor } from "../../../src/shared/block-documents/contracts";
 import { parseDatabaseViewId, type DatabaseViewId } from "../../../src/shared/database-identities";
+import {
+  showProjectAsBoard,
+  type ProjectDatabasePort,
+} from "../../../scripts/scenarios/seed/project-views";
 
 export interface ConvergenceProject {
   projectId: string;
@@ -25,7 +29,15 @@ export interface ConvergencePage {
   documentId: string;
 }
 
-/** New Projects have one Board; seed a separate List through the public Database boundary. */
+/** Electron specs reach the public Database boundary over IPC, as the renderer does. */
+export const ipcDatabasePort = (page: Page): ProjectDatabasePort => ({
+  readDatabase: async (request) =>
+    await invokeIpc(page, "database-module:read", request.projectId, request),
+  applyDatabase: async (request) =>
+    await invokeIpc(page, "database-module:apply", request.projectId, request),
+});
+
+/** Convergence Projects show their Database as a Board; seed a List beside it. */
 export async function createConvergenceListView(
   page: Page,
   project: ConvergenceProject,
@@ -183,6 +195,7 @@ export async function createConvergenceProject(
   );
   const projectId = requireString(project.id, "Project id");
   const defaultDatabaseViewId = parseDatabaseViewId(project.defaultDatabaseViewId);
+  await showProjectAsBoard(ipcDatabasePort(page), projectId);
   const metadata = requireIpcValue<Record<string, unknown>>(
     await invokeIpc(
       page,

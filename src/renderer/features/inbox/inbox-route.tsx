@@ -1099,7 +1099,10 @@ export function InboxRoute({
       databaseId={summary.data?.databaseId ?? null}
       databaseLabel={
         inboxProjectId
-          ? intl.formatMessage({ id: "inbox.inboxRoute.openBoard", defaultMessage: "Open Board" })
+          ? intl.formatMessage({
+              id: "inbox.inboxRoute.openDatabase",
+              defaultMessage: "Open Database",
+            })
           : intl.formatMessage({
               id: "inbox.inboxRoute.openInboxAsADatabase",
               defaultMessage: "Open Inbox as a Database",

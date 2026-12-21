@@ -534,12 +534,15 @@ absent. Unsafe cleanup preserves the environment and exits nonzero.
 A new home without `--seed` starts empty and opens on [setup](product-specs/first-run-behavior.md),
 which is how to review it. Electron scenarios start on New Chat in one ordinary Project unless they pass
 `emptyProfile: true`, and their fake Codex is signed in unless they set
-`NODEX_FAKE_CODEX_SIGNED_OUT=1`.
+`NODEX_FAKE_CODEX_SIGNED_OUT=1`. That Project, a scenario's Project, and a convergence Project
+created by `createConvergenceProject` show their Database as a Board, the layout most specs drive;
+a Project created any other way opens on a List, so specs about the default List create their own.
 
 Authoritative scenario recipes create current-schema product data through public
 Core operations. `--seed <id>` applies a recipe only while initializing a new
-environment and before Electron starts. `board/dense` creates a Project with
-five workflow columns, ten Pages, and structured Block content:
+environment and before Electron starts. `board/dense` creates a Project whose
+Board has five populated workflow columns, ten Pages, and structured Block content,
+with a List View beside it:
 
 ```bash
 vp run dev --home "$HOME/repo/nodex/runs.local/board-dense" --seed board/dense

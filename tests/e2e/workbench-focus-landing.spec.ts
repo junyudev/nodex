@@ -57,7 +57,7 @@ test("Workbench lands the keyboard after chat, history, and Project navigation @
       await test.step("reopening a Project preserves its active tab until Open Inbox", async () => {
         await openProject.click();
         await documentFocus(inbox).toBe(true);
-        await projectScene.getByRole("button", { name: "Open Board", exact: true }).click();
+        await projectScene.getByRole("button", { name: "Open Database", exact: true }).click();
         await expect(inbox).toHaveCount(0);
         const boardTab = page
           .locator('[data-panel-tab-row^="right:"]')

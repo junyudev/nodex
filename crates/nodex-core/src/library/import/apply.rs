@@ -595,7 +595,13 @@ fn create_import_database(
     let template = database::view_contract::decode_definition_json(&template)
         .map_err(|_| corrupt("The default Database View is invalid"))?;
     for (index, view) in plan.views.iter().enumerate() {
+        let layout = match view.layout {
+            PlanViewLayout::Board => DatabaseViewLayout::Board,
+            PlanViewLayout::List => DatabaseViewLayout::List,
+        };
         let mut definition = template.clone();
+        // Page previews belong to Board cards; the List template omits them.
+        definition.presentation.display.show_description = layout == DatabaseViewLayout::Board;
         definition.presentation.group = view
             .group_by
             .clone()
@@ -613,10 +619,7 @@ fn create_import_database(
             view_id: view.id.clone(),
             expected_revision: i64::from(index == 0),
             name: view.name.clone(),
-            layout: match view.layout {
-                PlanViewLayout::Board => DatabaseViewLayout::Board,
-                PlanViewLayout::List => DatabaseViewLayout::List,
-            },
+            layout,
             definition,
             is_default: index == 0,
             before_view_id: None,

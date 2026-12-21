@@ -22,7 +22,7 @@ intents, and selection.
   follows the Page's current Project.
 - Every Inbox is the Home of its own tab set: the first tab, which cannot be
   closed or moved. A Project's Inbox is its Project's Home, with the Project's
-  Views as ordinary tabs beside it; the Home's `Open Board` button opens the
+  Views as ordinary tabs beside it; the Home's `Open Database` button opens the
   Project's default View, or focuses it when it is already open. The Project's
   Agent Dock is hidden while the Home is showing, since the Home has its own
   composer. The Library Inbox is the Home of the Inbox's own tab set: the Inbox
@@ -31,8 +31,8 @@ intents, and selection.
   message keeps the stream in view. The Page opens as a preview in the group to
   the Inbox's right, which the first Page opened creates. Opening another Page
   replaces the preview until the reader works in it or pins it, and closing the
-  last tab beside the Inbox returns it to full width. `Open Board` and
-  `Open Inbox as a Database` open in the Inbox's own group instead, since a Board
+  last tab beside the Inbox returns it to full width. `Open Database` and
+  `Open Inbox as a Database` open in the Inbox's own group instead, since a Database
   needs the width.
 - The Inbox composer sends to the Inbox it shows. The all-Projects Library view
   captures without a Project. Agent and CLI ingress use their Project when present.
@@ -164,12 +164,12 @@ hydrate only after the bounded fact window is selected.
   Project's Database is its Inbox's: Space lists it with the Library's other
   content, and it cannot be archived while it is the Inbox's.
 - A message sent to a Project's Inbox becomes a Page in that Project's Database,
-  in Triage, with the Project's Page key. It is on the Project's Board at once.
+  in Triage, with the Project's Page key. It is in the Project's Database at once.
 - A message's Pages follow its work. Confirming a new chat in a Project puts
   its message Pages in that Project's primary Database as part of the same
   decision, whether they wait in the Library Inbox or in another Project's.
   Sending them to an existing chat files them with that chat's Project. The Page
-  gets the Project's key and appears on its Board. Handoff advances early Status to In Progress. Owner,
+  gets the Project's key and appears in its Database. Handoff advances early Status to In Progress. Owner,
   Assignee, Workspace and thread follows stay with the Page. A projectless chat
   keeps the Page in the Library Inbox Database, or files a Project's message
   there. A plan creates each step's card
@@ -297,7 +297,7 @@ kept are written back exactly as the Page has them. `Enter` saves,
 is rewritten, what Nodex made of the old text steps aside.
 
 - Saving is an ordinary write to the message Page under the same rules as
-  sending, so the Board, search, and an open Page agree with the stream.
+  sending, so the Database, search, and an open Page agree with the stream.
 - Saving is a send of the new text: a suggestion about the old text stays,
   outdated, until new advice replaces it, and the message waits for automatic
   advice as a new message does. A provisional title follows the new opening
@@ -445,7 +445,7 @@ The user can mark a message important so it stays within reach while it waits.
 ## Snooze
 
 Snooze sets aside a message or a Turn until a chosen time. It decides nothing: the row is the
-same waiting row, with its suggestion, its importance and its place on the Board, out of the
+same waiting row, with its suggestion, its importance and its place in the Database, out of the
 reader's Inbox until then. Work to hold with no time in mind is a decision, and that is Add to
 Todo.
 
@@ -501,7 +501,7 @@ until the chat asks again.
   the chat and brings the row back. A selection of such Turns offers `Settle chats` with one Undo.
   Activity records it as the Turn's decision. When the reader asks, Nodex can advise it; see
   [Advice on Turns](#advice-on-turns).
-- Settling decides nothing. The Page keeps its Status and its Turn, so its Board card and Status
+- Settling decides nothing. The Page keeps its Status and its Turn, so its Database row and Status
   row still say whose move it is. To end the work, choose `Mark done`.
 - Whatever reopens the chat brings the Turn back: the Agent stopping again, the reader's own
   message, marking it unread, pinning it, or `Reopen`.
@@ -1131,7 +1131,7 @@ instructions.
 - All three make every message Page a Linked Page of the receiving chat in the same
   transaction. If the Page has no Assignee, that transaction assigns it to the
   receiving chat's Agent instance, model and effort, without automatic-start consent.
-  An existing Member or Agent Assignee stays unchanged. The Page then shows that chat and its live status on its Board,
+  An existing Member or Agent Assignee stays unchanged. The Page then shows that chat and its live status in its Database,
   List and Page for as long as the chat exists, well after the message has left
   the Inbox.
 - **Move to Project:** Core moves every member and records the filing in one
@@ -1408,9 +1408,9 @@ became of it, and the person can hand it back without leaving the chat.
 - The Inbox header offers:
   - the `Inbox`, `Snoozed` and `Activity` views, as pills with their glyphs like a
     Database's views, the Inbox showing its count;
-  - `Open Inbox as a Database` in the Library Inbox, or `Open Board` in a
+  - `Open Inbox as a Database` in the Library Inbox, or `Open Database` in a
     Project's Inbox, then `Open Notes` beside it: the two places a decided
-    message goes, todos to the Board and notes to Notes. `Open Notes` is always
+    message goes, todos to the Database and notes to Notes. `Open Notes` is always
     offered and opens the Notes Page beside the Inbox like a message's Page;
   - `Inbox settings`, a panel that changes in place what routes and how new
     chats start. Each section shows its model, with the composer's model menu,
@@ -1425,7 +1425,7 @@ became of it, and the person can hand it back without leaving the chat.
   Each Inbox is a tab, so its header spans the tab like a Board's: views at
   the start and tools at the end, in the same places as on every other tab.
   A narrow tab never overlaps them. The header folds only as far as it must:
-  first `Pause all Agent work`, `Aerial view`, the Board or Database and
+  first `Pause all Agent work`, `Aerial view`, the Database and
   `Open Notes` gather, in that order, into `More actions`; then the views other
   than the current one show only their glyphs and counts, and last the current
   one does too. A folded view names itself on hover. `Paused · Resume` and

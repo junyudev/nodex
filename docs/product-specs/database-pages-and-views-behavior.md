@@ -175,7 +175,11 @@ from search uses the same interaction as opening any other row.
 The Relation value and filter pickers rank eligible target Page titles with the
 same rules.
 
-Database Views support Board and List layouts. Each View has one current layout,
+Database Views support Board and List layouts. A new Database starts with one
+default View, a List named List: a List reads at any width, including a narrow
+side panel, and a Board is one more View away. When the Data Source tracks
+work, that List groups Pages by Status in manual order and shows the Page ID.
+Each View has one current layout,
 and each visible View tab selects one exact durable View identity. Board and
 List Views execute their saved queries through one runtime; changing tabs
 changes View identity, while explicitly changing one View's layout preserves
@@ -421,7 +425,9 @@ presentation phases that lock those controls.
 
 Display Options derives valid group fields, intrinsic Page identity fields,
 finite empty groups, completion controls, and visible Properties from the active
-Source schema. It also exposes the Board-only **Show description** toggle, which
+Source schema. **Show empty groups** is on for every new View, so a View grouped
+by a Status, Select, or Checkbox Property lists each of its groups, including
+empty ones. It also exposes the Board-only **Show description** toggle, which
 controls only the Page description preview in Board cards, defaults to visible,
 and does not change Page content, search authority, or List rows. Page key is
 labeled ID and follows the same personal override, reset, and
@@ -757,9 +763,10 @@ move a Page between them). A Data Source may rename its stages but not add,
 remove, or reorder them. Every surface that names a stage uses the names of the
 Data Source the stage belongs to: Board columns, List groups, Property values,
 filters, search results, and Move to destinations. Only a stage filter spanning
-several Data Sources uses the default names. An empty stage stays out of a Board
-or List unless the View shows empty groups, so a Database that never uses In Review
-never shows it.
+several Data Sources uses the default names. A View grouped by Status shows every
+stage, including one that holds no Pages, so the whole workflow stays in view and
+each stage remains a place to drop or create a Page. Turning off a View's
+**Show empty groups** hides stages that hold no Pages.
 
 New Databases include the built-in Status Property by default. A Data Source
 without Status is a collection and its Pages have no stage or completion time.
@@ -899,7 +906,7 @@ beside the Page:
   `Schedule`, and `Delete` where the Page can be deleted. The menu offers the same Page controls in every Scene. Before the menu, a Page below the top level of
   Space shows where it lives: the Databases and Pages that own it, outermost
   first, each opening on click in the Page's tab group (in a Project, its own
-  Database opens as its Board). The trail is the Page's ownership, so it reads
+  Database opens on its default View). The trail is the Page's ownership, so it reads
   the same however the Page was opened. In a Scene with a Project,
   `Open Terminal` opens that Scene’s Terminal.
 - **Editing tools** act on the body's caret without taking its focus.

@@ -6104,7 +6104,7 @@
   "inbox.inboxRoute.moreActions": "更多操作",
   "inbox.inboxRoute.nothingInValueYet": "{value1} 还没有消息",
   "inbox.inboxRoute.nothingInYourInboxYet": "你的收件箱还没有消息",
-  "inbox.inboxRoute.openBoard": "打开看板",
+  "inbox.inboxRoute.openDatabase": "打开数据库",
   "inbox.inboxRoute.openInboxAsADatabase": "以数据库形式打开收件箱",
   "inbox.inboxRoute.openNotes": "打开笔记",
   "inbox.inboxRoute.retry": "重试",

@@ -450,7 +450,7 @@ fn visit_scheduled_rows(
                    ON position_view.id = position_container.default_view_id \
                    AND position_view.database_block_id = source.home_database_block_id \
                    AND position_view.data_source_id = membership.data_source_id \
-                   AND position_view.layout = 'board' AND position_view.lifecycle = 'active' \
+                   AND position_view.lifecycle = 'active' \
                  {}",
                 crate::database::view_position_joins("position_view.id", "block.id")
             ),
@@ -467,7 +467,7 @@ fn visit_scheduled_rows(
                JOIN database_containers container \
                  ON container.default_view_id = view.id AND container.block_id = view.database_block_id \
                JOIN database_view_page_positions position ON position.view_id = view.id \
-               WHERE view.layout = 'board' AND view.lifecycle = 'active' \
+               WHERE view.lifecycle = 'active' \
              )",
             "position.view_order".to_owned(),
             "LEFT JOIN ranked_positions position \

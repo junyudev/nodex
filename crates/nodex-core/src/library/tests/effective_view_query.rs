@@ -451,15 +451,6 @@ fn effective_queries_bind_saved_schema_and_committed_personal_rule_revisions() {
 fn complete_captured_rules_match_shared_filters_and_personal_list_sort() {
     let fixture = ViewFixture::new();
     fixture.titles(&["needle a", "needle z", "other"]);
-    fixture.db_apply(
-        "list-layout",
-        DatabaseIntent::ChangeViewLayout {
-            database_id: DATABASE.into(),
-            view_id: VIEW.into(),
-            expected_revision: fixture.coordinate().expected_view_revision,
-            layout: DatabaseViewLayout::List,
-        },
-    );
     let captured: DatabaseViewPreferencesOverrideInput = serde_json::from_value(json!({
         "rules_override": {
             "property_filters": [{"filterId":"01a07f1c-cb02-7456-8e8c-1145e321eb35","clause":{"kind":"clause","propertyId":"status","operator":"select_is","value":"triage"}}],
@@ -470,7 +461,7 @@ fn complete_captured_rules_match_shared_filters_and_personal_list_sort() {
             "group":{"kind":"none"}, "subgroup":{"kind":"none"}, "group_direction":"asc",
             "completion":{"range":"all","order_by_recency":false},
             "hierarchy":{"show_sub_pages":true,"nested_sub_pages":false},
-            "display":{"fields":[{"kind":"property","property_id":"status"},{"kind":"property","property_id":"priority"},{"kind":"property","property_id":"estimate"},{"kind":"property","property_id":"tags"}],
+            "display":{"fields":[{"kind":"intrinsic","field":"page_key"},{"kind":"property","property_id":"status"},{"kind":"property","property_id":"priority"},{"kind":"property","property_id":"estimate"},{"kind":"property","property_id":"tags"}],
             "property_order":["status","priority","estimate","tags","due_date","scheduled_start","scheduled_end","task_parent","blocked_by","owner","assignee"],"show_empty_groups":false,"show_description":false}
         }
     })).unwrap();
@@ -715,7 +706,7 @@ fn observed_rows_require_the_captured_membership_document_and_value_conditions()
     coordinate.expected_preferences_revision = Some(1);
     coordinate.preferences_override = preferences;
     let original = fixture.complete(coordinate.clone());
-    let mut row = observed(&objects(&original)[0], false);
+    let mut row = observed(&objects(&original)[0], true);
     assert!(
         !row.condition
             .database_value_revisions
@@ -725,7 +716,7 @@ fn observed_rows_require_the_captured_membership_document_and_value_conditions()
     row.condition
         .database_value_revisions
         .insert("p_hidden01".into(), 1);
-    // Board rows also carry the Owner and Assignee projected from Page work, each
+    // View rows also carry the Owner and Assignee projected from Page work, each
     // with that work's revision, so the renderer can observe them like stored values.
     let DatabaseReadValue::ViewWindow { value: board } =
         fixture.db_read(DatabaseRead::ViewWindow {
@@ -1143,15 +1134,6 @@ fn effective_list_queries_preserve_duplicate_hierarchy_occurrences_and_ignore_co
             }],
             parent_page_id: Some(pages[0].clone()),
             before_page_id: None,
-        },
-    );
-    fixture.db_apply(
-        "list",
-        DatabaseIntent::ChangeViewLayout {
-            database_id: DATABASE.into(),
-            view_id: VIEW.into(),
-            expected_revision: fixture.coordinate().expected_view_revision,
-            layout: DatabaseViewLayout::List,
         },
     );
     let preferences = DatabaseViewPreferencesOverrideInput {
@@ -1761,34 +1743,14 @@ Depthneedleonly.",
         assert_eq!(actual, [json!(&pages[1])]);
         let agent = fixture.complete(coordinate.clone());
         assert_eq!(column(&agent, "page_id"), actual);
-        let row = &person.rows.items[0];
-        let observed = DatabaseObservedOccurrence {
-            page_id: row.page_id.clone(),
-            occurrence_key: None,
-            group_path: vec![
-                row.effective_group_key.clone(),
-                row.effective_subgroup_key.clone(),
-            ],
-            ancestor_page_ids: Vec::new(),
-            condition: DatabaseObservedRowCondition {
-                metadata_revision: row.metadata_revision,
-                parent_revision: row.parent_revision,
-                document_id: row.document_id.clone(),
-                document_generation: row.document_generation,
-                document_head_seq: row.document_head_seq,
-                membership_id: row.membership_id.clone(),
-                membership_revision: row.membership_revision,
-                database_value_revisions: row.database_value_revisions.clone(),
-                position_revision: row.position_revision,
-                rank_key: row.rank_key.clone(),
-            },
-        };
+        // A Project's Database opens as a List, whose rows are observed occurrences.
+        let occurrence = observed(&objects(&agent)[0], true);
         let reply = fixture
             .read(
                 &fixture.base.authorization,
                 coordinate.clone(),
                 DatabaseDisplayedViewSelection::Observed {
-                    occurrences: vec![observed],
+                    occurrences: vec![occurrence],
                 },
             )
             .unwrap();

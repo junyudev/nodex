@@ -4804,22 +4804,6 @@ mod tests {
                 },
             )
             .expect("duplicate a distinct List transfer View");
-        database
-            .apply(
-                &context,
-                ModuleApplyRequest {
-                    contract_version: DATABASE_CONTRACT_VERSION,
-                    operation_id: "use-list-layout-for-transfer-target".to_owned(),
-                    store_epoch: StoreEpoch("epoch-1".to_owned()),
-                    intent: vec![DatabaseIntent::ChangeViewLayout {
-                        database_id: DATABASE.to_owned(),
-                        view_id: LIST_VIEW.to_owned(),
-                        expected_revision: 1,
-                        layout: DatabaseViewLayout::List,
-                    }],
-                },
-            )
-            .expect("configure the distinct transfer View as List");
         let roots = kernel
             .readers()
             .read_default(|connection| {

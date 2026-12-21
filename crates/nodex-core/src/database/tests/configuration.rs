@@ -155,7 +155,7 @@ fn partial_view_script_preserves_presentation_and_rejects_stale_revision() {
             .unwrap()
     };
     let before = super::super::view_contract::decode_definition_json(&config(&kernel)).unwrap();
-    let operations = json!([{"kind":"update_view","view":"Board","if_revision":1,"sorts":[{"property":"Priority","direction":"desc"}]}]);
+    let operations = json!([{"kind":"update_view","view":"List","if_revision":1,"sorts":[{"property":"Priority","direction":"desc"}]}]);
     module
         .apply(
             &context,
@@ -180,14 +180,15 @@ fn partial_view_script_preserves_presentation_and_rejects_stale_revision() {
     );
 }
 
-fn view_state(kernel: &SqliteStoreKernel, name: &str) -> (String, i64, DatabaseViewDefinition) {
-    let name = name.to_owned();
+/// Reads one View by its identity or by a name unique among the fixture's Views.
+fn view_state(kernel: &SqliteStoreKernel, view: &str) -> (String, i64, DatabaseViewDefinition) {
+    let view = view.to_owned();
     kernel
         .writer()
         .call(move |connection| {
             let (id, revision, config) = connection.query_row(
-                "SELECT id, revision, config_json FROM database_views WHERE name = ?1",
-                [&name],
+                "SELECT id, revision, config_json FROM database_views WHERE id = ?1 OR name = ?1",
+                [&view],
                 |row| {
                     Ok((
                         row.get::<_, String>(0)?,
@@ -209,7 +210,7 @@ fn view_state(kernel: &SqliteStoreKernel, name: &str) -> (String, i64, DatabaseV
 fn configuration_filters_resolve_in_transaction_preserve_on_omission_and_clear_explicitly() {
     let (_directory, kernel, module) = fixture();
     let context = library_context(AdapterKind::Test);
-    let original = view_state(&kernel, "Board");
+    let original = view_state(&kernel, VIEW_ID);
     let create = request(
         "config:filtered",
         json!([
@@ -242,7 +243,7 @@ fn configuration_filters_resolve_in_transaction_preserve_on_omission_and_clear_e
             .iter()
             .all(|id| id.as_str().unwrap().starts_with("o_"))
     );
-    assert_eq!(view_state(&kernel, "Board"), original);
+    assert_eq!(view_state(&kernel, VIEW_ID), original);
     module.apply(&context, request("config:rename-filtered", json!([
         {"kind":"rename_property","property":"Risk","name":"Exposure"},
         {"kind":"rename_option","property":"Exposure","option":"High","name":"Critical"},
@@ -322,14 +323,14 @@ fn configuration_filters_resolve_in_transaction_preserve_on_omission_and_clear_e
     assert_eq!(cleared.rules.sorts, before_clear.rules.sorts);
     assert_eq!(cleared.presentation, before_clear.presentation);
     assert_eq!(read_preferences(), personal_before);
-    assert_eq!(view_state(&kernel, "Board"), original);
+    assert_eq!(view_state(&kernel, VIEW_ID), original);
 }
 
 #[test]
 fn invalid_or_incomplete_configuration_filters_roll_back_every_operation() {
     let (_directory, kernel, module) = fixture();
     let context = library_context(AdapterKind::Test);
-    let before = view_state(&kernel, "Board");
+    let before = view_state(&kernel, VIEW_ID);
     let revision = source_revision(&kernel);
     let invalid_filters = [
         json!({"kind":"clause","propertyId":"Status","operator":"select_is","value":"No such option"}),
@@ -350,7 +351,7 @@ fn invalid_or_incomplete_configuration_filters_roll_back_every_operation() {
         ]), revision)).unwrap_err();
         assert_eq!(error.code, CoreErrorCode::InvalidInput, "{error:?}");
         assert_eq!(source_revision(&kernel), revision);
-        assert_eq!(view_state(&kernel, "Board"), before);
+        assert_eq!(view_state(&kernel, VIEW_ID), before);
         let leftovers: i64 = kernel.writer().call(|connection| connection.query_row(
             "SELECT (SELECT count(*) FROM database_views WHERE name = 'Discarded queue') + (SELECT count(*) FROM data_source_properties WHERE name = 'Discarded')", [], |row| row.get(0)
         ).map_err(StoreError::from)).unwrap();
@@ -479,8 +480,13 @@ fn collections_drop_workflow_and_restore_stages_without_rewriting_manual_order()
     let error = create("collection:bad-stage", COLLECTION, Some("done")).unwrap_err();
     assert_eq!(error.code, CoreErrorCode::InvalidInput);
     assert!(error.message.contains("does not track work"));
-    assert_eq!(view_state(&kernel, "List").0, COLLECTION_VIEW);
-    assert!(view_state(&kernel, "List").2.presentation.group.is_none());
+    assert!(
+        view_state(&kernel, COLLECTION_VIEW)
+            .2
+            .presentation
+            .group
+            .is_none()
+    );
 
     let work = create("collection:work", SOURCE_ID, Some("done"))
         .unwrap()
@@ -525,7 +531,7 @@ fn collections_drop_workflow_and_restore_stages_without_rewriting_manual_order()
     };
     assert_eq!(blockers().unsatisfied_count, 0);
 
-    let mut board = view_state(&kernel, "Board").2;
+    let mut board = view_state(&kernel, VIEW_ID).2;
     board.rules.advanced_filter = Some(DatabaseViewFilter::Group {
         operator: DatabaseViewFilterGroupOperator::And,
         children: vec![DatabaseViewFilter::Clause {
@@ -674,7 +680,7 @@ fn collections_drop_workflow_and_restore_stages_without_rewriting_manual_order()
     .unwrap_err();
     assert_eq!(copied_prerequisite.code, CoreErrorCode::InvalidInput);
     assert!(copied_prerequisite.message.contains("does not track work"));
-    let lowered = view_state(&kernel, "Board").2;
+    let lowered = view_state(&kernel, VIEW_ID).2;
     assert!(lowered.presentation.group.is_none());
     assert!(lowered.rules.advanced_filter.is_none());
 

@@ -82,12 +82,17 @@ pub(crate) fn create_database_authority_records(
         "INSERT INTO data_source_relation_properties(data_source_id, property_id, target_data_source_id, cardinality) VALUES (?1, 'blocked_by', ?1, 'many')",
         [data_source_id],
     )?;
-    let (view_name, layout) = if include_status {
-        ("Board", "board")
-    } else {
-        ("List", "list")
-    };
-    let mut current_view_config = json!({
+    // A Database opens as one List: rows read at any width, and a Data Source
+    // that tracks work groups them by Status with every stage present.
+    let mut fields = vec![json!({ "kind": "intrinsic", "field": "page_key" })];
+    if include_status {
+        fields.push(json!({ "kind": "property", "propertyId": "status" }));
+    }
+    fields.extend(
+        ["priority", "estimate", "tags"]
+            .map(|property_id| json!({ "kind": "property", "propertyId": property_id })),
+    );
+    let current_view_config = json!({
         "schemaKey": "nodex.database-view",
         "schemaVersion": 6,
         "rules": {
@@ -100,30 +105,18 @@ pub(crate) fn create_database_authority_records(
             }]
         },
         "presentation": {
-            "group": { "propertyId": "status" },
+            "group": include_status.then(|| json!({ "propertyId": "status" })),
             "subgroup": null,
             "groupDirection": "asc",
             "completion": { "range": "all", "orderByRecency": false },
             "hierarchy": { "showSubPages": true, "nestedSubPages": false },
             "display": {
-                "fields": [
-                    { "kind": "property", "propertyId": "status" },
-                    { "kind": "property", "propertyId": "priority" },
-                    { "kind": "property", "propertyId": "estimate" },
-                    { "kind": "property", "propertyId": "tags" }
-                ],
-                "showEmptyGroups": false,
-                "showDescription": true
+                "fields": fields,
+                "showEmptyGroups": true,
+                "showDescription": false
             }
         }
     });
-    if !include_status {
-        current_view_config["presentation"]["group"] = Value::Null;
-        current_view_config["presentation"]["display"]["fields"]
-            .as_array_mut()
-            .expect("initial display fields are an array")
-            .remove(0);
-    }
     connection.execute(
         "INSERT INTO database_views(\
            id, database_block_id, data_source_id, name, layout, config_json, revision, \
@@ -133,8 +126,8 @@ pub(crate) fn create_database_authority_records(
             view_id,
             database_id,
             data_source_id,
-            view_name,
-            layout,
+            "List",
+            "list",
             serde_json::to_string(&current_view_config)
                 .map_err(|_| internal("Initial View config"))?,
             fractional_rank(1, 1),

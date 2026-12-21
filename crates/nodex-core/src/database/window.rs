@@ -64,7 +64,7 @@ struct ResolvedView {
     data_source_id: String,
     view_id: String,
     revision: i64,
-    exact_primary_board_config: bool,
+    exact_primary_view_config: bool,
     task_status_capable: bool,
     completion_cutoff: Option<String>,
     layout: ViewLayout,
@@ -343,7 +343,7 @@ pub(super) fn presented_view_window(
     let mut view = resolve_saved_view(connection, library_id, view_id)?;
     apply_definition_override(&mut view.config, preferences_override)?;
     refresh_effective_presentation(connection, &mut view)?;
-    view.exact_primary_board_config = false;
+    view.exact_primary_view_config = false;
     search::prepare(
         connection,
         library_id,
@@ -416,7 +416,7 @@ pub(super) fn presented_list_window(
     let mut view = resolve_saved_view(connection, library_id, view_id)?;
     apply_definition_override(&mut view.config, preferences_override)?;
     refresh_effective_presentation(connection, &mut view)?;
-    view.exact_primary_board_config = false;
+    view.exact_primary_view_config = false;
     search::prepare(
         connection,
         library_id,
@@ -458,9 +458,12 @@ pub(super) struct DirectDropPresentation {
     pub(crate) writable_sort_property_ids: Vec<String>,
 }
 
-/// Resolves the exact Board presentation that authored a direct drop. The
-/// returned axes are deliberately small: BlockTransfer needs semantic Property
-/// coordinates, not a second View projection implementation.
+/// Resolves the exact presentation that authored a direct placement: a group
+/// and an optional Page anchor in the View-global order. Board drops and
+/// semantic moves into a List group share these coordinates; List gestures
+/// that depend on visible occurrences use List occurrence placement instead.
+/// The returned axes are deliberately small: BlockTransfer needs semantic
+/// Property coordinates, not a second View projection implementation.
 pub(super) fn direct_drop_presentation(
     connection: &Connection,
     library_id: &str,
@@ -469,11 +472,6 @@ pub(super) fn direct_drop_presentation(
 ) -> Result<DirectDropPresentation, StoreError> {
     let mut view = resolve_saved_view(connection, library_id, view_id)?;
     apply_definition_override(&mut view.config, preferences_override)?;
-    if !matches!(view.layout, ViewLayout::Board) {
-        return Err(invalid(
-            "Direct Block transfer placement requires a Board presentation",
-        ));
-    }
     refresh_effective_presentation(connection, &mut view)?;
     let structural_property_ids = [
         view.config
@@ -2414,7 +2412,7 @@ pub(crate) fn presented_view_groups(
     let mut view = resolve_saved_view(connection, library_id, view_id)?;
     apply_definition_override(&mut view.config, preferences_override)?;
     refresh_effective_presentation(connection, &mut view)?;
-    view.exact_primary_board_config = false;
+    view.exact_primary_view_config = false;
     search::prepare(
         connection,
         library_id,
@@ -3030,11 +3028,11 @@ pub(crate) fn rows_by_id(
     Ok(DatabaseRowsById { rows })
 }
 
-/// Returns a row patch only when this View has the exact primary Board
+/// Returns a row patch only when this View has the exact primary View
 /// contract that the singleton patch protocol can represent. Other Views must
 /// converge through their canonical bounded read; an identity read is not
 /// evidence that a row belongs to a filtered or independently sorted View.
-pub(crate) fn exact_primary_board_row_by_id(
+pub(crate) fn exact_primary_view_row_by_id(
     connection: &Connection,
     library_id: &str,
     view_id: &str,
@@ -3042,7 +3040,7 @@ pub(crate) fn exact_primary_board_row_by_id(
 ) -> Result<Option<DatabaseRowSummary>, StoreError> {
     validate_identity(page_id, "Database Page identity")?;
     let view = resolve_view(connection, library_id, view_id)?;
-    if !has_exact_primary_board_patch_contract(connection, &view)? {
+    if !has_exact_primary_view_patch_contract(connection, &view)? {
         return Ok(None);
     }
     let Some(mut summary) = summary_by_id(connection, &view, page_id)? else {
@@ -3063,7 +3061,7 @@ pub(crate) fn exact_primary_board_row_by_id(
     Ok(Some(summary))
 }
 
-fn has_exact_primary_board_patch_contract(
+fn has_exact_primary_view_patch_contract(
     connection: &Connection,
     view: &ResolvedView,
 ) -> Result<bool, StoreError> {
@@ -3076,7 +3074,7 @@ fn has_exact_primary_board_patch_contract(
         )
         .optional()?
         .is_some();
-    Ok(is_default && view.exact_primary_board_config)
+    Ok(is_default && view.exact_primary_view_config)
 }
 
 fn has_exact_active_position(
@@ -3210,8 +3208,8 @@ fn resolve_saved_view(
                         )
                     },
                 )?;
-                let exact_primary_board_config =
-                    super::view_contract::is_exact_primary_board_definition(&config);
+                let exact_primary_view_config =
+                    super::view_contract::is_exact_primary_view_definition(&config);
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, String>(1)?,
@@ -3222,7 +3220,7 @@ fn resolve_saved_view(
                     row.get::<_, String>(6)?,
                     row.get::<_, String>(7)?,
                     row.get::<_, bool>(8)?,
-                    exact_primary_board_config,
+                    exact_primary_view_config,
                 ))
             },
         )
@@ -3238,7 +3236,7 @@ fn resolve_saved_view(
                 database_lifecycle,
                 source_lifecycle,
                 task_status_capable,
-                exact_primary_board_config,
+                exact_primary_view_config,
             )| {
                 if view_lifecycle != "active"
                     || database_lifecycle != "active"
@@ -3267,7 +3265,7 @@ fn resolve_saved_view(
                     data_source_id,
                     view_id: view_id.to_owned(),
                     revision,
-                    exact_primary_board_config,
+                    exact_primary_view_config,
                     task_status_capable,
                     completion_cutoff: None,
                     layout,
@@ -3378,7 +3376,7 @@ fn resolve_data_source_query(
             hex::encode(Sha256::digest(data_source_id.as_bytes()))
         ),
         revision,
-        exact_primary_board_config: false,
+        exact_primary_view_config: false,
         task_status_capable,
         completion_cutoff: None,
         layout: DatabaseViewLayout::List,

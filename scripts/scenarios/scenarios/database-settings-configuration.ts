@@ -12,6 +12,7 @@ import type {
   DatabasePropertySchemaV2,
 } from "../../../src/shared/database-module-v2";
 import { createUuidV7 } from "../../../src/shared/uuid-v7";
+import { showProjectAsBoard } from "../seed/project-views";
 import {
   parseScenarioFacts,
   type ScenarioDomainRecipe,
@@ -131,6 +132,8 @@ const configureDatabase = async (
   projectId: string,
   pageIds: readonly string[],
 ) => {
+  // Configure the Board a person gets from the default List's Layout menu.
+  await showProjectAsBoard(port, projectId);
   const initialDatabase = await readDatabase(port, projectId);
   const source = initialDatabase.descriptor.dataSources[0];
   const board = initialDatabase.descriptor.views.find((view) => view.isDefault);

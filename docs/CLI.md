@@ -192,7 +192,7 @@ stays literal, and images written as `![](nodex://files/FILE_ID)` follow the
 text. The Inbox shows a received message's headline and first three lines, so open with
 the point. Give the headline with `--title` or let Nodex label the message and name it later.
 Inside a Project's source or managed worktree, or with `--project`, the message lands in that
-Project's Inbox as a Page on its Board. Anywhere else it lands in the Library
+Project's Inbox as a Page in its Database. Anywhere else it lands in the Library
 Inbox. `--idempotency-key` makes a retry return the original receipt.
 
 `nodex inbox list [--project P | --library | --all] [--snoozed] [--limit N] [--cursor C]`

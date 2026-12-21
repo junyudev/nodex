@@ -7,7 +7,7 @@ import {
   type ScenarioPageSeed,
   type ScenarioSeedPort,
 } from "../contracts";
-import { createProjectListView } from "../seed/project-list-view";
+import { createProjectBoardAndListViews } from "../seed/project-views";
 
 export const PAGE_RELATED_CHAT_ACTIVITY_SCENARIO_ID = "page/related-chat-activity" as const;
 export const PAGE_RELATED_CHAT_ACTIVITY_SCENARIO_REVISION = 2 as const;
@@ -105,7 +105,7 @@ const materializePageRelatedChatActivity = async (
     },
   ];
   for (const page of pages) await port.createPage(page);
-  await createProjectListView(port, project.id);
+  await createProjectBoardAndListViews(port, project.id);
   const activityPageId = pages[0]?.pageId;
   const openActionPageId = pages[1]?.pageId;
   if (!activityPageId || !openActionPageId) {

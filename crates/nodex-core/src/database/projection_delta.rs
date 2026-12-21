@@ -7,7 +7,7 @@ use rusqlite::{Connection, OptionalExtension};
 use crate::infrastructure::local_commit::{self, CommitContext};
 use crate::infrastructure::sqlite::{StoreError, StoreErrorCode};
 
-use super::window::{ViewGroupsRead, exact_primary_board_row_by_id, view_groups};
+use super::window::{ViewGroupsRead, exact_primary_view_row_by_id, view_groups};
 
 const MAX_ACTIVE_PROJECTION_AUDIENCES: usize = 200;
 const MAX_INLINE_PROJECTION_PATCH_BYTES: usize = 128 * 1024;
@@ -497,7 +497,7 @@ fn compile_view_delta(
     // identity read used for relation hydration does not prove filtered or
     // independently sorted View membership, so ambiguous and multi-row
     // transitions deliberately fall back to the canonical read floor.
-    let Some(row) = exact_primary_board_row_by_id(connection, library_id, view_id, page_id)? else {
+    let Some(row) = exact_primary_view_row_by_id(connection, library_id, view_id, page_id)? else {
         return Ok(compiled);
     };
     let mut rows = vec![row];

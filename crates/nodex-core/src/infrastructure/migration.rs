@@ -595,6 +595,11 @@ const MIGRATION_STEPS: &[MigrationStep] = &[
         to_revision: 235,
         apply: migrate_v234_to_v235,
     },
+    MigrationStep {
+        from_revision: 235,
+        to_revision: 236,
+        apply: migrate_v235_to_v236,
+    },
 ];
 
 fn resolve_migration_path(
@@ -3001,6 +3006,22 @@ fn migrate_inline_color_projections(
         params![context.source_revision, context.target_revision, context.source_schema_fingerprint,
             context.target_schema_fingerprint, context.backup_name, context.completed_at_unix_ms,
             json!({"document_materialization_derivation": derivation_version, "rebuilt_documents": rebuilt}).to_string()],
+    )?;
+    connection.pragma_update(None, "user_version", context.target_revision)?;
+    Ok(())
+}
+
+fn migrate_v235_to_v236(
+    connection: &Connection,
+    context: &MigrationContext,
+) -> Result<(), StoreError> {
+    let now = timestamp_from_unix_ms(context.completed_at_unix_ms)?;
+    let evidence = super::view_defaults_migration::migrate(connection, &now)?;
+    connection.execute(
+        "INSERT INTO core_store_migration_history(source_revision,target_revision,source_schema_fingerprint,target_schema_fingerprint,backup_name,completed_at_unix_ms,evidence_json) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        params![context.source_revision, context.target_revision, context.source_schema_fingerprint,
+            context.target_schema_fingerprint, context.backup_name, context.completed_at_unix_ms,
+            serde_json::to_string(&evidence).map_err(|_| internal("View default migration evidence"))?],
     )?;
     connection.pragma_update(None, "user_version", context.target_revision)?;
     Ok(())
@@ -5430,6 +5451,147 @@ mod tests {
         };
         assert_eq!(definition("default"), ("Part of".into(), 5, 2));
         assert_eq!(definition("custom"), ("parent".into(), 4, 1));
+    }
+
+    #[test]
+    fn v235_view_default_migration_opens_only_untouched_initial_boards_as_lists() {
+        let profile = tempdir().unwrap();
+        let mut connection = open_writer(&profile.path().join("nodex.db")).unwrap();
+        prepare_profile_store(&mut connection, profile.path()).unwrap();
+        connection.execute_batch(ONE_SPACE).unwrap();
+        let now = "2026-12-01T00:00:00.000Z";
+        let initial_board = |group: &str| {
+            json!({
+                "schemaKey": "nodex.database-view",
+                "schemaVersion": 6,
+                "rules": {
+                    "propertyFilters": [],
+                    "advancedFilter": null,
+                    "sorts": [{ "field": { "kind": "manual" }, "direction": "asc", "nulls": "last" }]
+                },
+                "presentation": {
+                    "group": { "propertyId": group },
+                    "subgroup": null,
+                    "groupDirection": "asc",
+                    "completion": { "range": "all", "orderByRecency": false },
+                    "hierarchy": { "showSubPages": true, "nestedSubPages": false },
+                    "display": {
+                        "fields": [
+                            { "kind": "property", "propertyId": "priority" },
+                            { "kind": "property", "propertyId": "tags" }
+                        ],
+                        "showEmptyGroups": false,
+                        "showDescription": true
+                    }
+                }
+            })
+            .to_string()
+        };
+        for (database, name, group) in [
+            ("initial", "Board", "status"),
+            ("renamed", "Pipeline", "status"),
+            ("regrouped", "Board", "priority"),
+            ("sibling", "Board", "status"),
+        ] {
+            connection
+                .execute(
+                    "INSERT INTO blocks(id,library_id,type,lifecycle,created_at,updated_at) \
+                     VALUES (?1,'own-space','database','active',?2,?2)",
+                    params![database, now],
+                )
+                .unwrap();
+            crate::database::create_database_authority_records(
+                &connection,
+                "own-space",
+                database,
+                &format!("source:{database}"),
+                &format!("view:{database}"),
+                "Work",
+                true,
+                now,
+            )
+            .unwrap();
+            connection
+                .execute(
+                    "UPDATE database_views SET name = ?1, layout = 'board', config_json = ?2 \
+                     WHERE id = ?3",
+                    params![name, initial_board(group), format!("view:{database}")],
+                )
+                .unwrap();
+        }
+        connection
+            .execute(
+                "INSERT INTO database_views( \
+                   id, database_block_id, data_source_id, name, layout, config_json, rank_key, \
+                   created_at, updated_at \
+                 ) VALUES ('view:sibling-list', 'sibling', 'source:sibling', 'list', 'list', \
+                   ?1, 'ffffffffffffffffffffffffffffffff', ?2, ?2)",
+                params![initial_board("status"), now],
+            )
+            .unwrap();
+        connection.pragma_update(None, "user_version", 235).unwrap();
+        validate_schema_identity(&connection, 235).unwrap();
+
+        let prepared = prepare_profile_store(&mut connection, profile.path()).unwrap();
+        assert_eq!(prepared.migrated_from_version, Some(235));
+        assert_eq!(prepared.schema_version, CURRENT_STORE_REVISION);
+
+        let view = |view_id: &str| {
+            let (name, layout, revision, config) = connection
+                .query_row(
+                    "SELECT name, layout, revision, config_json FROM database_views WHERE id = ?1",
+                    [view_id],
+                    |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, i64>(2)?,
+                            row.get::<_, String>(3)?,
+                        ))
+                    },
+                )
+                .unwrap();
+            let display =
+                serde_json::from_str::<Value>(&config).unwrap()["presentation"]["display"].clone();
+            (name, layout, revision, display)
+        };
+        let (name, layout, revision, display) = view("view:initial");
+        assert_eq!(
+            (name.as_str(), layout.as_str(), revision),
+            ("List", "list", 2)
+        );
+        assert_eq!(display["showEmptyGroups"], json!(true));
+        assert_eq!(display["showDescription"], json!(false));
+        assert_eq!(
+            display["fields"][0],
+            json!({ "kind": "intrinsic", "field": "page_key" })
+        );
+        for (view_id, kept_name) in [
+            ("view:renamed", "Pipeline"),
+            ("view:regrouped", "Board"),
+            ("view:sibling", "Board"),
+        ] {
+            let (name, layout, revision, display) = view(view_id);
+            assert_eq!(
+                (name.as_str(), layout.as_str(), revision),
+                (kept_name, "board", 2)
+            );
+            assert_eq!(display["showEmptyGroups"], json!(true), "{view_id}");
+            assert_eq!(display["showDescription"], json!(true), "{view_id}");
+            assert_eq!(display["fields"].as_array().unwrap().len(), 2, "{view_id}");
+        }
+        let evidence: Value = connection
+            .query_row(
+                "SELECT evidence_json FROM core_store_migration_history WHERE target_revision = 236",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .map(|raw| serde_json::from_str(&raw).unwrap())
+            .unwrap();
+        assert_eq!(
+            evidence,
+            json!({ "initial_boards_opened_as_lists": 1, "views_showing_empty_groups": 5 })
+        );
     }
 
     #[test]
@@ -10118,7 +10280,8 @@ mod tests {
                 (231, 232),
                 (232, 233),
                 (233, 234),
-                (234, 235)
+                (234, 235),
+                (235, 236)
             ]
         );
     }

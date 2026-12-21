@@ -362,7 +362,7 @@ pub(super) fn remove_workflow_status(definition: &mut DatabaseViewDefinition) {
     };
 }
 
-pub(super) fn encode_definition_json(
+pub(crate) fn encode_definition_json(
     definition: &DatabaseViewDefinition,
 ) -> Result<String, String> {
     serde_json::to_string(&StoredViewDefinition::from_definition(definition))
@@ -514,8 +514,9 @@ pub(crate) fn fractional_order_direction(
 }
 
 /// The one View definition whose row order and group semantics can be shared
-/// by primary Board writes and exact singleton projection patches.
-pub(crate) fn is_exact_primary_board_definition(definition: &DatabaseViewDefinition) -> bool {
+/// by primary View writes and exact singleton projection patches: the
+/// Database default View grouped by Status in manual order, whatever its layout.
+pub(crate) fn is_exact_primary_view_definition(definition: &DatabaseViewDefinition) -> bool {
     let has_empty_filter =
         definition.rules.property_filters.is_empty() && definition.rules.advanced_filter.is_none();
     let has_manual_sort = matches!(
@@ -532,9 +533,9 @@ pub(crate) fn is_exact_primary_board_definition(definition: &DatabaseViewDefinit
     has_empty_filter && has_manual_sort && has_status_group
 }
 
-pub(crate) fn is_exact_primary_board_config(config: &Value) -> bool {
+pub(crate) fn is_exact_primary_view_config(config: &Value) -> bool {
     decode_definition_value(config.clone())
-        .is_ok_and(|definition| is_exact_primary_board_definition(&definition))
+        .is_ok_and(|definition| is_exact_primary_view_definition(&definition))
 }
 
 #[cfg(test)]

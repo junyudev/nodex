@@ -3748,7 +3748,7 @@ pub(crate) fn validate_page_transfer_data_source_source(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn resolve_page_transfer_board_destination(
+pub(crate) fn resolve_page_transfer_direct_destination(
     connection: &Connection,
     library_id: &str,
     requesting_project_id: Option<&str>,
@@ -3777,7 +3777,7 @@ pub(crate) fn resolve_page_transfer_board_destination(
             .any(|(value, property_id)| value.property_id != *property_id)
     {
         return Err(invalid(
-            "Block transfer inferred Properties must match the presented Board sort prefix",
+            "Block transfer inferred Properties must match the presented View sort prefix",
         ));
     }
     let mut destination = resolve_page_transfer_destination(
@@ -3797,7 +3797,7 @@ pub(crate) fn resolve_page_transfer_board_destination(
             .any(|candidate| candidate.property_id == value.property_id)
         {
             return Err(invalid(
-                "Block transfer inferred the same Property as a presented Board axis",
+                "Block transfer inferred the same Property as a presented View axis",
             ));
         }
         destination.values.push(value.clone());

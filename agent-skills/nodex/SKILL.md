@@ -123,7 +123,7 @@ Page text, diffs, and File bytes retain their native format.
   [queries-and-configuration.md](references/queries-and-configuration.md).
 - For local Page edits, creation, and attachments, use
   [page-editor.md](references/page-editor.md).
-- For Data Source schema/query/property operations and saved Boards, use
+- For Data Source schema/query/property operations and saved Views, use
   [project-database-views.md](references/project-database-views.md).
 - Before unfamiliar rich-content edits, read `nodex docs markdown` or
   [markdown.md](references/markdown.md). The format is **Nodex Markdown**.

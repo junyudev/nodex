@@ -8,7 +8,7 @@ import {
   type ScenarioPageSeed,
   type ScenarioSeedPort,
 } from "../contracts";
-import { createProjectListView } from "../seed/project-list-view";
+import { createProjectBoardAndListViews } from "../seed/project-views";
 
 export const BOARD_DENSE_SCENARIO_ID = "board/dense" as const;
 export const BOARD_DENSE_SCENARIO_REVISION = 4 as const;
@@ -189,7 +189,7 @@ const materializeBoardDense = async (
   if (!project.defaultDatabaseViewId) {
     throw new Error("board/dense Project has no default Database View");
   }
-  const listView = await createProjectListView(port, project.id);
+  const views = await createProjectBoardAndListViews(port, project.id);
   return {
     version: 1,
     scenarioId: BOARD_DENSE_SCENARIO_ID,
@@ -197,8 +197,8 @@ const materializeBoardDense = async (
     projectId: project.id,
     databaseViewId: project.defaultDatabaseViewId,
     pageIdsByKey,
-    entityIdsByKey: { listView: listView.viewId },
-    minimumCommitSeq: Math.max(replacement.commitSeq, listView.commitSeq),
+    entityIdsByKey: { listView: views.listViewId },
+    minimumCommitSeq: Math.max(replacement.commitSeq, views.commitSeq),
     materializedAt: new Date().toISOString(),
   };
 };

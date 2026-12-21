@@ -359,7 +359,7 @@ fn resolve_data_source_placement(
                     value: value.value.clone(),
                 })
                 .collect::<Vec<_>>();
-            crate::database::resolve_page_transfer_board_destination(
+            crate::database::resolve_page_transfer_direct_destination(
                 connection,
                 library_id,
                 project_id,

@@ -337,7 +337,7 @@ fn resolve_coordinate(
     if current.config != captured.config {
         return Err(stale());
     }
-    captured.exact_primary_board_config = false;
+    captured.exact_primary_view_config = false;
     Ok(captured)
 }
 

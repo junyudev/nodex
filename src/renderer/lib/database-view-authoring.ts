@@ -41,7 +41,7 @@ export const emptyDatabaseViewConfig = (): DatabaseViewConfigV6 => ({
     display: {
       fields: [],
       propertyOrder: [],
-      showEmptyGroups: false,
+      showEmptyGroups: true,
       showDescription: true,
     },
     conditionalColors: [],

@@ -1,4 +1,4 @@
-import { parseDatabaseViewId } from "../../../src/shared/database-identities";
+import { createProjectBoardAndListViews } from "../seed/project-views";
 import { createUuidV7 } from "../../../src/shared/uuid-v7";
 import {
   parseScenarioFacts,
@@ -149,40 +149,7 @@ const materialize = async (
     operationId: createUuidV7(),
     title: "Additional source",
   });
-  const board = await port.readDatabase({
-    projectId: project.id,
-    read: {
-      target: { kind: "view", viewId: parseDatabaseViewId(project.defaultDatabaseViewId) },
-      mode: "view",
-    },
-  });
-  if (!board.ok || board.value.value.kind !== "view")
-    throw new Error("Structural fixture Board read failed");
-  const view = board.value.value.value;
-  const listViewId = parseDatabaseViewId(createUuidV7());
-  const created = await port.applyDatabase({
-    projectId: project.id,
-    storeEpoch: board.value.storeEpoch,
-    operationId: createUuidV7(),
-    actor: { kind: "scenario" },
-    operations: [
-      {
-        kind: "duplicate_view",
-        databaseId: view.databaseId,
-        sourceViewId: view.viewId,
-        expectedRevision: view.revision,
-        newViewId: listViewId,
-      },
-      {
-        kind: "change_view_layout",
-        databaseId: view.databaseId,
-        viewId: listViewId,
-        expectedRevision: 1,
-        layout: "list",
-      },
-    ],
-  });
-  if (!created.ok) throw new Error("Structural fixture List creation failed");
+  const { listViewId } = await createProjectBoardAndListViews(port, project.id);
   return {
     version: 1,
     scenarioId: pressure

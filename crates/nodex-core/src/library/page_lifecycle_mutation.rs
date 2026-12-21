@@ -756,11 +756,11 @@ fn read_create_source(
     let view_config = serde_json::from_str(&config_json)
         .map_err(|_| corrupt("Default View config is invalid JSON"))?;
     if layout == "board"
-        && !database::is_exact_primary_board_config(&view_config)
+        && !database::is_exact_primary_view_config(&view_config)
         && database::property_semantics::source_tracks_work(connection, data_source_id)?
     {
         return Err(invalid(
-            "Default View cannot provide exact primary Board placement",
+            "Default Board cannot provide exact primary View placement",
         ));
     }
     Ok(CreateSource {
@@ -3439,7 +3439,7 @@ mod tests {
         CreateProperty, LibraryPageWorkflowStatus, read_create_source, validate_create_values,
     };
 
-    fn exact_primary_board_config() -> Value {
+    fn exact_primary_view_config() -> Value {
         json!({
             "schemaKey": "nodex.database-view",
             "schemaVersion": 6,
@@ -3496,10 +3496,10 @@ mod tests {
                 .expect("set View config");
         };
 
-        let exact = exact_primary_board_config();
+        let exact = exact_primary_view_config();
         set_config(&exact);
         read_create_source(&connection, "library-1", "source-1")
-            .expect("exact primary Board source");
+            .expect("exact primary View source");
 
         let mut filtered = exact.clone();
         filtered["filter"] = json!({

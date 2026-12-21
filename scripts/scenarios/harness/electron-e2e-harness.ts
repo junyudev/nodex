@@ -24,6 +24,7 @@ import type {
 import { cleanupIsolatedProfile, createIsolatedProfile } from "../profile/isolated-profile";
 import { getScenario } from "../registry";
 import { prepareScenarioAgentRuntime } from "../runtime/agent-runtime-fixture";
+import { showProjectAsBoard } from "../seed/project-views";
 import { inspectScenario, materializeScenario } from "../seed/scenario-seed";
 import { ensureScenarioProject, materializeDevelopmentSeed } from "./development-seed";
 import {
@@ -651,6 +652,7 @@ export const withElectronScenario = async <Value>(
     manifest ??= input.scenarioId
       ? await materializeScenario(input.scenarioId, seed, harness.profile.projectsDirectory)
       : null;
+    if (manifest) await showProjectAsBoard(seed, manifest.projectId);
     facts = manifest ? await inspectScenario(manifest, seed) : null;
     value = await run({
       harness,

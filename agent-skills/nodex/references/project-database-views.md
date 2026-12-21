@@ -17,7 +17,7 @@ nodex sql query 'SELECT occurrence_id,page_id,title,group_key FROM view_rows(:vi
   --param 'view="VIEW_ID"'
 ```
 
-For questions about what a Board shows, use `view_rows`, which preserves saved
+For questions about what a View shows, use `view_rows`, which preserves saved
 filters, grouping, hierarchy and manual ordering. Source SQL does not inherit
 View rules. A View row is an occurrence; one Page can appear more than once.
 Use `COUNT(DISTINCT page_id)` for distinct Pages. Discover `group_key` from actual
@@ -52,7 +52,7 @@ one transaction. Drafts use `title_markdown`, `markdown` and typed initial
 `values`. Fetch its input schema for destination/value shapes. Failure rolls
 back the whole batch. Save one key and exact input before a retryable submission.
 
-## Board creation and movement
+## Creating and moving Pages in a View
 
 ```sh
 nodex page create --parent data_source:SOURCE_ID \

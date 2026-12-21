@@ -60,7 +60,7 @@ chat. Replies to Nodex answers carry the answer with them.
 Work handed to a Project chat is that Project's card. Confirming a new chat moves
 the message Page into the Project's primary Database in the same decision; sending
 a Page still in the Library Inbox Database to an existing Project chat does the
-same. It receives the Project's Page key, appears on its Board and follows the
+same. It receives the Project's Page key, appears in its Database and follows the
 handling's Status while keeping Owner, Assignee, Workspace and thread follows.
 Plan steps are created in their chosen Projects' Databases. Projectless chats keep
 their Pages in the Library Inbox Database. The original entry keeps its intake

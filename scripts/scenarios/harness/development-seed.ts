@@ -9,6 +9,7 @@ import type { ScenarioManifest } from "../contracts";
 import { waitForCoreRuntimeRemoval } from "../profile/isolated-profile";
 import { materializeScenario } from "../seed/scenario-seed";
 import { materializeSeededSourceFolder } from "../seed/source-folder";
+import { showProjectAsBoard } from "../seed/project-views";
 import { RELEASE_CAPTURE_SCENARIO_ID } from "../scenarios/nodex-coordination";
 import { CLAUDE_WORKFLOW_SCENARIO_ID } from "../scenarios/agent-claude-workflow-run";
 import { FLEET_SCENARIO_ID } from "../scenarios/agents-fleet";
@@ -107,8 +108,9 @@ export const materializeDevelopmentSeed = async (input: {
 };
 
 /**
- * Gives a scenario Profile the ordinary Project most tests work in. A Profile that already has
- * work keeps it unchanged, so core-seeded scenarios and restarts add nothing.
+ * Gives a scenario Profile the ordinary Project most tests work in, with its Database shown as a
+ * Board rather than the List a new Project opens on. A Profile that already has work keeps it
+ * unchanged, so core-seeded scenarios and restarts add nothing.
  */
 export const ensureScenarioProject = async (input: {
   readonly environment?: NodeJS.ProcessEnv;
@@ -125,10 +127,12 @@ export const ensureScenarioProject = async (input: {
     if (await profileHasWork(runtime)) return false;
     const source = path.join(input.projectsDirectory, "My Project");
     await mkdir(source, { recursive: true });
-    await new CoreClientSeedAdapter(runtime).createProject({
+    const seed = new CoreClientSeedAdapter(runtime);
+    const project = await seed.createProject({
       name: "My Project",
       sources: [source],
     });
+    await showProjectAsBoard(seed, project.id);
     return true;
   } finally {
     await runtime.rootClient.shutdown();

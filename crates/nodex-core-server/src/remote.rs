@@ -92,7 +92,7 @@ impl Window {
         }
     }
 }
-// A Desktop opening a Space loads its Board, a Page and a hosted chat together: measured
+// A Desktop opening a Space loads its Database View, a Page and a hosted chat together: measured
 // two-Desktop runs reach 530-600 requests in that first minute, while steady editing stays under
 // 100. The Device window admits two such openings; a Member's covers a Desktop and a phone.
 pub const DEVICE_REQUESTS_PER_MINUTE: u64 = 1_200;

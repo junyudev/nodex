@@ -222,8 +222,8 @@ fn resolve(
                     display: DatabaseViewLayoutDisplay {
                         fields: vec![],
                         property_order: vec![],
-                        show_empty_groups: false,
-                        show_description: true,
+                        show_empty_groups: true,
+                        show_description: *layout == DatabaseViewLayout::Board,
                     },
                     conditional_colors: vec![],
                 },

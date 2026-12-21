@@ -6386,4 +6386,4 @@ BEGIN
   INSERT INTO page_turn_dirty SELECT page_id FROM page_active_chats WHERE session_id = OLD.session_id ON CONFLICT DO NOTHING;
 END;
 
-PRAGMA user_version=235;
+PRAGMA user_version=236;

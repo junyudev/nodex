@@ -173,8 +173,8 @@ test("native Database View tools distinguish displayed rows from the effective s
           }),
         );
         if (initial.value.kind !== "database") throw new Error("Expected the Project Database");
-        const board = initial.value.value.views.find((view) => view.isDefault);
-        if (!board) throw new Error("Project Database has no default View");
+        const defaultList = initial.value.value.views.find((view) => view.isDefault);
+        if (!defaultList) throw new Error("Project Database has no default View");
         const fixturePages = [
           ...Array.from({ length: 30 }, (_, index) => ({
             title: `needle ${String(index).padStart(2, "0")}`,
@@ -206,17 +206,10 @@ test("native Database View tools distinguish displayed rows from the effective s
             operations: [
               {
                 kind: "duplicate_view",
-                databaseId: board.databaseId,
-                sourceViewId: board.viewId,
-                expectedRevision: board.revision,
+                databaseId: defaultList.databaseId,
+                sourceViewId: defaultList.viewId,
+                expectedRevision: defaultList.revision,
                 newViewId: viewId,
-              },
-              {
-                kind: "change_view_layout",
-                databaseId: board.databaseId,
-                viewId,
-                expectedRevision: 1,
-                layout: "list",
               },
             ],
           }),
