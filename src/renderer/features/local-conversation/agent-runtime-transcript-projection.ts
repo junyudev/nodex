@@ -554,13 +554,23 @@ const INPUT_INTENT = {
 >;
 
 function notificationNotice(
-  source: Extract<AgentTurnItem, { type: "notification" }>["source"],
-  outcome: Extract<AgentTurnItem, { type: "notification" }>["outcome"],
+  item: Extract<AgentTurnItem, { type: "notification" }>,
 ): CodexRuntimeNotice {
+  const { source, outcome } = item;
   const report =
     source.kind === "background_task" && "work" in source && source.work === "subagent"
       ? { ...source, kind: "subagent" as const }
       : source;
+  const detail = item.detail?.trim() ? { detail: item.detail } : {};
+  const reported = (kind: Extract<CodexRuntimeNotice, { kind: "report" }>["source"]) =>
+    ({
+      kind: "report",
+      source: kind,
+      outcome,
+      childThreadId: null,
+      taskIds: [],
+      ...detail,
+    }) as const;
   switch (report.kind) {
     case "delegated_task":
     case "subagent":
@@ -575,9 +585,12 @@ function notificationNotice(
     case "command":
     case "monitor":
     case "system":
-      return { kind: "report", source: report.kind, outcome, childThreadId: null, taskIds: [] };
+    case "wait":
+      return reported(report.kind);
+    case "followed_thread":
+      return reported("thread");
     default:
-      return { kind: "report", source: "background", outcome, childThreadId: null, taskIds: [] };
+      return reported("background");
   }
 }
 
@@ -1079,7 +1092,7 @@ export function projectAgentRuntimeItem(
       };
     case "notification":
       return notice(item, item.summary, {
-        ...notificationNotice(item.source, item.outcome),
+        ...notificationNotice(item),
         ...(item.noticeCode
           ? { presentation: { kind: "runtime" as const, code: item.noticeCode } }
           : {}),

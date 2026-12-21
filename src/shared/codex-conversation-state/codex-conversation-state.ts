@@ -396,11 +396,23 @@ export interface CodexCanonicalTurnErrorItem {
 
 /** What an execution notice reports; it decides the row's icon, tone and link. */
 export type CodexRuntimeNotice =
-  /** Delegated, background or system work reported back. An automatic Run opens with it. */
+  /**
+   * Delegated, background or system work reported back, a Wait ending, or people writing on a
+   * followed thread. An automatic Run opens with it.
+   */
   | {
       readonly kind: "report";
-      readonly source: "subagent" | "command" | "monitor" | "background" | "system";
+      readonly source:
+        | "subagent"
+        | "command"
+        | "monitor"
+        | "background"
+        | "system"
+        | "wait"
+        | "thread";
       readonly outcome: "completed" | "failed" | "cancelled" | "updated" | "unknown";
+      /** Exactly what the Agent received, shown when the person expands the row. */
+      readonly detail?: string;
       /** The one delegated conversation the report concerns, when it names exactly one. */
       readonly childThreadId: string | null;
       /** Every delegated task the report concerns, in report order; empty for other sources. */

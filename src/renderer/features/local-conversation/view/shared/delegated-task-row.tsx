@@ -10,10 +10,12 @@ import {
 import { useEffect, useSyncExternalStore } from "react";
 import { toast } from "@/components/ui/toast";
 import {
+  ChatIcon,
   DeniedCircleIcon,
   InfoIcon,
   StopIcon,
   TerminalActivityIcon,
+  WaitsForIcon,
 } from "@/components/shared/icons";
 import { cn } from "@/lib/utils";
 import type {
@@ -31,11 +33,13 @@ import {
   delegatedTaskStatusLabel,
   isDelegatedTaskLive,
   resolveDelegatedTaskRowStatus,
+  runtimeNoticeDetailBody,
   runtimeNoticeTone,
   type DelegatedTaskRowStatus,
 } from "../../delegated-task-presentation";
 import type { ThreadStageActions } from "../../thread-stage-types";
 import { SubagentAvatar, SubagentGlyphIcon } from "./subagent-avatar";
+import { ThreadActivityDisclosure } from "./tools/tool-primitives";
 import { SubagentActivityDetails, SubagentActivityInline } from "./subagent-activity-inline";
 import { useRecoveryNow } from "./use-recovery-now";
 import { WorkflowRunReport } from "./workflow-run-activity";
@@ -251,6 +255,10 @@ function RuntimeNoticeIcon({ notice }: { notice: CodexRuntimeNotice | undefined 
   }
   if (notice?.kind === "report" && notice.source === "command")
     return <TerminalActivityIcon className={className} />;
+  if (notice?.kind === "report" && notice.source === "wait")
+    return <WaitsForIcon className={className} />;
+  if (notice?.kind === "report" && notice.source === "thread")
+    return <ChatIcon className={className} />;
   return <InfoIcon className={className} />;
 }
 
@@ -506,14 +514,36 @@ export function RuntimeNoticeRow({
     );
   }
   const displayedMessage = runtimeNoticeMessage(message, notice, intl);
+  const danger = runtimeNoticeTone(notice) === "danger";
+  // A report that carries what the Agent received opens to it, like any other activity row.
+  const detailBody =
+    notice?.kind === "report" && notice.detail
+      ? runtimeNoticeDetailBody(notice.detail, displayedMessage)
+      : "";
+  if (notice?.kind === "report" && detailBody) {
+    return (
+      <div data-runtime-notice="report" data-runtime-notice-source={notice.source}>
+        <ThreadActivityDisclosure
+          status={danger ? "failed" : "completed"}
+          icon={<RuntimeNoticeIcon notice={notice} />}
+          summary={displayedMessage}
+          summaryClassName={danger ? "text-token-charts-red" : "text-token-conversation-body"}
+          bodyClassName="pt-1"
+          testId="runtime-notice-detail"
+        >
+          <p className="max-h-64 max-w-[80ch] overflow-y-auto text-size-chat leading-relaxed whitespace-pre-wrap text-token-description-foreground">
+            {detailBody}
+          </p>
+        </ThreadActivityDisclosure>
+      </div>
+    );
+  }
   const childThreadId = notice?.kind === "report" ? notice.childThreadId : null;
   return (
     <div
       className={cn(
         "flex min-w-0 items-center gap-1.5 text-size-chat",
-        runtimeNoticeTone(notice) === "danger"
-          ? "text-token-charts-red"
-          : "text-token-conversation-body",
+        danger ? "text-token-charts-red" : "text-token-conversation-body",
       )}
       data-runtime-notice={notice?.kind ?? "info"}
     >
