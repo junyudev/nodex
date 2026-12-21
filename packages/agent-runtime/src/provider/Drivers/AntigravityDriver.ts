@@ -45,6 +45,7 @@ import {
   prepareAntigravityProfile,
   resolveAntigravityInstanceDirectories,
   type AntigravityAuthConfig,
+  type AntigravityLaunch,
 } from "../antigravityAuthSupport.ts";
 import {
   antigravityModelOptions,
@@ -223,6 +224,7 @@ export const AntigravityDriver: ProviderDriver<
     const prepareSpawn = Effect.fn("AntigravityDriver.prepareSpawn")(function* (
       cwd: string,
       baseEnv: NodeJS.ProcessEnv,
+      launch: Pick<AntigravityLaunch, "signIn"> = {},
     ): Effect.fn.Return<
       {
         readonly executable: AntigravityInstallation.AntigravityExecutable;
@@ -303,6 +305,7 @@ export const AntigravityDriver: ProviderDriver<
           baseEnv,
           auth,
           runtimeTempDirectory,
+          launch: { ...launch, runtimeVersion: executable.version },
         }),
       };
     });
@@ -317,8 +320,8 @@ export const AntigravityDriver: ProviderDriver<
       // `buildAntigravityAcpSpawnInput` sets `extendEnv: false`, so thread variables only reach the
       // agent's shell through `baseEnv`.
       const { processEnvironment: threadEnvironment, ...runtimeInput } = input;
-      // Signed out, agy on this computer would open a browser for any session it starts. Only a
-      // sign-in may do that; everything else asks for one without starting agy.
+      // Signed out, only a sign-in starts agy on this computer; everything else asks for one
+      // without a launch, which an older agy would answer by opening Google in the browser itself.
       const signIn = storedSignIn ? yield* storedSignIn : undefined;
       if (signIn?.status === "signed-out" && runtimeInput.onAuthorizationUrl === undefined) {
         yield* provider.onAuthRequired;
@@ -332,6 +335,7 @@ export const AntigravityDriver: ProviderDriver<
         threadEnvironment === undefined
           ? processEnvironment
           : { ...processEnvironment, ...threadEnvironment },
+        { signIn: runtimeInput.onAuthorizationUrl !== undefined },
       );
       const runtime = yield* makeAntigravityAcpRuntime({
         ...runtimeInput,
@@ -454,7 +458,7 @@ export const AntigravityDriver: ProviderDriver<
               }),
           ),
         );
-      const { spawn } = yield* prepareSpawn(cwd, processEnvironment);
+      const { spawn } = yield* prepareSpawn(cwd, processEnvironment, { signIn: true });
       const failed = (detail: string, cause?: unknown) =>
         new ProviderSetupError({ instanceId, operation: "start", detail, cause });
       // Without a display it prints the link only, instead of opening a browser on this machine.

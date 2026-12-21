@@ -424,7 +424,9 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
             "antigravity-acp",
           ]);
           expect(launch.profileDirectory).toBe(userGemini);
-          expect(launch.environment.SSH_CONNECTION).toBeUndefined();
+          // agy opens Google by itself for a sign-in it can't renew; as a remote session it
+          // reports one instead, still reading the keyring.
+          expect(launch.environment.SSH_CONNECTION).toBeTruthy();
           expect(launch.forceFileStorage).toBeUndefined();
           expect(launch.credentialKeys).toEqual([]);
         }
@@ -439,6 +441,23 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
             .map((request) => request.params?.methodId),
         ).toContain("oauth-business");
         expect(h.keyringReads.length).toBeGreaterThan(0);
+
+        // A sign-in the person starts is the one launch where agy opens Google itself.
+        const auth = h.instance.auth;
+        if (!auth) return yield* Effect.die("Missing Antigravity authentication controller");
+        const finished = yield* Stream.toPull(
+          auth
+            .subscribe("computer-owner")
+            .pipe(
+              Stream.filter((state) => state.phase === "succeeded" || state.phase === "failed"),
+            ),
+        );
+        const launchesBefore = h.launches.length;
+        yield* auth.start("computer-owner");
+        expect((yield* finished)[0]?.phase).toBe("succeeded");
+        const signIn = h.launches.slice(launchesBefore).find((launch) => launch.args[0] === "acp");
+        expect(signIn?.profileDirectory).toBe(userGemini);
+        expect(signIn?.environment.SSH_CONNECTION).toBeUndefined();
       }),
   );
 
