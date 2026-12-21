@@ -180,5 +180,14 @@ export function delegatedTaskMarkdownLines(
 
 export type RuntimeNoticeTone = "neutral" | "danger";
 
+/**
+ * What an expanded notice shows: the message the Agent received, without the headline the row
+ * already reads as its summary.
+ */
+export function runtimeNoticeDetailBody(detail: string, summary: string): string {
+  const [first = "", ...rest] = detail.trim().split("\n");
+  return first.trim().endsWith(summary.trim()) ? rest.join("\n").trim() : detail.trim();
+}
+
 export const runtimeNoticeTone = (notice: CodexRuntimeNotice | undefined): RuntimeNoticeTone =>
   notice?.kind === "report" && notice.outcome === "failed" ? "danger" : "neutral";

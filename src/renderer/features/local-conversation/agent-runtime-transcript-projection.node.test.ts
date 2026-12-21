@@ -1222,6 +1222,38 @@ describe("Runtime message attribution and notices", () => {
         summary: "Nodex restarted and resumed this turn",
       }),
     ).toMatchObject({ notice: { kind: "report", source: "system", childThreadId: null } });
+    // A Wait ending and a followed thread read as their own events and open to what the Agent got.
+    expect(
+      projectAgentRuntimeItem({
+        ...base,
+        type: "notification",
+        source: { kind: "wait", condition: "checks" },
+        outcome: "completed",
+        summary: "Wait over: CI on PR #374",
+        detail: "Nodex · Wait over: CI on PR #374\n\n3 checks passed",
+      }),
+    ).toEqual({
+      type: "runtimeNotice",
+      id: "item",
+      message: "Wait over: CI on PR #374",
+      notice: {
+        kind: "report",
+        source: "wait",
+        outcome: "completed",
+        childThreadId: null,
+        taskIds: [],
+        detail: "Nodex · Wait over: CI on PR #374\n\n3 checks passed",
+      },
+    });
+    expect(
+      projectAgentRuntimeItem({
+        ...base,
+        type: "notification",
+        source: { kind: "followed_thread" },
+        outcome: "updated",
+        summary: "2 new comments on PR #374",
+      }),
+    ).toMatchObject({ notice: { kind: "report", source: "thread", childThreadId: null } });
   });
 
   test("opens the workflow named by a runtime-encoded completion report", () => {
