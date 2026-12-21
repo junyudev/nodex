@@ -1451,10 +1451,11 @@ export interface ProjectionStoreV2Shape {
     threadId: ThreadId,
     target: ProjectionProviderControlTarget,
   ) => Effect.Effect<ProjectionProviderControlContext, ProjectionStoreV2Error>;
-  readonly getPendingMessageDeliveryIds: (
+  /** Messages whose delivery is unconfirmed and that may already have reached the native thread. */
+  readonly getPendingMessageDeliveries: (
     threadId: ThreadId,
     providerThreadId: ProviderThreadId,
-  ) => Effect.Effect<ReadonlyArray<MessageId>, ProjectionStoreV2Error>;
+  ) => Effect.Effect<ReadonlyArray<OrchestrationV2ConversationMessage>, ProjectionStoreV2Error>;
   /** The loaded root and its last native turn; retirement never reads historical cohorts. */
   readonly getProviderRetirementContext: (
     threadId: ThreadId,
@@ -8371,23 +8372,26 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         )
         .pipe(Effect.mapError(controlReadError(threadId)));
 
-    const getPendingMessageDeliveryIds: ProjectionStoreV2Shape["getPendingMessageDeliveryIds"] = (
+    const getPendingMessageDeliveries: ProjectionStoreV2Shape["getPendingMessageDeliveries"] = (
       threadId,
       providerThreadId,
     ) =>
       sql
         .withTransaction(
           Effect.gen(function* () {
-            const messages = yield* sql<{ message_id: string }>`
-          SELECT message_id FROM orchestration_v2_projection_messages INDEXED BY orchestration_v2_messages_pending_delivery_idx
+            const messages = yield* sql<{ message_id: string; payload_json: string }>`
+          SELECT message_id, payload_json FROM orchestration_v2_projection_messages INDEXED BY orchestration_v2_messages_pending_delivery_idx
           WHERE thread_id = ${threadId} AND ${sql.literal(PENDING_MESSAGE_DELIVERY_PREDICATE)}
           ORDER BY message_id LIMIT ${PlanLiterals.limit(sql, MAX_PENDING_MESSAGE_DELIVERIES)}`;
             if (messages.length === 0) return [];
             const byItemId = new Map(
-              messages.map((row) => {
-                const messageId = MessageId.make(row.message_id);
-                return [derive.userTurnItem({ messageId }), messageId] as const;
-              }),
+              messages.map(
+                (row) =>
+                  [
+                    derive.userTurnItem({ messageId: MessageId.make(row.message_id) }),
+                    row,
+                  ] as const,
+              ),
             );
             // New input is pending before resume/start. Reconcile only input that
             // may already have reached this native thread, not the next unsent request.
@@ -8405,10 +8409,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   AND attempt.run_id = orchestration_v2_projection_turn_items.run_id
                   AND attempt.root_node_id = orchestration_v2_projection_turn_items.node_id
                   AND json_extract(attempt.payload_json, '$.startedAt') IS NOT NULL))`;
-            return items.flatMap((item) => {
-              const id = byItemId.get(TurnItemId.make(item.turn_item_id));
-              return id === undefined ? [] : [id];
-            });
+            return yield* Effect.forEach(
+              items.flatMap((item) => {
+                const row = byItemId.get(TurnItemId.make(item.turn_item_id));
+                return row === undefined ? [] : [row.payload_json];
+              }),
+              (payload) => decodeMessagePayload(payload),
+            );
           }),
         )
         .pipe(Effect.mapError(controlReadError(threadId)));
@@ -10766,7 +10773,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       getNode,
       getPlan,
       getProviderControlContext,
-      getPendingMessageDeliveryIds,
+      getPendingMessageDeliveries,
       getProviderRetirementContext,
       getLimitRecoveryCandidates,
       getRunLivenessCandidates,
@@ -10852,7 +10859,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       getNode: readOnReader(service.getNode),
       getPlan: readOnReader(service.getPlan),
       getProviderControlContext: readOnReader(service.getProviderControlContext),
-      getPendingMessageDeliveryIds: readOnReader(service.getPendingMessageDeliveryIds),
+      getPendingMessageDeliveries: readOnReader(service.getPendingMessageDeliveries),
       getProviderRetirementContext: readOnReader(service.getProviderRetirementContext),
       getLimitRecoveryCandidates: readOnReader(service.getLimitRecoveryCandidates),
       getRunLivenessCandidates: readOnReader(service.getRunLivenessCandidates),
@@ -11737,7 +11744,7 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
             };
           }),
         ),
-      getPendingMessageDeliveryIds: (threadId, providerThreadId) =>
+      getPendingMessageDeliveries: (threadId, providerThreadId) =>
         service.getThreadProjection(threadId).pipe(
           Effect.map((projection) => {
             const sourceMessages = new Set(
@@ -11764,8 +11771,7 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
                   sourceMessages.has(message.id) &&
                   (message.delivery === "pending" || message.delivery === "unknown"),
               )
-              .map((message) => message.id)
-              .toSorted()
+              .toSorted((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
               .slice(0, MAX_PENDING_MESSAGE_DELIVERIES);
           }),
         ),

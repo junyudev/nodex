@@ -5,6 +5,7 @@ import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import type { components } from "@nodex/core-protocol";
+import type { AgentHostNotification } from "@nodex/agent-runtime/contracts";
 import type { ProjectWorkspaceReadSnapshot } from "../../main/core-client/types";
 import { CoreModules } from "../../main/core-runtime/CoreModules";
 import { CoreApplicationAgent } from "../../main/core-runtime/CoreApplicationAgent";
@@ -12,7 +13,6 @@ import { createOperationId } from "../../main/core-runtime/operation-identity";
 import { AgentRuntimeApplication } from "../../main/agent-runtime/AgentRuntimeApplication";
 import { DatabaseNotifierRuntime } from "../../main/host-runtime/DatabaseNotifierRuntime";
 import { getLogger } from "../../main/logging/logger";
-import { scriptWaitFolder } from "./ScriptWaits";
 import { StrandedWakes } from "./StrandedWakes";
 import { WaitObserver } from "./WaitObserver";
 
@@ -49,10 +49,43 @@ export function observationInterval(condition: ChatWait["condition"]): number | 
     case "review":
     case "merge":
       return PULL_REQUEST_EVERY_MS;
-    case "script":
-      return condition.interval_ms;
     case "time":
       return null;
+  }
+}
+
+/**
+ * A wake reaches its chat as a notice. Core composes the wake: its first line is the headline
+ * people read, such as "Wait over: CI on PR #374", and its whole body is what the Agent receives.
+ */
+export function wakeNotification(
+  wait: ChatWait,
+  wake: NonNullable<ChatWait["wake"]>,
+): AgentHostNotification {
+  const headline = wake.body
+    .split("\n", 1)[0]!
+    .replace(/^Nodex · /, "")
+    .trim();
+  return {
+    source: { kind: "wait", condition: wait.condition.kind },
+    outcome: wakeOutcome(wait.state),
+    summary: headline || wait.label.trim() || "Wait ended",
+    ...(wake.body.trim() === "" ? {} : { detail: wake.body }),
+  };
+}
+
+/** Met is done, broken failed, and overdue only says how the condition stood at its deadline. */
+function wakeOutcome(state: ChatWait["state"]): AgentHostNotification["outcome"] {
+  switch (state) {
+    case "met":
+      return "completed";
+    case "broken":
+      return "failed";
+    case "canceled":
+      return "cancelled";
+    case "overdue":
+    case "waiting":
+      return "unknown";
   }
 }
 
@@ -91,14 +124,7 @@ export const make = Effect.gen(function* () {
     );
 
   const observe = Effect.fn("WaitRuntime.observe")(function* (wait: ChatWait) {
-    const condition = wait.condition;
-    const authorized =
-      condition.kind !== "script" ||
-      (yield* scriptWaitFolder(runtime, wait.session_id)) === condition.working_directory;
-    const error = "This chat no longer has Full access in the script folder";
-    const reading = authorized
-      ? yield* observer.observe(condition, wait.created_at_ms)
-      : { probe: { kind: "failed" as const, error }, summary: error };
+    const reading = yield* observer.observe(wait.condition, wait.created_at_ms);
     const now = yield* Clock.currentTimeMillis;
     yield* apply({
       kind: "record_observation",
@@ -170,6 +196,7 @@ export const make = Effect.gen(function* () {
     // Its last attempt never reached the chat.
     if (claimed?.wake?.state === "failed") return yield* handBack(claimed);
     if (claimed?.wake?.state !== "delivering") return;
+    // A notice enters a running reply at its next boundary, or starts one when the chat is idle.
     yield* runtime.sendMessage({
       sessionId: wait.session_id,
       threadId: execution.thread_id,
@@ -177,6 +204,7 @@ export const make = Effect.gen(function* () {
       origin: "host",
       messageFingerprint: message.body_hash,
       message: { messageId: message.message_id, text: message.body, agentConfigs: [] },
+      notification: wakeNotification(wait, message),
     });
     yield* reconcile(wait, message, execution);
   });

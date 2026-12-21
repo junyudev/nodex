@@ -104,11 +104,12 @@ The unit is a work tree: a root Thread and all its delegated descendants, identi
 
 - Person: person-authored messages, person answers and explicit person queue actions.
 - Continuation: all activations on delegated Threads; completion and question wakes;
-  notifications; restart, recovery and retry attempts; Agent answers, steering, and
-  follow-ups to delegated children.
+  [notices](#notices) such as Chat Wait wakes, and other notifications; restart, recovery and
+  retry attempts; Agent answers, steering, and follow-ups to delegated children.
 - Automatic start: other root-Thread activations, including Host-launched Page work,
   Start automatically and `start_work`, scheduled and event-triggered Automations,
-  Agent-created Sessions and messages or forks into another root.
+  people's updates on followed threads, Agent-created Sessions and messages or forks into
+  another root.
 
 Only an automatic start into an idle tree waits for capacity. Person activations and
 continuations proceed immediately, while execution holds and Pause still gate all work.
@@ -177,6 +178,68 @@ queue action, and disposes pending delegated completion wakes. It does not creat
 clear a Core hold. Resume is therefore not an undo of Stop.
 A Stop aimed at a particular foreground Run does nothing if that Run's Turn has already
 ended. Its queued follow-ups and any newer Run continue normally.
+
+## Notices
+
+A notice is an event Nodex reports into a chat because its Agent could not see it for itself:
+
+- a delegated task's result or question;
+- a [Chat Wait](chat-waits-behavior.md#how-a-wait-ends) ending, whether met, overdue or broken;
+- people's comments and reviews on a thread the chat [follows](sources-behavior.md);
+- a background command finishing after a Codex turn ended.
+
+Output the Agent's own tools already hold for it, such as a background task's output Claude Code
+buffers for its next turn, is not a notice, and neither is Nodex continuing a reply that a
+restart interrupted.
+
+Every notice follows one policy:
+
+- **Replying.** When the chat's Agent can take input at a boundary without interrupting running
+  tools, as Codex, Claude Code and OpenCode can, the notice enters the running native turn at
+  its next tool or sampling boundary and keeps that reply's model. Agents without boundary
+  delivery keep it queued until the current reply settles.
+- **Idle.** The notice starts a reply.
+- **Handed-back updates.** People's comments and reviews on a followed thread are inbound
+  messages the chat may [hand back](sources-behavior.md), and a hand-back addresses the message
+  that opened a reply. So a followed-thread update opens a reply of its own once the chat is
+  free, instead of joining one in progress.
+- **Held.** A notice never interrupts or restarts work. Pause, execution holds, a Stop that
+  reached the reply, archive, deletion and native maintenance commands such as `/compact` keep it
+  out of a reply until they clear. A queue its person held keeps the notices in it, and stops a
+  new notice from starting a reply, until the person resumes it; a reply the person starts
+  meanwhile still takes the notices that arrive while it runs.
+
+A notice that arrives while a reply is still starting, or between the automatic turns of a goal
+reply, waits in the queue until that reply's native turn is live and then enters it, oldest
+first. A notice the running turn declined waits for the reply's next turn, or for its own reply
+once the current one settles; it is not offered to the same turn again. Person messages never
+move automatically, and person steering and question answers keep prompt delivery.
+
+Where the Agent supports it, a notice reaches the Agent as Nodex's input rather than as the
+person's words. The chat shows it as a compact event with a one-line summary, such as
+`Wait over: CI on PR #374` or `2 new comments on PR #374`; expanding it shows the message the
+Agent received.
+
+Claude Code receives a notice as a synthetic message, which it presents to the model as
+input from a non-user source. It accepts a boundary notice only when its native queue
+acknowledges the message UUID, rather than when the host writes it. Native pickup and
+completion confirm processing without replacing the original prompt's ownership; the
+result of a turn names no notice merged into it. If the notice arrives too late to join
+that native turn, the Runtime captures the CLI's follow-up as a separate wake Run without
+sending the notice again. A notice that starts a reply waits behind any turn Claude Code
+is running on its own, so that it gets a native turn of its own. Unconfirmed delivery
+remains uncertain across a timeout or process exit.
+
+Codex receives a notice as the output of a Nodex tool, such as `wait_for` or `delegate_task`,
+which it keeps in the conversation. Codex queues it for the running turn's next model request
+without preempting the model, or starts a turn with it when the chat is idle. Codex names the
+turn that took the notice: when the turn it joined ended just before, or a goal reply is between
+turns, the notice's reply continues into the turn Codex starts next. A reply waits at most ten
+seconds for that answer. A turn a notice starts after its reply ended, after Stop or after that
+wait, is stopped, and the notice stays in the conversation for the next reply. When that answer
+is lost, the tool output Codex recorded confirms the notice, also from the conversation's recent
+history when the chat resumes after a Runtime restart; without that evidence the delivery stays
+unconfirmed and the notice is not sent again.
 
 ## Request recovery and continuation
 
@@ -592,11 +655,11 @@ Session and Thread share one read owner.
 
 The Composer queue is the user's outbox: messages a person sent, or another conversation,
 schedule or question answer sent on their behalf. Runtime deliveries addressed to the Agent —
-delegated-task completion wakes, background notifications and automatic continuations — never
-appear in the queue, its previews or counts, and do not make a conversation read as queued.
-They run ahead of or among queued messages in delivery order and appear in the transcript when
-delivered. Nobody can edit, remove, reorder or steer them; Stop keeps pending delegated-task
-completion wakes from continuing the conversation.
+[notices](#notices), background notifications and automatic continuations — never appear in the
+queue, its previews or counts, and do not make a conversation read as queued. They run ahead of or
+among queued messages in delivery order and appear in the transcript where the Agent received
+them. Nobody can edit, remove, reorder or steer them; Stop keeps pending notices from continuing
+the conversation.
 
 Queue observation reads at most 25 user-message metadata rows per page with canonical Run and
 message identities. An open queue hydrates bounded previews only for its visible page; editing
@@ -1420,7 +1483,7 @@ including further wakes started by those Runs. Once the task's Runs and the Node
 delegated have settled, the last reply is the task's result. The wake and `task_status` name any
 background work the subagent still had running at settlement. When a command, native subagent,
 or other background task later wakes the subagent, its new reply reports to the original
-delegator as a separate result. Monitor wakes stay in the subagent's conversation.
+delegator as a separate result. Monitor wakes stay in the subagent's conversation. A notice that joins the subagent's running reply reports through that reply's task; one that starts a reply of its own gets its own task then.
 
 `task_cancel` stops the subagent conversation identified by any of its task IDs. Its response
 reports the addressed task's status. A Stop authorized for one Run requires separate authority
@@ -1486,10 +1549,7 @@ Only a timeout sets `waitTimedOut`. Newly received questions are returned inline
 with taskId, requestId and bounded question detail. The awaited task keeps running and later
 completion delivery remains armed. Approvals remain the person's decision.
 
-Questions and completion wakes use one notice policy: enter a running native turn when its
-live provider session can steer without interrupting tools, otherwise queue after the active
-Run or start a Run if idle. Notices never interrupt or restart work and respect Stop, Pause,
-queue holds, archive/delete and native maintenance commands. Question notices include the task
+Questions and completion wakes are [notices](#notices). Question notices include the task
 title/id, requestId, whether the child is blocked or still working, and the question headers,
 text and options within a 12,000-byte detail budget. Oversized sets direct the Agent to
 `task_question read`. Agents must answer or dismiss each delivered question.
@@ -1525,18 +1585,6 @@ later siblings use a successor delivery. Agents can continue from inlined result
 and need `task_status` only when the wake requests it. Completion wakes also list still-open
 questions by requestId and short text, explaining that answering starts a follow-up task whose
 result will wake the coordinator when the answer needs a new Run.
-
-Completion wakes can reach an active Codex, Claude Code or OpenCode Run at its next
-native tool or sampling boundary without interrupting running tools. Agents without
-boundary steering keep the wake queued until the current Run settles. Person steering
-and question answers retain their prompt-steering behavior.
-
-Claude Code accepts a boundary notice only when its native queue acknowledges the
-message UUID, rather than when the host writes it. Native pickup and merged-result
-UUIDs confirm processing without replacing the original prompt's ownership. If the
-notice arrives too late to join that native turn, the Runtime captures the CLI's
-follow-up as a separate wake Run without sending the notice again. Unconfirmed
-delivery remains uncertain across a timeout or process exit.
 
 A delegated result's handoff has one durable native delivery receipt, scoped to its
 destination provider Thread and native conversation incarnation. A wake's complete

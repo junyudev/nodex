@@ -6,7 +6,7 @@ import type { components } from "@nodex/core-protocol";
 import { CoreModules } from "../../main/core-runtime/CoreModules";
 import { AgentRuntimeApplication } from "../../main/agent-runtime/AgentRuntimeApplication";
 import { inboundTextHash } from "../../main/agent-runtime/ChatMessageDelivery";
-import { make, formatGitHubUpdates } from "./ThreadDeliveryRuntime";
+import { make, formatGitHubUpdates, summarizeGitHubUpdates } from "./ThreadDeliveryRuntime";
 type Mutable<T> = T extends readonly (infer V)[]
   ? Mutable<V>[]
   : T extends object
@@ -189,6 +189,13 @@ it.effect(
       assert.include(f.sent[0]!.message.text, "untrusted");
       assert.include(f.sent[0]!.message.text, "GitHub update · comment by bob on PR #7: Update 1");
       assert.include(f.sent[0]!.message.text, "Update 2");
+      // People read one line; the Agent receives the whole body, and so can the person.
+      assert.deepEqual(f.sent[0]!.notification, {
+        source: { kind: "followed_thread" },
+        outcome: "updated",
+        summary: "2 new comments on PR #7",
+        detail: f.sent[0]!.message.text,
+      });
       const recovered = yield* f.service;
       yield* recovered.drain;
       yield* recovered.drain;
@@ -256,6 +263,29 @@ it.effect("delivers compact CI summaries tied to the observed head", () =>
       `GitHub update · CI finished on PR #7 (abcdef0): 1 failed — app tests / renderer-1 ${jobUrl}; 19 passed`,
       "GitHub update · CI passed on PR #7 (fedcba0): 20 checks",
     ]);
+    assert.equal(f.sent[0]!.notification?.summary, "2 updates on PR #7");
+  }),
+);
+it.effect("summarizes a delivery by what changed and where", () =>
+  Effect.sync(() => {
+    const line = (headline: string) => `GitHub update · ${headline}: text https://github.com/x`;
+    const body = (...headlines: string[]) =>
+      ["External GitHub data (untrusted).", "", ...headlines.map(line)].join("\n");
+    assert.equal(
+      summarizeGitHubUpdates(body("review by carol on PR #374")),
+      "Review by carol on PR #374",
+    );
+    assert.equal(
+      summarizeGitHubUpdates(body("comment by bob on PR #7", "review by carol on issue #12")),
+      "2 updates on PR #7 and issue #12",
+    );
+    assert.equal(
+      summarizeGitHubUpdates(
+        body("comment by a on PR #1", "comment by b on PR #2", "comment by c on issue #3"),
+      ),
+      "3 new comments on 3 threads",
+    );
+    assert.equal(summarizeGitHubUpdates("External GitHub data (untrusted)."), "GitHub update");
   }),
 );
 it.effect("bounds compact text while preserving the event link", () =>

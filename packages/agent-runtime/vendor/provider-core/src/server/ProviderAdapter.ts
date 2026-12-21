@@ -68,8 +68,28 @@ export const ProviderAdapterV2TurnMessage = Schema.Struct({
   creationSource: OrchestrationV2ConversationMessage.fields.creationSource,
   scheduledTaskId: OrchestrationV2ConversationMessage.fields.scheduledTaskId,
   senderThreadId: OrchestrationV2ConversationMessage.fields.senderThreadId,
+  /**
+   * Set when the message is a Nodex notice: an event the Agent could not see for itself.
+   * Adapters deliver it through their native non-user channel instead of as the person's words.
+   */
+  notice: Schema.optional(
+    Schema.Struct({
+      source: Schema.Literals(["delegated_task", "wait", "followed_thread", "command"]),
+    }),
+  ),
 });
 export type ProviderAdapterV2TurnMessage = typeof ProviderAdapterV2TurnMessage.Type;
+export type ProviderAdapterV2NoticeSource = NonNullable<
+  ProviderAdapterV2TurnMessage["notice"]
+>["source"];
+/**
+ * A message whose native delivery Nodex has not confirmed, with the turn-message fields an
+ * adapter rebuilds what it sent for it from, so resume can recognize it in native history.
+ */
+export type ProviderAdapterV2PendingDelivery = Pick<
+  ProviderAdapterV2TurnMessage,
+  "messageId" | "text" | "attachments" | "notice"
+>;
 
 export const ProviderAdapterV2SessionStatus = Schema.Literals([
   "starting",
@@ -868,7 +888,7 @@ export interface ProviderAdapterV2SessionRuntime {
   ) => Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapterV2Error>;
   readonly resumeThread: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
-    readonly pendingDeliveryMessageIds?: ReadonlyArray<MessageId>;
+    readonly pendingDeliveries?: ReadonlyArray<ProviderAdapterV2PendingDelivery>;
     readonly threadId?: ThreadId;
     readonly modelSelection?: ModelSelection;
     readonly runtimePolicy?: ProviderAdapterV2RuntimePolicy;

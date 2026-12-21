@@ -1,6 +1,6 @@
 import { MessageDeliveryTiming, type DeliveryAttempt } from "./MessageDeliveryTiming.ts";
 import { readModelPolicyFailure } from "../../../../src/shared/model-policy.ts";
-import { projectMessageForProvider } from "@nodex/runtime-shared/messageContextProjection";
+import { providerMessageDelivery } from "./MessageDelivery.ts";
 import {
   MessageId,
   type NodeId,
@@ -439,16 +439,10 @@ export const layer: Layer.Layer<
               providerThread: loaded.providerThread,
               providerTurnId: loaded.providerTurn.id,
               message: {
-                messageId: message.id,
-                // A Host-authored provider text replaces the words people read, never their context.
-                text: projectMessageForProvider({
-                  text: message.providerText ?? message.text,
-                  context: message.context,
-                }),
+                ...providerMessageDelivery(message),
                 ...(message.skillInvocations === undefined
                   ? {}
                   : { skillInvocations: message.skillInvocations }),
-                attachments: message.attachments,
                 createdBy: message.createdBy,
                 creationSource: message.creationSource,
                 ...(message.scheduledTaskId === undefined

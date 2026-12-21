@@ -61,6 +61,7 @@ import type { components } from "@nodex/core-protocol";
 import type {
   AgentCommand,
   AgentHistoryPage,
+  AgentHostNotification,
   AgentRuntimeIdentity,
   AgentRuntimeMethod,
   AgentRuntimeOperations,
@@ -3988,10 +3989,14 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
       readonly senderThreadId?: string;
       readonly senderRunId?: string | null;
       readonly origin?: "host";
+      /** Reports a Chat Wait ending or a followed thread's updates; only Host input is a notice. */
+      readonly notification?: AgentHostNotification;
     },
   ) {
     if (input.origin === "host" && (yield* CoreApplicationAgent) !== null)
       return yield* failure("message", "Host input requires Desktop authority");
+    if (input.notification !== undefined && input.origin !== "host")
+      return yield* failure("message", "Only Nodex reports notices");
     const decision = yield* asExecutionOwner(readDecisionRunState(core, input.sessionId));
     if (decision.decision_run) {
       if (input.origin !== "host" || input.mode !== "queue")
@@ -4061,6 +4066,7 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
       mode: preparation.hasConfig ? "queue" : input.mode,
       createdBy:
         input.origin === "host" || input.automationExecution ? "system" : agent ? "agent" : "user",
+      ...(input.notification === undefined ? {} : { notification: input.notification }),
       ...(input.modeLimit ? { modeLimit: input.modeLimit } : {}),
       ...(prepared.context === undefined ? {} : { context: prepared.context }),
       ...(prepared.interactionMode === undefined

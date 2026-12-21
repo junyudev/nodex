@@ -8,6 +8,7 @@ import {
 } from "./RunRecovery.ts";
 import { modelSelectionsEqual } from "@nodex/runtime-shared/model";
 import { projectMessageForProvider } from "@nodex/runtime-shared/messageContextProjection";
+import { providerTurnNotice } from "./RuntimeNotice.ts";
 import { readExecutionHandoff } from "./ExecutionHandoff.ts";
 import { isNativeCompactCommand } from "./nativeMaintenanceCommand.ts";
 import {
@@ -1742,6 +1743,8 @@ export const layer: Layer.Layer<
           ...(inputMessage.senderThreadId === undefined
             ? {}
             : { senderThreadId: inputMessage.senderThreadId }),
+          // A synthetic continuation sends Nodex's own words, never the notice they follow.
+          ...(syntheticContinuation ? {} : providerTurnNotice(inputMessage)),
         },
         modelSelection: run.modelSelection,
         runtimePolicy: resolvedRuntimePolicy,

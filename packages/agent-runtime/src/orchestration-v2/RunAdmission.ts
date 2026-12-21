@@ -28,7 +28,8 @@ export const EXECUTION_EFFECT_TYPES = [
 /** Trusted activation evidence. Ordinals and message text never determine origin.
  * Root person messages/actions are person; all descendants and notification/completion,
  * restart, retry, steering and answer deliveries continue accepted work. Other root
- * messages (Host/Page, Automation, Coordinator input, Agent-created chats) start automatic work.
+ * messages (Host/Page, Automation, Coordinator input, Agent-created chats) and people's
+ * updates on followed threads start automatic work.
  */
 const rootSql = (sql: SqlClient.SqlClient, thread = "thread") =>
   sql`COALESCE(json_extract(${sql.literal(thread)}.payload_json, '$.lineage.rootThreadId'), ${sql.literal(thread)}.thread_id)`;
@@ -60,7 +61,9 @@ export const enqueue = Effect.fn("RunAdmission.enqueue")(function* (
       CASE WHEN run.thread_id <> ${rootSql(sql)} THEN 'continuation'
         WHEN ${activation ?? null} IS NOT NULL THEN ${activation ?? null}
         WHEN json_type(message.payload_json, '$.delegatedCompletion') IS NOT NULL
-          OR json_type(message.payload_json, '$.notification') IS NOT NULL
+          OR (json_type(message.payload_json, '$.notification') IS NOT NULL
+            AND COALESCE(json_extract(message.payload_json, '$.notification.source.kind'), '')
+              <> 'followed_thread')
           OR json_type(message.payload_json, '$.respondedBy') IS NOT NULL
           OR json_type(run.payload_json, '$.contextRecovery') IS NOT NULL
           OR json_type(run.payload_json, '$.continuationOfRunId') IS NOT NULL

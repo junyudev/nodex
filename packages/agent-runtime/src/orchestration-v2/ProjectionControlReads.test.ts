@@ -289,6 +289,10 @@ it.effect.each(storageCases)(
   ({ storeLayer }) =>
     Effect.gen(function* () {
       const store = yield* ProjectionStore.ProjectionStoreV2;
+      const pendingDeliveryIds = (...input: Parameters<typeof store.getPendingMessageDeliveries>) =>
+        store
+          .getPendingMessageDeliveries(...input)
+          .pipe(Effect.map((messages) => messages.map((pending) => pending.id)));
       const now = yield* DateTime.now;
       const events = fixtureEvents(now);
       yield* Effect.forEach(events, (event) => store.apply(event), { discard: true });
@@ -328,11 +332,9 @@ it.effect.each(storageCases)(
           creationSource: "web",
         },
       });
-      assert.deepEqual(yield* store.getPendingMessageDeliveryIds(threadId, providerThreadId), [
-        messageId,
-      ]);
+      assert.deepEqual(yield* pendingDeliveryIds(threadId, providerThreadId), [messageId]);
       assert.deepEqual(
-        yield* store.getPendingMessageDeliveryIds(threadId, ProviderThreadId.make("other-source")),
+        yield* pendingDeliveryIds(threadId, ProviderThreadId.make("other-source")),
         [],
       );
       const attempt = events.find((event) => event.type === "run-attempt.created")!;
@@ -360,16 +362,14 @@ it.effect.each(storageCases)(
         type: "run-attempt.updated",
         payload: { ...attempt.payload, status: "pending", providerTurnId: null, startedAt: null },
       });
-      assert.deepEqual(yield* store.getPendingMessageDeliveryIds(threadId, providerThreadId), []);
+      assert.deepEqual(yield* pendingDeliveryIds(threadId, providerThreadId), []);
       yield* store.apply({
         ...attempt,
         id: EventId.make("receipt:attempted-message"),
         type: "run-attempt.updated",
         payload: { ...attempt.payload, status: "failed", providerTurnId: null },
       });
-      assert.deepEqual(yield* store.getPendingMessageDeliveryIds(threadId, providerThreadId), [
-        messageId,
-      ]);
+      assert.deepEqual(yield* pendingDeliveryIds(threadId, providerThreadId), [messageId]);
       yield* store.apply({
         ...attempt,
         id: EventId.make("receipt:unconfirmed-attempt"),
@@ -381,9 +381,7 @@ it.effect.each(storageCases)(
         id: EventId.make("receipt:uncertain-message"),
         payload: { ...message.payload, delivery: "unknown" },
       });
-      assert.deepEqual(yield* store.getPendingMessageDeliveryIds(threadId, providerThreadId), [
-        messageId,
-      ]);
+      assert.deepEqual(yield* pendingDeliveryIds(threadId, providerThreadId), [messageId]);
       yield* store.apply({
         id: EventId.make("receipt:accepted"),
         type: "message.delivery.updated",
@@ -391,7 +389,7 @@ it.effect.each(storageCases)(
         occurredAt: now,
         payload: { messageId, delivery: "accepted" },
       });
-      assert.deepEqual(yield* store.getPendingMessageDeliveryIds(threadId, providerThreadId), []);
+      assert.deepEqual(yield* pendingDeliveryIds(threadId, providerThreadId), []);
     }).pipe(Effect.provide(storeLayer)),
 );
 

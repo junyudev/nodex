@@ -74,6 +74,7 @@ import {
   type OrchestrationV2DelegatedCompletionDelivery,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ExecutionNode,
+  type OrchestrationV2Notification,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2Run,
@@ -169,6 +170,7 @@ import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { ProviderSwitchServiceV2 } from "./ProviderSwitchService.ts";
 import { isRuntimeDeliveryRun, queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
 import { isRuntimeDeliveryMessage, queuedMessageKind } from "./QueuedRunKind.ts";
+import { joinsRunningReply, runtimeNoticeSource } from "./RuntimeNotice.ts";
 import { addRuntimeChatGrant } from "./RuntimeApprovals.ts";
 import { RuntimePolicyV2 } from "./RuntimePolicy.ts";
 import {
@@ -677,6 +679,64 @@ function canDeliverNoticeMidTurn(turns: {
   readonly supportsBoundarySteering: boolean;
 }) {
   return turns.supportsActiveSteering && turns.supportsBoundarySteering;
+}
+
+/**
+ * A queued notice can join a Turn while it still reports something undelivered: a delegated
+ * result whose delivery is still current, or a question no waiting tool or native receipt
+ * owns. Answering, dismissing or Stop cancels a queued notice outright.
+ */
+function queuedNoticeDeliverable(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "subagents">,
+  message: OrchestrationV2ConversationMessage,
+) {
+  const completion = message.delegatedCompletion;
+  if (completion !== undefined) {
+    const cohort = projection.runs.find(
+      (run) => run.id === completion.parentRunId,
+    )?.delegatedCompletion;
+    return (
+      cohort?.disposition === "open" &&
+      cohort.delivery?.messageId === message.id &&
+      cohort.delivery.generation === completion.generation
+    );
+  }
+  const question = message.delegatedQuestion;
+  if (question === undefined) return true;
+  const task = projection.subagents.find((candidate) => candidate.id === question.taskId);
+  return (
+    task !== undefined &&
+    task.completionDelivery?.state !== "disposed" &&
+    !task.receivedQuestionIds?.includes(question.requestId) &&
+    !task.unconfirmedQuestionIds?.includes(question.requestId) &&
+    !projection.runs.some(
+      (run) => run.id === task.runId && (run.taskQuestionWaits?.length ?? 0) > 0,
+    )
+  );
+}
+
+/**
+ * A person resumes a held queue. Until then nothing queued runs, and a new notice cannot start a
+ * reply; a reply the person starts meanwhile still takes the notices that arrive while it runs.
+ */
+function hasHeldQueue(runs: ReadonlyArray<OrchestrationV2Run>) {
+  return runs.some((run) => run.status === "queued" && run.queueHeld === true);
+}
+
+/** The Host reports Chat Wait endings and followed-thread updates; Agents never author them. */
+function isHostNotification(notification: OrchestrationV2Notification) {
+  return notification.source.kind === "wait" || notification.source.kind === "followed_thread";
+}
+
+/** Host notices are Nodex's own system messages; every other notification is a server or provider wake. */
+function isNoticeAuthor(
+  message: Pick<OrchestrationV2ConversationMessage, "createdBy" | "creationSource">,
+  notification: OrchestrationV2Notification,
+) {
+  return isHostNotification(notification)
+    ? message.createdBy === "system" && message.creationSource === "server"
+    : message.createdBy === "agent" &&
+        (message.creationSource === "server" || message.creationSource === "provider");
 }
 
 const DELEGATED_RESULT_INLINE_BYTES = 16_000;
@@ -1451,7 +1511,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     runEvent: Omit<Extract<OrchestrationV2DomainEvent, { type: "run.updated" }>, "id">,
     message: OrchestrationV2ConversationMessage | undefined,
   ) {
-    const { deferredDelegatedFollowup: deferred, steerTargetRunId: _, ...run } = runEvent.payload;
+    const {
+      deferredDelegatedFollowup: deferred,
+      steerTargetRunId: _,
+      declinedProviderTurnId: _declined,
+      ...run
+    } = runEvent.payload;
     const started = { ...runEvent, payload: run };
     if (deferred === undefined || message === undefined) return [started];
     const command = {
@@ -1462,6 +1527,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       text: message.text,
       attachments: message.attachments,
       dispatchMode: { type: "start_immediately" },
+      // A queued notice's follow-up reports the notice, as it would have when it queued.
+      ...(message.notification === undefined ? {} : { notification: message.notification }),
       ...(message.senderThreadId === undefined ? {} : { senderThreadId: message.senderThreadId }),
       senderRunId: deferred.senderRunId,
       createdBy: message.createdBy,
@@ -1711,10 +1778,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             .pipe(mapDispatchError(command));
           return yield* startNextQueuedRun(threadId, options);
         }
-      } else if (
-        options?.selectedRunId === undefined &&
-        projection.runs.some((run) => run.status === "queued" && run.queueHeld === true)
-      ) {
+      } else if (options?.selectedRunId === undefined && hasHeldQueue(projection.runs)) {
         return;
       }
       // A provider that just failed will likely fail the next message too.
@@ -5139,6 +5203,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     readonly senderThreadId?: OrchestrationV2ConversationMessage["senderThreadId"];
     readonly respondedBy?: OrchestrationV2ConversationMessage["respondedBy"];
     readonly delegatedCompletion?: OrchestrationV2ConversationMessage["delegatedCompletion"];
+    readonly delegatedQuestion?: OrchestrationV2ConversationMessage["delegatedQuestion"];
     readonly notification?: OrchestrationV2ConversationMessage["notification"];
     readonly forceRestart: boolean;
     readonly steeringSession?: ProviderAdapter.ProviderAdapterV2SessionRuntime;
@@ -5248,10 +5313,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             createdBy: input.createdBy,
             creationSource: input.creationSource,
             ...(input.notification === undefined ? {} : { notification: input.notification }),
-            ...(input.command.type === "message.dispatch" &&
-            input.command.delegatedQuestion !== undefined
-              ? { delegatedQuestion: input.command.delegatedQuestion }
-              : {}),
+            ...(input.delegatedQuestion === undefined
+              ? {}
+              : { delegatedQuestion: input.delegatedQuestion }),
             ...(input.delegatedCompletion === undefined
               ? {}
               : { delegatedCompletion: input.delegatedCompletion }),
@@ -5395,10 +5459,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             threadId: input.command.threadId,
             request: {
               type: "provider-turn.steer",
-              delivery:
-                input.delegatedCompletion === undefined && input.notification === undefined
-                  ? "prompt"
-                  : "boundary",
+              // Notices enter at the next boundary; people's words reach the model now.
+              delivery: runtimeNoticeSource(input) === undefined ? "prompt" : "boundary",
               runId: targetRun.id,
               activationClass: input.createdBy === "user" ? "person" : "continuation",
               modelPolicyOrigin: input.modelPolicyOrigin ?? "automatic",
@@ -6306,8 +6368,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // immediately rather than queueing like other wakes.
       if (
         command.notification !== undefined &&
-        (command.createdBy !== "agent" ||
-          (command.creationSource !== "server" && command.creationSource !== "provider") ||
+        (!isNoticeAuthor(command, command.notification) ||
           (dispatchMode.type !== "queue_after_active" &&
             !(
               command.restartContinuationOfRunId !== undefined &&
@@ -6317,7 +6378,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
-          cause: "Notifications must be server- or provider-created queued messages.",
+          cause: isHostNotification(command.notification)
+            ? "Wait and followed-thread notices must be server-created system messages."
+            : "Notifications must be server- or provider-created queued messages.",
         });
       }
       if (command.delegatedQuestion !== undefined) {
@@ -6404,41 +6467,33 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           taskIds: delivery.taskIds,
         };
       }
-      // Route durable mailbox deliveries under the thread lock, using the live
-      // session's capabilities. Never interrupt/restart a turn for a notification.
-      if (
-        (delegatedCompletion !== undefined || command.delegatedQuestion !== undefined) &&
-        !(yield* projectionStore
-          .isExecutionPaused(command.threadId)
-          .pipe(mapDispatchError(command)))
-      ) {
-        const active = projection.runs.find((run) => run.status === "running");
-        const providerThread = projection.providerThreads.find(
-          (row) => row.id === active?.providerThreadId,
+      // Route every notice under the thread lock, using the live session's
+      // capabilities. Never interrupt/restart a turn for a notice.
+      const notice = joinsRunningReply(command);
+      let declinedProviderTurnId: OrchestrationV2ProviderTurn["id"] | undefined;
+      if (notice && dispatchMode.type === "queue_after_active") {
+        const entry = yield* noticeEntryTurn(command.threadId, projection).pipe(
+          mapDispatchError(command),
         );
-        const activeTurn = projection.providerTurns.find(
-          (turn) => turn.runAttemptId === active?.activeAttemptId && turn.status === "running",
-        );
-        const activeMessage = projection.messages.find(
-          (message) => message.id === active?.userMessageId,
-        );
+        // A notice whose steer this very Turn declined still points at that Turn; it waits in
+        // the queue, which remembers the Turn so that only a later one is offered it again.
         if (
-          active !== undefined &&
-          activeTurn !== undefined &&
-          providerThread?.providerSessionId != null &&
-          (activeMessage === undefined || !isNativeMaintenanceCommand(activeMessage))
-        ) {
-          const session = yield* providerSessions
-            .get(providerThread.providerSessionId)
-            .pipe(Effect.orElseSucceed(() => Option.none()));
-          if (
-            Option.isSome(session) &&
-            canDeliverNoticeMidTurn(session.value.providerSession.capabilities.turns) &&
-            !(yield* stopReachedRun(command, command.threadId, active.id))
-          ) {
-            dispatchMode = { type: "steer_active", targetRunId: active.id };
-          }
-        }
+          entry !== undefined &&
+          command.continuationOfRunId === entry.run.id &&
+          projection.messages.some(
+            (message) => message.id === command.messageId && message.runId === entry.run.id,
+          ) &&
+          (yield* projectionStore
+            .getThreadRecords(command.threadId, ["turnItems"], {
+              turnItemIds: [idAllocator.derive.userTurnItem({ messageId: command.messageId })],
+            })
+            .pipe(mapDispatchError(command))).turnItems.some(
+            (item) => item.providerTurnId === entry.providerTurn.id,
+          )
+        )
+          declinedProviderTurnId = entry.providerTurn.id;
+        else if (entry !== undefined)
+          dispatchMode = { type: "steer_active", targetRunId: entry.run.id };
       }
       // A retried steer reuses its persisted payload, even if sibling results changed.
       const previousCompletionMessage =
@@ -6564,12 +6619,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           events,
           effects,
           projection,
-          modelSelection:
-            delegatedCompletion === undefined && command.delegatedQuestion === undefined
-              ? modelSelection
-              : (projection.runs.find((run) => run.id === dispatchMode.targetRunId)
-                  ?.modelSelection ?? modelSelection),
+          // A notice joins the Run on that Run's selection; a different one would restart it.
+          modelSelection: !notice
+            ? modelSelection
+            : (projection.runs.find((run) => run.id === dispatchMode.targetRunId)?.modelSelection ??
+              modelSelection),
           delegatedCompletion,
+          ...(command.delegatedQuestion === undefined
+            ? {}
+            : { delegatedQuestion: command.delegatedQuestion }),
           notification: command.notification,
           targetRunId: dispatchMode.targetRunId,
           messageId: command.messageId,
@@ -6736,14 +6794,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           activeAttemptId: attemptId,
           status: "queued",
           ...(steerTargetRunId === undefined ? {} : { steerTargetRunId }),
-          ...(steerTargetRunId !== undefined &&
-          projection.thread.lineage.relationshipToParent === "subagent" &&
-          command.scheduledTaskId === undefined &&
-          command.notification === undefined &&
-          command.restartContinuationOfRunId === undefined &&
-          (command.createdBy === "user" ||
-            (command.creationSource === "mcp" &&
-              command.senderThreadId === projection.thread.lineage.parentThreadId))
+          ...(declinedProviderTurnId === undefined ? {} : { declinedProviderTurnId }),
+          // A waiting Steer or notice may still join a running Turn, which adds no task. It
+          // records its delegated follow-up only once it starts a Run of its own.
+          ...(projection.thread.lineage.relationshipToParent === "subagent" &&
+          (steerTargetRunId !== undefined
+            ? command.scheduledTaskId === undefined &&
+              command.notification === undefined &&
+              command.restartContinuationOfRunId === undefined &&
+              (command.createdBy === "user" ||
+                (command.creationSource === "mcp" &&
+                  command.senderThreadId === projection.thread.lineage.parentThreadId))
+            : notice && canRecordSubagentFollowup(command))
             ? {
                 deferredDelegatedFollowup: {
                   commandId: command.commandId,
@@ -6753,10 +6815,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             : {}),
           ...(command.interactionMode === undefined ? {} : { interactionMode }),
           ...(steerTargetRunId === undefined &&
-          (worktreeMissingRun !== undefined ||
-            projection.runs.some(
-              (candidate) => candidate.status === "queued" && candidate.queueHeld === true,
-            ))
+          (worktreeMissingRun !== undefined || hasHeldQueue(projection.runs))
             ? { queueHeld: true }
             : {}),
           queuePosition:
@@ -9935,7 +9994,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Queued run ${queuedRun.id} is missing message or execution state.`,
         });
       }
-      if (isRuntimeDeliveryMessage(queuedMessage)) {
+      // Nodex itself moves a waiting notice into the Turn that has just started; a person's
+      // queue action cannot steer a Runtime delivery.
+      const notice = liveTurnId !== undefined && joinsRunningReply(queuedMessage);
+      if (isRuntimeDeliveryMessage(queuedMessage) && !notice) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
@@ -9945,7 +10007,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
       const targetRun = projection.runs.find((run) => run.id === command.targetRunId);
       const modelSelection =
-        liveTurnId === undefined ? projection.thread.modelSelection : queuedRun.modelSelection;
+        liveTurnId === undefined
+          ? projection.thread.modelSelection
+          : notice && targetRun !== undefined
+            ? targetRun.modelSelection
+            : queuedRun.modelSelection;
       const modelPolicyOrigin =
         liveTurnId === undefined
           ? yield* requesterOrigin(command.requestedBy)
@@ -9953,16 +10019,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (liveTurnId !== undefined) {
         const steering =
           targetRun === undefined ? undefined : inspectRunSteering(projection, targetRun);
+        const entry = notice
+          ? yield* noticeEntryTurn(command.threadId, projection).pipe(mapDispatchError(command))
+          : undefined;
         if (
           targetRun === undefined ||
-          queuedRun.steerTargetRunId === undefined ||
-          projection.runs.some(
-            (run) =>
-              run.id === queuedRun.steerTargetRunId &&
-              run.id !== command.targetRunId &&
-              isBlockingRun(run) &&
-              inspectRunSteering(projection, run).type !== "completed",
-          ) ||
+          (notice
+            ? entry?.run.id !== command.targetRunId ||
+              entry.providerTurn.id !== liveTurnId ||
+              queuedRun.declinedProviderTurnId === liveTurnId ||
+              !queuedNoticeDeliverable(projection, queuedMessage)
+            : queuedRun.steerTargetRunId === undefined ||
+              projection.runs.some(
+                (run) =>
+                  run.id === queuedRun.steerTargetRunId &&
+                  run.id !== command.targetRunId &&
+                  isBlockingRun(run) &&
+                  inspectRunSteering(projection, run).type !== "completed",
+              )) ||
           queuedRun.queueHeld === true ||
           steering?.type !== "ready" ||
           steering.providerTurn?.id !== liveTurnId ||
@@ -10033,6 +10107,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         targetRunId: command.targetRunId,
         messageId: queuedMessage.id,
         notification: queuedMessage.notification,
+        ...(queuedMessage.delegatedCompletion === undefined
+          ? {}
+          : { delegatedCompletion: queuedMessage.delegatedCompletion }),
+        ...(queuedMessage.delegatedQuestion === undefined
+          ? {}
+          : { delegatedQuestion: queuedMessage.delegatedQuestion }),
         text: queuedMessage.text,
         ...(queuedMessage.providerText === undefined
           ? {}
@@ -11313,20 +11393,61 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
    * until the provider stops it, and a slow call can land after that, but nothing it starts
    * may outlive the Stop. A restart continuation of that run must not start either.
    */
-  const stopReachedRun = (
-    command: OrchestrationV2ServerCommand,
-    threadId: ThreadId,
-    runId: RunId,
-  ) =>
+  const stopReached = (threadId: ThreadId, runId: RunId) =>
     projectionStore
       .getThreadRecords(threadId, ["turnItems"], {
         turnItemTypes: ["run_interrupt_request"],
         turnItemRunIds: [runId],
       })
-      .pipe(
-        Effect.map(({ turnItems }) => turnItems.length > 0),
-        mapDispatchError(command),
-      );
+      .pipe(Effect.map(({ turnItems }) => turnItems.length > 0));
+  const stopReachedRun = (
+    command: OrchestrationV2ServerCommand,
+    threadId: ThreadId,
+    runId: RunId,
+  ) => stopReached(threadId, runId).pipe(mapDispatchError(command));
+
+  /**
+   * The running provider Turn a notice may enter now, at its next boundary. Notices never
+   * interrupt or restart work: Pause, a Stop that reached the Run, a native maintenance
+   * command, or an Agent that cannot take boundary input keeps them out of the Turn, and they
+   * wait in the queue instead. A held queue does not: the reply running past it is one its
+   * person started after holding it, and work that reply starts reports into it. A workspace move rejects the commands that
+   * would deliver them, so it needs no check here.
+   */
+  const noticeEntryTurn = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    projection: Pick<
+      OrchestrationV2ThreadProjection,
+      "runs" | "messages" | "providerThreads" | "providerTurns"
+    >,
+  ) {
+    if (yield* projectionStore.isExecutionPaused(threadId)) return undefined;
+    const run = projection.runs.find((candidate) => candidate.status === "running");
+    if (run === undefined) return undefined;
+    const providerThread = projection.providerThreads.find(
+      (row) => row.id === run.providerThreadId,
+    );
+    const providerTurn = projection.providerTurns.find(
+      (turn) => turn.runAttemptId === run.activeAttemptId && turn.status === "running",
+    );
+    const opening = projection.messages.find((message) => message.id === run.userMessageId);
+    if (
+      providerTurn === undefined ||
+      providerThread?.providerSessionId == null ||
+      (opening !== undefined && isNativeMaintenanceCommand(opening))
+    )
+      return undefined;
+    const session = yield* providerSessions
+      .get(providerThread.providerSessionId)
+      .pipe(Effect.orElseSucceed(() => Option.none()));
+    if (
+      Option.isNone(session) ||
+      !canDeliverNoticeMidTurn(session.value.providerSession.capabilities.turns) ||
+      (yield* stopReached(threadId, run.id))
+    )
+      return undefined;
+    return { run, providerTurn };
+  });
 
   /** Records Stop for a run without replacing a marker already written by its interrupt. */
   const markStoppedRun = Effect.fnUntraced(function* (input: {
@@ -13745,6 +13866,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         deliveryRun === undefined ||
         deliveryMessage === undefined ||
         messageOwnership === undefined ||
+        // A queued wake promoted into a live Turn left its placeholder behind; that Turn's
+        // steer receipt, not the placeholder, settles the delivery.
+        deliveryMessage.runId !== deliveryRun.id ||
         delegatedTaskTerminalStatus(deliveryRun.status) === null
       ) {
         return;
@@ -15459,11 +15583,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             Effect.gen(function* () {
               const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
                 runStatuses: ["queued", "running"],
-                excludeHeldRuns: true,
               });
               const pending = runs.filter(
                 (run) =>
                   run.status === "queued" &&
+                  run.queueHeld !== true &&
                   run.steerTargetRunId !== undefined &&
                   !runs.some(
                     (active) =>
@@ -15472,7 +15596,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                       active.id !== runId,
                   ),
               );
-              if (pending.length === 0) return;
+              // Notices that arrived while this Run was starting, or between its Turns,
+              // join the Turn that is now live, unless the person held them or this Turn
+              // already declined them. Person messages are never promoted here, so a
+              // person's queued Run needs no message read.
+              const waiting = runs.filter(
+                (run) =>
+                  run.status === "queued" &&
+                  run.queueHeld !== true &&
+                  run.steerTargetRunId === undefined &&
+                  run.startedByPerson !== true &&
+                  run.declinedProviderTurnId !== turn.id,
+              );
+              if (pending.length === 0 && waiting.length === 0) return;
               const target = runs.find((run) => run.id === runId);
               if (
                 target?.status !== "running" ||
@@ -15482,7 +15618,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               )
                 return;
               const { messages } = yield* projectionStore.getThreadRecords(threadId, ["messages"], {
-                messageIds: pending.map((run) => run.userMessageId),
+                messageIds: [...pending, ...(waiting.length === 0 ? [] : [...waiting, target])].map(
+                  (run) => run.userMessageId,
+                ),
               });
               for (const queuedRun of queuedRunsInDeliveryOrder({ runs: pending, messages })) {
                 const command = {
@@ -15530,6 +15668,52 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   )
                 )
                   return;
+              }
+              const notices = queuedRunsInDeliveryOrder({ runs: waiting, messages }).filter(
+                (run) => {
+                  const message = messages.find(({ id }) => id === run.userMessageId);
+                  return message !== undefined && joinsRunningReply(message);
+                },
+              );
+              if (notices.length === 0) return;
+              const live = yield* projectionStore.getThreadRecords(
+                threadId,
+                ["providerThreads", "providerTurns"],
+                {
+                  providerThreadIds: [turn.providerThreadId],
+                  providerTurnAttemptIds: turn.runAttemptId === null ? [] : [turn.runAttemptId],
+                },
+              );
+              const entry = yield* noticeEntryTurn(threadId, {
+                runs: [target],
+                messages,
+                providerThreads: live.providerThreads,
+                providerTurns: live.providerTurns,
+              });
+              if (entry?.providerTurn.id !== turn.id) return;
+              for (const queuedRun of notices) {
+                // A notice this Turn cannot take keeps its place in the queue.
+                yield* dispatchWithReceiptEffect(
+                  {
+                    type: "queued-message.promote-to-steer",
+                    commandId: CommandId.make(`command:queued-notice:${queuedRun.id}:${turn.id}`),
+                    threadId,
+                    queuedRunId: queuedRun.id,
+                    targetRunId: runId,
+                  },
+                  turn.id,
+                ).pipe(
+                  Effect.catch((cause) =>
+                    cause._tag === "OrchestratorCommandPreviouslyRejectedError"
+                      ? Effect.void
+                      : Effect.logInfo("A waiting notice stays queued behind the Turn", {
+                          threadId,
+                          runId,
+                          queuedRunId: queuedRun.id,
+                          cause,
+                        }),
+                  ),
+                );
               }
             }),
           ),

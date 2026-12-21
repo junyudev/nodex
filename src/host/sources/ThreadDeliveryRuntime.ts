@@ -42,6 +42,29 @@ export const formatGitHubUpdates = (updates: readonly Delivery[]) =>
       return `GitHub update · ${event.kind.replaceAll("_", " ")} by ${event.actor_login} on ${target}: ${text} ${event.url}`;
     })
     .join("\n");
+const UPDATE_HEADLINE = /^GitHub update · ((?:CI \w+|(.+?) by \S+) on ((?:PR|issue) #\d+))/;
+const COUNTED_KINDS = new Set(["comment", "review", "commit"]);
+
+/**
+ * The line people read for a followed thread's delivery, such as "2 new comments on PR #374".
+ * Core stores a batch as its message body alone, so this reads the headlines that
+ * `formatGitHubUpdates` wrote into it.
+ */
+export const summarizeGitHubUpdates = (body: string) => {
+  const updates = body.split("\n").flatMap((line) => {
+    const match = UPDATE_HEADLINE.exec(line);
+    return match ? [{ headline: match[1]!, kind: match[2] ?? "CI", target: match[3]! }] : [];
+  });
+  const [first, ...rest] = updates;
+  if (first === undefined) return "GitHub update";
+  if (rest.length === 0) return first.headline.replace(/^./, (c) => c.toUpperCase());
+  const kind = rest.every((update) => update.kind === first.kind) ? first.kind : undefined;
+  const noun = kind !== undefined && COUNTED_KINDS.has(kind) ? `new ${kind}s` : "updates";
+  const targets = [...new Set(updates.map((update) => update.target))];
+  const where = targets.length > 2 ? `${targets.length} threads` : targets.join(" and ");
+  return `${updates.length} ${noun} on ${where}`;
+};
+
 const batchIdentity = (updates: readonly Delivery[]) => {
   const bytes = createHash("sha256")
     .update(updates.map((d) => d.id).join("\n"))
@@ -109,6 +132,7 @@ export const make = Effect.gen(function* () {
     }
     if (batch.held) return;
     yield* apply({ kind: "begin_thread_delivery_batch", message_id: batch.message_id });
+    // A notice enters a running reply at its next boundary, or starts one when the chat is idle.
     yield* runtime.sendMessage({
       sessionId: batch.session_id,
       threadId: batch.execution_ref.thread_id,
@@ -116,6 +140,12 @@ export const make = Effect.gen(function* () {
       origin: "host",
       messageFingerprint: batch.body_hash,
       message: { messageId: batch.message_id, text: batch.body, agentConfigs: [] },
+      notification: {
+        source: { kind: "followed_thread" },
+        outcome: "updated",
+        summary: summarizeGitHubUpdates(batch.body),
+        detail: batch.body,
+      },
     });
     yield* reconcile(batch);
   });

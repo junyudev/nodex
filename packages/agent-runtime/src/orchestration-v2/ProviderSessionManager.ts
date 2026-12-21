@@ -1,4 +1,5 @@
 import type { DeliveryAttempt } from "./MessageDeliveryTiming.ts";
+import { providerMessageDelivery } from "./MessageDelivery.ts";
 import { DesktopTools } from "../desktopTools/DesktopTools.ts";
 import type { McpProviderSessionConfig } from "@nodex/provider-core/server/mcpSession";
 import { RuntimeModelPolicy } from "../nodex/ModelPolicy.ts";
@@ -2455,7 +2456,7 @@ export const layerWithOptions = (
                 loaded
                   ? Effect.succeed(input.providerThread)
                   : projectionStore
-                      .getPendingMessageDeliveryIds(threadId, input.providerThread.id)
+                      .getPendingMessageDeliveries(threadId, input.providerThread.id)
                       .pipe(
                         Effect.mapError(
                           (cause) =>
@@ -2466,8 +2467,13 @@ export const layerWithOptions = (
                               cause,
                             }),
                         ),
-                        Effect.flatMap((pendingDeliveryMessageIds) =>
-                          runtime.resumeThread({ ...input, pendingDeliveryMessageIds }),
+                        Effect.flatMap((messages) =>
+                          runtime.resumeThread({
+                            ...input,
+                            pendingDeliveries: messages.map((message) =>
+                              providerMessageDelivery(message),
+                            ),
+                          }),
                         ),
                       ),
               ),
