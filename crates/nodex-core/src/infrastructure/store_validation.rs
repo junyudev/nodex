@@ -634,21 +634,7 @@ fn validate_database_priority_invariants_for_view_contract(
         if !groups_by_priority {
             continue;
         }
-        let invalid_position = connection
-            .query_row(
-                "SELECT group_key FROM database_view_page_positions \
-                 WHERE view_id = ?1 AND group_key IS NOT NULL \
-                   AND group_key NOT IN ('p0-critical', 'p1-high', 'p2-medium', 'p3-low') \
-                 ORDER BY page_block_id LIMIT 1",
-                [view_id.as_str()],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()?;
-        if let Some(group_key) = invalid_position {
-            return Err(corrupt(format!(
-                "Priority-grouped View {view_id} has noncanonical group key {group_key}"
-            )));
-        }
+        // Manual positions carry only rank; group membership comes from Page values.
         let invalid_projection = connection
             .query_row(
                 "SELECT view_group_key FROM page_read_model \
