@@ -1844,14 +1844,43 @@ function isSupportedClaudeImageMimeType(
   return supportedClaudeImageMimeTypes.has(mimeType);
 }
 
-export function makeClaudeUserMessage(input: {
-  readonly text: string;
-  readonly priority?: SDKUserMessage["priority"];
-  readonly skillNames?: ReadonlySet<string>;
-  readonly optionalSkills?: readonly string[];
-  // Claude echoes it as user_message_uuid on the turn that answers it.
-  readonly uuid?: SDKUserMessage["uuid"];
-}): SDKUserMessage {
+/**
+ * How a prompt enters Claude's queue. `uuid` comes back as user_message_uuid on the turn
+ * that answers it. `isSynthetic` marks a Nodex notice: Claude Code frames it for the model
+ * as "[MESSAGE FROM NON-USER SOURCE - NOT USER INPUT]" instead of as the person speaking.
+ */
+type ClaudePromptDelivery = Pick<SDKUserMessage, "priority" | "uuid" | "isSynthetic">;
+
+function claudePromptDelivery(input: ClaudePromptDelivery): ClaudePromptDelivery {
+  return {
+    ...(input.priority === undefined ? {} : { priority: input.priority }),
+    ...(input.uuid === undefined ? {} : { uuid: input.uuid }),
+    ...(input.isSynthetic === true ? { isSynthetic: true } : {}),
+  };
+}
+
+/**
+ * A notice is not the person's words, so it goes as a synthetic message, which alone gives it
+ * non-user framing. One that joins a turn keeps the boundary steer's priority. One that opens
+ * a turn waits at `later` behind any turn Claude runs on its own, such as a background task's
+ * wake: Claude never names a synthetic message it folds into a running turn, so the notice's
+ * run would wait for an echo that never comes.
+ */
+function claudeNoticeDelivery(
+  message: ProviderAdapter.ProviderAdapterV2TurnMessage,
+  turn: "joins" | "opens",
+): ClaudePromptDelivery {
+  if (message.notice === undefined) return {};
+  return turn === "opens" ? { isSynthetic: true, priority: "later" } : { isSynthetic: true };
+}
+
+export function makeClaudeUserMessage(
+  input: {
+    readonly text: string;
+    readonly skillNames?: ReadonlySet<string>;
+    readonly optionalSkills?: readonly string[];
+  } & ClaudePromptDelivery,
+): SDKUserMessage {
   // Claude Code expands a skill only from the LAST text block, and only when
   // `/name` is its first character. A `$skill` chip anywhere in the prompt is
   // therefore split into [leading text, "/name trailing text"] so the CLI
@@ -1874,8 +1903,7 @@ export function makeClaudeUserMessage(input: {
         : input.text,
     },
     parent_tool_use_id: null,
-    ...(input.priority === undefined ? {} : { priority: input.priority }),
-    ...(input.uuid === undefined ? {} : { uuid: input.uuid }),
+    ...claudePromptDelivery(input),
   };
 }
 
@@ -1924,22 +1952,18 @@ const readClaudeOriginalImage = Effect.fnUntraced(function* (
   } satisfies ClaudeUserContentBlock;
 });
 
-const prepareClaudeUserMessage = Effect.fnUntraced(function* (input: {
-  readonly text: string;
-  readonly attachments: ReadonlyArray<ChatAttachment>;
-  readonly priority?: SDKUserMessage["priority"];
-  readonly uuid?: SDKUserMessage["uuid"];
-  readonly attachmentsDir: string;
-  readonly fileSystem: FileSystem.FileSystem;
-}) {
+const prepareClaudeUserMessage = Effect.fnUntraced(function* (
+  input: {
+    readonly text: string;
+    readonly attachments: ReadonlyArray<ChatAttachment>;
+    readonly attachmentsDir: string;
+    readonly fileSystem: FileSystem.FileSystem;
+  } & ClaudePromptDelivery,
+) {
+  const delivery = claudePromptDelivery(input);
   if (input.attachments.length === 0) {
     return (skills: ClaudePromptSkills) =>
-      makeClaudeUserMessage({
-        text: input.text,
-        ...skills,
-        ...(input.priority === undefined ? {} : { priority: input.priority }),
-        ...(input.uuid === undefined ? {} : { uuid: input.uuid }),
-      });
+      makeClaudeUserMessage({ text: input.text, ...skills, ...delivery });
   }
 
   const pathContext = { attachmentsDir: input.attachmentsDir };
@@ -2030,8 +2054,7 @@ const prepareClaudeUserMessage = Effect.fnUntraced(function* (input: {
       type: "user",
       message: { role: "user", content },
       parent_tool_use_id: null,
-      ...(input.priority === undefined ? {} : { priority: input.priority }),
-      ...(input.uuid === undefined ? {} : { uuid: input.uuid }),
+      ...delivery,
     };
   };
 });
@@ -9838,8 +9861,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const echoed = claudeEchoedPromptUuids(message);
           for (const [uuid, steer] of liveQuery.boundarySteers) {
             const queued = lifecycle?.uuid === uuid && lifecycle.state === "queued";
+            const completed = lifecycle?.uuid === uuid && lifecycle.state === "completed";
             const pickedUp =
               (lifecycle?.uuid === uuid && lifecycle.state === "started") ||
+              completed ||
               echoed.includes(uuid) ||
               (message.type === "user" &&
                 "isReplay" in message &&
@@ -9864,7 +9889,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 promptUuid: uuid,
               });
             }
-            if (message.type === "result" && echoed.includes(uuid))
+            // Claude no longer holds it once a result names it or its lifecycle
+            // completes. A result never names a notice folded into a running turn,
+            // since Claude does not echo synthetic messages it folds in.
+            if (completed || (message.type === "result" && echoed.includes(uuid)))
               liveQuery.boundarySteers.delete(uuid);
           }
         });
@@ -11369,6 +11397,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     attachmentsDir,
                     fileSystem,
                     uuid: promptUuid,
+                    ...claudeNoticeDelivery(turnInput.message, "opens"),
                   });
             const { context: querySession, nativeStart } = yield* queryOpenLock.withPermit(
               openQuery(
@@ -11755,6 +11784,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               attachments: turnInput.message.attachments,
               priority: turnInput.delivery === "boundary" ? "next" : "now",
               ...(boundaryUuid === undefined ? {} : { uuid: boundaryUuid }),
+              ...claudeNoticeDelivery(turnInput.message, "joins"),
               attachmentsDir,
               fileSystem,
             });

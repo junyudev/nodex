@@ -5767,13 +5767,16 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                 creationSource: "server",
                 text: "Agent task completed.",
                 attachments: [],
+                notice: { source: "delegated_task" },
               },
             })
             .pipe(Effect.forkScoped);
           const [, notice] = yield* Queue.takeN(harness.promptOffers, 2);
           const noticeUuid = harness.promptUuid(1);
           assert.equal(notice?.priority, "next");
+          assert.isTrue(notice?.isSynthetic);
           assert.isUndefined(notice?.origin);
+          assert.isUndefined(notice?.client_composed);
           assert.isUndefined(steer.pollUnsafe());
           const receipts = () =>
             harness.events.filter(
@@ -5839,10 +5842,12 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             });
           }
           yield* harness.offerAndWait(lifecycle("started"));
+          // Claude names no synthetic message it folds into a running turn: a
+          // merged notice settles by its lifecycle alone.
           yield* harness.offerAndWait(
             claudeSdkFrame({
               ...wakeTurnInit,
-              user_message_uuids: timing === "merged" ? [promptUuid, noticeUuid] : [noticeUuid],
+              user_message_uuids: timing === "merged" ? [promptUuid] : [noticeUuid],
             }),
           );
           if (timing === "late") {
@@ -5858,11 +5863,12 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           yield* harness.offerAndWait(
             makeAssistantTextFrame({ uuid: "boundary-notice-answer", text: "Notice received." }),
           );
+          if (timing === "merged") yield* harness.offerAndWait(lifecycle("completed"));
           yield* harness.offerAndWait(
             claudeSdkFrame({
               ...makeResultFrame({ uuid: "boundary-notice-result", result: "Notice received." }),
               user_message_uuid: timing === "merged" ? promptUuid : noticeUuid,
-              user_message_uuids: timing === "merged" ? [promptUuid, noticeUuid] : [noticeUuid],
+              user_message_uuids: timing === "merged" ? [promptUuid] : [noticeUuid],
               queued_turn_count: 0,
             }),
           );
@@ -5887,7 +5893,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             });
           }
           yield* Queue.take(harness.terminalReceipts);
-          yield* harness.offerAndWait(lifecycle("completed"));
+          if (timing !== "merged") yield* harness.offerAndWait(lifecycle("completed"));
           assert.lengthOf(
             harness.terminalEvents(),
             timing === "merged" ? 1 : timing === "late" ? 2 : 3,
@@ -5920,6 +5926,58 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           ),
         ),
       ),
+  );
+
+  it.effect("opens a turn with a notice as its own non-user turn", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarness;
+        const input = makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("notice-opens-turn"),
+          text: "The pull request checks passed.",
+          attachments: [],
+          messageCreatedBy: "agent",
+          messageCreationSource: "server",
+        });
+        yield* harness.runtime.startTurn({
+          ...input,
+          message: { ...input.message, notice: { source: "wait" } },
+        });
+        const prompt = yield* Queue.take(harness.promptOffers);
+        // `later` keeps it out of a turn Claude runs on its own, which would not name it.
+        assert.equal(prompt.priority, "later");
+        assert.isTrue(prompt.isSynthetic);
+        assert.isUndefined(prompt.client_composed);
+        const noticeUuid = harness.promptUuid(0);
+        const lifecycle = (state: string) =>
+          claudeSdkFrame({ type: "command_lifecycle", command_uuid: noticeUuid, state });
+        yield* harness.offerAndWait(lifecycle("queued"));
+        yield* harness.offerAndWait(lifecycle("started"));
+        yield* harness.offerAndWait(
+          claudeSdkFrame({ ...wakeTurnInit, user_message_uuids: [noticeUuid] }),
+        );
+        yield* harness.offerAndWait(
+          makeAssistantTextFrame({ uuid: "notice-opens-answer", text: "Checks passed." }),
+        );
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            ...makeResultFrame({ uuid: "notice-opens-result", result: "Checks passed." }),
+            user_message_uuid: noticeUuid,
+            user_message_uuids: [noticeUuid],
+          }),
+        );
+        assert.equal((yield* Queue.take(harness.terminalReceipts)).status, "completed");
+        yield* harness.offerAndWait(lifecycle("completed"));
+        assert.isFalse(yield* harness.hasPendingBackgroundWork);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer, NodeServices.layer),
+        ),
+      ),
+    ),
   );
 
   it.effect.each(

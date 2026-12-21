@@ -146,6 +146,7 @@ const suites: Readonly<Record<SuiteId, TestSuite>> = {
     exclude: [],
     // Upstream-derived suites keep their source layout and stay in the default tier.
     nightly: [
+      "packages/agent-runtime/src/orchestration-v2/Adapters/ClaudeAdapterV2.nightly.test.ts",
       "packages/agent-runtime/src/orchestration-v2/testkit/StreamSteadyWork.nightly.integration.test.ts",
     ],
     stress: [],
