@@ -714,7 +714,9 @@ export const OrchestrationV2Run = Schema.Struct({
   /** A queued message that should steer this specific Run when its provider Turn starts. */
   /** A deferred steer joins this Run or starts before the ordinary outbox. */
   steerTargetRunId: Schema.optional(RunId),
-  /** Follow-up ownership to use if a deferred Steer starts its own turn instead. */
+  /** The live provider Turn that declined this queued notice; only a later Turn is offered it. */
+  declinedProviderTurnId: Schema.optional(ProviderTurnId),
+  /** Follow-up ownership to use if a deferred Steer or queued notice starts its own turn. */
   deferredDelegatedFollowup: Schema.optional(Schema.Struct({
     commandId: CommandId,
     senderRunId: Schema.NullOr(RunId),
@@ -1587,6 +1589,13 @@ export const OrchestrationV2NotificationSource = kindUnionWithFallback(
     Schema.Struct({ kind: Schema.Literal("background_task") }),
     /** Nodex itself, such as a restart continuing an interrupted turn. */
     Schema.Struct({ kind: Schema.Literal("system") }),
+    /** A Chat Wait ended: its pull request, review, merge or time. */
+    Schema.Struct({
+      kind: Schema.Literal("wait"),
+      condition: Schema.Literals(["checks", "review", "merge", "time"]),
+    }),
+    /** People's comments and reviews on a thread the chat follows, such as a pull request. */
+    Schema.Struct({ kind: Schema.Literal("followed_thread") }),
   ],
   (kind) => Schema.Struct({ kind }),
   () => ({ kind: "background_task" }),

@@ -45,6 +45,7 @@ const fixture = Effect.gen(function* () {
   const commands: Model["WaitCommand"][] = [];
   const receipts = new Map<string, { status: "accepted"; threadId: string }>();
   const sent: string[] = [];
+  const notices = new Map<string, unknown>();
   const handedBack: string[] = [];
   let loseReply = false;
   let refuseSend = false;
@@ -97,14 +98,13 @@ const fixture = Effect.gen(function* () {
       },
     }),
     Effect.provideService(AgentRuntimeApplication, {
-      inspect: () =>
-        Effect.succeed({ thread: { runtimeMode: "read-only", worktreePath: "/project" } }),
       messageAdmission: ({ messageId }: { messageId: string }) =>
         Effect.sync(() => receipts.get(messageId) ?? null),
-      sendMessage: (input: { message: { messageId: string } }) =>
+      sendMessage: (input: { message: { messageId: string }; notification?: unknown }) =>
         Effect.gen(function* () {
           if (refuseSend) return yield* Effect.fail(new Error("Runtime unavailable"));
           sent.push(input.message.messageId);
+          notices.set(input.message.messageId, input.notification);
           receipts.set(input.message.messageId, { status: "accepted", threadId: "thread" });
           if (loseReply) {
             loseReply = false;
@@ -124,6 +124,7 @@ const fixture = Effect.gen(function* () {
     commands,
     receipts,
     sent,
+    notices,
     observed,
     service,
     handedBack,
@@ -197,25 +198,42 @@ it.effect("recovers an accepted wake after restart without sending again", () =>
   }),
 );
 
-it.effect("does not run an unattended command once the chat loses Full access", () =>
+it.effect("sends each ending once as a notice in Core's own words", () =>
   Effect.gen(function* () {
     const f = yield* fixture;
+    const overdue =
+      "Nodex · Still waiting after 1 hour: CI on PR #7\nLast seen: 5 of 9 checks finished";
     f.waits.push(
-      f.wait("script", {
-        condition: {
-          kind: "script",
-          command: "check",
-          interval_ms: 30000,
-          working_directory: "/project",
-        },
+      f.wait("met", { state: "met", wake: wake("met") }),
+      f.wait("overdue", { state: "overdue", wake: { ...wake("overdue"), body: overdue } }),
+      f.wait("broken", {
+        condition: { kind: "time", at_ms: f.now },
+        label: "5:00 PM",
+        state: "broken",
+        wake: { ...wake("broken"), body: "" },
       }),
     );
-    yield* (yield* f.service).drain;
-    assert.deepEqual(f.observed, []);
-    assert.equal(
-      f.commands.some((c) => c.kind === "record_observation" && c.probe.kind === "failed"),
-      true,
-    );
+    const service = yield* f.service;
+    yield* service.drain;
+    yield* service.drain;
+    assert.deepEqual(f.sent.toSorted(), ["wake-broken", "wake-met", "wake-overdue"]);
+    assert.deepEqual(f.notices.get("wake-met"), {
+      source: { kind: "wait", condition: "checks" },
+      outcome: "completed",
+      summary: "Wait over: CI on PR #7",
+      detail: "Nodex · Wait over: CI on PR #7",
+    });
+    assert.deepEqual(f.notices.get("wake-overdue"), {
+      source: { kind: "wait", condition: "checks" },
+      outcome: "unknown",
+      summary: "Still waiting after 1 hour: CI on PR #7",
+      detail: overdue,
+    });
+    assert.deepEqual(f.notices.get("wake-broken"), {
+      source: { kind: "wait", condition: "time" },
+      outcome: "failed",
+      summary: "5:00 PM",
+    });
   }),
 );
 

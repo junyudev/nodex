@@ -58,6 +58,16 @@ export type AgentWire<T> = T extends DateTime.Utc
           }
         : T;
 export type AgentCommand = AgentWire<OrchestrationV2Command>;
+type AgentNotification = NonNullable<
+  Extract<AgentCommand, { readonly type: "message.dispatch" }>["notification"]
+>;
+/** A notice the Host reports into a chat: a Chat Wait ending or people's updates on a followed thread. */
+export type AgentHostNotification = Omit<AgentNotification, "source"> & {
+  readonly source: Extract<
+    AgentNotification["source"],
+    { readonly kind: "wait" | "followed_thread" }
+  >;
+};
 export type AgentDispatchModeLimit = AgentWire<
   import("../orchestration-v2/DispatchModeLimit.ts").DispatchModes
 >;
@@ -711,6 +721,8 @@ export interface AgentRuntimeOperations
       readonly mode: "auto" | "queue" | "steer" | "restart";
       /** Host-authenticated origin; message admission retains it when another caller retries. */
       readonly createdBy: "user" | "agent" | "system";
+      /** Set only on Host input that reports a Chat Wait ending or a followed thread's updates. */
+      readonly notification?: AgentHostNotification;
       readonly senderThreadId?: string;
       readonly senderRunId?: string | null;
       /** A Host continuation inherits the requester of this Run in the target Thread. */

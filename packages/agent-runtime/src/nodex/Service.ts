@@ -499,6 +499,7 @@ const AgentRequest = Schema.Union([
       modelSelection: Schema.optional(ModelSelection),
       mode: Schema.Literals(["auto", "queue", "steer", "restart"]),
       createdBy: Schema.Literals(["user", "agent", "system"]),
+      notification: OrchestrationV2ConversationMessage.fields.notification,
       senderThreadId: Schema.optional(ThreadId),
       senderRunId: Schema.optional(Schema.NullOr(RunId)),
       continuationOfRunId: Schema.optional(RunId),
@@ -1851,6 +1852,7 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
             ...(request.scheduledTaskId === undefined
               ? {}
               : { scheduledTaskId: request.scheduledTaskId }),
+            ...(request.notification === undefined ? {} : { notification: request.notification }),
             createdBy: request.createdBy,
             creationSource:
               request.createdBy === "system"

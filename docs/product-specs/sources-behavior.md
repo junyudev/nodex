@@ -182,7 +182,10 @@ GitHub update · <kind> by <login> on <PR #n / issue #n>: <text> <url>
 ```
 
 Long event text is bounded in this compact message; the original Trigger retains
-it. Runtime admits the input as Host `continuation`, honoring the destination
+it. The message reaches the chat as a [notice](agent-runtime-behavior.md#notices) that
+reads as what changed and where, such as `2 new comments on PR #374`. Because the chat may
+hand it back, it opens a reply of its own once the chat is free rather than joining one
+in progress. Runtime admits the input as Host `continuation`, honoring the destination
 Session's effective holds, including all its active work Pages, Project and
 Space. Frozen message identity, body hash and admission receipt survive
 restart. Acceptance is reconciled before another send or a changed target check;

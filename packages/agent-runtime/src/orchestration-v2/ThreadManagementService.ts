@@ -155,6 +155,11 @@ export interface ThreadManagementSendInput {
   readonly mode: ThreadManagementSendMode;
   readonly createdBy: OrchestrationV2Actor;
   readonly creationSource: OrchestrationV2CreationSource;
+  /** Marks Host input as a notice; the Orchestrator accepts it only from its rightful author. */
+  readonly notification?: Extract<
+    OrchestrationV2Command,
+    { readonly type: "message.dispatch" }
+  >["notification"];
 }
 
 export interface ThreadManagementSendResult {
@@ -940,6 +945,7 @@ const make = Effect.gen(function* () {
           type: input.mode === "queue" ? "queue_after_active" : "start_immediately",
         },
         ...(input.mode === "queue" ? {} : { deliveryIntent: input.mode }),
+        ...(input.notification === undefined ? {} : { notification: input.notification }),
         createdBy: input.createdBy,
         creationSource: input.creationSource,
       });
@@ -987,12 +993,20 @@ const make = Effect.gen(function* () {
             ): candidate is Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }> =>
               candidate.type === "user_message" && candidate.messageId === input.messageId,
           ) ?? null;
+        // A notice reads in the transcript as the event it reports, under the same item identity.
+        const noticeItem =
+          turnItem === null
+            ? projection.turnItems.find((candidate) => candidate.type === "notification")
+            : undefined;
         // Queue entries get a transcript item when their own Turn starts. A deferred
         // steer already has a pending transcript item on the Turn it intends to join.
         if (
           message === undefined ||
           run === undefined ||
-          (turnItem === null && run.status !== "queued" && !queuedAtAdmission)
+          (turnItem === null &&
+            noticeItem === undefined &&
+            run.status !== "queued" &&
+            !queuedAtAdmission)
         ) {
           return yield* new ThreadManagementDurableRunProjectionError({
             threadId: input.threadId,
@@ -1000,19 +1014,25 @@ const make = Effect.gen(function* () {
           });
         }
         const delivery: ThreadManagementSendResult["delivery"] =
-          run.status === "queued" || turnItem === null || turnItem.inputIntent === "queued_turn"
+          run.status === "queued"
             ? "queued"
-            : turnItem.inputIntent === "turn_start"
-              ? "started"
-              : input.mode === "restart" ||
-                  (input.mode === "steer" &&
-                    dispatchEvents.some(
-                      (event) =>
-                        event.type === "run-attempt.created" &&
-                        event.payload.reason === "steering_restart",
-                    ))
-                ? "restarted"
-                : "steered";
+            : noticeItem !== undefined
+              ? run.userMessageId === input.messageId
+                ? "started"
+                : "steered"
+              : turnItem === null || turnItem.inputIntent === "queued_turn"
+                ? "queued"
+                : turnItem.inputIntent === "turn_start"
+                  ? "started"
+                  : input.mode === "restart" ||
+                      (input.mode === "steer" &&
+                        dispatchEvents.some(
+                          (event) =>
+                            event.type === "run-attempt.created" &&
+                            event.payload.reason === "steering_restart",
+                        ))
+                    ? "restarted"
+                    : "steered";
         const steerTargetTaskId =
           run.status === "queued" &&
           run.deferredDelegatedFollowup !== undefined &&
