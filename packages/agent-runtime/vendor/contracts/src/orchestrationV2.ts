@@ -367,31 +367,6 @@ export const OrchestrationV2ProviderCapabilities = Schema.Struct({
 });
 export type OrchestrationV2ProviderCapabilities = typeof OrchestrationV2ProviderCapabilities.Type;
 
-export const OrchestrationV2LimitRecovery = Schema.Struct({
-  requestId: Schema.optional(CommandId),
-  runId: RunId,
-  resetAt: IsoDateTime,
-  autoResume: Schema.Boolean,
-  snooze: Schema.optional(Schema.Boolean),
-});
-export type OrchestrationV2LimitRecovery = typeof OrchestrationV2LimitRecovery.Type;
-
-/** A choice update preserves omitted options for this same run and reset. */
-export const OrchestrationV2LimitRecoveryUpdate = Schema.Struct({
-  runId: RunId,
-  resetAt: IsoDateTime,
-  autoResume: Schema.optional(Schema.Boolean),
-  snooze: Schema.optional(Schema.Boolean),
-}).check(
-  Schema.makeFilter(
-    (update) =>
-      update.autoResume !== undefined ||
-      update.snooze !== undefined ||
-      "A recovery update must include autoResume or snooze.",
-  ),
-);
-export type OrchestrationV2LimitRecoveryUpdate = typeof OrchestrationV2LimitRecoveryUpdate.Type;
-
 export const OrchestrationV2ExecutionLocation = Schema.Struct({
   hostId: TrimmedNonEmptyString,
   cwd: TrimmedNonEmptyString,
@@ -525,7 +500,6 @@ export const OrchestrationV2AppThread = Schema.Struct({
   snoozedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   /** Manual wakes restart inactivity without changing the sidebar's sort position. */
   lastSnoozeWakeAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
-  limitRecovery: Schema.optional(Schema.NullOr(OrchestrationV2LimitRecovery)),
   pinnedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   autoSettleDisabledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   // Fractional-index slot in the user-arranged pinned order. Optional so
@@ -2705,7 +2679,6 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   status: OrchestrationV2ShellThreadStatus,
   lastError: Schema.optional(Schema.NullOr(Schema.String)),
   lastErrorClass: Schema.optional(Schema.NullOr(OrchestrationV2ProviderFailureClass)),
-  usageLimitResetAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   pendingRuntimeRequest: Schema.NullOr(OrchestrationV2PendingRuntimeRequestSummary),
   latestVisibleMessage: Schema.NullOr(OrchestrationV2LatestVisibleMessageSummary),
   latestUserMessageAt: Schema.NullOr(Schema.DateTimeUtc),
@@ -2738,7 +2711,6 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   unsettledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   snoozedUntil: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   snoozedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
-  limitRecovery: Schema.optional(Schema.NullOr(OrchestrationV2LimitRecovery)),
   /** Omitted by servers that predate thread pinning. */
   pinnedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   autoSettleDisabledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
@@ -3655,7 +3627,6 @@ export const OrchestrationV2Command = Schema.Union([
     expectedEmpty: Schema.optional(Schema.Boolean),
     /** A lead's choice for its subagents' delegation; null returns it to the Profile setting. */
     subagentsMayDelegate: Schema.optional(Schema.NullOr(Schema.Boolean)),
-    limitRecovery: Schema.optional(Schema.NullOr(OrchestrationV2LimitRecoveryUpdate)),
     /** Link (object) or unlink (null) a pull request (#8160); absent leaves it unchanged. */
     linkedPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
   }),
@@ -3766,9 +3737,7 @@ export const OrchestrationV2Command = Schema.Union([
     steerMiss: Schema.optional(Schema.Struct({ runId: RunId, providerTurnId: ProviderTurnId })),
     steerSubmittedAtMs: Schema.optional(Schema.Int),
     restartContinuationOfRunId: Schema.optional(RunId),
-    usageLimitContinuationOfRunId: Schema.optional(RunId),
     manualContinuationOfRunId: Schema.optional(RunId),
-    usageLimitRecoveryRequestId: Schema.optional(CommandId),
     /** The reply the person saw when they sent a steer. */
     steerTarget: Schema.optional(
       Schema.Union([

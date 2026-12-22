@@ -297,8 +297,7 @@ export const settle = Effect.fn("ImportedExecutionSettlement.settle")(function* 
   );
   yield* forEachCopied(
     "orchestration_v2_projection_threads",
-    `json_type(payload_json, '$.limitRecovery') = 'object'
-      OR EXISTS (SELECT 1 FROM json_each(payload_json, '$.pullRequests') WHERE json_type(value, '$.watch') = 'object')`,
+    `EXISTS (SELECT 1 FROM json_each(payload_json, '$.pullRequests') WHERE json_type(value, '$.watch') = 'object')`,
     Schema.toCodecJson(OrchestrationV2AppThread).pipe(Schema.fromJsonString),
     (thread, threadId) =>
       emit({
@@ -306,7 +305,6 @@ export const settle = Effect.fn("ImportedExecutionSettlement.settle")(function* 
         threadId,
         payload: {
           ...thread,
-          limitRecovery: null,
           pullRequests: thread.pullRequests?.map(({ watch: _watch, ...link }) => link),
           updatedAt: now,
         },
