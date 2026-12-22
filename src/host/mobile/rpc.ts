@@ -32,7 +32,6 @@ export type PushMethod = "push.register" | "push.unregister";
 
 export interface MobileRpcChannel {
   readonly handlers: Omit<MobileHandlers, PushMethod>;
-  readonly recover: (push: PushMobileEvent, discard: Effect.Effect<void>) => Effect.Effect<void>;
 }
 
 export class MobileRpc extends Context.Service<

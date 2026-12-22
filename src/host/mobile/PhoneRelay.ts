@@ -143,6 +143,8 @@ export const startPhoneRelay = Effect.fn("PhoneRelay.start")(function* (input: {
       yield* close(id);
       const scope = yield* Scope.fork(parent);
       const writer = yield* Semaphore.make(1);
+      // Core closes the channel of a phone that falls behind. The phone then reconnects and reads
+      // its lists and open chats again, so a channel never replays what it sent.
       const publish = (envelope: MobileEnvelope) =>
         Effect.tryPromise((signal) =>
           input.client.publishPhone(

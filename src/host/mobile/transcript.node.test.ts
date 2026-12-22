@@ -4,7 +4,6 @@ import { HostInvocation } from "../HostInvocation";
 import { it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
@@ -58,7 +57,7 @@ describe("transcript", () => {
     }) as Pick<UserPresence["Service"], "showOnPhone"> as UserPresence["Service"];
 
   it.effect(
-    "watermarks a reopened snapshot ahead of queued patches and preserves revisions during recovery",
+    "watermarks a reopened snapshot ahead of queued patches and preserves revisions when history is replaced",
     () =>
       Effect.gen(function* () {
         const invalidations = yield* Queue.unbounded<ProjectSessionsChangeEvent>();
@@ -182,21 +181,10 @@ describe("transcript", () => {
           data: { sessionId, revision: 1, ops: [{ op: "title", title: "First update" }] },
         });
 
-        const recovered: unknown[] = [];
-        yield* transcript.recover(
-          (event, data) =>
-            Effect.sync(() => {
-              recovered.push({ event, data });
-            }),
-          Queue.clear(queued).pipe(Effect.asVoid),
-        );
-        expect(recovered).toEqual([
-          {
-            event: "chat.snapshot",
-            data: expect.objectContaining({ title: "Second update", revision: 2 }),
-          },
-        ]);
-        expect(yield* Queue.size(queued)).toBe(0);
+        expect(yield* Queue.take(queued)).toMatchObject({
+          event: "chat.patch",
+          data: { revision: 2 },
+        });
         yield* refresh("Third update");
         expect(yield* Queue.take(queued)).toMatchObject({
           event: "chat.patch",
@@ -230,14 +218,12 @@ describe("transcript", () => {
       }),
   );
 
-  it.effect("keeps slow chat reads independent and recovery snapshots uninterrupted", () =>
+  it.effect("keeps a slow chat read from holding other chats or starting a second read", () =>
     Effect.gen(function* () {
       const invalidations = yield* PubSub.unbounded<ProjectSessionsChangeEvent>();
       const activityChanges = yield* PubSub.unbounded<{ type: "reset"; sequence: number }>();
       const releaseRead = yield* Deferred.make<void>();
       const reading = yield* Deferred.make<void>();
-      const recoveryStarted = yield* Deferred.make<void>();
-      const releaseRecovery = yield* Deferred.make<void>();
       const events: { event: string; data: unknown }[] = [];
       const reads: string[] = [];
       let refreshing = false;
@@ -309,29 +295,9 @@ describe("transcript", () => {
       yield* PubSub.publish(activityChanges, { type: "reset" as const, sequence: 1 });
       yield* TestClock.adjust("80 millis");
       expect(reads.filter((id) => id === "slow")).toHaveLength(1);
-      const recovering = yield* transcript
-        .recover(
-          (event, data) =>
-            Effect.sync(() => {
-              events.push({ event, data });
-            }),
-          Deferred.succeed(recoveryStarted, undefined).pipe(
-            Effect.andThen(Deferred.await(releaseRecovery)),
-          ),
-        )
-        .pipe(Effect.forkScoped);
-      yield* Deferred.await(recoveryStarted);
       yield* Deferred.succeed(releaseRead, undefined);
-      yield* Effect.yieldNow;
-      expect(events).toHaveLength(1);
-      yield* Deferred.succeed(releaseRecovery, undefined);
-      yield* Fiber.join(recovering);
       yield* TestClock.adjust("1 millis");
-      expect(events.slice(1, 3)).toMatchObject([
-        { event: "chat.snapshot", data: { sessionId: "slow", revision: 0, title: "Start" } },
-        { event: "chat.snapshot", data: { sessionId: "fast", revision: 2, title: "Updated" } },
-      ]);
-      expect(events.slice(3)).toEqual([
+      expect(events.slice(1)).toEqual([
         {
           event: "chat.patch",
           data: { sessionId: "slow", revision: 1, ops: [{ op: "title", title: "Updated" }] },

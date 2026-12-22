@@ -1,4 +1,4 @@
-import type { ChatActivity, MobileEventData } from "@nodex/mobile-protocol";
+import type { MobileEventData } from "@nodex/mobile-protocol";
 import * as Context from "effect/Context";
 import { InboxApplication } from "../inbox-application/InboxApplication";
 import { CoreAuthority } from "../../main/core-runtime/CoreAuthority";
@@ -17,12 +17,11 @@ import { MobilePushRelay } from "../../main/platform/node/MobilePushRelay";
 import { makePushDelivery } from "./push-delivery";
 import { makeMobilePushEvents } from "./push-events";
 import { PhoneUsage } from "./PhoneUsage";
-import { MobileRpc, PhoneMember, requireCompanionInvocation, type PushMobileEvent } from "./rpc";
+import { MobileRpc, PhoneMember, requireCompanionInvocation } from "./rpc";
 import { makeMobileTranscript } from "./transcript";
 import { nativeActivity } from "./transcript-projection";
 
 type Topic = MobileEventData<"changed">["topics"][number];
-const topics = ["inbox", "chats", "projects", "agents"] as const;
 
 export const live = Layer.effect(
   MobileRpc,
@@ -76,20 +75,10 @@ export const live = Layer.effect(
             Effect.forkScoped({ startImmediately: true }),
           );
         }),
-      open: (send) =>
+      open: (push) =>
         Effect.gen(function* () {
           yield* requireCompanionInvocation;
           const inbox = yield* makeMobileInbox(files).pipe(Effect.provide(inboxContext));
-          const activity = new Map<string, ChatActivity>();
-          const push: PushMobileEvent = (event, data) => {
-            if (event !== "chat.activity") return send(event, data);
-            const next = data as ChatActivity;
-            return Effect.sync(() => {
-              activity.delete(next.sessionId);
-              activity.set(next.sessionId, next);
-              if (activity.size > 128) activity.delete(activity.keys().next().value!);
-            }).pipe(Effect.andThen(send(event, data)));
-          };
           const fileHandlers = yield* files.open;
           const history = yield* transcript(push);
           yield* changes.pipe(
@@ -145,21 +134,6 @@ export const live = Layer.effect(
               "chats.list": catalog.chats,
               "chats.unread": catalog.unread,
             },
-            recover: (recover, discard) =>
-              history
-                .recover(recover, discard)
-                .pipe(
-                  Effect.andThen(
-                    Effect.suspend(() =>
-                      Effect.forEach(
-                        [...activity.values()],
-                        (data) => recover("chat.activity", data),
-                        { discard: true },
-                      ),
-                    ),
-                  ),
-                  Effect.andThen(recover("changed", { topics: [...topics] })),
-                ),
           };
         }),
     });

@@ -1965,6 +1965,35 @@ fn phone_stream_authentication_invocation_proofs_budgets_and_revocation() {
         bytes_metered,
         "upgraded outbound frames must exhaust the Device byte budget"
     );
+    // Closing is how a phone that stops reading recovers: it reconnects and reads again. These
+    // frames stay inside a fresh Member's byte budget, so only falling behind can close it.
+    let slow = core.enroll();
+    let slow_session = core.session(&slow.device_credential);
+    let (unread, _) = connect(&slow_session.session_token).unwrap();
+    let channel = loop {
+        let (_, event) = core.local_request("/core/v1/host/phone/poll", None, lease.clone());
+        if event["kind"] == "open" && event["device_id"] == slow.device_id {
+            break event["channel_id"].clone();
+        }
+    };
+    let refused = (0..30).any(|_| {
+        let (status, accepted) = core.local_request(
+            "/core/v1/host/phone/publish",
+            None,
+            json!({"token":lease["token"],"channel_id":channel,"envelope":large}),
+        );
+        assert_eq!(status, 200, "{accepted}");
+        accepted == false
+    });
+    assert!(refused, "a phone that stops reading must not stay open");
+    let event = loop {
+        let (_, event) = core.local_request("/core/v1/host/phone/poll", None, lease.clone());
+        if event["channel_id"] == channel {
+            break event;
+        }
+    };
+    assert_eq!(event["kind"], "close");
+    drop(unread);
     let fourth = core.enroll();
     let fourth_session = core.session(&fourth.device_credential);
     let mut streams = Vec::new();
