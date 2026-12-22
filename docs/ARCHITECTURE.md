@@ -1016,6 +1016,18 @@ history interval; a typed content Adapter prepares requests and interprets
 whole authoritative receipts. Optimistic presentation consumes those results
 without owning a second command lifecycle. Main retains sent attempts across
 renderer loss, while Core remains the sole commit and inverse authority.
+
+Each renderer window keeps one ledger of the Database edits made in it, from the
+gesture until canonical data covers the receipt. Every Database write enters it:
+values, creates, deletes, moves, and changes to Views, Properties, options, and
+Page layout. The ledger sends edits one at a time in gesture order and carries
+the revisions each one committed into the next. An edit takes its turn at the
+gesture, whatever surface it came from; interaction history observes the commit
+instead of scheduling it, and closing the surface cancels nothing. Pages, Boards, Lists, and
+Database settings are participants that project its edits over their own bounded
+canonical reads and decide for themselves when those reads cover an edit. No
+surface keeps a private preview of a Database write, so surfaces cannot disagree
+about what the person just did.
 See [Database View behavior](product-specs/database-pages-and-views-behavior.md).
 
 Every current Block type makes one closed-world choice about generic children.

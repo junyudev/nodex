@@ -358,9 +358,6 @@
   "src/renderer/lib/causal-projection-runtime.test.ts": {
     "nodex(no-real-time-wait-in-tests)": 1
   },
-  "src/renderer/lib/database-row-detail-store.test.tsx": {
-    "nodex(no-real-time-wait-in-tests)": 1
-  },
   "src/renderer/lib/map-with-concurrency.node.test.ts": {
     "nodex(no-real-time-wait-in-tests)": 1
   },

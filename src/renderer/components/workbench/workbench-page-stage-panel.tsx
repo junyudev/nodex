@@ -1,4 +1,4 @@
-import { commitPageLifecycleIntent } from "@/lib/page-lifecycle-runtime";
+import { deletePage } from "@/lib/page-delete-command";
 import { completePageOccurrence, skipPageOccurrence } from "@/lib/page-occurrence-runtime";
 import { workbenchPageEditorKey } from "@/lib/workbench-page-editor-key";
 import { usePublishCanonicalPageTitle } from "@/lib/page-title-projection-context";
@@ -11,6 +11,7 @@ import type { PageStageProps, PageStageSessionSnapshot } from "../board/page-sta
 import type { WorkbenchPageStageSurfaceConfig } from "../../../shared/workbench-scene";
 import type { PageStageHistoryModalContext } from "@/lib/workbench-page-history";
 import { useIntl } from "@/lib/i18n";
+import { toast } from "@/components/ui/toast";
 import type { WorkbenchSceneOwner } from "../../../shared/workbench-scene";
 import { useWorkbenchPageSearchReveal } from "@/lib/workbench-surface-reveal";
 import type { OpenPageInNewWindowHandler } from "@/lib/workbench-shell-operations";
@@ -422,20 +423,32 @@ export function WorkbenchPageSurface({
       }
       onRefreshProperties={refreshProperties}
       onDelete={async (targetPageId) => {
-        const result = await commitPageLifecycleIntent({
-          kind: "delete",
-          projectId: null,
-          pageId: targetPageId,
-          operationId: createUuidV7(),
-          clientSessionId: surfaceId,
-        });
-        if (result.receipt.lifecycle !== "deleted")
-          throw new Error(
+        try {
+          await deletePage({
+            projectId: null,
+            pageId: targetPageId,
+            storeEpoch: detail.data.storeEpoch,
+            clientSessionId: surfaceId,
+          });
+        } catch (error) {
+          console.error("[page:delete]", error);
+          toast.danger(
             intl.formatMessage({
-              id: "lib.boardPageMutationCommand.deleteFailed",
+              id: "lib.pageDeleteCommand.deleteFailed",
               defaultMessage: "Failed to delete Page",
             }),
+            {
+              action: {
+                label: intl.formatMessage({
+                  id: "workbench.workbenchPageStagePanel.reopen",
+                  defaultMessage: "Open Page",
+                }),
+                onClick: () =>
+                  void onOpenPage(targetPageId, stagePage.page.title.slice(0, 2_000), openBeside),
+              },
+            },
           );
+        }
       }}
       onCompleteOccurrence={async (targetPageId, occurrenceStart) => {
         const result = await completePageOccurrence(

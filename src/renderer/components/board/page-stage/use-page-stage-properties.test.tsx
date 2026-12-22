@@ -115,7 +115,7 @@ function deferred<T>() {
 describe("usePageStageProperties", () => {
   beforeEach(() => optionRuntime.readWindow.mockReset());
 
-  test("keeps overlapping writes busy until each saving lifetime completes, including rejection", async () => {
+  test("keeps a control usable while its values save, and busy while Core resolves its edit", async () => {
     optionRuntime.readWindow.mockResolvedValue({ options: [], nextCursor: null });
     const first = deferred<PageStageMetadataMutationResult>();
     const second = deferred<PageStageMetadataMutationResult>();
@@ -148,7 +148,7 @@ describe("usePageStageProperties", () => {
         secondResult = hook.result.current.edit(tagsItem, edit);
         await Promise.resolve();
       });
-      expect(hook.result.current.busyPropertyIds.has("tags")).toBe(true);
+      expect(hook.result.current.busyPropertyIds.has("tags")).toBe(false);
       expect(beginSaving).toHaveBeenCalledTimes(2);
 
       await act(async () => {
@@ -156,7 +156,6 @@ describe("usePageStageProperties", () => {
         expect((await firstResult).status).toBe("error");
       });
       expect(endSaving).toHaveBeenCalledTimes(1);
-      expect(hook.result.current.busyPropertyIds.has("tags")).toBe(true);
       expect(hook.result.current.errors.tags).toBe("Couldn’t save this property. Try again.");
 
       await act(async () => {
@@ -164,6 +163,23 @@ describe("usePageStageProperties", () => {
         await secondResult;
       });
       expect(endSaving).toHaveBeenCalledTimes(2);
+
+      const relation = deferred<PageStageMetadataMutationResult>();
+      onUpdateProperty.mockReturnValueOnce(relation.promise);
+      let relationResult!: Promise<PageStageMetadataMutationResult>;
+      await act(async () => {
+        relationResult = hook.result.current.edit(tagsItem, {
+          kind: "patch_relation",
+          addPageIds: ["page-2"],
+          removeEdgeIds: [],
+        });
+        await Promise.resolve();
+      });
+      expect(hook.result.current.busyPropertyIds.has("tags")).toBe(true);
+      await act(async () => {
+        relation.reject(new Error("Disconnected"));
+        await relationResult;
+      });
       expect(hook.result.current.busyPropertyIds.size).toBe(0);
 
       hook.rerender({ model: null });

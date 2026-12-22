@@ -1,7 +1,6 @@
 import type {
   DatabaseListMoveSelectionV2,
   DatabaseListMoveTargetV2,
-  DatabaseOperationOutcomeV2,
 } from "../../../../shared/database-module-v2";
 import {
   applyOptimisticDatabaseListDrop,
@@ -300,48 +299,4 @@ export const databaseListDragTargetChangesPlacement = (input: {
     subgroupKey: placement.subgroupKey,
   });
   return !databaseListProjectionPlacementEquals(input.rows, preview);
-};
-
-type DatabaseListNormalizedMoveTarget = Extract<
-  DatabaseOperationOutcomeV2,
-  { readonly kind: "list_occurrence_move" }
->["normalizedTarget"];
-
-/**
- * Proves the exact ordered sibling run from unfiltered canonical occurrences.
- * A receipt floor cannot replace a missing root or anchor; an append also
- * needs complete authority because the loaded tail may not be the real tail.
- */
-export const databaseListProjectionReflectsMove = (input: {
-  readonly rows: readonly DatabaseListProjectionRow[];
-  readonly moveRootPageIds: readonly string[];
-  readonly normalizedTarget: DatabaseListNormalizedMoveTarget;
-  readonly complete?: boolean;
-}): boolean => {
-  const { normalizedTarget, moveRootPageIds } = input;
-  if (moveRootPageIds.length === 0 || new Set(moveRootPageIds).size !== moveRootPageIds.length)
-    return false;
-  const siblings = input.rows.filter(
-    (row): row is DatabaseListPageRow =>
-      row.kind === "page" &&
-      row.groupKey === normalizedTarget.groupKey &&
-      row.subgroupKey === normalizedTarget.subgroupKey &&
-      (row.row.parentPageId ?? null) === normalizedTarget.parentPageId,
-  );
-  const matchesRunBefore = (endIndex: number): boolean => {
-    const startIndex = endIndex - moveRootPageIds.length;
-    if (startIndex < 0) return false;
-    return moveRootPageIds.every((pageId, index) => {
-      const sibling = siblings[startIndex + index];
-      return sibling?.transientKind === "none" && sibling.pageId === pageId;
-    });
-  };
-  if (normalizedTarget.beforePageId === null)
-    return input.complete === true && matchesRunBefore(siblings.length);
-  return siblings.some(
-    (row, index) =>
-      row.transientKind === "none" &&
-      row.pageId === normalizedTarget.beforePageId &&
-      matchesRunBefore(index),
-  );
 };

@@ -25,15 +25,9 @@ import type {
   DatabasePropertyValueType,
   DatabaseViewConditionalColor,
   DatabaseViewConditionalColorRule,
-  DatabaseViewLayout,
-  DatabaseViewPresentationConfig,
-  DatabaseViewRules,
   EffectiveDatabaseView,
 } from "../../shared/database-kernel";
-import {
-  evaluateDatabaseViewConditionalColor,
-  stableStringifyDatabaseJson,
-} from "../../shared/database-kernel";
+import { evaluateDatabaseViewConditionalColor } from "../../shared/database-kernel";
 import type { DatabaseId, DatabaseViewId, DataSourceId } from "../../shared/database-identities";
 import { readDatabasePropertyOptions } from "./database-view-authoring";
 import type { Estimate, Priority } from "./types";
@@ -56,18 +50,6 @@ export interface DatabaseViewRenderModel {
   readonly commitSeq: number;
   readonly columns: readonly DatabaseViewRenderColumn[];
   readonly query: DatabaseViewQueryResultV2;
-}
-
-export interface PublishedDatabaseViewDefinitionPatch {
-  readonly layout?: DatabaseViewLayout;
-  readonly rules?: DatabaseViewRules;
-  readonly presentation?: DatabaseViewPresentationConfig;
-  /**
-   * A narrow shared-decoration patch. Unlike a complete presentation
-   * publication, this composes over the latest canonical presentation each
-   * time the optimistic journal is replayed.
-   */
-  readonly conditionalColors?: readonly DatabaseViewConditionalColorRule[];
 }
 
 export type DatabaseViewRoutingContext =
@@ -480,6 +462,7 @@ export const withEffectiveDatabaseView = (
       layout: effective.layout,
       config: {
         ...model.query.view.config,
+        rules: effective.rules,
         presentation: effective.presentation,
       },
     },
@@ -493,61 +476,6 @@ export const withEffectiveDatabaseView = (
       [],
       intl,
     ),
-    query,
-  };
-};
-
-/**
- * Hands effective settings to durable View metadata while a receipt-fenced
- * optimistic journal waits for a canonical read to materialize the same
- * definition. Complete rules/presentation publications preserve the projection
- * already rendered by their personal override; a direct conditional-color
- * publication reprojects current rows because it has no Profile-local owner.
- */
-export const withPublishedDatabaseViewDefinition = (
-  model: DatabaseViewRenderModel,
-  patch: PublishedDatabaseViewDefinitionPatch,
-): DatabaseViewRenderModel => {
-  const layout = patch.layout ?? model.query.view.layout;
-  const presentation =
-    patch.presentation === undefined && patch.conditionalColors === undefined
-      ? undefined
-      : {
-          ...(patch.presentation ?? model.query.view.config.presentation),
-          ...(patch.conditionalColors === undefined
-            ? {}
-            : { conditionalColors: patch.conditionalColors }),
-        };
-  const config = {
-    ...model.query.view.config,
-    ...(patch.rules === undefined ? {} : { rules: patch.rules }),
-    ...(presentation === undefined ? {} : { presentation }),
-  };
-  if (
-    layout === model.query.view.layout &&
-    stableStringifyDatabaseJson(config) === stableStringifyDatabaseJson(model.query.view.config)
-  ) {
-    return model;
-  }
-  const query = {
-    ...model.query,
-    view: {
-      ...model.query.view,
-      layout,
-      config,
-    },
-  };
-  return {
-    ...model,
-    ...(patch.conditionalColors === undefined
-      ? {}
-      : {
-          columns: buildDatabaseViewColumns(
-            query,
-            query.view.config.presentation.group?.propertyId ?? null,
-            true,
-          ),
-        }),
     query,
   };
 };

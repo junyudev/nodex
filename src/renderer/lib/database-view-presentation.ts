@@ -1,62 +1,33 @@
-import { getIntl } from "@/lib/i18n";
 import { useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { contentRoutingContextKey } from "../../shared/content-routing-context";
-import type { DatabaseApplyOperationV2 } from "../../shared/database-module-v2";
 import type { DatabaseViewRenderModel } from "./database-view-render-model";
-import { compileDatabaseViewOperationProjection } from "./database-view-operation-projection";
-import { DatabaseOwnRevisionChain } from "./database-own-revision-chain";
 import {
-  commitDatabaseViewOperations,
-  DatabaseViewMutationError,
-} from "./database-view-row-mutations";
+  compileDatabaseViewChangeProjection,
+  type DatabaseViewOperationProjection,
+} from "./database-view-operation-projection";
+import {
+  coversLocalDatabaseEdit,
+  localDatabaseEdits,
+  type LocalDatabaseEdit,
+  type LocalDatabaseEditObserver,
+  type LocalDatabaseEditParticipant,
+  type LocalDatabaseEditReceipt,
+  type LocalDatabaseEdits,
+} from "./local-database-edits";
 import { ReceiptFencedOptimisticJournal } from "./receipt-fenced-optimistic-journal";
 import { getRendererProjectionInvalidationRegistry } from "./projection-invalidation-service";
 import type { ProjectionInvalidationRegistry } from "./projection-invalidation-registry";
 
 let nextPresentationOwner = 0;
 
-export const classifyDatabasePresentationFailure = (error: Error): "rejected" | "unknown" =>
-  error instanceof DatabaseViewMutationError && error.commandError.code !== "unknown"
-    ? "rejected"
-    : "unknown";
-
-export const databaseOperationsRequirePlacementFence = (
-  operations: readonly DatabaseApplyOperationV2[],
-): boolean =>
-  operations.some(
-    (operation) =>
-      operation.kind === "position_page" ||
-      operation.kind === "position_pages" ||
-      operation.kind === "move_list_occurrences" ||
-      operation.kind === "undo_list_occurrence_move" ||
-      (operation.kind === "reverse_data_edit" && operation.recipe.positionStates.length > 0),
-  );
-
-export const databasePresentationFailure = (
-  error: Error | undefined,
-  outcome: "rejected" | "unknown" | undefined,
-): Error => {
-  const cause =
-    error ??
-    new Error(
-      getIntl().formatMessage({
-        id: "lib.databaseViewPresentation.unconfirmed",
-        defaultMessage: "The Database edit was not confirmed.",
-      }),
-    );
-  if (outcome !== "rejected" || cause instanceof DatabaseViewMutationError) return cause;
-  return new DatabaseViewMutationError({
-    code: "revision_conflict",
-    message: cause.message,
-    retryable: true,
-  });
-};
-
-/** One bounded read source owns presentation; durable history may retain its command Adapter. */
+/**
+ * Owns what one mounted View shows between a local edit and the canonical read
+ * that covers it. Edits come from the window's ledger, whichever surface made
+ * them; this owner decides how its View shows them and when they retire.
+ */
 export class DatabaseViewPresentationStore {
   private readonly consumerKey = `database-presentation:${++nextPresentationOwner}`;
-  private releaseRevocations: (() => void) | null = null;
-  private authorityGeneration = 0;
+  private releaseAuthority: (() => void) | null = null;
   private readonly listeners = new Set<() => void>();
   private revision = 0;
   private model: DatabaseViewRenderModel;
@@ -68,18 +39,27 @@ export class DatabaseViewPresentationStore {
   private presentations = 0;
   private refresh: (() => Promise<void> | void) | undefined;
   private readonly pendingDependencyPageIds = new Set<string>();
-  private readonly revisions = new DatabaseOwnRevisionChain((dataSourceId, pageId) =>
-    dataSourceId === this.model.dataSourceId
-      ? this.model.query.rows.find((row) => row.page.pageId === pageId)?.membership.membershipId
-      : undefined,
-  );
   private readonly journal = new ReceiptFencedOptimisticJournal<DatabaseViewRenderModel>({
     onChange: () => {
       if (!this.journal.hasWork()) this.pendingDependencyPageIds.clear();
-      this.revision += 1;
-      for (const listener of this.listeners) listener();
+      this.publish();
     },
   });
+  private readonly participant: LocalDatabaseEditParticipant = {
+    observe: (edit, receipt) => {
+      if (
+        edit.storeEpoch !== this.model.storeEpoch ||
+        coversLocalDatabaseEdit(this.canonicalModel, receipt)
+      )
+        return null;
+      const plan = compileDatabaseViewChangeProjection(this.model, edit.change);
+      return plan.presents ? this.observe(edit, plan, false) : null;
+    },
+    membershipOf: (dataSourceId, pageId) =>
+      dataSourceId === this.model.dataSourceId
+        ? this.model.query.rows.find((row) => row.page.pageId === pageId)?.membership.membershipId
+        : undefined,
+  };
 
   constructor(
     model: DatabaseViewRenderModel,
@@ -87,9 +67,15 @@ export class DatabaseViewPresentationStore {
       ProjectionInvalidationRegistry,
       "register"
     > = getRendererProjectionInvalidationRegistry,
+    private readonly edits: LocalDatabaseEdits = localDatabaseEdits,
   ) {
     this.model = model;
     this.canonicalModel = model;
+  }
+
+  private publish(): void {
+    this.revision += 1;
+    for (const listener of this.listeners) listener();
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -101,23 +87,11 @@ export class DatabaseViewPresentationStore {
   getSnapshot = (): number => this.revision;
   getActivity = () => this.journal.getActivity();
   hasWork = (): boolean => this.journal.hasWork();
-  hasPendingPlacement = (): boolean =>
-    this.journal.hasMatchingConflict((keys) => keys.includes("database:placement"));
   isActive = (): boolean => this.listeners.size > 0;
   attach = (): (() => void) => {
     this.presentations += 1;
     if (this.presentations === 1) {
-      const revoke = () => {
-        if (this.presentations === 0) return;
-        this.authorityGeneration += 1;
-        this.journal.revoke("authority_revoked");
-        this.revisions.clear();
-        this.pendingDependencyPageIds.clear();
-        for (const listener of this.authorityListeners) listener();
-        this.revision += 1;
-        for (const listener of this.listeners) listener();
-      };
-      this.releaseRevocations = this.getProjectionRegistry().register({
+      const releaseRevocations = this.getProjectionRegistry().register({
         scope: { ...this.model.routingContext, libraryId: this.model.libraryId },
         consumerKey: this.consumerKey,
         projectionEffects: "ignore",
@@ -136,26 +110,34 @@ export class DatabaseViewPresentationStore {
           storeEpoch: this.canonicalModel.storeEpoch,
           commitSeq: this.canonicalModel.commitSeq,
         }),
-        fence: revoke,
+        fence: () => {
+          if (this.presentations === 0) return;
+          this.revoke();
+          this.publish();
+        },
         invalidate: () => undefined,
       });
+      const releaseEdits = this.edits.attach(this.participant);
+      this.releaseAuthority = () => {
+        releaseEdits();
+        releaseRevocations();
+      };
     }
     return () => {
       this.presentations -= 1;
       if (this.presentations > 0) return;
-      this.releaseRevocations?.();
-      this.releaseRevocations = null;
+      this.releaseAuthority?.();
+      this.releaseAuthority = null;
       this.previousRead = undefined;
-      this.journal.revoke("authority_revoked");
-      this.revisions.clear();
-      this.pendingDependencyPageIds.clear();
-      for (const listener of this.authorityListeners) listener();
+      this.revoke();
     };
   };
   markRendered = (token: number): void => this.journal.markRendered(token);
-  discard = (operationId: string): void => {
-    this.journal.discard(operationId);
-  };
+
+  private revoke(): void {
+    this.journal.revoke("authority_revoked");
+    this.pendingDependencyPageIds.clear();
+  }
 
   update(
     model: DatabaseViewRenderModel,
@@ -186,35 +168,7 @@ export class DatabaseViewPresentationStore {
     this.model = model;
     this.canonicalModel = canonicalModel;
     this.refresh = refresh;
-    for (const listener of this.authorityListeners) listener();
-    if (changed && this.journal.hasWork()) {
-      this.revision += 1;
-      for (const listener of this.listeners) listener();
-    }
-  }
-
-  private readonly authorityListeners = new Set<() => void>();
-
-  private waitForAuthority(storeEpoch: string, commitSeq: number): Promise<boolean> {
-    if (this.presentations === 0) return Promise.resolve(false);
-    const generation = this.authorityGeneration;
-    const check = () =>
-      this.canonicalModel.storeEpoch === storeEpoch && this.canonicalModel.commitSeq >= commitSeq;
-    if (check()) return Promise.resolve(true);
-    return new Promise((resolve) => {
-      const listener = () => {
-        if (
-          generation === this.authorityGeneration &&
-          this.presentations > 0 &&
-          this.model.storeEpoch === storeEpoch &&
-          !check()
-        )
-          return;
-        this.authorityListeners.delete(listener);
-        resolve(generation === this.authorityGeneration && this.presentations > 0 && check());
-      };
-      this.authorityListeners.add(listener);
-    });
+    if (changed && this.journal.hasWork()) this.publish();
   }
 
   project(model: DatabaseViewRenderModel, canonicalModel = model) {
@@ -226,52 +180,74 @@ export class DatabaseViewPresentationStore {
     );
   }
 
-  submit = async (
-    request: Parameters<typeof commitDatabaseViewOperations>[0],
-    transport: typeof commitDatabaseViewOperations = commitDatabaseViewOperations,
-    projection?: ReturnType<typeof compileDatabaseViewOperationProjection>,
-  ): ReturnType<typeof commitDatabaseViewOperations> => {
-    if (this.presentations === 0) return transport(request);
+  /**
+   * Shows an edit made in this View, here and in every other open surface,
+   * before it is sent. `projection` carries what the gesture knows beyond its
+   * operations, such as the slot under the pointer.
+   */
+  present = (edit: LocalDatabaseEdit, projection?: DatabaseViewOperationProjection): void => {
+    if (this.presentations === 0) {
+      this.edits.begin(edit);
+      return;
+    }
+    this.edits.begin(edit, {
+      participant: this.participant,
+      observe: () =>
+        this.observe(
+          edit,
+          projection ?? compileDatabaseViewChangeProjection(this.model, edit.change),
+          true,
+        ),
+    });
+  };
+
+  private observe(
+    edit: LocalDatabaseEdit,
+    plan: DatabaseViewOperationProjection,
+    own: boolean,
+  ): LocalDatabaseEditObserver {
     for (const row of this.model.query.rows) this.pendingDependencyPageIds.add(row.page.pageId);
-    const sent = {
-      ...request,
-      operations: this.revisions.rebase(request.operationId, request.operations),
-    };
-    const plan = projection ?? compileDatabaseViewOperationProjection(this.model, sent.operations);
-    const placement = databaseOperationsRequirePlacementFence(sent.operations);
     let pendingReadFloor = Infinity;
-    const result = await this.journal.run({
-      operationIdentity: request.operationId,
-      conflictKeys: placement ? [...plan.conflictKeys, "database:placement"] : plan.conflictKeys,
+    const observed = this.journal.beginObserved<LocalDatabaseEditReceipt>({
+      operationIdentity: edit.operationId,
+      conflictKeys: plan.conflictKeys,
+      overwrites: plan.overwrites,
       apply: plan.apply,
       // A non-identity fallback over incomplete data keeps the query itself.
       presented: plan.apply(this.model).query !== this.model.query,
-      runRemote: () => transport(sent),
       getCommitCursor: (receipt) => {
-        if (receipt) plan.acknowledge?.(receipt);
-        this.revisions.acknowledge(request.operationId, sent.operations, receipt);
-        pendingReadFloor = this.readGeneration + 1;
-        return receipt && { storeEpoch: receipt.storeEpoch, commitSeq: receipt.commitSeq };
+        plan.acknowledge?.(receipt);
+        // The gesture's View always reads again below. Another View may have
+        // read the commit already, before this window learned of it.
+        pendingReadFloor =
+          !own && coversLocalDatabaseEdit(this.canonicalModel, receipt)
+            ? this.readGeneration
+            : this.readGeneration + 1;
+        return { storeEpoch: receipt.storeEpoch, commitSeq: receipt.commitSeq };
       },
       isCommitMaterialized: (model) =>
         plan.proof === "exact"
           ? plan.apply(model) === model
           : this.readGeneration >= pendingReadFloor,
-      remoteLane: placement ? "database-view:position" : undefined,
-      classifyFailure: classifyDatabasePresentationFailure,
-      refresh: async (cursor) => {
-        if (!cursor) return true;
-        await this.refresh?.();
-        return await this.waitForAuthority(cursor.storeEpoch, cursor.commitSeq);
-      },
     });
-    if (!result.ok) {
-      if (result.outcome === "rejected") this.revisions.reject(request.operationId);
-      throw databasePresentationFailure(result.error, result.outcome);
+    if (!own) return observed;
+    return {
+      ...observed,
+      acknowledge: (receipt) => {
+        observed.acknowledge(receipt);
+        void this.repair();
+      },
+    };
+  }
+
+  /** A failed repair stays with the read that failed; the commit already succeeded. */
+  private async repair(): Promise<void> {
+    try {
+      await this.refresh?.();
+    } catch {
+      // The next canonical read retires the preview.
     }
-    if (result.result === null && request.operationId) this.discard(request.operationId);
-    return result.result ?? null;
-  };
+  }
 }
 
 export const databaseViewPresentationIdentity = (model: DatabaseViewRenderModel): string =>
@@ -299,7 +275,6 @@ function projectDatabaseViewPresentation(
 export function useDatabaseViewPresentation(
   model: DatabaseViewRenderModel,
   refresh: (() => Promise<void> | void) | undefined,
-  transport: typeof commitDatabaseViewOperations,
   canonicalModel = model,
   canonicalReadGeneration?: number,
   readIdentity = canonicalModel,
@@ -329,9 +304,5 @@ export function useDatabaseViewPresentation(
   return {
     model: projected.model,
     owner,
-    submit: (
-      request: Parameters<typeof transport>[0],
-      projection?: ReturnType<typeof compileDatabaseViewOperationProjection>,
-    ) => owner.submit(request, transport, projection),
   };
 }

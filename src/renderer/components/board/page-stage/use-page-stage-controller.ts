@@ -357,11 +357,10 @@ export function usePageStageController(
 
   const handleDelete = async () => {
     if (!page || !onDelete) return;
-    return runPageStageSavingCommand(beginSaving, async () => {
-      await handlePersist();
-      await onDelete(page.id);
-      onClose();
-    });
+    await runPageStageSavingCommand(beginSaving, handlePersist);
+    // Deleting closes the Page at once; its owner offers it back if Core refuses.
+    onClose();
+    await onDelete(page.id);
   };
 
   const handleCreateRelatedChat = async () => {

@@ -42,10 +42,7 @@ import {
   type ProjectionRegistration,
 } from "./projection-invalidation-registry";
 import { upgradeDatabaseViewConfigV2 } from "../../shared/database-view-presentation";
-import {
-  groupScopeKeyForColumn,
-  withPublishedDatabaseViewDefinition,
-} from "./database-view-render-model";
+import { groupScopeKeyForColumn } from "./database-view-render-model";
 import { createRendererCausalTrace } from "./renderer-causal-trace";
 
 test("Boards with identical resource IDs retain independent Space state", () => {
@@ -716,11 +713,16 @@ describe("board store", () => {
         .databaseView?.columns.flatMap((column) => column.rows)
         .map((row) => row.title),
     ).toContain("Visible before refresh");
+    // The rows still have the groups they were read with, so a Board draws those.
+    expect(store.getSnapshot().rowsPreferencesOverride).toBeNull();
 
     replacement.resolve(
       createBoardSnapshot(createBoard("Atomically replaced"), 2, "view-focused", false, 2),
     );
     await refresh;
+    expect(store.getSnapshot().rowsPreferencesOverride?.presentationOverride).toEqual({
+      group: null,
+    });
 
     expect(store.getSnapshot().loading).toBe(false);
     expect(store.getSnapshot().error).toBe(null);
@@ -1876,6 +1878,67 @@ describe("board store", () => {
     release();
   });
 
+  // Core describes a changed Page by its group in the View as saved. These rows
+  // have no place for that group, and dropping the Page would blink it off the Board.
+  test.each([
+    ["grouped by the person's own choice", "p1-high", { group: { propertyId: "priority" } }],
+    ["whose new group has no Pages yet", "triage", null],
+  ] as const)(
+    "keeps a changed Page in view until the next read on a Board %s",
+    async (_board, groupKey, presentationOverride) => {
+      const projection = createProjectionHarness();
+      const repair = createDeferred<DatabaseViewWindowSnapshot>();
+      const windowWith = (snapshot: DatabaseViewWindowSnapshot, key: string) => ({
+        ...snapshot,
+        rows: snapshot.rows.map((row) => ({ ...row, groupKey: key })),
+      });
+      const groups = (key: string, revision: number) =>
+        createGroupsSnapshot({
+          grouped: true,
+          totalRows: 1,
+          groups: [{ groupKey: key, subgroupKey: null, totalRows: 1 }],
+          commitSeq: revision,
+          projection: createBoardSnapshot(createBoard(), revision, "view-primary", true, revision)
+            .projection,
+        });
+      let reads = 0;
+      const registry = createTestRegistry({
+        readViewGroups: async () => groups(reads === 0 ? groupKey : "done", reads === 0 ? 1 : 2),
+        readViewWindow: async () => {
+          reads += 1;
+          return reads === 1 ? windowWith(createBoardSnapshot(), groupKey) : await repair.promise;
+        },
+        subscribeBoardChanges: () => () => {},
+        getProjectionInvalidationRegistry: projection.getRegistry,
+      });
+      const store = registry.getStore("project-1");
+      if (presentationOverride) store.setPresentationOverride(presentationOverride);
+      const release = store.subscribe(() => {});
+      await waitForMicrotasks();
+
+      const done = { ...createPageSummary("Finished"), status: "done" as const, order: 0 };
+      projection.publish(pageUpserted(2, done));
+      await waitForMicrotasks();
+
+      const shownPages = () =>
+        store.getSnapshot().databaseView?.query.rows.map((row) => row.page.pageId);
+      expect(shownPages()).toEqual(["card-1"]);
+
+      await waitForProjectionRepair();
+      expect(reads).toBe(2);
+      repair.resolve(
+        windowWith(
+          createBoardSnapshot(createBoard("Finished"), 2, "view-primary", true, 2),
+          "done",
+        ),
+      );
+      await waitForMicrotasks();
+      expect(shownPages()).toEqual(["card-1"]);
+      expect(store.getSnapshot().databaseView?.query.rows[0]?.page.title).toBe("Finished");
+      release();
+    },
+  );
+
   test("does not replace a Property-sorted window with fractional order before repair", async () => {
     const projection = createProjectionHarness();
     const repair = createDeferred<DatabaseViewWindowSnapshot>();
@@ -2002,120 +2065,6 @@ describe("board store", () => {
 
     deferred.resolve({ ok: true });
     await pendingMutation;
-  });
-
-  test("keeps a generic Database View reorder projected through receipt refresh", async () => {
-    const initial = createTwoPageBoardSnapshot();
-    const canonical = createTwoPageBoardSnapshot(["card-2", "card-1"], 2);
-    const remote = createDeferred<{
-      readonly storeEpoch: string;
-      readonly commitSeq: number;
-    }>();
-    const refreshed = createDeferred<DatabaseViewWindowSnapshot>();
-    let readCount = 0;
-    const registry = createTestRegistry({
-      readViewWindow: async () => {
-        readCount += 1;
-        return readCount === 1 ? initial : await refreshed.promise;
-      },
-      subscribeBoardChanges: () => () => {},
-    });
-    const store = registry.getStore("default");
-    await store.fetchBoard();
-    const reorder = (model: NonNullable<ReturnType<typeof store.getSnapshot>["databaseView"]>) => {
-      const rows = [...model.query.rows].sort((left, right) =>
-        left.page.pageId === "card-2" ? -1 : right.page.pageId === "card-2" ? 1 : 0,
-      );
-      if (rows.every((row, index) => row === model.query.rows[index])) return model;
-      return { ...model, query: { ...model.query, rows } };
-    };
-
-    const mutation = store.runOptimisticDatabaseViewMutation({
-      kind: "database:position-many",
-      conflictKeys: ["card:card-2:position"],
-      apply: reorder,
-      remoteLane: "database-view:placement",
-      runRemote: async (canonicalModel) => {
-        expect(canonicalModel.query.rows.map((row) => row.page.pageId)).toEqual([
-          "card-1",
-          "card-2",
-        ]);
-        return await remote.promise;
-      },
-      getCommitCursor: (receipt) => receipt,
-    });
-    const visibleOrder = () =>
-      store.getSnapshot().databaseView?.query.rows.map((row) => row.page.pageId);
-    expect(visibleOrder()).toEqual(["card-2", "card-1"]);
-
-    remote.resolve({ storeEpoch: "epoch-1", commitSeq: 2 });
-    await waitForMicrotasks();
-    expect(readCount).toBe(2);
-    expect(visibleOrder()).toEqual(["card-2", "card-1"]);
-
-    refreshed.resolve(canonical);
-    expect((await mutation).ok).toBe(true);
-    expect(visibleOrder()).toEqual(["card-2", "card-1"]);
-  });
-
-  test("keeps published rules visible while personal state hands off to canonical authority", async () => {
-    const initial = createTwoPageBoardSnapshot();
-    const rules = { ...initial.query.view.config.rules, sorts: [] };
-    const canonicalBase = createTwoPageBoardSnapshot(["card-1", "card-2"], 2);
-    const canonical: DatabaseViewWindowSnapshot = {
-      ...canonicalBase,
-      query: {
-        ...canonicalBase.query,
-        view: {
-          ...canonicalBase.query.view,
-          config: { ...canonicalBase.query.view.config, rules },
-        },
-      },
-      view: {
-        ...canonicalBase.view,
-        config: { ...canonicalBase.view.config, rules } as never,
-      },
-    };
-    const remote = createDeferred<{
-      readonly storeEpoch: string;
-      readonly commitSeq: number;
-    }>();
-    const refreshed = createDeferred<DatabaseViewWindowSnapshot>();
-    let readCount = 0;
-    const registry = createTestRegistry({
-      readViewWindow: async () => {
-        readCount += 1;
-        return readCount === 1 ? initial : await refreshed.promise;
-      },
-      subscribeBoardChanges: () => () => {},
-    });
-    const store = registry.getStore("default");
-    store.setRulesOverride({ sorts: rules.sorts });
-    await store.fetchBoard();
-
-    const mutation = store.runOptimisticDatabaseViewMutation({
-      kind: "database:view:rules:publish",
-      conflictKeys: ["database-view:definition:rules"],
-      apply: (model) => withPublishedDatabaseViewDefinition(model, { rules }),
-      runRemote: async () => await remote.promise,
-      getCommitCursor: (receipt) => receipt,
-    });
-    const visibleRules = () => store.getSnapshot().databaseView?.query.view.config.rules;
-    expect(visibleRules()).toEqual(rules);
-
-    // Core may publish the personal-preference clear before the canonical View
-    // refresh arrives. The receipt-fenced definition patch owns this gap.
-    store.setRulesOverride(null);
-    expect(visibleRules()).toEqual(rules);
-
-    remote.resolve({ storeEpoch: "epoch-1", commitSeq: 2 });
-    await waitForMicrotasks();
-    expect(readCount).toBe(2);
-    expect(visibleRules()).toEqual(rules);
-
-    refreshed.resolve(canonical);
-    expect((await mutation).ok).toBe(true);
-    expect(visibleRules()).toEqual(rules);
   });
 
   test("ignores no-op local overlays", async () => {
@@ -3375,7 +3324,7 @@ describe("board store", () => {
     unsubscribeAgain();
   });
 
-  test("invalidates an inactive retained Board only after a matching effect", async () => {
+  test("keeps an outdated retained Board on screen until its replacement arrives", async () => {
     const projection = createProjectionHarness();
     let readCount = 0;
     const registry = createTestRegistry({
@@ -3402,8 +3351,9 @@ describe("board store", () => {
     await waitForMicrotasks();
 
     expect(readCount).toBe(1);
-    expect(store.getSnapshot().board).toBe(null);
+    expect(store.getSnapshot().pageIndex.get("card-1")?.title).toBe("Warm");
     const unsubscribeAgain = store.subscribe(() => {});
+    expect(store.getSnapshot().pageIndex.get("card-1")?.title).toBe("Warm");
     await waitForMicrotasks();
     expect(readCount).toBe(2);
     expect(store.getSnapshot().pageIndex.get("card-1")?.title).toBe("Repaired");

@@ -29,6 +29,7 @@ import type {
 import { upgradeDatabaseViewConfigV2 } from "../../shared/database-view-presentation";
 import { compileDatabaseViewOperationProjection as compile } from "./database-view-operation-projection";
 import { DatabaseViewPresentationStore } from "./database-view-presentation";
+import { LocalDatabaseEdits, type LocalDatabaseEdit } from "./local-database-edits";
 import type { DatabaseViewMutationReceipt } from "./database-view-row-mutations";
 import type { ProjectionRegistration } from "./projection-invalidation-registry";
 
@@ -740,6 +741,54 @@ describe("database view drag operations", () => {
       }
     });
 
+    test("a card moved to another column stays there when it is then moved within it", () => {
+      const canonical = {
+        ...model,
+        query: {
+          ...model.query,
+          view: {
+            ...model.query.view,
+            config: {
+              ...model.query.view.config,
+              presentation: { ...model.query.view.config.presentation, subgroup: null },
+            },
+          },
+          rows: model.query.rows.map((item) => ({ ...item, effectiveSubgroupKey: null })),
+        },
+      };
+      const owner = new DatabaseViewPresentationStore(
+        canonical,
+        () => ({ register: () => () => undefined }),
+        new LocalDatabaseEdits(),
+      );
+      const detach = owner.attach();
+      const drop = (
+        operationId: string,
+        beforePageId: string,
+        propertyValues: readonly { propertyId: typeof statusId; value: string }[],
+      ) =>
+        owner.present(
+          {
+            operationId,
+            storeEpoch: canonical.storeEpoch,
+            change: { kind: "write", operations: [], fields: [] },
+          },
+          compileDatabaseViewBoardDropProjection(canonical, {
+            pageIds: ["page-1"],
+            fallbackRows: [canonical.query.rows[0]!],
+            target: { groupKey: "o_DONE0001", subgroupKey: null, beforePageId },
+            propertyValues,
+          }),
+        );
+      drop("into-done", "page-2", [{ propertyId: statusId, value: "o_DONE0001" }]);
+      drop("within-done", "page-3", []);
+      const { rows } = owner.project(canonical).model.query;
+      expect(rows.map((item) => item.page.pageId)).toEqual(["page-2", "page-1", "page-3"]);
+      expect(rows[1]!.values[statusId]!.value).toBe("o_DONE0001");
+      expect(rows[1]!.effectiveGroupKey).toBe("o_DONE0001");
+      detach();
+    });
+
     test("yields a later Page value without dropping other values or Pages in the same drop", () => {
       const canonical = prioritySortedModel();
       const projection = {
@@ -1014,12 +1063,64 @@ describe("database view drag operations", () => {
         },
       },
     };
-    const pageIds = (operations: readonly DatabaseApplyOperationV2[]) =>
-      compile(filtered, operations)
-        .apply(filtered)
-        .query.rows.map((row) => row.page.pageId);
-    expect(pageIds([select("page-1", statusId, "o_DONE0001")])).not.toContain("page-1");
-    expect(pageIds([select("page-2", priorityId, "o_HIGH0001")])).toContain("page-2");
+    // A filter only this person applies counts as much as one saved in the View.
+    const personallyFiltered = withEffectiveDatabaseView(model, {
+      layout: "board",
+      ...filtered.query.view.config,
+    });
+    for (const view of [filtered, personallyFiltered]) {
+      const pageIds = (operations: readonly DatabaseApplyOperationV2[]) =>
+        compile(view, operations)
+          .apply(view)
+          .query.rows.map((row) => row.page.pageId);
+      expect(pageIds([select("page-1", statusId, "o_DONE0001")])).not.toContain("page-1");
+      expect(pageIds([select("page-2", priorityId, "o_HIGH0001")])).toContain("page-2");
+    }
+  });
+
+  test("shows an option created or deleted by the same edit on the Pages it touches", () => {
+    const optionId = parseDataSourceOptionId({ propertyId: statusId, value: "o_REVIEW01" });
+    const statuses = (operations: readonly DatabaseApplyOperationV2[]) => {
+      const projection = compile(model, operations);
+      expect(projection.presents).toBe(true);
+      return projection
+        .apply(model)
+        .query.rows.map((row) => [row.page.pageId, row.values[statusId]?.value]);
+    };
+    const option = { dataSourceId, propertyId: statusId, expectedPropertyRevision: 1 };
+    expect(
+      statuses([
+        { kind: "put_option", ...option, optionId, name: "Review" },
+        {
+          kind: "edit_property_values",
+          edits: [
+            {
+              pageId: "page-1",
+              dataSourceId,
+              propertyId: statusId,
+              edit: {
+                kind: "replace",
+                expectedValueRevision: 2,
+                value: { kind: "select", optionId },
+              },
+            },
+          ],
+        },
+      ]),
+    ).toContainEqual(["page-1", "o_REVIEW01"]);
+    expect(
+      statuses([
+        {
+          kind: "delete_option_and_clear_values",
+          ...option,
+          optionId: parseDataSourceOptionId({ propertyId: statusId, value: "o_DONE0001" }),
+        },
+      ]),
+    ).toEqual([
+      ["page-1", "o_DOING001"],
+      ["page-2", null],
+      ["page-3", null],
+    ]);
   });
 });
 
@@ -1181,29 +1282,54 @@ describe("database view operation projection", () => {
   });
 
   describe("Database View presentation owner", () => {
+    type Send = (
+      operations: readonly DatabaseApplyOperationV2[],
+    ) => Promise<DatabaseViewMutationReceipt>;
+    /** One mounted View and the ledger its edits go through. */
+    const mount = (
+      canonical: DatabaseViewRenderModel,
+      register: (registration: ProjectionRegistration) => () => void = () => () => undefined,
+    ) => {
+      const edits = new LocalDatabaseEdits();
+      const owner = new DatabaseViewPresentationStore(canonical, () => ({ register }), edits);
+      const detach = owner.attach();
+      const submit = (
+        operationId: string,
+        operations: readonly DatabaseApplyOperationV2[],
+        send: Send,
+        projection?: ReturnType<typeof compile>,
+      ) => {
+        const edit: LocalDatabaseEdit = {
+          operationId,
+          storeEpoch: canonical.storeEpoch,
+          change: { kind: "write", operations, fields: [] },
+        };
+        owner.present(edit, projection);
+        return edits.submit(edit, {
+          send: (writes) => send(writes.operations),
+          receiptOf: (committed) => committed,
+          isUnconfirmed: () => true,
+        });
+      };
+      return { edits, owner, detach, submit };
+    };
     test("retains pending Page invalidation dependencies after they leave the canonical window", async () => {
       const canonical = {
         ...model(),
       };
       const registrations: ProjectionRegistration[] = [];
-      const owner = new DatabaseViewPresentationStore(canonical, () => ({
-        register: (registration) => {
-          registrations.push(registration);
-          return () => undefined;
-        },
-      }));
-      const detach = owner.attach();
+      const { edits, owner, detach, submit } = mount(canonical, (registration) => {
+        registrations.push(registration);
+        return () => undefined;
+      });
       await expect(
-        owner.submit(
-          { model: canonical, operations: [valueEdit()], operationId: "uncertain-page" },
-          async () => {
-            throw new Error("Disconnected");
-          },
-        ),
+        submit("uncertain-page", [valueEdit()], async () => {
+          throw new Error("Disconnected");
+        }),
       ).rejects.toThrow("Disconnected");
       owner.update({ ...canonical, query: { ...canonical.query, rows: [] } });
       expect(registrations[0]!.getDependencies().pageIds).toContain("a");
-      owner.discard("uncertain-page");
+      edits.forsake("uncertain-page");
       expect(registrations[0]!.getDependencies().pageIds).toEqual([]);
       detach();
     });
@@ -1221,10 +1347,7 @@ describe("database view operation projection", () => {
           ],
         },
       };
-      const owner = new DatabaseViewPresentationStore(canonical, () => ({
-        register: () => () => undefined,
-      }));
-      const detach = owner.attach();
+      const { owner, detach, submit } = mount(canonical);
       const first = valueEdit();
       const second: DatabaseApplyOperationV2 = {
         kind: "edit_property_values",
@@ -1241,14 +1364,8 @@ describe("database view operation projection", () => {
           },
         ],
       };
-      await owner.submit(
-        { model: canonical, operations: [first], operationId: "score" },
-        async () => receipt("score"),
-      );
-      await owner.submit(
-        { model: canonical, operations: [second], operationId: "other-score" },
-        async () => receipt("other-score", 6),
-      );
+      await submit("score", [first], async () => receipt("score"));
+      await submit("other-score", [second], async () => receipt("other-score", 6));
       const projected = owner.project(canonical).model.query.rows[0]!;
       expect(projected.values[propertyId]!.value).toBe(12);
       expect(projected.values[secondPropertyId]!.value).toBe(50);
@@ -1256,12 +1373,131 @@ describe("database view operation projection", () => {
       detach();
     });
 
+    test("keeps the rest of a batch on screen when one of its Pages is edited again", async () => {
+      const canonical = model();
+      const { owner, detach, submit } = mount(canonical);
+      const committed = (operationId: string, revision: number, pageIds: readonly string[]) => ({
+        ...receipt(operationId, 3 + revision),
+        committedRevisions: Object.fromEntries(
+          pageIds.map((pageId) => [`value:${dataSourceId}:${pageId}:${propertyId}`, revision]),
+        ),
+      });
+      const scores = (value: DatabaseViewRenderModel) =>
+        value.query.rows.map((item) => item.values[propertyId]!.value);
+      const read = (values: readonly (readonly [string, number, number])[], commitSeq: number) =>
+        values.reduce(
+          (current, [pageId, value, revision]) =>
+            withRow(current, pageId, (item) => ({
+              ...item,
+              values: { [propertyId]: { ...item.values[propertyId]!, value, revision } },
+            })),
+          { ...canonical, commitSeq },
+        );
+      await submit("batch", [valueEdit("a"), valueEdit("b"), valueEdit("c")], async () =>
+        committed("batch", 2, ["a", "b", "c"]),
+      );
+      let answer!: () => void;
+      const again = submit("again", [valueEdit("a", 50)], async () => {
+        await new Promise<void>((resolve) => (answer = resolve));
+        return committed("again", 3, ["a"]);
+      });
+      expect(scores(owner.project(canonical).model)).toEqual([50, 12, 12, 3]);
+
+      // Core's read of the batch retires it and leaves the later edit on top.
+      const batch = read(
+        [
+          ["a", 12, 2],
+          ["b", 12, 2],
+          ["c", 12, 2],
+        ],
+        5,
+      );
+      owner.update(batch);
+      const covered = owner.project(batch);
+      expect(scores(covered.model)).toEqual([50, 12, 12, 3]);
+      owner.markRendered(covered.renderToken!);
+      expect(owner.getActivity()).toMatchObject({ acknowledged: 0, pending: 1 });
+
+      await vi.waitFor(() => expect(answer).toBeTypeOf("function"));
+      answer();
+      await again;
+      const both = withRow(batch, "a", (item) => ({
+        ...item,
+        values: { [propertyId]: { ...item.values[propertyId]!, value: 50, revision: 3 } },
+      }));
+      owner.update({ ...both, commitSeq: 6 });
+      owner.markRendered(owner.project({ ...both, commitSeq: 6 }).renderToken!);
+      expect(owner.getActivity()).toMatchObject({ acknowledged: 0, pending: 0 });
+      detach();
+    });
+
+    test("adds up tags added one after another", () => {
+      const original = model();
+      const canonical: DatabaseViewRenderModel = {
+        ...original,
+        query: {
+          ...original.query,
+          properties: original.query.properties.map((property) => ({
+            ...property,
+            ...testPropertySemantics("multi_select"),
+            valueType: "multi_select" as const,
+            config: {
+              options: [
+                { id: "o_TAGX0001", name: "X" },
+                { id: "o_TAGY0001", name: "Y" },
+              ],
+            },
+          })),
+          rows: original.query.rows.map((item) => ({
+            ...item,
+            values: {
+              [propertyId]: { propertyId, valueType: "multi_select", value: [], revision: 1 },
+            },
+          })),
+        },
+      };
+      const { edits, owner, detach } = mount(canonical);
+      const tag = (operationId: string, optionId: string) =>
+        edits.begin({
+          operationId,
+          storeEpoch: canonical.storeEpoch,
+          change: {
+            kind: "write",
+            fields: [],
+            operations: [
+              {
+                kind: "edit_property_values",
+                edits: [
+                  {
+                    pageId: "a",
+                    dataSourceId,
+                    propertyId,
+                    edit: {
+                      kind: "patch_set",
+                      delta: {
+                        kind: "multi_select",
+                        addOptionIds: [parseDataSourceOptionId({ propertyId, value: optionId })],
+                        removeOptionIds: [],
+                      },
+                    },
+                  },
+                ],
+              },
+            ],
+          },
+        });
+      tag("x", "o_TAGX0001");
+      tag("y", "o_TAGY0001");
+      expect(owner.project(canonical).model.query.rows[0]!.values[propertyId]!.value).toEqual([
+        "o_TAGX0001",
+        "o_TAGY0001",
+      ]);
+      detach();
+    });
+
     test("returns durable acknowledgement before repair, retaining intent through exact rendered handoff", async () => {
       const canonical = model();
-      const owner = new DatabaseViewPresentationStore(canonical, () => ({
-        register: () => () => undefined,
-      }));
-      const detach = owner.attach();
+      const { owner, detach, submit } = mount(canonical);
       let finishRepair!: () => void;
       owner.update(
         canonical,
@@ -1272,9 +1508,7 @@ describe("database view operation projection", () => {
       );
       const operations = [valueEdit()];
       await expect(
-        owner.submit({ model: canonical, operations, operationId: "first" }, async () =>
-          receipt("first"),
-        ),
+        submit("first", operations, async () => receipt("first")),
       ).resolves.toMatchObject({ commitSeq: 5 });
       expect(owner.project(canonical).model.query.rows[0]?.values[propertyId]?.value).toBe(12);
       expect(owner.getActivity()).toEqual({
@@ -1298,22 +1532,20 @@ describe("database view operation projection", () => {
 
     test("keeps unknown intent and its original semantic proof during exact-identity retry", async () => {
       const canonical = model();
-      const owner = new DatabaseViewPresentationStore(canonical, () => ({
-        register: () => () => undefined,
-      }));
-      const detach = owner.attach();
-      const request = { model: canonical, operations: [valueEdit()], operationId: "uncertain" };
+      const { owner, detach, submit } = mount(canonical);
+      const operations = [valueEdit()];
       await expect(
-        owner.submit(request, async () => {
+        submit("uncertain", operations, async () => {
           throw new Error("Connection interrupted");
         }),
       ).rejects.toThrow("Connection interrupted");
       expect(owner.getActivity().unknown).toBe(1);
       expect(owner.project(canonical).model.query.rows[0]?.values[propertyId]?.value).toBe(12);
-      const matching = { ...compile(canonical, request.operations).apply(canonical), commitSeq: 5 };
+      const matching = { ...compile(canonical, operations).apply(canonical), commitSeq: 5 };
       owner.update(matching);
-      await owner.submit(
-        request,
+      await submit(
+        "uncertain",
+        operations,
         async () => receipt("uncertain"),
         compile(canonical, [valueEdit("a", 99)]),
       );
@@ -1327,15 +1559,9 @@ describe("database view operation projection", () => {
 
     test("pending-only edits require a new canonical read, not an unrelated high cursor", async () => {
       const canonical = { ...model(), commitSeq: 9 };
-      const owner = new DatabaseViewPresentationStore(canonical, () => ({
-        register: () => () => undefined,
-      }));
-      const detach = owner.attach();
+      const { owner, detach, submit } = mount(canonical);
       owner.update(canonical, undefined, canonical, 3);
-      await owner.submit(
-        { model: canonical, operations: [move()], operationId: "pending" },
-        async () => receipt("pending", 8),
-      );
+      await submit("pending", [move()], async () => receipt("pending", 8));
       expect(owner.project(canonical).renderToken).toBeNull();
       owner.update(canonical, undefined, canonical, 4);
       expect(owner.project(canonical).renderToken).not.toBeNull();
@@ -1344,15 +1570,11 @@ describe("database view operation projection", () => {
 
     test("chains rapid edits of one value through this owner's own receipts only", async () => {
       const canonical = model();
-      const owner = new DatabaseViewPresentationStore(canonical, () => ({
-        register: () => () => undefined,
-      }));
-      const detach = owner.attach();
+      const { detach, submit } = mount(canonical);
       const expected: (number | undefined)[] = [];
       const commitAt =
         (operationId: string, revision: number) =>
-        async (input: { readonly operations: readonly DatabaseApplyOperationV2[] }) => {
-          const [operation] = input.operations;
+        async ([operation]: readonly DatabaseApplyOperationV2[]) => {
           const edit = operation?.kind === "edit_property_values" ? operation.edits[0]?.edit : null;
           expected.push(
             edit && "expectedValueRevision" in edit ? edit.expectedValueRevision : undefined,
@@ -1364,14 +1586,8 @@ describe("database view operation projection", () => {
         };
       // Each edit was built from the presented value, whose revision trails
       // this owner's own acknowledged write.
-      await owner.submit(
-        { model: canonical, operations: [valueEdit("a", 12)], operationId: "first" },
-        commitAt("first", 2),
-      );
-      await owner.submit(
-        { model: canonical, operations: [valueEdit("a", 13)], operationId: "second" },
-        commitAt("second", 3),
-      );
+      await submit("first", [valueEdit("a", 12)], commitAt("first", 2));
+      await submit("second", [valueEdit("a", 13)], commitAt("second", 3));
       // An edit built over someone else's newer revision keeps Core's fence.
       const foreign: DatabaseApplyOperationV2 = {
         kind: "edit_property_values",
@@ -1388,23 +1604,17 @@ describe("database view operation projection", () => {
           },
         ],
       };
-      await owner.submit(
-        { model: canonical, operations: [foreign], operationId: "foreign" },
-        commitAt("foreign", 8),
-      );
+      await submit("foreign", [foreign], commitAt("foreign", 8));
       expect(expected).toEqual([1, 2, 7]);
       detach();
     });
 
     test("detachment retires presentation only and a retained history Adapter can still submit", async () => {
       const canonical = model();
-      const owner = new DatabaseViewPresentationStore(canonical, () => ({
-        register: () => () => undefined,
-      }));
-      const detach = owner.attach();
-      const request = { model: canonical, operations: [valueEdit()], operationId: "detached" };
+      const { owner, detach, submit } = mount(canonical);
+      const operations = [valueEdit()];
       await expect(
-        owner.submit(request, async () => {
+        submit("detached", operations, async () => {
           throw new Error("Offline");
         }),
       ).rejects.toThrow("Offline");
@@ -1416,8 +1626,8 @@ describe("database view operation projection", () => {
         awaitingView: 0,
       });
       const transport = vi.fn(async () => receipt("detached"));
-      await owner.submit(request, transport);
-      expect(transport).toHaveBeenCalledWith(request);
+      await submit("detached", operations, transport);
+      expect(transport).toHaveBeenCalledWith(operations);
       expect(owner.hasWork()).toBe(false);
     });
   });
@@ -1549,7 +1759,6 @@ describe("database view operation projection", () => {
       const projected = plan.apply(canonical);
       expect(order(projected)).toEqual(["c", "a", "b", "d"]);
       expect(plan.apply(projected)).toBe(projected);
-      expect(plan.conflictKeys).toContain(`view-order:${viewId}`);
     });
 
     test("uses authoritative before-values and before-runs for reverse edits", () => {

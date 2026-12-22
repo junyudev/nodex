@@ -52,7 +52,7 @@ import { resolveDatabaseViewPresentationActivity } from "@/lib/database-view-pre
 import { useWorkbenchDatabaseViewPresentation } from "@/lib/use-workbench-database-view-presentation";
 import type { WorkbenchDatabaseViewPresentationRegistration } from "@/lib/workbench-database-view-presentation";
 import { useWorkbenchProfilePreferences } from "@/lib/use-workbench-profile-preferences";
-import { commitDatabaseViewOperations } from "@/lib/database-view-row-mutations";
+import { publishDatabaseView, publishPersonalDatabaseView } from "@/lib/database-view-publication";
 import {
   duplicateDatabaseViewOperation,
   reorderDatabaseViewOperation,
@@ -72,6 +72,7 @@ import {
   unregisterPageCreateTarget,
 } from "@/lib/page-create-target-registry";
 import { requestPageCreate } from "@/lib/page-create-workflow";
+import { deletePage } from "@/lib/page-delete-command";
 import { toast } from "@/components/ui/toast";
 import { isWorkflowStatus } from "../../../shared/workflow-status";
 import {
@@ -141,6 +142,8 @@ function DatabaseViewTabBody({
   canonicalModel,
   canonicalReadGeneration,
   effectivePresentation,
+  rowsPresentation,
+  onRetryRows,
   groupPagination,
   onLoadMoreGroup,
   activeSearchQuery,
@@ -167,6 +170,8 @@ function DatabaseViewTabBody({
   readonly canonicalModel?: DatabaseViewRenderModel;
   readonly canonicalReadGeneration?: number;
   readonly effectivePresentation?: EffectiveDatabaseView;
+  readonly rowsPresentation?: EffectiveDatabaseView;
+  readonly onRetryRows?: () => void;
   readonly groupPagination?: ReadonlyMap<string, ColumnPaginationState>;
   readonly onLoadMoreGroup?: (scopeKey: string) => Promise<void> | void;
   readonly activeSearchQuery: string;
@@ -252,6 +257,8 @@ function DatabaseViewTabBody({
               canonicalModel={canonicalModel}
               canonicalReadGeneration={canonicalReadGeneration}
               effectivePresentation={presentation}
+              rowsPresentation={rowsPresentation}
+              onRetryRows={onRetryRows}
               groupPagination={groupPagination}
               onLoadMoreGroup={onLoadMoreGroup}
               searchQuery={activeSearchQuery}
@@ -340,7 +347,6 @@ export function DbViewSessionTab({
   const runtime = useBoard({
     projectId,
     databaseViewId,
-    sessionId: listClientSessionId,
     presentationOverride,
     rulesOverride,
     presentationOverrideReady: !personalPreference.loading,
@@ -350,6 +356,7 @@ export function DbViewSessionTab({
   const settings = useDatabaseSettingsRuntime({
     projectId,
     databaseId: databaseView?.databaseId ?? null,
+    dataSourceId: databaseView?.dataSourceId ?? null,
     activeViewId: String(databaseViewId),
   });
   const mutationHistory = useDatabaseViewMutationHistory(databaseView);
@@ -439,6 +446,21 @@ export function DbViewSessionTab({
         : null,
     [databaseView, presentationCapabilities, presentationOverride, rulesOverride],
   );
+  const { rowsRead } = runtime;
+  const rowsPresentation = useMemo(
+    () =>
+      rowsRead
+        ? resolveEffectiveDatabaseView(
+            "board",
+            rowsRead.config.presentation,
+            rowsRead.preferencesOverride?.presentationOverride,
+            presentationCapabilities,
+            rowsRead.config.rules,
+            rowsRead.preferencesOverride?.rulesOverride,
+          )
+        : undefined,
+    [presentationCapabilities, rowsRead],
+  );
   const effectivePresentation = useMemo(() => {
     if (
       !resolvedEffectivePresentation ||
@@ -477,11 +499,10 @@ export function DbViewSessionTab({
             panelTabId: tab.id,
             project: currentProject,
             databaseView,
-            board: runtime.board,
             clientSessionId: listClientSessionId,
           })
         : null,
-    [currentProject, databaseView, listClientSessionId, runtime.board, surfaceId, tab.id],
+    [currentProject, databaseView, listClientSessionId, surfaceId, tab.id],
   );
   useEffect(() => {
     if (!listPageCreateTarget) {
@@ -558,7 +579,6 @@ export function DbViewSessionTab({
       setRulePublishError(null);
       await runWithCleanup(
         async () => {
-          const currentPreferences = await personalPreference.flushPreferences();
           const publishFilters = scope === "filters" || scope === "all";
           const publishSorts = scope === "sorts" || scope === "all";
           const durableRules = databaseView.query.view.config.rules;
@@ -571,61 +591,22 @@ export function DbViewSessionTab({
               : durableRules.advancedFilter,
             sorts: publishSorts ? effectivePresentation.rules.sorts : durableRules.sorts,
           };
-          const remainingRulesOverride = clearDatabaseViewRulesOverrideScope(
-            currentPreferences.rulesOverride,
-            scope,
-          );
-          const receipt = await runtime.publishDatabaseViewDefinition({
-            kind: "rules",
-            patch: { rules: nextRules },
-            commit: async (canonicalModel, operationId) => {
-              const committed = await commitDatabaseViewOperations({
-                model: canonicalModel,
-                operationId,
-                operations: [
-                  {
-                    kind: "put_view",
-                    databaseId: canonicalModel.databaseId,
-                    dataSourceId: canonicalModel.dataSourceId,
-                    viewId: canonicalModel.databaseViewId,
-                    expectedRevision: canonicalModel.query.view.revision,
-                    name: canonicalModel.query.view.name,
-                    layout: canonicalModel.query.view.layout,
-                    config: { ...canonicalModel.query.view.config, rules: nextRules },
-                    isDefault: canonicalModel.query.view.isDefault,
-                  },
-                  {
-                    kind: "put_view_personal_preferences",
-                    viewId: canonicalModel.databaseViewId,
-                    expectedRevision: currentPreferences.revision,
-                    rulesOverride: remainingRulesOverride ?? {},
-                    presentationOverride: currentPreferences.presentationOverride,
-                  },
-                ],
-              });
-              if (!committed)
-                throw new Error(
-                  getIntl().formatMessage({
-                    id: "workbench.workbenchDbViewPanel.rulesNoPublication",
-                    defaultMessage: "The View rules no longer require publication",
-                  }),
-                );
-              return committed;
+          const committed = await publishPersonalDatabaseView(
+            databaseView,
+            { rules: nextRules },
+            async () => {
+              const current = await personalPreference.flushPreferences();
+              return {
+                ...current,
+                rulesOverride:
+                  clearDatabaseViewRulesOverrideScope(current.rulesOverride, scope) ?? {},
+              };
             },
-          });
-          const preferenceRevision =
-            Object.entries(receipt.committedRevisions).find(
-              ([key]) =>
-                key.startsWith("view_preferences:") &&
-                key.endsWith(`:${databaseView.databaseViewId}`),
-            )?.[1] ?? currentPreferences.revision;
-          runtime.setRulesOverride(remainingRulesOverride);
-          personalPreference.acceptPreferencesCommitted({
-            rulesOverride: remainingRulesOverride,
-            presentationOverride: currentPreferences.presentationOverride,
-            revision: preferenceRevision,
-            commitSeq: receipt.commitSeq,
-          });
+          );
+          runtime.setRulesOverride(
+            clearDatabaseViewRulesOverrideScope(committed.rulesOverride, scope),
+          );
+          personalPreference.acceptPreferencesCommitted(committed);
         },
         {
           cleanup: () => {
@@ -671,64 +652,19 @@ export function DbViewSessionTab({
     setPublishingPresentation(true);
     await runWithCleanup(
       async () => {
-        const currentPresentation = await personalPreference.flushPreferences();
-        const receipt = await runtime.publishDatabaseViewDefinition({
-          kind: "presentation",
-          patch: {
+        const committed = await publishPersonalDatabaseView(
+          databaseView,
+          {
             layout: effectivePresentation.layout,
             presentation: effectivePresentation.presentation,
           },
-          commit: async (canonicalModel, operationId) => {
-            const committed = await commitDatabaseViewOperations({
-              model: canonicalModel,
-              operationId,
-              operations: [
-                {
-                  kind: "put_view",
-                  databaseId: canonicalModel.databaseId,
-                  dataSourceId: canonicalModel.dataSourceId,
-                  viewId: canonicalModel.databaseViewId,
-                  expectedRevision: canonicalModel.query.view.revision,
-                  name: canonicalModel.query.view.name,
-                  layout: effectivePresentation.layout,
-                  config: {
-                    ...canonicalModel.query.view.config,
-                    presentation: effectivePresentation.presentation,
-                  },
-                  isDefault: canonicalModel.query.view.isDefault,
-                },
-                {
-                  kind: "put_view_personal_preferences",
-                  viewId: canonicalModel.databaseViewId,
-                  expectedRevision: currentPresentation.revision,
-                  rulesOverride: currentPresentation.rulesOverride,
-                  presentationOverride: {},
-                },
-              ],
-            });
-            if (!committed)
-              throw new Error(
-                getIntl().formatMessage({
-                  id: "workbench.workbenchDbViewPanel.presentationNoPublication",
-                  defaultMessage: "The View presentation no longer requires publication",
-                }),
-              );
-            return committed;
-          },
-        });
-        const preferenceRevision =
-          Object.entries(receipt.committedRevisions).find(
-            ([key]) =>
-              key.startsWith("view_preferences:") &&
-              key.endsWith(`:${databaseView.databaseViewId}`),
-          )?.[1] ?? currentPresentation.revision;
+          async () => ({
+            ...(await personalPreference.flushPreferences()),
+            presentationOverride: {},
+          }),
+        );
         runtime.setPresentationOverride(null);
-        personalPreference.acceptPreferencesCommitted({
-          rulesOverride: currentPresentation.rulesOverride,
-          presentationOverride: null,
-          revision: preferenceRevision,
-          commitSeq: receipt.commitSeq,
-        });
+        personalPreference.acceptPreferencesCommitted(committed);
       },
       {
         cleanup: () => {
@@ -746,44 +682,11 @@ export function DbViewSessionTab({
             defaultMessage: "The Database View is not loaded",
           }),
         );
-      await runtime.publishDatabaseViewDefinition({
-        kind: "conditional-colors",
-        patch: { conditionalColors },
-        commit: async (canonicalModel, operationId) => {
-          const presentation = {
-            ...canonicalModel.query.view.config.presentation,
-            conditionalColors,
-          };
-          const committed = await commitDatabaseViewOperations({
-            model: canonicalModel,
-            operationId,
-            operations: [
-              {
-                kind: "put_view",
-                databaseId: canonicalModel.databaseId,
-                dataSourceId: canonicalModel.dataSourceId,
-                viewId: canonicalModel.databaseViewId,
-                expectedRevision: canonicalModel.query.view.revision,
-                name: canonicalModel.query.view.name,
-                layout: canonicalModel.query.view.layout,
-                config: { ...canonicalModel.query.view.config, presentation },
-                isDefault: canonicalModel.query.view.isDefault,
-              },
-            ],
-          });
-          if (!committed) {
-            throw new Error(
-              getIntl().formatMessage({
-                id: "workbench.workbenchDbViewPanel.conditionalColorsNoPublication",
-                defaultMessage: "The conditional colors no longer require publication",
-              }),
-            );
-          }
-          return committed;
-        },
+      await publishDatabaseView(databaseView, {
+        presentation: { ...databaseView.query.view.config.presentation, conditionalColors },
       });
     },
-    [databaseView, runtime],
+    [databaseView],
   );
   const previewConditionalColors = useCallback(
     (rules: readonly DatabaseViewConditionalColorRule[] | null) => {
@@ -901,7 +804,6 @@ export function DbViewSessionTab({
           defaultMessage: "Data source",
         }),
       displayMode: tabDisplayMode,
-      busy: settings.pendingKey !== null,
       canDelete: activeViews.length > 1,
       onRename: () => openTargetViewSettings(view, true),
       onEdit: () => openTargetViewSettings(view),
@@ -947,8 +849,7 @@ export function DbViewSessionTab({
       onDuplicate: async () => {
         const viewId = parseDatabaseViewId(createUuidV7());
         const next = await settings.mutate({
-          pendingKey: `duplicate-view:${view.viewId}`,
-          preferredViewId: viewId,
+          onError: toast.danger,
           buildOperations: (authority) => {
             const current = authority.database.views.find(
               (candidate) => candidate.lifecycle === "active" && candidate.viewId === view.viewId,
@@ -961,39 +862,20 @@ export function DbViewSessionTab({
         onSelectDatabaseView?.(duplicate.viewId, duplicate.name);
         openSettingsForView(duplicate.databaseId, duplicate.viewId);
         setViewNameFocusRequest((request) => request + 1);
-        void runtime.refresh();
       },
       onRequestDelete: () => setDeleteViewId(view.viewId),
       onDisplayModeChange: (mode) => setDatabaseViewTabDisplayMode(view.databaseId, mode),
     },
   }));
   const activeViewActionMenu = toolbarItems.find((item) => item.active)?.actionMenu;
-  const reorderViews = async (
-    movedViewId: string,
-    orderedViewIds: readonly string[],
-  ): Promise<boolean> => {
-    if (!settings.database || settings.pendingKey !== null) return false;
-    const operation = reorderDatabaseViewOperation(
-      settings.database.views,
-      movedViewId,
-      orderedViewIds,
-    );
-    if (!operation) return false;
-    const next = await settings.mutate({
-      pendingKey: `reorder-view:${movedViewId}`,
-      preferredViewId: databaseViewId,
-      buildOperations: (authority) => {
-        const current = reorderDatabaseViewOperation(
-          authority.database.views,
-          movedViewId,
-          orderedViewIds,
-        );
-        return current ? [current] : [];
+  const reorderViews = (movedViewId: string, orderedViewIds: readonly string[]): void => {
+    void settings.mutate({
+      onError: toast.danger,
+      buildOperations: ({ database }) => {
+        const operation = reorderDatabaseViewOperation(database.views, movedViewId, orderedViewIds);
+        return operation ? [operation] : [];
       },
     });
-    if (!next) return false;
-    void runtime.refresh();
-    return true;
   };
   const searchShortcutLabel =
     typeof navigator !== "undefined" && navigator.platform.toUpperCase().includes("MAC")
@@ -1004,10 +886,17 @@ export function DbViewSessionTab({
     ...(onOpenRelatedChat ? { openRelatedChat: onOpenRelatedChat } : {}),
     ...(onSendPageToChat ? { sendToChat: onSendPageToChat } : {}),
     currentChat,
-    deletePage: async ({ pageId }) => {
-      const deleted = await runtime.deletePage(undefined, pageId);
-      if (!deleted) throw new Error(`Page ${pageId} delete did not commit`);
-    },
+    ...(databaseView
+      ? {
+          deletePage: ({ pageId }) =>
+            deletePage({
+              projectId,
+              pageId,
+              storeEpoch: databaseView.storeEpoch,
+              clientSessionId: listClientSessionId,
+            }),
+        }
+      : {}),
   };
 
   return (
@@ -1130,6 +1019,8 @@ export function DbViewSessionTab({
             canonicalModel={runtime.canonicalDatabaseView ?? undefined}
             canonicalReadGeneration={runtime.canonicalReadGeneration}
             effectivePresentation={effectivePresentation}
+            rowsPresentation={rowsPresentation}
+            onRetryRows={runtime.error === null ? undefined : () => void runtime.refresh()}
             groupPagination={runtime.groupPagination}
             onLoadMoreGroup={runtime.loadMoreGroup}
             activeSearchQuery={searchQuery}
@@ -1162,7 +1053,6 @@ export function DbViewSessionTab({
                   onPublishPresentation={publishEffectivePresentation}
                   onPreviewConditionalColors={previewConditionalColors}
                   onPublishConditionalColors={publishConditionalColors}
-                  onProjectionCommitted={runtime.refresh}
                   onSelectView={(viewId, title) => onSelectDatabaseView?.(viewId, title)}
                   onPush={(route) =>
                     setSettingsRouteStack((current) =>
@@ -1223,19 +1113,19 @@ export function DbViewSessionTab({
       {deleteTarget ? (
         <DatabaseViewDeleteConfirmationDialog
           viewName={viewLabel(deleteTarget, intl)}
-          busy={settings.pendingKey !== null}
           onClose={() => setDeleteViewId(null)}
-          onConfirm={async () => {
+          onConfirm={() => {
             const target = deleteTarget;
-            if (activeViews.length <= 1) {
-              setDeleteViewId(null);
-              return;
-            }
-            const next = await settings.mutate({
-              pendingKey: `delete-view:${target.viewId}`,
-              preferredViewId: databaseViewId,
-              buildOperations: (authority) => {
-                const current = authority.database.views.find(
+            setDeleteViewId(null);
+            const remaining = activeViews.filter((view) => view.viewId !== target.viewId);
+            // Core makes the first remaining View the default when the default goes.
+            const next = remaining.find((view) => view.isDefault) ?? remaining[0];
+            if (!next) return;
+            if (target.viewId === databaseViewId) selectTargetView(next);
+            void settings.mutate({
+              onError: toast.danger,
+              buildOperations: ({ database }) => {
+                const current = database.views.find(
                   (view) => view.lifecycle === "active" && view.viewId === target.viewId,
                 );
                 return current
@@ -1250,10 +1140,6 @@ export function DbViewSessionTab({
                   : [];
               },
             });
-            if (!next) return;
-            setDeleteViewId(null);
-            onSelectDatabaseView?.(next.view.viewId, next.view.name);
-            void runtime.refresh();
           }}
         />
       ) : null}

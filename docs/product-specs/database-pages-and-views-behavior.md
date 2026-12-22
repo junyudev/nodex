@@ -256,11 +256,21 @@ the shared Filter and Sort settings together in one action without clearing an
 unrelated presentation override. `Save for everyone` publishes the effective
 Filter and Sort settings together in one action and clears both rule overrides
 only after the View revision compare-and-swap succeeds; a conflict retains the
-personal state. Publication keeps the effective rules visible until a
-receipt-fenced canonical View read materializes them, so clearing the personal
-patch never flashes the previous shared rules. The same seamless handoff
-applies when View presentation is published from the settings rail. Resetting
-View preferences does not expand collapsed groups.
+personal state. Publishing shows the shared result in the frame of the click and
+keeps it until a canonical View read covers the receipt, so clearing the personal
+patch never flashes the previous shared rules. The same applies when View
+presentation is published from the settings rail. A publication takes its turn at
+the click, so a rename or setting made right after it is saved after it rather
+than overwritten. Resetting View preferences does not expand collapsed groups.
+
+How a View looks applies at once: shown Properties, colors, and titles. Filters,
+sorting, grouping, completion, and hierarchy arrange rows, and only Core sees
+every Page, so the renderer never predicts their result. Until Core's rows for
+the new settings arrive, the current rows keep the groups and order they were
+read with, so a row never appears under a heading it does not belong to. The rows
+fade after a short delay and the surface reports itself busy; a quick answer
+shows no cue. If the read fails, the rows stay readable beside `Couldn’t apply the
+new View settings` and `Retry`.
 
 Filter and Sort authoring lives in one inline rule bar directly below the View
 tabs and toolbar. Its open state is a bounded Profile chrome preference per
@@ -420,8 +430,16 @@ preserves those deltas; a Store-epoch replacement rehydrates both personal
 authorities while retaining the last readable surface until the handover.
 Personal presentation persistence is optimistic and serialized: its background
 `saving` phase never disables, dims, or removes drag eligibility from settings
-controls. Initial hydration and an explicit durable publication are the only
-presentation phases that lock those controls.
+controls. Initial hydration is the only presentation phase that locks them.
+
+Changing a Database itself also shows in the frame of the gesture, in the settings
+rail and in every open Page, Board, and List of the window: renaming, reordering,
+converting, or deleting a View; renaming, reordering, deleting, or restoring a
+Property; every option change; Page layout; and conditional colors. Settings
+controls stay enabled while earlier changes save, and changes reach Core in the
+order they were made. A refused change disappears and says why. A change that
+loses a revision race is rebuilt once over the current definition. New and
+duplicated Views and Properties appear when Core has created them.
 
 Display Options derives valid group fields, intrinsic Page identity fields,
 finite empty groups, completion controls, and visible Properties from the active
@@ -583,7 +601,9 @@ retain their input boundaries.
 
 The content owner reserves each data gesture before asynchronous preparation and
 serializes its forward commands and inverses. Later replies fill their original
-slots; a queued Undo cannot wait for a gesture admitted behind it. Each View
+slots; a queued Undo cannot wait for a gesture admitted behind it. A Property or
+placement edit does not wait for that chronology: it takes its turn among the
+window's Database edits at the gesture, and history observes its commit. Each View
 participant validates Library, presentation route, Store epoch and View identity for
 admission; View identity is a command target, not a separate chronology. A ready
 View preserves its participant during ordinary projection refresh or presentation
@@ -607,6 +627,17 @@ presented rows. Nested and parent occurrences, groups the window does not show,
 Relation values, and grouping values whose key only Core derives wait for Core.
 The first canonical read covering the receipt replaces a provisional frame, and
 that is when a sorted Page takes its final slot.
+Every open Page, Board, and List in the window shows an edit in the same frame,
+whichever of them it was made in, and a View opened before its data catches up
+shows the edits that data does not cover yet instead of a loading screen.
+Creating, deleting, and moving Pages follow the same rule: a new Page appears in
+its group when the composer submits, a deleted Page leaves every View and closes
+its tab, and a Page moved to another Database leaves the View it came from. A new
+Page accepts further edits while its creation is being saved.
+Edits that overlap add up: moving one card of a batch again, or adding a second
+tag, keeps the rest of the earlier edit on screen. Whatever the person did last to
+a value wins, on whichever surface they did it. Leaving a View or closing a Page
+never cancels an edit made there; if Core refuses it afterwards, a toast says so.
 An uncertain response keeps its place and blocks dependent commands
 and older Undo. Recovery resends the frozen request and operation identity.
 Only a known non-commit or supported no-op removes a pending action. If its
@@ -650,9 +681,12 @@ accepted commands wait in gesture order. A value control also stays interactive
 while its own edit is pending. Each edit is built from the presented value; when
 that value's revision trails the surface's own acknowledged write, the next edit
 chains from that write, so a later choice replaces an earlier one while a write
-from anyone else still fails the revision check. A position-dependent drag waits for
-the preceding placement's canonical rendered handoff, so a new gesture never
-captures stale projection or position revisions. Scalar, multi-select, manual-order and
+from anyone else still fails the revision check. A Board drag can follow another
+at once: it is placed against the order the person sees, and names the position
+revisions their previous drag committed. A List move also shows
+at once; it is sent over a read that contains the window's earlier edits, because Core
+accepts a structural move only over the exact rows it was made on. It names every Page
+by the place the person saw it in, so a Page someone else has moved since refuses it. Scalar, multi-select, manual-order and
 whole List-move inverses return the evidence for Redo. List replay restores
 discontiguous selections across their original parents and validates every
 affected logical value, parent and ordered run before writing. Each successful
@@ -1173,10 +1207,8 @@ unrecognized option color leaves the matched card or row at its default
 background. Board and List apply the result to the whole card or row.
 Conditional-color edits synchronize automatically to the shared View after a
 short debounce whenever every typed rule is complete. Valid draft rules preview
-against the currently rendered rows immediately. Publication uses the shared
-receipt-fenced optimistic View-definition journal, which keeps that definition
-composed over canonical reads until the LocalCommit receipt materializes in the
-View projection. The editor stays interactive during publication and retains a
+against the currently rendered rows immediately, and a published definition stays
+composed over canonical reads until one covers its LocalCommit receipt. The editor stays interactive during publication and retains a
 newer local draft while an earlier publication hands off to canonical state.
 Closing the editor flushes any complete draft that has not already entered the
 publication lane. Incomplete typed rules remain local and are never published.

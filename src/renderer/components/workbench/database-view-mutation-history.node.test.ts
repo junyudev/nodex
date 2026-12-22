@@ -11,9 +11,10 @@ import type {
 } from "../../../shared/database-module-v2";
 import {
   DatabaseViewMutationError,
-  type commitDatabaseViewOperations,
+  type SendDatabaseViewOperations,
   type DatabaseViewMutationReceipt,
 } from "@/lib/database-view-row-mutations";
+import { localDatabaseEdits } from "@/lib/local-database-edits";
 import {
   createDatabaseViewMutationHistory,
   databaseViewHistoryScopeKey,
@@ -78,8 +79,8 @@ const operations: DatabaseViewOperationsCommand["operations"] = [
 ];
 const fixture = () => {
   const history = createDatabaseViewMutationHistory(databaseViewHistoryScopeKey(model));
-  const commit = vi.fn<typeof commitDatabaseViewOperations>(async () => receipt());
-  const edit = () => history.executeOperations({ model, operations, commitOperations: commit });
+  const commit = vi.fn<SendDatabaseViewOperations>(async () => receipt());
+  const edit = () => history.executeOperations({ model, operations, sendOperations: commit });
   return { history, commit, edit };
 };
 
@@ -96,8 +97,8 @@ describe("Database View semantic command history", () => {
     const refreshedSecond = vi.fn();
     first.subscribeReplayCommitted(refreshedFirst);
     second.subscribeReplayCommitted(refreshedSecond);
-    const commit = vi.fn<typeof commitDatabaseViewOperations>(async () => receipt());
-    await first.executeOperations({ model, operations, commitOperations: commit });
+    const commit = vi.fn<SendDatabaseViewOperations>(async () => receipt());
+    await first.executeOperations({ model, operations, sendOperations: commit });
     expect(refreshedFirst).not.toHaveBeenCalled();
     expect(second.snapshot().undo.label).toBe("Change Properties");
     const resolution = await second.request("undo").result;
@@ -114,8 +115,8 @@ describe("Database View semantic command history", () => {
     const realm = createInteractionHistory({ scopeKey: "content" });
     const first = createDatabaseViewMutationHistory(databaseViewHistoryScopeKey(model), realm);
     const second = createDatabaseViewMutationHistory("second-view", realm);
-    const commit = vi.fn<typeof commitDatabaseViewOperations>(async () => receipt());
-    await first.executeOperations({ model, operations, commitOperations: commit });
+    const commit = vi.fn<SendDatabaseViewOperations>(async () => receipt());
+    await first.executeOperations({ model, operations, sendOperations: commit });
     second.reset();
     expect(first.snapshot().undo.status).toBe("empty");
     expect(first.snapshot().redo.status).toBe("empty");
@@ -154,7 +155,7 @@ describe("Database View semantic command history", () => {
     await history.executeOperations({
       model,
       operations: [{ kind: "undo_list_occurrence_move", recipe: inverse }],
-      commitOperations: commit,
+      sendOperations: commit,
     });
     commit.mockResolvedValueOnce({
       ...receipt(),
@@ -214,6 +215,54 @@ describe("Database View semantic command history", () => {
     expect(history.snapshot().redo.status).toBe("ready");
   });
 
+  test("saves the edits already on screen when the person leaves the View", async () => {
+    const { history, commit, edit } = fixture();
+    const answers: (() => void)[] = [];
+    commit.mockImplementation(async () => {
+      await new Promise<void>((resolve) => answers.push(resolve));
+      return receipt();
+    });
+    const edits = [edit(), edit()];
+    history.close();
+    await vi.waitFor(() => expect(answers).toHaveLength(1));
+    answers[0]!();
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
+    answers[1]!();
+    await expect(Promise.all(edits)).resolves.toHaveLength(2);
+    expect(commit).toHaveBeenCalledTimes(2);
+  });
+
+  test("an edit takes its turn at the gesture, ahead of a later edit made on the Page", async () => {
+    const { commit, edit } = fixture();
+    const sent: string[] = [];
+    const answers: (() => void)[] = [];
+    commit.mockImplementation(async () => {
+      sent.push("board");
+      await new Promise<void>((resolve) => answers.push(resolve));
+      return receipt();
+    });
+    // The second waits for the first in history, but not behind the Page.
+    const board = [edit(), edit()];
+    const page = localDatabaseEdits.submit(
+      {
+        operationId: "page-edit",
+        storeEpoch: model.storeEpoch,
+        change: { kind: "write", operations, fields: [] },
+      },
+      {
+        send: async () => void sent.push("page"),
+        receiptOf: () => null,
+        isUnconfirmed: () => false,
+      },
+    );
+    for (const index of [0, 1]) {
+      await vi.waitFor(() => expect(answers).toHaveLength(index + 1));
+      answers[index]!();
+    }
+    await Promise.all([...board, page]);
+    expect(sent).toEqual(["board", "board", "page"]);
+  });
+
   test("a known forward rejection and no-op leave the older entry reachable", async () => {
     const { history, commit, edit } = fixture();
     await edit();
@@ -224,9 +273,9 @@ describe("Database View semantic command history", () => {
         retryable: true,
       }),
     );
-    await expect(edit()).rejects.toMatchObject({ status: "rejected" });
+    await expect(edit()).rejects.toMatchObject({ commandError: { code: "revision_conflict" } });
     commit.mockResolvedValueOnce(receipt(null));
-    expect(await edit()).toBeNull();
+    await edit();
     expect(await history.undoLast()).toBe(true);
     expect(commit.mock.calls[3]?.[0].operations[0]?.kind).toBe("reverse_data_edit");
     expect(history.snapshot().undo.status).toBe("empty");
@@ -268,7 +317,7 @@ describe("Database View semantic command history", () => {
     await history.executeOperations({
       model,
       operations,
-      commitOperations: commit,
+      sendOperations: commit,
     });
     expect(commit.mock.calls[0]?.[0].operations).toEqual(operations);
     expect(await history.undoLast()).toBe(true);

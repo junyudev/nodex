@@ -24,7 +24,10 @@ export interface ReceiptOptimisticMutationResult<T> {
 
 export interface ReceiptOptimisticCommand<Model, Result> {
   readonly operationIdentity?: string;
+  /** Everything the intent presents. It stays until newer intents overwrite all of it. */
   readonly conflictKeys: readonly string[];
+  /** What the intent decides whatever came before; by default everything it presents. */
+  readonly overwrites?: readonly string[];
   readonly apply: (model: Model) => Model;
   /**
    * Whether `apply` presents this intent before canonical materialization. A
@@ -137,7 +140,7 @@ export class ReceiptFencedOptimisticJournal<Model> {
             (entry) =>
               entry.operationIdentity === command.operationIdentity && entry.phase === "unknown",
           );
-    if (!retained) this.supersede(command.conflictKeys);
+    if (!retained) this.supersede(command.overwrites ?? command.conflictKeys);
     const entry: Entry<Model> = retained ?? {
       ...command,
       presented: command.presented ?? false,
@@ -382,9 +385,18 @@ export class ReceiptFencedOptimisticJournal<Model> {
     return true;
   }
 
+  /**
+   * Retires the intents that `keys` overwrite completely. One that still shows
+   * something of its own stays underneath, and the newer intent composes over it.
+   */
   private supersede(keys: readonly string[]): void {
+    const overwritten = new Set(keys);
     for (const entry of this.entries) {
-      if (!entry.conflictKeys.some((key) => keys.includes(key))) continue;
+      if (
+        entry.conflictKeys.length === 0 ||
+        !entry.conflictKeys.every((key) => overwritten.has(key))
+      )
+        continue;
       entry.superseded = true;
       this.candidate = null;
       entry.trace?.({ kind: "superseded", reason: "newer_intent" });

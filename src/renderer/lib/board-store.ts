@@ -50,7 +50,6 @@ import {
 } from "../../shared/projection-stream";
 import { CausalProjectionRuntime, type ProjectionRepairRequest } from "./causal-projection-runtime";
 import { projectCoreDatabaseQueryRow } from "../../shared/core-database-row-projection";
-import { fenceDatabaseRowDetailsForProject } from "./database-row-detail-store";
 import { mapWithConcurrency } from "./map-with-concurrency";
 import { databaseViewPrimaryManualOrderDirection } from "../../shared/database-view-presentation";
 import {
@@ -72,17 +71,22 @@ const CONSISTENT_WINDOW_READ_ATTEMPTS = 4;
 const MAX_RETAINED_BOARD_STORES = 32;
 const GROUP_WINDOW_READ_CONCURRENCY = 8;
 
+/** Whether a person's own settings change which Pages show, or in which group. */
+const changesMembership = (override: DatabaseViewPreferencesOverride | null): boolean =>
+  override !== null &&
+  (override.rulesOverride.propertyFilters !== undefined ||
+    override.rulesOverride.advancedFilter !== undefined ||
+    override.presentationOverride.group !== undefined ||
+    override.presentationOverride.subgroup !== undefined ||
+    override.presentationOverride.completion !== undefined ||
+    override.presentationOverride.hierarchy !== undefined);
+
 const changesProjectionCoordinate = (override: DatabaseViewPreferencesOverride | null): boolean =>
-  Boolean(
-    override &&
-    (Object.keys(override.rulesOverride).length > 0 ||
-      Object.prototype.hasOwnProperty.call(override.presentationOverride, "group") ||
-      Object.prototype.hasOwnProperty.call(override.presentationOverride, "subgroup") ||
-      override.presentationOverride.groupDirection !== undefined ||
-      override.presentationOverride.completion !== undefined ||
-      override.presentationOverride.hierarchy !== undefined ||
-      override.presentationOverride.display !== undefined),
-  );
+  override !== null &&
+  (changesMembership(override) ||
+    override.rulesOverride.sorts !== undefined ||
+    override.presentationOverride.groupDirection !== undefined ||
+    override.presentationOverride.display !== undefined);
 
 export interface IndexedPage extends DatabasePageSummary {
   columnId: string;
@@ -113,6 +117,8 @@ export interface BoardStoreSnapshot {
   /** Canonical bounded read, before any local presentation journal. */
   canonicalDatabaseView: DatabaseViewRenderModel | null;
   canonicalReadGeneration: number;
+  /** The personal settings the shown rows were read with. */
+  rowsPreferencesOverride: DatabaseViewPreferencesOverride | null;
   pageIndex: ReadonlyMap<string, IndexedPage>;
   loading: boolean;
   loadingMore: boolean;
@@ -181,16 +187,12 @@ export interface LocalOverlayOptions {
   apply: BoardTransform;
 }
 
-/** A pure optimistic transform replayed over each fresh Database View read. */
-export type DatabaseViewTransform = (model: DatabaseViewRenderModel) => DatabaseViewRenderModel;
-
 export interface RunOptimisticMutationOptions<T> {
   kind: string;
   /** Durable command identity when the outer workflow already owns one. */
   operationIdentity?: string;
   conflictKeys: string[];
   apply: BoardTransform;
-  applyDatabaseView?: DatabaseViewTransform;
   runRemote: () => Promise<T>;
   /** Serializes commands whose Core intent is compiled from shared authority. */
   remoteLane?: string;
@@ -201,24 +203,6 @@ export interface RunOptimisticMutationOptions<T> {
    * is insufficient because the affected row can sit outside the loaded span.
    */
   isCommitMaterialized?: (canonicalBoard: BoardSummary) => boolean;
-  isDatabaseViewCommitMaterialized?: (canonicalModel: DatabaseViewRenderModel) => boolean;
-  refreshOnSuccess?: boolean;
-  refreshOnFailure?: boolean;
-  suppressErrorWhenSuperseded?: boolean;
-  classifyFailure?: (error: Error) => "rejected" | "unknown";
-}
-
-export interface RunOptimisticDatabaseViewMutationOptions<T> {
-  kind: string;
-  /** Durable command identity when the outer workflow already owns one. */
-  operationIdentity?: string;
-  conflictKeys: string[];
-  apply: DatabaseViewTransform;
-  runRemote: (canonicalModel: DatabaseViewRenderModel) => Promise<T>;
-  /** Serializes commands whose Core intent is compiled from shared authority. */
-  remoteLane?: string;
-  getCommitCursor?: (result: T) => LocalProjectionCursor | null | undefined;
-  isCommitMaterialized?: (canonicalModel: DatabaseViewRenderModel) => boolean;
   refreshOnSuccess?: boolean;
   refreshOnFailure?: boolean;
   suppressErrorWhenSuperseded?: boolean;
@@ -450,6 +434,7 @@ class BoardProjectStore {
     databaseView: null,
     canonicalDatabaseView: null,
     canonicalReadGeneration: 0,
+    rowsPreferencesOverride: null,
     pageIndex: new Map(),
     loading: true,
     loadingMore: false,
@@ -516,6 +501,8 @@ class BoardProjectStore {
   private presentationGeneration = 0;
 
   private basePresentationGeneration = 0;
+
+  private basePreferencesOverride: DatabaseViewPreferencesOverride | null = null;
 
   private projectionGeneration = 0;
 
@@ -631,6 +618,7 @@ class BoardProjectStore {
     this.canonicalReadGeneration = 0;
     this.presentationGeneration = 0;
     this.basePresentationGeneration = 0;
+    this.basePreferencesOverride = null;
     this.requiredRefreshGeneration = 0;
     this.completedRefreshGeneration = 0;
     this.lastFetchedAt = 0;
@@ -640,6 +628,7 @@ class BoardProjectStore {
       databaseView: null,
       canonicalDatabaseView: null,
       canonicalReadGeneration: 0,
+      rowsPreferencesOverride: null,
       pageIndex: new Map(),
       loading: true,
       loadingMore: false,
@@ -664,7 +653,6 @@ class BoardProjectStore {
     this.releaseRetainedProjectionInvalidation?.();
     this.releaseActiveProjectionInvalidation = null;
     this.releaseRetainedProjectionInvalidation = null;
-    fenceDatabaseRowDetailsForProject(this.projectId);
   }
 
   private requireMinimumCursor(minimum: number | LocalProjectionCursor): void {
@@ -834,7 +822,7 @@ class BoardProjectStore {
     refreshGeneration: number,
   ): Promise<boolean> => {
     const projectionGeneration = this.projectionGeneration;
-    const presentationGeneration = this.presentationGeneration;
+    const { preferencesOverride, presentationGeneration } = this;
     let succeeded = false;
     const hasReadableBase = this.databaseViewId
       ? this.baseDatabaseView !== null
@@ -925,6 +913,7 @@ class BoardProjectStore {
       );
       this.rebuildFromGroups(true);
       this.basePresentationGeneration = presentationGeneration;
+      this.basePreferencesOverride = preferencesOverride;
       this.canonicalReadGeneration += 1;
       this.lastFetchedAt = this.dependencies.now();
       this.stale = false;
@@ -1227,6 +1216,7 @@ class BoardProjectStore {
       schemaVersion: coordinate.schemaVersion,
       getCoordinate: this.projectionCoordinate,
       apply: this.applyProjectionEffect,
+      canApply: this.canPlaceProjectionPatch,
       readAtLeast: this.repairProjection,
       onIntegrityFailure: (error) => {
         this.recomputeSnapshot({ error: error.message });
@@ -1234,6 +1224,37 @@ class BoardProjectStore {
     });
     return this.causalProjectionRuntime;
   }
+
+  /**
+   * The direction loaded rows follow in the View's own order, or null when their
+   * order comes from other sorts or from the person's own settings.
+   */
+  private manualDirectionOf = (snapshot: DatabaseViewWindowSnapshot): "asc" | "desc" | null =>
+    changesProjectionCoordinate(this.basePreferencesOverride)
+      ? null
+      : databaseViewPrimaryManualOrderDirection(snapshot.query.view.config.rules.sorts);
+
+  /**
+   * A patch says where the Page is in the View as saved. Rows read with other
+   * groups or filters, or a group with no exact place for the Page, would lose it
+   * or show it wrongly until the next read, so those changes wait for that read.
+   */
+  private canPlaceProjectionPatch = ({ patch }: ProjectionEffect): boolean => {
+    if (changesMembership(this.basePreferencesOverride)) return false;
+    if (patch?.kind !== "database_row_upsert") return true;
+    const windows = [...this.groupWindows.values()];
+    const loaded = windows
+      .flatMap(({ snapshot }) => snapshot.rows)
+      .find((row) => row.page.id === patch.row.id);
+    const { effectiveGroupKey, effectiveSubgroupKey } = patch;
+    if (!loaded) return true;
+    if (loaded.groupKey === effectiveGroupKey && loaded.subgroupKey === effectiveSubgroupKey)
+      return true;
+    const target = windows.find(({ scope }) =>
+      scopeContainsGroup(scope, effectiveGroupKey, effectiveSubgroupKey),
+    );
+    return target !== undefined && this.manualDirectionOf(target.snapshot) !== null;
+  };
 
   private applyProjectionEffect = (effect: ProjectionEffect): void => {
     const authority = this.baseBoardAuthority;
@@ -1271,9 +1292,7 @@ class BoardProjectStore {
       // rank would expose a manual-order frame before the required canonical
       // repair. Presentation-changing personal overrides also make the
       // patch's durable group coordinates non-authoritative for this window.
-      const manualDirection = changesProjectionCoordinate(this.preferencesOverride)
-        ? null
-        : databaseViewPrimaryManualOrderDirection(snapshot.query.view.config.rules.sorts);
+      const manualDirection = this.manualDirectionOf(snapshot);
       const admitsUpsert =
         includesUpsert &&
         (alreadyLoaded ||
@@ -1511,28 +1530,15 @@ class BoardProjectStore {
       conflictKeys: options.conflictKeys,
       apply: (model) => ({
         board: model.board ? options.apply(model.board) : null,
-        databaseView:
-          model.databaseView && options.applyDatabaseView
-            ? options.applyDatabaseView(model.databaseView)
-            : model.databaseView,
+        databaseView: model.databaseView,
       }),
       runRemote: options.runRemote,
       remoteLane: options.remoteLane,
       getCommitCursor: options.getCommitCursor,
-      ...(options.isCommitMaterialized || options.isDatabaseViewCommitMaterialized
+      ...(options.isCommitMaterialized
         ? {
-            isCommitMaterialized: (model: BoardJournalModel) => {
-              const boardReady = options.isCommitMaterialized
-                ? model.board !== null && options.isCommitMaterialized(model.board)
-                : !model.board || options.apply(model.board) === model.board;
-              const viewReady = options.isDatabaseViewCommitMaterialized
-                ? model.databaseView !== null &&
-                  options.isDatabaseViewCommitMaterialized(model.databaseView)
-                : !model.databaseView ||
-                  !options.applyDatabaseView ||
-                  options.applyDatabaseView(model.databaseView) === model.databaseView;
-              return boardReady && viewReady;
-            },
+            isCommitMaterialized: ({ board }: BoardJournalModel) =>
+              board !== null && options.isCommitMaterialized!(board),
           }
         : {}),
       ...(options.refreshOnSuccess !== false
@@ -1557,31 +1563,6 @@ class BoardProjectStore {
   };
 
   private nextJournalTraceId = 0;
-
-  /**
-   * Runs a mutation whose visible authority is the generic Database View
-   * model. The transform lives in the same optimistic journal and placement
-   * lane as the classic Board projection, so refreshes cannot expose a stale
-   * frame and queued commands compile from the latest canonical read.
-   */
-  runOptimisticDatabaseViewMutation = async <T>(
-    options: RunOptimisticDatabaseViewMutationOptions<T>,
-  ): Promise<OptimisticMutationResult<T>> => {
-    const { apply, runRemote, isCommitMaterialized, ...sharedOptions } = options;
-    return await this.runOptimisticMutation({
-      ...sharedOptions,
-      apply: (board) => board,
-      applyDatabaseView: apply,
-      runRemote: async () => {
-        const canonicalModel = this.baseDatabaseView;
-        if (!canonicalModel) {
-          throw new Error("The Database View is not loaded");
-        }
-        return await runRemote(canonicalModel);
-      },
-      isDatabaseViewCommitMaterialized: isCommitMaterialized,
-    });
-  };
 
   private buildGroupPagination(): ReadonlyMap<GroupWindowScopeKey, ColumnPaginationState> {
     const totals = new Map<GroupWindowScopeKey, number>();
@@ -1644,6 +1625,7 @@ class BoardProjectStore {
       databaseView: composedDatabaseView,
       canonicalDatabaseView: this.baseDatabaseView,
       canonicalReadGeneration: this.canonicalReadGeneration,
+      rowsPreferencesOverride: this.basePreferencesOverride,
       pageIndex: board === this.snapshot.board ? this.snapshot.pageIndex : buildPageIndex(board),
       pendingMutationCount: this.journal.getActivity().pending,
       mutationActivity: this.journal.getActivity(),
@@ -1672,6 +1654,7 @@ class BoardProjectStore {
       previous.databaseView === next.databaseView &&
       previous.canonicalDatabaseView === next.canonicalDatabaseView &&
       previous.canonicalReadGeneration === next.canonicalReadGeneration &&
+      previous.rowsPreferencesOverride === next.rowsPreferencesOverride &&
       previous.pageIndex === next.pageIndex &&
       previous.loading === next.loading &&
       previous.loadingMore === next.loadingMore &&
@@ -1726,7 +1709,6 @@ class BoardProjectStore {
     // The registry has already fenced the paired causal runtime. Disposing it
     // here would orphan the still-live registration and drop every later
     // projection effect.
-    fenceDatabaseRowDetailsForProject(this.projectId);
     this.recomputeSnapshot({ loading: true, error: null });
   };
 
@@ -1743,7 +1725,9 @@ class BoardProjectStore {
     cause: ProjectionInvalidationCause,
   ): Promise<void> => {
     if (this.listeners.size > 0) return;
-    this.clearInactiveAuthority();
+    // Keep the last content: a View opened again shows it at once, with this
+    // window's own edits on top, while the read it starts replaces it.
+    this.stale = true;
     this.requireMinimumCursor(cause.stream);
   };
 

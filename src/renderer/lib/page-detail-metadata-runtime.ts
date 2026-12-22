@@ -50,6 +50,7 @@ import {
   buildDataSourceRelationReplacementOperations,
 } from "./data-source-property-value-operations";
 import type { PageStagePropertyEdit } from "./page-stage-properties";
+import { localDatabaseEdits, type LocalDatabaseWrites } from "./local-database-edits";
 
 type MetadataPatch = Partial<PageInput>;
 type PageDetailMetadataSource = LibraryPageDetail;
@@ -447,6 +448,36 @@ const retryCommit = async <
   return await commit();
 };
 
+/** Commits compiled Page writes in their turn, shown by every open surface meanwhile. */
+const commitPageDetailWrites = async <
+  Result extends
+    | {
+        ok: true;
+        value: PageMetadataCommitCursor & Parameters<typeof committedRevisionsOf>[0];
+      }
+    | { ok: false; error: { retryable: boolean } },
+>(
+  operationId: string,
+  storeEpoch: string,
+  writes: LocalDatabaseWrites,
+  send: (writes: LocalDatabaseWrites) => Promise<Result>,
+): Promise<Result> =>
+  await localDatabaseEdits.submit(
+    { operationId, storeEpoch, change: { kind: "write", ...writes } },
+    {
+      send: (current) => retryCommit(() => send(current)),
+      receiptOf: (result) =>
+        result.ok
+          ? {
+              storeEpoch: result.value.storeEpoch,
+              commitSeq: result.value.commitSeq,
+              committedRevisions: committedRevisionsOf(result.value),
+            }
+          : null,
+      isUnconfirmed: () => false,
+    },
+  );
+
 const mutationEnvelope = (
   result: PageStageMetadataMutationResult,
   commitCursor: PageMetadataCommitCursor | null = null,
@@ -551,7 +582,15 @@ const commitMetadataPlan = async (
     );
   }
 
-  const commit = () => {
+  const commit = async ({
+    operations,
+    fields,
+  }: LocalDatabaseWrites): Promise<
+    | LibraryModuleApplyResult
+    | LibraryDatabaseApplyResultV2
+    | LibraryBlockPropertyMutationCommandResultV2
+    | BlockPropertyMutationCommandResultV2
+  > => {
     if (operations.length > 0 && fields.length > 0) {
       return dependencies.applyMetadataProperties(
         {
@@ -560,7 +599,10 @@ const commitMetadataPlan = async (
           operation: {
             kind: "apply_page_metadata_properties",
             ...(input.clientSessionId ? { clientSessionId: input.clientSessionId } : {}),
-            databaseOperations: operations,
+            // A Page's Database Properties are all value edits.
+            databaseOperations: operations.filter(
+              (operation) => operation.kind === "edit_property_values",
+            ),
             intrinsicFields: fields,
           },
         },
@@ -585,12 +627,12 @@ const commitMetadataPlan = async (
     );
   };
 
-  const result = await retryCommit<
-    | LibraryModuleApplyResult
-    | LibraryDatabaseApplyResultV2
-    | LibraryBlockPropertyMutationCommandResultV2
-    | BlockPropertyMutationCommandResultV2
-  >(commit);
+  const result = await commitPageDetailWrites(
+    operationId,
+    detail.storeEpoch,
+    { operations, fields },
+    commit,
+  );
   if (!result.ok) return mutationEnvelope(metadataCommitFailure(result.error));
   return {
     ...mutationEnvelope(
@@ -721,12 +763,16 @@ export const commitPageDetailPropertyEditWithReceipt = async (
       { status: "updated", didMutate: false },
       { storeEpoch: detail.storeEpoch, commitSeq: detail.commitSeq },
     );
-  const result = await retryCommit(() =>
-    dependencies.applyDatabase({
-      operationId: input.operationId,
-      storeEpoch: detail.storeEpoch,
-      operations,
-    }),
+  const result = await commitPageDetailWrites(
+    input.operationId,
+    detail.storeEpoch,
+    { operations, fields: [] },
+    ({ operations }) =>
+      dependencies.applyDatabase({
+        operationId: input.operationId,
+        storeEpoch: detail.storeEpoch,
+        operations,
+      }),
   );
   if (!result.ok) return mutationEnvelope(metadataCommitFailure(result.error));
   return {

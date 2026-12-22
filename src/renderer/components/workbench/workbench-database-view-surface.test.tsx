@@ -19,7 +19,7 @@ import {
   type DatabaseViewRenderModel,
 } from "@/lib/database-view-render-model";
 import { useDatabaseViewPresentation } from "@/lib/database-view-presentation";
-import { commitDatabaseViewOperations } from "@/lib/database-view-row-mutations";
+import { localDatabaseEdits, type LocalDatabaseEdit } from "@/lib/local-database-edits";
 import { useBoard } from "@/lib/use-board";
 import { createBoardStoreRegistry } from "@/lib/board-store";
 import {
@@ -38,12 +38,13 @@ const api = vi.hoisted(() => ({
   applyLibraryDatabaseModule: vi.fn(),
   transferBlocks: vi.fn(),
   undoBlockTransfer: vi.fn(),
-  commitPageLifecycleIntent: vi.fn(),
   readDatabaseViewGroups: vi.fn(),
   readDatabaseViewWindow: vi.fn(),
   readLibraryDatabaseViewGroups: vi.fn(),
   readLibraryDatabaseViewWindow: vi.fn(),
 }));
+
+const lifecycle = vi.hoisted(() => ({ commitPageLifecycleIntent: vi.fn() }));
 
 const presenter = vi.hoisted(() => ({
   props: null as Record<string, unknown> | null,
@@ -54,6 +55,7 @@ vi.mock("../../lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../lib/api")>()),
   ...api,
 }));
+vi.mock("../../lib/page-lifecycle-runtime", () => lifecycle);
 vi.mock("../../lib/board-store", async (importOriginal) => {
   const original = await importOriginal<typeof import("../../lib/board-store")>();
   return {
@@ -207,57 +209,61 @@ beforeEach(() => {
   api.readLibraryDatabaseViewWindow.mockResolvedValue(makeWindow(null));
   api.readDatabaseViewGroups.mockResolvedValue(makeGroups("project-alpha"));
   api.readDatabaseViewWindow.mockResolvedValue(makeWindow("project-alpha"));
-  api.commitPageLifecycleIntent.mockResolvedValue({
-    receipt: { lifecycle: "deleted" },
-    boardProjection: null,
+  lifecycle.commitPageLifecycleIntent.mockResolvedValue({
+    lifecycle: "deleted",
+    storeEpoch: "epoch:test",
+    commitSeq: 2,
   });
 });
 
 describe("WorkbenchDatabaseViewSurface", () => {
   test("independent read sources retire only their own rendered presentation", async () => {
-    const canonical = buildDatabaseViewWindowRenderModel(makeWindow(null));
+    const window = buildDatabaseViewWindowRenderModel(makeWindow(null));
+    const pageId = "page-deleted";
+    const canonical = {
+      ...window,
+      query: {
+        ...window.query,
+        rows: [
+          {
+            page: { pageId },
+            membership: { membershipId: "membership", dataSourceId },
+            position: { rankKey: "a", revision: 1 },
+            values: {},
+          },
+        ],
+      },
+    } as unknown as DatabaseViewRenderModel;
     const refreshFirst = vi.fn();
     const refreshSecond = vi.fn();
-    const transport = vi.fn<typeof commitDatabaseViewOperations>(
-      async (request): ReturnType<typeof commitDatabaseViewOperations> => ({
-        operationId: request.operationId ?? "operation",
-        routingContext: { kind: "library" },
-        libraryId: canonical.libraryId,
-        storeEpoch: canonical.storeEpoch,
-        duplicate: false,
-        operationKinds: ["position_pages"],
-        operationOutcomes: [],
-        affectedDatabaseIds: [],
-        affectedDataSourceIds: [],
-        affectedPageIds: [],
-        affectedViewIds: [viewId],
-        committedRevisions: {},
-        commitSeq: 2,
-        committedAt: timestamp,
-      }),
-    );
     const hook = renderHook(
       ({ first, second }) => ({
-        first: useDatabaseViewPresentation(first, refreshFirst, transport),
-        second: useDatabaseViewPresentation(second, refreshSecond, transport),
+        first: useDatabaseViewPresentation(first, refreshFirst),
+        second: useDatabaseViewPresentation(second, refreshSecond),
       }),
       { initialProps: { first: canonical, second: canonical } },
     );
     try {
+      // One surface makes the edit; the other shows it too and settles by its own read.
       await act(async () => {
-        await hook.result.current.first.submit({
-          model: canonical,
-          operationId: "first",
-          operations: [{ kind: "position_pages", viewId, pages: [] }],
-        });
-        await hook.result.current.second.submit({
-          model: canonical,
-          operationId: "second",
-          operations: [{ kind: "position_pages", viewId, pages: [] }],
+        const edit: LocalDatabaseEdit = {
+          operationId: "delete",
+          storeEpoch: canonical.storeEpoch,
+          change: { kind: "remove_pages", pageIds: [pageId] },
+        };
+        hook.result.current.first.owner.present(edit);
+        await localDatabaseEdits.submit(edit, {
+          send: async () => ({
+            storeEpoch: canonical.storeEpoch,
+            commitSeq: 2,
+            committedRevisions: {},
+          }),
+          receiptOf: (receipt) => receipt,
+          isUnconfirmed: () => true,
         });
       });
       expect(refreshFirst).toHaveBeenCalledOnce();
-      expect(refreshSecond).toHaveBeenCalledOnce();
+      expect(refreshSecond).not.toHaveBeenCalled();
       await act(async () => {
         hook.rerender({ first: canonical, second: { ...canonical, commitSeq: 2 } });
       });
@@ -304,7 +310,6 @@ describe("WorkbenchDatabaseViewSurface", () => {
       const presentation = useDatabaseViewPresentation(
         board.databaseView ?? initialModel,
         board.refresh,
-        commitDatabaseViewOperations,
         board.canonicalDatabaseView ?? initialModel,
         board.canonicalReadGeneration,
       );
@@ -369,8 +374,7 @@ describe("WorkbenchDatabaseViewSurface", () => {
         operations: [
           { kind: "position_pages", viewId, pages: [{ pageId, expectedPositionRevision: 0 }] },
         ],
-        commitOperations: hook.result.current.presentation.submit,
-        discardPresentation: hook.result.current.presentation.owner.discard,
+        present: hook.result.current.presentation.owner.present,
       });
     try {
       await act(async () => {
@@ -538,7 +542,7 @@ describe("WorkbenchDatabaseViewSurface", () => {
         await Promise.resolve();
       });
 
-      expect(api.commitPageLifecycleIntent).toHaveBeenCalledWith(
+      expect(lifecycle.commitPageLifecycleIntent).toHaveBeenCalledWith(
         expect.objectContaining({
           kind: "delete",
           projectId,
@@ -565,7 +569,7 @@ describe("WorkbenchDatabaseViewSurface", () => {
     await history.executeOperations({
       model: presenter.props?.model as DatabaseViewRenderModel,
       operations: [{ kind: "position_pages", viewId, pages: [] }],
-      commitOperations: async () => ({
+      sendOperations: async () => ({
         operationId: "operation",
         routingContext: { kind: "library" },
         libraryId: "library:test",

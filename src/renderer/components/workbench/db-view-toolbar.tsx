@@ -59,10 +59,8 @@ interface DbViewToolbarProps {
   onSearchQueryChange: (value: string) => void;
   onOpenTaskSearch: (selectQuery?: boolean) => void;
   onCloseTaskSearch: () => void;
-  onReorderViews?: (
-    movedViewId: string,
-    orderedViewIds: readonly string[],
-  ) => boolean | Promise<boolean>;
+  /** Shows the new order at once, by presenting `items` in it. */
+  onReorderViews?: (movedViewId: string, orderedViewIds: readonly string[]) => void;
 }
 
 const EMPTY_DESTINATION_ITEMS: readonly DbViewToolbarItem[] = [];
@@ -212,30 +210,18 @@ export function DbViewToolbar({
 }: DbViewToolbarProps) {
   const intl = useIntl();
   const activeItem = items.find((item) => item.active) ?? items[0] ?? null;
-  const canonicalItemIds = useMemo(() => items.map((item) => item.id), [items]);
-  const canonicalOrderKey = canonicalItemIds.join("\u0000");
-  const [orderedItemIds, setOrderedItemIds] = useState(canonicalItemIds);
+  const itemIds = useMemo(() => items.map((item) => item.id), [items]);
   const [draggedItemId, setDraggedItemId] = useState<string | null>(null);
   const [dragOverItemId, setDragOverItemId] = useState<string | null>(null);
   const [menuTargetId, setMenuTargetId] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const tabListRef = useRef<HTMLDivElement | null>(null);
   const tabDnd = useContinuousSortableDnd({ axis: "horizontal", containerRef: tabListRef });
-  const [previousOrderKey, setPreviousOrderKey] = useState(canonicalOrderKey);
-  if (previousOrderKey !== canonicalOrderKey) {
-    setPreviousOrderKey(canonicalOrderKey);
-    setOrderedItemIds(canonicalItemIds);
-  }
-  const orderedItems = orderedItemIds.flatMap((id) => {
-    const item = items.find((candidate) => candidate.id === id);
-    return item ? [item] : [];
-  });
   const draggedItem = draggedItemId
     ? (items.find((item) => item.id === draggedItemId) ?? null)
     : null;
   const menuTarget = menuTargetId ? (items.find((item) => item.id === menuTargetId) ?? null) : null;
-  const dragDisabled =
-    items.length < 2 || !onReorderViews || items.some((item) => item.actionMenu?.busy);
+  const dragDisabled = items.length < 2 || !onReorderViews;
 
   const handleMenuOpenChange = (open: boolean): void => {
     setMenuOpen(open);
@@ -287,14 +273,10 @@ export function DbViewToolbar({
     const movedViewId = String(event.active.id);
     const overViewId = event.over ? String(event.over.id) : null;
     if (!overViewId || movedViewId === overViewId) return;
-    const fromIndex = orderedItemIds.indexOf(movedViewId);
-    const toIndex = orderedItemIds.indexOf(overViewId);
+    const fromIndex = itemIds.indexOf(movedViewId);
+    const toIndex = itemIds.indexOf(overViewId);
     if (fromIndex < 0 || toIndex < 0) return;
-    const nextOrder = arrayMove(orderedItemIds, fromIndex, toIndex);
-    setOrderedItemIds(nextOrder);
-    void Promise.resolve(onReorderViews?.(movedViewId, nextOrder)).then((committed) => {
-      if (!committed) setOrderedItemIds(canonicalItemIds);
-    });
+    onReorderViews?.(movedViewId, arrayMove([...itemIds], fromIndex, toIndex));
   };
 
   if (!activeItem) return <div className="h-10 shrink-0" aria-hidden />;
@@ -350,11 +332,8 @@ export function DbViewToolbar({
                           })}
                           className="hide-scrollbar -ml-1 flex min-w-0 items-center overflow-x-auto"
                         >
-                          <SortableContext
-                            items={orderedItemIds}
-                            strategy={horizontalListSortingStrategy}
-                          >
-                            {orderedItems.map((item) => (
+                          <SortableContext items={itemIds} strategy={horizontalListSortingStrategy}>
+                            {items.map((item) => (
                               <SortableDatabaseViewTab
                                 key={item.id}
                                 item={item}

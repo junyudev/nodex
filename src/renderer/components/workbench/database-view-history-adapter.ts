@@ -10,9 +10,12 @@ import {
 import {
   commitDatabaseViewOperations,
   DatabaseViewMutationError,
+  isUnconfirmedDatabaseViewMutation,
   type DatabaseViewMutationReceipt,
   type DatabaseViewMutationScope,
+  type SendDatabaseViewOperations,
 } from "@/lib/database-view-row-mutations";
+import { localDatabaseEdits } from "@/lib/local-database-edits";
 import type { DatabaseViewRenderModel } from "@/lib/database-view-render-model";
 import { readTaskShorthandPagePromotionEnabled } from "@/lib/page-promotion-preference";
 import {
@@ -62,14 +65,21 @@ const messages = defineMessages({
 });
 
 export interface DatabaseViewOperationsCommand {
+  /** The identity under which the edit is already shown and will be committed. */
+  readonly operationId: string;
   readonly model: Pick<
     DatabaseViewRenderModel,
     "libraryId" | "routingContext" | "storeEpoch" | "databaseViewId" | "viewName"
   >;
   readonly operations: readonly DatabaseApplyOperationV2[];
   readonly label?: string;
-  readonly commitOperations?: typeof commitDatabaseViewOperations;
-  readonly discardPresentation?: (operationId: string) => void;
+  /**
+   * The edit's own commit, which started with the gesture. History waits for
+   * it in order to undo it later; asking again confirms the same edit.
+   */
+  readonly commit: () => Promise<DatabaseViewMutationReceipt | null>;
+  /** Carries what history sends itself: the edit's Undo and Redo. */
+  readonly sendOperations?: SendDatabaseViewOperations;
 }
 
 export interface DatabaseViewBlockDropCommand {
@@ -328,14 +338,7 @@ export const databaseViewHistoryAdapter = (
     preferenceEnabled: readTaskShorthandPagePromotionEnabled(),
     shiftKey: intent.kind === "block_drop" && intent.command.shiftKey,
   });
-  const commit =
-    intent.kind === "data"
-      ? (intent.command.commitOperations ?? commitDatabaseViewOperations)
-      : commitDatabaseViewOperations;
   const submittedOperationIds = new Set<string>();
-  const discardPresentation = (operationId: string): void => {
-    if (intent.kind === "data") intent.command.discardPresentation?.(operationId);
-  };
   return {
     locate: () => ({
       target: {
@@ -380,7 +383,7 @@ export const databaseViewHistoryAdapter = (
           kind: "data",
           scope: { routingContext: model.routingContext, storeEpoch: model.storeEpoch },
           operations,
-          operationId: createUuidV7(),
+          operationId: action.command.operationId,
           replay: false,
         },
       };
@@ -420,16 +423,21 @@ export const databaseViewHistoryAdapter = (
       if (request.kind === "data") {
         submittedOperationIds.add(request.operationId);
         try {
-          const receipt = await commit({
-            model: request.scope,
-            operations: request.operations,
-            operationId: request.operationId,
-          });
+          const command = intent.kind === "data" ? intent.command : null;
+          const receipt =
+            command && !request.replay
+              ? await command.commit()
+              : await commitDatabaseViewOperations({
+                  model: request.scope,
+                  operations: request.operations,
+                  operationId: request.operationId,
+                  ...(command?.sendOperations ? { send: command.sendOperations } : {}),
+                });
           return { kind: "committed", receipt: { kind: "data", scope: request.scope, receipt } };
         } catch (error) {
           if (
             !(error instanceof DatabaseViewMutationError) ||
-            error.commandError.code === "unknown"
+            isUnconfirmedDatabaseViewMutation(error)
           )
             throw error;
           return {
@@ -479,7 +487,7 @@ export const databaseViewHistoryAdapter = (
     interpret: interpretDatabaseViewHistoryReceipt,
     release: (inverse, reason) => {
       if (reason === "discarded")
-        for (const operationId of submittedOperationIds) discardPresentation(operationId);
+        for (const operationId of submittedOperationIds) localDatabaseEdits.forsake(operationId);
       if (inverse.kind !== "block_transfer" || reason !== "discarded") return;
       return releaseStructuralHistory(
         inverse.projectId === null ? libraryContentRoute : projectContentRoute(inverse.projectId),
@@ -499,7 +507,7 @@ export const databaseViewHistoryAdapter = (
     },
     abandon: async (request) => {
       if (request.kind === "data") {
-        discardPresentation(request.operationId);
+        localDatabaseEdits.forsake(request.operationId);
         return;
       }
       if (request.kind === "transfer") return abandonPromotion(request.request);

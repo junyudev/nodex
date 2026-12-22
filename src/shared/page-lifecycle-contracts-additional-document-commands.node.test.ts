@@ -1,4 +1,4 @@
-import { describe, expect, test, vi } from "vite-plus/test";
+import { describe, expect, test } from "vite-plus/test";
 import {
   ADDITIONAL_DOCUMENT_COMMAND_CAPABILITIES,
   AdditionalDocumentCommandContractError,
@@ -35,7 +35,6 @@ import {
 } from "./page-lifecycle-v2-runtime";
 import { testPropertyManagement } from "./testing/database-property-record";
 import { upgradeDatabaseViewConfigV2 } from "./database-view-presentation";
-import type { DatabasePage } from "./types";
 
 describe("additional document commands", () => {
   const host = {
@@ -737,19 +736,6 @@ describe("page lifecycle v2 runtime", () => {
     committedAt: "2026-07-18T00:00:00.000Z",
   });
 
-  const canonicalPage = (archived = false): DatabasePage => ({
-    id: "page-1",
-    pageKey: null,
-    status: "triage",
-    archived,
-    title: "Page",
-    richTitle: [{ type: "text", text: "Page", styles: {} }],
-    description: "",
-    tags: [],
-    created: new Date("2026-07-18T00:00:00.000Z"),
-    order: 0,
-  });
-
   describe("Page lifecycle v2 runtime", () => {
     test("compiles preallocated option identities and semantic View placement without reading row anchors", () => {
       const request = compilePageLifecycleRequestV2({
@@ -944,7 +930,6 @@ describe("page lifecycle v2 runtime", () => {
 
     test("retries a lost response with the exact same v2 request", async () => {
       const requests: PageLifecycleMutationRequestV2[] = [];
-      const canonicalReadFloors: Array<{ storeEpoch: string; commitSeq: number }> = [];
       const result = await executePageLifecycleIntentV2(
         {
           kind: "create",
@@ -968,55 +953,11 @@ describe("page lifecycle v2 runtime", () => {
               },
             };
           },
-          readBoardProjection: async (_projectId, _pageId, minimumCommitCursor) => {
-            canonicalReadFloors.push(minimumCommitCursor);
-            return canonicalPage();
-          },
         },
       );
       expect(requests).toHaveLength(2);
       expect(requests[0] === requests[1]).toBe(true);
-      expect(canonicalReadFloors).toEqual([
-        {
-          storeEpoch: "epoch-1",
-          commitSeq: 22,
-        },
-      ]);
-      expect(result.boardProjection?.id).toBe("page-1");
-    });
-
-    test("keeps the durable receipt when the best-effort projection read stays stale", async () => {
-      let readAttempts = 0;
-      const result = await executePageLifecycleIntentV2(
-        {
-          kind: "create",
-          projectId: "project-1",
-          operationId: "operation-1",
-          pageId: "page-1",
-          status: "triage",
-          input: { title: "Page" },
-        },
-        {
-          readPreflight: async () => ({ ok: true, value: preflight(null) }),
-          mutate: async () => ({
-            ok: true,
-            value: receipt(),
-            localCommit: {
-              status: "no_op",
-              observed: { store_epoch: "epoch-1", commit_head: 22 },
-            },
-          }),
-          readBoardProjection: async () => {
-            readAttempts += 1;
-            throw new Error("projection still catching up");
-          },
-          waitBeforeCanonicalReadRetry: async () => undefined,
-        },
-      );
-
-      expect(result.receipt.commitSeq).toBe(22);
-      expect(result.boardProjection).toBeNull();
-      expect(readAttempts).toBe(3);
+      expect(result).toEqual(receipt());
     });
   });
 
@@ -1038,9 +979,6 @@ describe("page lifecycle v2 runtime", () => {
 
     test("deletes through one immutable Library request after a lost transport response", async () => {
       const requests: PageLifecycleMutationRequestV2[] = [];
-      const readBoardProjection = vi.fn(() =>
-        Promise.reject(new Error("Library deletion must not select a Project Board")),
-      );
       const deletedReceipt = { ...receipt("deleted"), projectId: null };
       const result = await executePageLifecycleIntentV2(
         { kind: "delete", projectId: null, pageId: "page-1", operationId: "operation-1" },
@@ -1062,21 +1000,16 @@ describe("page lifecycle v2 runtime", () => {
               },
             };
           },
-          readBoardProjection,
         },
       );
       expect(requests).toHaveLength(2);
-      expect(readBoardProjection).not.toHaveBeenCalled();
       expect(requests[1]).toBe(requests[0]);
       expect(requests[0]).toMatchObject({
         projectId: null,
         storeEpoch: "epoch-1",
         operation: { kind: "delete_page", expectedMetadataRevision: 7, expectedParentRevision: 9 },
       });
-      expect(result).toEqual({
-        receipt: { ...deletedReceipt, duplicate: true },
-        boardProjection: null,
-      });
+      expect(result).toEqual({ ...deletedReceipt, duplicate: true });
     });
 
     test("restores exact delete evidence without inferring a Project destination", () => {

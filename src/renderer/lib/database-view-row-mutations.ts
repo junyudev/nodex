@@ -12,6 +12,7 @@ import {
   type LibraryDatabaseApplyV2,
 } from "../../shared/database-module-v2";
 import { createUuidV7 } from "../../shared/uuid-v7";
+import { localDatabaseEdits, type LocalDatabaseEditSubmission } from "./local-database-edits";
 import type { DatabaseJsonValue } from "../../shared/database-kernel";
 import { databaseViewPrimaryManualOrderDirection } from "../../shared/database-view-presentation";
 import { applyDatabaseModule, applyLibraryDatabaseModule } from "./api";
@@ -267,7 +268,8 @@ export type DatabaseViewMutationScope = Pick<
   "routingContext" | "storeEpoch"
 >;
 
-export const commitDatabaseViewOperations = async (input: {
+/** Sends one Database edit to Core. Surfaces commit through the window's ledger instead. */
+export const sendDatabaseViewOperations = async (input: {
   readonly model: DatabaseViewMutationScope;
   readonly operations: readonly DatabaseApplyOperationV2[];
   readonly operationId?: string;
@@ -291,4 +293,38 @@ export const commitDatabaseViewOperations = async (input: {
   const result = await apply();
   if (result.ok) return result.value;
   throw new DatabaseViewMutationError(result.error);
+};
+
+export type SendDatabaseViewOperations = typeof sendDatabaseViewOperations;
+
+/** Whether a failed edit may have been committed all the same. */
+export const isUnconfirmedDatabaseViewMutation = (error: unknown): boolean =>
+  !(error instanceof DatabaseViewMutationError) || error.commandError.code === "unknown";
+
+/**
+ * Commits one Database edit in its turn among this window's edits. Every open
+ * surface shows it from here on, unless the gesture already presented it.
+ */
+export const commitDatabaseViewOperations = async (input: {
+  readonly model: DatabaseViewMutationScope;
+  readonly operations: readonly DatabaseApplyOperationV2[];
+  readonly operationId?: string;
+  readonly prepare?: LocalDatabaseEditSubmission<unknown>["prepare"];
+  readonly send?: SendDatabaseViewOperations;
+}): Promise<DatabaseViewMutationReceipt | null> => {
+  if (input.operations.length === 0) return null;
+  const { model, operationId = createUuidV7(), send = sendDatabaseViewOperations } = input;
+  return await localDatabaseEdits.submit(
+    {
+      operationId,
+      storeEpoch: model.storeEpoch,
+      change: { kind: "write", operations: input.operations, fields: [] },
+    },
+    {
+      prepare: input.prepare,
+      send: ({ operations }) => send({ model, operations, operationId }),
+      receiptOf: (receipt) => receipt,
+      isUnconfirmed: isUnconfirmedDatabaseViewMutation,
+    },
+  );
 };

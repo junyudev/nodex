@@ -8,7 +8,7 @@ import {
   type DatabaseViewRenderModel,
 } from "@/lib/database-view-render-model";
 import {
-  commitDatabaseViewOperations,
+  type SendDatabaseViewOperations,
   type DatabaseViewMutationReceipt,
 } from "@/lib/database-view-row-mutations";
 import type { DatabaseListWindowSnapshot } from "../../../shared/database-views";
@@ -823,7 +823,7 @@ describe("DatabaseViewSurface", () => {
     let resolveCommit:
       | ((receipt: { readonly storeEpoch: string; readonly commitSeq: number }) => void)
       | undefined;
-    const commitOperations = vi.fn<typeof commitDatabaseViewOperations>(
+    const commitOperations = vi.fn<SendDatabaseViewOperations>(
       () =>
         new Promise((resolve) => {
           resolveCommit = (receipt) =>
@@ -873,7 +873,8 @@ describe("DatabaseViewSurface", () => {
       await Promise.resolve();
     });
     expect(pageOrder()).toEqual(["page-next", "page-focused"]);
-    expect(source.draggable).toBe(false);
+    // The next drag need not wait for Core to answer this one.
+    expect(source.draggable).toBe(true);
     expect(commitOperations).toHaveBeenCalledTimes(1);
 
     await act(async () => {
@@ -881,7 +882,6 @@ describe("DatabaseViewSurface", () => {
       await Promise.resolve();
     });
     expect(pageOrder()).toEqual(["page-next", "page-focused"]);
-    expect(source.draggable).toBe(false);
 
     const canonical = {
       ...current,
@@ -904,7 +904,6 @@ describe("DatabaseViewSurface", () => {
       await Promise.resolve();
     });
     expect(pageOrder()).toEqual(["page-next", "page-focused"]);
-    expect(source.draggable).toBe(true);
   });
 
   test.each(["board", "list"] as const)(
@@ -930,7 +929,7 @@ describe("DatabaseViewSurface", () => {
         positionStates: [],
       };
       let finish = () => {};
-      const commitOperations = vi.fn<typeof commitDatabaseViewOperations>(
+      const commitOperations = vi.fn<SendDatabaseViewOperations>(
         () =>
           new Promise((resolve) => {
             finish = () => resolve(mutationReceipt(["reverse_data_edit"]));
@@ -967,7 +966,7 @@ describe("DatabaseViewSurface", () => {
             ],
           },
         ],
-        commitOperations,
+        sendOperations: commitOperations,
       });
       commitOperations.mockClear();
       pageChatRuntime.summaries = [
@@ -1078,7 +1077,7 @@ describe("DatabaseViewSurface", () => {
   );
 
   test("submits a sorted Board drop with its exact Property edit and position in one request", async () => {
-    const commitOperations = vi.fn<typeof commitDatabaseViewOperations>(async () =>
+    const commitOperations = vi.fn<SendDatabaseViewOperations>(async () =>
       mutationReceipt(["edit_property_values", "position_pages"]),
     );
     const current = prioritySortedBoardModel();
@@ -1133,7 +1132,7 @@ describe("DatabaseViewSurface", () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const current = prioritySortedBoardModel();
     const history = createDatabaseViewMutationHistory(databaseViewHistoryScopeKey(current));
-    const commitOperations = vi.fn<typeof commitDatabaseViewOperations>(async () => {
+    const commitOperations = vi.fn<SendDatabaseViewOperations>(async () => {
       throw new Error("injected Board failure");
     });
     const screen = render(
@@ -1444,7 +1443,7 @@ describe("DatabaseViewSurface", () => {
         { kind: "data_edit" as const, operationIndex: 0, operationCount: 1, undoRecipe: recipe },
       ],
     };
-    const commit = vi.fn<typeof commitDatabaseViewOperations>(async () => receipt);
+    const commit = vi.fn<SendDatabaseViewOperations>(async () => receipt);
     await history.executeOperations({
       model,
       operations: [
@@ -1454,7 +1453,7 @@ describe("DatabaseViewSurface", () => {
           pages: [{ pageId: "page-focused", expectedPositionRevision: 0 }],
         },
       ],
-      commitOperations: commit,
+      sendOperations: commit,
     });
     commit.mockClear();
     commit

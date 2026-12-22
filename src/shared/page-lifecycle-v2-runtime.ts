@@ -18,8 +18,7 @@ import {
 } from "./page-lifecycle-v2";
 import type { DatabaseViewQueryResultV2 } from "./database-module-v2";
 import type { PageParent } from "./page";
-import type { DatabasePage, PageCreateInput, PageCreatePlacement } from "./types";
-import type { ProjectionCursor } from "./projection-stream";
+import type { PageCreateInput, PageCreatePlacement } from "./types";
 import type { WorkflowStatus } from "./workflow-status";
 import type { BlockPropertyJsonValue } from "./block-property-mutations";
 import { MAX_PAGE_TAG_LENGTH } from "./page-limits";
@@ -445,17 +444,6 @@ export interface PageLifecycleRuntimeDependenciesV2 {
     projectId: string | null,
     request: PageLifecycleMutationRequestV2,
   ) => Promise<PageLifecycleMutationCommandResultV2>;
-  readonly readBoardProjection: (
-    projectId: string,
-    pageId: string,
-    minimumCommitCursor: ProjectionCursor,
-  ) => Promise<DatabasePage | null>;
-  readonly waitBeforeCanonicalReadRetry?: () => Promise<void>;
-}
-
-export interface PageLifecycleExecutionResultV2 {
-  readonly receipt: PageLifecycleMutationReceiptV2;
-  readonly boardProjection: DatabasePage | null;
 }
 
 const runtimeFail = (code: PageLifecycleRuntimeErrorCodeV2, message: string): never => {
@@ -744,40 +732,10 @@ export const compilePageLifecycleRequestV2 = (input: {
   });
 };
 
-const readBoardProjection = async (
-  intent: PageLifecycleIntentV2,
-  receipt: PageLifecycleMutationReceiptV2,
-  dependencies: PageLifecycleRuntimeDependenciesV2,
-): Promise<DatabasePage | null> => {
-  if (intent.projectId === null) return null;
-  const expectsDeleted = receipt.lifecycle === "deleted";
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    let page: DatabasePage | null = null;
-    try {
-      page = await dependencies.readBoardProjection(intent.projectId, receipt.pageId, {
-        storeEpoch: receipt.storeEpoch,
-        commitSeq: receipt.commitSeq,
-      });
-    } catch {
-      // The mutation receipt is already durable. A transient projection read
-      // can improve the immediate renderer result, but must not turn the
-      // successful lifecycle command into a reported failure.
-    }
-    const matches = expectsDeleted
-      ? page === null
-      : page?.id === receipt.pageId && page.archived === (receipt.lifecycle === "archived");
-    if (matches) return page;
-    if (attempt < 2) {
-      await (dependencies.waitBeforeCanonicalReadRetry?.() ?? Promise.resolve());
-    }
-  }
-  return null;
-};
-
 export const executePageLifecycleIntentV2 = async (
   intent: PageLifecycleIntentV2,
   dependencies: PageLifecycleRuntimeDependenciesV2,
-): Promise<PageLifecycleExecutionResultV2> => {
+): Promise<PageLifecycleMutationReceiptV2> => {
   const preflight = await dependencies.readPreflight(intent.projectId, intent.pageId);
   if (!preflight.ok) {
     throw new PageLifecycleRuntimeErrorV2("preflight_unavailable", preflight.error.message);
@@ -800,8 +758,5 @@ export const executePageLifecycleIntentV2 = async (
   if (!result.ok) {
     throw new PageLifecycleRuntimeErrorV2("mutation_rejected", result.error.message, result.error);
   }
-  return {
-    receipt: result.value,
-    boardProjection: await readBoardProjection(intent, result.value, dependencies),
-  };
+  return result.value;
 };

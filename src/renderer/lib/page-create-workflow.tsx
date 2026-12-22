@@ -17,7 +17,7 @@ export interface PageCreateRequest {
   readonly snapshot?: PageCreateDraftSnapshot;
 }
 
-interface PageCreateDraftRestoreRequest extends PageCreateRequest {
+export interface PageCreateDraftRestoreRequest extends PageCreateRequest {
   readonly snapshot: PageCreateDraftSnapshot;
 }
 
@@ -47,23 +47,66 @@ export function requestPageCreate(appHandle: ScopeHandle, request: PageCreateReq
   return true;
 }
 
-export function restorePageCreateDraft(
+const CLOSED_DRAFT_NOTICE_MS = 10_000;
+
+/**
+ * Keeps a draft within reach after its dialog closed. The notice stays until
+ * the draft is open again, so choosing Restore too early never loses it.
+ */
+export function offerPageCreateDraft(
+  appHandle: ScopeHandle,
+  request: PageCreateDraftRestoreRequest,
+  notice:
+    | { readonly kind: "closed" }
+    | { readonly kind: "create_failed"; readonly message: string },
+): void {
+  const action = {
+    label: getIntl().formatMessage({
+      id: "lib.pageCreateWorkflow.restore",
+      defaultMessage: "Restore",
+    }),
+    onClick: () => restorePageCreateDraft(appHandle, request),
+  };
+  if (notice.kind === "create_failed") {
+    toast.danger(notice.message, { duration: 0, action });
+    return;
+  }
+  toast.info(
+    getIntl().formatMessage({
+      id: "lib.pageCreateWorkflow.draftClosed",
+      defaultMessage: "Page draft closed",
+    }),
+    {
+      id: `page-create-draft:${request.target.surfaceId}`,
+      duration: CLOSED_DRAFT_NOTICE_MS,
+      action,
+    },
+  );
+}
+
+function restorePageCreateDraft(
   appHandle: ScopeHandle,
   request: PageCreateDraftRestoreRequest,
 ): boolean {
+  const unavailable = (message: string): false => {
+    toast.info(message, { id: "page-create-restore-unavailable" });
+    return false;
+  };
+  if (isModalOpen(appHandle, PageCreateDialog))
+    return unavailable(
+      getIntl().formatMessage({
+        id: "lib.pageCreateWorkflow.draftOpen",
+        defaultMessage: "Close the open Page draft to restore this one.",
+      }),
+    );
   const mountedTarget = getPageCreateTarget(appHandle, request.target.surfaceId);
-  if (!mountedTarget) {
-    toast.info(
+  if (!mountedTarget)
+    return unavailable(
       getIntl().formatMessage({
         id: "lib.pageCreateWorkflow.restoreDraft",
         defaultMessage: "Return to the original Board to restore this Page draft.",
       }),
-      {
-        id: "page-create-restore-unavailable",
-      },
     );
-    return false;
-  }
 
   return requestPageCreate(appHandle, {
     target: mountedTarget,

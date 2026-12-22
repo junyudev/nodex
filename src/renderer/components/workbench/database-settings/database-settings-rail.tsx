@@ -95,10 +95,13 @@ import type { DatabaseViewPresentationActivity } from "@/lib/database-view-prese
 import { cn } from "@/lib/utils";
 import { resolveDataSourcePropertyPresentationRole } from "@/lib/data-source-property-presentation-role";
 import type {
+  DatabaseApplyOperationV2,
   DatabasePropertySchemaV2,
   DatabasePagePropertyVisibilityV2,
   DatabaseViewRecordV2,
+  DataSourceDescriptorV2,
   DataSourcePropertyRecordV2,
+  PutDataSourcePropertyOperationV2,
 } from "../../../../shared/database-module-v2";
 import type {
   DatabasePropertyOption,
@@ -136,6 +139,7 @@ import {
   filterOperatorsForProperty,
   readDatabasePropertyOptions,
 } from "@/lib/database-view-authoring";
+import type { DatabaseSettingsAuthority } from "@/lib/database-settings-runtime";
 import type { DatabaseSettingsRuntime } from "./use-database-settings-runtime";
 import {
   DatabaseViewActionMenuOverlay,
@@ -363,17 +367,50 @@ function RailRow({
   );
 }
 
+/** Changes one View as it is now. A View that is gone needs no change. */
+const changeView = (
+  runtime: DatabaseSettingsRuntime,
+  viewId: string,
+  build: (view: DatabaseViewRecordV2) => DatabaseApplyOperationV2,
+) =>
+  runtime.mutate({
+    buildOperations: ({ database }) => {
+      const view = database.views.find(
+        (candidate) => candidate.lifecycle === "active" && candidate.viewId === viewId,
+      );
+      return view ? [build(view)] : [];
+    },
+  });
+
+/** Changes one Property as it is now. A Property that is gone needs no change. */
+const changeProperty = (
+  runtime: DatabaseSettingsRuntime,
+  propertyId: string,
+  build: (
+    property: DataSourcePropertyRecordV2,
+    authority: DatabaseSettingsAuthority,
+  ) => readonly DatabaseApplyOperationV2[],
+) =>
+  runtime.mutate({
+    buildOperations: (authority) => {
+      const property = authority.source.properties.find(
+        (candidate) => candidate.propertyId === propertyId,
+      );
+      return property ? build(property, authority) : [];
+    },
+  });
+
 function InlineNameEditor({
   value,
   label,
-  busy,
+  disabled = false,
   variant = "inline",
   focusRequest = 0,
   onCommit,
 }: {
   readonly value: string;
   readonly label: string;
-  readonly busy: boolean;
+  readonly disabled?: boolean;
   readonly variant?: "inline" | "framed";
   readonly focusRequest?: number;
   readonly onCommit: (value: string) => void | Promise<void>;
@@ -407,7 +444,7 @@ function InlineNameEditor({
       ref={inputRef}
       aria-label={label}
       value={draft}
-      disabled={busy}
+      disabled={disabled}
       onChange={(event) => setDraft(event.target.value)}
       onBlur={commit}
       onKeyDown={(event) => {
@@ -443,6 +480,7 @@ function CreateViewRoute({
   const [dataSourceId, setDataSourceId] = useState<DataSourceId | null>(
     authority?.dataSource.dataSourceId ?? null,
   );
+  const [creating, setCreating] = useState(false);
   if (!authority || !dataSourceId) return null;
   const activeSources = authority.database.dataSources.filter(
     (source) => source.lifecycle === "active",
@@ -450,11 +488,10 @@ function CreateViewRoute({
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const normalized = name.trim();
-    if (!normalized) return;
+    if (!normalized || creating) return;
+    setCreating(true);
     const viewId = parseDatabaseViewId(createUuidV7());
     const next = await runtime.mutate({
-      pendingKey: `create-view:${viewId}`,
-      preferredViewId: viewId,
       buildOperations: (current) => [
         createDatabaseViewOperation({
           databaseId: current.database.database.databaseId,
@@ -465,6 +502,7 @@ function CreateViewRoute({
         }),
       ],
     });
+    setCreating(false);
     const created = next?.database.views.find((view) => view.viewId === viewId);
     if (created) onSelectView(created.viewId, created.name);
   };
@@ -540,9 +578,9 @@ function CreateViewRoute({
         type="submit"
         size="sm"
         className="mt-5 w-full"
-        disabled={!name.trim() || runtime.pendingKey !== null}
+        disabled={!name.trim() || creating}
       >
-        {runtime.pendingKey?.startsWith("create-view:")
+        {creating
           ? intl.formatMessage({ id: "settings.database.creating", defaultMessage: "Creating…" })
           : intl.formatMessage({
               id: "settings.database.createView",
@@ -558,7 +596,6 @@ function ViewOverview({
   activeView,
   push,
   onSelectView,
-  onProjectionCommitted,
   viewNameFocusRequest,
   viewActionMenu,
 }: {
@@ -566,26 +603,12 @@ function ViewOverview({
   readonly activeView: DatabaseViewRecordV2;
   readonly push: (route: DatabaseSettingsRoute) => void;
   readonly onSelectView: (viewId: string, title: string) => void;
-  readonly onProjectionCommitted: () => void | Promise<void>;
   readonly viewNameFocusRequest: number;
   readonly viewActionMenu?: DatabaseViewActionMenuSession;
 }) {
   const intl = useIntl();
   const authority = runtime.authority!;
   const [actionsOpen, setActionsOpen] = useState(false);
-  const mutateView = async (
-    pendingKey: string,
-    view: DatabaseViewRecordV2,
-    operation: ReturnType<typeof putDatabaseViewOperation>,
-  ) => {
-    const next = await runtime.mutate({
-      pendingKey,
-      preferredViewId: view.viewId,
-      buildOperations: () => [operation],
-    });
-    if (next) void onProjectionCommitted();
-    return next;
-  };
   const ActiveViewIcon = activeView.layout === "board" ? BoardIcon : ListLayoutIcon;
   return (
     <>
@@ -607,14 +630,11 @@ function ViewOverview({
             })}
             key={activeView.name}
             value={viewLabel(activeView, intl)}
-            busy={runtime.pendingKey !== null}
             variant="framed"
             focusRequest={viewNameFocusRequest}
             onCommit={async (name) => {
-              const next = await mutateView(
-                `rename-view:${activeView.viewId}`,
-                activeView,
-                putDatabaseViewOperation(activeView, { name }),
+              const next = await changeView(runtime, activeView.viewId, (view) =>
+                putDatabaseViewOperation(view, { name }),
               );
               const renamed = next?.database.views.find(
                 (view) => view.viewId === activeView.viewId,
@@ -730,7 +750,7 @@ function ViewOverview({
             id: "settings.database.copyLinkToView",
             defaultMessage: "Copy link to view",
           })}
-          disabled={!viewActionMenu || runtime.pendingKey !== null}
+          disabled={!viewActionMenu}
           onClick={() => void viewActionMenu?.onCopyLink()}
         />
       </div>
@@ -773,13 +793,7 @@ function ViewOverview({
   );
 }
 
-function ViewLayoutRoute({
-  runtime,
-  onProjectionCommitted,
-}: {
-  readonly runtime: DatabaseSettingsRuntime;
-  readonly onProjectionCommitted: () => void | Promise<void>;
-}) {
+function ViewLayoutRoute({ runtime }: { readonly runtime: DatabaseSettingsRuntime }) {
   const intl = useIntl();
   const view = runtime.authority?.view;
   const [pendingLayout, setPendingLayout] = useState<DatabaseViewRecordV2["layout"] | null>(null);
@@ -799,7 +813,6 @@ function ViewLayoutRoute({
                   : intl.formatMessage({ id: "settings.database.board", defaultMessage: "Board" })
               }
               aria-pressed={view.layout === layout}
-              disabled={runtime.pendingKey !== null}
               onClick={() => {
                 if (view.layout === layout) return;
                 setPendingLayout(layout);
@@ -840,15 +853,11 @@ function ViewLayoutRoute({
             </NodexButton>
             <NodexButton
               size="sm"
-              onClick={async () => {
-                const next = await runtime.mutate({
-                  pendingKey: `layout:${view.viewId}`,
-                  preferredViewId: view.viewId,
-                  buildOperations: () => [changeDatabaseViewLayoutOperation(view, pendingLayout)],
-                });
-                if (!next) return;
+              onClick={() => {
                 setPendingLayout(null);
-                void onProjectionCommitted();
+                void changeView(runtime, view.viewId, (current) =>
+                  changeDatabaseViewLayoutOperation(current, pendingLayout),
+                );
               }}
             >
               {intl.formatMessage({ id: "settings.database.convert", defaultMessage: "Convert" })}
@@ -1917,12 +1926,10 @@ const CONDITIONAL_COLOR_LABELS: Readonly<Record<DatabaseViewConditionalColor, Me
 function ConditionalColorPicker({
   rule,
   property,
-  disabled,
   onChange,
 }: {
   readonly rule: DatabaseViewConditionalColorRule;
   readonly property: DataSourcePropertyRecordV2;
-  readonly disabled: boolean;
   readonly onChange: (rule: DatabaseViewConditionalColorRule) => void;
 }) {
   const intl = useIntl();
@@ -1948,8 +1955,7 @@ function ConditionalColorPicker({
             },
             { name: propertyLabel(property, intl) },
           )}
-          disabled={disabled}
-          className="inline-flex h-6 min-w-0 max-w-[164px] shrink-0 items-center gap-1 rounded-md px-1 text-sm text-token-text-primary outline-hidden hover:bg-token-foreground/5 focus-visible:ring-2 focus-visible:ring-token-focus-border disabled:opacity-40"
+          className="inline-flex h-6 min-w-0 max-w-[164px] shrink-0 items-center gap-1 rounded-md px-1 text-sm text-token-text-primary outline-hidden hover:bg-token-foreground/5 focus-visible:ring-2 focus-visible:ring-token-focus-border"
         >
           {matchingOption ? null : (
             <span
@@ -1975,7 +1981,6 @@ function ConditionalColorPicker({
                 size="compact"
                 ariaLabel={matchLabel}
                 checked={matchingOption}
-                disabled={disabled}
                 onCheckedChange={(checked) =>
                   onChange({ ...rule, colorSource: checked ? "property_option" : "fixed" })
                 }
@@ -1999,7 +2004,6 @@ function ConditionalColorPicker({
                 { value: intl.formatMessage(CONDITIONAL_COLOR_LABELS[color]) },
               )}
               aria-pressed={!matchingOption && rule.color === color}
-              disabled={disabled}
               className="relative grid size-[26px] place-items-center rounded-md outline-hidden hover:ring-2 hover:ring-token-border focus-visible:ring-2 focus-visible:ring-token-focus-border"
               style={{
                 backgroundColor: databaseViewConditionalColorBackground(color),
@@ -2027,7 +2031,6 @@ function SortableConditionalColorRule({
   layout,
   options,
   routingContext,
-  disabled,
   onRequestOptions,
   onChange,
   onDelete,
@@ -2037,14 +2040,13 @@ function SortableConditionalColorRule({
   readonly layout: DatabaseViewLayout;
   readonly options: readonly DatabasePropertyOption[];
   readonly routingContext: DatabaseViewRoutingContext;
-  readonly disabled: boolean;
   readonly onRequestOptions: (property: DataSourcePropertyRecordV2) => void;
   readonly onChange: (rule: DatabaseViewConditionalColorRule) => void;
   readonly onDelete: () => void;
 }) {
   const intl = useIntl();
   const { setNodeRef, style, isDragging, setActivatorNodeRef, attributes, listeners } =
-    useContinuousSortable({ id: rule.ruleId, disabled });
+    useContinuousSortable({ id: rule.ruleId });
   const clause = conditionalColorRuleClause(rule);
   return (
     <div
@@ -2067,10 +2069,9 @@ function SortableConditionalColorRule({
           },
           { name: propertyLabel(property, intl) },
         )}
-        disabled={disabled}
         {...attributes}
         {...listeners}
-        className="absolute -left-2.5 top-1 z-10 inline-flex size-5 touch-none cursor-grab items-center justify-center rounded-md bg-token-main-surface-secondary text-token-description-foreground opacity-0 outline-hidden transition-opacity hover:text-token-text-primary focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-token-focus-border group-hover:opacity-100 active:cursor-grabbing disabled:cursor-not-allowed"
+        className="absolute -left-2.5 top-1 z-10 inline-flex size-5 touch-none cursor-grab items-center justify-center rounded-md bg-token-main-surface-secondary text-token-description-foreground opacity-0 outline-hidden transition-opacity hover:text-token-text-primary focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-token-focus-border group-hover:opacity-100 active:cursor-grabbing"
       >
         <DragHandleDotsIcon className="size-3" />
       </button>
@@ -2089,7 +2090,6 @@ function SortableConditionalColorRule({
           )}
           value={rule.operator}
           valueLabel={intl.formatMessage(FILTER_OPERATOR_MESSAGES[rule.operator])}
-          disabled={disabled}
           onValueChange={(operator) =>
             onChange(
               conditionalColorRuleWithClause(
@@ -2117,7 +2117,6 @@ function SortableConditionalColorRule({
             },
             { name: propertyLabel(property, intl) },
           )}
-          disabled={disabled}
           onClick={onDelete}
         />
       </div>
@@ -2129,7 +2128,6 @@ function SortableConditionalColorRule({
             options={options}
             onRequestOptions={onRequestOptions}
             routingContext={routingContext}
-            disabled={disabled}
             presentation="conditional"
             onChange={(value) => onChange({ ...rule, value })}
           />
@@ -2147,19 +2145,13 @@ function SortableConditionalColorRule({
                 defaultMessage: "Page background",
               })}
         </span>
-        <ConditionalColorPicker
-          rule={rule}
-          property={property}
-          disabled={disabled}
-          onChange={onChange}
-        />
+        <ConditionalColorPicker rule={rule} property={property} onChange={onChange} />
       </div>
     </div>
   );
 }
 
 function ViewConditionalColorRoute({
-  runtime,
   activeView,
   properties,
   optionRegistries,
@@ -2168,7 +2160,6 @@ function ViewConditionalColorRoute({
   onPreviewConditionalColors,
   onPublishConditionalColors,
 }: {
-  readonly runtime: DatabaseSettingsRuntime;
   readonly activeView: DatabaseViewRecordV2;
   readonly properties: readonly DataSourcePropertyRecordV2[];
   readonly optionRegistries: Readonly<Record<string, readonly DatabasePropertyOption[]>>;
@@ -2254,7 +2245,6 @@ function ViewConditionalColorRoute({
     },
     [],
   );
-  const busy = runtime.pendingKey !== null;
   const updateRule = (
     ruleId: string,
     update: (rule: DatabaseViewConditionalColorRule) => DatabaseViewConditionalColorRule,
@@ -2294,7 +2284,7 @@ function ViewConditionalColorRoute({
     },
   );
   useEffect(() => {
-    if (!changed || !complete || busy || syncing) return;
+    if (!changed || !complete || syncing) return;
     const attemptKey = `${activeView.viewId}:${activeView.revision}:${sharedFingerprint}:${rulesFingerprint}`;
     if (lastSyncAttemptRef.current === attemptKey) return;
     const timeout = window.setTimeout(() => {
@@ -2310,7 +2300,6 @@ function ViewConditionalColorRoute({
     rules,
     rulesFingerprint,
     sharedFingerprint,
-    busy,
     syncing,
   ]);
   useEffect(() => {
@@ -2318,11 +2307,6 @@ function ViewConditionalColorRoute({
       lastSyncAttemptRef.current = null;
     }
   }, [changed]);
-  useEffect(() => {
-    if (busy) {
-      lastSyncAttemptRef.current = null;
-    }
-  }, [busy]);
   const finishDrag = () => setDraggedRuleId(null);
   return (
     <DndContext
@@ -2394,7 +2378,6 @@ function ViewConditionalColorRoute({
                       optionRegistries[property.propertyId] ?? readDatabasePropertyOptions(property)
                     }
                     routingContext={routingContext}
-                    disabled={busy}
                     onRequestOptions={onRequestPropertyOptions}
                     onChange={(next) => updateRule(rule.ruleId, () => next)}
                     onDelete={() =>
@@ -2432,7 +2415,7 @@ function ViewConditionalColorRoute({
                     })}
               </span>
             }
-            disabled={eligibleProperties.length === 0 || busy}
+            disabled={eligibleProperties.length === 0}
             search="filter"
             searchPlaceholder={intl.formatMessage({
               id: "settings.database.searchForAProperty",
@@ -2580,29 +2563,39 @@ function CreatePropertyRoute({
     source?.dataSource.dataSourceId ?? null,
   );
   const [relationCardinality, setRelationCardinality] = useState<"one" | "many">("many");
+  const [creating, setCreating] = useState(false);
   if (!source || !relationTargetId) return null;
-  const createProperty = async (selectedType: DatabasePropertyValueType) => {
-    const normalized = name.trim();
-    if (!normalized) return;
+  const create = async (
+    build: (source: DataSourceDescriptorV2) => PutDataSourcePropertyOperationV2,
+  ) => {
+    if (creating) return;
+    setCreating(true);
     let propertyId: DataSourcePropertyRecordV2["propertyId"] | null = null;
     const next = await runtime.mutate({
-      pendingKey: "create-property",
       buildOperations: (authority) => {
-        const operation = createDataSourcePropertyOperation({
-          source: authority.source,
-          name: normalized,
-          schema: propertySchemaForType(selectedType, relationTargetId, relationCardinality),
-        });
-        if (operation.kind === "put_property") propertyId = operation.propertyId;
+        const operation = build(authority.source);
+        propertyId = operation.propertyId;
         return [operation];
       },
     });
-    if (!next || !propertyId) return;
-    replace({
-      kind: "property",
-      dataSourceId: next.source.dataSource.dataSourceId,
-      propertyId,
-    });
+    setCreating(false);
+    if (next && propertyId)
+      replace({
+        kind: "property",
+        dataSourceId: next.source.dataSource.dataSourceId,
+        propertyId,
+      });
+  };
+  const createProperty = async (selectedType: DatabasePropertyValueType) => {
+    const normalized = name.trim();
+    if (!normalized) return;
+    await create((source) =>
+      createDataSourcePropertyOperation({
+        source,
+        name: normalized,
+        schema: propertySchemaForType(selectedType, relationTargetId, relationCardinality),
+      }),
+    );
   };
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -2625,23 +2618,8 @@ function CreatePropertyRoute({
             valueType: "select",
           })}
           label={statusName}
-          disabled={runtime.pendingKey !== null}
-          onClick={async () => {
-            const next = await runtime.mutate({
-              pendingKey: "add-status-property",
-              buildOperations: ({ source }) => [addStatusPropertyOperation(source, statusName)],
-            });
-            const property = next?.source.properties.find(
-              (candidate) => candidate.propertyId === "status",
-            );
-            if (property) {
-              replace({
-                kind: "property",
-                dataSourceId: property.dataSourceId,
-                propertyId: property.propertyId,
-              });
-            }
-          }}
+          disabled={creating}
+          onClick={() => void create((source) => addStatusPropertyOperation(source, statusName))}
         />
       ) : null}
       <div className="mx-2 flex h-11 items-center gap-2 px-2">
@@ -2671,7 +2649,7 @@ function CreatePropertyRoute({
               key={candidate.value}
               type="button"
               aria-pressed={type === candidate.value}
-              disabled={runtime.pendingKey !== null}
+              disabled={creating}
               onClick={() => {
                 setType(candidate.value);
                 if (name.trim()) void createProperty(candidate.value);
@@ -2791,12 +2769,18 @@ function PropertyRoute({
   );
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [reorderOpen, setReorderOpen] = useState(false);
+  const [duplicating, setDuplicating] = useState(false);
   useEffect(() => {
     if (property?.managementPolicy.canManageOptions) onRequestPropertyOptions(property);
   }, [onRequestPropertyOptions, property]);
   if (!authority || !property) return null;
   const Icon = dataSourcePropertyIcon(property);
   const policy = property.managementPolicy;
+  const move = (direction: "up" | "down") =>
+    void changeProperty(runtime, property.propertyId, (current, { source }) => {
+      const operation = moveDataSourcePropertyOperation(source, current, direction);
+      return operation ? [operation] : [];
+    });
   const schema = property.schema;
   const options = optionRegistries[property.propertyId] ?? [];
   return (
@@ -2813,14 +2797,11 @@ function PropertyRoute({
             })}
             key={property.name}
             value={propertyLabel(property, intl)}
-            busy={runtime.pendingKey !== null || !policy.canRename}
-            onCommit={async (name) => {
-              await runtime.mutate({
-                pendingKey: `rename-property:${property.propertyId}`,
-                buildOperations: (current) => [
-                  putDataSourcePropertyOperation(current.source, property, { name }),
-                ],
-              });
+            disabled={!policy.canRename}
+            onCommit={(name) => {
+              void changeProperty(runtime, property.propertyId, (current, { source }) => [
+                putDataSourcePropertyOperation(source, current, { name }),
+              ]);
             }}
           />
         </div>
@@ -2845,15 +2826,8 @@ function PropertyRoute({
               id: "settings.database.movePropertyUp",
               defaultMessage: "Move property up",
             })}
-            disabled={runtime.pendingKey !== null || !policy.canReorder}
-            onClick={() => {
-              const operation = moveDataSourcePropertyOperation(authority.source, property, "up");
-              if (!operation) return;
-              void runtime.mutate({
-                pendingKey: `move-property:${property.propertyId}`,
-                buildOperations: () => [operation],
-              });
-            }}
+            disabled={!policy.canReorder}
+            onClick={() => move("up")}
           />
           <RailRow
             icon={MoveDownIcon}
@@ -2861,15 +2835,8 @@ function PropertyRoute({
               id: "settings.database.movePropertyDown",
               defaultMessage: "Move property down",
             })}
-            disabled={runtime.pendingKey !== null || !policy.canReorder}
-            onClick={() => {
-              const operation = moveDataSourcePropertyOperation(authority.source, property, "down");
-              if (!operation) return;
-              void runtime.mutate({
-                pendingKey: `move-property:${property.propertyId}`,
-                buildOperations: () => [operation],
-              });
-            }}
+            disabled={!policy.canReorder}
+            onClick={() => move("down")}
           />
         </div>
       ) : null}
@@ -3015,27 +2982,30 @@ function PropertyRoute({
             id: "settings.database.duplicateProperty",
             defaultMessage: "Duplicate property",
           })}
-          disabled={
-            runtime.pendingKey !== null ||
-            !policy.canDuplicate ||
-            options.length < property.optionCount
-          }
+          disabled={duplicating || !policy.canDuplicate || options.length < property.optionCount}
           onClick={async () => {
-            const operation = duplicateDataSourcePropertyOperation({
-              source: authority.source,
-              property,
-              options,
-            });
-            const next = await runtime.mutate({
-              pendingKey: `duplicate-property:${property.propertyId}`,
-              buildOperations: () => [operation],
-            });
-            if (!next || operation.kind !== "duplicate_property") return;
-            push({
-              kind: "property",
-              dataSourceId: property.dataSourceId,
-              propertyId: operation.newPropertyId,
-            });
+            let duplicateId: DataSourcePropertyRecordV2["propertyId"] | null = null;
+            setDuplicating(true);
+            const next = await changeProperty(
+              runtime,
+              property.propertyId,
+              (current, { source }) => {
+                const operation = duplicateDataSourcePropertyOperation({
+                  source,
+                  property: current,
+                  options,
+                });
+                duplicateId = operation.newPropertyId;
+                return [operation];
+              },
+            );
+            setDuplicating(false);
+            if (next && duplicateId)
+              push({
+                kind: "property",
+                dataSourceId: property.dataSourceId,
+                propertyId: duplicateId,
+              });
           }}
         />
         <RailRow
@@ -3081,18 +3051,18 @@ function PropertyRoute({
               <NodexButton
                 size="xs"
                 variant="destructive"
-                disabled={runtime.pendingKey !== null}
-                onClick={async () => {
-                  const next = await runtime.mutate({
-                    pendingKey: `delete-property:${property.propertyId}`,
-                    buildOperations: (current) =>
+                onClick={() => {
+                  onBack();
+                  void changeProperty(
+                    runtime,
+                    property.propertyId,
+                    (current, { source, database }) =>
                       deleteDataSourcePropertyOperations({
-                        source: current.source,
-                        views: current.database.views,
-                        property,
+                        source,
+                        views: database.views,
+                        property: current,
                       }),
-                  });
-                  if (next) onBack();
+                  );
                 }}
               >
                 {intl.formatMessage({ id: "settings.database.delete", defaultMessage: "Delete" })}
@@ -3123,22 +3093,9 @@ function PropertyTypeRoute({
     (candidate) => candidate.lifecycle === "active",
   );
   const updateSchema = (schema: DatabasePropertySchemaV2) => {
-    void runtime.mutate({
-      pendingKey: `property-schema:${property.propertyId}`,
-      buildOperations: (current) => {
-        const latest = current.source.properties.find(
-          (candidate) => candidate.propertyId === property.propertyId,
-        );
-        if (!latest) return [];
-        return [
-          changeDataSourcePropertyTypeOperation({
-            source: current.source,
-            property: latest,
-            schema,
-          }),
-        ];
-      },
-    });
+    void changeProperty(runtime, property.propertyId, (current, { source }) => [
+      changeDataSourcePropertyTypeOperation({ source, property: current, schema }),
+    ]);
   };
   return (
     <div className="py-2">
@@ -3164,7 +3121,6 @@ function PropertyTypeRoute({
                 ) ??
                 intl.formatMessage({ id: "settings.database.number", defaultMessage: "Number" })
               }
-              disabled={runtime.pendingKey !== null}
               onValueChange={(value) =>
                 updateSchema({
                   kind: "number",
@@ -3210,7 +3166,6 @@ function PropertyTypeRoute({
                   defaultMessage: "Full date",
                 })
               }
-              disabled={runtime.pendingKey !== null}
               onValueChange={(dateFormat) =>
                 updateSchema(
                   schema.kind === "date"
@@ -3259,7 +3214,6 @@ function PropertyTypeRoute({
                   TIME_FORMAT_OPTIONS.find((option) => option.value === schema.timeFormat)?.label,
                 ) ?? intl.formatMessage({ id: "settings.database.hour", defaultMessage: "12 hour" })
               }
-              disabled={runtime.pendingKey !== null}
               onValueChange={(timeFormat) =>
                 updateSchema({
                   ...schema,
@@ -3308,7 +3262,7 @@ function PropertyTypeRoute({
                   defaultMessage: "Data source",
                 })
               }
-              disabled={runtime.pendingKey !== null || property.nonEmptyValueCount > 0}
+              disabled={property.nonEmptyValueCount > 0}
               onValueChange={(targetDataSourceId) =>
                 updateSchema({
                   ...schema,
@@ -3338,7 +3292,7 @@ function PropertyTypeRoute({
                       defaultMessage: "No limit",
                     })
               }
-              disabled={runtime.pendingKey !== null || property.nonEmptyValueCount > 0}
+              disabled={property.nonEmptyValueCount > 0}
               onValueChange={(cardinality) =>
                 updateSchema({
                   ...schema,
@@ -3381,7 +3335,6 @@ function PropertyTypeRoute({
               key={candidate.value}
               type="button"
               disabled={
-                runtime.pendingKey !== null ||
                 !property.managementPolicy.canChangeType ||
                 (candidate.value !== property.valueType && property.nonEmptyValueCount > 0)
               }
@@ -3452,96 +3405,41 @@ function PropertyOptionsRoute({
       ? role.kind
       : null;
   const fixedWorkflowOptions = property.systemRole === "status";
-  const putOption = async (option: DatabasePropertyOption, nextName: string, color?: string) => {
-    await runtime.mutate({
-      pendingKey: `option:${option.id}`,
-      buildOperations: (current) => {
-        const latest = current.source.properties.find(
-          (candidate) => candidate.propertyId === property.propertyId,
-        );
-        if (!latest) return [];
-        return [
-          {
-            kind: "put_option",
-            dataSourceId: latest.dataSourceId,
-            propertyId: latest.propertyId,
-            optionId: parseDataSourceOptionId({
-              propertyId: latest.propertyId,
-              value: option.id,
-            }),
-            name: nextName,
-            ...(color ? { color } : {}),
-            expectedPropertyRevision: latest.revision,
-          },
-        ];
+  const optionAddress = (current: DataSourcePropertyRecordV2, option: { readonly id: string }) => ({
+    dataSourceId: current.dataSourceId,
+    propertyId: current.propertyId,
+    optionId: parseDataSourceOptionId({ propertyId: current.propertyId, value: option.id }),
+    expectedPropertyRevision: current.revision,
+  });
+  const putOption = (option: DatabasePropertyOption, nextName: string, color?: string) =>
+    changeProperty(runtime, property.propertyId, (current) => [
+      {
+        kind: "put_option",
+        ...optionAddress(current, option),
+        name: nextName,
+        ...(color ? { color } : {}),
       },
-    });
-    onRequestPropertyOptions(property);
-  };
-  const deleteOption = async (option: DatabasePropertyOption, clearValues: boolean) => {
-    await runtime.mutate({
-      pendingKey: `delete-option:${option.id}`,
-      buildOperations: (current) => {
-        const latest = current.source.properties.find(
-          (candidate) => candidate.propertyId === property.propertyId,
-        );
-        if (!latest) return [];
-        return [
-          {
-            kind: clearValues ? "delete_option_and_clear_values" : "delete_option",
-            dataSourceId: latest.dataSourceId,
-            propertyId: latest.propertyId,
-            optionId: parseDataSourceOptionId({
-              propertyId: latest.propertyId,
-              value: option.id,
-            }),
-            expectedPropertyRevision: latest.revision,
-          },
-        ];
-      },
-    });
+    ]);
+  const deleteOption = (option: DatabasePropertyOption, clearValues: boolean) => {
     setConfirmOptionId(null);
-    onRequestPropertyOptions(property);
-  };
-  const moveOption = async (
-    option: DatabasePropertyOption,
-    placement:
-      | { readonly kind: "before"; readonly option: DatabasePropertyOption }
-      | { readonly kind: "end" },
-  ) => {
-    const next = await runtime.mutate({
-      pendingKey: `move-option:${option.id}`,
-      buildOperations: (current) => {
-        const latest = current.source.properties.find(
-          (candidate) => candidate.propertyId === property.propertyId,
-        );
-        if (!latest) return [];
-        return [
-          {
-            kind: "move_option",
-            dataSourceId: latest.dataSourceId,
-            propertyId: latest.propertyId,
-            optionId: parseDataSourceOptionId({ propertyId: latest.propertyId, value: option.id }),
-            expectedPropertyRevision: latest.revision,
-            placement:
-              placement.kind === "end"
-                ? placement
-                : {
-                    kind: "before",
-                    optionId: parseDataSourceOptionId({
-                      propertyId: latest.propertyId,
-                      value: placement.option.id,
-                    }),
-                  },
-          },
-        ];
+    void changeProperty(runtime, property.propertyId, (current) => [
+      {
+        kind: clearValues ? "delete_option_and_clear_values" : "delete_option",
+        ...optionAddress(current, option),
       },
-    });
-    const latest = next?.source.properties.find(
-      (candidate) => candidate.propertyId === property.propertyId,
-    );
-    if (latest) onRequestPropertyOptions(latest);
+    ]);
   };
+  /** Moves an option before another one, or to the end. */
+  const moveOption = (option: DatabasePropertyOption, before: DatabasePropertyOption | undefined) =>
+    void changeProperty(runtime, property.propertyId, (current) => [
+      {
+        kind: "move_option",
+        ...optionAddress(current, option),
+        placement: before
+          ? { kind: "before", optionId: optionAddress(current, before).optionId }
+          : { kind: "end" },
+      },
+    ]);
   return (
     <div className="py-2">
       {options.map((option, index) => (
@@ -3569,8 +3467,7 @@ function PropertyOptionsRoute({
                 )}
                 key={option.name}
                 value={optionLabel(property.propertyId, option, intl)}
-                busy={runtime.pendingKey !== null}
-                onCommit={(nextName) => putOption(option, nextName, option.color)}
+                onCommit={(nextName) => void putOption(option, nextName, option.color)}
               />
             </div>
             <DatabaseViewSelect
@@ -3580,7 +3477,6 @@ function PropertyOptionsRoute({
               )}
               value={option.color ?? "gray"}
               valueLabel={option.color ?? "gray"}
-              disabled={runtime.pendingKey !== null}
               onValueChange={(color) => void putOption(option, option.name, color)}
               options={OPTION_COLORS.map((color) => ({ value: color, label: color }))}
               className="w-20 shrink-0"
@@ -3592,12 +3488,8 @@ function PropertyOptionsRoute({
                 { id: "settings.database.moveOptionUp", defaultMessage: "Move option {name} up" },
                 { name: optionLabel(property.propertyId, option, intl) },
               )}
-              disabled={runtime.pendingKey !== null || fixedWorkflowOptions || index === 0}
-              onClick={() => {
-                const previous = options[index - 1];
-                if (!previous) return;
-                void moveOption(option, { kind: "before", option: previous });
-              }}
+              disabled={fixedWorkflowOptions || index === 0}
+              onClick={() => moveOption(option, options[index - 1])}
             />
             <NodexIconButton
               icon={MoveDownIcon}
@@ -3609,16 +3501,8 @@ function PropertyOptionsRoute({
                 },
                 { name: optionLabel(property.propertyId, option, intl) },
               )}
-              disabled={
-                runtime.pendingKey !== null || fixedWorkflowOptions || index === options.length - 1
-              }
-              onClick={() => {
-                const afterNext = options[index + 2];
-                void moveOption(
-                  option,
-                  afterNext ? { kind: "before", option: afterNext } : { kind: "end" },
-                );
-              }}
+              disabled={fixedWorkflowOptions || index === options.length - 1}
+              onClick={() => moveOption(option, options[index + 2])}
             />
             <NodexIconButton
               icon={DeleteIcon}
@@ -3628,13 +3512,13 @@ function PropertyOptionsRoute({
                 { id: "settings.database.deleteOption", defaultMessage: "Delete option {name}" },
                 { name: optionLabel(property.propertyId, option, intl) },
               )}
-              disabled={runtime.pendingKey !== null || fixedWorkflowOptions}
+              disabled={fixedWorkflowOptions}
               onClick={() => {
                 if ((option.selectedPageCount ?? 0) > 0) {
                   setConfirmOptionId(option.id);
                   return;
                 }
-                void deleteOption(option, false);
+                deleteOption(option, false);
               }}
             />
           </div>
@@ -3657,7 +3541,7 @@ function PropertyOptionsRoute({
                 <NodexButton
                   size="xs"
                   variant="destructive"
-                  onClick={() => void deleteOption(option, true)}
+                  onClick={() => deleteOption(option, true)}
                 >
                   {intl.formatMessage({
                     id: "settings.database.clearValuesAndDelete",
@@ -3675,9 +3559,13 @@ function PropertyOptionsRoute({
           event.preventDefault();
           const normalized = name.trim();
           if (!normalized) return;
-          const optionId = createCustomOptionId();
-          await putOption({ id: optionId, name: normalized }, normalized, "gray");
           setName("");
+          const added = await putOption(
+            { id: createCustomOptionId(), name: normalized },
+            normalized,
+            "gray",
+          );
+          if (!added) setName((current) => current || normalized);
         }}
       >
         <Input
@@ -3690,7 +3578,7 @@ function PropertyOptionsRoute({
             id: "settings.database.newOption",
             defaultMessage: "New option",
           })}
-          disabled={runtime.pendingKey !== null || fixedWorkflowOptions}
+          disabled={fixedWorkflowOptions}
           onChange={(event) => setName(event.target.value)}
           className="h-7 rounded-md border-token-border/70 bg-transparent px-2 text-sm shadow-none"
         />
@@ -3702,7 +3590,7 @@ function PropertyOptionsRoute({
             id: "settings.database.addOption",
             defaultMessage: "Add option",
           })}
-          disabled={!name.trim() || runtime.pendingKey !== null || fixedWorkflowOptions}
+          disabled={!name.trim() || fixedWorkflowOptions}
         />
       </form>
       {fixedWorkflowOptions ? (
@@ -3771,15 +3659,14 @@ function PageLayoutRoute({
   const propertyById = new Map(
     source.properties.map((property) => [property.propertyId, property]),
   );
-  const commit = async (
+  const commit = (
     propertyId: DataSourcePropertyRecordV2["propertyId"],
     visibility: DatabasePagePropertyVisibilityV2,
     placement?:
       | { readonly kind: "before"; readonly propertyId: DataSourcePropertyRecordV2["propertyId"] }
       | { readonly kind: "end" },
   ) => {
-    const next = await runtime.mutate({
-      pendingKey: `page-layout:${propertyId}`,
+    void runtime.mutate({
       buildOperations: () => [
         {
           kind: "put_page_layout_entry",
@@ -3791,7 +3678,6 @@ function PageLayoutRoute({
         },
       ],
     });
-    if (next) await runtime.loadPageLayout(dataSourceId);
   };
   return (
     <div className="py-2">
@@ -3838,9 +3724,8 @@ function PageLayoutRoute({
                   defaultMessage: "Always show",
                 })
               }
-              disabled={runtime.pendingKey !== null}
               onValueChange={(visibility) =>
-                void commit(entry.propertyId, visibility as DatabasePagePropertyVisibilityV2)
+                commit(entry.propertyId, visibility as DatabasePagePropertyVisibilityV2)
               }
               options={PAGE_VISIBILITY_OPTIONS.map((option) => ({
                 ...option,
@@ -3859,11 +3744,11 @@ function PageLayoutRoute({
                   },
                   { name: propertyLabel(property, intl) },
                 )}
-                disabled={runtime.pendingKey !== null || index === 0}
+                disabled={index === 0}
                 onClick={() => {
                   const previous = layout.entries[index - 1];
                   if (!previous) return;
-                  void commit(entry.propertyId, entry.visibility, {
+                  commit(entry.propertyId, entry.visibility, {
                     kind: "before",
                     propertyId: previous.propertyId,
                   });
@@ -3879,10 +3764,10 @@ function PageLayoutRoute({
                   },
                   { name: propertyLabel(property, intl) },
                 )}
-                disabled={runtime.pendingKey !== null || index === layout.entries.length - 1}
+                disabled={index === layout.entries.length - 1}
                 onClick={() => {
                   const afterNext = layout.entries[index + 2];
-                  void commit(
+                  commit(
                     entry.propertyId,
                     entry.visibility,
                     afterNext
@@ -3918,17 +3803,10 @@ function DeletedPropertiesRoute({ runtime }: { readonly runtime: DatabaseSetting
               <NodexButton
                 size="xs"
                 variant="ghost"
-                disabled={runtime.pendingKey !== null}
                 onClick={() =>
-                  void runtime.mutate({
-                    pendingKey: `restore-property:${property.propertyId}`,
-                    buildOperations: (current) => [
-                      restoreDataSourcePropertyOperation({
-                        source: current.source,
-                        property,
-                      }),
-                    ],
-                  })
+                  void changeProperty(runtime, property.propertyId, (current, { source }) => [
+                    restoreDataSourcePropertyOperation({ source, property: current }),
+                  ])
                 }
               >
                 {intl.formatMessage({ id: "settings.database.restore", defaultMessage: "Restore" })}
@@ -3944,9 +3822,7 @@ function DeletedPropertiesRoute({ runtime }: { readonly runtime: DatabaseSetting
                   },
                   { name: propertyLabel(property, intl) },
                 )}
-                disabled={
-                  runtime.pendingKey !== null || !property.managementPolicy.canPermanentlyDelete
-                }
+                disabled={!property.managementPolicy.canPermanentlyDelete}
                 onClick={() =>
                   setConfirmPermanentId(
                     confirmPermanentId === property.propertyId ? null : property.propertyId,
@@ -3980,19 +3856,12 @@ function DeletedPropertiesRoute({ runtime }: { readonly runtime: DatabaseSetting
                   <NodexButton
                     size="xs"
                     variant="destructive"
-                    onClick={() =>
-                      void runtime
-                        .mutate({
-                          pendingKey: `permanent-property:${property.propertyId}`,
-                          buildOperations: (current) => [
-                            permanentlyDeleteDataSourcePropertyOperation({
-                              source: current.source,
-                              property,
-                            }),
-                          ],
-                        })
-                        .then(() => setConfirmPermanentId(null))
-                    }
+                    onClick={() => {
+                      setConfirmPermanentId(null);
+                      void changeProperty(runtime, property.propertyId, (current, { source }) => [
+                        permanentlyDeleteDataSourcePropertyOperation({ source, property: current }),
+                      ]);
+                    }}
                   >
                     {intl.formatMessage({
                       id: "settings.database.deleteForever",
@@ -4034,7 +3903,6 @@ export function DatabaseSettingsRail({
   onPublishPresentation,
   onPreviewConditionalColors,
   onPublishConditionalColors,
-  onProjectionCommitted,
   onSelectView,
   onPush,
   onReplace,
@@ -4061,7 +3929,6 @@ export function DatabaseSettingsRail({
   readonly onPublishConditionalColors: (
     rules: readonly DatabaseViewConditionalColorRule[],
   ) => Promise<void>;
-  readonly onProjectionCommitted: () => void | Promise<void>;
   readonly onSelectView: (viewId: string, title: string) => void;
   readonly onPush: (route: DatabaseSettingsRoute) => void;
   readonly onReplace: (route: DatabaseSettingsRoute) => void;
@@ -4144,7 +4011,6 @@ export function DatabaseSettingsRail({
         activeView={activeView}
         push={onPush}
         onSelectView={onSelectView}
-        onProjectionCommitted={onProjectionCommitted}
         viewNameFocusRequest={viewNameFocusRequest}
         viewActionMenu={viewActionMenu}
       />
@@ -4154,7 +4020,7 @@ export function DatabaseSettingsRail({
   } else if (route.kind === "view_layout") {
     body = (
       <>
-        <ViewLayoutRoute runtime={runtime} onProjectionCommitted={onProjectionCommitted} />
+        <ViewLayoutRoute runtime={runtime} />
         <ViewLayoutOptionsRoute
           effective={effectivePresentation}
           properties={model.query.properties}
@@ -4210,7 +4076,6 @@ export function DatabaseSettingsRail({
     body = (
       <ViewConditionalColorRoute
         key={String(activeView.viewId)}
-        runtime={runtime}
         activeView={activeView}
         properties={model.query.properties}
         optionRegistries={optionRegistries}

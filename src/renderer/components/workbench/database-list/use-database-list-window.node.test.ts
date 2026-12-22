@@ -1,14 +1,24 @@
 import { describe, expect, test, vi } from "vite-plus/test";
 
 import type { EffectiveDatabaseView } from "../../../../shared/database-kernel";
-import type { DatabaseListWindowSnapshot } from "../../../../shared/database-views";
+import type { MoveDatabaseListOccurrencesOperationV2 } from "../../../../shared/database-module-v2";
+import type {
+  DatabaseListWindowInput,
+  DatabaseListWindowSnapshot,
+} from "../../../../shared/database-views";
 import type { DatabaseViewRenderModel } from "@/lib/database-view-render-model";
 import { databasePromotionReadIdentity } from "@/lib/database-promotion-read-evidence";
+import { DatabaseViewMutationError } from "@/lib/database-view-row-mutations";
 import {
-  DatabaseViewMutationError,
-  type DatabaseViewMutationReceipt,
-} from "@/lib/database-view-row-mutations";
+  LocalDatabaseEdits,
+  type LocalDatabaseEdit,
+  type LocalDatabaseEditReceipt,
+} from "@/lib/local-database-edits";
 import { parseDatabaseViewId } from "../../../../shared/database-identities";
+import type {
+  DatabaseListProjectionRow,
+  DatabaseListValueEchoContext,
+} from "./database-list-model";
 import {
   createDatabaseListWindowStoreRegistry,
   mergeDatabaseListWindow,
@@ -113,299 +123,310 @@ const waitForStore = async (): Promise<void> => {
   await new Promise<void>((resolve) => globalThis.setTimeout(resolve, 0));
 };
 
-const mutationReceipt = (operationId: string, commitSeq = 5): DatabaseViewMutationReceipt => ({
-  operationId,
-  projectId: "project-1",
-  libraryId: "library-1",
-  storeEpoch: "epoch-1",
-  duplicate: false,
-  operationKinds: ["position_page"],
-  operationOutcomes: [],
-  affectedDatabaseIds: [],
-  affectedDataSourceIds: [],
-  affectedPageIds: ["page-1"],
-  affectedViewIds: [parseDatabaseViewId("view-1")],
-  committedRevisions: {},
-  commitSeq,
-  committedAt: "2026-09-06T00:00:00Z",
-});
-const positionRequest = (operationId: string) => ({
-  model: model(4),
-  operationId,
-  operations: [
-    {
-      kind: "position_page" as const,
-      viewId: parseDatabaseViewId("view-1"),
-      pageId: "page-1",
-      expectedPositionRevision: 1,
+const statusId = "p_STATUS01";
+
+/** A window of Pages in reading order, with the revision each status was read at. */
+const pageWindow = (
+  pages: readonly { readonly pageId: string; readonly status?: string; readonly key?: string }[],
+  commitSeq: number,
+): DatabaseListWindowSnapshot => ({
+  ...snapshot({ rows: [], windowStart: 0, commitSeq }),
+  rows: pages.map(({ pageId, status = "todo", key = pageId }) => ({
+    kind: "page",
+    occurrenceKey: key,
+    transientKind: "none",
+    groupPath: [],
+    row: {
+      page: { pageId },
+      membership: { dataSourceId: "source-1", membershipId: `membership:${pageId}` },
+      position: { rankKey: pageId, revision: 1 },
+      values: {
+        [statusId]: { propertyId: statusId, valueType: "select", value: status, revision: 1 },
+      },
     },
-  ],
+  })) as unknown as DatabaseListWindowSnapshot["rows"],
 });
 
-describe("List mutation presentation lifecycle", () => {
-  test("hands off a superseded move from exact raw revisions even when presentation hides its root", async () => {
-    let reads = 0;
-    const registry = createDatabaseListWindowStoreRegistry({
-      readWindow: async () => {
-        reads += 1;
-        const revision = reads === 1 ? 1 : 2;
-        return {
-          ...snapshot({ rows: [], windowStart: 0, commitSeq: reads === 1 ? 4 : 6 }),
-          rows: ["page-1", "remote-sibling", "old-anchor"].map((pageId) => ({
-            kind: "page",
-            occurrenceKey: pageId,
-            transientKind: "none",
-            row: {
-              page: { pageId },
-              membership: { dataSourceId: "source-1", membershipId: `membership:${pageId}` },
-              position: { rankKey: pageId, revision },
-              values: {},
-            },
-          })) as unknown as DatabaseListWindowSnapshot["rows"],
-        };
-      },
-    });
-    const store = registry.getStore(model(4));
-    const unsubscribe = store.subscribe(() => undefined);
-    store.setRequest(model(4), effective);
-    await waitForStore();
-    const staleReceiptRows = store.getSnapshot().rows;
-    const receipt = {
-      ...mutationReceipt("move"),
-      operationKinds: ["move_list_occurrences"],
-      committedRevisions: { "position:view-1:page-1": 2 },
-      operationOutcomes: [
-        {
-          kind: "list_occurrence_move",
-          operationIndex: 0,
-          moveRootPageIds: ["page-1"],
-          undoRecipe: { viewId: "view-1", dataSourceId: "source-1" },
-          normalizedTarget: {
-            groupKey: null,
-            subgroupKey: null,
-            parentPageId: null,
-            beforePageId: "old-anchor",
-          },
-        },
-      ],
-    } as unknown as DatabaseViewMutationReceipt;
-    await store.submitMutation(positionRequest("move"), async () => receipt, {
-      move: {
-        occurrenceKeys: new Set(["page-1"]),
-        rootPageIds: ["page-1"],
-        targetOccurrenceKey: "old-anchor",
-        position: "before",
-        groupKey: null,
-        subgroupKey: null,
-      },
-    });
-    await waitForStore();
-    expect(store.hasPendingPlacement()).toBe(true);
-    expect(store.projectRows([], [], staleReceiptRows).renderToken).toBeNull();
-    expect(store.hasPendingPlacement()).toBe(true);
-    const presented = store.projectRows([], [], store.getSnapshot().rows);
-    expect(presented.renderToken).not.toBeNull();
-    store.markRendered(presented.renderToken!);
-    expect(store.hasPendingPlacement()).toBe(false);
-    unsubscribe();
-    registry.reset();
-  });
-
-  test("echoes value edits before acknowledgement and chains this List's own revisions", async () => {
-    const statusId = "p_STATUS01";
-    const pageSnapshot = (status: string, revision: number, commitSeq: number) => ({
-      ...snapshot({ rows: [], windowStart: 0, commitSeq }),
-      rows: [
-        {
-          kind: "page",
-          occurrenceKey: "page-1",
-          transientKind: "none",
-          groupPath: [],
-          row: {
-            page: { pageId: "page-1" },
-            membership: { dataSourceId: "source-1", membershipId: "membership:page-1" },
-            position: { rankKey: "a", revision: 1 },
-            values: {
-              [statusId]: { propertyId: statusId, valueType: "select", value: status, revision },
-            },
-          },
-        },
-      ] as unknown as DatabaseListWindowSnapshot["rows"],
-    });
-    let reads = 0;
-    const registry = createDatabaseListWindowStoreRegistry({
-      readWindow: async () => {
-        reads += 1;
-        return reads === 1 ? pageSnapshot("todo", 1, 4) : pageSnapshot("done", 3, 6);
-      },
-    });
-    const store = registry.getStore(model(4));
-    const unsubscribe = store.subscribe(() => undefined);
-    store.setRequest(model(4), effective);
-    await waitForStore();
-    const values = {
-      properties: [{ propertyId: statusId, valueType: "select", lifecycle: "active" }] as never,
-      groupPropertyId: null,
-      subgroupPropertyId: null,
-      manualDirection: "asc" as const,
-      rules: { propertyFilters: [], advancedFilter: null, sorts: [] },
-      projectRow: () => ({}) as never,
-    };
-    const edit = (operationId: string, optionId: string) => ({
-      model: model(4),
-      operationId,
+const statusEdit = (operationId: string, optionId: string): LocalDatabaseEdit =>
+  ({
+    operationId,
+    storeEpoch: "epoch-1",
+    change: {
+      kind: "write",
+      fields: [],
       operations: [
         {
-          kind: "edit_property_values" as const,
+          kind: "edit_property_values",
           edits: [
             {
               pageId: "page-1",
               dataSourceId: "source-1",
               propertyId: statusId,
               edit: {
-                kind: "replace" as const,
+                kind: "replace",
                 expectedValueRevision: 1,
-                value: { kind: "select" as const, optionId },
+                value: { kind: "select", optionId },
               },
             },
           ],
         },
       ],
-    });
-    const presentedStatus = () => {
-      const [first] = store.projectRows([], [], store.getSnapshot().rows).receiptRows;
-      return first?.kind === "page" ? first.row.values[statusId]?.value : undefined;
-    };
-    let acknowledge!: () => void;
-    const sent: unknown[] = [];
-    const first = store.submitMutation(
-      edit("first", "doing") as never,
-      async (request) => {
-        sent.push(request.operations);
-        await new Promise<void>((resolve) => {
-          acknowledge = resolve;
-        });
-        return {
-          ...mutationReceipt("first"),
-          committedRevisions: { [`value:source-1:membership:page-1:${statusId}`]: 2 },
-        };
-      },
-      { values },
-    );
-    await waitForStore();
-    expect(presentedStatus()).toBe("doing");
-    acknowledge();
-    await first;
-    expect(store.getActivity()).toMatchObject({ acknowledged: 1, awaitingView: 0 });
-    // Built from the presented value, whose revision still reads 1.
-    await store.submitMutation(
-      edit("second", "done") as never,
-      async (request) => {
-        sent.push(request.operations);
-        return {
-          ...mutationReceipt("second", 6),
-          committedRevisions: { [`value:source-1:membership:page-1:${statusId}`]: 3 },
-        };
-      },
-      { values },
-    );
-    expect(
-      sent.map(
-        (operations) =>
-          (operations as ReturnType<typeof edit>["operations"])[0].edits[0].edit
-            .expectedValueRevision,
-      ),
-    ).toEqual([1, 2]);
-    await waitForStore();
-    expect(presentedStatus()).toBe("done");
-    const handoff = store.projectRows([], [], store.getSnapshot().rows);
-    expect(handoff.renderToken).not.toBeNull();
-    store.markRendered(handoff.renderToken!);
-    expect(store.hasPendingPresentation()).toBe(false);
-    unsubscribe();
-    registry.reset();
-  });
+    },
+  }) as unknown as LocalDatabaseEdit;
 
-  test("acknowledges independently from canonical repair and requires the rendered read handoff", async () => {
+const editReceipt = (commitSeq: number): LocalDatabaseEditReceipt => ({
+  storeEpoch: "epoch-1",
+  commitSeq,
+  committedRevisions: {},
+});
+
+/** One List a person sees, over the ledger its edits go through. */
+const openList = async (
+  readWindow: (request: {
+    readonly input: DatabaseListWindowInput;
+  }) => Promise<DatabaseListWindowSnapshot>,
+  commitSeq = 4,
+) => {
+  const edits = new LocalDatabaseEdits();
+  const registry = createDatabaseListWindowStoreRegistry({ edits, readWindow });
+  const store = registry.getStore(model(commitSeq));
+  store.setPresentationContext({
+    properties: [{ propertyId: statusId, valueType: "select", lifecycle: "active" }],
+    groupPropertyId: null,
+    subgroupPropertyId: null,
+    manualDirection: "asc",
+    rules: { propertyFilters: [], advancedFilter: null, sorts: [] },
+    projectRow: () => ({}),
+  } as unknown as DatabaseListValueEchoContext);
+  const unsubscribe = store.subscribe(() => undefined);
+  const detach = store.attach();
+  store.setRequest(model(commitSeq), effective);
+  await waitForStore();
+  return {
+    edits,
+    store,
+    submit: (
+      edit: LocalDatabaseEdit,
+      send: () => Promise<LocalDatabaseEditReceipt | null>,
+    ): Promise<LocalDatabaseEditReceipt | null> => {
+      store.present(edit);
+      return edits.submit(edit, { send, receiptOf: (value) => value, isUnconfirmed: () => true });
+    },
+    statusOf: (pageId: string) => {
+      const row = store
+        .projectRows([], store.getSnapshot().rows)
+        .receiptRows.find((item) => item.kind === "page" && item.row.page.pageId === pageId);
+      return row?.kind === "page" ? row.row.values[statusId]?.value : undefined;
+    },
+    close: () => {
+      detach();
+      unsubscribe();
+      registry.reset();
+    },
+  };
+};
+
+describe("List edit presentation", () => {
+  test("shows an edit before Core answers and keeps it until its own read is rendered", async () => {
     let finishRead!: (value: DatabaseListWindowSnapshot) => void;
-    const replacement = new Promise<DatabaseListWindowSnapshot>((resolve) => {
-      finishRead = resolve;
-    });
-    let reads = 0;
     const floors: number[] = [];
-    const registry = createDatabaseListWindowStoreRegistry({
-      readWindow: async (request) => {
-        floors.push(request.input.minimumCommitCursor?.commitSeq ?? 0);
-        reads += 1;
-        return reads === 1 ? snapshot({ rows: [], windowStart: 0 }) : replacement;
-      },
+    const list = await openList(async (request) => {
+      floors.push(request.input.minimumCommitCursor?.commitSeq ?? 0);
+      if (floors.length === 1) return pageWindow([{ pageId: "page-1" }], 4);
+      return new Promise((resolve) => {
+        finishRead = resolve;
+      });
     });
-    const store = registry.getStore(model(4));
-    const unsubscribe = store.subscribe(() => undefined);
-    store.setRequest(model(4), effective);
+    let answer!: () => void;
+    const saving = list.submit(
+      statusEdit("edit", "doing"),
+      () =>
+        new Promise((resolve) => {
+          answer = () => resolve(editReceipt(5));
+        }),
+    );
+    expect(list.statusOf("page-1")).toBe("doing");
     await waitForStore();
-    await expect(
-      store.submitMutation(positionRequest("move"), async () => mutationReceipt("move")),
-    ).resolves.toMatchObject({ commitSeq: 5 });
-    expect(store.getActivity().acknowledged).toBe(1);
-    expect(store.hasPendingPlacement()).toBe(true);
-    expect(store.projectRows([]).renderToken).toBeNull();
+    answer();
+    await expect(saving).resolves.toMatchObject({ commitSeq: 5 });
+    expect(list.store.getActivity()).toMatchObject({ acknowledged: 1 });
     expect(floors).toEqual([4, 5]);
-    const staleRows = store.getSnapshot().rows;
-    finishRead(snapshot({ rows: [], windowStart: 0, commitSeq: 5 }));
+    const staleRows = list.store.getSnapshot().rows;
+    expect(list.store.projectRows([], staleRows).renderToken).toBeNull();
+
+    finishRead(pageWindow([{ pageId: "page-1", status: "doing" }], 5));
     await waitForStore();
-    expect(store.projectRows([], [], staleRows).renderToken).toBeNull();
-    const presented = store.projectRows([], [], store.getSnapshot().rows);
+    // Rows projected from the replaced window prove nothing about the new one.
+    expect(list.store.projectRows([], staleRows).renderToken).toBeNull();
+    const presented = list.store.projectRows([], list.store.getSnapshot().rows);
     expect(presented.renderToken).not.toBeNull();
-    store.markRendered(presented.renderToken!);
-    expect(store.hasPendingPlacement()).toBe(false);
-    unsubscribe();
-    registry.reset();
+    list.store.markRendered(presented.renderToken!);
+    expect(list.store.hasPendingPresentation()).toBe(false);
+    expect(list.statusOf("page-1")).toBe("doing");
+    list.close();
   });
 
-  test("does not mistake a failed read retaining a high cursor for placement readiness", async () => {
+  test("keeps an edit shown when the read after it fails, however new the rows already are", async () => {
     let reads = 0;
-    const registry = createDatabaseListWindowStoreRegistry({
-      readWindow: async () => {
-        reads += 1;
-        if (reads > 1) throw new Error("Read interrupted");
-        return snapshot({ rows: [], windowStart: 0, commitSeq: 9 });
-      },
+    const list = await openList(async () => {
+      reads += 1;
+      if (reads > 1) throw new Error("Read interrupted");
+      return pageWindow([{ pageId: "page-1" }], 9);
+    }, 9);
+    await list.submit(statusEdit("edit", "doing"), async () => editReceipt(8));
+    await waitForStore();
+    expect(list.store.getSnapshot().error).not.toBeNull();
+    expect(list.store.projectRows([], list.store.getSnapshot().rows).renderToken).toBeNull();
+    expect(list.statusOf("page-1")).toBe("doing");
+    list.close();
+  });
+
+  test("keeps what its rows were read with while Core arranges them for new settings", async () => {
+    const grouped: EffectiveDatabaseView = {
+      ...effective,
+      presentation: { ...effective.presentation, group: { propertyId: statusId } as never },
+    };
+    const answers: (() => void)[] = [];
+    const list = await openList(async ({ input }) => {
+      const pages = pageWindow([{ pageId: "page-1" }], 4);
+      if (!input.preferencesOverride?.presentationOverride.group) return pages;
+      return new Promise((resolve) => answers.push(() => resolve(pages)));
     });
-    const store = registry.getStore(model(9));
-    const unsubscribe = store.subscribe(() => undefined);
-    store.setRequest(model(9), effective);
+    const { rows } = list.store.getSnapshot();
+    list.store.setRequest(model(4), grouped);
+    expect(list.store.getSnapshot()).toMatchObject({ loading: true, arrangedFor: effective });
+    expect(list.store.getSnapshot().rows).toBe(rows);
     await waitForStore();
-    await store.submitMutation(positionRequest("first"), async () => mutationReceipt("first", 8));
+    answers[0]!();
     await waitForStore();
-    expect(store.getSnapshot().error).not.toBeNull();
-    expect(store.projectRows([]).renderToken).toBeNull();
-    const transport = vi.fn(async () => mutationReceipt("second", 10));
-    await expect(store.submitMutation(positionRequest("second"), transport)).rejects.toBeInstanceOf(
+    expect(list.store.getSnapshot()).toMatchObject({ loading: false, arrangedFor: grouped });
+    list.close();
+  });
+
+  test("takes back an edit that committed nothing, and a closed List shows none", async () => {
+    const readWindow = vi.fn(async () => pageWindow([{ pageId: "page-1" }], 4));
+    const list = await openList(readWindow);
+    await list.submit(statusEdit("noop", "doing"), async () => null);
+    expect(readWindow).toHaveBeenCalledOnce();
+    expect(list.statusOf("page-1")).toBe("todo");
+    list.close();
+    await list.submit(statusEdit("after-close", "done"), async () => editReceipt(5));
+    expect(list.store.hasPendingPresentation()).toBe(false);
+  });
+
+  const move = (coveredCommitSeq: number): MoveDatabaseListOccurrencesOperationV2 => ({
+    kind: "move_list_occurrences",
+    viewId: parseDatabaseViewId("view-1"),
+    preferencesOverride: { rulesOverride: null, presentationOverride: {} } as never,
+    expectedProjection: {
+      scopeKey: "scope-1",
+      schemaVersion: 1,
+      revision: coveredCommitSeq,
+      coveredCommitSeq,
+      effectHash: null,
+    },
+    initiatorOccurrenceKey: "todo/page-1",
+    selection: { kind: "explicit", occurrenceKeys: ["todo/page-1"] },
+    target: { kind: "page", occurrenceKey: "page-2", edge: "before" },
+  });
+  /** The rows on screen: `page-1` in the group the person's own edit put it in. */
+  const seen = (group: string) =>
+    [
+      { key: "todo/page-1", pageId: "page-1", groupKey: group },
+      { key: "page-2", pageId: "page-2", groupKey: "doing" },
+    ].map((row) => ({
+      ...row,
+      kind: "page",
+      transientKind: "none",
+      subgroupKey: null,
+      ancestorPageIds: [],
+    })) as unknown as readonly DatabaseListProjectionRow[];
+  const groupedWindow = (groups: Readonly<Record<string, string>>, commitSeq: number) => {
+    const window = pageWindow(
+      Object.entries(groups).map(([pageId, group]) => ({ pageId, key: `${group}/${pageId}` })),
+      commitSeq,
+    );
+    return {
+      ...window,
+      isComplete: true,
+      nextCursor: null,
+      rows: window.rows.map((row) =>
+        row.kind === "page"
+          ? { ...row, ancestorPageIds: [], groupPath: [groups[row.row.page.pageId]!] }
+          : row,
+      ),
+    };
+  };
+
+  test("restates a move over the occurrences the preceding edit left behind", async () => {
+    const floors: number[] = [];
+    let groups: Readonly<Record<string, string>> = { "page-1": "todo", "page-2": "doing" };
+    const list = await openList(async ({ input }) => {
+      const floor = input.minimumCommitCursor?.commitSeq ?? 0;
+      floors.push(floor);
+      return groupedWindow(groups, floor);
+    });
+    const prepare = list.store.prepareMove(seen("doing"));
+    groups = { "page-1": "doing", "page-2": "doing" };
+    // The person may have closed the List by the time the move is sent.
+    list.close();
+    const [restated] = await prepare([move(4)], editReceipt(5));
+    expect(restated).toMatchObject({
+      expectedProjection: { coveredCommitSeq: 5 },
+      initiatorOccurrenceKey: "doing/page-1",
+      selection: { occurrenceKeys: ["doing/page-1"] },
+      target: { occurrenceKey: "doing/page-2" },
+    });
+    expect(floors).toEqual([4, 5]);
+    // A move already made over that edit is sent as it was made.
+    const current = [move(5)];
+    expect(await prepare(current, editReceipt(5))).toBe(current);
+  });
+
+  test("refuses a move of a Page someone else has moved since", async () => {
+    const list = await openList(async ({ input }) =>
+      groupedWindow(
+        { "page-1": "done", "page-2": "doing" },
+        input.minimumCommitCursor?.commitSeq ?? 0,
+      ),
+    );
+    const prepare = list.store.prepareMove(seen("doing"));
+    await expect(prepare([move(4)], editReceipt(5))).rejects.toMatchObject({
+      commandError: { code: "revision_conflict" },
+    });
+    list.close();
+  });
+
+  test("a move of everything takes only the Pages the person saw", async () => {
+    let groups: Readonly<Record<string, string>> = { "page-1": "todo", "page-2": "doing" };
+    const list = await openList(async ({ input }) =>
+      groupedWindow(groups, input.minimumCommitCursor?.commitSeq ?? 0),
+    );
+    const prepare = list.store.prepareMove(seen("doing"));
+    const everything: MoveDatabaseListOccurrencesOperationV2 = {
+      ...move(4),
+      selection: { kind: "all_matching", excludedOccurrenceKeys: [] },
+    };
+    groups = { "page-1": "doing", "page-2": "doing" };
+    await expect(prepare([everything], editReceipt(5))).resolves.toHaveLength(1);
+    groups = { ...groups, "page-3": "doing" };
+    await expect(prepare([everything], editReceipt(5))).rejects.toBeInstanceOf(
       DatabaseViewMutationError,
     );
-    expect(transport).not.toHaveBeenCalled();
-    unsubscribe();
-    registry.reset();
+    list.close();
   });
 
-  test("null receipts retire only local presentation and detached history does not recreate it", async () => {
-    const readWindow = vi.fn(async () => snapshot({ rows: [], windowStart: 0 }));
-    const registry = createDatabaseListWindowStoreRegistry({ readWindow });
-    const store = registry.getStore(model(4));
-    const unsubscribe = store.subscribe(() => undefined);
-    store.setRequest(model(4), effective);
-    await waitForStore();
-    await store.submitMutation(positionRequest("noop"), async () => null);
-    expect(readWindow).toHaveBeenCalledOnce();
-    expect(store.hasPendingPresentation()).toBe(false);
-    unsubscribe();
-    const request = positionRequest("detached");
-    const transport = vi.fn(async () => mutationReceipt("detached"));
-    await store.submitMutation(request, transport);
-    expect(transport).toHaveBeenCalledWith(request);
-    expect(store.hasPendingPresentation()).toBe(false);
-    registry.reset();
+  test("refuses a move whose List cannot load the preceding edit", async () => {
+    let reads = 0;
+    const list = await openList(async () => {
+      reads += 1;
+      if (reads > 1) throw new Error("Read interrupted");
+      return pageWindow([{ pageId: "page-1", key: "todo/page-1" }], 4);
+    });
+    await expect(
+      list.store.prepareMove(seen("todo"))([move(4)], editReceipt(5)),
+    ).rejects.toBeInstanceOf(DatabaseViewMutationError);
+    list.close();
   });
 });
 

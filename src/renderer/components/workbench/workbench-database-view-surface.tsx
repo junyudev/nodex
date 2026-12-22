@@ -7,7 +7,6 @@ import { hashKey, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import type { ContentRoutingContext } from "../../../shared/content-routing-context";
 import type { WorkbenchDbViewSurfaceConfig } from "../../../shared/workbench-scene";
-import { createUuidV7 } from "../../../shared/uuid-v7";
 import type {
   DatabaseViewGroupScopeInput,
   DatabaseViewGroupsSnapshot,
@@ -15,7 +14,6 @@ import type {
 } from "../../../shared/database-views";
 import {
   CoreApiError,
-  commitPageLifecycleIntent,
   readDatabaseViewGroups,
   readDatabaseViewWindow,
   readLibraryDatabaseViewGroups,
@@ -42,6 +40,7 @@ import type { DatabaseViewPageOpenHandler } from "./database-view-page-open";
 import { useWorkbenchDatabaseViewPresentation } from "@/lib/use-workbench-database-view-presentation";
 import type { WorkbenchDatabaseViewPresentationRegistration } from "@/lib/workbench-database-view-presentation";
 import { useApplicationPending } from "@/bootstrap/application-surface";
+import { deletePage } from "@/lib/page-delete-command";
 
 type DatabaseReadTarget = { readonly databaseViewId: string } | { readonly databaseId: string };
 
@@ -536,18 +535,12 @@ export function WorkbenchDatabaseViewSurface({
     ...(onOpenPageInNewChat ? { openInNewChat: onOpenPageInNewChat } : {}),
     ...(onOpenRelatedChat ? { openRelatedChat: onOpenRelatedChat } : {}),
     ...(onSendPageToChat ? { sendToChat: onSendPageToChat } : {}),
-    deletePage: async ({ pageId }) => {
-      const committed = await commitPageLifecycleIntent({
-        kind: "delete",
-        projectId: projectId ?? null,
-        pageId,
-        operationId: createUuidV7(),
-      });
-      if (committed.receipt.lifecycle !== "deleted") {
-        throw new Error(`Page ${pageId} delete did not commit`);
-      }
-      await query.refetch();
-    },
+    ...(model
+      ? {
+          deletePage: ({ pageId }) =>
+            deletePage({ projectId: projectId ?? null, pageId, storeEpoch: model.storeEpoch }),
+        }
+      : {}),
   };
 
   useApplicationPending(isActivePanelTab && query.isPending);

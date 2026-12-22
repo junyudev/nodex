@@ -23,7 +23,8 @@ import { buildDatabaseViewWindowRenderModel } from "../../renderer/lib/database-
 import {
   buildDatabaseViewMoveOperations,
   buildDatabaseViewMovePageRunOperations,
-  commitDatabaseViewOperations,
+  sendDatabaseViewOperations,
+  type SendDatabaseViewOperations,
 } from "../../renderer/lib/database-view-row-mutations";
 import {
   databaseViewHistoryScopeKey,
@@ -71,7 +72,7 @@ const database = (ctx: CoreScenarioContext, access: "project" | "library" = "pro
     operationId = createUuidV7(),
   ) => {
     const model = await read();
-    const receipt = await commitDatabaseViewOperations({
+    const receipt = await sendDatabaseViewOperations({
       model: {
         ...model,
         routingContext: access === "library" ? { kind: "library" } : model.routingContext,
@@ -468,16 +469,16 @@ test.each(["asc", "desc"] as const)(
               });
         expect(operations).toHaveLength(1);
         const history = createDatabaseViewMutationHistory(databaseViewHistoryScopeKey(model));
-        const commit: typeof commitDatabaseViewOperations = (request) =>
+        const send: SendDatabaseViewOperations = (request) =>
           db.apply(request.operations, request.operationId);
-        await history.executeOperations({ model, operations, commitOperations: commit });
+        await history.executeOperations({ model, operations, sendOperations: send });
         const expected =
           mode === "run" ? [...ids.slice(2), ...ids.slice(0, 2)] : [ids[2], ids[0], ids[1], ids[3]];
         expect((await db.read()).query.rows.map((row) => row.page.pageId)).toEqual(expected);
         await history.executeOperations({
           model,
           operations: [await db.edit(ids[2]!, "status", statusValue("review"))],
-          commitOperations: commit,
+          sendOperations: send,
         });
         expect(await history.undoLast()).toBe(true);
         expect((await db.read()).query.rows.map((row) => row.page.pageId)).toEqual(expected);

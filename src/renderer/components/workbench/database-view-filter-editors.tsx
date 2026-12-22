@@ -747,7 +747,7 @@ export function DatabaseViewFilterValueField({
   options,
   onRequestOptions,
   routingContext,
-  disabled,
+  disabled = false,
   presentation = "advanced",
   onChange,
 }: {
@@ -756,7 +756,7 @@ export function DatabaseViewFilterValueField({
   readonly options: readonly DatabasePropertyOption[];
   readonly onRequestOptions?: (property: DataSourcePropertyRecordV2) => void;
   readonly routingContext?: DatabaseViewRoutingContext;
-  readonly disabled: boolean;
+  readonly disabled?: boolean;
   readonly presentation?: "advanced" | "quick" | "conditional";
   readonly onChange: (value: DatabaseJsonValue) => void;
 }) {

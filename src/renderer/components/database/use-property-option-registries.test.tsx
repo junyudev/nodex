@@ -1,9 +1,15 @@
 import { act } from "react";
 import { renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
-import { parseDataSourceId, parseDataSourcePropertyId } from "../../../shared/database-identities";
+import {
+  parseDataSourceId,
+  parseDataSourceOptionId,
+  parseDataSourcePropertyId,
+} from "../../../shared/database-identities";
 import type { DataSourcePropertyRecordV2 } from "../../../shared/database-module-v2";
 import { testPropertySemantics } from "../../../shared/testing/database-property-record";
+import { localDatabaseEdits } from "@/lib/local-database-edits";
+import { deferred } from "../workbench/agent-instance-settings.test-fixtures";
 import { usePropertyOptionRegistries } from "./use-property-option-registries";
 
 const optionRuntime = vi.hoisted(() => ({ readWindow: vi.fn() }));
@@ -28,7 +34,10 @@ const property: DataSourcePropertyRecordV2 = {
 };
 
 describe("usePropertyOptionRegistries", () => {
-  beforeEach(() => optionRuntime.readWindow.mockReset());
+  beforeEach(() => {
+    optionRuntime.readWindow.mockReset();
+    localDatabaseEdits.reset();
+  });
 
   test("merges a continuation and restarts instead of merging another projection", async () => {
     optionRuntime.readWindow
@@ -193,5 +202,80 @@ describe("usePropertyOptionRegistries", () => {
     await waitFor(() => expect(hook.result.current.states.status).toBe("ready"));
     expect(hook.result.current.options.status).toHaveLength(5);
     expect(optionRuntime.readWindow).toHaveBeenCalledTimes(1);
+  });
+
+  test("keeps its options on screen through a change, and shows this window's own at once", async () => {
+    const first = { id: "o_AAAAAAAA", name: "First" };
+    const window = (options: readonly object[], projectionRevision: number) => ({
+      options,
+      nextCursor: null,
+      projectionRevision,
+    });
+    const reread = deferred<ReturnType<typeof window>>();
+    optionRuntime.readWindow
+      .mockResolvedValueOnce(window([first], 1))
+      .mockReturnValueOnce(reread.promise);
+    const hook = renderHook(
+      ({ current }) =>
+        usePropertyOptionRegistries({
+          routingContext: { kind: "project", projectId: "project-1" },
+          properties: [current],
+        }),
+      { initialProps: { current: property } },
+    );
+    act(() => hook.result.current.requestOptions(property));
+    await waitFor(() => expect(hook.result.current.options.tags).toEqual([first]));
+
+    const created = parseDataSourceOptionId({
+      propertyId: property.propertyId,
+      value: "o_BBBBBBBB",
+    });
+    const second = { id: String(created), name: "Second" };
+    await act(async () => {
+      const commit = localDatabaseEdits.submit(
+        {
+          operationId: "create-option",
+          storeEpoch: "epoch",
+          change: {
+            kind: "write",
+            fields: [],
+            operations: [
+              {
+                kind: "put_option",
+                dataSourceId: property.dataSourceId,
+                propertyId: property.propertyId,
+                optionId: created,
+                name: "Second",
+                expectedPropertyRevision: 1,
+              },
+            ],
+          },
+        },
+        {
+          send: async () => ({
+            storeEpoch: "epoch",
+            commitSeq: 2,
+            committedRevisions: { [`property:${property.dataSourceId}:tags`]: 2 },
+          }),
+          receiptOf: (receipt) => receipt,
+          isUnconfirmed: () => false,
+        },
+      );
+      await commit;
+    });
+    expect(hook.result.current.options.tags).toEqual([first, second]);
+
+    // The Property's new revision arrives before its options are read again.
+    hook.rerender({ current: { ...property, revision: 2, optionCount: 4 } });
+    expect(hook.result.current.options.tags).toEqual([first, second]);
+    expect(hook.result.current.states.tags).toBe("ready");
+    await act(async () => {
+      reread.resolve(window([first, { ...second, name: "Second, as stored" }], 2));
+      await reread.promise;
+    });
+    await waitFor(() =>
+      expect(hook.result.current.options.tags?.[1]?.name).toBe("Second, as stored"),
+    );
+    expect(optionRuntime.readWindow).toHaveBeenCalledTimes(2);
   });
 });

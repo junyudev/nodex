@@ -2,7 +2,6 @@ import { renderHook } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
 import type { DatabaseViewRenderModel } from "./database-view-render-model";
 import { useDatabaseViewPresentation } from "./database-view-presentation";
-import { commitDatabaseViewOperations } from "./database-view-row-mutations";
 
 vi.mock("./projection-invalidation-service", () => ({
   getRendererProjectionInvalidationRegistry: () => ({ register: () => () => undefined }),
@@ -23,12 +22,9 @@ const model = (commitSeq: number, databaseViewId = "view"): DatabaseViewRenderMo
 
 test("retains its mounted read owner across reads and replaces it when the View identity changes", () => {
   const initial = model(1);
-  const view = renderHook(
-    ({ current }) => useDatabaseViewPresentation(current, undefined, commitDatabaseViewOperations),
-    {
-      initialProps: { current: initial },
-    },
-  );
+  const view = renderHook(({ current }) => useDatabaseViewPresentation(current, undefined), {
+    initialProps: { current: initial },
+  });
   const first = view.result.current.owner;
   expect(first.isActive()).toBe(true);
   const nextRead = model(2);

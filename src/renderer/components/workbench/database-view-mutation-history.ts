@@ -2,7 +2,17 @@ import { getIntl } from "@/lib/i18n";
 import { resolveBlockDocumentStructuralMutationParticipant } from "@/lib/block-document-mutation-registry";
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, type RefObject } from "react";
 import type { DatabaseViewRenderModel } from "@/lib/database-view-render-model";
-import type { DatabaseViewMutationReceipt } from "@/lib/database-view-row-mutations";
+import {
+  commitDatabaseViewOperations,
+  isUnconfirmedDatabaseViewMutation,
+  type DatabaseViewMutationReceipt,
+} from "@/lib/database-view-row-mutations";
+import {
+  localDatabaseEdits,
+  type LocalDatabaseEdit,
+  type LocalDatabaseEditSubmission,
+} from "@/lib/local-database-edits";
+import { createUuidV7 } from "../../../shared/uuid-v7";
 import {
   createInteractionHistory,
   type InteractionHistory,
@@ -39,11 +49,18 @@ export interface DatabaseViewHistoryTarget {
   readonly sequence: number;
 }
 
+export interface DatabaseViewEditCommand extends Omit<
+  DatabaseViewOperationsCommand,
+  "operationId" | "commit"
+> {
+  /** Shows the edit before it waits its turn; by default every open surface shows it as is. */
+  readonly present?: (edit: LocalDatabaseEdit) => void;
+  readonly prepareOperations?: LocalDatabaseEditSubmission<unknown>["prepare"];
+}
+
 export interface DatabaseViewMutationHistory {
   setScope(scopeKey: string): void;
-  executeOperations(
-    command: DatabaseViewOperationsCommand,
-  ): Promise<DatabaseViewMutationReceipt | null>;
+  executeOperations(command: DatabaseViewEditCommand): Promise<DatabaseViewMutationReceipt | null>;
   executeBlockDrop(command: DatabaseViewBlockDropCommand): Promise<{
     readonly target: DatabaseViewHistoryTarget;
     readonly result: Extract<DatabaseViewHistoryReceipt, { readonly kind: "transfer" }>["result"];
@@ -119,11 +136,61 @@ export const createDatabaseViewMutationHistory = (
       scopeKey = key;
       owner.setScope(key);
     },
-    executeOperations: async (command) => {
+    executeOperations: async ({ present, prepareOperations, ...command }) => {
       assertScope(databaseViewHistoryScopeKey(command.model));
-      if (command.operations.length === 0) return null;
-      const receipt = receiptOf(await owner.execute({ kind: "data", command }).result);
-      return receipt?.kind === "data" ? receipt.receipt : null;
+      const { model, operations } = command;
+      if (operations.length === 0) return null;
+      const operationId = createUuidV7();
+      const send = () =>
+        commitDatabaseViewOperations({
+          model,
+          operations,
+          operationId,
+          prepare: prepareOperations,
+          send: command.sendOperations,
+        });
+      let sending: ReturnType<typeof send> | null = null;
+      const commit = () => (sending ??= send());
+      let observed = false;
+      (present ?? ((edit) => localDatabaseEdits.begin(edit)))({
+        operationId,
+        storeEpoch: model.storeEpoch,
+        change: { kind: "write", operations, fields: [] },
+      });
+      const entry = owner.execute({
+        kind: "data",
+        command: {
+          ...command,
+          operationId,
+          commit: () => {
+            // History asks again only to confirm an edit whose reply was lost.
+            if (observed) return send();
+            observed = true;
+            return commit();
+          },
+        },
+      });
+      if (!entry.accepted) {
+        localDatabaseEdits.withdraw(operationId);
+        receiptOf(await entry.result);
+        return null;
+      }
+      void entry.result.then(({ status }) => {
+        // The View may be gone, and history with it. Nobody will ask Core again then.
+        if (status !== "recovering") localDatabaseEdits.forsake(operationId);
+      });
+      // The edit takes its turn now, however long history is busy with earlier
+      // ones. A person who leaves the View, or edits the same value on its Page
+      // next, finds this edit saved and in the order they made it.
+      try {
+        return await commit();
+      } catch (error) {
+        if (!isUnconfirmedDatabaseViewMutation(error)) throw error;
+        throw new DatabaseViewHistoryCommandError(
+          "recovering",
+          error instanceof Error ? error.message : String(error),
+        );
+      }
     },
     executeBlockDrop: async (command) => {
       assertScope(command.historyScopeKey);

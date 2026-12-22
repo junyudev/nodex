@@ -1,7 +1,6 @@
 import { displayOptions, propertyLabel } from "@/lib/database-labels";
 import { isEventWithinCurrentTarget } from "@/lib/react-event-ownership";
 import { getIntl, useIntl } from "@/lib/i18n";
-import { runWithCleanup } from "@/lib/run-with-cleanup";
 import { resolveCodexRendererCommandPlatform } from "../../lib/codex-window-runtime";
 import { formatAcceleratorLabel } from "../../../shared/command-keybindings";
 import { useRef, useState, type FormEvent, type KeyboardEvent } from "react";
@@ -45,7 +44,7 @@ import {
 } from "@/lib/page-create-draft";
 import { usePageCreateDescriptionDraft } from "@/lib/use-page-create-description-draft";
 import { restorePageCreateFocus, type PageCreateOrigin } from "@/lib/page-create-focus";
-import { createBoardPage } from "@/lib/board-page-create-command";
+import { createPage } from "@/lib/page-create-command";
 import { BOARD_PRIORITY_OPTIONS } from "@/lib/board-options";
 import { StatusIcon } from "@/lib/status-presentation";
 import { defaultDataSourcePropertyOptionColor } from "@/lib/data-source-property-options";
@@ -54,7 +53,7 @@ import { cn } from "@/lib/utils";
 import { appScope, useScopeHandle } from "@/lib/maitai";
 import type { ModalCloseProps } from "@/lib/modal-registry";
 import type { PageCreateTarget } from "@/lib/page-create-target-registry";
-import { restorePageCreateDraft } from "@/lib/page-create-workflow";
+import { offerPageCreateDraft } from "@/lib/page-create-workflow";
 import type { NfmEditorBoundaryHandle } from "./editor/nfm-editor";
 import { PageCreateDescriptionEditor } from "./page-create-description-editor";
 
@@ -112,7 +111,6 @@ function PageCreateDialogContent({
   const appHandle = useScopeHandle(appScope);
   const titleInputRef = useRef<HTMLInputElement>(null);
   const descriptionNavigationRef = useRef<NfmEditorBoundaryHandle>(null);
-  const pendingRef = useRef(false);
   const [restoredTagOptions] = useState(() => createRestoredTagOptions(restoredSnapshot));
   const statusProperty = target.properties.find(
     (property) => property.lifecycle === "active" && property.systemRole === "status",
@@ -136,7 +134,6 @@ function PageCreateDialogContent({
   );
   const [createMore, setCreateMore] = useState(restoredSnapshot?.createMore ?? false);
   const [expanded, setExpanded] = useState(restoredSnapshot?.expanded ?? false);
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [nestedSurfaces, setNestedSurfaces] = useState(INITIAL_PAGE_CREATE_NESTED_SURFACES);
   const nestedSurfaceOpen = Object.values(nestedSurfaces).some(Boolean);
@@ -179,13 +176,11 @@ function PageCreateDialogContent({
     });
 
   const closeAndRestoreFocus = (createdPageId?: string) => {
-    if (pendingRef.current) return;
     onClose();
     restorePageCreateFocus(origin, createdPageId);
   };
 
   const closeWithRecovery = () => {
-    if (pendingRef.current) return;
     let snapshot: PageCreateDraftSnapshot;
     try {
       snapshot = captureSnapshot();
@@ -202,30 +197,7 @@ function PageCreateDialogContent({
     }
     const dirty = !pageCreateDraftSnapshotsEqual(snapshot, baselineRef.current);
     closeAndRestoreFocus();
-    if (!dirty) return;
-
-    toast.info(
-      getIntl().formatMessage({
-        id: "board.pageCreateDialog.draftClosed",
-        defaultMessage: "Page draft closed",
-      }),
-      {
-        id: `page-create-draft:${target.surfaceId}`,
-        duration: 10_000,
-        action: {
-          label: getIntl().formatMessage({
-            id: "board.pageCreateDialog.restoreDraft",
-            defaultMessage: "Restore",
-          }),
-          onClick: () =>
-            restorePageCreateDraft(appHandle, {
-              target,
-              origin,
-              snapshot,
-            }),
-        },
-      },
-    );
+    if (dirty) offerPageCreateDraft(appHandle, { target, origin, snapshot }, { kind: "closed" });
   };
 
   const resetForNextPage = (tagNames: readonly string[]) => {
@@ -243,10 +215,9 @@ function PageCreateDialogContent({
     requestAnimationFrame(() => titleInputRef.current?.focus());
   };
 
-  const submit = async (continueCreating: boolean) => {
-    if (pendingRef.current) return;
-
-    let input;
+  const submit = (continueCreating: boolean) => {
+    let input: ReturnType<typeof buildPageCreateInput>;
+    let snapshot: PageCreateDraftSnapshot;
     try {
       input = buildPageCreateInput({
         title,
@@ -257,48 +228,29 @@ function PageCreateDialogContent({
         tagOptions,
         capabilities,
       });
+      snapshot = captureSnapshot();
     } catch (cause) {
       setError(formatError(cause));
       titleInputRef.current?.focus();
       return;
     }
 
-    pendingRef.current = true;
-    setSaving(true);
-    setError(null);
-    return await runWithCleanup(
-      async () => {
-        const result = await createBoardPage({
-          projectId: target.project.id,
-          databaseViewId: target.databaseViewId,
-          clientSessionId: target.clientSessionId,
-          status,
-          input,
-          placement: "top",
-        });
-        if (result.status === "error") throw new Error(result.error);
-        if (continueCreating) {
-          pendingRef.current = false;
-          setSaving(false);
-          resetForNextPage(input.tagOptions?.map((option) => option.optionId) ?? []);
-          return;
-        }
-        pendingRef.current = false;
-        closeAndRestoreFocus(result.page.id);
-      },
-      {
-        onError: async (cause: unknown) => {
-          pendingRef.current = false;
-          setSaving(false);
-          setError(formatError(cause));
-        },
-      },
-    );
+    const { pageId, committed } = createPage({ target, status, input, placement: "top" });
+    committed.catch((cause: unknown) => {
+      offerPageCreateDraft(
+        appHandle,
+        { target, origin, snapshot },
+        { kind: "create_failed", message: formatError(cause) },
+      );
+    });
+    if (continueCreating)
+      resetForNextPage(input.tagOptions?.map((option) => option.optionId) ?? []);
+    else closeAndRestoreFocus(pageId);
   };
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    void submit(createMore);
+    submit(createMore);
   };
 
   const handleShortcut = (event: KeyboardEvent<HTMLFormElement>) => {
@@ -306,16 +258,15 @@ function PageCreateDialogContent({
     if (event.nativeEvent.isComposing || !isEventWithinCurrentTarget(event)) return;
     event.preventDefault();
     event.stopPropagation();
-    void submit(event.shiftKey || createMore);
+    submit(event.shiftKey || createMore);
   };
 
   return (
     <NodexDialog
       open
-      disablePointerDismissal={saving}
       onOpenChange={(open, details) => {
         if (open) return;
-        if (pendingRef.current || (details.reason === "escape" && nestedSurfaceOpen)) {
+        if (details.reason === "escape" && nestedSurfaceOpen) {
           details.cancel();
           return;
         }
@@ -376,7 +327,6 @@ function PageCreateDialogContent({
             <div className="ml-auto flex shrink-0 items-center gap-1.5">
               <button
                 type="button"
-                disabled={saving}
                 aria-label={
                   expanded
                     ? intl.formatMessage({
@@ -401,7 +351,6 @@ function PageCreateDialogContent({
               <NodexDialogClose>
                 <button
                   type="button"
-                  disabled={saving}
                   aria-label={intl.formatMessage({
                     id: "board.pageCreateDialog.close",
                     defaultMessage: "Close Page creation",
@@ -426,7 +375,6 @@ function PageCreateDialogContent({
               id={`page-create-title-${requestId}`}
               value={title}
               maxLength={MAX_PAGE_TITLE_LENGTH}
-              disabled={saving}
               onChange={(event) => setTitle(event.target.value)}
               onKeyDown={(event) => {
                 if (event.nativeEvent.isComposing) return;
@@ -466,7 +414,6 @@ function PageCreateDialogContent({
                 triggerPrefix={<StatusIcon statusId={status} className="icon-xs" />}
                 options={displayOptions("status", statusOptions, intl)}
                 selectedIds={[status]}
-                disabled={saving}
                 allowClear={false}
                 searchPlaceholder={intl.formatMessage({
                   id: "board.pageCreateDialog.changeStatus",
@@ -494,7 +441,7 @@ function PageCreateDialogContent({
                 triggerAriaLabel={propertyLabel(capabilities.priorityProperty, intl)}
                 options={readDatabasePropertyOptions(capabilities.priorityProperty)}
                 selectedId={priority}
-                disabled={saving}
+                disabled={false}
                 presentation="chip"
                 triggerPrefix={
                   <PriorityIcon className="icon-xs shrink-0 text-token-description-foreground" />
@@ -527,7 +474,7 @@ function PageCreateDialogContent({
                 triggerAriaLabel={propertyLabel(capabilities.estimateProperty, intl)}
                 options={readDatabasePropertyOptions(capabilities.estimateProperty)}
                 selectedId={estimate}
-                disabled={saving}
+                disabled={false}
                 presentation="chip"
                 triggerPrefix={
                   <EstimateIcon className="icon-xs shrink-0 text-token-description-foreground" />
@@ -563,7 +510,6 @@ function PageCreateDialogContent({
                 }
                 options={tagOptions}
                 selectedIds={selectedTagIds}
-                disabled={saving}
                 loading={optionRegistries.states[tagsProperty.propertyId] === "loading"}
                 loadingMore={optionRegistries.loadingMore[tagsProperty.propertyId] ?? false}
                 registryError={optionRegistries.states[tagsProperty.propertyId] === "error"}
@@ -600,7 +546,6 @@ function PageCreateDialogContent({
                   defaultMessage: "Create more Pages",
                 })}
                 checked={createMore}
-                disabled={saving}
                 size="compact"
                 onCheckedChange={setCreateMore}
               />
@@ -626,17 +571,12 @@ function PageCreateDialogContent({
                   ),
                 },
               )}
-              disabled={saving || !title.trim()}
+              disabled={!title.trim()}
             >
-              {saving
-                ? intl.formatMessage({
-                    id: "board.pageCreateDialog.creating",
-                    defaultMessage: "Creating…",
-                  })
-                : intl.formatMessage({
-                    id: "board.pageCreateDialog.create",
-                    defaultMessage: "Create page",
-                  })}
+              {intl.formatMessage({
+                id: "board.pageCreateDialog.create",
+                defaultMessage: "Create page",
+              })}
             </NodexDialogAction>
           </footer>
         </NodexDialogForm>

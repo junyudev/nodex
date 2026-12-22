@@ -1,4 +1,4 @@
-import type { BoardSummary, Project } from "./types";
+import type { Project } from "./types";
 import type { DatabaseViewRenderModel } from "./database-view-render-model";
 import type { PageCreateTarget } from "./page-create-target-registry";
 
@@ -7,7 +7,6 @@ export interface MaterializePageCreateTargetInput {
   readonly panelTabId: string;
   readonly project: Pick<Project, "id" | "name" | "appearance">;
   readonly databaseView: DatabaseViewRenderModel | null;
-  readonly board: BoardSummary | null;
   readonly clientSessionId: string;
 }
 
@@ -20,10 +19,9 @@ export function materializePageCreateTarget({
   panelTabId,
   project,
   databaseView,
-  board,
   clientSessionId,
 }: MaterializePageCreateTargetInput): PageCreateTarget | null {
-  if (!databaseView || !board) return null;
+  if (!databaseView) return null;
   if (databaseView.routingContext.kind !== "project") return null;
   if (databaseView.routingContext.projectId !== project.id) return null;
 
@@ -36,6 +34,10 @@ export function materializePageCreateTarget({
       appearance: project.appearance,
     },
     databaseViewId: databaseView.databaseViewId,
+    libraryId: databaseView.libraryId,
+    storeEpoch: databaseView.storeEpoch,
+    dataSourceId: databaseView.dataSourceId,
+    placementViewId: databaseView.query.database.defaultViewId ?? databaseView.databaseViewId,
     clientSessionId,
     routingContext: databaseView.routingContext,
     properties: databaseView.query.properties,

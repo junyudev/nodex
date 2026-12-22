@@ -26,6 +26,8 @@ export interface CausalProjectionRuntimeInput {
   readonly schemaVersion: number;
   getCoordinate(): ProjectionCoordinate | null;
   apply(effect: ProjectionEffect): void;
+  /** False when the rows on hand cannot take this patch, so only a read can. */
+  canApply?(effect: ProjectionEffect): boolean;
   readAtLeast(request: ProjectionRepairRequest): Promise<void>;
   onIntegrityFailure?(error: Error): void;
   readonly repairBurst?: BoundedBurstTiming;
@@ -198,7 +200,7 @@ export class CausalProjectionRuntime {
       this.#failIntegrity("Projection effect does not continue its current revision", delivery);
       return;
     }
-    if (!effect.patch) {
+    if (!effect.patch || this.#input.canApply?.(effect) === false) {
       this.#bufferEffect(delivery);
       this.#requestRepairFor(delivery, "patch_unavailable");
       return;

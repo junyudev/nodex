@@ -195,6 +195,13 @@ action and product semantics.
   Keep a control enabled while its own edit is pending and chain the next edit
   from the owner's acknowledged revisions; Core's revision fence still rejects
   edits built over someone else's write.
+- Submit Database writes through the window's edit ledger
+  (`src/renderer/lib/local-database-edits.ts`) and show them by attaching to it.
+  Never add a pending flag, an `await` before the visible change, or a
+  surface-local overlay for one: other open surfaces would keep the old content.
+- Draw rows with the settings they were read with. Filters, sorts, and grouping
+  belong to Core's read, so a newly chosen arrangement applies when its rows
+  arrive (`src/renderer/lib/database-view-arrangement.ts`); looks apply at once.
 - When history owns submission, presentation observes the admitted command handle
   through exact-attempt recovery. An initial unknown result is not terminal.
   Source and target projections maintain independent receipt/render fences via

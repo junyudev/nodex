@@ -11,14 +11,18 @@ import type {
   DatabasePropertyValueInputV2,
   DataSourcePageRowV2,
   DataSourcePropertyRecordV2,
+  DeleteDataSourceOptionAndClearValuesOperationV2,
 } from "../../shared/database-module-v2";
 import { databaseViewPrimaryManualOrderDirection } from "../../shared/database-view-presentation";
 import { effectiveDatabaseViewFilter } from "../../shared/database-view-rules";
 import { contentRoutingContextKey } from "../../shared/content-routing-context";
+import { isDatabaseDefinitionOperation } from "./database-definition-projection";
 import {
   buildDatabaseViewColumns,
   type DatabaseViewRenderModel,
 } from "./database-view-render-model";
+import type { LocalDatabaseChange } from "./local-database-edits";
+import { provisionalDatabasePageRow } from "./provisional-database-page";
 
 interface ValueAddress {
   readonly pageId: string;
@@ -57,7 +61,10 @@ export type DatabaseViewProjectionProof = "exact" | "read";
 export interface DatabaseViewOperationProjection {
   readonly apply: (canonical: DatabaseViewRenderModel) => DatabaseViewRenderModel;
   readonly conflictKeys: readonly string[];
+  readonly overwrites?: readonly string[];
   readonly proof: DatabaseViewProjectionProof;
+  /** Whether this View can show any of the change before Core's read. */
+  readonly presents: boolean;
   readonly acknowledge?: (receipt: Pick<DatabaseApplyReceiptV2, "committedRevisions">) => void;
 }
 
@@ -93,6 +100,32 @@ export const databaseValueIntentPostImage = (
   intent.kind === "replace" ? intent.value : patchedSetValue(current, intent);
 
 const nextValue = databaseValueIntentPostImage;
+
+const databaseValueConflictKey = (address: ValueAddress): string =>
+  `value:${address.dataSourceId}:${address.pageId}:${address.propertyId}`;
+
+const databasePositionConflictKey = (pageId: string): string => `page:${pageId}:position`;
+
+/**
+ * What an edit presents, and what of it holds whatever came before: a new value
+ * or a new place does, while adding a tag builds on the tags already there.
+ */
+export const databaseIntentKeys = (
+  values: readonly DatabaseValueIntent[],
+  movedPageIds: readonly string[],
+): { readonly conflictKeys: readonly string[]; readonly overwrites: readonly string[] } => {
+  const places = movedPageIds.map(databasePositionConflictKey);
+  const keysOf = (intents: readonly DatabaseValueIntent[]) => [
+    ...new Set([...intents.map(databaseValueConflictKey), ...places]),
+  ];
+  return {
+    conflictKeys: keysOf(values),
+    overwrites: keysOf(values.filter((intent) => intent.kind === "replace")),
+  };
+};
+
+/** Whether a Page is there at all, apart from its values and its place. */
+export const databasePresenceConflictKey = (pageId: string): string => `page:${pageId}:presence`;
 
 const sameJson = (left: DatabaseJsonValue | undefined, right: DatabaseJsonValue): boolean =>
   stableStringifyDatabaseJson(left ?? null) === stableStringifyDatabaseJson(right);
@@ -197,12 +230,42 @@ const canProjectPosition = (
   });
 };
 
+/**
+ * An unanchored run ends its group. The window cannot prove where a group
+ * ends, but a run holding every row it shows of that group can only appear in
+ * the run's own order, which is how a keyboard move rewrites a group.
+ */
+const reordersWholeGroup = (
+  model: DatabaseViewRenderModel,
+  rows: readonly DataSourcePageRowV2[],
+  intent: PositionIntent,
+): boolean => {
+  if (intent.viewId !== model.databaseViewId || intent.beforePageId) return false;
+  const direction = databaseViewPrimaryManualOrderDirection(model.query.view.config.rules.sorts);
+  if (!direction || (intent.direction && intent.direction !== direction)) return false;
+  const first = rows.find((row) => row.page.pageId === intent.pageIds[0]);
+  if (!first) return false;
+  const run = new Set(intent.pageIds);
+  const members = rows.filter((row) => sameGroup(row, first));
+  return members.length === run.size && members.every((row) => run.has(row.page.pageId));
+};
+
+const canPresentPosition = (
+  model: DatabaseViewRenderModel,
+  rows: readonly DataSourcePageRowV2[],
+  intent: PositionIntent,
+): boolean => canProjectPosition(model, rows, intent) || reordersWholeGroup(model, rows, intent);
+
 const projectPosition = (
   rows: readonly DataSourcePageRowV2[],
   intent: PositionIntent,
 ): readonly DataSourcePageRowV2[] => {
   const moving = intent.pageIds.map((pageId) => rows.find((row) => row.page.pageId === pageId)!);
   const selected = new Set(intent.pageIds);
+  if (!intent.beforePageId) {
+    let next = 0;
+    return rows.map((row) => (selected.has(row.page.pageId) ? moving[next++]! : row));
+  }
   const remaining = rows.filter((row) => !selected.has(row.page.pageId));
   const anchorIndex = remaining.findIndex((row) => row.page.pageId === intent.beforePageId);
   return [...remaining.slice(0, anchorIndex), ...moving, ...remaining.slice(anchorIndex)];
@@ -319,15 +382,45 @@ const withRows = (
   };
 };
 
+/** A Page a surface shows, with the values it shows for it. */
+export interface PresentedPageValues {
+  readonly pageId: string;
+  readonly dataSourceId: string;
+  readonly values: Readonly<Record<string, { readonly value: DatabaseJsonValue }>>;
+}
+
+/** The value edits that clearing one option amounts to on the Pages a surface shows. */
+const optionClearIntents = (
+  { dataSourceId, propertyId, optionId }: DeleteDataSourceOptionAndClearValuesOperationV2,
+  pages: readonly PresentedPageValues[],
+): readonly ValueIntent[] =>
+  pages.flatMap((page): readonly ValueIntent[] => {
+    if (page.dataSourceId !== dataSourceId) return [];
+    const address = { pageId: page.pageId, dataSourceId, propertyId };
+    const value = page.values[propertyId]?.value;
+    if (value === optionId) return [{ ...address, kind: "replace", value: null }];
+    return Array.isArray(value) && value.includes(optionId)
+      ? [{ ...address, kind: "patch", add: [], remove: [optionId] }]
+      : [];
+  });
+
 /**
- * Splits a batch into the value and order intents a surface may present.
- * `supported` is false when any operation needs Core to describe its result.
+ * Splits a batch into the value and order intents a surface may present on the
+ * Pages it shows. `supported` is false when any operation needs Core to describe
+ * its result, or when none of them touches a Page.
  */
-export const parseDatabaseOperationIntents = (operations: readonly DatabaseApplyOperationV2[]) => {
-  const values: ValueIntent[] = [];
+export const parseDatabaseOperationIntents = (
+  operations: readonly DatabaseApplyOperationV2[],
+  pages: () => readonly PresentedPageValues[],
+  impliedValues: readonly DatabaseValueIntent[] = [],
+) => {
+  const values: ValueIntent[] = [...impliedValues];
   const positions: PositionIntent[] = [];
-  let supported = operations.length > 0;
+  let supported = true;
   for (const operation of operations) {
+    if (operation.kind === "delete_option_and_clear_values")
+      values.push(...optionClearIntents(operation, pages()));
+    if (isDatabaseDefinitionOperation(operation)) continue;
     if (operation.kind === "edit_property_values") {
       for (const { edit, ...address } of operation.edits) {
         if (edit.kind === "replace") {
@@ -377,10 +470,18 @@ export const parseDatabaseOperationIntents = (operations: readonly DatabaseApply
       );
       continue;
     }
+    if (operation.kind === "move_list_occurrences" && impliedValues.length > 0) continue;
     supported = false;
   }
-  return { values, positions, supported };
+  return { values, positions, supported: supported && values.length + positions.length > 0 };
 };
+
+const presentedPagesOf = (model: DatabaseViewRenderModel): readonly PresentedPageValues[] =>
+  model.query.rows.map((row) => ({
+    pageId: row.page.pageId,
+    dataSourceId: model.dataSourceId,
+    values: row.values,
+  }));
 
 /**
  * Freezes the semantics an edit can present from this bounded View. Edits
@@ -393,19 +494,17 @@ export const parseDatabaseOperationIntents = (operations: readonly DatabaseApply
 export const compileDatabaseViewOperationProjection = (
   model: DatabaseViewRenderModel,
   operations: readonly DatabaseApplyOperationV2[],
+  impliedValues: readonly DatabaseValueIntent[] = [],
 ): DatabaseViewOperationProjection => {
-  const { values, positions, supported } = parseDatabaseOperationIntents(operations);
-  const conflictKeys = [
-    ...new Set([
-      ...values.map(
-        (intent) => `value:${intent.dataSourceId}:${intent.pageId}:${intent.propertyId}`,
-      ),
-      ...positions.flatMap((intent) => [
-        `view-order:${intent.viewId}`,
-        ...intent.pageIds.map((pageId) => `page:${pageId}`),
-      ]),
-    ]),
-  ];
+  const { values, positions, supported } = parseDatabaseOperationIntents(
+    operations,
+    () => presentedPagesOf(model),
+    impliedValues,
+  );
+  const keys = databaseIntentKeys(
+    values,
+    positions.flatMap((intent) => intent.pageIds),
+  );
   const propertyType = (view: DatabaseViewRenderModel, propertyId: string) =>
     findProperty(view, propertyId)?.valueType;
   const sameIdentity = (candidate: DatabaseViewRenderModel, intent: ValueAddress): boolean => {
@@ -416,10 +515,6 @@ export const compileDatabaseViewOperationProjection = (
       propertyType(model, intent.propertyId) === propertyType(candidate, intent.propertyId)
     );
   };
-  const exactlyValid = (candidate: DatabaseViewRenderModel): boolean =>
-    values.every(
-      (intent) => canProjectValueExactly(candidate, intent) && sameIdentity(candidate, intent),
-    ) && positions.every((intent) => canProjectPosition(candidate, candidate.query.rows, intent));
   const configKey = stableStringifyDatabaseJson(model.query.view.config);
   const sameScope = (canonical: DatabaseViewRenderModel): boolean =>
     canonical.storeEpoch === model.storeEpoch &&
@@ -471,18 +566,33 @@ export const compileDatabaseViewOperationProjection = (
         return committed === undefined || revision === undefined || revision < committed;
       }),
     }));
+  // A move Core has settled needs no anchor any more: the person may have
+  // already dragged that anchor elsewhere.
+  const exactlyValid = (candidate: DatabaseViewRenderModel): boolean =>
+    values.every(
+      (intent) => canProjectValueExactly(candidate, intent) && sameIdentity(candidate, intent),
+    ) &&
+    outstandingPositions(candidate).every(
+      (intent) =>
+        intent.pageIds.length === 0 || canProjectPosition(candidate, candidate.query.rows, intent),
+    );
+  const projectOutstandingPosition = (
+    rows: readonly DataSourcePageRowV2[],
+    intent: PositionIntent,
+  ) => (intent.pageIds.length === 0 ? rows : projectPosition(rows, intent));
 
-  if (supported && exactlyValid(model)) {
+  if (supported && impliedValues.length === 0 && exactlyValid(model)) {
     return {
-      conflictKeys,
+      ...keys,
       proof: "exact",
+      presents: true,
       acknowledge,
       apply: (canonical) => {
         // A missing row/anchor is not success. Keep a non-identity result so
         // the owner cannot retire this intent on incomplete canonical data.
         if (!sameScope(canonical) || !exactlyValid(canonical)) return { ...canonical };
         const rows = outstandingPositions(canonical).reduce(
-          projectPosition,
+          projectOutstandingPosition,
           projectValues(canonical, outstandingValues(canonical), false),
         );
         return withRows(canonical, rows);
@@ -490,10 +600,13 @@ export const compileDatabaseViewOperationProjection = (
     };
   }
   if (!supported || !values.every((intent) => canPresentValue(model, intent)))
-    return { apply: (canonical) => canonical, conflictKeys, proof: "read" };
+    return { apply: (canonical) => canonical, ...keys, proof: "read", presents: false };
   return {
-    conflictKeys,
+    ...keys,
     proof: "read",
+    presents:
+      values.length > 0 ||
+      positions.some((intent) => canPresentPosition(model, model.query.rows, intent)),
     acknowledge,
     apply: (canonical) => {
       if (!sameScope(canonical)) return canonical;
@@ -503,7 +616,7 @@ export const compileDatabaseViewOperationProjection = (
       const valued = projectValues(canonical, presentable, true);
       const rows = outstandingPositions(canonical).reduce(
         (current, intent) =>
-          canProjectPosition(canonical, current, intent)
+          canPresentPosition(canonical, current, intent)
             ? projectPosition(current, intent)
             : current,
         valued,
@@ -511,4 +624,85 @@ export const compileDatabaseViewOperationProjection = (
       return withRows(canonical, rows);
     },
   };
+};
+
+/** Pages leave every View of this window the moment the person removes them. */
+export const compileDatabasePageRemovalProjection = (
+  model: DatabaseViewRenderModel,
+  pageIds: readonly string[],
+): DatabaseViewOperationProjection => {
+  const removed = new Set(pageIds);
+  return {
+    conflictKeys: pageIds.map(databasePresenceConflictKey),
+    proof: "read",
+    presents: model.query.rows.some((row) => removed.has(row.page.pageId)),
+    apply: (canonical) =>
+      withRows(
+        canonical,
+        canonical.query.rows.filter((row) => !removed.has(row.page.pageId)),
+      ),
+  };
+};
+
+/**
+ * A new Page appears in its group at once. The View it was created in places
+ * it where the person asked; any other View waits for Core to place it and
+ * shows it at the end of its group until then.
+ */
+export const compileDatabasePageCreationProjection = (
+  model: DatabaseViewRenderModel,
+  page: Extract<LocalDatabaseChange, { kind: "create_page" }>["page"],
+): DatabaseViewOperationProjection => {
+  const conflictKeys = [databasePresenceConflictKey(page.pageId)];
+  const { rules, presentation } = model.query.view.config;
+  const row =
+    // Core decides which Pages a search finds.
+    page.dataSourceId !== model.dataSourceId || model.search
+      ? null
+      : provisionalDatabasePageRow(page, {
+          properties: model.query.properties,
+          rules,
+          groupPropertyId: presentation.group?.propertyId ?? null,
+          subgroupPropertyId: presentation.subgroup?.propertyId ?? null,
+        });
+  if (!row)
+    return { apply: (canonical) => canonical, conflictKeys, proof: "read", presents: false };
+  const ordered =
+    databaseViewPrimaryManualOrderDirection(rules.sorts) !== null &&
+    page.databaseViewId === model.databaseViewId;
+  return {
+    conflictKeys,
+    proof: "read",
+    presents: true,
+    apply: (canonical) => {
+      const { rows } = canonical.query;
+      if (rows.some((candidate) => candidate.page.pageId === page.pageId)) return canonical;
+      const { placement } = page;
+      const anchor = !ordered
+        ? -1
+        : typeof placement === "object"
+          ? rows.findIndex((candidate) => candidate.page.pageId === placement.beforePageId)
+          : placement === "top"
+            ? rows.findIndex((candidate) => sameGroup(candidate, row))
+            : -1;
+      return withRows(
+        canonical,
+        anchor < 0
+          ? placeInGroup(rows, row, null)
+          : [...rows.slice(0, anchor), row, ...rows.slice(anchor)],
+      );
+    },
+  };
+};
+
+/** How a View shows one change made anywhere in this window. */
+export const compileDatabaseViewChangeProjection = (
+  model: DatabaseViewRenderModel,
+  change: LocalDatabaseChange,
+): DatabaseViewOperationProjection => {
+  if (change.kind === "remove_pages")
+    return compileDatabasePageRemovalProjection(model, change.pageIds);
+  if (change.kind === "create_page")
+    return compileDatabasePageCreationProjection(model, change.page);
+  return compileDatabaseViewOperationProjection(model, change.operations, change.impliedValues);
 };

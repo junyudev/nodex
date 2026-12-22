@@ -5,10 +5,10 @@ import {
   parseDataSourceId,
 } from "../../shared/database-identities";
 import type {
+  DatabaseApplyOperationV2,
   DatabaseApplyResultV2,
   DatabaseContainerDescriptorV2,
-  DatabaseModuleReadResultV2,
-  DataSourceDescriptorV2,
+  DatabaseViewRecordV2,
 } from "../../shared/database-module-v2";
 
 const traceMocks = vi.hoisted(() => ({ events: [] as unknown[] }));
@@ -30,9 +30,11 @@ vi.mock("./renderer-causal-trace", async (importOriginal) => ({
 
 import {
   commitDatabaseSettingsOperations,
+  DatabaseSettingsMutationError,
   DatabaseSettingsReadError,
-  type DatabaseSettingsRuntimeDependencies,
+  type DatabaseSettingsAuthority,
 } from "./database-settings-runtime";
+import { localDatabaseEdits } from "./local-database-edits";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -92,96 +94,92 @@ const descriptor = {
   ],
 } as unknown as DatabaseContainerDescriptorV2;
 
-const source = { dataSource, properties: [] } satisfies DataSourceDescriptorV2;
-
-const readResult = (
-  commitSeq: number,
-  value:
-    | { readonly kind: "database"; readonly value: DatabaseContainerDescriptorV2 }
-    | { readonly kind: "data_source"; readonly value: DataSourceDescriptorV2 },
-): DatabaseModuleReadResultV2 => ({
-  ok: true,
-  value: {
-    projectId,
-    libraryId,
-    storeEpoch,
-    commitSeq,
-    value,
-  },
-});
-
-const applyResult = (operationId: string): DatabaseApplyResultV2 =>
+const applied = (operationId: string, commitSeq: number, viewRevision: number) =>
   ({
     ok: true,
-    value: { operationId, commitSeq: 2 },
+    value: {
+      operationId,
+      storeEpoch,
+      commitSeq,
+      committedRevisions: { [`view:${viewId}`]: viewRevision },
+    },
     localCommit: {
       status: "committed",
-      commit: { store_epoch: storeEpoch, commit_seq: 2, manifest_hash: "f".repeat(64) },
+      commit: { store_epoch: storeEpoch, commit_seq: commitSeq, manifest_hash: "f".repeat(64) },
       delivery: null,
     },
-  }) as DatabaseApplyResultV2;
+  }) as unknown as DatabaseApplyResultV2;
 
-const operation = {
-  kind: "delete_view" as const,
-  databaseId,
-  viewId,
-  expectedRevision: 1,
+const authority = (commitSeq: number, view: Partial<DatabaseViewRecordV2> = {}) => {
+  const database = { ...descriptor, views: [{ ...descriptor.views[0]!, ...view }] };
+  return {
+    snapshot: {
+      projectId,
+      libraryId,
+      storeEpoch,
+      commitSeq,
+      value: { kind: "database", value: database },
+    },
+    database,
+    view: database.views[0]!,
+    dataSource,
+    source: { dataSource, properties: [] },
+  } satisfies DatabaseSettingsAuthority;
 };
 
-function runtimeFixture({ retryApply = false }: { readonly retryApply?: boolean } = {}) {
-  const postSourceRead = deferred<DatabaseModuleReadResultV2>();
-  const postSourceStarted = deferred<void>();
-  let applied = false;
-  let applyAttempts = 0;
-  const read = vi.fn<DatabaseSettingsRuntimeDependencies["read"]>(async (_projectId, request) => {
-    const postApply = applied;
-    if (request.read.target.kind === "database") {
-      return readResult(postApply ? 2 : 1, { kind: "database", value: descriptor });
-    }
-    if (!postApply) return readResult(1, { kind: "data_source", value: source });
-    postSourceStarted.resolve();
-    return await postSourceRead.promise;
-  });
-  const apply = vi.fn<DatabaseSettingsRuntimeDependencies["apply"]>(async (_projectId, request) => {
-    applyAttempts += 1;
-    if (retryApply && applyAttempts === 1) throw new Error("response lost");
-    applied = true;
-    return applyResult(request.operationId);
-  });
-  return {
-    dependencies: { read, apply } satisfies DatabaseSettingsRuntimeDependencies,
-    apply,
-    postSourceRead,
-    postSourceStarted,
-    read,
-  };
-}
+/** Renames the View from whatever name the settings on screen show. */
+const append =
+  (suffix: string) =>
+  ({ view }: DatabaseSettingsAuthority): readonly DatabaseApplyOperationV2[] => [
+    {
+      kind: "put_view",
+      databaseId,
+      viewId,
+      dataSourceId,
+      name: `${view.name}${suffix}`,
+      layout: view.layout,
+      config: view.config,
+      isDefault: view.isDefault,
+      expectedRevision: view.revision,
+    },
+  ];
 
-describe("DatabaseSettingsRuntime", () => {
+type Apply = NonNullable<Parameters<typeof commitDatabaseSettingsOperations>[0]["apply"]>;
+const renames = (apply: ReturnType<typeof vi.fn<Apply>>) =>
+  apply.mock.calls.map(([, { operations }]) =>
+    operations.map((operation) =>
+      operation.kind === "put_view" ? [operation.name, operation.expectedRevision] : null,
+    ),
+  );
+
+describe("committing Database settings", () => {
   beforeEach(() => {
     traceMocks.events.length = 0;
+    localDatabaseEdits.reset();
   });
 
-  it("keeps one retry identity pending until the causally fenced reread completes", async () => {
-    const fixture = runtimeFixture({ retryApply: true });
+  it("repeats one exact request when its answer is lost, and settles once a read contains it", async () => {
+    const reread = deferred<DatabaseSettingsAuthority>();
+    const apply = vi
+      .fn<Apply>()
+      .mockRejectedValueOnce(new Error("response lost"))
+      .mockImplementation(async (_project, request) => applied(request.operationId, 2, 2));
+    const refresh = vi.fn(() => reread.promise);
     const mutation = commitDatabaseSettingsOperations({
       projectId,
-      databaseId,
-      operationId: "database-settings-operation",
-      buildOperations: () => [operation],
-      dependencies: fixture.dependencies,
+      authority: authority(1),
+      buildOperations: append("!"),
+      refresh,
+      apply,
     });
-
-    await fixture.postSourceStarted.promise;
-    expect(fixture.apply).toHaveBeenCalledTimes(2);
-    expect(fixture.apply.mock.calls[0]?.[1]).toBe(fixture.apply.mock.calls[1]?.[1]);
-    expect(
-      fixture.read.mock.calls.slice(-2).map(([, request]) => request.read.minimumCommitSeq),
-    ).toEqual([2, 2]);
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalledExactlyOnceWith(2));
+    expect(apply).toHaveBeenCalledTimes(2);
+    expect(apply.mock.calls[0]![1]).toBe(apply.mock.calls[1]![1]);
     expect(traceMocks.events).toEqual([{ kind: "local_intent", reason: "local_intent" }]);
 
-    fixture.postSourceRead.resolve(readResult(2, { kind: "data_source", value: source }));
-    await expect(mutation).resolves.toMatchObject({ snapshot: { commitSeq: 2 } });
+    const covering = authority(2, { name: "All tasks!", revision: 2 });
+    reread.resolve(covering);
+    await expect(mutation).resolves.toBe(covering);
     expect(traceMocks.events).toEqual([
       { kind: "local_intent", reason: "local_intent" },
       { kind: "result", reason: "terminal_result" },
@@ -189,22 +187,65 @@ describe("DatabaseSettingsRuntime", () => {
     ]);
   });
 
-  it("does not report a terminal result when the fenced reread fails", async () => {
-    const fixture = runtimeFixture();
-    const mutation = commitDatabaseSettingsOperations({
-      projectId,
-      databaseId,
-      operationId: "database-settings-read-failure",
-      buildOperations: () => [operation],
-      dependencies: fixture.dependencies,
-    });
-
-    await fixture.postSourceStarted.promise;
-    fixture.postSourceRead.resolve({
-      ok: false,
-      error: { code: "state_corrupt", message: "unavailable", retryable: true },
-    });
-    await expect(mutation).rejects.toBeInstanceOf(DatabaseSettingsReadError);
+  it("does not report a terminal result when the read that should contain it fails", async () => {
+    await expect(
+      commitDatabaseSettingsOperations({
+        projectId,
+        authority: authority(1),
+        buildOperations: append("!"),
+        refresh: async () => {
+          throw new DatabaseSettingsReadError("unavailable", true);
+        },
+        apply: async (_project, request) => applied(request.operationId, 2, 2),
+      }),
+    ).rejects.toBeInstanceOf(DatabaseSettingsReadError);
     expect(traceMocks.events).toEqual([{ kind: "local_intent", reason: "local_intent" }]);
+  });
+
+  it("builds a change over the one still on its way, without waiting for a read", async () => {
+    let revision = 1;
+    const apply = vi.fn<Apply>(async (_project, request) => {
+      revision += 1;
+      return applied(request.operationId, revision, revision);
+    });
+    const change = (suffix: string) =>
+      commitDatabaseSettingsOperations({
+        projectId,
+        // Neither change has been read back when the other is made.
+        authority: authority(1),
+        buildOperations: append(suffix),
+        refresh: async () => authority(3),
+        apply,
+      });
+    await Promise.all([change("!"), change("?")]);
+    expect(renames(apply)).toEqual([[["All tasks!", 1]], [["All tasks!?", 2]]]);
+  });
+
+  it("builds a change once more from the latest settings when someone else changed them first", async () => {
+    const conflict = {
+      ok: false,
+      error: { code: "revision_conflict", message: "changed", retryable: false },
+    } as const;
+    const latest = authority(5, { name: "Theirs", revision: 7 });
+    const apply = vi
+      .fn<Apply>()
+      .mockResolvedValueOnce(conflict)
+      .mockImplementationOnce(async (_project, request) => applied(request.operationId, 6, 8))
+      .mockResolvedValue(conflict);
+    const change = () =>
+      commitDatabaseSettingsOperations({
+        projectId,
+        authority: authority(1),
+        buildOperations: append("!"),
+        refresh: async () => latest,
+        apply,
+      });
+    await change();
+    expect(renames(apply)).toEqual([[["All tasks!", 1]], [["Theirs!", 7]]]);
+    localDatabaseEdits.reset();
+    await expect(change()).rejects.toBeInstanceOf(DatabaseSettingsMutationError);
+    expect(apply).toHaveBeenCalledTimes(4);
+    // A refused change leaves nothing on screen.
+    expect(localDatabaseEdits.getDefinitionWrites()).toEqual([]);
   });
 });

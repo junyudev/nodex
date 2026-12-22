@@ -1,4 +1,4 @@
-import { act } from "@testing-library/react";
+import { act, waitFor } from "@testing-library/react";
 import { useLayoutEffect } from "react";
 import type { ReactNode } from "react";
 import { describe, expect, test, vi } from "vite-plus/test";
@@ -185,37 +185,26 @@ describe("usePageStageController", () => {
     expect(result.controller.saving).toBe(false);
   });
 
-  test("releases saving after a synchronous delete failure and closes only after deletion", async () => {
+  test("closes before deletion finishes and still reports why it failed", async () => {
     const failure = new Error("Could not delete Page");
-    const onClose = vi.fn();
     const deletion = deferred<void>();
-    const onDelete = vi
-      .fn<NonNullable<PageStageProps["onDelete"]>>()
-      .mockImplementationOnce(() => {
-        throw failure;
-      })
-      .mockImplementationOnce(() => deletion.promise);
+    const onClose = vi.fn();
+    const onDelete = vi.fn<NonNullable<PageStageProps["onDelete"]>>(() => deletion.promise);
     const result = renderController(buildProps({ onDelete, onClose }));
-
-    await act(async () => {
-      await expect(result.controller.handleDelete()).rejects.toBe(failure);
-    });
-    expect(result.controller.saving).toBe(false);
-    expect(onClose).not.toHaveBeenCalled();
 
     let pending!: Promise<void>;
     await act(async () => {
       pending = result.controller.handleDelete();
+      await Promise.resolve();
     });
-    expect(result.controller.saving).toBe(true);
-    expect(onClose).not.toHaveBeenCalled();
-    await act(async () => {
-      deletion.resolve();
-      await pending;
-    });
+    await waitFor(() => expect(onDelete).toHaveBeenCalledWith("page-1"));
+    expect(onClose).toHaveBeenCalledOnce();
     expect(result.controller.saving).toBe(false);
-    expect(onDelete).toHaveBeenNthCalledWith(2, "page-1");
-    expect(onClose).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      const rejected = expect(pending).rejects.toBe(failure);
+      deletion.reject(failure);
+      await rejected;
+    });
   });
 
   test("keeps collaborative title changes out of metadata writes", async () => {

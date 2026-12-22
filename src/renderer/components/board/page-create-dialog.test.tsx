@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 import { act, fireEvent, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
-import { plainTextToPortableRichText } from "../../../shared/block-documents/portable-rich-text";
 import { parseDataSourceId, parseDataSourcePropertyId } from "../../../shared/database-identities";
 import type { DataSourcePropertyRecordV2 } from "../../../shared/database-module-v2";
 import { testPropertySemantics } from "../../../shared/testing/database-property-record";
@@ -58,8 +57,8 @@ const property = (propertyId: "priority" | "estimate" | "status"): DataSourcePro
   };
 };
 
-vi.mock("@/lib/board-page-create-command", () => ({
-  createBoardPage: (...args: unknown[]) => commandState.create(...args),
+vi.mock("@/lib/page-create-command", () => ({
+  createPage: (...args: unknown[]) => commandState.create(...args),
 }));
 
 vi.mock("@/lib/database-property-options-runtime", async (importOriginal) => ({
@@ -140,6 +139,10 @@ const target: PageCreateTarget = {
     },
   },
   databaseViewId: "view-test",
+  libraryId: "library-test",
+  storeEpoch: "epoch-test",
+  dataSourceId: "source-test",
+  placementViewId: "view-test",
   clientSessionId: "session-test",
   routingContext: { kind: "project", projectId: "project-test" },
   properties: [property("status"), property("priority"), property("estimate")],
@@ -154,17 +157,7 @@ const origin = {
   columnId: "plan" as const,
 };
 
-const createPage = (id: string, title: string) => ({
-  id,
-  status: "plan" as const,
-  archived: false,
-  title,
-  richTitle: plainTextToPortableRichText(title),
-  description: "",
-  tags: [],
-  created: new Date("2026-08-08T00:00:00.000Z"),
-  order: 0,
-});
+const created = () => ({ pageId: "created-page", committed: Promise.resolve() });
 
 function ModalLauncher({
   children,
@@ -255,39 +248,28 @@ describe("PageCreateDialog", () => {
     expect(view.queryByRole("alert")).toBeNull();
   });
 
-  test("preserves the draft after failure and focuses the exact created card after retry", async () => {
-    let resolveRetry: (() => void) | null = null;
-    commandState.create
-      .mockResolvedValueOnce({ status: "error", error: "Core is temporarily unavailable" })
-      .mockImplementationOnce(
-        (input: { input: { title: string } }) =>
-          new Promise((resolve) => {
-            resolveRetry = () =>
-              resolve({
-                status: "created",
-                page: createPage("created-page", input.input.title),
-              });
-          }),
-      );
+  test("closes onto the new card at once and offers the draft again if Core refuses it", async () => {
+    let refuse!: () => void;
+    commandState.create.mockReturnValueOnce({
+      pageId: "created-page",
+      committed: new Promise<void>((_resolve, reject) => {
+        refuse = () => reject(new Error("Core is temporarily unavailable"));
+      }),
+    });
     const view = renderWithMaitai(<TestShell />);
 
     fireEvent.click(view.getByRole("button", { name: "Open Page create" }));
-    const title = await view.findByLabelText("Page title");
-    const description = view.getByLabelText("Page description");
-    fireEvent.change(title, { target: { value: "Create Page modal" } });
-    fireEvent.change(description, { target: { value: "Failure-safe body" } });
+    fireEvent.change(await view.findByLabelText("Page title"), {
+      target: { value: "Create Page modal" },
+    });
+    fireEvent.change(view.getByLabelText("Page description"), {
+      target: { value: "Failure-safe body" },
+    });
     fireEvent.click(view.getByRole("button", { name: "Create page" }));
 
-    expect((await view.findByRole("alert")).textContent).toContain(
-      "Core is temporarily unavailable",
-    );
-    expect((title as HTMLInputElement).value).toBe("Create Page modal");
-    expect((description as HTMLTextAreaElement).value).toBe("Failure-safe body");
-    expect(commandState.create).toHaveBeenNthCalledWith(
-      1,
+    expect(commandState.create).toHaveBeenCalledWith(
       expect.objectContaining({
-        projectId: target.project.id,
-        databaseViewId: target.databaseViewId,
+        target: expect.objectContaining({ databaseViewId: target.databaseViewId }),
         status: "plan",
         input: expect.objectContaining({
           title: "Create Page modal",
@@ -296,29 +278,31 @@ describe("PageCreateDialog", () => {
         placement: "top",
       }),
     );
-
-    fireEvent.click(view.getByRole("button", { name: "Create page" }));
-    await waitFor(() => expect(view.getByRole("button", { name: "Creating…" })).toBeTruthy());
-    expect(view.getByRole("button", { name: "Close Page creation" }).hasAttribute("disabled")).toBe(
-      true,
-    );
-    await act(async () => {
-      resolveRetry?.();
-      await Promise.resolve();
-    });
     await waitFor(() => expect(view.queryByRole("dialog")).toBeNull());
     await waitFor(() =>
       expect(document.activeElement).toBe(
         view.container.querySelector("[data-board-uuid-v7='created-page']"),
       ),
     );
+
+    await act(async () => {
+      refuse();
+      await Promise.resolve();
+    });
+    expect((await view.findByRole("alert")).textContent).toContain(
+      "Core is temporarily unavailable",
+    );
+    fireEvent.click(view.getByRole("button", { name: "Restore" }));
+    expect(((await view.findByLabelText("Page title")) as HTMLInputElement).value).toBe(
+      "Create Page modal",
+    );
+    expect((view.getByLabelText("Page description") as HTMLTextAreaElement).value).toBe(
+      "Failure-safe body",
+    );
   });
 
   test("creates a Page with a canonical blank description", async () => {
-    commandState.create.mockResolvedValue({
-      status: "created",
-      page: createPage("created-page", "Title only Page"),
-    });
+    commandState.create.mockReturnValue(created());
     const view = renderWithMaitai(<TestShell />);
 
     fireEvent.click(view.getByRole("button", { name: "Open Page create" }));
@@ -366,10 +350,7 @@ describe("PageCreateDialog", () => {
   });
 
   test("supports create-more keyboard submission and resets only the writing fields", async () => {
-    commandState.create.mockResolvedValue({
-      status: "created",
-      page: createPage("created-page", "First Page"),
-    });
+    commandState.create.mockReturnValue(created());
     const view = renderWithMaitai(<TestShell />);
     fireEvent.click(view.getByRole("button", { name: "Open Page create" }));
     const title = await view.findByLabelText("Page title");

@@ -1,5 +1,6 @@
 import { getIntl } from "@/lib/i18n";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
+import { useFailureNotice } from "@/lib/use-failure-notice";
 import { useCallback, useMemo, useState } from "react";
 import type { DataSourcePropertyOptionRegistryState } from "@/components/database/data-source-property-editor-binding";
 import { usePropertyOptionRegistries } from "@/components/database/use-property-option-registries";
@@ -147,6 +148,7 @@ export function usePageStageProperties(input: {
     );
   }
 
+  const noticeFailure = useFailureNotice(pageModel?.page.id ?? null);
   const edit = useCallback(
     async (
       property: PageStageDataSourceProperty,
@@ -162,14 +164,25 @@ export function usePageStageProperties(input: {
           }),
         );
       const propertyId = property.property.propertyId;
-      setPendingPropertyCounts((current) => {
-        const next = new Map(current);
-        next.set(propertyId, (next.get(propertyId) ?? 0) + 1);
-        return next;
-      });
+      // The Page already shows a replaced or toggled value, so the person can
+      // keep editing it. Only edits Core must resolve hold the control.
+      const holdsControl =
+        editIntent.kind !== "replace" && editIntent.kind !== "patch_multi_select";
+      if (holdsControl)
+        setPendingPropertyCounts((current) => {
+          const next = new Map(current);
+          next.set(propertyId, (next.get(propertyId) ?? 0) + 1);
+          return next;
+        });
       setErrors((current) => {
         return Object.fromEntries(Object.entries(current).filter(([id]) => id !== propertyId));
       });
+      const reportFailure = (message: string) => {
+        if (!reportFieldError) return;
+        noticeFailure(message, () =>
+          setErrors((current) => ({ ...current, [propertyId]: message })),
+        );
+      };
       const endSaving = beginSaving();
       return await runWithCleanup(
         async () => {
@@ -184,31 +197,26 @@ export function usePageStageProperties(input: {
             );
           if (resolved.status === "error") {
             console.error("[page-property:save]", resolved.error);
-            if (reportFieldError) {
-              setErrors((current) => ({
-                ...current,
-                [propertyId]: getIntl().formatMessage({
-                  id: "board.usePageStageProperties.saveFailed",
-                  defaultMessage: "Couldn’t save this property. Try again.",
-                }),
-              }));
-            }
-          } else if (resolved.status === "conflict" && reportFieldError) {
-            setErrors((current) => ({
-              ...current,
-              [propertyId]: getIntl().formatMessage({
+            reportFailure(
+              getIntl().formatMessage({
+                id: "board.usePageStageProperties.saveFailed",
+                defaultMessage: "Couldn’t save this property. Try again.",
+              }),
+            );
+          } else if (resolved.status === "conflict") {
+            reportFailure(
+              getIntl().formatMessage({
                 id: "board.usePageStageProperties.conflict",
                 defaultMessage: "Value changed elsewhere. Review and try again.",
               }),
-            }));
-          } else if (resolved.status === "not_found" && reportFieldError) {
-            setErrors((current) => ({
-              ...current,
-              [propertyId]: getIntl().formatMessage({
+            );
+          } else if (resolved.status === "not_found") {
+            reportFailure(
+              getIntl().formatMessage({
                 id: "board.usePageStageProperties.unavailableProperty",
                 defaultMessage: "Property is no longer available.",
               }),
-            }));
+            );
           }
           return resolved;
         },
@@ -219,13 +227,12 @@ export function usePageStageProperties(input: {
               id: "board.usePageStageProperties.saveFailed",
               defaultMessage: "Couldn’t save this property. Try again.",
             });
-            if (reportFieldError) {
-              setErrors((current) => ({ ...current, [propertyId]: message }));
-            }
+            reportFailure(message);
             return errorResult(message);
           },
           cleanup: () => {
             endSaving();
+            if (!holdsControl) return;
             setPendingPropertyCounts((current) => {
               const next = new Map(current);
               const count = next.get(propertyId) ?? 0;
@@ -237,7 +244,7 @@ export function usePageStageProperties(input: {
         },
       );
     },
-    [beginSaving, onUpdateProperty, pageModel?.page.id],
+    [beginSaving, noticeFailure, onUpdateProperty, pageModel?.page.id],
   );
 
   const patchRelation = useCallback(

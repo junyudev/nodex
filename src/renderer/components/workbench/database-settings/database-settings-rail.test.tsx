@@ -103,7 +103,6 @@ const runtime: DatabaseSettingsRuntime = {
     source,
   },
   loading: false,
-  pendingKey: null,
   error: null,
   pageLayout: null,
   pageLayoutLoading: false,
@@ -153,7 +152,6 @@ test("releases a failed color synchronization so a newer draft can publish", asy
       onPublishPresentation={() => undefined}
       onPreviewConditionalColors={preview}
       onPublishConditionalColors={publish}
-      onProjectionCommitted={() => undefined}
       onSelectView={() => undefined}
       onPush={() => undefined}
       onReplace={() => undefined}

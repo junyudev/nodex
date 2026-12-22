@@ -27,7 +27,6 @@ import {
   buildDatabaseViewRenderModel,
   projectDataSourcePageRowToDatabaseViewRenderRow,
   databaseViewConditionalColorForOption,
-  withPublishedDatabaseViewDefinition,
 } from "./database-view-render-model";
 
 describe("Database View presentation activity", () => {
@@ -548,39 +547,6 @@ describe("database view render model", () => {
         },
       });
       expect(model.query.view.config.rules).toEqual(filteredView.config.rules);
-    });
-
-    test("hands published rules to durable metadata without replacing the visible projection", () => {
-      const model = buildDatabaseViewRenderModel(makeSnapshot());
-      const rules = { ...model.query.view.config.rules, sorts: [] };
-
-      const published = withPublishedDatabaseViewDefinition(model, { rules });
-
-      expect(published.query.view.config.rules).toBe(rules);
-      expect(published.query.rows).toBe(model.query.rows);
-      expect(published.columns).toBe(model.columns);
-      expect(withPublishedDatabaseViewDefinition(published, { rules })).toBe(published);
-    });
-
-    test("reprojects conditional colors immediately while their receipt is materializing", () => {
-      const model = buildDatabaseViewRenderModel(makeSnapshot());
-      const conditionalColors = [
-        {
-          ruleId: "rule-build",
-          propertyId: statusPropertyId,
-          operator: "select_is" as const,
-          value: "doing",
-          colorSource: "fixed" as const,
-          color: "blue" as const,
-        },
-      ];
-
-      const published = withPublishedDatabaseViewDefinition(model, { conditionalColors });
-
-      expect(published.query.view.config.presentation.conditionalColors).toBe(conditionalColors);
-      expect(published.query.rows).toBe(model.query.rows);
-      expect(published.columns[2]?.rows[0]?.conditionalColor).toBe("blue");
-      expect(withPublishedDatabaseViewDefinition(published, { conditionalColors })).toBe(published);
     });
 
     test("rejects resources from a different Library", () => {

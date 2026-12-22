@@ -20,6 +20,7 @@ vi.mock("@/lib/use-library-navigation", () => ({
       mutateAsync: navigation.mutateAsync,
       isPending: false,
     },
+    metadata: { data: { storeEpoch: "epoch-1" } },
   }),
   useLibraryCatalog: () => ({ data: { items: [] } }),
   useLibraryPath: () => ({ data: undefined, isPending: false }),
@@ -145,7 +146,12 @@ describe("Library resource actions", () => {
   });
 
   test("moves the resource from the menu-owned submenu", async () => {
-    navigation.mutateAsync.mockResolvedValue({ didMutate: true });
+    navigation.mutateAsync.mockResolvedValue({
+      didMutate: true,
+      storeEpoch: "epoch-1",
+      commitSeq: 2,
+      committedRevisions: {},
+    });
     renderActions();
 
     await openActions();

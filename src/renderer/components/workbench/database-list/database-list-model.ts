@@ -747,6 +747,114 @@ export const applyDatabaseListValueEcho = (input: {
   return { rows: withListGroupBoundaries(rows), receiptRows };
 };
 
+const rootPageRow = (
+  rows: readonly DatabaseListProjectionRow[],
+  pageId: string,
+): DatabaseListPageRow | undefined =>
+  rows.find(
+    (row): row is DatabaseListPageRow =>
+      row.kind === "page" &&
+      row.pageId === pageId &&
+      row.depth === 0 &&
+      row.transientKind === "none",
+  );
+
+/**
+ * Shows a run of root Pages in the manual order an edit asks for. An
+ * unanchored run is shown only when it holds every root its section shows,
+ * because then the run's own order is all that can change.
+ */
+export const applyDatabaseListPositionPreview = (
+  rows: readonly DatabaseListProjectionRow[],
+  run: { readonly pageIds: readonly string[]; readonly beforePageId: string | null },
+): readonly DatabaseListProjectionRow[] => {
+  const moving = run.pageIds.map((pageId) => rootPageRow(rows, pageId));
+  const anchor = run.beforePageId === null ? moving.at(-1) : rootPageRow(rows, run.beforePageId);
+  if (!anchor || (run.beforePageId !== null && run.pageIds.includes(run.beforePageId))) return rows;
+  const inSection = (row: DatabaseListPageRow) =>
+    row.groupKey === anchor.groupKey && row.subgroupKey === anchor.subgroupKey;
+  if (moving.some((row) => !row || !inSection(row))) return rows;
+  if (run.beforePageId === null) {
+    const members = rows.filter(
+      (row) => row.kind === "page" && row.depth === 0 && inSection(row),
+    ).length;
+    if (members !== run.pageIds.length) return rows;
+  }
+  let next = rows;
+  let target = anchor;
+  for (const row of moving.toReversed()) {
+    if (!row || row === target) continue;
+    next = applyOptimisticDatabaseListDrop({
+      rows: next,
+      occurrenceKeys: new Set([row.key]),
+      targetOccurrenceKey: target.key,
+      position: "before",
+      groupKey: anchor.groupKey,
+      subgroupKey: anchor.subgroupKey,
+    });
+    target = row;
+  }
+  return next;
+};
+
+/** Removed Pages leave every section that shows them, and its count. */
+export const applyDatabaseListPageRemoval = (
+  rows: readonly DatabaseListProjectionRow[],
+  pageIds: ReadonlySet<string>,
+): readonly DatabaseListProjectionRow[] => {
+  const removed = rows.filter(
+    (row): row is DatabaseListPageRow => row.kind === "page" && pageIds.has(row.pageId),
+  );
+  if (removed.length === 0) return rows;
+  const remaining = rows.filter((row) => row.kind !== "page" || !pageIds.has(row.pageId));
+  for (const row of removed) adjustSectionTotals(remaining, row.groupKey, row.subgroupKey, -1);
+  return withListGroupBoundaries(remaining);
+};
+
+/** A Page being created opens its section, or closes it when Core decides its place. */
+export const applyDatabaseListPageCreation = (input: {
+  readonly rows: readonly DatabaseListProjectionRow[];
+  readonly source: DataSourcePageRowV2;
+  readonly first: boolean;
+  readonly context: DatabaseListValueEchoContext;
+}): readonly DatabaseListProjectionRow[] => {
+  const { source, context } = input;
+  const { pageId } = source.page;
+  if (input.rows.some((row) => row.kind === "page" && row.pageId === pageId)) return input.rows;
+  const { effectiveGroupKey: groupKey, effectiveSubgroupKey: subgroupKey } = source;
+  const grouped = context.groupPropertyId !== null;
+  const subgrouped = context.subgroupPropertyId !== null;
+  const header = grouped ? sectionHeaderIndex(input.rows, groupKey, subgroupKey, subgrouped) : -1;
+  // Core adds the section this Page opens; the window shows none to put it in.
+  if (grouped && header < 0) return input.rows;
+  const rows = [...input.rows];
+  adjustSectionTotals(rows, groupKey, subgroupKey, 1);
+  const headerRow = rows[header];
+  if (headerRow?.kind === "group" && headerRow.collapsed) return rows;
+  let index = header + 1;
+  while (!input.first && rows[index]?.kind === "page") index += 1;
+  rows.splice(index, 0, {
+    kind: "page",
+    key: `provisional:${pageId}`,
+    pageId,
+    row: context.projectRow(source),
+    groupKey,
+    subgroupKey,
+    ancestorPageIds: [],
+    depth: 0,
+    hasChildren: false,
+    subtreeOccurrenceCount: 1,
+    concreteSubtreePageCount: 1,
+    subtreeHeight: DATABASE_LIST_PAGE_HEIGHT,
+    firstChildOccurrenceKey: null,
+    transientKind: "none",
+    firstInGroup: false,
+    lastInGroup: false,
+    height: DATABASE_LIST_PAGE_HEIGHT,
+  });
+  return withListGroupBoundaries(rows);
+};
+
 /**
  * Compares only the structural coordinates authored by a List move. Live
  * titles and Properties are deliberately excluded so they can continue to

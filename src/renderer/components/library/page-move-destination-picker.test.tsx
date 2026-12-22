@@ -54,7 +54,10 @@ const recentDestination = {
 };
 
 vi.mock("@/lib/use-library-navigation", () => ({
-  useApplyLibraryOperation: () => ({ mutation: { mutateAsync: navigation.mutateAsync } }),
+  useApplyLibraryOperation: () => ({
+    mutation: { mutateAsync: navigation.mutateAsync },
+    metadata: { data: { storeEpoch: "epoch:one" } },
+  }),
   useUndoLibraryPageRelocation: () => navigation.undoPageRelocation,
   useLibraryPageRelocationDestinations: (
     _pageId: string,
@@ -109,6 +112,9 @@ describe("PageMoveDestinationPicker", () => {
     navigation.mutateAsync.mockReset().mockImplementation(async (operation) =>
       operation.kind === "move_page"
         ? {
+            storeEpoch: "epoch:one",
+            commitSeq: 5,
+            committedRevisions: {},
             pageRelocation: {
               undoToken: {
                 transferOperationId: "transfer:one",
@@ -162,6 +168,31 @@ describe("PageMoveDestinationPicker", () => {
         storeEpoch: "epoch:one",
       }),
     );
+  });
+
+  test("closes on choosing a destination and reports a move Core refused", async () => {
+    let refuse!: () => void;
+    navigation.mutateAsync.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          refuse = () => reject(new Error("The destination changed"));
+        }),
+    );
+    const onClose = vi.fn();
+    render(<PageMoveDestinationPicker pageId="page:one" title="Release plan" onClose={onClose} />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("option", { name: /BetaProject Beta/u }));
+      await Promise.resolve();
+    });
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(__getNodexToastSnapshotForTests()).toEqual([]);
+
+    await act(async () => {
+      refuse();
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(__getNodexToastSnapshotForTests()).toHaveLength(1));
+    expect(__getNodexToastSnapshotForTests()[0]?.title).not.toBe("Moved to Beta");
   });
 
   test("searches Database and Page authority together", async () => {

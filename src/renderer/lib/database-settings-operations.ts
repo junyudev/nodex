@@ -13,6 +13,8 @@ import type {
   DatabaseViewRecordV2,
   DataSourceDescriptorV2,
   DataSourcePropertyRecordV2,
+  DuplicateDataSourcePropertyOperationV2,
+  PutDataSourcePropertyOperationV2,
 } from "../../shared/database-module-v2";
 import {
   createCustomOptionId,
@@ -204,7 +206,7 @@ export const createDataSourcePropertyOperation = (input: {
   readonly source: DataSourceDescriptorV2;
   readonly name: string;
   readonly schema: DatabasePropertySchemaV2;
-}): DatabaseApplyOperationV2 => ({
+}): PutDataSourcePropertyOperationV2 => ({
   kind: "put_property",
   dataSourceId: input.source.dataSource.dataSourceId,
   propertyId: createCustomPropertyId(),
@@ -217,7 +219,7 @@ export const createDataSourcePropertyOperation = (input: {
 export const addStatusPropertyOperation = (
   source: DataSourceDescriptorV2,
   name: string,
-): DatabaseApplyOperationV2 => ({
+): PutDataSourcePropertyOperationV2 => ({
   kind: "put_property",
   dataSourceId: source.dataSource.dataSourceId,
   propertyId: parseDataSourcePropertyId("status"),
@@ -286,7 +288,7 @@ export const duplicateDataSourcePropertyOperation = (input: {
   readonly source: DataSourceDescriptorV2;
   readonly property: DataSourcePropertyRecordV2;
   readonly options: readonly { readonly id: string }[];
-}): DatabaseApplyOperationV2 => {
+}): DuplicateDataSourcePropertyOperationV2 => {
   const newPropertyId = createCustomPropertyId();
   return {
     kind: "duplicate_property",

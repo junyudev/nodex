@@ -3,6 +3,7 @@ import { MotionGlobalConfig } from "motion";
 import { ReadableStream, TransformStream, WritableStream } from "node:stream/web";
 import { afterEach } from "vite-plus/test";
 import { ASYNC_WAIT_TIMEOUT_MS } from "../../../config/test-timeouts";
+import { localDatabaseEdits } from "../lib/local-database-edits";
 import { installMotionPreferenceForTest } from "./browser-globals";
 
 configure({ asyncUtilTimeout: ASYNC_WAIT_TIMEOUT_MS });
@@ -403,6 +404,7 @@ afterEach(() => {
     ensureStandardsMode();
     localStorage.clear();
     sessionStorage.clear();
+    localDatabaseEdits.reset();
     document.body.innerHTML = "";
     document.body.removeAttribute("style");
   }

@@ -15,7 +15,10 @@ import {
 } from "./database-view-render-model";
 import { buildDatabaseViewPropertyValueOperations } from "./database-view-row-mutations";
 import { contentRoutingContextKey } from "../../shared/content-routing-context";
-import type { DatabaseViewOperationProjection } from "./database-view-operation-projection";
+import {
+  databaseIntentKeys,
+  type DatabaseViewOperationProjection,
+} from "./database-view-operation-projection";
 
 const activeProperty = (
   model: DatabaseViewRenderModel,
@@ -133,10 +136,23 @@ export const compileDatabaseViewBoardDropProjection = (
       ),
     );
   };
-  const conflictKeys = projection.pageIds.map((pageId) => `page:${pageId}:position`);
-  if (!hasEvidence(model)) return { apply: (canonical) => canonical, conflictKeys, proof: "read" };
+  const keys = databaseIntentKeys(
+    projection.pageIds.flatMap((pageId) =>
+      projection.propertyValues.map(({ propertyId, value }) => ({
+        kind: "replace" as const,
+        pageId,
+        dataSourceId: model.dataSourceId,
+        propertyId,
+        value,
+      })),
+    ),
+    projection.pageIds,
+  );
+  if (!hasEvidence(model))
+    return { apply: (canonical) => canonical, ...keys, proof: "read", presents: false };
   return {
-    conflictKeys,
+    ...keys,
+    presents: true,
     // An append to a group with unloaded rows has no visible tail to prove.
     // It still presents at the loaded tail until the covering read places it.
     proof: projection.target.beforePageId || options.targetComplete === true ? "exact" : "read",
@@ -315,7 +331,8 @@ export const applyOptimisticDatabaseViewBoardDrop = (
   };
 };
 
-const resolveStructuralDropValues = (input: {
+/** The grouping values a drop into another group writes. */
+export const resolveDatabaseViewStructuralDropValues = (input: {
   readonly model: DatabaseViewRenderModel;
   readonly pageIds: readonly string[];
   readonly target: {
@@ -440,7 +457,7 @@ export const resolveDatabaseViewDropPropertyValues = (input: {
     readonly beforePageId?: string;
   };
 }): readonly DatabaseViewDropPropertyValue[] => [
-  ...resolveStructuralDropValues(input),
+  ...resolveDatabaseViewStructuralDropValues(input),
   ...resolveDatabaseViewSortedDropValues(input).filter(
     ({ propertyId, value }) =>
       input.pageIds.length === 0 ||

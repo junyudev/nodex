@@ -825,11 +825,11 @@ test("View tabs own their action menu and persist direct drag reorder", async ()
       const menu = page.getByRole("menu", { name: "Actions for Board" });
       await expect(menu).toBeVisible();
       await expect(menu.getByRole("menuitem")).toHaveText([
+        /Source/,
+        "Copy link to view",
         "Rename",
         "Display as",
         "Edit view",
-        /Source/,
-        "Copy link to view",
         "Duplicate view",
         "Delete view",
       ]);

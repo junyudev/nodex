@@ -8,6 +8,7 @@ import {
 } from "../../../../shared/work-graph";
 import { useMembers } from "@/lib/members-runtime";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
+import { useFailureNotice } from "@/lib/use-failure-notice";
 import { useDatabasePromotionPresentation } from "@/lib/database-promotion-presentation";
 import {
   localStructuralTransactionPresentation,
@@ -46,6 +47,7 @@ import {
   readDataSourceRelationTargetDescriptor,
   searchDataSourceRelationCandidates,
 } from "@/lib/data-source-relation-runtime";
+import { arrangeDatabaseView, databaseViewRowsClassName } from "@/lib/database-view-arrangement";
 import { readDatabasePropertyOptions } from "@/lib/database-view-authoring";
 import { collectRequiredPropertyOptionIds } from "@/lib/database-option-registry-requirements";
 import { useWorkbenchViewContent } from "@/lib/use-workbench-view-content";
@@ -67,11 +69,14 @@ import {
   buildDatabaseViewMovePageRunOperations,
   buildDatabaseViewPropertyValueOperations,
   canMoveDatabaseViewPage,
-  commitDatabaseViewOperations,
+  type SendDatabaseViewOperations,
   type DatabaseViewMutationReceipt,
 } from "@/lib/database-view-row-mutations";
-import { databaseViewSupportsSortedSlotInference } from "@/lib/database-view-drag-operations";
-import { databaseOperationsRequirePlacementFence } from "@/lib/database-view-presentation";
+import {
+  databaseViewSupportsSortedSlotInference,
+  resolveDatabaseViewStructuralDropValues,
+} from "@/lib/database-view-drag-operations";
+import type { DatabaseValueIntent } from "@/lib/database-view-operation-projection";
 import { cn } from "@/lib/utils";
 import { StatusIcon } from "@/lib/status-presentation";
 import type {
@@ -151,6 +156,7 @@ import {
 } from "./database-list-dnd";
 import {
   databaseListPreferencesOverride,
+  useDatabaseListEditPreviews,
   useDatabaseListWindow,
   type DatabaseListMovePresentation,
   type UseDatabaseListWindowResult,
@@ -218,7 +224,7 @@ interface DatabaseListProps {
     readonly storeEpoch: string;
     readonly commitSeq: number;
   }) => Promise<void> | void;
-  readonly commitOperations?: typeof commitDatabaseViewOperations;
+  readonly commitOperations?: SendDatabaseViewOperations;
   readonly presentedPageIds?: ReadonlySet<string>;
   readonly initialSelectedPageIds?: ReadonlySet<string>;
   readonly onSelectedPageIdsChange?: (pageIds: ReadonlySet<string>) => void;
@@ -242,7 +248,13 @@ interface DatabaseListCommitOptions {
   readonly inlineError?: boolean;
   readonly propagateError?: boolean;
   readonly modelOverride?: DatabaseViewRenderModel;
-  readonly movePresentation?: DatabaseListMovePresentation;
+  readonly move?: {
+    readonly presentation: DatabaseListMovePresentation;
+    /** The grouping values the move writes for its root Pages. */
+    readonly impliedValues: readonly DatabaseValueIntent[];
+    /** The rows on screen when the person made the move. */
+    readonly seen: readonly DatabaseListProjectionRow[];
+  };
 }
 
 interface DatabaseListFocusRequest {
@@ -432,8 +444,7 @@ const readSavedListScrollTop = (
 const projectListPresentation = (
   window: UseDatabaseListWindowResult,
   rows: readonly DatabaseListProjectionRow[],
-  authorityRows: readonly DatabaseListProjectionRow[],
-) => window.presentationOwner.projectRows(rows, authorityRows, window.rows);
+) => window.presentationOwner.projectRows(rows, window.rows);
 
 const NO_MEMBERS: readonly Member[] = [];
 
@@ -447,7 +458,7 @@ export function DatabaseList({
   onOpenPage,
   pageActionPort,
   onCommitted,
-  commitOperations = commitDatabaseViewOperations,
+  commitOperations,
   presentedPageIds,
   initialSelectedPageIds,
   onSelectedPageIdsChange,
@@ -485,19 +496,39 @@ export function DatabaseList({
   } | null>(null);
   const debouncedSearchQuery = useDebouncedValue(searchQuery.trim(), 120);
   const searchActive = searchQuery.trim().length > 0;
-  const presentation = effectivePresentation?.presentation ?? model.query.view.config.presentation;
-  const effective = effectivePresentation ?? {
-    layout: "list" as const,
-    rules: model.query.view.config.rules,
-    presentation,
-  };
+  const chosen = useMemo(
+    () => effectivePresentation ?? { layout: "list" as const, ...model.query.view.config },
+    [effectivePresentation, model.query.view.config],
+  );
   const usesWindow = model.boundedRead != null;
   const coreWindow = useDatabaseListWindow({
     model,
-    effective,
+    effective: chosen,
     searchQuery: debouncedSearchQuery,
     surfaceId: pageCreateSurfaceId,
   });
+  const { effective, arranging } = useMemo(
+    () => arrangeDatabaseView(chosen, coreWindow.arrangedFor),
+    [chosen, coreWindow.arrangedFor],
+  );
+  const { presentation } = effective;
+  const presentationContext = useMemo<DatabaseListValueEchoContext>(
+    () => ({
+      properties: model.query.properties,
+      groupPropertyId: presentation.group?.propertyId ?? null,
+      subgroupPropertyId: presentation.subgroup?.propertyId ?? null,
+      manualDirection: databaseViewPrimaryManualOrderDirection(effective.rules.sorts),
+      rules: effective.rules,
+      projectRow: (row) =>
+        projectDataSourcePageRowToDatabaseViewRenderRow(
+          row,
+          model.query.properties,
+          presentation.conditionalColors,
+        ),
+    }),
+    [effective.rules, model.query.properties, presentation],
+  );
+  useDatabaseListEditPreviews(coreWindow.presentationOwner, presentationContext);
   const displayedSearchQuery = coreWindow.search?.query ?? "";
   const grouped = presentation.group !== null;
   const subgrouped = presentation.subgroup !== null;
@@ -648,38 +679,12 @@ export function DatabaseList({
     coreRows: coreProjection.rows,
     clientRows: clientProjection,
   });
-  const proofProjection = useMemo(
-    () =>
-      usesWindow
-        ? projectCoreDatabaseListRows({
-            rows: coreWindow.rows,
-            properties: model.query.properties,
-            conditionalColors: presentation.conditionalColors,
-            collapsedOccurrenceKeys: new Set(),
-            groupLabel: (key) =>
-              groupLabel(intl, model, members, presentation.group?.propertyId, key),
-            subgroupLabel: (key) =>
-              groupLabel(intl, model, members, presentation.subgroup?.propertyId, key),
-          }).rows
-        : clientProjection,
-    [
-      usesWindow,
-      coreWindow.rows,
-      intl,
-      members,
-      model,
-      presentation.conditionalColors,
-      presentation.group?.propertyId,
-      presentation.subgroup?.propertyId,
-      clientProjection,
-    ],
-  );
   // Recompute the optimistic hierarchy over each fresh authoritative row set,
   // so concurrent title/Property updates keep flowing during a pending move.
   // Projection identities are retained by the window journal and drag scopes across renders.
   const presented = useMemo(
-    () => projectListPresentation(coreWindow, authoritativeProjection, proofProjection),
-    [coreWindow, authoritativeProjection, proofProjection],
+    () => projectListPresentation(coreWindow, authoritativeProjection),
+    [coreWindow, authoritativeProjection],
   );
   const projection = useMemo(
     () =>
@@ -740,6 +745,13 @@ export function DatabaseList({
   const mutationModel = useMemo<DatabaseViewRenderModel>(() => {
     const orderedAuthority = new Map<string, DataSourcePageRowV2>();
     if (coreWindow.active) {
+      // The next move starts from the order on screen, which an edit may have
+      // changed before Core's rows show it.
+      for (const row of presented.model) {
+        if (row.kind !== "page" || orderedAuthority.has(row.pageId)) continue;
+        const source = authorityByPageId.get(row.pageId);
+        if (source) orderedAuthority.set(row.pageId, source);
+      }
       for (const snapshot of presented.receiptRows) {
         if (snapshot.kind !== "page") continue;
         if (!orderedAuthority.has(snapshot.row.page.pageId)) {
@@ -767,7 +779,15 @@ export function DatabaseList({
         rows: [...orderedAuthority.values()],
       },
     };
-  }, [coreWindow.active, presented.receiptRows, effective.layout, model, presentation]);
+  }, [
+    authorityByPageId,
+    coreWindow.active,
+    presented.model,
+    presented.receiptRows,
+    effective.layout,
+    model,
+    presentation,
+  ]);
   const mutationModelRef = useRef(mutationModel);
   const effectiveRef = useRef(effective);
   const coreWindowRef = useRef(coreWindow);
@@ -959,7 +979,6 @@ export function DatabaseList({
   const pageDragDisabled =
     !coreWindow.active ||
     coreWindow.presentationOwner.getActivity().unknown > 0 ||
-    coreWindow.presentationOwner.hasPendingPlacement() ||
     blockDropPreview !== null;
   const projectionIndexByKey = useMemo(
     () => new Map(projection.map((row, index) => [row.key, index] as const)),
@@ -1167,32 +1186,13 @@ export function DatabaseList({
     usesWindow,
   ]);
 
+  const noticeFailure = useFailureNotice(model.databaseViewId);
   const commit = async (
     operations: readonly DatabaseApplyOperationV2[],
     options: DatabaseListCommitOptions = {},
   ): Promise<DatabaseViewMutationReceipt | null> => {
     if (operations.length === 0) return null;
-    if (
-      databaseOperationsRequirePlacementFence(operations) &&
-      coreWindow.presentationOwner.hasPendingPlacement()
-    )
-      return null;
     const mutationKeys = [...new Set(options.mutationKeys ?? [])];
-    const valueEchoContext: DatabaseListValueEchoContext = {
-      properties: model.query.properties,
-      groupPropertyId: presentation.group?.propertyId ?? null,
-      subgroupPropertyId: presentation.subgroup?.propertyId ?? null,
-      manualDirection: databaseViewPrimaryManualOrderDirection(
-        mutationModel.query.view.config.rules.sorts,
-      ),
-      rules: mutationModel.query.view.config.rules,
-      projectRow: (row) =>
-        projectDataSourcePageRowToDatabaseViewRenderRow(
-          row,
-          model.query.properties,
-          presentation.conditionalColors,
-        ),
-    };
     setPendingMutationCount((current) => current + 1);
     setPendingMutationKeys((current) => updateMutationCounts(current, mutationKeys, 1));
     setMutationError(null);
@@ -1205,19 +1205,28 @@ export function DatabaseList({
     }
     return runWithCleanup<DatabaseViewMutationReceipt | null>(
       async () => {
-        let forwardOperationId: string | undefined;
+        const { move } = options;
+        const window = coreWindow.presentationOwner;
         const receipt = await mutationHistory.executeOperations({
           model: options.modelOverride ?? mutationModel,
           operations,
-          commitOperations: (request) => {
-            if (forwardOperationId === undefined) forwardOperationId = request.operationId;
-            return coreWindow.presentationOwner.submitMutation(request, commitOperations, {
-              move:
-                request.operationId === forwardOperationId ? options.movePresentation : undefined,
-              values: valueEchoContext,
-            });
-          },
-          discardPresentation: coreWindow.presentationOwner.discard,
+          present: (edit) =>
+            window.present(
+              move
+                ? {
+                    ...edit,
+                    change: {
+                      kind: "write",
+                      operations,
+                      fields: [],
+                      impliedValues: move.impliedValues,
+                    },
+                  }
+                : edit,
+              move?.presentation,
+            ),
+          ...(move ? { prepareOperations: window.prepareMove(move.seen) } : {}),
+          ...(commitOperations ? { sendOperations: commitOperations } : {}),
         });
         void Promise.resolve(onCommitted?.()).catch(() => undefined);
         return receipt;
@@ -1230,15 +1239,17 @@ export function DatabaseList({
               id: "database.databaseList.updatePagesFailed",
               defaultMessage: "Couldn’t update these pages. Refresh and try again.",
             });
-          if (options.inlineError && mutationKeys.length > 0) {
+          noticeFailure(message, () => {
+            if (!options.inlineError || mutationKeys.length === 0) {
+              setMutationError(message);
+              return;
+            }
             setInlineMutationErrors((current) => {
               const next = new Map(current);
               for (const key of mutationKeys) next.set(key, message);
               return next;
             });
-          } else {
-            setMutationError(message);
-          }
+          });
           await onCommitted?.();
           if (options.propagateError) throw cause;
           return null;
@@ -1521,7 +1532,7 @@ export function DatabaseList({
       return;
     }
     const previewPlacement = resolveDatabaseListDragPreviewPlacement({
-      rows: authoritativeProjection,
+      rows: presented.model,
       target: drop.previewTarget,
     });
     if (!previewPlacement) {
@@ -1535,7 +1546,7 @@ export function DatabaseList({
     }
     if (
       !databaseListDragTargetChangesPlacement({
-        rows: authoritativeProjection,
+        rows: presented.model,
         sources: drop.sources,
         target: drop.previewTarget,
       })
@@ -1543,9 +1554,23 @@ export function DatabaseList({
       setMutationError(null);
       return;
     }
+    const rootPageIds = drop.sources.rootRows.map((row) => row.pageId);
+    const targetRow = presented.model.find(
+      (row) => row.key === previewPlacement.targetOccurrenceKey,
+    );
+    // Only a root of another section takes that section's grouping values.
+    const regroups =
+      previewPlacement.position !== "nest" && (targetRow?.kind !== "page" || targetRow.depth === 0);
+    const groupValues = regroups
+      ? resolveDatabaseViewStructuralDropValues({
+          model: mutationModel,
+          pageIds: rootPageIds,
+          target: previewPlacement,
+        })
+      : [];
     const optimistic: DatabaseListMovePresentation = {
       occurrenceKeys: new Set(drop.sources.rootRows.map((row) => row.key)),
-      rootPageIds: drop.sources.rootRows.map((row) => row.pageId),
+      rootPageIds,
       targetOccurrenceKey: previewPlacement.targetOccurrenceKey,
       position: previewPlacement.position,
       groupKey: previewPlacement.groupKey,
@@ -1575,7 +1600,19 @@ export function DatabaseList({
         defaultMessage: "Couldn’t move these Pages. Review the latest hierarchy and try again.",
       }),
       modelOverride: mutationModelRef.current,
-      movePresentation: optimistic,
+      move: {
+        presentation: optimistic,
+        impliedValues: rootPageIds.flatMap((pageId) =>
+          groupValues.map(({ propertyId, value }) => ({
+            kind: "replace" as const,
+            pageId,
+            dataSourceId: model.dataSourceId,
+            propertyId,
+            value,
+          })),
+        ),
+        seen: presented.model,
+      },
     });
   };
 
@@ -1970,22 +2007,18 @@ export function DatabaseList({
         pageKey: item.row.pageKey,
         titleSnapshot: authority.page.title,
       },
-      canMoveUp:
-        !coreWindow.presentationOwner.hasPendingPlacement() &&
-        canMoveDatabaseViewPage({
-          model: mutationModel,
-          pageId: item.pageId,
-          direction: "up",
-          groupComplete,
-        }),
-      canMoveDown:
-        !coreWindow.presentationOwner.hasPendingPlacement() &&
-        canMoveDatabaseViewPage({
-          model: mutationModel,
-          pageId: item.pageId,
-          direction: "down",
-          groupComplete,
-        }),
+      canMoveUp: canMoveDatabaseViewPage({
+        model: mutationModel,
+        pageId: item.pageId,
+        direction: "up",
+        groupComplete,
+      }),
+      canMoveDown: canMoveDatabaseViewPage({
+        model: mutationModel,
+        pageId: item.pageId,
+        direction: "down",
+        groupComplete,
+      }),
       propertySource,
       actionPort: pageActionPort,
       onReorder: (direction) => movePages([item.pageId], direction),
@@ -1994,7 +2027,6 @@ export function DatabaseList({
 
   const selectedIds = [...selectedPageIds];
   const canMoveSelection = (direction: "up" | "down"): boolean => {
-    if (coreWindow.presentationOwner.hasPendingPlacement()) return false;
     if (selection.allMatching && usesWindow && !coreWindow.isComplete) return false;
     try {
       return (
@@ -2055,6 +2087,7 @@ export function DatabaseList({
             data-list-container="true"
             className={cn(
               "min-h-0 flex-1 overflow-auto overscroll-contain [scrollbar-gutter:stable]",
+              databaseViewRowsClassName(arranging && coreWindow.error === null),
               selectionCount > 0 ? "pb-16" : "pb-2",
               pointerSuppressed && !dndActive && "[&_[data-list-row=true]]:pointer-events-none",
             )}

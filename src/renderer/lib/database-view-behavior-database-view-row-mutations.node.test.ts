@@ -20,7 +20,7 @@ import {
   buildDatabaseViewMoveOperations,
   buildDatabaseViewMovePageRunOperations,
   buildDatabaseViewPropertyValueOperations,
-  commitDatabaseViewOperations,
+  sendDatabaseViewOperations,
 } from "./database-view-row-mutations";
 import {
   databaseViewSortDirectionLabels,
@@ -379,7 +379,7 @@ describe("database view row mutations", () => {
         },
       } satisfies DatabaseApplyResultV2;
       const submit = () =>
-        commitDatabaseViewOperations({
+        sendDatabaseViewOperations({
           model: model(),
           operations,
           operationId: "owner-operation",
@@ -419,7 +419,7 @@ describe("database view row mutations", () => {
       });
       const libraryRequests: unknown[] = [];
 
-      await commitDatabaseViewOperations({
+      await sendDatabaseViewOperations({
         model: authority,
         operations,
         operationId: "operation:library",

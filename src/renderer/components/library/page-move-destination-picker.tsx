@@ -1,6 +1,5 @@
 import { useIntl } from "@/lib/i18n";
 import { presentSpaceTopLevel } from "@/lib/resource-location-presentation";
-import { runWithCleanup } from "@/lib/run-with-cleanup";
 import { useId, useState, type KeyboardEvent } from "react";
 
 import { ActivitySpinnerIcon, BoardIcon, PageIcon } from "@/components/shared/icons";
@@ -20,7 +19,9 @@ import {
   useLibraryPageRelocationDestinations,
   useUndoLibraryPageRelocation,
 } from "@/lib/use-library-navigation";
+import { localDatabaseEdits } from "@/lib/local-database-edits";
 import type { LibraryPageRelocationDestinationEntry } from "../../../shared/library-module";
+import { createUuidV7 } from "../../../shared/uuid-v7";
 
 interface AuthoritativeDestinationRow {
   readonly id: string;
@@ -100,7 +101,6 @@ function DestinationRowView({
   row,
   listboxId,
   focused,
-  accepting,
   disabled,
   onFocus,
   onToggle,
@@ -109,7 +109,6 @@ function DestinationRowView({
   readonly row: DestinationRow;
   readonly listboxId: string;
   readonly focused: boolean;
-  readonly accepting: boolean;
   readonly disabled: boolean;
   readonly onFocus: () => void;
   readonly onToggle: () => void;
@@ -167,9 +166,6 @@ function DestinationRowView({
           {metadata}
         </span>
       ) : null}
-      {accepting ? (
-        <ActivitySpinnerIcon className="size-3.5 shrink-0 text-token-description-foreground" />
-      ) : null}
     </NodexDestinationPickerOption>
   );
 }
@@ -190,9 +186,7 @@ export function PageMoveDestinationPicker({
   const normalizedQuery = normalizeSearchText(query);
   const [expandedPageIds, setExpandedPageIds] = useState<Set<string>>(new Set());
   const [focusedRowId, setFocusedRowId] = useState<string | null>(null);
-  const [acceptingRowId, setAcceptingRowId] = useState<string | null>(null);
-  const [acceptError, setAcceptError] = useState<string | null>(null);
-  const { mutation } = useApplyLibraryOperation();
+  const { metadata, mutation } = useApplyLibraryOperation();
   const undoPageRelocation = useUndoLibraryPageRelocation();
   const databases = useLibraryPageRelocationDestinations(pageId, {
     scope: { kind: "databases", ...(normalizedQuery ? { query: normalizedQuery } : {}) },
@@ -284,7 +278,6 @@ export function PageMoveDestinationPicker({
     (!normalizedQuery && (suggested.error || childQueries.some((child) => child.error)));
   const loading =
     !loadFailed &&
-    !acceptError &&
     (databases.isFetching ||
       pages.isFetching ||
       (normalizedQuery
@@ -297,7 +290,6 @@ export function PageMoveDestinationPicker({
       pages.data?.hasMore ||
       (!normalizedQuery && suggested.data?.hasMore),
     ) || childQueries.some((child) => Boolean(child.data?.hasMore));
-  const pickerDisabled = acceptingRowId !== null;
 
   const refetchDestinations = (): void => {
     void databases.refetch();
@@ -307,36 +299,50 @@ export function PageMoveDestinationPicker({
     for (const child of childQueries) void child.refetch();
   };
 
-  const accept = async (row: AuthoritativeDestinationRow): Promise<void> => {
-    setAcceptError(null);
-    setAcceptingRowId(row.id);
-    return await runWithCleanup(
-      async () => {
-        const result = await mutation.mutateAsync({
-          kind: "move_page",
-          pageId,
-          destination: row.entry.destination,
-          expectedEtag: row.entry.expectedMoveEtag,
-        });
-        const undoToken = result.pageRelocation?.undoToken ?? null;
-        onClose();
-        toast.success(
-          intl.formatMessage(
-            {
-              id: "components.pageMoveDestinationPicker.moved",
-              defaultMessage: "Moved to {destination}",
-            },
-            {
-              destination:
-                (row.entry.kind === "library" ? presentSpaceTopLevel(intl) : row.entry.title) ||
-                intl.formatMessage({
-                  id: "components.pageMoveDestinationPicker.destination",
-                  defaultMessage: "destination",
-                }),
-            },
-          ),
-          {
-            ...(undoToken
+  /** Leaves the Views the Page is in at once; a refused move brings it back. */
+  const accept = (row: AuthoritativeDestinationRow): void => {
+    const storeEpoch = metadata.data?.storeEpoch;
+    if (!storeEpoch) return;
+    const { destination, expectedMoveEtag, kind, title: destinationTitle } = row.entry;
+    onClose();
+    localDatabaseEdits
+      .submit(
+        {
+          operationId: createUuidV7(),
+          storeEpoch,
+          change: { kind: "remove_pages", pageIds: [pageId] },
+        },
+        {
+          send: () =>
+            mutation.mutateAsync({
+              kind: "move_page",
+              pageId,
+              destination,
+              expectedEtag: expectedMoveEtag,
+            }),
+          receiptOf: (receipt) => receipt,
+          isUnconfirmed: () => false,
+        },
+      )
+      .then(
+        ({ pageRelocation }) => {
+          const undoToken = pageRelocation?.undoToken;
+          toast.success(
+            intl.formatMessage(
+              {
+                id: "components.pageMoveDestinationPicker.moved",
+                defaultMessage: "Moved to {destination}",
+              },
+              {
+                destination:
+                  (kind === "library" ? presentSpaceTopLevel(intl) : destinationTitle) ||
+                  intl.formatMessage({
+                    id: "components.pageMoveDestinationPicker.destination",
+                    defaultMessage: "destination",
+                  }),
+              },
+            ),
+            undoToken
               ? {
                   action: {
                     label: intl.formatMessage({
@@ -366,25 +372,19 @@ export function PageMoveDestinationPicker({
                     },
                   },
                 }
-              : {}),
-          },
-        );
-      },
-      {
-        onError: async (error: unknown) => {
-          setAcceptError(
-            error instanceof Error
-              ? error.message
-              : intl.formatMessage({
-                  id: "components.pageMoveDestinationPicker.moveError",
-                  defaultMessage: "Could not move Page",
-                }),
+              : {},
           );
-          setAcceptingRowId(null);
-          refetchDestinations();
         },
-      },
-    );
+        (error: unknown) => {
+          toast.danger(
+            intl.formatMessage({
+              id: "components.pageMoveDestinationPicker.moveError",
+              defaultMessage: "Could not move Page",
+            }),
+            error instanceof Error ? { description: error.message } : {},
+          );
+        },
+      );
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>): void => {
@@ -395,7 +395,6 @@ export function PageMoveDestinationPicker({
     }
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
-      if (pickerDisabled) return;
       setFocusedRowId(
         nextEnabledRowId(rows, resolvedFocusedRowId, event.key === "ArrowDown" ? 1 : -1),
       );
@@ -427,14 +426,8 @@ export function PageMoveDestinationPicker({
     }
     if (event.key !== "Enter") return;
     event.preventDefault();
-    if (
-      !focusedRow ||
-      focusedRow.authority !== "ready" ||
-      pickerDisabled ||
-      focusedRow.entry.isCurrent
-    )
-      return;
-    void accept(focusedRow);
+    if (!focusedRow || focusedRow.authority !== "ready" || focusedRow.entry.isCurrent) return;
+    accept(focusedRow);
   };
 
   return (
@@ -464,7 +457,6 @@ export function PageMoveDestinationPicker({
       dialogRole="presentation"
       autoFocus
       onQueryChange={(nextQuery) => {
-        setAcceptError(null);
         setFocusedRowId(null);
         setQuery(nextQuery);
       }}
@@ -483,11 +475,10 @@ export function PageMoveDestinationPicker({
               row={row}
               listboxId={listboxId}
               focused={row.id === resolvedFocusedRowId}
-              accepting={row.id === acceptingRowId}
-              disabled={pickerDisabled || row.entry.isCurrent}
+              disabled={row.entry.isCurrent}
               onFocus={() => setFocusedRowId(row.id)}
               onToggle={() => undefined}
-              onAccept={() => void accept(row)}
+              onAccept={() => accept(row)}
             />
           ))}
         </NodexDestinationPickerSection>
@@ -505,12 +496,11 @@ export function PageMoveDestinationPicker({
               row={row}
               listboxId={listboxId}
               focused={row.id === resolvedFocusedRowId}
-              accepting={row.id === acceptingRowId}
-              disabled={pickerDisabled || row.authority !== "ready" || row.entry.isCurrent}
+              disabled={row.authority !== "ready" || row.entry.isCurrent}
               onFocus={() => setFocusedRowId(row.id)}
               onToggle={() => undefined}
               onAccept={() => {
-                if (row.authority === "ready") void accept(row);
+                if (row.authority === "ready") accept(row);
               }}
             />
           ))}
@@ -529,8 +519,7 @@ export function PageMoveDestinationPicker({
               row={row}
               listboxId={listboxId}
               focused={row.id === resolvedFocusedRowId}
-              accepting={row.id === acceptingRowId}
-              disabled={pickerDisabled || row.authority !== "ready" || row.entry.isCurrent}
+              disabled={row.authority !== "ready" || row.entry.isCurrent}
               onFocus={() => setFocusedRowId(row.id)}
               onToggle={() => {
                 if (row.authority !== "ready") return;
@@ -544,15 +533,13 @@ export function PageMoveDestinationPicker({
                 });
               }}
               onAccept={() => {
-                if (row.authority === "ready") void accept(row);
+                if (row.authority === "ready") accept(row);
               }}
             />
           ))}
         </NodexDestinationPickerSection>
       ) : null}
-      {acceptError ? (
-        <NodexDestinationPickerStatus role="alert">{acceptError}</NodexDestinationPickerStatus>
-      ) : loadFailed ? (
+      {loadFailed ? (
         <NodexDestinationPickerStatus role="alert">
           <span>
             {intl.formatMessage({

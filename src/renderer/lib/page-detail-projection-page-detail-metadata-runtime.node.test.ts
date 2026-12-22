@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vite-plus/test";
+import { afterEach, describe, expect, test } from "vite-plus/test";
 import { plainTextToPortableRichText } from "../../shared/block-documents/portable-rich-text";
 import type {
   LibraryBlockPropertyMutationCommandResultV2,
@@ -28,6 +28,7 @@ import {
   commitPageDetailPropertyEdit,
   type PageDetailMetadataRuntimeDependencies,
 } from "./page-detail-metadata-runtime";
+import { localDatabaseEdits } from "./local-database-edits";
 import { PageDetailPresentationStore } from "./page-detail-presentation";
 import { buildPageDetailFixtureResult } from "@/test/page-detail-fixture";
 import { buildPageStageFixturePage } from "@/test/page-stage-fixture";
@@ -825,6 +826,7 @@ describe("page detail metadata runtime", () => {
         applyDatabase: () => committed.pending,
       });
       store.project(canonical);
+      const detach = store.attach();
 
       const saving = editPriority(store);
       expect(priorityOf(store.project(canonical).model)).toMatchObject({
@@ -864,6 +866,7 @@ describe("page detail metadata runtime", () => {
       expect(settled.model).toBe(caughtUp);
       if (settled.renderToken !== null) store.markRendered(settled.renderToken);
       expect(store.project(canonical).model).toBe(canonical);
+      detach();
     });
 
     test("returns to Core's value when it refuses the edit", async () => {
@@ -882,6 +885,7 @@ describe("page detail metadata runtime", () => {
         applyDatabase: () => refused.pending,
       });
       store.project(canonical);
+      const detach = store.attach();
 
       const saving = editPriority(store);
       expect(priorityOf(store.project(canonical).model)?.value).toBe("p1-high");
@@ -889,9 +893,12 @@ describe("page detail metadata runtime", () => {
       refused.commit();
       expect(await saving).toEqual({ status: "error", error: "Priority is locked" });
       expect(store.project(canonical).model).toBe(canonical);
+      detach();
     });
   });
 });
+
+afterEach(() => localDatabaseEdits.reset());
 
 describe("page detail projection dependencies", () => {
   const detail = () => {

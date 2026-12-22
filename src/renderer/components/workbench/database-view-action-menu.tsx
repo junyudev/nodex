@@ -37,7 +37,6 @@ export interface DatabaseViewActionMenuSession {
   readonly viewIcon: ComponentType<{ className?: string }>;
   readonly dataSourceName: string;
   readonly displayMode: DatabaseViewTabDisplayMode;
-  readonly busy: boolean;
   readonly canDelete: boolean;
   readonly onRename: () => void | Promise<void>;
   readonly onEdit: () => void | Promise<void>;
@@ -96,7 +95,6 @@ export function DatabaseViewActionMenuOverlay({
         sideOffset={2}
       >
         <NodexContextMenuItem
-          disabled={session.busy}
           leftSlot={<BoardIcon />}
           onSelect={() => invokeAfterClose(onMenuOpenChange, session.onOpenSource)}
         >
@@ -116,7 +114,6 @@ export function DatabaseViewActionMenuOverlay({
 
         <NodexDropdown.Separator paddingClassName="py-1" />
         <NodexContextMenuItem
-          disabled={session.busy}
           leftSlot={<PageMenuCopyLinkIcon />}
           onSelect={() => invokeAfterClose(onMenuOpenChange, session.onCopyLink)}
         >
@@ -128,7 +125,6 @@ export function DatabaseViewActionMenuOverlay({
 
         <NodexDropdown.Separator paddingClassName="py-1" />
         <NodexContextMenuItem
-          disabled={session.busy}
           leftSlot={<EditIcon />}
           onSelect={() => invokeAfterClose(onMenuOpenChange, session.onRename)}
         >
@@ -138,7 +134,6 @@ export function DatabaseViewActionMenuOverlay({
           })}
         </NodexContextMenuItem>
         <NodexContextMenuSubmenu
-          disabled={session.busy}
           trigger={
             <NodexContextMenuSubmenuTrigger
               leftSlot={<SlidersHorizontal />}
@@ -178,7 +173,6 @@ export function DatabaseViewActionMenuOverlay({
           )}
         />
         <NodexContextMenuItem
-          disabled={session.busy}
           leftSlot={<ViewIcon />}
           onSelect={() => invokeAfterClose(onMenuOpenChange, session.onEdit)}
         >
@@ -188,7 +182,6 @@ export function DatabaseViewActionMenuOverlay({
           })}
         </NodexContextMenuItem>
         <NodexContextMenuItem
-          disabled={session.busy}
           leftSlot={<NativeMenuIcon iconKey="duplicate" />}
           onSelect={() => invokeAfterClose(onMenuOpenChange, session.onDuplicate)}
         >
@@ -200,7 +193,7 @@ export function DatabaseViewActionMenuOverlay({
         <NodexDropdown.Separator paddingClassName="py-1" />
         <NodexContextMenuItem
           tone="danger"
-          disabled={session.busy || !session.canDelete}
+          disabled={!session.canDelete}
           aria-describedby={!session.canDelete ? lastViewReasonId : undefined}
           leftSlot={<DeleteIcon />}
           onSelect={() => {
@@ -231,14 +224,12 @@ export function DatabaseViewActionMenuOverlay({
 
 export function DatabaseViewDeleteConfirmationDialog({
   viewName,
-  busy,
   onClose,
   onConfirm,
 }: {
   readonly viewName: string;
-  readonly busy: boolean;
   readonly onClose: () => void;
-  readonly onConfirm: () => void | Promise<void>;
+  readonly onConfirm: () => void;
 }) {
   const intl = useIntl();
   return (
@@ -264,22 +255,17 @@ export function DatabaseViewDeleteConfirmationDialog({
             </NodexDialogDescription>
           </NodexDialogHeader>
           <NodexDialogFooter>
-            <NodexDialogAction disabled={busy} onClick={onClose}>
+            <NodexDialogAction onClick={onClose}>
               {intl.formatMessage({
                 id: "database.databaseViewActionMenu.cancel",
                 defaultMessage: "Cancel",
               })}
             </NodexDialogAction>
-            <NodexDialogAction tone="danger" disabled={busy} onClick={() => void onConfirm()}>
-              {busy
-                ? intl.formatMessage({
-                    id: "database.databaseViewActionMenu.deleting",
-                    defaultMessage: "Deleting…",
-                  })
-                : intl.formatMessage({
-                    id: "database.databaseViewActionMenu.deleteView",
-                    defaultMessage: "Delete view",
-                  })}
+            <NodexDialogAction tone="danger" onClick={onConfirm}>
+              {intl.formatMessage({
+                id: "database.databaseViewActionMenu.deleteView",
+                defaultMessage: "Delete view",
+              })}
             </NodexDialogAction>
           </NodexDialogFooter>
         </NodexDialogFrame>

@@ -12,6 +12,11 @@ export interface PageCreateTarget {
     readonly appearance: ProjectAppearance;
   };
   readonly databaseViewId: string;
+  readonly libraryId: string;
+  readonly storeEpoch: string;
+  readonly dataSourceId: string;
+  /** The View whose manual order Core places a new Page in. */
+  readonly placementViewId: string;
   readonly clientSessionId: string;
   readonly routingContext: ContentRoutingContext;
   readonly properties: readonly DataSourcePropertyRecordV2[];

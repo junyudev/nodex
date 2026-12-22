@@ -1,9 +1,22 @@
-import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
-import { stableStringifyDatabaseJson, type DatabaseJsonValue } from "../../shared/database-kernel";
-import type { BlockPropertyFieldMutationV2 } from "../../shared/block-property-mutations-v2";
-import type { DatabaseApplyOperationV2 } from "../../shared/database-module-v2";
+import { useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { stableStringifyDatabaseJson } from "../../shared/database-kernel";
 import type { LibraryPageDetail, PageIntrinsicProperty } from "../../shared/page-detail";
-import { databasePropertyInputValue } from "./database-view-operation-projection";
+import {
+  canPresentDatabaseValueIntent,
+  databaseIntentKeys,
+  databaseValueIntentPostImage,
+  parseDatabaseOperationIntents,
+  type DatabaseValueIntent,
+} from "./database-view-operation-projection";
+import {
+  coversLocalDatabaseEdit,
+  localDatabaseEdits,
+  type LocalDatabaseChange,
+  type LocalDatabaseEdit,
+  type LocalDatabaseEditParticipant,
+  type LocalDatabaseEditReceipt,
+  type LocalDatabaseWrites,
+} from "./local-database-edits";
 import {
   commitPageDetailMetadataPatchWithReceipt,
   commitPageDetailPropertyEditWithReceipt,
@@ -24,22 +37,12 @@ type PropertyEdit = Omit<
   "detail" | "dependencies"
 >;
 
-/** The writes one Page Stage edit compiles to. */
-interface PageDetailWrites {
-  readonly operations: readonly DatabaseApplyOperationV2[];
-  readonly fields: readonly BlockPropertyFieldMutationV2[];
-}
-
 /** The values one edit writes, shown on the Page before Core confirms them. */
 export interface PageDetailPreview {
   readonly pageId: string;
   readonly storeEpoch: string;
-  readonly values: readonly {
-    readonly dataSourceId: string;
-    readonly membershipId: string;
-    readonly propertyId: string;
-    readonly value: DatabaseJsonValue;
-  }[];
+  readonly membershipId: string | null;
+  readonly values: readonly DatabaseValueIntent[];
   readonly intrinsic: readonly {
     readonly key: string;
     readonly value: PageIntrinsicProperty["value"];
@@ -50,43 +53,43 @@ const sameJson = (left: unknown, right: unknown): boolean =>
   stableStringifyDatabaseJson(left) === stableStringifyDatabaseJson(right);
 
 /**
- * The post-image of a compiled edit, for the writes whose result the Page alone predicts:
- * replaced and multi-select values and intrinsic properties. Relation edits are left to Core.
+ * What an edit made anywhere in this window changes on this Page, for the
+ * writes whose result the Page alone predicts. Relation edits are left to Core.
  */
-export function previewPageDetailWrites(
+export function previewPageDetailChange(
   detail: LibraryPageDetail,
-  writes: PageDetailWrites,
-): PageDetailPreview {
+  change: LocalDatabaseChange,
+): PageDetailPreview | null {
+  if (change.kind !== "write") return null;
+  const { pageId } = detail.page;
   const context = detail.dataSourceContext;
-  const values: PageDetailPreview["values"][number][] = [];
-  if (context.kind === "member") {
-    for (const operation of writes.operations) {
-      if (operation.kind !== "edit_property_values") continue;
-      for (const { propertyId, dataSourceId, edit } of operation.edits) {
-        const address = {
-          dataSourceId,
-          membershipId: context.membership.membershipId,
-          propertyId,
-        };
-        if (edit.kind === "replace") {
-          values.push({ ...address, value: databasePropertyInputValue(edit.value) });
-        } else if (edit.kind === "patch_set" && edit.delta.kind === "multi_select") {
-          const current = context.values[propertyId]?.value;
-          const removed = new Set<string>(edit.delta.removeOptionIds);
-          const kept = (Array.isArray(current) ? current : []).filter(
-            (optionId): optionId is string =>
-              typeof optionId === "string" && !removed.has(optionId),
-          );
-          values.push({ ...address, value: [...new Set([...kept, ...edit.delta.addOptionIds])] });
-        }
-      }
-    }
-  }
+  const values =
+    context.kind === "member"
+      ? parseDatabaseOperationIntents(
+          change.operations,
+          () => [{ pageId, dataSourceId: context.dataSource.dataSourceId, values: context.values }],
+          change.impliedValues,
+        ).values.filter(
+          (intent) =>
+            intent.pageId === pageId &&
+            intent.dataSourceId === context.dataSource.dataSourceId &&
+            canPresentDatabaseValueIntent(
+              context.properties.find((property) => property.propertyId === intent.propertyId),
+              intent,
+              false,
+            ),
+        )
+      : [];
+  const intrinsic = change.fields.flatMap((field) =>
+    field.blockId === pageId ? [{ key: field.propertyKey, value: field.value }] : [],
+  );
+  if (values.length === 0 && intrinsic.length === 0) return null;
   return {
-    pageId: detail.page.pageId,
+    pageId,
     storeEpoch: detail.storeEpoch,
+    membershipId: context.kind === "member" ? context.membership.membershipId : null,
     values,
-    intrinsic: writes.fields.map((field) => ({ key: field.propertyKey, value: field.value })),
+    intrinsic,
   };
 }
 
@@ -104,32 +107,28 @@ export function applyPageDetailPreview(
     return canonical;
   let dataSourceContext = canonical.dataSourceContext;
   const context = canonical.dataSourceContext;
-  if (context.kind === "member") {
+  if (context.kind === "member" && context.membership.membershipId === preview.membershipId) {
     let values: Record<string, (typeof context.values)[string]> | null = null;
     for (const intent of preview.values) {
-      if (
-        context.dataSource.dataSourceId !== intent.dataSourceId ||
-        context.membership.membershipId !== intent.membershipId
-      )
-        continue;
+      if (context.dataSource.dataSourceId !== intent.dataSourceId) continue;
       const property = context.properties.find(
         (candidate) => candidate.propertyId === intent.propertyId,
       );
       if (!property) continue;
-      const current = context.values[intent.propertyId];
+      const current = (values ?? context.values)[intent.propertyId];
       const committed =
         committedRevisions[
-          `value:${intent.dataSourceId}:${intent.membershipId}:${intent.propertyId}`
+          `value:${intent.dataSourceId}:${preview.membershipId}:${intent.propertyId}`
         ];
       if (committed !== undefined && current && current.revision >= committed) continue;
       const revision = committed ?? current?.revision ?? 0;
-      if (current && current.revision === revision && sameJson(current.value, intent.value))
-        continue;
+      const value = databaseValueIntentPostImage(intent, current?.value);
+      if (current && current.revision === revision && sameJson(current.value, value)) continue;
       values ??= { ...context.values };
       values[intent.propertyId] = {
         propertyId: property.propertyId,
         valueType: property.valueType,
-        value: intent.value,
+        value,
         revision,
       };
     }
@@ -154,18 +153,17 @@ export function applyPageDetailPreview(
     : { ...canonical, dataSourceContext, intrinsicProperties };
 }
 
-class PageDetailEditNotApplied extends Error {}
-
 /**
- * Owns what one Page Stage shows of its Page's metadata. An edit shows at once, commits against
- * the detail the Stage already holds, and stays shown until the Page detail read reaches its
- * commit; a rejected edit returns to what Core has.
+ * Owns what one Page Stage shows of its Page's metadata. An edit made anywhere in this window
+ * shows at once and stays shown until the Page detail read reaches its commit; a rejected edit
+ * returns to what Core has. The Stage's own edits compile against the detail it shows.
  */
 export class PageDetailPresentationStore {
   constructor(private readonly dependencies?: PageDetailMetadataRuntimeDependencies) {}
 
   private readonly listeners = new Set<() => void>();
   private revision = 0;
+  private canonical: LibraryPageDetail | null = null;
   private presented: LibraryPageDetail | null = null;
   private readonly journal = new ReceiptFencedOptimisticJournal<LibraryPageDetail>({
     onChange: () => {
@@ -173,6 +171,27 @@ export class PageDetailPresentationStore {
       for (const listener of [...this.listeners]) listener();
     },
   });
+  private readonly participant: LocalDatabaseEditParticipant = {
+    observe: (edit, receipt) => {
+      const { canonical } = this;
+      if (
+        !canonical ||
+        edit.storeEpoch !== canonical.storeEpoch ||
+        coversLocalDatabaseEdit(canonical, receipt)
+      )
+        return null;
+      const preview = previewPageDetailChange(canonical, edit.change);
+      return preview && this.observe(edit, preview);
+    },
+    membershipOf: (dataSourceId, pageId) => {
+      const context = this.canonical?.dataSourceContext;
+      return this.canonical?.page.pageId === pageId &&
+        context?.kind === "member" &&
+        context.dataSource.dataSourceId === dataSourceId
+        ? context.membership.membershipId
+        : undefined;
+    },
+  };
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -182,20 +201,27 @@ export class PageDetailPresentationStore {
   };
   getSnapshot = (): number => this.revision;
   markRendered = (token: number): void => this.journal.markRendered(token);
-  dispose = (): void => this.journal.revoke("authority_revoked");
+  attach = (): (() => void) => {
+    const release = localDatabaseEdits.attach(this.participant);
+    return () => {
+      release();
+      this.journal.revoke("authority_revoked");
+    };
+  };
 
   project(canonical: LibraryPageDetail) {
     const projected = this.journal.project(canonical, {
       storeEpoch: canonical.storeEpoch,
       commitSeq: canonical.commitSeq,
     });
+    this.canonical = canonical;
     this.presented = projected.model;
     return projected;
   }
 
   updateMetadata = (input: MetadataEdit): Promise<PageStageMetadataMutationResult> =>
     this.submit(
-      input.pageId,
+      input,
       (detail) => compilePageDetailMetadataPatch(detail, input.patch),
       (detail) =>
         commitPageDetailMetadataPatchWithReceipt({
@@ -207,7 +233,7 @@ export class PageDetailPresentationStore {
 
   editProperty = (input: PropertyEdit): Promise<PageStageMetadataMutationResult> =>
     this.submit(
-      input.pageId,
+      input,
       (detail) => ({
         operations: compilePageDetailPropertyEdit(detail, input.propertyId, input.edit),
         fields: [],
@@ -221,54 +247,48 @@ export class PageDetailPresentationStore {
     );
 
   private async submit(
-    pageId: string,
-    compile: (detail: LibraryPageDetail) => PageDetailWrites,
+    { pageId, operationId }: { readonly pageId: string; readonly operationId: string },
+    compile: (detail: LibraryPageDetail) => LocalDatabaseWrites,
     commit: (detail: LibraryPageDetail | null) => Promise<PageDetailMetadataMutationEnvelope>,
   ): Promise<PageStageMetadataMutationResult> {
     const detail = this.presented?.page.pageId === pageId ? this.presented : null;
-    const preview = detail ? previewOf(detail, compile) : null;
-    if (!detail || !preview) return (await commit(detail)).result;
-    let envelope: PageDetailMetadataMutationEnvelope | undefined;
+    if (detail) {
+      try {
+        localDatabaseEdits.begin({
+          operationId,
+          storeEpoch: detail.storeEpoch,
+          change: { kind: "write", ...compile(detail) },
+        });
+      } catch {
+        // The commit compiles again and reports the same failure as its result.
+      }
+    }
+    try {
+      return (await commit(detail)).result;
+    } finally {
+      localDatabaseEdits.withdraw(operationId);
+    }
+  }
+
+  private observe(edit: LocalDatabaseEdit, preview: PageDetailPreview) {
     let committedRevisions: Readonly<Record<string, number>> = {};
-    const outcome = await this.journal.run<PageDetailMetadataMutationEnvelope>({
-      conflictKeys: [
-        ...preview.values.map((value) => `value:${value.propertyId}`),
-        ...preview.intrinsic.map((field) => `intrinsic:${field.key}`),
-      ],
+    const values = databaseIntentKeys(preview.values, []);
+    const intrinsic = preview.intrinsic.map((field) => `intrinsic:${field.key}`);
+    return this.journal.beginObserved<LocalDatabaseEditReceipt>({
+      operationIdentity: edit.operationId,
+      conflictKeys: [...values.conflictKeys, ...intrinsic],
+      overwrites: [...values.overwrites, ...intrinsic],
       apply: (canonical) => applyPageDetailPreview(canonical, preview, committedRevisions),
-      runRemote: async () => {
-        envelope = await commit(detail);
-        if (envelope.result.status !== "updated") throw new PageDetailEditNotApplied();
-        return envelope;
-      },
-      getCommitCursor: (committed) => {
-        committedRevisions = committed.committedRevisions ?? {};
-        return committed.commitCursor;
+      presented: true,
+      getCommitCursor: (receipt) => {
+        committedRevisions = receipt.committedRevisions;
+        return { storeEpoch: receipt.storeEpoch, commitSeq: receipt.commitSeq };
       },
       // The commit's cursor alone retires the preview: a later write may have replaced its value.
       isCommitMaterialized: () => true,
-      classifyFailure: () => "rejected",
     });
-    if (outcome.ok && outcome.result) return outcome.result.result;
-    if (envelope) return envelope.result;
-    throw outcome.error;
   }
 }
-
-const previewOf = (
-  detail: LibraryPageDetail,
-  compile: (detail: LibraryPageDetail) => PageDetailWrites,
-): PageDetailPreview | null => {
-  let writes: PageDetailWrites;
-  try {
-    writes = compile(detail);
-  } catch {
-    // The commit compiles again and reports the same failure as its result.
-    return null;
-  }
-  const preview = previewPageDetailWrites(detail, writes);
-  return preview.values.length > 0 || preview.intrinsic.length > 0 ? preview : null;
-};
 
 /** A read of the observed revision, so a memoizing compiler re-projects on every journal change. */
 function projectPageDetailPresentation(
@@ -298,6 +318,8 @@ export function usePageDetailPresentation(
   useLayoutEffect(() => {
     if (projected.renderToken !== null) store.markRendered(projected.renderToken);
   }, [store, projected.renderToken]);
-  useEffect(() => store.dispose, [store]);
+  // A Page that opens over an older detail shows this window's edits as soon as it has one.
+  const loaded = canonical !== undefined;
+  useLayoutEffect(() => (loaded ? store.attach() : undefined), [loaded, store]);
   return { detail: projected.model, store };
 }

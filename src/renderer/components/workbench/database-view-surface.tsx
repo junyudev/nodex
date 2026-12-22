@@ -2,6 +2,7 @@ import { propertyLabel, displayOptions } from "@/lib/database-labels";
 import { DatabaseViewSearchNotice } from "./database-view-search-evidence";
 import { getIntl, useIntl } from "@/lib/i18n";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
+import { useFailureNotice } from "@/lib/use-failure-notice";
 import { useMembers } from "@/lib/members-runtime";
 import {
   pageAssigneeFromGroupKey,
@@ -27,10 +28,8 @@ import {
 } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { ContentSaveStatus } from "@/components/shared/content-save-status";
-import {
-  useDatabaseViewPresentation,
-  databaseOperationsRequirePlacementFence,
-} from "@/lib/database-view-presentation";
+import { arrangeDatabaseView, databaseViewRowsClassName } from "@/lib/database-view-arrangement";
+import { useDatabaseViewPresentation } from "@/lib/database-view-presentation";
 import { isEventWithinCurrentTarget } from "@/lib/react-event-ownership";
 import { useSurfaceHistoryFocus } from "@/lib/surface-history/use-surface-history-focus";
 import {
@@ -47,7 +46,7 @@ import type { ColumnPaginationState } from "@/lib/board-store";
 import {
   buildDatabaseViewMovePageRunOperations,
   buildDatabaseViewPropertyValueOperations,
-  commitDatabaseViewOperations,
+  type SendDatabaseViewOperations,
   DatabaseViewMutationError,
 } from "@/lib/database-view-row-mutations";
 import {
@@ -191,6 +190,13 @@ interface DatabaseViewSurfaceProps {
   readonly canonicalReadGeneration?: number;
   readonly presentationLayout?: DatabaseViewLayout;
   readonly effectivePresentation?: EffectiveDatabaseView;
+  /**
+   * The settings a Board's rows were read with, when a person may have chosen
+   * others since. A List reads its own rows and tracks this itself.
+   */
+  readonly rowsPresentation?: EffectiveDatabaseView;
+  /** Set when the rows could not be read again for the chosen settings. */
+  readonly onRetryRows?: () => void;
   readonly groupPagination?: ReadonlyMap<string, ColumnPaginationState>;
   readonly onLoadMoreGroup?: (scopeKey: string) => Promise<void> | void;
   readonly searchQuery: string;
@@ -201,7 +207,7 @@ interface DatabaseViewSurfaceProps {
     readonly storeEpoch: string;
     readonly commitSeq: number;
   }) => void | Promise<void>;
-  readonly commitOperations?: typeof commitDatabaseViewOperations;
+  readonly commitOperations?: SendDatabaseViewOperations;
   readonly mutationHistory?: DatabaseViewMutationHistory;
   readonly keyboardSurface?: {
     readonly surfaceId: string;
@@ -333,19 +339,58 @@ function DatabaseViewSurfaceContent(props: DatabaseViewSurfaceProps) {
   );
 }
 
+function BoardReadFailure({
+  message,
+  onRetry,
+}: {
+  readonly message: string;
+  readonly onRetry: () => void;
+}) {
+  const intl = useIntl();
+  return (
+    <div
+      role="alert"
+      className="mx-3 mt-2 flex min-h-8 items-center gap-2 rounded-md bg-token-error-background/20 px-2.5 text-xs text-token-error-foreground"
+    >
+      <span className="min-w-0 flex-1 truncate">{message}</span>
+      <button
+        type="button"
+        className="shrink-0 rounded-md px-2 py-1 text-token-text-primary hover:bg-token-foreground/5"
+        onClick={onRetry}
+      >
+        {intl.formatMessage({
+          id: "database.databaseViewSurface.retry",
+          defaultMessage: "Retry",
+        })}
+      </button>
+    </div>
+  );
+}
+
+/** Each column is read on its own, so a Board turns their order round by itself. */
+const arrangeBoard = (chosen: EffectiveDatabaseView, rows: EffectiveDatabaseView | undefined) => {
+  const { groupDirection } = chosen.presentation;
+  return arrangeDatabaseView(
+    chosen,
+    rows && { ...rows, presentation: { ...rows.presentation, groupDirection } },
+  );
+};
+
 function BoardDatabaseViewSurface({
   workbenchContent,
   model,
   canonicalModel,
   canonicalReadGeneration,
-  effectivePresentation,
+  effectivePresentation: chosenPresentation,
+  rowsPresentation,
+  onRetryRows,
   groupPagination: canonicalGroupPagination,
   onLoadMoreGroup,
   searchQuery,
   onOpenPage,
   pageActionPort,
   onCommitted,
-  commitOperations = commitDatabaseViewOperations,
+  commitOperations,
   keyboardSurface,
   presentedPageIds,
   initialSelectedPageIds,
@@ -361,6 +406,10 @@ function BoardDatabaseViewSurface({
   readonly onRemovePageChatRelation: (pageId: string, sessionId: string) => Promise<void>;
 }) {
   const intl = useIntl();
+  const { effective: effectivePresentation, arranging } = useMemo(
+    () => arrangeBoard(chosenPresentation, rowsPresentation),
+    [chosenPresentation, rowsPresentation],
+  );
   const mutationHistory = useDatabaseViewMutationHistory(model, providedMutationHistory);
   const reducedMotion = useResolvedReducedMotion();
   const columnWidthTransition = reducedMotion
@@ -441,7 +490,6 @@ function BoardDatabaseViewSurface({
   const presentationOwner = useDatabaseViewPresentation(
     authorityMutationModel,
     onCommitted,
-    commitOperations,
     canonicalMutationModel,
     canonicalReadGeneration,
     canonicalModel ?? model,
@@ -753,7 +801,9 @@ function BoardDatabaseViewSurface({
           draggingPageIds.size > 0 ||
           dropIndicator !== null,
         loading:
-          searchPending || pagination.some((entry) => entry.loadingMore || entry.error !== null),
+          arranging ||
+          searchPending ||
+          pagination.some((entry) => entry.loadingMore || entry.error !== null),
       },
       selection: {
         allMatching: false,
@@ -811,19 +861,14 @@ function BoardDatabaseViewSurface({
     );
   };
 
+  const noticeFailure = useFailureNotice(model.databaseViewId);
   const commit = async (
-    operations: Parameters<typeof commitDatabaseViewOperations>[0]["operations"],
+    operations: Parameters<SendDatabaseViewOperations>[0]["operations"],
     mutationKeys: readonly string[],
     propagateError = false,
     dropProjection?: DatabaseViewBoardDropProjection,
   ) => {
     if (operations.length === 0) return null;
-    if (
-      databaseOperationsRequirePlacementFence(operations) &&
-      presentationOwner.owner.hasPendingPlacement()
-    )
-      return null;
-    let forwardOperationId: string | undefined;
     const dropPlan = dropProjection
       ? compileDatabaseViewBoardDropProjection(mutationModel, dropProjection, {
           targetComplete:
@@ -850,14 +895,8 @@ function BoardDatabaseViewSurface({
         const receipt = await mutationHistory.executeOperations({
           model: mutationModel,
           operations,
-          commitOperations: (request) => {
-            if (forwardOperationId === undefined) forwardOperationId = request.operationId;
-            return presentationOwner.submit(
-              request,
-              dropPlan && request.operationId === forwardOperationId ? dropPlan : undefined,
-            );
-          },
-          discardPresentation: presentationOwner.owner.discard,
+          present: (edit) => presentationOwner.owner.present(edit, dropPlan),
+          ...(commitOperations ? { sendOperations: commitOperations } : {}),
         });
         return receipt;
       },
@@ -867,11 +906,13 @@ function BoardDatabaseViewSurface({
           const pageMutation = mutationKeys.some((key) => key.startsWith("page:"));
           const message = databaseViewMutationErrorMessage(nextError, pageMutation);
           if (!propagateError) {
-            setMutationErrors((current) => {
-              const next = new Map(current);
-              for (const key of mutationKeys) next.set(key, message);
-              return next;
-            });
+            noticeFailure(message, () =>
+              setMutationErrors((current) => {
+                const next = new Map(current);
+                for (const key of mutationKeys) next.set(key, message);
+                return next;
+              }),
+            );
           }
           await onCommitted?.();
           if (propagateError) throw nextError;
@@ -1258,7 +1299,6 @@ function BoardDatabaseViewSurface({
     return operations.length > 0 ? operations : null;
   };
   const canMoveHighlightedPage = (commandId: CommandId): boolean => {
-    if (presentationOwner.owner.hasPendingPlacement()) return false;
     if (commandId === "boardMoveLeft" || commandId === "boardMoveRight") {
       return buildHorizontalMoveOperations(commandId) !== null;
     }
@@ -1474,10 +1514,7 @@ function BoardDatabaseViewSurface({
       selected: selectedPageIds.has(row.pageId),
       onHighlight: highlightPage,
       onToggleSelection: togglePageSelection,
-      // Keep the same single-flight DnD boundary as List: a second placement
-      // cannot start until the first optimistic projection has handed off to
-      // receipt-covered authority.
-      draggable: activeLayout === "board" && !presentationOwner.owner.hasPendingPlacement(),
+      draggable: activeLayout === "board",
       pragmaticDragData: buildDatabaseViewPageDragData({
         model: mutationModel,
         row,
@@ -1561,32 +1598,25 @@ function BoardDatabaseViewSurface({
         onKeyDown={handleListKeyDown}
       >
         <ContentSaveStatus source={presentationOwner.owner} />
+        {arranging && onRetryRows ? (
+          <BoardReadFailure
+            message={intl.formatMessage({
+              id: "database.databaseViewSurface.arrangeFailed",
+              defaultMessage: "Couldn’t apply the new View settings",
+            })}
+            onRetry={onRetryRows}
+          />
+        ) : null}
         {failedContinuations.length > 0 && onLoadMoreGroup ? (
-          <div
-            role="alert"
-            className="mx-3 mt-2 flex min-h-8 items-center gap-2 rounded-md bg-token-error-background/20 px-2.5 text-xs text-token-error-foreground"
-          >
-            <span className="min-w-0 flex-1 truncate">
-              {intl.formatMessage({
-                id: "database.databaseViewSurface.loadMoreFailed",
-                defaultMessage: "Couldn’t load more pages",
-              })}
-            </span>
-            <button
-              type="button"
-              className="shrink-0 rounded-md px-2 py-1 text-token-text-primary hover:bg-token-foreground/5"
-              onClick={() => {
-                for (const state of failedContinuations) {
-                  void onLoadMoreGroup(state.scopeKey);
-                }
-              }}
-            >
-              {intl.formatMessage({
-                id: "database.databaseViewSurface.retry",
-                defaultMessage: "Retry",
-              })}
-            </button>
-          </div>
+          <BoardReadFailure
+            message={intl.formatMessage({
+              id: "database.databaseViewSurface.loadMoreFailed",
+              defaultMessage: "Couldn’t load more pages",
+            })}
+            onRetry={() => {
+              for (const state of failedContinuations) void onLoadMoreGroup(state.scopeKey);
+            }}
+          />
         ) : null}
         <DatabaseViewSearchNotice status={model.search} />
         {columns.length === 0 || (allRows.length === 0 && searchActive) ? (
@@ -1603,7 +1633,11 @@ function BoardDatabaseViewSurface({
           </div>
         ) : (
           <div
-            className="min-h-0 flex-1 overflow-auto px-3 pb-3"
+            className={cn(
+              "min-h-0 flex-1 overflow-auto px-3 pb-3",
+              databaseViewRowsClassName(arranging && !onRetryRows),
+            )}
+            aria-busy={(arranging && !onRetryRows) || undefined}
             data-database-board-scroll="true"
             data-page-create-surface-id={pageCreateSurfaceId}
           >
