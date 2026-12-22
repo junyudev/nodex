@@ -16,7 +16,6 @@ import {
   toCoreAutomationInput,
   type CoreAutomation,
   type CoreAutomationRun,
-  type CoreScheduledPageOccurrence,
 } from "./AutomationProjection";
 
 const clockTrigger = { kind: "clock", rrule: "FREQ=DAILY;BYHOUR=9" } as const;
@@ -123,43 +122,6 @@ const run = (overrides: Partial<CoreAutomationRun> = {}): CoreAutomationRun => (
 
   created_at_ms: 120,
   updated_at_ms: 120,
-  ...overrides,
-});
-
-const occurrence = (
-  overrides: Partial<CoreScheduledPageOccurrence> = {},
-): CoreScheduledPageOccurrence => ({
-  occurrence_id: "page:planning:2026-07-20T01:00:00.000Z",
-  page_id: "page:planning",
-  page_key: "LAB-13",
-  status: "plan",
-  status_name: "Plan",
-  archived: false,
-  title: "Planning session",
-  rich_title: [{ type: "text", text: "Planning session", styles: {} }],
-  description: "Plan the next milestone.",
-  priority: "p1-high",
-  estimate: "m",
-  tags: ["planning"],
-  due_date: "2026-07-20T03:00:00.000Z",
-  occurrence_start_ms: Date.parse("2026-07-20T01:00:00.000Z"),
-  occurrence_end_ms: Date.parse("2026-07-20T02:00:00.000Z"),
-  is_all_day: false,
-  recurrence: null,
-  reminders: [{ offsetMinutes: 30 }],
-  schedule_timezone: "Asia/Shanghai",
-  assignee: null,
-  run_in_target: "localProject",
-  run_in_local_path: "/workspace",
-  run_in_base_branch: null,
-  run_in_worktree_path: null,
-  run_in_environment_path: null,
-  metadata_revision: 3,
-  created_at: "2026-07-19T00:00:00.000Z",
-  updated_at: "2026-07-19T01:00:00.000Z",
-  order: 100,
-  is_recurring: false,
-  this_and_future_equivalent_to_all: false,
   ...overrides,
 });
 
@@ -792,29 +754,21 @@ it.effect(
     }),
 );
 
-it.effect("routes occurrence reads and mutations through the exact Project scope", () =>
+it.effect("routes occurrence mutations through the exact Project scope", () =>
   Effect.gen(function* () {
-    const calls: Array<{
-      readonly kind: "read" | "apply";
-      readonly projectId: string | null | undefined;
-      readonly input: unknown;
-    }> = [];
+    const calls: Array<{ readonly projectId: string | null | undefined; readonly input: unknown }> =
+      [];
     const application = yield* make.pipe(
       Effect.provideService(
         CoreModules,
         coreModules({
-          read: (input, _options, projectId) => {
-            calls.push({ kind: "read", projectId, input });
-            return Effect.succeed(
-              readSnapshot({ kind: "occurrences", window: window([occurrence()]) }),
-            );
-          },
+          read: () => Effect.die("An occurrence mutation must not read first"),
           apply: (input, _options, projectId) => {
-            calls.push({ kind: "apply", projectId, input });
+            calls.push({ projectId, input });
             return Effect.succeed(
               noOp({
                 page_occurrence_mutation: {
-                  operation_id: "calendar:update:1",
+                  operation_id: "occurrence:skip:1",
                   duplicate: true,
                   success: true,
                   created_page_id: null,
@@ -827,34 +781,28 @@ it.effect("routes occurrence reads and mutations through the exact Project scope
       Effect.provideService(AutomationRoutingIndex, routingIndex()),
     );
 
-    const listed = yield* application.occurrences.list({
-      projectId: "project:one",
-      windowStart: new Date("2026-07-20T00:00:00.000Z"),
-      windowEnd: new Date("2026-07-21T00:00:00.000Z"),
-      searchQuery: " planning ",
-    });
-    assert.strictEqual(listed.items[0]?.pageKey, "LAB-13");
-
-    const updated = yield* application.occurrences.update("project:one", {
-      operationId: "calendar:update:1",
+    const skipped = yield* application.occurrences.skip("project:one", {
+      operationId: "occurrence:skip:1",
       pageId: "page:planning",
       occurrenceStart: new Date("2026-07-20T01:00:00.000Z"),
-      source: "calendar",
-      scope: "all",
-      updates: { scheduledStart: new Date("2026-07-20T04:00:00.000Z") },
     });
-    assert.deepEqual(updated, {
+    assert.deepEqual(skipped, {
       success: true,
       commitCursor: { storeEpoch: "epoch:observed", commitSeq: 13 },
     });
-    assert.deepEqual(
-      calls.map((call) => [call.kind, call.projectId]),
-      [
-        ["read", "project:one"],
-        ["apply", "project:one"],
-      ],
-    );
-    assert.deepInclude(calls[1]?.input as object, { operationId: "calendar:update:1" });
+    assert.deepEqual(calls, [
+      {
+        projectId: "project:one",
+        input: {
+          operationId: "occurrence:skip:1",
+          intent: {
+            kind: "skip_page_occurrence",
+            page_id: "page:planning",
+            occurrence_start_ms: Date.parse("2026-07-20T01:00:00.000Z"),
+          },
+        },
+      },
+    ]);
   }),
 );
 

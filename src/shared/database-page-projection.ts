@@ -7,7 +7,6 @@ import type {
   DatabaseViewQueryResultV2,
 } from "./database-module-v2";
 import type {
-  DatabasePage,
   DatabasePageSummary,
   Estimate,
   PageRunInTarget,
@@ -28,7 +27,6 @@ import { assertValidPageInput } from "./page-input-validation";
 import { projectCoreDatabaseQueryRow } from "./core-database-row-projection";
 import { parseDataSourceOptionId } from "./database-identities";
 
-type CoreDatabaseRowDetail = components["schemas"]["DatabaseRowDetail"];
 type CoreDatabaseRowSummary = components["schemas"]["DatabaseRowSummary"];
 type CoreDatabaseViewWindow = components["schemas"]["DatabaseViewWindow"];
 
@@ -338,11 +336,6 @@ export const projectCoreDatabaseViewQuery = (
     ),
   };
 };
-
-export const projectCoreDatabaseRowDetail = (detail: CoreDatabaseRowDetail): DatabasePage => ({
-  ...projectCoreDatabaseRowSummary(detail.summary),
-  description: detail.body_markdown,
-});
 
 /**
  * A View reference reads the same bounded window as the Board: its rows are the window's Page

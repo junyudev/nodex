@@ -2,7 +2,6 @@ import type {
   AgentCanonicalSessionUpdate,
   AgentConversationDelta,
   AgentConversationSnapshot,
-  AgentConversationStatus,
   AgentConversationTurn,
   AgentConversationUpdateDelta,
   AgentHistoryFact,
@@ -276,30 +275,6 @@ export const beginAgentConversationTurn = (
     ),
   };
 };
-
-export const recoverAgentConversationTurnFailure = (
-  snapshot: AgentConversationSnapshot,
-  error: unknown,
-  status: Extract<AgentConversationStatus, "idle" | "authentication-required">,
-): AgentConversationSnapshot =>
-  snapshot.status === "closed" || snapshot.status === "failed"
-    ? snapshot
-    : {
-        ...snapshot,
-        status,
-        error: boundedString(error instanceof Error ? error.message : String(error), 8_192),
-        turns: snapshot.turns.map((turn, index) =>
-          index === snapshot.turns.length - 1
-            ? {
-                ...turn,
-                status: "failed",
-                stopReason: "error",
-                error: boundedString(error instanceof Error ? error.message : String(error), 8_192),
-              }
-            : turn,
-        ),
-        revision: snapshot.revision + 1,
-      };
 
 export const updateAgentSessionMetadata = (
   snapshot: AgentConversationSnapshot,

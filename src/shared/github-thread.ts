@@ -71,10 +71,6 @@ export function gitHubThreadKey(ref: GitHubThreadRef): string {
   return `${ref.host}/${ref.owner.toLowerCase()}/${ref.repo.toLowerCase()}#${ref.number}`;
 }
 
-export function sameGitHubThread(a: GitHubThreadRef, b: GitHubThreadRef): boolean {
-  return gitHubThreadKey(a) === gitHubThreadKey(b);
-}
-
 /** `owner/repo#N`, the way GitHub itself refers to a thread. */
 export function gitHubThreadLabel(ref: GitHubThreadRef): string {
   return `${ref.owner}/${ref.repo}#${ref.number}`;
@@ -566,8 +562,6 @@ export const gitHubReviewDeliverySchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("start_review") }),
   z.strictObject({ kind: z.literal("pending_review"), reviewId: nodeId }),
 ]);
-export type GitHubReviewDelivery = z.infer<typeof gitHubReviewDeliverySchema>;
-
 export const gitHubThreadCommandSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("comment"), body: markdownBody }),
   z.strictObject({

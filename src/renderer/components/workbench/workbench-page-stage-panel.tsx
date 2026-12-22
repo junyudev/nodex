@@ -458,7 +458,6 @@ export function WorkbenchPageSurface({
             createdPageId: createUuidV7(),
             pageId: targetPageId,
             occurrenceStart,
-            source: "page-detail",
           },
           surfaceId,
         );
@@ -479,7 +478,6 @@ export function WorkbenchPageSurface({
             operationId: createUuidV7(),
             pageId: targetPageId,
             occurrenceStart,
-            source: "page-detail",
           },
           surfaceId,
         );

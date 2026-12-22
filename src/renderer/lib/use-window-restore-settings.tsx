@@ -5,7 +5,6 @@ import type { UpdateWindowRestoreSettingsInput, WindowRestoreSettings } from "./
 import {
   DEFAULT_WINDOW_RESTORE_SETTINGS,
   normalizeWindowRestoreSettings,
-  resetMainReturnedSettingsOwnersForTests,
   windowRestoreSettingsOwnerFor,
 } from "./main-returned-settings";
 
@@ -49,5 +48,3 @@ export function useWindowRestoreSettings(): {
     reloadSettings,
   };
 }
-
-export const __resetWindowRestoreSettingsForTests = resetMainReturnedSettingsOwnersForTests;

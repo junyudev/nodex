@@ -4,8 +4,6 @@ import type { CodexPromptInput } from "./types";
 import { normalizeCodexServiceTier } from "./codex-service-tier";
 
 export const CODEX_INTERRUPTED_STEER_REASON = "Interrupted before the steer was accepted." as const;
-export const CODEX_ENDED_STEER_REASON = "Run ended before the steer was accepted." as const;
-
 export type CodexQueuedFollowUpPause =
   | {
       readonly kind: "interrupted";

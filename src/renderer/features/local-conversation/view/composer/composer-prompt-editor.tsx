@@ -974,55 +974,6 @@ export function readPromptDocText(doc: ProseMirrorNode): string {
   return paragraphs.join("\n");
 }
 
-export function promptTextOffsetToDocPosition(doc: ProseMirrorNode, offset: number): number {
-  const targetOffset = Math.max(0, offset);
-  if (targetOffset === 0) return 0;
-
-  let textOffset = 0;
-  let documentPosition = 0;
-  for (let index = 0; index < doc.childCount; index += 1) {
-    const paragraph = doc.child(index);
-    if (index > 0) {
-      textOffset += 1;
-      if (targetOffset <= textOffset) return documentPosition + 1;
-    }
-
-    const paragraphTextLength = serializePromptInlineContent(paragraph).length;
-    if (targetOffset <= textOffset + paragraphTextLength) {
-      const relativeOffset = targetOffset - textOffset;
-      let serializedOffset = 0;
-      let childDocumentOffset = 0;
-      for (let childIndex = 0; childIndex < paragraph.childCount; childIndex += 1) {
-        const child = paragraph.child(childIndex);
-        const serialized = child.isText
-          ? (child.text ?? "")
-          : child.type.name === "mention"
-            ? serializeComposerPromptMentionLink(child.attrs as ComposerPromptMentionAttrs)
-            : "";
-        if (relativeOffset <= serializedOffset + serialized.length) {
-          if (child.isText) {
-            return documentPosition + 1 + childDocumentOffset + (relativeOffset - serializedOffset);
-          }
-          return (
-            documentPosition +
-            1 +
-            childDocumentOffset +
-            (relativeOffset === serialized.length ? child.nodeSize : 0)
-          );
-        }
-        serializedOffset += serialized.length;
-        childDocumentOffset += child.nodeSize;
-      }
-      return documentPosition + paragraph.nodeSize - 1;
-    }
-
-    textOffset += paragraphTextLength;
-    documentPosition += paragraph.nodeSize;
-  }
-
-  return doc.content.size;
-}
-
 function isPromptDocEmpty(doc: ProseMirrorNode): boolean {
   return doc.childCount === 1 && (doc.firstChild?.content.size ?? 0) === 0;
 }

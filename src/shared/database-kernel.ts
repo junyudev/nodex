@@ -203,14 +203,6 @@ export const databaseViewFilterOperatorsForValueType = (
   valueType: DatabasePropertyValueType,
 ): readonly DatabaseViewFilterOperator[] => DATABASE_VIEW_FILTER_OPERATORS_BY_VALUE_TYPE[valueType];
 
-export type DatabasePropertyFilterOperator =
-  | "equals"
-  | "not_equals"
-  | "contains"
-  | "not_contains"
-  | "is_empty"
-  | "is_not_empty";
-
 export interface DatabaseViewFilterClause {
   readonly kind: "clause";
   readonly propertyId: string;
@@ -726,97 +718,6 @@ const parsePropertyConfig = (
       ...(option.color === undefined ? {} : { color: option.color }),
     })),
   };
-};
-
-export const parseDatabasePropertyConfig = (
-  valueType: DatabasePropertyValueType,
-  value: unknown,
-): Readonly<Record<string, DatabaseJsonValue>> =>
-  parsePropertyConfig(value, valueType, "databaseProperty.config");
-
-export const normalizeDatabasePropertyValue = (
-  definition: {
-    readonly valueType: DatabasePropertyValueType;
-    readonly config: Readonly<Record<string, DatabaseJsonValue>>;
-  },
-  value: unknown,
-): DatabaseJsonValue => {
-  const invalid = (message: string): never => {
-    throw new DatabaseMutationContractError(message);
-  };
-  const config = parseDatabasePropertyConfig(definition.valueType, definition.config);
-  if (value === null) return null;
-  switch (definition.valueType) {
-    case "assignment":
-      return invalid("Assignment belongs to Page work");
-    case "text":
-      if (typeof value === "string") return value;
-      return invalid(`${definition.valueType} requires a string or null value`);
-    case "relation":
-      return invalid("relation values require the typed Database edit contract");
-    case "date": {
-      if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-        return invalid("date requires an ISO date or null value");
-      }
-      const [yearText, monthText, dayText] = value.split("-");
-      const year = Number(yearText);
-      const month = Number(monthText);
-      const day = Number(dayText);
-      const date = new Date(Date.UTC(year, month - 1, day));
-      if (
-        date.getUTCFullYear() === year &&
-        date.getUTCMonth() === month - 1 &&
-        date.getUTCDate() === day
-      ) {
-        return value;
-      }
-      return invalid("date requires an ISO date or null value");
-    }
-    case "datetime": {
-      if (typeof value !== "string") {
-        return invalid("datetime requires an ISO datetime or null value");
-      }
-      const parsed = new Date(value);
-      if (!Number.isNaN(parsed.getTime()) && parsed.toISOString() === value) {
-        return value;
-      }
-      return invalid("datetime requires an ISO datetime or null value");
-    }
-    case "number":
-      if (typeof value === "number" && Number.isFinite(value)) return value;
-      return invalid("number requires a finite number or null value");
-    case "checkbox":
-      if (typeof value === "boolean") return value;
-      return invalid("checkbox requires a boolean or null value");
-    case "select": {
-      if (typeof value !== "string") {
-        return invalid("select requires a stable option ID or null value");
-      }
-      const optionIds = new Set(
-        (config.options as readonly DatabaseJsonValue[]).flatMap((option) =>
-          isRecord(option) && typeof option.id === "string" ? [option.id] : [],
-        ),
-      );
-      if (optionIds.has(value)) return value;
-      return invalid(`select does not define option ID ${value}`);
-    }
-    case "multi_select": {
-      if (!Array.isArray(value) || !value.every((entry) => typeof entry === "string")) {
-        return invalid("multi_select requires an array of stable option IDs");
-      }
-      const normalized = [...new Set(value as readonly string[])].sort((left, right) =>
-        left.localeCompare(right),
-      );
-      const optionIds = new Set(
-        (config.options as readonly DatabaseJsonValue[]).flatMap((option) =>
-          isRecord(option) && typeof option.id === "string" ? [option.id] : [],
-        ),
-      );
-      const unknown = normalized.find((optionId) => !optionIds.has(optionId));
-      if (unknown === undefined) return normalized;
-      return invalid(`multi_select does not define option ID ${unknown}`);
-    }
-  }
 };
 
 interface ViewFilterParseState {

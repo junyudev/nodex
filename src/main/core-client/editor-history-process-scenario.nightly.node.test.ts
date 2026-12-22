@@ -12,7 +12,7 @@ import { createCoreLibraryModuleAdapter } from "./library-module-adapter";
 test("Core reclaims an authenticated Host's inverse after actual process death", async () => {
   await withCoreScenario({ scenarioId: DOCUMENT_SYNC_RECOVERY_SCENARIO_ID }, async (ctx) => {
     const child = fork(
-      resolve(import.meta.dirname, "testing/editor-history-host-process.ts"),
+      resolve(import.meta.dirname, "./testing/editor-history-host-process.ts"),
       [
         ctx.profile.nodexHome,
         ctx.manifest.projectId,

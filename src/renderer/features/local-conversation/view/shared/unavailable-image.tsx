@@ -50,27 +50,6 @@ export function UnavailableImageChip({
   );
 }
 
-/** Thumbnail-sized form for inspected-image strips. */
-export function UnavailableImageTile({ image }: { image: CodexUnavailableImage }) {
-  const intl = useIntl();
-  return (
-    <div
-      role="img"
-      {...describe(intl, image)}
-      className="flex size-20 flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-token-border-heavy px-1.5 text-center text-[10px] leading-tight text-token-description-foreground"
-    >
-      <ImageIcon className="icon-xs shrink-0" aria-hidden="true" />
-      <span className="w-full truncate text-token-foreground">{image.name}</span>
-      <span>
-        {intl.formatMessage({
-          id: "conversation.unavailableImage.missing",
-          defaultMessage: "Missing",
-        })}
-      </span>
-    </div>
-  );
-}
-
 /** Glyph-sized form for a step row's pictures. */
 export function UnavailableImageGlyph({ image }: { image: CodexUnavailableImage }) {
   const intl = useIntl();

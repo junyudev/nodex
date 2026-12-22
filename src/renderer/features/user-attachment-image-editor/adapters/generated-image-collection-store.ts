@@ -525,10 +525,3 @@ export function beginOptimisticGeneratedImageEdit(
     },
   };
 }
-
-export function clearOptimisticGeneratedImageEdits(threadId: string): void {
-  const normalizedThreadId = threadId.trim();
-  if (!optimisticEditsByThreadId.delete(normalizedThreadId)) return;
-  rebuild(normalizedThreadId);
-  notify();
-}

@@ -419,9 +419,8 @@ content.
 `database-page-reorder-menu` shows the position-only `Reorder` submenu in a
 Database Page context menu; it does not gate `Move to`, drag ordering, keyboard
 ordering, or bulk ordering. These features default off. Agent/app-server
-features remain owned by `config.toml`. The former Library workspace and
-Calendar presentation gates were retired with those product surfaces, so they
-are intentionally not accepted as launcher aliases.
+features remain owned by `config.toml`. The launcher rejects the
+names of retired gates.
 
 `--build` builds optimized release Core, CLI, and Browser Profile Helper binaries plus the
 Electron application before launching without HMR. The launcher uses those

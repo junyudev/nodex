@@ -11,8 +11,6 @@ import {
   Filter16Glyph,
   Filter20Glyph,
   PhotoBadgePlus16Glyph,
-  SquareGrid2x216Glyph,
-  SquareGrid2x220Glyph,
   Link16Glyph,
   Link20Glyph,
   Lock16Glyph,
@@ -287,11 +285,6 @@ export const ImagePlus: LucideIconType = /* @__PURE__ */ createOutlineIcon(
 export const KeyRound: LucideIconType = /* @__PURE__ */ createGenericIcon(
   LucideKeyRound,
   "KeyRound",
-);
-export const LayoutGrid: LucideIconType = /* @__PURE__ */ createOutlineIcon(
-  SquareGrid2x216Glyph,
-  "LayoutGrid",
-  SquareGrid2x220Glyph,
 );
 export const LayoutTemplate: LucideIconType = /* @__PURE__ */ createGenericIcon(
   LucideLayoutTemplate,

@@ -57,11 +57,6 @@ vi.mock("./threads-icon", () => ({
   ThreadsIcon: ({ className }: { className?: string }) => createElement("span", { className }, "T"),
 }));
 
-vi.mock("./toggle-list-icon", () => ({
-  ToggleListIcon: ({ className }: { className?: string }) =>
-    createElement("span", { className }, "L"),
-}));
-
 // Main answers chat searches with these empty shapes unless a test mocks them.
 async function invokeQueryDefault(channel: unknown): Promise<unknown> {
   if (channel === "chats:search") return { matches: [], complete: true } satisfies ChatSearchResult;

@@ -5,7 +5,7 @@ Last updated: 2026-11-25
 
 ## Summary
 
-Page bodies support simple editable tables in Card Stage, inline toggle-list editors, read-only history previews, and the lightweight Page editor renderer. The table feature mirrors the Notion simple-table interaction model where possible while keeping Nodex design tokens for color, border, shadow, and typography.
+Page bodies support simple editable tables in Card Stage, read-only history previews, and the lightweight Page editor renderer. The table feature mirrors the Notion simple-table interaction model where possible while keeping Nodex design tokens for color, border, shadow, and typography.
 
 ## Syntax and Persistence
 

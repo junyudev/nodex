@@ -10,8 +10,6 @@ export const signInToCodexMessage = defineMessage({
   id: "conversation.authControls.signInToCodex",
   defaultMessage: "Sign in to Codex",
 });
-export const SIGN_IN_TO_CODEX = signInToCodexMessage.defaultMessage;
-
 /**
  * Signs Codex in from the given trigger. The trigger's tooltip and the popover both name Codex,
  * so the action is never mistaken for signing in to Nodex.

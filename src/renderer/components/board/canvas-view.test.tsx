@@ -2,8 +2,7 @@ import { beforeEach, describe, expect, vi, test } from "vite-plus/test";
 import { act, fireEvent, waitFor } from "@testing-library/react";
 import { createElement, StrictMode, type ReactNode } from "react";
 import { createHash } from "node:crypto";
-import type { BoardSummary, DatabasePageSummary } from "@/lib/types";
-import { settleAsyncRender, textContent } from "@/test/dom";
+import { settleAsyncRender } from "@/test/dom";
 import { renderWithAppMaitai as render } from "@/test/app-maitai";
 import {
   canonicalPortableCanvasSceneFingerprint,
@@ -17,7 +16,6 @@ import {
   type CanvasSceneRealtimeEvent,
 } from "../../../shared/block-documents/canvas-scene-sync";
 import type { CanvasPresenceRealtimeEvent } from "../../../shared/block-documents/document-presence";
-import { plainTextToPortableRichText } from "../../../shared/block-documents/portable-rich-text";
 import { MemoryCanvasSceneOutbox } from "@/lib/canvas-scene-outbox";
 import type { CanvasSceneSyncAdapter } from "@/lib/canvas-scene-provider";
 import { noOpLocalCommit } from "../../../shared/testing/local-commit";
@@ -52,13 +50,11 @@ let latestOnScrollChange:
   | ((scrollX: number, scrollY: number, zoom: { readonly value: number }) => void)
   | null = null;
 let mockInitialScrollToContent: boolean | undefined;
-let toggleSidebarCalls = 0;
 let updateSceneCalls: Array<{
   readonly captureUpdate?: string;
   readonly elements?: readonly MockCanvasElement[];
   readonly collaborators?: ReadonlyMap<string, unknown>;
 }> = [];
-let sidebarRenderCount = 0;
 let maintenanceEligible = false;
 let maintenanceReadCount = 0;
 let maintenanceApplyCount = 0;
@@ -67,49 +63,6 @@ let openedCards: Array<{
   readonly title?: string;
 }> = [];
 let requestedOwnerBlockIds: string[] = [];
-
-const mockBoard = {
-  columns: [
-    {
-      id: "triage",
-      name: "Triage",
-      cards: [makeCardSummary("card-1", "One"), makeCardSummary("card-2", "Two")],
-    },
-  ],
-} as unknown as BoardSummary;
-
-function makeCardSummary(id: string, title: string): DatabasePageSummary {
-  return {
-    id,
-    pageKey: null,
-    title,
-    richTitle: plainTextToPortableRichText(title),
-    status: "triage",
-    archived: false,
-    priority: undefined,
-    estimate: undefined,
-    tags: [],
-    dueDate: undefined,
-    scheduledStart: undefined,
-    scheduledEnd: undefined,
-    isAllDay: false,
-    recurrence: undefined,
-    reminders: [],
-    scheduleTimezone: undefined,
-    assignee: undefined,
-    runInTarget: undefined,
-    runInLocalPath: undefined,
-    runInBaseBranch: undefined,
-    runInWorktreePath: undefined,
-    runInEnvironmentPath: undefined,
-    revision: 1,
-    created: new Date("2026-06-01T00:00:00.000Z"),
-    order: 1,
-    descriptionPreview: "",
-    descriptionLength: 0,
-    hasDescription: false,
-  };
-}
 
 function makePlacedElement(pageId: string, version = 1): MockCanvasElement {
   const title = pageId === "card-2" ? "Two" : pageId === "standalone-card" ? "Standalone" : "One";
@@ -238,7 +191,6 @@ function MockExcalidraw(props: {
     scrollY: number,
     zoom: { readonly value: number },
   ) => void;
-  readonly renderTopRightUI?: () => ReactNode;
   readonly onLinkOpen?: (element: MockCanvasElement, event: { preventDefault: () => void }) => void;
   readonly children?: ReactNode;
 }) {
@@ -276,16 +228,12 @@ function MockExcalidraw(props: {
       if (elements) mockSceneElements = [...elements];
       if (appState) mockAppState = { ...mockAppState, ...appState };
     },
-    toggleSidebar: (payload: { name: string; tab: string }) => {
-      if (payload.name === "cards" && payload.tab === "browse") toggleSidebarCalls += 1;
-    },
   });
   latestOnChange = props.onChange ?? null;
   latestOnScrollChange = props.onScrollChange ?? null;
   return createElement(
     "div",
     { "data-testid": "excalidraw" },
-    props.renderTopRightUI?.(),
     createElement(
       "button",
       {
@@ -353,16 +301,6 @@ vi.mock("./canvas-view-deps", () => ({
       versionNonce: 1,
     }),
   }),
-  loadCanvasCardSidebar: async () => ({
-    CanvasCardSidebar: ({ placedPageIds }: { placedPageIds: Set<string> }) => {
-      sidebarRenderCount += 1;
-      return createElement(
-        "div",
-        { "data-testid": "card-sidebar" },
-        `placed:${[...placedPageIds].sort().join(",")}`,
-      );
-    },
-  }),
   RegisteredOwnedBlockDocumentBoundary: ({
     children,
     ownerBlockId,
@@ -426,15 +364,9 @@ async function renderCanvas(strict = false) {
     viewportPreferenceScope: "stage:test",
     variant: "stage",
     active: true,
-    pagePalette: {
-      board: mockBoard,
-      createPage: async () => makeCardSummary("card-new", "New Card"),
-    },
     onOpenPage: ({ pageId, titleSnapshot }) => {
       openedCards.push({ pageId, title: titleSnapshot });
     },
-    activePageId: undefined,
-    onCloseActivePage: async () => undefined,
   });
   return render(strict ? createElement(StrictMode, null, canvas) : canvas);
 }
@@ -466,9 +398,7 @@ describe("CanvasDocumentSurface", () => {
     latestOnChange = null;
     latestOnScrollChange = null;
     mockInitialScrollToContent = undefined;
-    toggleSidebarCalls = 0;
     updateSceneCalls = [];
-    sidebarRenderCount = 0;
     maintenanceEligible = false;
     maintenanceReadCount = 0;
     maintenanceApplyCount = 0;
@@ -488,7 +418,7 @@ describe("CanvasDocumentSurface", () => {
     expect(appliedMutations).toHaveLength(1);
   });
 
-  test("opens an arbitrary Canvas owner without requiring a Page palette", async () => {
+  test("opens an arbitrary Canvas owner", async () => {
     const { CanvasDocumentSurface } = await import("../canvas/canvas-document-surface");
     const canvasId = "019f7399-7676-70ae-b2aa-168692b64d21";
     const view = render(
@@ -504,14 +434,6 @@ describe("CanvasDocumentSurface", () => {
 
     await view.findByTestId("excalidraw");
     expect(requestedOwnerBlockIds).toEqual([canvasId]);
-    expect(view.queryByRole("button", { name: "Pages" })).toBeNull();
-    expect(view.queryByTestId("card-sidebar")).toBeNull();
-  });
-
-  test("Pages button toggles the Excalidraw sidebar", async () => {
-    const view = await renderCanvas();
-    fireEvent.click(await view.findByRole("button", { name: "Pages" }));
-    expect(toggleSidebarCalls).toBe(1);
   });
 
   test("restores and flushes the last profile-local Document viewport", async () => {
@@ -593,15 +515,12 @@ describe("CanvasDocumentSurface", () => {
     const view = await renderCanvas();
     await view.findByTestId("excalidraw");
     await settleAsyncRender();
-    const initialSidebarRenderCount = sidebarRenderCount;
     mockSceneElements = [makePlacedElement("card-1"), makePlacedElement("card-2")];
     await runThroughCanvasMutationDebounce(() => {
       fireEvent.click(view.getByRole("button", { name: "emit change" }));
     });
     await waitFor(() => expect(appliedMutations).toHaveLength(1));
     expect(serverScene.elements).toHaveLength(2);
-    expect(sidebarRenderCount > initialSidebarRenderCount).toBe(true);
-    expect(textContent(view.container).includes("placed:card-1,card-2")).toBe(true);
   });
 
   test("Retry sync resubmits the visible scene after validation failure", async () => {

@@ -69,44 +69,6 @@ export type DocumentVersionSummary = DocumentVersionSummaryBase & {
   readonly checkpointMetadata: DocumentVersionCheckpointMetadata;
 };
 
-export type DocumentVersionCheckpoint =
-  | (DocumentVersionSummaryBase & {
-      readonly checkpointMetadata: Extract<
-        DocumentVersionCheckpointMetadata,
-        { readonly format: "yjs_update_v1" }
-      >;
-      readonly fullUpdate: Uint8Array;
-      readonly stateVector: Uint8Array;
-      readonly materialization: RegisteredOwnedDocumentMaterialization;
-    })
-  | (DocumentVersionSummaryBase & {
-      readonly checkpointMetadata: Extract<
-        DocumentVersionCheckpointMetadata,
-        { readonly format: "block_tree_snapshot_v2" | "block_tree_snapshot_v3" }
-      >;
-      readonly snapshotJson: Uint8Array;
-      readonly materialization: Exclude<
-        RegisteredOwnedDocumentMaterialization,
-        { readonly kind: "canvas_scene" }
-      >;
-    })
-  | (DocumentVersionSummaryBase & {
-      readonly checkpointMetadata: Extract<
-        DocumentVersionCheckpointMetadata,
-        { readonly format: "canvas_scene_json_v1" | "canvas_scene_json_v2" }
-      >;
-      readonly sceneJson: Uint8Array;
-      readonly materialization: Extract<
-        RegisteredOwnedDocumentMaterialization,
-        { readonly kind: "canvas_scene" }
-      >;
-    });
-
-export interface CreatedDocumentVersionCheckpoint {
-  readonly checkpoint: DocumentVersionCheckpoint;
-  readonly duplicate: boolean;
-}
-
 export interface CreatedDocumentVersionSummary {
   readonly checkpoint: DocumentVersionSummary;
   readonly duplicate: boolean;

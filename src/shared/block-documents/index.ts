@@ -1,5 +1,4 @@
 export * from "./block-structure";
-export * from "./block-subtree-relocation";
 export * from "./page-document";
 export * from "./synced-block-document";
 export * from "./additional-document-bearing-blocks";
@@ -19,5 +18,3 @@ export * from "./document-history";
 export * from "./document-history-transport";
 export * from "./xml-subtree-codec";
 export * from "./portable-rich-text";
-export * from "./block-semantic-content";
-export * from "./block-to-page-transformation";

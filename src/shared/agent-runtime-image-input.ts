@@ -28,12 +28,6 @@ export function agentRuntimeImageInputSupport(
       : "unsupported";
 }
 
-export function agentRuntimeImageInputUnavailableReason(
-  model: RuntimeModel | undefined,
-): string | null {
-  return agentRuntimeImageInputUnavailableMessage(model)?.defaultMessage ?? null;
-}
-
 export function agentRuntimeImageInputUnavailableMessage(model: RuntimeModel | undefined) {
   const support = agentRuntimeImageInputSupport(model);
   return support === "supported" ? null : AGENT_RUNTIME_IMAGE_INPUT_MESSAGES[support];

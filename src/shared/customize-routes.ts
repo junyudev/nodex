@@ -146,20 +146,6 @@ export function buildInstructionsPath(): string {
   return INSTRUCTIONS_ROOT_PATH;
 }
 
-export function buildInstructionPath(instructionId: string): string {
-  return `${INSTRUCTIONS_ROOT_PATH}/${encodeURIComponent(instructionId)}`;
-}
-
-export function buildInstructionFilePath(fileId: string): string {
-  return `${INSTRUCTION_FILES_PATH}/${encodeURIComponent(fileId)}`;
-}
-
-export function buildInstructionsPreviewPath(agentId: string | null = null): string {
-  const searchParams = new URLSearchParams();
-  if (agentId) searchParams.set("agent", agentId);
-  return withQuery(INSTRUCTIONS_PREVIEW_PATH, searchParams);
-}
-
 function resolveInstructionsRoute(
   pathname: string,
   searchParams: URLSearchParams,

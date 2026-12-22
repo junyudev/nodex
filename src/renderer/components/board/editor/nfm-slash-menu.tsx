@@ -98,7 +98,6 @@ import {
   type MentionSuggestionFamily,
   type MentionSuggestionRank,
 } from "@/lib/editor-model/mention-suggestion-model";
-import type { Project } from "@/lib/types";
 import type { CommandPaletteHighlightSegment } from "@/lib/command-palette-highlight";
 import { StatusIcon } from "@/lib/status-presentation";
 import { contentRoutingContextKey } from "../../../../shared/content-routing-context";
@@ -1289,11 +1288,6 @@ function SubpageMenu() {
 
 const CHAT_MENTION_LIMIT = 24;
 
-type ThreadMentionSubtextInput = Pick<
-  ChatCatalogEntry,
-  "threadId" | "projectId" | "projectName" | "activity"
->;
-
 type ThreadMentionMatch = ChatSearchMatch & { readonly inActiveProject: boolean };
 
 function buildMentionTooltipContent(
@@ -1346,22 +1340,6 @@ function resolveThreadMentionStateLabel(chat: Pick<ChatCatalogEntry, "activity">
     case "idle":
       return "";
   }
-}
-
-export function resolveThreadMentionSubtext(
-  chat: ThreadMentionSubtextInput,
-  project: Pick<Project, "id" | "name"> | null,
-): string {
-  const projectLabel =
-    project?.name?.trim() ||
-    project?.id ||
-    chat.projectName?.trim() ||
-    chat.projectId ||
-    getIntl().formatMessage({ id: "editor.nfmSlashMenu.chats", defaultMessage: "Chats" });
-  const stateLabel = resolveThreadMentionStateLabel(chat);
-  return [projectLabel, stateLabel, chat.threadId && formatThreadMentionShortUuid(chat.threadId)]
-    .filter(Boolean)
-    .join(" / ");
 }
 
 function resolveThreadMentionContext(chat: ChatCatalogEntry): string {

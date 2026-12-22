@@ -26,7 +26,7 @@ It is a reference and navigation affordance; it does not embed or send a transcr
 
 ## Rendering
 
-- Editable Card Stage, Toggle List, projected inline editors, and read-only Page editor previews all understand `threadMention` inline content.
+- Editable Card Stage, projected inline editors, and read-only Page editor previews all understand `threadMention` inline content.
 - In editable editors, the mention is atomic inline content and is not directly text-editable.
 - The inline surface follows a minimal Notion page-mention style: inherited body text color, a small thread icon, medium-weight underlined label, no filled pill background, and no inline status badge.
 - The display label resolves in this order:

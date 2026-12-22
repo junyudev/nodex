@@ -49,7 +49,6 @@ describe("Page coordination runtimes", () => {
       operationId: "operation-1",
       pageId: "page-1",
       occurrenceStart,
-      source: "calendar" as const,
     };
 
     const completed = await completePageOccurrence("project-1", {

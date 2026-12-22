@@ -78,10 +78,6 @@ export function homeScopeShowsAll(scope: HomeScope): boolean {
   return scope.solo.length === 0 && scope.muted.length === 0;
 }
 
-export function homeScopeSoloing(scope: HomeScope): boolean {
-  return scope.solo.length > 0;
-}
-
 export function homeScopeSoloed(scope: HomeScope, member: HomeScopeMember): boolean {
   return scope.solo.includes(member);
 }
@@ -101,14 +97,6 @@ export function homeScopeShownMembers(
   everyMember: readonly HomeScopeMember[],
 ): readonly HomeScopeMember[] {
   return everyMember.filter((member) => homeScopeIncludes(scope, member));
-}
-
-/** The places a scope leaves out, in the order they are listed. */
-export function homeScopeHiddenMembers(
-  scope: HomeScope,
-  everyMember: readonly HomeScopeMember[],
-): readonly HomeScopeMember[] {
-  return everyMember.filter((member) => !homeScopeIncludes(scope, member));
 }
 
 /** A scope always shows something; a change that would show nothing keeps the scope it had. */

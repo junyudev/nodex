@@ -9,7 +9,6 @@ export {
   readTelemetrySettings,
   readThirdPartyNotices,
   restoreBackup,
-  revealFileInManager,
   scanAgentImport,
   scanPickedAgentImportHome,
   updateBackupSettings,

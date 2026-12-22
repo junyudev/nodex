@@ -496,28 +496,11 @@ export function parseDateMentionInput(query: string, now = new Date()): string |
   return parseLooseDateQuery(normalizeQuery(query), now);
 }
 
-export function getReminderLabel(reminder: string | undefined): string {
-  if (!reminder) return "None";
-  if (reminder === "minute:0") return "At time of event";
-  if (reminder === "minute:10") return "10 minutes before";
-  if (reminder === "minute:30") return "30 minutes before";
-  if (reminder === "hour:1") return "1 hour before";
-  if (reminder === "day:0@09:00") return "On day of event at 9:00 AM";
-  if (reminder === "day:1@09:00") return "1 day before at 9:00 AM";
-  return "Custom reminder";
-}
-
 export function getReminderLabelMessage(reminder: string | undefined): MessageDescriptor {
   const messages = DATE_MENTION_REMINDER_MESSAGES;
   if (!reminder) return messages.none;
   const preset = DATE_MENTION_REMINDER_PRESETS.find((value) => value === reminder);
   return preset ? messages[preset] : messages.custom;
-}
-
-export function getDateFormatLabel(format: DateMentionDateFormat | undefined): string {
-  if (!format || format === "relative") return "Relative";
-  if (format === "ll") return "Month D, YYYY";
-  return format;
 }
 
 export function getDateFormatLabelMessage(
@@ -526,12 +509,6 @@ export function getDateFormatLabelMessage(
   if (!format || format === "relative") return DATE_MENTION_FORMAT_MESSAGES.relative;
   if (format === "ll") return DATE_MENTION_FORMAT_MESSAGES.ll;
   return null;
-}
-
-export function getTimeFormatLabel(format: DateMentionTimeFormat | undefined): string {
-  if (!format) return "Locale default";
-  if (format === "12h") return "12 hour";
-  return "24 hour";
 }
 
 export function getTimeFormatLabelMessage(

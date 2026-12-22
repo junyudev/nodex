@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { defineRendererCommand, invokePlainCommand, invokeRendererQuery } from "./renderer-command";
+import { invokeRendererQuery } from "./renderer-command";
 import { useProjectionRegistration } from "./projection-invalidation-context";
 import { useLocalMember } from "./members-runtime";
 import { spaceQueryKey } from "./renderer-space";
@@ -34,12 +34,3 @@ export function usePageWorkspace(pageId: string) {
   );
   return query;
 }
-const refreshCommand = defineRendererCommand({
-  key: "work.refreshWorkspace",
-  channel: "work:refresh-workspace",
-  authority: "main",
-  owner: "Page Workspace",
-  protocol: { kind: "returned_value" },
-});
-/** Requests a fresh forge observation without clearing a previously known PR. */
-export const refreshPageWorkspace = (pageId: string) => invokePlainCommand(refreshCommand, pageId);

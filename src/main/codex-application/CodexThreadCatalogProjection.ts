@@ -11,7 +11,6 @@ import type {
   ProjectSessionSummary,
 } from "../../shared/types";
 import { CODEX_AGENT_BACKEND_BINDING } from "../../shared/agent-backend";
-import { resolveCodexElectronDisplayThreadTitle } from "../../shared/codex-thread-title";
 import {
   projectCodexMarkdownLabel,
   projectCodexMarkdownToPlainText,
@@ -70,16 +69,6 @@ export const resolveSidebarProjectIdForCwd = (
 
   return best?.projectId ?? null;
 };
-
-export const resolveSidebarThreadTitle = (thread: {
-  readonly threadName?: string | null;
-  readonly threadPreview?: string | null;
-}): string =>
-  resolveCodexElectronDisplayThreadTitle({
-    threadName: thread.threadName,
-    threadPreview: thread.threadPreview,
-    fallback: "New thread",
-  });
 
 /** Catalog entries keep their source fallback if compact Markdown has no visible text. */
 export const projectCodexCatalogDisplayTitle = (displayTitle: string): string =>

@@ -169,8 +169,6 @@ export const ProductEvent = z.discriminatedUnion("name", [
   ...rendererEvents,
 ]);
 export type ProductEvent = z.infer<typeof ProductEvent>;
-export type ProductEventName = ProductEvent["name"];
-
 /** Strict at every level: an unknown event or field means the whole value is discarded. */
 export const decodeProductEvent = (value: unknown): ProductEvent | null => {
   const result = ProductEvent.safeParse(value);

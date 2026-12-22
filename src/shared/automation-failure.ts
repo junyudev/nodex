@@ -69,10 +69,6 @@ export const isAutomationFailureCode = (value: string): value is AutomationFailu
 export const automationFailureFix = (failure: Pick<AutomationFailure, "code">) =>
   AUTOMATION_FAILURE_CATALOG[failure.code].fix;
 
-/** A failure that Nodex itself caused or the person chose; it never opens a Problem. */
-export const automationFailureIsBenign = (failure: Pick<AutomationFailure, "code">) =>
-  failure.code === "interrupted";
-
 const REASONS: Record<AutomationFailureCode, MessageDescriptor> = defineMessages({
   model_off: {
     id: "shared.automationFailure.modelOff",

@@ -411,13 +411,6 @@ function createVisibleConversationTurnEntry(input: {
   return entry;
 }
 
-export function selectVisibleConversationTurns(
-  conversation: CodexConversationSnapshot | null,
-): CodexConversationTurn[] {
-  if (!conversation) return [];
-  return conversation.turns;
-}
-
 export type VisibleConversationContext = CodexConversationRequestContext &
   Pick<CodexConversationSnapshot, "canonicalState"> &
   Pick<CodexConversationSnapshot, "resumeState">;

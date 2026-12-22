@@ -1266,11 +1266,11 @@ managed asset identity; external links remain links. Exact attachment, copy,
 table, mention, and side-menu behavior belongs to the focused
 Page editor specifications linked from [the index](index.md).
 
-## Calendar and reminders
+## Schedules and reminders
 
 Schedule, recurrence, occurrences, and reminders are Page behavior, not
 Database layouts. The complete contract is in
-[Calendar and Reminders Behavior](calendar-and-reminders-behavior.md).
+[Schedules and Reminders Behavior](schedules-and-reminders-behavior.md).
 
 ### Intake Pages
 

@@ -13,9 +13,3 @@ export function matchesSearchTokens(searchableText: string, tokens: readonly str
   if (!searchableText) return false;
   return tokens.every((token) => searchableText.includes(token));
 }
-
-export function resolveFuzzyThreshold(term: string): number {
-  if (term.length <= 3) return 0;
-  if (term.length <= 5) return 0.1;
-  return 0.2;
-}

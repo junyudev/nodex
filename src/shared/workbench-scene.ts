@@ -188,11 +188,6 @@ export function resolveWorkbenchBrowserOwner(
   return { kind: "session", sessionId: browserConversationId };
 }
 
-/** Relative Scene owners are safe inside one Space's layout. References that
- * leave that aggregate, such as editor leases, carry the Space coordinate. */
-export const makeSpaceWorkbenchSceneKey = (spaceId: string, owner: WorkbenchSceneOwner): string =>
-  JSON.stringify([spaceId, makeWorkbenchSceneKey(owner)]);
-
 export type WorkbenchSurfaceKind =
   | "conversation"
   | "inbox"
@@ -888,31 +883,6 @@ export function collectWorkbenchScenePresentedPageIds(
   return pageIds;
 }
 
-function toLegacyPanelTab(surface: WorkbenchSurfaceDescriptor): WorkbenchSessionViewTab {
-  if (surface.kind !== "db_view") {
-    return surface as WorkbenchSessionViewTab;
-  }
-  if (surface.config.target.kind !== "database-view") {
-    throw new Error(
-      "A symbolic Project Database surface cannot be projected as a legacy Session tab",
-    );
-  }
-  return {
-    ...surface,
-    config: {
-      projectId:
-        surface.config.routingContext.kind === "project"
-          ? surface.config.routingContext.projectId
-          : (() => {
-              throw new Error(
-                "A Library Database surface cannot be projected as a legacy Session tab",
-              );
-            })(),
-      databaseViewId: surface.config.target.databaseViewId,
-    },
-  };
-}
-
 /**
  * Decode-only bridge for descriptors that were authored through the v1-v4
  * Session panel vocabulary. Runtime layout ownership remains the Scene.
@@ -930,28 +900,6 @@ export function workbenchSurfaceFromLegacySessionTab(
         databaseViewId: tab.config.databaseViewId,
       },
     },
-  };
-}
-
-/**
- * Temporary compatibility projection while leaf renderers move from Session
- * views to Scene surfaces. The returned value is never a second authority.
- */
-export function projectWorkbenchSceneToLegacySessionView(
-  scene: WorkbenchSceneSnapshot,
-): WorkbenchSessionViewSnapshot {
-  if (scene.owner.kind !== "session") {
-    throw new Error("Only a Session Scene has a legacy Session view projection");
-  }
-  return {
-    ...toLegacyPanelView(scene),
-    sessionId: scene.owner.sessionId,
-    tabsById: Object.fromEntries(
-      Object.entries(scene.panelSurfacesById).map(([surfaceId, surface]) => [
-        surfaceId,
-        toLegacyPanelTab(surface),
-      ]),
-    ),
   };
 }
 

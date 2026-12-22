@@ -117,10 +117,6 @@ export function parseSpaceInvite(invite: string): { url: string; fingerprint: st
   return { url: url.origin, fingerprint };
 }
 
-export const spaceAvailabilityLabel = (availability: SpaceAvailability): string => {
-  return spaceAvailabilityMessage(availability).defaultMessage;
-};
-
 export const spaceAvailabilityMessage = (availability: SpaceAvailability) => {
   if (availability === "ready") return SPACE_AVAILABILITY_MESSAGES.ready;
   if (availability === "reconnecting") return SPACE_AVAILABILITY_MESSAGES.reconnecting;
@@ -129,8 +125,6 @@ export const spaceAvailabilityMessage = (availability: SpaceAvailability) => {
 };
 
 export const REMOTE_AGENT_REASON = "Agents for this Space run on its host";
-export const REMOTE_FILESYSTEM_REASON = "This feature needs a filesystem on the Space host";
-export const HOSTED_CHAT_ACTION_REASON = "Not available for chats on this Space's host";
 /** Why another Member's work in a shared chat cannot be stopped from here; Core refuses alike. */
 export const CHAT_STOP_RESERVED_REASON =
   "Only the person who started this, or a Space Owner, can stop it.";

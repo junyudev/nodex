@@ -2,8 +2,6 @@ import { matchInlineSkills } from "../../../../packages/agent-runtime/vendor/sha
 
 export type NfmTypedSuggestionKind = "slash" | "page-mention" | "emoji" | "skill-mention";
 
-export type NfmPageMentionTrigger = "@" | "+" | "[[";
-
 export type NfmTriggerRejectionReason =
   | "unsupported-trigger"
   | "protected-literal"

@@ -71,16 +71,7 @@ export function resolveWorkflowStatusName(
   return isWorkflowStatus(statusId) ? DEFAULT_WORKFLOW_STATUS_LABELS[statusId] : statusId;
 }
 
-export function compareWorkflowStatuses(left: WorkflowStatus, right: WorkflowStatus): number {
-  return WORKFLOW_STATUS_ORDER.indexOf(left) - WORKFLOW_STATUS_ORDER.indexOf(right);
-}
-
 export interface WorkflowStatusValue {
   readonly optionId: WorkflowStatus;
   readonly label: string;
-}
-
-/** Terminal stages leave active work; only Done represents acceptance. */
-export function isTerminalWorkflowStatus(status: unknown): boolean {
-  return status === "done" || status === "canceled";
 }

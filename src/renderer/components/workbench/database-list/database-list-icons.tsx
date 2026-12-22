@@ -1,7 +1,7 @@
 import { PlusMdIcon } from "@/components/shared/icons/plugin-detail-icons";
 import type { ComponentProps } from "react";
 
-import { AssigneeIcon, DatabaseLabelIcon, EstimateIcon } from "@/components/shared/icons";
+import { DatabaseLabelIcon, EstimateIcon } from "@/components/shared/icons";
 import { cn } from "@/lib/utils";
 export { PriorityValueIcon as DatabaseListPriorityIcon } from "@/components/shared/icons/priority-value-icon";
 
@@ -75,8 +75,4 @@ export function DatabaseListProjectIcon({ className, ...props }: IconProps) {
 
 export function DatabaseListLabelIcon({ className, ...props }: IconProps) {
   return <DatabaseLabelIcon {...props} {...iconProps(className)} />;
-}
-
-export function DatabaseListAssigneeIcon({ className, ...props }: IconProps) {
-  return <AssigneeIcon {...props} {...iconProps(cn("size-[18px]", className))} />;
 }

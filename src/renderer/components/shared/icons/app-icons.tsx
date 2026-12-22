@@ -37,7 +37,6 @@ import {
   TextStrikethrough16Glyph,
   TextBubble20Glyph,
   EmojiFaceBadgePlus20Glyph,
-  PencilAndChatBubble20Glyph,
   PaintPalette20Glyph,
   TextFormat20Glyph,
   ListBullet20Glyph,
@@ -63,7 +62,6 @@ import {
   Bell16Glyph,
   Pin16Glyph,
   PinFill16Glyph,
-  PinSlash16Glyph,
   Sidebar20Glyph,
   SidebarHidden20Glyph,
   TextPage20Glyph,
@@ -163,9 +161,6 @@ const SETTINGS_AGENT_RULE_PATH =
   "M13.4678 11.4318L13.333 11.4182H10.833C10.466 11.4183 10.1682 11.7162 10.168 12.0832C10.168 12.4504 10.4659 12.7481 10.833 12.7482H13.333L13.4678 12.7346C13.7706 12.6724 13.9981 12.4044 13.9981 12.0832C13.9979 11.7621 13.7706 11.494 13.4678 11.4318Z";
 const SETTINGS_AGENT_PROMPT_PATH =
   "M7.65336 12.426C7.46431 12.7406 7.05607 12.8424 6.74125 12.6535C6.42646 12.4646 6.32395 12.0563 6.51274 11.7414L7.55668 10.0002L6.51274 8.25899C6.32395 7.94412 6.42646 7.53583 6.74125 7.34688C7.05607 7.15799 7.46431 7.25975 7.65336 7.57442L8.90336 9.6584C9.0296 9.86893 9.0296 10.1315 8.90336 10.342L7.65336 12.426Z";
-const SETTINGS_LOCAL_ENV_DOCK_PATH =
-  "M13.7 4.65906H6.70001C5.29988 4.65906 4.59982 4.65906 4.06504 4.93154C3.59463 5.17122 3.21218 5.55368 2.9725 6.02408C2.70001 6.55886 2.70001 7.25893 2.70001 8.65906V13.1591C2.70001 14.5592 2.70001 15.2593 2.9725 15.794C3.21218 16.2644 3.59463 16.6469 4.06504 16.8866C4.59982 17.1591 5.29988 17.1591 6.70001 17.1591H13.7C15.1001 17.1591 15.8002 17.1591 16.335 16.8866C16.8054 16.6469 17.1878 16.2644 17.4275 15.794C17.7 15.2593 17.7 14.5592 17.7 13.1591V8.65906C17.7 7.25893 17.7 6.55886 17.4275 6.02408C17.1878 5.55368 16.8054 5.17122 16.335 4.93154C15.8002 4.65906 15.1001 4.65906 13.7 4.65906Z";
-const SETTINGS_LOCAL_ENV_RULE_PATH = "M6.86676 14.5691H13.5334";
 const SETTINGS_COMPUTER_USE_PATH =
   "M11.2878 9.46029L11.4421 9.49545L17.8913 11.43L18.0642 11.4974C18.8215 11.8649 18.8705 12.9544 18.1491 13.388L17.9821 13.4701L15.1872 14.5872L14.07 17.3822C13.7134 18.2734 12.4912 18.2756 12.0974 17.4642L12.03 17.2913L10.0954 10.8421C9.8634 10.0687 10.5245 9.34418 11.2878 9.46029ZM13.0984 16.2288L13.9929 13.9954L14.0388 13.8949C14.1579 13.6675 14.3549 13.4891 14.5954 13.3929L16.8288 12.4984L11.5007 10.9007L13.0984 16.2288ZM6.50362 12.9749C6.76326 12.7153 7.18434 12.7154 7.44405 12.9749C7.70375 13.2346 7.70375 13.6557 7.44405 13.9154L5.67648 15.6829C5.41678 15.9426 4.99574 15.9426 4.73605 15.6829C4.47652 15.4232 4.4764 15.0022 4.73605 14.7425L6.50362 12.9749ZM3.43722 7.3265L5.85226 7.97299L5.97823 8.02084C6.25482 8.1591 6.40594 8.47712 6.32296 8.78744C6.23981 9.09774 5.94995 9.298 5.64132 9.27963L5.50851 9.25814L3.09347 8.61068L2.96749 8.56283C2.6908 8.42452 2.53958 8.10666 2.62276 7.79623C2.70597 7.4859 2.99571 7.28652 3.3044 7.30502L3.43722 7.3265ZM15.447 4.05111C15.7051 3.88059 16.0556 3.90894 16.2829 4.13607C16.5426 4.39577 16.5426 4.8168 16.2829 5.0765L14.5153 6.84408C14.2556 7.10378 13.8346 7.10378 13.5749 6.84408C13.3154 6.58437 13.3153 6.16329 13.5749 5.90365L15.3425 4.13607L15.447 4.05111ZM8.3962 2.02279C8.75096 1.92773 9.1156 2.13874 9.21065 2.49349L9.85812 4.90853L9.8796 5.04135C9.89797 5.34998 9.69771 5.63984 9.38741 5.72299C9.07711 5.80592 8.75905 5.65484 8.62081 5.37826L8.57296 5.25228L7.92648 2.83724L7.90499 2.70443C7.8865 2.39577 8.08593 2.10603 8.3962 2.02279Z";
 const KEYSTROKE_ICON_PATH =
@@ -240,8 +235,6 @@ const SIDEBAR_CREATED_PATH =
   "M3.165 10c0-3.51 3.024-6.418 6.835-6.418S16.835 6.49 16.835 10a6.138 6.138 0 0 1-1.388 3.877.667.667 0 0 0-.136.54c.095.508.23 1.003.384 1.487a12.883 12.883 0 0 1-1.823-.376l-.126-.022a.664.664 0 0 0-.369.076 7.145 7.145 0 0 1-3.377.837c-3.811 0-6.835-2.91-6.835-6.42Zm-1.33 0c0 4.314 3.692 7.749 8.165 7.749a8.487 8.487 0 0 0 3.766-.873c.92.242 1.865.393 2.86.455a.665.665 0 0 0 .661-.903l-.207-.565c-.162-.468-.3-.933-.402-1.402A7.45 7.45 0 0 0 18.165 10c0-4.315-3.692-7.748-8.165-7.748-4.473 0-8.165 3.433-8.165 7.748Z";
 const SIDEBAR_CREATED_PLUS_PATH =
   "M10 6.335A.665.665 0 0 0 9.335 7v2.335L7 9.349l-.134.013a.665.665 0 0 0 0 1.303L7 10.68l2.335-.014V13a.665.665 0 0 0 1.33 0v-2.335L13 10.68a.665.665 0 0 0 0-1.33l-2.335-.014V7A.665.665 0 0 0 10 6.335Z";
-const SIDEBAR_UPDATED_PATH =
-  "M1.835 10c0-4.02 3.209-7.278 7.263-7.701l.134-.001a.666.666 0 0 1 .003 1.323l-.32.041C5.628 4.153 3.165 6.83 3.165 10c0 1.454.514 2.797 1.388 3.877.122.151.172.35.136.541-.095.508-.23 1.001-.384 1.485a12.883 12.883 0 0 0 1.823-.375l.126-.023a.665.665 0 0 1 .37.077 7.144 7.144 0 0 0 3.376.836c3.534 0 6.397-2.505 6.79-5.666l.028-.132a.665.665 0 0 1 1.29.295l-.053.361c-.646 3.699-4.031 6.472-8.055 6.472a8.486 8.486 0 0 1-3.766-.872c-.794.21-1.607.351-2.455.425l-.405.03a.666.666 0 0 1-.661-.902c.253-.66.465-1.311.61-1.969A7.45 7.45 0 0 1 1.834 10Zm11.838-6.888a2.434 2.434 0 0 1 3.256.167l.167.186a2.433 2.433 0 0 1 0 3.07l-.167.186-4.215 4.214a3.998 3.998 0 0 1-1.944 1.072l-.318.058-1.816.26a.666.666 0 0 1-.752-.753l.259-1.816.058-.319a3.999 3.999 0 0 1 1.072-1.943l4.215-4.215.185-.167Zm2.315 1.109a1.103 1.103 0 0 0-1.475-.076l-.084.076-4.215 4.214a2.668 2.668 0 0 0-.715 1.296l-.039.213-.135.939.94-.134.212-.039c.49-.111.94-.359 1.296-.716l4.215-4.215.076-.083c.33-.404.33-.988 0-1.392l-.076-.083Z";
 const BOTTOM_PANEL_COLLAPSED_RULE_PATH =
   "M13.334 12.2529C13.701 12.2533 13.999 12.5509 13.999 12.918C13.9988 13.2849 13.7008 13.5827 13.334 13.583H6.66699C6.29984 13.583 6.00215 13.2851 6.00195 12.918C6.00195 12.5507 6.29972 12.2529 6.66699 12.2529H13.334Z";
 const BOTTOM_PANEL_BOX_PATH =
@@ -618,35 +611,6 @@ function WorktreeGlyph({ className }: IconProps) {
 
 export function SettingsWorktreeIcon({ className }: IconProps) {
   return <WorktreeGlyph className={className ?? "icon-sm inline-block align-middle"} />;
-}
-
-export function SettingsLocalEnvironmentsIcon({ className }: IconProps) {
-  return (
-    <svg
-      width="21"
-      height="21"
-      viewBox="0 0 21 21"
-      className={className ?? "icon-sm inline-block align-middle"}
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      aria-hidden="true"
-    >
-      <path
-        d={SETTINGS_LOCAL_ENV_DOCK_PATH}
-        stroke="currentColor"
-        strokeWidth="1.33"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path
-        d={SETTINGS_LOCAL_ENV_RULE_PATH}
-        stroke="currentColor"
-        strokeWidth="1.33"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
 }
 
 function ToolGlyph({ className }: IconProps) {
@@ -1265,10 +1229,6 @@ function SideChatGlyph({ className }: IconProps) {
   );
 }
 
-export function SidebarCreatedIcon({ className }: IconProps) {
-  return <SideChatGlyph className={cn("icon-xs", className)} />;
-}
-
 /** Two sliders: adjusts what a view shows. */
 export function SidebarViewOptionsIcon({ className }: IconProps) {
   return (
@@ -1287,22 +1247,6 @@ export function SidebarViewOptionsIcon({ className }: IconProps) {
       <path d="M3.5 6.5h6M15 6.5h1.5M3.5 13.5h1.5M10.5 13.5h6" />
       <circle cx="12.25" cy="6.5" r="2.25" />
       <circle cx="7.75" cy="13.5" r="2.25" />
-    </svg>
-  );
-}
-
-export function SidebarUpdatedIcon({ className }: IconProps) {
-  return (
-    <svg
-      width="20"
-      height="20"
-      viewBox="0 0 20 20"
-      className={cn("icon-xs", className)}
-      fill="currentColor"
-      xmlns="http://www.w3.org/2000/svg"
-      aria-hidden="true"
-    >
-      <path d={SIDEBAR_UPDATED_PATH} />
     </svg>
   );
 }
@@ -1353,23 +1297,6 @@ export function NewPageIcon({ className }: IconProps) {
   );
 }
 
-/** Four tiles: the New tab's overflow of additional tools. */
-export function MoreToolsIcon({ className }: IconProps) {
-  return (
-    <svg
-      width="16"
-      height="16"
-      viewBox="0 0 16 16"
-      className={cn("shrink-0", className ?? "icon-xs")}
-      fill="currentColor"
-      xmlns="http://www.w3.org/2000/svg"
-      aria-hidden="true"
-    >
-      <path d="M6.20605 10.1348C6.20605 9.98298 6.0834 9.85952 5.93164 9.85938H2.79785C2.64606 9.85948 2.52344 9.98295 2.52344 10.1348V13.2676C2.52344 13.4194 2.64606 13.5429 2.79785 13.543H5.93164C6.0834 13.5428 6.20605 13.4194 6.20605 13.2676V10.1348ZM13.542 10.1338C13.542 9.98191 13.4185 9.8584 13.2666 9.8584H10.1338C9.98191 9.8584 9.8584 9.98191 9.8584 10.1338V13.2666C9.8584 13.4185 9.98191 13.542 10.1338 13.542H13.2666C13.4185 13.542 13.542 13.4185 13.542 13.2666V10.1338ZM6.20605 2.80078C6.20592 2.64911 6.08331 2.52651 5.93164 2.52637H2.79785C2.64615 2.52647 2.52358 2.64909 2.52344 2.80078V5.93457C2.52355 6.08629 2.64613 6.20888 2.79785 6.20898H5.93164C6.08333 6.20884 6.20595 6.08627 6.20605 5.93457V2.80078ZM13.542 2.7998C13.5419 2.64802 13.4184 2.52539 13.2666 2.52539H10.1338C9.98198 2.52539 9.8585 2.64802 9.8584 2.7998V5.93359C9.85854 6.08535 9.982 6.20801 10.1338 6.20801H13.2666C13.4184 6.20801 13.5419 6.08535 13.542 5.93359V2.7998ZM7.25684 13.2676C7.25684 13.9993 6.6633 14.5926 5.93164 14.5928H2.79785C2.06616 14.5927 1.47266 13.9993 1.47266 13.2676V10.1348C1.47266 9.40305 2.06616 8.80968 2.79785 8.80957H5.93164C6.6633 8.80971 7.25684 9.40307 7.25684 10.1348V13.2676ZM14.5918 13.2666C14.5918 13.9984 13.9984 14.5918 13.2666 14.5918H10.1338C9.40201 14.5918 8.80859 13.9984 8.80859 13.2666V10.1338C8.80859 9.40201 9.40201 8.80859 10.1338 8.80859H13.2666C13.9984 8.80859 14.5918 9.40201 14.5918 10.1338V13.2666ZM7.25684 5.93457C7.25673 6.66617 6.66323 7.25962 5.93164 7.25977H2.79785C2.06623 7.25966 1.47276 6.66619 1.47266 5.93457V2.80078C1.47279 2.06919 2.06625 1.47569 2.79785 1.47559H5.93164C6.66321 1.47573 7.2567 2.06921 7.25684 2.80078V5.93457ZM14.5918 5.93359C14.5917 6.66525 13.9983 7.25879 13.2666 7.25879H10.1338C9.4021 7.25879 8.80873 6.66525 8.80859 5.93359V2.7998C8.8087 2.06812 9.40208 1.47461 10.1338 1.47461H13.2666C13.9983 1.47461 14.5917 2.06812 14.5918 2.7998V5.93359Z" />
-    </svg>
-  );
-}
-
 export function SidePanelSideChatIcon({ className }: IconProps) {
   return <SideChatGlyph className={className ?? "icon-md"} />;
 }
@@ -1406,10 +1333,6 @@ export function BrowserMoreIcon({ className }: IconProps) {
 
 export function BrowserLocalServerFilterIcon({ className }: IconProps) {
   return <FilterIcon className={cn("icon-xs", className)} />;
-}
-
-export function BrowserHideIcon({ className }: IconProps) {
-  return <XmarkMdIcon width={21} height={21} className={cn("icon-xs", className)} />;
 }
 
 function ReviewChangesGlyph({ className }: IconProps) {
@@ -2696,10 +2619,6 @@ export function SessionPinFilledIcon({ className }: IconProps) {
   );
 }
 
-export function PinOffIcon({ className }: IconProps) {
-  return <PinSlash16Glyph width={20} height={20} className={cn("icon-xs shrink-0", className)} />;
-}
-
 export function ChevronRightIcon({ className }: IconProps) {
   return <ChevronRightMd20Glyph className={cn("shrink-0", className)} />;
 }
@@ -2870,10 +2789,6 @@ export function TextActionReactionIcon({ className }: IconProps) {
   return <EmojiFaceBadgePlus20Glyph className={cn("size-5 shrink-0", className)} />;
 }
 
-export function TextActionCommentPencilIcon({ className }: IconProps) {
-  return <PencilAndChatBubble20Glyph className={cn("size-5 shrink-0", className)} />;
-}
-
 export function MinimizeIcon({ className }: IconProps) {
   return <MinusLg20Glyph width={24} height={24} className={cn("shrink-0", className)} />;
 }
@@ -2922,10 +2837,6 @@ export function NfmSideMenuColorIcon({ className }: IconProps) {
   return <PaintPalette20Glyph className={cn("size-5 shrink-0", className)} />;
 }
 
-export function NfmSideMenuCopyLinkIcon({ className }: IconProps) {
-  return <Link20Glyph className={cn("size-5 shrink-0", className)} />;
-}
-
 export function NfmSideMenuDuplicateIcon({ className }: IconProps) {
   return <SquareOnSquare20Glyph className={cn("size-5 shrink-0", className)} />;
 }
@@ -2949,10 +2860,6 @@ export function NfmSideMenuDeleteIcon({ className }: IconProps) {
 
 export function NfmSideMenuCommentIcon({ className }: IconProps) {
   return <TextBubble20Glyph className={cn("size-5 shrink-0", className)} />;
-}
-
-export function NfmSideMenuSuggestEditsIcon({ className }: IconProps) {
-  return <PencilAndChatBubble20Glyph className={cn("size-5 shrink-0", className)} />;
 }
 
 export function NfmSideMenuChevronRightIcon({ className }: IconProps) {

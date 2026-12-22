@@ -41,7 +41,6 @@ export {
   selectConversationLiveRequests,
   selectConversationSearchUnits,
   selectPlanImplementationRequest,
-  selectVisibleConversationTurns,
   type LocalConversationSearchUnit,
 } from "./selectors";
 export type {

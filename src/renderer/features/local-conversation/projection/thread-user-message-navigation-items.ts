@@ -14,8 +14,6 @@ import type {
 
 export const MIN_THREAD_USER_MESSAGE_NAVIGATION_ITEMS = 4;
 export const IMPLEMENT_PLAN_PROMPT_PREFIX = "PLEASE IMPLEMENT THIS PLAN:";
-export const IMPLEMENT_PLAN_NAVIGATION_LABEL = "Yes, implement this plan";
-export const EMPTY_USER_MESSAGE_NAVIGATION_LABEL = "(No content)";
 export const MAX_THREAD_USER_MESSAGE_NAVIGATION_OUTPUT_PILLS = 2;
 
 const OUTPUT_TYPE_PRIORITY: Record<ThreadUserMessageNavigationOutputType, number> = {

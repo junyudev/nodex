@@ -3,23 +3,12 @@ import {
   createDefaultWorkbenchLayoutSnapshot,
   type WorkbenchLayoutSnapshot,
 } from "../../shared/workbench-layout";
-import { appScope, scopedDerivedAtom, useScopeHandle, useScopedAtomValue } from "./maitai";
+import { appScope, useScopeHandle, useScopedAtomValue } from "./maitai";
 import {
   getWorkbenchWindowOwner,
   workbenchEphemeralPanelsAtom,
   workbenchWindowStateAtom,
 } from "./workbench-window-owner";
-
-export const workbenchLocationAtom = scopedDerivedAtom(
-  appScope,
-  (get) => get(workbenchWindowStateAtom)?.location ?? null,
-  { debugLabel: "workbench-location" },
-);
-export const workbenchScenesAtom = scopedDerivedAtom(
-  appScope,
-  (get) => get(workbenchWindowStateAtom)?.scenesByOwnerKey ?? {},
-  { debugLabel: "workbench-scenes" },
-);
 
 export function useWorkbenchWindowOwner(initialSnapshot?: WorkbenchLayoutSnapshot) {
   const scope = useScopeHandle(appScope);

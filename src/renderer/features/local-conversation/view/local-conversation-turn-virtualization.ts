@@ -133,13 +133,6 @@ export interface MeasuredVisibleAnchorInput {
   viewportHeightPx: number;
 }
 
-export interface PendingVirtualizedTurnScrollTarget {
-  complete: () => void;
-  getTargetElement?: (turnElement: HTMLElement) => HTMLElement | null;
-  requestId: number;
-  turnKey: string;
-}
-
 export interface ThreadLatestTurnFollowState {
   followMode: ThreadLatestTurnFollowMode;
 }

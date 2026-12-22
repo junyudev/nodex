@@ -15,11 +15,9 @@ import type {
   AutomationCreateInput,
   AutomationDeleteResponse,
   AutomationUpdateInput,
-  PageOccurrence,
   PageOccurrenceActionInput,
   PageOccurrenceCompleteInput,
   PageOccurrenceMutationResult,
-  PageOccurrenceUpdateInput,
 } from "../../shared/types";
 import { asciiSlug } from "../../shared/ascii-name";
 import type { AutomationScriptRecordEvidence } from "../../shared/automation-heartbeat";
@@ -46,11 +44,9 @@ import {
   projectAutomationAttention,
   projectAutomationOccurrence,
   projectAutomationRun,
-  projectPageOccurrence,
   requireAutomation,
   requireAutomationRun,
   toCoreAutomationInput,
-  toCoreOccurrenceSchedulePatch,
   type CoreAutomation,
   type AutomationRun,
   type CoreAutomationRun,
@@ -126,11 +122,6 @@ export interface AutomationReminderClaim {
   readonly title: string;
   readonly attempt: number;
   readonly expiresAt: number;
-}
-
-export interface AutomationPageOccurrenceWindow {
-  readonly items: readonly PageOccurrence[];
-  readonly nextCursor: string | null;
 }
 
 export class AutomationApplicationError extends Schema.TaggedError<AutomationApplicationError>()(
@@ -243,13 +234,6 @@ export interface AutomationRuns {
 }
 
 export interface AutomationOccurrences {
-  readonly list: (input: {
-    readonly projectId: string;
-    readonly windowStart: Date;
-    readonly windowEnd: Date;
-    readonly searchQuery?: string;
-    readonly after?: string | null;
-  }) => AutomationEffect<AutomationPageOccurrenceWindow>;
   readonly complete: (
     projectId: string | undefined,
     input: PageOccurrenceCompleteInput,
@@ -257,10 +241,6 @@ export interface AutomationOccurrences {
   readonly skip: (
     projectId: string | undefined,
     input: PageOccurrenceActionInput,
-  ) => AutomationEffect<PageOccurrenceMutationResult>;
-  readonly update: (
-    projectId: string,
-    input: PageOccurrenceUpdateInput,
   ) => AutomationEffect<PageOccurrenceMutationResult>;
 }
 
@@ -761,10 +741,7 @@ export const make: Effect.Effect<
     intent: Extract<
       AutomationIntent,
       {
-        readonly kind:
-          | "complete_page_occurrence"
-          | "skip_page_occurrence"
-          | "update_page_occurrence";
+        readonly kind: "complete_page_occurrence" | "skip_page_occurrence";
       }
     >,
   ) {
@@ -834,50 +811,6 @@ export const make: Effect.Effect<
       { runIds: [runId] },
     );
     return committed.outcome.deleted_run_ids.includes(runId);
-  });
-
-  const listOccurrences = Effect.fn("AutomationApplication.occurrences.list")(function* (input: {
-    readonly projectId: string;
-    readonly windowStart: Date;
-    readonly windowEnd: Date;
-    readonly searchQuery?: string;
-    readonly after?: string | null;
-  }) {
-    const windowStartMs = yield* evaluate(
-      "occurrences.list",
-      () => finiteDateMilliseconds(input.windowStart, "window start"),
-      input.projectId,
-    );
-    const windowEndMs = yield* evaluate(
-      "occurrences.list",
-      () => finiteDateMilliseconds(input.windowEnd, "window end"),
-      input.projectId,
-    );
-    const snapshot = yield* read(
-      "occurrences.list",
-      {
-        kind: "occurrences",
-        window_start_ms: windowStartMs,
-        window_end_ms: windowEndMs,
-        search_query: input.searchQuery?.trim() || null,
-        window: { after: input.after ?? null, first: 200 },
-      },
-      input.projectId,
-    );
-    if (snapshot.value.kind !== "occurrences") {
-      return yield* error(
-        "occurrences.list",
-        new Error("Core returned a non-Occurrence Automation read"),
-        input.projectId,
-      );
-    }
-    const occurrenceWindow = snapshot.value.window;
-    const items = yield* evaluate(
-      "occurrences.list.project",
-      () => occurrenceWindow.items.map(projectPageOccurrence),
-      input.projectId,
-    );
-    return { items, nextCursor: occurrenceWindow.next_cursor ?? null };
   });
 
   const snoozeReminder = Effect.fn("AutomationApplication.reminders.snooze")(function* (input: {
@@ -1093,7 +1026,6 @@ export const make: Effect.Effect<
       delete: deleteRun,
     },
     occurrences: {
-      list: listOccurrences,
       complete: (projectId, input) =>
         evaluate(
           "occurrences.complete.input",
@@ -1120,30 +1052,6 @@ export const make: Effect.Effect<
               kind: "skip_page_occurrence",
               page_id: input.pageId,
               occurrence_start_ms: occurrenceStart,
-            }),
-          ),
-        ),
-      update: (projectId, input) =>
-        Effect.all({
-          occurrenceStart: evaluate(
-            "occurrences.update.input",
-            () => finiteDateMilliseconds(input.occurrenceStart, "occurrence start"),
-            projectId,
-          ),
-          updates: evaluate(
-            "occurrences.update.input",
-            () => toCoreOccurrenceSchedulePatch(input.updates),
-            projectId,
-          ),
-        }).pipe(
-          Effect.flatMap(({ occurrenceStart, updates }) =>
-            applyPageOccurrence("occurrences.update", projectId, input.operationId, {
-              kind: "update_page_occurrence",
-              page_id: input.pageId,
-              occurrence_start_ms: occurrenceStart,
-              scope: input.scope === "this-and-future" ? "this_and_future" : input.scope,
-              created_page_id: input.scope === "all" ? null : input.createdPageId,
-              updates,
             }),
           ),
         ),

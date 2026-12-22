@@ -122,9 +122,6 @@ export type DatabaseApplyResponse = components["schemas"]["DatabaseApplyResponse
 export type DatabaseReadSnapshot = SuccessfulPayload<DatabaseReadResponse>;
 export type DatabaseApplyResult = SuccessfulPayload<DatabaseApplyResponse>;
 export type CoreDatabaseRowSummary = components["schemas"]["DatabaseRowSummary"];
-export type CoreDatabaseRowDetail = components["schemas"]["DatabaseRowDetail"];
-export type CoreDatabaseViewWindow = components["schemas"]["DatabaseViewWindow"];
-
 export type ProjectWorkspaceReadRequest = components["schemas"]["ProjectWorkspaceReadRequest"];
 export type ProjectWorkspaceRead = ProjectWorkspaceReadRequest["read"];
 export type ProjectWorkspaceReadResponse = components["schemas"]["ProjectWorkspaceReadResponse"];
@@ -134,10 +131,6 @@ export type ProjectWorkspaceIntent = ProjectWorkspaceApplyRequest["intent"];
 export type ProjectWorkspaceApplyResponse = components["schemas"]["ProjectWorkspaceApplyResponse"];
 export type ProjectWorkspaceApplyResult = SuccessfulPayload<ProjectWorkspaceApplyResponse>;
 
-export type AutomationInput = components["schemas"]["AutomationInput"];
-export type AutomationInitialStatus = components["schemas"]["AutomationInitialStatus"];
-export type AutomationImportOrigin = components["schemas"]["AutomationImportOrigin"];
-export type AutomationHistoricalRunInput = components["schemas"]["AutomationHistoricalRunInput"];
 export type AutomationReadRequest = components["schemas"]["AutomationReadRequest"];
 export type AutomationRead = AutomationReadRequest["read"];
 export type AutomationReadResponse = components["schemas"]["AutomationReadResponse"];

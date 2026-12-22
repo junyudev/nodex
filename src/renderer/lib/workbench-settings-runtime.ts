@@ -11,7 +11,6 @@ import type {
   UpdateHistorySettingsInput,
   UpdateTelemetrySettingsInput,
 } from "./types";
-import { openFileLink } from "./file-system-operations";
 import { defineRendererCommand, invokePlainCommand, invokeRendererQuery } from "./renderer-command";
 
 const updateDiagnosticsSettingsCommand = defineRendererCommand({
@@ -144,8 +143,6 @@ export const restoreBackup = (input: RestoreBackupInput) =>
 export const deleteBackup = (backupId: string) => invokePlainCommand(deleteBackupCommand, backupId);
 
 export const readThirdPartyNotices = () => invokeRendererQuery("settings:third-party-notices:get");
-
-export const revealFileInManager = (path: string) => openFileLink({ path }, "fileManager");
 
 export const readGitSettings = () => invokeRendererQuery("settings:git:get");
 

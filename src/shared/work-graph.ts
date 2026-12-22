@@ -286,13 +286,6 @@ export const pageAssigneeKey = (assignee: PageAssignee): string =>
           effort: assignee.effort ?? null,
         },
   );
-export const pageAssigneeFromKey = (key: string): PageAssignee | null => {
-  try {
-    return parsePageAssignee(JSON.parse(key));
-  } catch {
-    return null;
-  }
-};
 const fallbackAssigneeNameMessage = defineMessage({
   id: "shared.workGraph.fallbackAssigneeName",
   defaultMessage: "Member",

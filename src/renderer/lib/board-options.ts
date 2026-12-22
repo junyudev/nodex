@@ -5,8 +5,6 @@ import {
   getPriorityShortLabel,
 } from "./priority-presentation";
 
-export const ARCHIVED_CARD_OPTION_ID = "archived";
-
 export type BoardPriorityOption = {
   value: Priority;
   label: string;

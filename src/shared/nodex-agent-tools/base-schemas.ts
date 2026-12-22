@@ -7,12 +7,7 @@ import {
 import { MAX_PAGE_TITLE_LENGTH } from "../page-limits";
 import { DATE_MENTION_DATE_FORMATS, DATE_MENTION_TIME_FORMATS } from "../rich-text/date-mention";
 import { RICH_TEXT_ALL_COLORS } from "../rich-text/colors";
-export {
-  NODEX_APP_TOOLS,
-  NODEX_APP_TOOL_NAMESPACE,
-  NODEX_APP_TOOLSET_REVISION,
-  type NodexAgentToolName,
-} from "./identity";
+export { NODEX_APP_TOOLS, NODEX_APP_TOOL_NAMESPACE, NODEX_APP_TOOLSET_REVISION } from "./identity";
 
 /** An ID field's name says what it identifies, so its schema carries no description. */
 const boundedIdentity = () =>
@@ -235,18 +230,5 @@ export function createToolSuccessSchema<TData extends z.ZodType>(data: TData) {
   });
 }
 
-export type ProjectId = z.infer<typeof ProjectIdSchema>;
-export type LibraryId = z.infer<typeof LibraryIdSchema>;
-export type DataSourceId = z.infer<typeof DataSourceIdSchema>;
-export type BlockId = z.infer<typeof BlockIdSchema>;
-export type DocumentId = z.infer<typeof DocumentIdSchema>;
-export type ViewId = z.infer<typeof ViewIdSchema>;
-export type PropertyId = z.infer<typeof PropertyIdSchema>;
-export type Cursor = z.infer<typeof CursorSchema>;
-export type ETag = z.infer<typeof ETagSchema>;
 export type JsonValue = z.infer<typeof JsonValueSchema>;
-export type TextInput = z.infer<typeof TextInputSchema>;
-export type BlockLocation = z.infer<typeof BlockLocationSchema>;
-export type RecoveryAction = z.infer<typeof RecoveryActionSchema>;
-export type ToolErrorCode = z.infer<typeof ToolErrorCodeSchema>;
 export type ToolFailure = z.infer<typeof ToolFailureSchema>;

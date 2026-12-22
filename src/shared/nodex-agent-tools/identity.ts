@@ -15,8 +15,6 @@ export const NODEX_APP_V3_TOOLS = [
   "duplicate_page",
 ] as const;
 
-export type NodexAgentV3ToolName = (typeof NODEX_APP_V3_TOOLS)[number];
-
 /** Compact-identity contract published with the schema-v81 cutover. */
 export const NODEX_APP_V5_TOOLSET_REVISION = 5 as const;
 export const NODEX_APP_V5_TOOLS = NODEX_APP_V3_TOOLS;
@@ -28,4 +26,3 @@ export type NodexAgentV6ToolName = (typeof NODEX_APP_V6_TOOLS)[number];
 
 export const NODEX_APP_TOOLSET_REVISION = NODEX_APP_V6_TOOLSET_REVISION;
 export const NODEX_APP_TOOLS = NODEX_APP_V6_TOOLS;
-export type NodexAgentToolName = NodexAgentV6ToolName;

@@ -8,10 +8,6 @@ import {
 import { evaluateDatabaseViewRows, type DatabaseViewReadModel } from "./database-views";
 import type { DatabasePageSummary } from "./types";
 import {
-  legacyPrioritySelectionIncludesEveryAssigned,
-  upgradeLegacyPriority,
-} from "./priority-cutover";
-import {
   PRIORITY_VALUES,
   comparePriorities,
   isPriority,
@@ -21,13 +17,11 @@ import {
 import {
   LEGACY_WORKFLOW_STATUS_ORDER,
   WORKFLOW_STATUS_CUTOVER_MAP,
-  upgradeLegacyWorkflowStatus,
 } from "./workflow-status-cutover";
 import {
   WORKFLOW_STATUS_ORDER,
   COMPLETED_WORKFLOW_STATUS,
   DEFAULT_WORKFLOW_STATUS_COLUMNS,
-  compareWorkflowStatuses,
   isWorkflowStatus,
   resolveWorkflowStatusName,
 } from "./workflow-status";
@@ -241,35 +235,6 @@ describe("database views", () => {
   });
 });
 
-describe("priority cutover", () => {
-  test("maps retired P4 to the current lowest assigned priority", () => {
-    expect(upgradeLegacyPriority("p4-later")).toBe("p3-low");
-    expect(upgradeLegacyPriority("p0-critical")).toBe("p0-critical");
-    expect(upgradeLegacyPriority("unknown")).toBeNull();
-    expect(upgradeLegacyPriority(null)).toBeNull();
-  });
-
-  test("derives legacy include-empty semantics before collapsing P4 into P3", () => {
-    expect(
-      legacyPrioritySelectionIncludesEveryAssigned([
-        "p0-critical",
-        "p1-high",
-        "p2-medium",
-        "p3-low",
-      ]),
-    ).toBe(false);
-    expect(
-      legacyPrioritySelectionIncludesEveryAssigned([
-        "p0-critical",
-        "p1-high",
-        "p2-medium",
-        "p3-low",
-        "p4-later",
-      ]),
-    ).toBe(true);
-  });
-});
-
 describe("priority", () => {
   test("defines the four assigned levels in stable rank order", () => {
     expect(PRIORITY_VALUES).toEqual(["p0-critical", "p1-high", "p2-medium", "p3-low"]);
@@ -299,18 +264,6 @@ describe("workflow status cutover", () => {
     expect(mapped).toEqual(WORKFLOW_STATUS_ORDER);
     expect(new Set(mapped).size).toBe(WORKFLOW_STATUS_ORDER.length);
   });
-
-  it("normalizes legacy and current values at migration boundaries", () => {
-    expect(upgradeLegacyWorkflowStatus("draft")).toBe("triage");
-    expect(upgradeLegacyWorkflowStatus("in_progress")).toBe("doing");
-    expect(upgradeLegacyWorkflowStatus("in_review")).toBe("review");
-    expect(upgradeLegacyWorkflowStatus("done")).toBe("done");
-    expect(upgradeLegacyWorkflowStatus("doing")).toBe("doing");
-    expect(upgradeLegacyWorkflowStatus("build")).toBe("doing");
-    expect(upgradeLegacyWorkflowStatus("ship")).toBe("done");
-    expect(upgradeLegacyWorkflowStatus("unknown")).toBeNull();
-    expect(upgradeLegacyWorkflowStatus(null)).toBeNull();
-  });
 });
 
 describe("Page workflow status", () => {
@@ -324,8 +277,6 @@ describe("Page workflow status", () => {
       { id: "canceled", name: "Canceled" },
     ]);
     expect(COMPLETED_WORKFLOW_STATUS).toBe("done");
-    expect(compareWorkflowStatuses("doing", "review")).toBeLessThan(0);
-    expect(compareWorkflowStatuses("review", "done")).toBeLessThan(0);
   });
 
   it("rejects retired identities at ordinary input boundaries", () => {

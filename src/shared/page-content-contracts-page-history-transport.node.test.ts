@@ -5,12 +5,7 @@ import {
   parsePageHistoryCommandResult,
   parseListPageHistoryRequest,
 } from "./page-history-transport";
-import {
-  buildCurrentPageKeySearchAliases,
-  isPlausiblePageKeyPrefixDraft,
-  isExplicitPageKeySearch,
-  normalizePageKeyPrefixInput,
-} from "./page-key";
+import { isPlausiblePageKeyPrefixDraft, normalizePageKeyPrefixInput } from "./page-key";
 import { prepareAgentMessage, retainAgentAppContext } from "./agent-prompt";
 import { prepareCodexPrompt } from "./codex-prompt-preparation";
 import {
@@ -215,13 +210,6 @@ describe("Page key prefix", () => {
     expect(normalizePageKeyPrefixInput(" lab ")).toBe("LAB");
     expect(isPlausiblePageKeyPrefixDraft("LAB")).toBe(true);
     expect(isPlausiblePageKeyPrefixDraft("1LAB")).toBe(false);
-  });
-
-  it("builds canonical and compact aliases without accepting malformed keys", () => {
-    expect(buildCurrentPageKeySearchAliases("LAB-13")).toEqual(["LAB-13", "LAB13"]);
-    expect(buildCurrentPageKeySearchAliases("LAB-01")).toEqual([]);
-    expect(isExplicitPageKeySearch(" #lab-13 ")).toBe(true);
-    expect(isExplicitPageKeySearch("lab-13")).toBe(false);
   });
 });
 

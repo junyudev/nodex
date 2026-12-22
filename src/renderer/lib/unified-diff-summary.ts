@@ -18,8 +18,3 @@ export function summarizeUnifiedDiffChanges(
 
   return { additions, deletions };
 }
-
-export function hasUnifiedDiffChanges(diffText: string | null | undefined): boolean {
-  const summary = summarizeUnifiedDiffChanges(diffText);
-  return summary.additions > 0 || summary.deletions > 0;
-}

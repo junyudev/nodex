@@ -73,15 +73,6 @@ export interface ElementSizeMotionValues {
   width: MotionValue<number>;
 }
 
-export function useSyncedMotionValue<T>(value: T): MotionValue<T> {
-  const motionValue = useMotionValue(value);
-  useLayoutEffect(() => {
-    if (Object.is(motionValue.get(), value)) return;
-    motionValue.set(value);
-  }, [motionValue, value]);
-  return motionValue;
-}
-
 export function useMotionValueState<T>(motionValue: MotionValue<T>): T {
   const [state, setState] = useState<T>(() => motionValue.get() as T);
   const stateRef = useRef<T>(state);

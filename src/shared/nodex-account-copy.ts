@@ -191,9 +191,3 @@ export function renderNodexAccountCallbackHtml(
     locale === "en-US" ? "en" : locale,
   );
 }
-
-export const NODEX_ACCOUNT_CALLBACK_HTML = {
-  success: callbackHtml("success"),
-  denied: callbackHtml("denied"),
-  invalid: callbackHtml("invalid"),
-} as const;

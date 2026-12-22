@@ -26,7 +26,6 @@ import { acquireCodexPeerEndpointManager } from "../node/CodexPeerEndpoint";
 import { connectCoordinationPeer } from "../node/CodexCoordinationPeer";
 import { connectConversationService } from "./CodexConversationService";
 import { ConversationServiceRoot } from "../../../shared/codex-service-root";
-import { requestConversationFollower } from "../../../shared/codex-follower-request";
 
 enablePatches();
 type Document = { id: string; text: string };
@@ -327,12 +326,14 @@ it.effect(
         expect(follower.stream.getRevision("thread")).toBe((revision ?? 0) + 1);
         expect(remote.documents.get("thread")?.text).toBe("initial");
         expect(remote.stream.getRole("thread")).toBeNull();
-        const result = await requestConversationFollower(
-          follower.host,
-          "thread-follower-compact-thread",
-          { conversationId: "thread" },
-          { hostId: "local", targetClientId: ownerId ?? undefined },
-        );
+        const result = await follower.host.requestThreadFollower({
+          hostId: "local",
+          targetClientId: ownerId ?? undefined,
+          request: {
+            method: "thread-follower-compact-thread",
+            params: { conversationId: "thread" },
+          },
+        });
         expect(result).toMatchObject({
           resultType: "success",
           handledByClientId: ownerId,

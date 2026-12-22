@@ -60,19 +60,6 @@ export function homeScopeRowNamesProject(scope: HomeScope, projectId: string | n
   return homeScopeSingleProjectId(scope) !== projectId;
 }
 
-/**
- * The place the window is in when Home's scope leaves it out: the sidebar still shows where the
- * person is, so the chat on screen keeps a row and a Project Scene keeps its Project, until they
- * move on. Null when Home already shows it.
- */
-export function resolveHomeScopeVisit(
-  scope: HomeScope,
-  location: { readonly projectId: string | null; readonly inPlace: boolean },
-): { readonly member: HomeScopeMember } | null {
-  if (!location.inPlace || homeScopeIncludes(scope, location.projectId)) return null;
-  return { member: location.projectId };
-}
-
 export const HOME_SCOPE_MENU_ACTION_IDS = {
   only: "homeScope.only",
   show: "homeScope.show",
