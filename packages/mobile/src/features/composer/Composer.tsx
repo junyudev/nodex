@@ -60,6 +60,7 @@ export const Composer = ({
   draftKey: composerKey,
   placeholder,
   chips,
+  chipsPinned = false,
   choices,
   canSend = true,
   sending = false,
@@ -76,6 +77,8 @@ export const Composer = ({
   readonly placeholder: string;
   /** Pickers beside the attach control; they say where this goes. */
   readonly chips?: ReactNode;
+  /** Keeps the chips in view at rest, while one holds a choice the next message will carry. */
+  readonly chipsPinned?: boolean;
   /**
    * One of the chips opened into what it offers, such as a model's efforts. While present it has
    * the whole line beside send, so the choices are not crowded by controls that can wait.
@@ -127,7 +130,7 @@ export const Composer = ({
   const { ready } = control;
   const stopping = control.kind === "stop";
   const stopReason = control.kind === "stop" ? control.unavailableReason : null;
-  const open = attaching || (chips !== undefined && (focused || hasContent));
+  const open = attaching || (chips !== undefined && (focused || hasContent || chipsPinned));
 
   const addImages = async (pick: () => Promise<readonly LocalImage[]>) => {
     setAttaching(false);

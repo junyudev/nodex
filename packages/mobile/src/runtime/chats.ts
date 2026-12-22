@@ -7,7 +7,12 @@ import * as RcMap from "effect/RcMap";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { reconcileOutbox, type ChatOutboxEntry, type ChatOutboxStatus } from "./chat-outbox";
+import {
+  reconcileOutbox,
+  type ChatAgentChange,
+  type ChatOutboxEntry,
+  type ChatOutboxStatus,
+} from "./chat-outbox";
 import { Connection } from "./connection";
 import { Files, imageUpload } from "./files";
 import { Lists } from "./lists";
@@ -346,9 +351,7 @@ export const makeChats = Effect.gen(function* () {
                     text: entry.text,
                     fileRefs,
                     delivery: entry.delivery,
-                    ...(entry.reasoningEffort === null
-                      ? {}
-                      : { reasoningEffort: entry.reasoningEffort }),
+                    ...entry.agentChange,
                   },
                   () => {
                     dispatched = true;
@@ -459,8 +462,7 @@ export const makeChats = Effect.gen(function* () {
         text: string,
         images: readonly LocalImage[],
         delivery: "queue" | "steer",
-        /** The effort the chat reasons at from this message on; null keeps the chat's own. */
-        reasoningEffort: string | null = null,
+        agentChange: ChatAgentChange = {},
       ) {
         if (!hostId || !isActiveHost()) return false;
         const entry: PendingMessage = {
@@ -468,7 +470,7 @@ export const makeChats = Effect.gen(function* () {
           text,
           images,
           delivery,
-          reasoningEffort,
+          agentChange,
           status: { kind: "sending" },
           upload: imageUpload(images),
         };
@@ -476,11 +478,18 @@ export const makeChats = Effect.gen(function* () {
         yield* deliver(hostId, entry);
         return true;
       }),
-      retrySend: Effect.fnUntraced(function* (messageId: string) {
+      retrySend: Effect.fnUntraced(function* (messageId: string, agentChange?: ChatAgentChange) {
         if (!hostId || !isActiveHost()) return;
-        const entry = outbox.find((candidate) => candidate.messageId === messageId);
-        if (entry?.status.kind !== "failed") return;
-        setDeliveryStatus(messageId, { kind: "sending" });
+        const failed = outbox.find((candidate) => candidate.messageId === messageId);
+        if (failed?.status.kind !== "failed") return;
+        // A message its host may hold already is only ever repeated as it was. One that never
+        // arrived takes the chat's present choice, so a refused model can be changed and retried.
+        const entry = agentChange && !failed.status.unknown ? { ...failed, agentChange } : failed;
+        updateOutbox(
+          outbox.map((candidate) =>
+            candidate === failed ? { ...entry, status: { kind: "sending" } } : candidate,
+          ),
+        );
         yield* deliver(hostId, entry);
       }),
       deleteSend: (messageId: string) =>

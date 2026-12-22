@@ -17,6 +17,7 @@ import {
 } from "./transcript-projection";
 
 const projectRuntimeItem = runtimeItemProjector("posix");
+import type { MobileProviders } from "./agent-model";
 import { parseAttachmentRef } from "./files";
 
 const at = "2026-11-04T12:00:00.000Z";
@@ -60,6 +61,7 @@ const snapshot = (items: ChatItem[]): ChatSnapshot => ({
     requests: [],
     agentLabel: null,
     agent: null,
+    agentSwitch: null,
     sendBlockedReason: null,
     stopBlockedReason: null,
     archived: false,
@@ -838,6 +840,34 @@ describe("pending requests", () => {
       ),
     ).toEqual([]);
   });
+});
+
+test("says which model a chat continued on, by the name its Agent gives it", () => {
+  const handoff = {
+    ...base,
+    type: "handoff",
+    toProviderInstanceId: "claudeAgent",
+    toModel: "claude-opus-5-6",
+    strategy: "full_thread_summary",
+  };
+  const providers = [
+    {
+      instanceId: "claudeAgent",
+      models: [{ slug: "claude-opus-5-6", name: "Claude Opus 5.6" }],
+    },
+  ] as unknown as MobileProviders;
+  const read = (change: object) =>
+    projectRuntimeItem(
+      "chat",
+      { ...handoff, ...change } as unknown as AgentTurnItem,
+      undefined,
+      undefined,
+      { providers },
+    );
+  expect(read({})).toMatchObject({ kind: "notice", text: "Context handoff to Claude Opus 5.6" });
+  // A model its Agent no longer lists keeps the name the chat recorded.
+  expect(read({ toModel: "retired" })).toMatchObject({ text: "Context handoff to retired" });
+  expect(read({ status: "failed" })).toMatchObject({ tone: "danger" });
 });
 
 describe("what the transcript leaves out", () => {

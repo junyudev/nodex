@@ -31,7 +31,9 @@ import {
 } from "../MemberMessages";
 import {
   agentRuntimeProviderFixture,
+  agentRuntimeRow,
   agentRuntimeSnapshotFixture,
+  type AgentRuntimeSnapshotOverrides,
 } from "../../shared/testing/agent-runtime-snapshot";
 import { createUuidV7, createUuidV7FromTimestamp } from "../../shared/uuid-v7";
 import { makeMobileChatCommands } from "./chat-commands";
@@ -505,9 +507,6 @@ describe("rpc", () => {
     "changes only an offered, different effort on a message, preserving the chat's other options",
     () =>
       Effect.gen(function* () {
-        const sent: unknown[] = [];
-        let reads = 0;
-        let alreadyAccepted = false;
         const selection = {
           instanceId: "codex",
           model: "model",
@@ -516,37 +515,9 @@ describe("rpc", () => {
             { id: "futureOption", value: true },
           ],
         };
-        const commands = yield* makeMobileChatCommands({
-          agentChoice: () => Effect.die("Send uses the chat's Agent"),
-        }).pipe(
-          Effect.provideService(AgentRuntimeApplication, {
-            catalog: () => Effect.succeed([provider]),
-            read: () =>
-              Effect.sync(() => {
-                reads++;
-                return {
-                  snapshot: agentRuntimeSnapshotFixture({ thread: { modelSelection: selection } }),
-                };
-              }),
-          } as unknown as AgentRuntimeApplication["Service"]),
-          Effect.provideService(MemberMessages, {
-            send: (
-              input: HostedChatMessageInput,
-              effort: Parameters<MemberMessages["Service"]["send"]>[1],
-            ) =>
-              Effect.gen(function* () {
-                if (alreadyAccepted) return;
-                const modelSelection = effort
-                  ? yield* effort.resolve({ sessionId: "chat", threadId: "thread" })
-                  : undefined;
-                sent.push({
-                  ...input,
-                  message: { ...input.message, ...(modelSelection ? { modelSelection } : {}) },
-                });
-              }),
-          } as unknown as MemberMessages["Service"]),
-          Effect.provideService(ProjectWorkspace, {} as ProjectWorkspace["Service"]),
-        );
+        const { commands, sent, host } = yield* phoneSends({
+          thread: { modelSelection: selection },
+        });
         for (const delivery of ["queue", "steer"] as const) {
           for (const effort of ["high", "medium", "unoffered", null, undefined]) {
             const input = {
@@ -579,8 +550,8 @@ describe("rpc", () => {
             });
           }
         }
-        expect(reads).toBe(6); // Null and absent keep the existing send path, with no extra Runtime read.
-        alreadyAccepted = true;
+        expect(host.reads).toBe(6); // Null and absent keep the existing send path, with no extra Runtime read.
+        host.alreadyAccepted = true;
         yield* commands.handlers["chat.send"]({
           sessionId: "chat",
           messageId: "message",
@@ -589,9 +560,150 @@ describe("rpc", () => {
           delivery: "steer",
           reasoningEffort: "high",
         });
-        expect(reads).toBe(6);
+        expect(host.reads).toBe(6);
       }),
   );
+
+  it.effect("moves a chat to another model by the rules of the desktop's model menu", () =>
+    Effect.gen(function* () {
+      const speeds = (...tiers: string[]) => ({
+        type: "select" as const,
+        id: "serviceTier",
+        label: "Speed",
+        options: tiers.map((id) => ({ id, label: id })),
+      });
+      const [effort] = provider.models[0]!.capabilities!.optionDescriptors!;
+      const model = (slug: string, ...optionDescriptors: NonNullable<typeof effort>[]) => ({
+        slug,
+        name: slug,
+        isCustom: false,
+        capabilities: { optionDescriptors },
+      });
+      const codex = agentRuntimeProviderFixture({
+        models: [
+          model("model", effort!, speeds("default", "fast", "ultrafast")),
+          model("fast", effort!, speeds("default", "fast")),
+          model("plain"),
+          { ...model("off"), policy: { on: false, switchOn: false, spendsCredit: false } },
+        ],
+      });
+      const claude = agentRuntimeProviderFixture({
+        instanceId: "claude",
+        driver: "claudeAgent",
+        displayName: "Claude",
+        models: [{ ...model("opus", effort!), creditMultiplier: 2 }],
+      });
+      const current = {
+        instanceId: "codex",
+        model: "model",
+        options: [
+          { id: "serviceTier", value: "ultrafast" },
+          { id: "reasoningEffort", value: "high" },
+          { id: "futureOption", value: true },
+        ],
+      };
+      const move = Effect.fnUntraced(function* (
+        providerInstanceId: string,
+        slug: string,
+        reasoningEffort: string | null = null,
+        snapshot: AgentRuntimeSnapshotOverrides = {},
+        providers = [codex, claude],
+      ) {
+        const { commands, sent } = yield* phoneSends(
+          { ...snapshot, thread: { modelSelection: current } },
+          providers,
+        );
+        yield* commands.handlers["chat.send"]({
+          sessionId: "chat",
+          messageId: "message",
+          text: "Continue",
+          fileRefs: [],
+          delivery: "steer",
+          agent: { providerInstanceId, model: slug, reasoningEffort },
+        });
+        return (sent[0] as { message: { modelSelection?: unknown } }).message.modelSelection;
+      });
+
+      // The same Agent keeps what the model also offers; a speed it lacks falls to the next below.
+      expect(yield* move("codex", "fast")).toEqual({
+        instanceId: "codex",
+        model: "fast",
+        options: [
+          { id: "reasoningEffort", value: "high" },
+          { id: "serviceTier", value: "fast" },
+        ],
+      });
+      expect(yield* move("codex", "plain", "high")).toEqual({
+        instanceId: "codex",
+        model: "plain",
+        options: [{ id: "serviceTier", value: "default" }],
+      });
+      // Another Agent starts from its own defaults, at the rate its model was turned on for.
+      expect(yield* move("claude", "opus", "medium")).toEqual({
+        instanceId: "claude",
+        model: "opus",
+        options: [{ id: "reasoningEffort", value: "medium" }],
+        maxCreditMultiplier: 2,
+      });
+      // A desktop may have moved the chat there first; only the effort is left to change.
+      expect(yield* move("codex", "model")).toBeUndefined();
+      expect(yield* move("codex", "model", "medium")).toMatchObject({
+        model: "model",
+        options: expect.arrayContaining([{ id: "reasoningEffort", value: "medium" }]),
+      });
+
+      const working = { projection: { runs: [agentRuntimeRow("runs", { status: "starting" })] } };
+      const locked = [{ ...codex, requiresNewThreadForModelChange: true }, claude];
+      for (const [refused, message] of [
+        [move("claude", "opus", null, working), "Wait for the current reply to start"],
+        [move("codex", "fast", null, {}, locked), "keeps its model for the whole chat"],
+        [move("codex", "off"), "off on Codex is off in Settings"],
+        [move("codex", "gone"), "The selected model is unavailable"],
+      ] as const)
+        expect(yield* Effect.flip(refused)).toMatchObject({
+          code: "rejected",
+          retryable: false,
+          message: expect.stringContaining(message),
+        });
+    }),
+  );
+
+  /** Phone sends to one Runtime chat, with the message each would have delivered. */
+  const phoneSends = (snapshot: AgentRuntimeSnapshotOverrides, providers = [provider]) =>
+    Effect.gen(function* () {
+      const sent: unknown[] = [];
+      const host = { reads: 0, alreadyAccepted: false };
+      const commands = yield* makeMobileChatCommands({
+        agentChoice: () => Effect.die("Send uses the chat's Agent"),
+      }).pipe(
+        Effect.provideService(AgentRuntimeApplication, {
+          catalog: () => Effect.succeed(providers),
+          read: () =>
+            Effect.sync(() => {
+              host.reads++;
+              return { snapshot: agentRuntimeSnapshotFixture(snapshot) };
+            }),
+        } as unknown as AgentRuntimeApplication["Service"]),
+        Effect.provideService(MemberMessages, {
+          send: (
+            input: HostedChatMessageInput,
+            selection: Parameters<MemberMessages["Service"]["send"]>[1],
+          ) =>
+            Effect.gen(function* () {
+              if (host.alreadyAccepted) return;
+              const modelSelection = selection
+                ? yield* selection.resolve({ sessionId: "chat", threadId: "thread" })
+                : undefined;
+              sent.push({
+                ...input,
+                message: { ...input.message, ...(modelSelection ? { modelSelection } : {}) },
+              });
+            }),
+        } as unknown as MemberMessages["Service"]),
+        Effect.provideService(ProjectWorkspace, {} as ProjectWorkspace["Service"]),
+      );
+      return { commands, sent, host };
+    });
 
   const provider = agentRuntimeProviderFixture({
     models: [

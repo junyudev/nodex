@@ -580,6 +580,15 @@ export const ChatStartSchema = z.looseObject({
 });
 export type ChatStart = z.infer<typeof ChatStartSchema>;
 
+/** How far a chat's next message may take it: null where it can go, otherwise why it cannot. */
+export const ChatAgentSwitchSchema = z.looseObject({
+  /** To another Agent, which receives the conversation so far. */
+  otherAgentReason: z.string().nullable(),
+  /** To another model of the chat's own Agent. */
+  otherModelReason: z.string().nullable(),
+});
+export type ChatAgentSwitch = z.infer<typeof ChatAgentSwitchSchema>;
+
 export const ChatStateSchema = z.looseObject({
   status: ChatStatusSchema,
   activeRunId: z.string().nullable(),
@@ -591,6 +600,8 @@ export const ChatStateSchema = z.looseObject({
    * so a chat nobody chose an effort for reports its model's own.
    */
   agent: AgentChoiceSchema.nullable().default(null),
+  /** Null when its host does not take a model for a chat it already runs. */
+  agentSwitch: ChatAgentSwitchSchema.nullable().default(null),
   /** Null when this phone can send; otherwise why it cannot. */
   sendBlockedReason: z.string().nullable(),
   /**

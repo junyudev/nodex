@@ -260,12 +260,22 @@ reviews and blocked reports still need their own decision. See [Settle](./inbox-
   ends first, the stop succeeds without affecting the next Run. In a team
   Space, Core lets the Member who asked for the Run, the chat's owner and the Space Owners. Anyone
   else sees Stop unavailable, and tapping it says why.
-- Where a chat's model offers a choice, its Composer names the reasoning effort in force. The chip
-  opens into the model's efforts in place, without leaving the words, and the one chosen applies
-  from the chat's next message on. A message that waits behind a Run brings its effort when its own
-  Run starts; one that redirects a Run changes that Run's effort where its Agent can, which
-  restarts its thinking, and otherwise changes it from the next Run. The model stays the chat's
-  own. An effort changed on the desktop shows here as well.
+- A chat's Composer names the model and the reasoning effort its next message runs on, and each can
+  be changed from there. The model's chip lists every Agent's models, and another Agent continues
+  the same chat, as on the desktop. Where the model offers a choice of effort, the effort's chip
+  opens into it in place, without leaving the words.
+- A model or effort chosen on the phone applies from the chat's next message on. It stays chosen
+  until the chat runs on it, and one changed on the desktop shows here as well. The effort in force
+  follows to another model of the same Agent that offers it, as do the options and speed the model
+  also offers. Another Agent starts at its model's own effort, and the transcript says where the
+  chat continued on it.
+- A message that waits behind a Run brings its model and effort when its own Run starts. One that
+  redirects a Run continues that Run on the chosen model, or changes its effort where its Agent can,
+  which restarts its thinking; otherwise the effort changes from the next Run.
+- Models the chat cannot move to now stay listed and say why, by the same rules as the desktop's
+  model menu. See [Changing Agent in a chat](./agent-runtime-behavior.md#changing-agent-in-a-chat).
+  A message whose model its host refuses is not sent and gives the reason. Retry then uses the model
+  chosen since.
 - A chat you may manage offers `Archive` in its header and `Undo` afterwards. An archived chat says
   “Restore this chat to continue it.” in place of the Composer, with `Restore` for those who may.
 - A connected conversation only its desktop owner can continue is readable, and says so in place of

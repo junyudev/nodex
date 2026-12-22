@@ -21,6 +21,7 @@ import { SuggestionScreen } from "../features/inbox/Suggestion";
 import { PairScreen } from "../features/pair/PairScreen";
 import {
   AgentPickerScreen,
+  ChatModelPickerScreen,
   ProjectPickerScreen,
   ScopePickerScreen,
 } from "../features/pickers/PickerScreens";
@@ -183,6 +184,11 @@ export const RootNavigator = () => {
             <Stack.Screen name="ScopePicker" component={ScopePickerScreen} options={SHEET} />
             <Stack.Screen name="ProjectPicker" component={ProjectPickerScreen} options={SHEET} />
             <Stack.Screen name="AgentPicker" component={AgentPickerScreen} options={SHEET} />
+            <Stack.Screen
+              name="ChatModelPicker"
+              component={ChatModelPickerScreen}
+              options={SHEET}
+            />
             <Stack.Screen name="Images" component={ImageViewerScreen} options={closableModal("")} />
             <Stack.Screen
               name="Settings"
