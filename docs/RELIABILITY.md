@@ -102,7 +102,9 @@ Turn with a server identity holding the message, or the message's queued Run onc
 the queue has read it. A chat's deliveries, follow-ups and stops run in the order
 made, so nothing overtakes a message still on its way. Route changes, component
 remounts, delayed progress from a prior attempt, and backend latency therefore
-cannot create an empty or duplicate transcript interval.
+cannot create an empty or duplicate transcript interval. Neither can the chat's own history:
+while it loads, or after it fails to, its loading or failure notice stands above the message
+and never in place of the transcript.
 
 Development builds may retain a fixed-capacity causal trace containing only
 semantic keys, hashed operation identities, owner/protocol/scope labels, reason

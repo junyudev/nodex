@@ -483,7 +483,9 @@ resulting answer batch follows the same admission rule.
 
 Sending never waits on the computer. A message the person sends leaves the composer at once,
 with its focus kept, and stands where it will live, in the person's own words, until the chat's own
-row for the same message appears. A message that starts a reply adds a turn with `Thinking` right
+row for the same message appears. That includes a chat whose history is still loading, such as
+one just opened after a restart: the message shows below the loading indicator, and earlier
+messages appear above it once they load. A message that starts a reply adds a turn with `Thinking` right
 away, and that status stays visible while its Agent starts. A steer appears at the end
 of the running Turn as an ordinary user bubble with a short fade, even while the opening
 message is still waiting for its Turn ID. Its client message identity carries it into the

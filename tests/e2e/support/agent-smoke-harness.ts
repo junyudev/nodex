@@ -457,36 +457,51 @@ export const sendAgentFollowUp = async (page: Page, prompt: string): Promise<voi
     await composer.fill(prompt);
     await expect(composer).toHaveText(prompt, { timeout: 1_000 });
   }).toPass();
-  await page.evaluate((expected) => {
-    const scope = window as typeof window & {
-      __followUpBlankFrames?: number;
-      __followUpFrame?: number;
-    };
+  // Each change of place, with when it happened, says where the message went on a failure.
+  const observer = await page.evaluateHandle((expected) => {
     const shows = (selector: string) =>
       Array.from(document.querySelectorAll<HTMLElement>(selector)).some(
         (element) => element.textContent?.replace(/\s+/gu, " ").includes(expected) === true,
       );
-    scope.__followUpBlankFrames = 0;
-    const sample = () => {
-      if (!shows("[data-codex-composer='true']") && !shows("[data-user-message-bubble='true']"))
-        scope.__followUpBlankFrames = (scope.__followUpBlankFrames ?? 0) + 1;
-      scope.__followUpFrame = requestAnimationFrame(sample);
+    const places = {
+      composer: "[data-codex-composer='true']",
+      queue: "[data-queued-follow-up-row]",
+      transcript: "[data-user-message-bubble='true']",
     };
-    scope.__followUpFrame = requestAnimationFrame(sample);
+    const startedAt = performance.now();
+    const timeline: { atMs: number; places: string; running: boolean }[] = [];
+    let blankFrames = 0;
+    let frame = 0;
+    const sample = () => {
+      const seen = Object.entries(places).flatMap(([name, selector]) =>
+        shows(selector) ? [name] : [],
+      );
+      if (seen.length === 0) blankFrames += 1;
+      const state = seen.join("+") || "nowhere";
+      const running = document.querySelector("button[aria-label='Stop']") !== null;
+      const last = timeline.at(-1);
+      if (last?.places !== state || last.running !== running)
+        timeline.push({ atMs: Math.round(performance.now() - startedAt), places: state, running });
+      frame = requestAnimationFrame(sample);
+    };
+    frame = requestAnimationFrame(sample);
+    return {
+      stop: () => {
+        cancelAnimationFrame(frame);
+        return { blankFrames, timeline };
+      },
+    };
   }, prompt);
   await page.getByRole("button", { name: "Send prompt" }).click();
   await expect(page.locator("[data-user-message-bubble='true']", { hasText: prompt })).toHaveCount(
     1,
   );
-  const blankFrames = await page.evaluate(() => {
-    const scope = window as typeof window & {
-      __followUpBlankFrames?: number;
-      __followUpFrame?: number;
-    };
-    if (scope.__followUpFrame !== undefined) cancelAnimationFrame(scope.__followUpFrame);
-    return scope.__followUpBlankFrames ?? 0;
-  });
-  expect(blankFrames, "frames showing the follow-up nowhere").toBe(0);
+  const { blankFrames, timeline } = await observer.evaluate((current) => current.stop());
+  await observer.dispose();
+  expect(
+    blankFrames,
+    `frames showing the follow-up nowhere; its places: ${JSON.stringify(timeline)}`,
+  ).toBe(0);
 };
 
 export const waitForFinalMarker = async (
