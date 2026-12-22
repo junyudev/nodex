@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawnSync, type SpawnSyncReturns } from "node:child_process";
 import {
   copyFileSync,
   existsSync,
@@ -131,25 +131,31 @@ const GRADLE_ATTEMPTS = 3;
 const GRADLE_REPOSITORY_FAILURE =
   /could not resolve |Could not (?:GET|HEAD|download) |was not found in any of the following sources/iu;
 
+/** How one Gradle run ended, with the errors it printed. */
+type GradleRun = Pick<SpawnSyncReturns<string>, "error" | "signal" | "status" | "stderr">;
+
+const gradlew = (args: readonly string[], cwd: string, env: NodeJS.ProcessEnv): GradleRun => {
+  const result = spawnSync("./gradlew", [...args], {
+    cwd,
+    encoding: "utf8",
+    env,
+    maxBuffer: 64 * 1024 * 1024,
+    stdio: ["inherit", "inherit", "pipe"],
+  });
+  process.stderr.write(result.stderr ?? "");
+  return result;
+};
+
 /**
- * Runs the project's Gradle wrapper. A plugin or dependency repository can drop for a moment,
- * so those failures run again and reuse what already downloaded. Any other failure is final.
+ * Completes a Gradle build. A plugin or dependency repository can drop for a moment, so those
+ * failures run again and reuse what already downloaded. Any other failure is final.
  */
-export function runGradle(
-  args: readonly string[],
-  cwd: string,
-  env: NodeJS.ProcessEnv,
+export function completeGradleBuild(
+  run: () => GradleRun,
   pause: (attempt: number) => void = pauseBeforeRetry,
 ): void {
   for (let attempt = 1; ; attempt += 1) {
-    const result = spawnSync("./gradlew", [...args], {
-      cwd,
-      encoding: "utf8",
-      env,
-      maxBuffer: 64 * 1024 * 1024,
-      stdio: ["inherit", "inherit", "pipe"],
-    });
-    process.stderr.write(result.stderr ?? "");
+    const result = run();
     if (result.error) throw result.error;
     if (result.status === 0) return;
     if (attempt >= GRADLE_ATTEMPTS || !GRADLE_REPOSITORY_FAILURE.test(result.stderr))
@@ -212,10 +218,12 @@ export function buildAndroidDistribution(options: MobileBuildOptions): MobileBui
     env: buildEnv,
   });
   // Phones that run Nodex Mobile are 64-bit Arm; one ABI keeps the download and the build small.
-  runGradle(
-    [":app:assembleRelease", "--no-daemon", "-PreactNativeArchitectures=arm64-v8a"],
-    join(mobile, "android"),
-    buildEnv,
+  completeGradleBuild(() =>
+    gradlew(
+      [":app:assembleRelease", "--no-daemon", "-PreactNativeArchitectures=arm64-v8a"],
+      join(mobile, "android"),
+      buildEnv,
+    ),
   );
   assertSourceIdentity(cwd, identity);
   const apk = join(mobile, "android/app/build/outputs/apk/release/app-release.apk");
