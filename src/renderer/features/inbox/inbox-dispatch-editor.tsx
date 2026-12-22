@@ -232,6 +232,17 @@ export function draftFromAction(
   }
 }
 
+/** The draft as its reader sent it, to be there again when the decision is refused. */
+export const draftAsSent = (
+  draft: InboxDispatchDraft,
+  action: InboxDispatchAction,
+  chat: InboxChat | null,
+): InboxDispatchDraft => ({
+  ...draft,
+  ...draftFromAction(action, draft.prompt),
+  chat: chat ?? draft.chat ?? null,
+});
+
 /**
  * A new decision still reviews the complete source group of the previous handoff. It starts
  * from the action as the row has it, including a model chosen there and the additions kept.

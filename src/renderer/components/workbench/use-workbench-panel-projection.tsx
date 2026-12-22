@@ -372,7 +372,7 @@ export function useWorkbenchPanelProjection({
       onSave: (nextTitle) =>
         void workspaceSessionCommands
           .rename(sideChatSessionId, { title: nextTitle.trim() })
-          .then((renamed) => {
+          .then(({ value: renamed }) => {
             // A side chat stays out of the chat lists, so only its own detail is updated.
             queryClient.setQueryData(queryKeys.projectSessions.detail(renamed.id), renamed);
             onUpdateSessionViewTab(tabId, { title: renamed.displayTitle });

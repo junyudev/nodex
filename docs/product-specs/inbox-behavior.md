@@ -225,6 +225,8 @@ hydrate only after the bounded fact window is selected.
   cancelling the rewrite it was added to, goes to Trash. It stays in the
   Library if it changed or came into use anywhere since it was imported. A
   message's own images are never trashed by a rewrite that drops them.
+- A message joins the stream with the click that sends it. One that could not be
+  saved leaves the stream and can be retried.
 - Drafts, with their images, belong to the current Profile, Inbox and window.
   Submitting preserves a recoverable capture before clearing that draft, so a
   failed earlier send never overwrites the next message. Retrying the same
@@ -378,8 +380,14 @@ A message's own time appears beneath its checkbox and star, on the bubble's
 side, after the pointer rests on the message for about a second, without moving
 anything; a star never moves it. Once it shows, the time is also a link to the
 message's Page: choosing it opens the Page, as `Open page` on the message text
-does. It is named by the time it reads. Hidden, it cannot be chosen. A message never
-simply vanishes: once decided, its card first says where it went, in its own
+does. It is named by the time it reads. Hidden, it cannot be chosen.
+
+Everything the reader does to a row shows with the click: a decision, a snooze, a settle, a
+star, a change of kind, a deletion and the Undo of any of them. When Nodex cannot carry one
+out, that row comes back as it was with an error, and the others keep their decisions. A Turn
+the reader answers keeps its place until Nodex has taken the answer.
+
+A message never simply vanishes: once decided, its card first says where it went, in its own
 place: `Starting a chat in <Project>` or `Sending to “<chat>”` with
 `Open chat`, `Moved to <Project>`, `Added to Todo`, `Saved to Notes`, or `Done`. A chat started
 with a place to choose adds `Worktree` or `Local`, as its confirmation fixed it. It folds out of

@@ -12,6 +12,7 @@ import { useCodexAppServerControl } from "@/features/local-conversation/local-co
 import { useNativeConversationHistoryAdapter } from "@/features/local-conversation/native-conversation-history-adapter";
 import type { ConversationProviderPresentation } from "@/features/local-conversation/thread-stage-types";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import type { MotionValue } from "motion/react";
 import {
   ConnectedThreadComposerDock,
@@ -36,7 +37,7 @@ import { NO_HEARTBEATS } from "@/features/local-conversation/projection/thread-s
 import { useAgentInstances } from "@/features/local-conversation/use-agent-instances";
 import { useNewChatExecutionDraft } from "@/features/local-conversation/use-new-chat-execution-draft";
 import { useUnstartedChatProject } from "@/features/local-conversation/use-unstarted-chat-project";
-import { moveChatToProject } from "@/lib/chat-project-move";
+import { moveChatToProject, moveRuntimeChat } from "@/lib/workspace-chat-actions";
 import { requestComposerFocus } from "@/lib/composer-draft-intents";
 import type { OpenProjectCreateDialog } from "./project-edit-dialog";
 import { useWorkbenchWindowOwner } from "@/lib/use-workbench-window-state";
@@ -638,17 +639,16 @@ type ConnectedSessionThreadProps = Omit<
 function ConnectedRuntimeSessionThread(props: ConnectedSessionThreadProps) {
   const instanceSettings = useAgentInstances();
   const windowOwner = useWorkbenchWindowOwner();
-  const { session, onRefreshProjectSessions } = props;
+  const { session } = props;
+  const queryClient = useQueryClient();
   const chatProject = useUnstartedChatProject({
     sessionId: session.id,
     projectId: session.projectId,
-    move: (projectId) =>
-      moveChatToProject({
-        sessionId: session.id,
-        from: session.projectId,
-        to: projectId,
-        refresh: onRefreshProjectSessions,
-      }),
+    move: async (projectId) => {
+      await moveChatToProject(queryClient, session.id, projectId, () =>
+        moveRuntimeChat(session.id, projectId),
+      );
+    },
   });
   // The Project Agent Dock shows its own Project's chats, so a chat there stays in it.
   const projectChoice: ChatProjectChoice = {

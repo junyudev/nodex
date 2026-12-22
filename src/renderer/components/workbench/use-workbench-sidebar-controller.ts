@@ -8,7 +8,7 @@ import { runWithCleanup } from "@/lib/run-with-cleanup";
 import { useCallback, useEffect, useRef, type MouseEvent as ReactMouseEvent } from "react";
 import type { QueryClient } from "@tanstack/react-query";
 import { ensureFreshDatabaseViewBoard } from "@/lib/board-store";
-import { listAvailableFileLinkOpeners, openFileLink } from "@/lib/file-system-operations";
+import { openFileLink } from "@/lib/file-system-operations";
 import { listWorktreeEnvironmentConfigsForWorkspace } from "@/lib/managed-worktree-runtime";
 import {
   cancelPendingWorktree,
@@ -16,14 +16,29 @@ import {
   setPendingWorktreePinned,
 } from "@/lib/pending-worktree-runtime";
 import {
-  listAllSidebarSections,
-  readSidebarSectionItemPlacement,
+  readSessionSidebarPlacements,
+  SIDEBAR_SECTIONS_QUERY_KEY,
 } from "@/lib/sidebar-sections-api";
+import {
+  archiveChat,
+  moveChatToProject,
+  moveChatToSection,
+  moveRuntimeChat,
+  setChatPinned,
+  setChatUnread,
+  unarchiveChat,
+} from "@/lib/workspace-chat-actions";
+import {
+  createSection,
+  readSectionPlaces,
+  readShownSections,
+} from "@/lib/workspace-section-actions";
+import { readPresentedChat } from "@/lib/project-session-query-cache";
 import {
   archiveWorkbenchThread,
   moveWorkbenchSidebarThread,
 } from "@/lib/workbench-shell-operations";
-import { unarchiveChat } from "@/lib/workbench-settings-runtime";
+import { unarchiveChat as unarchiveNativeChat } from "@/lib/workbench-settings-runtime";
 import { buildSessionDeepLink } from "@/lib/page-deeplink";
 import { documentSessionRegistry } from "@/lib/document-session-registry";
 import {
@@ -79,12 +94,9 @@ import type { ProjectSessionForkTarget } from "../../../shared/types";
 import {
   isCodexSidebarThreadContainerId,
   readCodexSidebarThreadContainerLocation,
-  type CodexSidebarThreadMoveInput,
   type CodexSidebarThreadMovePlacement,
-  type CodexSidebarThreadMoveSuccess,
 } from "../../../shared/codex-sidebar-thread-move";
 import { RenameChatDialog } from "./rename-chat-dialog";
-import { SIDEBAR_SECTIONS_QUERY_KEY } from "./sidebar-custom-sections";
 import { SidebarSectionNameDialog } from "./sidebar-section-name-dialog";
 import type { SidebarThreadDropCommit, SidebarThreadDropRequest } from "./sidebar-thread-reorder";
 import { copySessionConversationMarkdown } from "@/lib/session-conversation-markdown";
@@ -97,20 +109,18 @@ import {
   type SessionExecutionLocation,
 } from "@/lib/session-execution";
 import { threadExecutionLocationQueryOptions } from "@/lib/use-session-execution";
-import { gitRepositoryIdentityQueryOptions } from "@/lib/query-options";
+import {
+  fileLinkOpenersQueryOptions,
+  gitRepositoryIdentityQueryOptions,
+} from "@/lib/query-options";
 import { sessionForkDestinations } from "@/lib/session-fork";
 import { agentRuntimeRuntime } from "@/lib/agent-runtime-runtime";
-import { moveChatToProject } from "@/lib/chat-project-move";
 import { readFileLinkOpener } from "@/lib/file-link-opener-settings";
 import { FILE_LINK_OPENER_ICON_URLS } from "@/lib/file-link-opener-icons";
 import {
   FILE_LINK_OPENER_LABEL_MESSAGES,
   FILE_LINK_OPENER_OPTIONS,
 } from "../../../shared/file-link-openers";
-import {
-  workspaceSessionCommands,
-  workspaceSidebarCommands,
-} from "@/lib/workspace-catalog-commands";
 import { isCodexAgentBackendBinding } from "../../../shared/agent-backend";
 import { resolveSidebarThreadMutationAuthority } from "./sidebar-thread-backend-routing";
 import { moveSidebarSession, resolveSidebarDropSession } from "./sidebar-session-drop";
@@ -163,6 +173,22 @@ interface WorkbenchSidebarControllerInput {
   readonly onOpenProjectSessionInNewWindow?: (session: ProjectSession) => Promise<void>;
 }
 
+/** How long a chat's menu waits for a read that hovering the chat did not finish. */
+const CONTEXT_MENU_READ_MS = 100;
+
+function settledWithin<Value>(read: Promise<Value>, ms: number): Promise<Value | null> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(null), ms);
+    void read.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      () => resolve(null),
+    );
+  });
+}
+
 function listSessionDbViewTargets(
   session: ProjectSession,
 ): Array<{ projectId: string; databaseViewId: string }> {
@@ -179,6 +205,33 @@ function listSessionDbViewTargets(
     });
   }
   return [...targets.values()];
+}
+
+function reportReopenError(): void {
+  toast.danger(
+    getIntl().formatMessage({
+      id: "workbench.useWorkbenchSidebarController.reopenFailed",
+      defaultMessage: "Failed to reopen chat",
+    }),
+  );
+}
+
+function reportWakeError(): void {
+  toast.danger(
+    getIntl().formatMessage({
+      id: "workbench.useWorkbenchSidebarController.wakeFailed",
+      defaultMessage: "Failed to wake chat",
+    }),
+  );
+}
+
+function reportChatMoveError(): void {
+  toast.danger(
+    getIntl().formatMessage({
+      id: "workbench.useWorkbenchSidebarController.moveFailed",
+      defaultMessage: "Couldn’t move chat",
+    }),
+  );
 }
 
 function reportChatPinError(pin: boolean): void {
@@ -237,6 +290,15 @@ export function useWorkbenchSidebarController({
     finishContextMenu,
   } = sidebarState;
   const { refresh: refreshSidebarThreadSnapshot, setPinned: setSidebarThreadPinned } = sidebarSync;
+  const knownSessionOf = useCallback(
+    (item: CodexSidebarThreadItem) =>
+      knownSessions.find((candidate) =>
+        item.sessionId
+          ? candidate.id === item.sessionId
+          : candidate.thread?.threadId === item.threadId,
+      ) ?? null,
+    [knownSessions],
+  );
   // A shown chat that moves into a Project opens that Project, as selecting it there would.
   const shownChatId = catalog.active?.domain.id ?? null;
   const shownChatProjectId = catalog.active?.domain.projectId ?? null;
@@ -263,39 +325,6 @@ export function useWorkbenchSidebarController({
     [catalog, sidebarCollections],
   );
 
-  const moveSidebarThreadInputForSidebar = useCallback(
-    async (initialInput: CodexSidebarThreadMoveInput) => {
-      const submitMove = async (
-        moveInput: CodexSidebarThreadMoveInput,
-      ): Promise<CodexSidebarThreadMoveSuccess | null> => {
-        try {
-          const result = await moveWorkbenchSidebarThread(moveInput);
-          const scopeIds = new Set([result.source.projectId, result.destination.projectId]);
-          await Promise.all(
-            [...scopeIds].map(async (projectId) => {
-              await Promise.all([
-                catalog.refreshThrough(projectId, result.projectionRevision),
-                sidebarCollections.refreshThrough(projectId, result.projectionRevision),
-              ]);
-            }),
-          );
-          return result;
-        } catch {
-          toast.danger(
-            getIntl().formatMessage({
-              id: "workbench.useWorkbenchSidebarController.moveFailed",
-              defaultMessage: "Couldn’t move chat",
-            }),
-          );
-          return null;
-        }
-      };
-
-      return await submitMove(initialInput);
-    },
-    [catalog, sidebarCollections],
-  );
-
   const moveNativeSidebarThreadForSidebar = useCallback(
     async (drop: SidebarThreadDropRequest): Promise<SidebarThreadDropCommit | null> => {
       if (
@@ -314,21 +343,19 @@ export function useWorkbenchSidebarController({
             : drop.beforeThreadId === null
               ? { beforeThreadId: null }
               : { beforeThreadId: drop.beforeThreadId };
-      const result = await moveSidebarThreadInputForSidebar({
+      const result = await moveWorkbenchSidebarThread({
         hostId: "local",
         threadId: drop.threadId,
         sourceContainerId: drop.sourceContainerId,
         targetContainerId: drop.targetContainerId,
         ...placement,
       });
-      return result === null
-        ? null
-        : {
-            operationId: result.operationId,
-            projectionRevision: result.projectionRevision,
-          };
+      return {
+        operationId: result.operationId,
+        projectionRevision: result.projectionRevision,
+      };
     },
-    [moveSidebarThreadInputForSidebar],
+    [],
   );
 
   const moveSidebarThreadForSidebar = useCallback(
@@ -367,13 +394,6 @@ export function useWorkbenchSidebarController({
     ],
   );
 
-  const mergeSessionInState = useCallback(
-    (session: ProjectSessionDomain) => {
-      catalog.seed(session);
-    },
-    [catalog],
-  );
-
   const warmProjectSessionDbViewBoards = useCallback(
     (session: ProjectSessionDomain | ProjectSession) => {
       const projected =
@@ -389,15 +409,63 @@ export function useWorkbenchSidebarController({
     [catalog],
   );
 
+  /** Native location is Core metadata; Runtime location is read once from its execution owner. */
+  const readSessionLocation = useCallback(
+    async (session: ProjectSessionDomain): Promise<SessionExecutionLocation | null> => {
+      const execution = resolveSessionExecution(session);
+      if (execution.kind !== "runtime") return resolveSessionExecutionLocation(execution, null);
+      // A hosted chat runs where its Space host keeps it, which this computer cannot read.
+      if (isHostedChat()) return null;
+      try {
+        return runtimeExecutionLocation(
+          await queryClient.fetchQuery(threadExecutionLocationQueryOptions(execution.rootThreadId)),
+        );
+      } catch {
+        return null;
+      }
+    },
+    [queryClient],
+  );
+
+  /** What a chat's menu says about where it runs and is filed, read ahead of the click and kept. */
+  const readSessionMenuFacts = useCallback(
+    async (session: ProjectSessionDomain) => {
+      // A chat that has settled out of its Section's list is still filed there.
+      const listedIn = readPresentedChat(queryClient, session.id)?.sectionId;
+      const [availableOpeners, location, sectionId] = await Promise.all([
+        queryClient
+          .ensureQueryData({ ...fileLinkOpenersQueryOptions(), revalidateIfStale: true })
+          .catch(() => []),
+        readSessionLocation(session),
+        listedIn === undefined
+          ? readSessionSidebarPlacements([session.id]).then(
+              ([placement]) => placement?.sectionId ?? null,
+              () => null,
+            )
+          : listedIn,
+      ]);
+      const repository =
+        resolveSessionExecution(session).kind === "runtime" && location?.cwd
+          ? await queryClient
+              .ensureQueryData({
+                ...gitRepositoryIdentityQueryOptions(location.cwd),
+                revalidateIfStale: true,
+              })
+              .catch(() => null)
+          : null;
+      return { availableOpeners, location, repository, sectionId };
+    },
+    [queryClient, readSessionLocation],
+  );
+
   const prefetchSidebarSession = useCallback(
     (item: CodexSidebarThreadItem) => {
       if (item.disabled) return;
 
-      const session = item.sessionId
-        ? (knownSessions.find((candidate) => candidate.id === item.sessionId) ?? null)
-        : (knownSessions.find((candidate) => candidate.thread?.threadId === item.threadId) ?? null);
+      const session = knownSessionOf(item);
       const sessionId = item.sessionId ?? session?.id ?? null;
       if (!sessionId) return;
+      if (session) void readSessionMenuFacts(session);
       const runtimeThreadId = session?.executionRef?.threadId;
       if (runtimeThreadId)
         prefetchAgentRuntimeConversation({ sessionId, threadId: runtimeThreadId });
@@ -409,7 +477,7 @@ export function useWorkbenchSidebarController({
         })
         .catch(() => undefined);
     },
-    [catalog, knownSessions, warmProjectSessionDbViewBoards],
+    [catalog, knownSessionOf, readSessionMenuFacts, warmProjectSessionDbViewBoards],
   );
 
   useEffect(() => {
@@ -439,6 +507,26 @@ export function useWorkbenchSidebarController({
     [ensureProjectExpanded, workbenchWindow],
   );
 
+  /** Codex keeps the read state of its conversations too, for its other clients. */
+  const setSessionUnread = useCallback(
+    async (session: ProjectSessionDomain, unread: boolean): Promise<void> => {
+      const { thread } = session;
+      const codexThreadId =
+        thread && isCodexAgentBackendBinding(thread.backendBinding) ? thread.threadId : null;
+      await catalog.markUnread(
+        session,
+        unread,
+        codexThreadId === null
+          ? undefined
+          : () =>
+              unread
+                ? codexControl.markConversationAsUnread(codexThreadId)
+                : codexControl.markConversationAsRead(codexThreadId),
+      );
+    },
+    [catalog, codexControl],
+  );
+
   const selectSession = useCallback(
     (session: ProjectSessionDomain | ProjectSession, placement?: WorkbenchSessionPlacement) => {
       const catalogPresentation = catalog.findById(session.id);
@@ -456,87 +544,42 @@ export function useWorkbenchSidebarController({
         ensureProjectExpanded(targetSession.projectId);
       }
 
-      if (!targetSession.unread) return;
-      const thread = targetSession.thread;
-      if (thread && isCodexAgentBackendBinding(thread.backendBinding)) {
-        void codexControl.markConversationAsRead(thread.threadId).catch(() => undefined);
-        return;
-      }
-      void catalog
-        .markUnread(domainSession, false)
-        .then((updated) => {
-          if (!updated) return;
-          mergeSessionInState(updated);
-        })
-        .catch(() => undefined);
+      if (targetSession.unread) void setSessionUnread(targetSession, false).catch(() => undefined);
     },
-    [
-      catalog,
-      codexControl,
-      ensureProjectExpanded,
-      mergeSessionInState,
-      warmProjectSessionDbViewBoards,
-    ],
+    [catalog, ensureProjectExpanded, setSessionUnread, warmProjectSessionDbViewBoards],
   );
 
   const toggleSessionPin = useCallback(
     async (session: ProjectSessionDomain) => {
       const nextPinned = !session.pinned;
-      if (session.thread && isCodexAgentBackendBinding(session.thread.backendBinding)) {
-        try {
-          await setSidebarThreadPinned(session.thread.threadId, nextPinned);
-          const updatedSessions = await refreshProjectSessions(session.projectId);
-          const updatedSession = updatedSessions.find((candidate) => candidate.id === session.id);
-          if (updatedSession) mergeSessionInState(updatedSession);
-        } catch {
-          reportChatPinError(nextPinned);
-        }
-        return;
-      }
-
       try {
         await catalog.setPinned(session, nextPinned);
       } catch {
         reportChatPinError(nextPinned);
       }
     },
-    [catalog, mergeSessionInState, refreshProjectSessions, setSidebarThreadPinned],
+    [catalog],
   );
 
   const toggleSidebarThreadPinned = useCallback(
     async (item: CodexSidebarThreadItem) => {
       if (item.disabled) return;
       const nextPinned = !item.pinned;
-      const session = item.sessionId
-        ? (knownSessions.find((candidate) => candidate.id === item.sessionId) ?? null)
-        : null;
+      const sessionId = item.sessionId ?? knownSessionOf(item)?.id;
       try {
         if (item.kind === "pending-worktree") {
           if (!item.pendingWorktreeId) return;
           await setPendingWorktreePinned(item.hostId, item.pendingWorktreeId, nextPinned);
           return;
         }
-        const authority = resolveSidebarThreadMutationAuthority(item);
-        if (authority.kind === "unavailable") return;
-        if (authority.kind === "workspace") {
-          if (session) {
-            const updated = await catalog.setPinned(session, nextPinned);
-            if (updated) mergeSessionInState(updated);
-            return;
-          }
-          await workspaceSessionCommands.setPinned(authority.sessionId, { pinned: nextPinned });
-          return;
-        }
-        await setSidebarThreadPinned(item.threadId, nextPinned);
-        if (!session) return;
-        const refreshed = await refreshProjectSessions(session.projectId);
-        const updatedSession = refreshed.find((candidate) => candidate.id === session.id);
-        if (updatedSession) mergeSessionInState(updatedSession);
+        // Core pins the conversation along with its chat, whichever Agent runs it.
+        if (sessionId) await setChatPinned(queryClient, sessionId, nextPinned);
+        else await setSidebarThreadPinned(item.threadId, nextPinned);
       } catch {
         reportChatPinError(nextPinned);
       }
     },
-    [catalog, knownSessions, mergeSessionInState, refreshProjectSessions, setSidebarThreadPinned],
+    [knownSessionOf, queryClient, setSidebarThreadPinned],
   );
 
   const selectSessionAndFocus = useCallback(
@@ -566,9 +609,7 @@ export function useWorkbenchSidebarController({
         setPendingWorktreeClientThreadId(item.threadId);
         return;
       }
-      const existingSession = item.sessionId
-        ? (knownSessions.find((candidate) => candidate.id === item.sessionId) ?? null)
-        : (knownSessions.find((candidate) => candidate.thread?.threadId === item.threadId) ?? null);
+      const existingSession = knownSessionOf(item);
       if (existingSession) {
         selectSessionAndFocus(existingSession, focus);
         return;
@@ -602,7 +643,7 @@ export function useWorkbenchSidebarController({
     [
       catalog,
       holdPlace,
-      knownSessions,
+      knownSessionOf,
       selectSessionAndFocus,
       setAutomationsPath,
       setLocalEnvironmentSettingsInitial,
@@ -672,49 +713,75 @@ export function useWorkbenchSidebarController({
     [appHandle],
   );
 
-  const archiveSessionQuietly = async (session: ProjectSessionDomain): Promise<boolean> => {
+  /** Takes the reader back to the chat a refused change left, unless they have gone elsewhere. */
+  const returnToSession = useCallback(
+    (
+      session: ProjectSessionDomain,
+      movedTo: { sessionId: string } | { projectId: string | null },
+    ) => {
+      const { location } = workbenchWindow.read().windowState;
+      const stillThere =
+        "sessionId" in movedTo
+          ? location.kind === "session" && location.sessionId === movedTo.sessionId
+          : location.kind === "project" && location.projectId === movedTo.projectId;
+      if (stillThere) selectSessionAndFocus(session);
+    },
+    [selectSessionAndFocus, workbenchWindow],
+  );
+
+  /**
+   * Moves on from an open chat that is leaving every list, to the first chat of its place that is
+   * not leaving with it.
+   */
+  const leaveArchivedSession = (session: ProjectSessionDomain, leaving: ReadonlySet<string>) => {
     const focus = beginWorkbenchFocus();
+    const collection =
+      session.projectId === null
+        ? catalog.projectlessCollection
+        : catalog.collectionsByProject[session.projectId];
+    const next =
+      collection?.projections.find((candidate) => !leaving.has(candidate.id)) ??
+      (session.projectId === null
+        ? activeSessions.find((candidate) => !leaving.has(candidate.id))
+        : undefined);
+    if (next) {
+      selectSessionAndFocus(next, focus);
+      return { sessionId: next.id };
+    }
+    workbenchWindow.selectProject(session.projectId);
+    workbenchWindow.landOnScene("composer", focus);
+    return { projectId: session.projectId };
+  };
+
+  const archiveSessionQuietly = async (
+    session: ProjectSessionDomain,
+    leaving: ReadonlySet<string>,
+  ): Promise<boolean> => {
+    const archiving = catalog.archive(session);
+    const movedTo = activeSessionId === session.id ? leaveArchivedSession(session, leaving) : null;
     try {
-      const refreshedPresentations = await catalog.archive(session);
-      await runWithCleanup(
-        async () => {
-          await refreshSidebarThreadSnapshot();
-          if (activeSessionId === session.id) {
-            const sessions = refreshedPresentations.map(presentWorkbenchSession);
-            const fallbackSession =
-              sessions[0] ?? (session.projectId === null ? (activeSessions[0] ?? null) : null);
-            if (fallbackSession) {
-              selectSessionAndFocus(fallbackSession, focus);
-            } else {
-              workbenchWindow.selectProject(session.projectId);
-              workbenchWindow.landOnScene("composer", focus);
-            }
-          }
-        },
-        {
-          cleanup: async () => {
-            panelController.pruneSession(session.id);
-            await documentSessionRegistry.disposeProjectSession(session.id);
-          },
-        },
-      );
-      return true;
+      await archiving;
     } catch {
+      if (movedTo) returnToSession(session, movedTo);
       return false;
     }
+    panelController.pruneSession(session.id);
+    await documentSessionRegistry.disposeProjectSession(session.id).catch(() => undefined);
+    return true;
   };
 
   const archiveSession = (session: ProjectSessionDomain): Promise<boolean> => {
     if (!session.canManage) return Promise.resolve(false);
     const wasActive = activeSessionId === session.id;
+    const returnTo = readSectionPlaces(queryClient, [session.id]);
     return archiveChatWithFeedback({
       chatId: session.id,
-      archive: () => archiveSessionQuietly(session),
+      archive: () => archiveSessionQuietly(session, new Set([session.id])),
       restore: async () => {
         const focus = beginWorkbenchFocus();
-        await catalog.unarchive(session);
-        await refreshSidebarThreadSnapshot();
+        const restoring = catalog.unarchive(session, returnTo);
         if (wasActive) selectSessionAndFocus(session, focus);
+        await restoring;
       },
       viewArchivedChats: openArchivedChats,
     });
@@ -759,12 +826,7 @@ export function useWorkbenchSidebarController({
           return;
         }
 
-        const session =
-          sessionOverride ??
-          (item.sessionId
-            ? (knownSessions.find((candidate) => candidate.id === item.sessionId) ?? null)
-            : (knownSessions.find((candidate) => candidate.thread?.threadId === item.threadId) ??
-              null));
+        const session = sessionOverride ?? knownSessionOf(item);
         if (session) {
           await archiveSession(session);
           return;
@@ -777,12 +839,10 @@ export function useWorkbenchSidebarController({
           await archiveChatWithFeedback({
             chatId: sessionId,
             archive: async () => {
-              await workspaceSessionCommands.archive(sessionId);
+              await archiveChat(queryClient, sessionId);
               return true;
             },
-            restore: async () => {
-              await workspaceSessionCommands.unarchive(sessionId);
-            },
+            restore: () => unarchiveChat(queryClient, sessionId),
             viewArchivedChats: openArchivedChats,
           });
           return;
@@ -797,7 +857,7 @@ export function useWorkbenchSidebarController({
             return archived;
           },
           restore: async () => {
-            await unarchiveChat(threadId);
+            await unarchiveNativeChat(threadId);
             await refreshSidebarThreadSnapshot();
           },
           viewArchivedChats: openArchivedChats,
@@ -819,24 +879,28 @@ export function useWorkbenchSidebarController({
     );
   };
 
-  const archiveSidebarThreadItemQuiet = async (item: CodexSidebarThreadItem): Promise<boolean> => {
+  /** Archives one of the chats a person archives `together`, for a caller that reports them all. */
+  const archiveSidebarThreadItemQuiet = async (
+    item: CodexSidebarThreadItem,
+    together: readonly CodexSidebarThreadItem[],
+  ): Promise<boolean> => {
     if (item.disabled || item.kind === "pending-worktree") return false;
     if (!beginArchive(item.key)) return false;
 
     return await runWithCleanup(
       async () => {
-        const session = item.sessionId
-          ? (knownSessions.find((candidate) => candidate.id === item.sessionId) ?? null)
-          : (knownSessions.find((candidate) => candidate.thread?.threadId === item.threadId) ??
-            null);
+        const session = knownSessionOf(item);
         if (session) {
-          return await archiveSessionQuietly(session);
+          const leaving = new Set(
+            together.flatMap((other) => other.sessionId ?? knownSessionOf(other)?.id ?? []),
+          );
+          return await archiveSessionQuietly(session, leaving);
         }
 
         const authority = resolveSidebarThreadMutationAuthority(item);
         if (authority.kind === "unavailable") return false;
         if (authority.kind === "workspace") {
-          await workspaceSessionCommands.archive(authority.sessionId);
+          await archiveChat(queryClient, authority.sessionId);
           return true;
         }
 
@@ -856,65 +920,42 @@ export function useWorkbenchSidebarController({
 
   const markSidebarThreadItemRead = useCallback(
     async (item: CodexSidebarThreadItem) => {
-      const session = item.sessionId
-        ? (knownSessions.find((candidate) => candidate.id === item.sessionId) ?? null)
-        : (knownSessions.find((candidate) => candidate.thread?.threadId === item.threadId) ?? null);
-      if (session?.thread && isCodexAgentBackendBinding(session.thread.backendBinding)) {
-        await codexControl.markConversationAsRead(session.thread.threadId);
-        mergeSessionInState({ ...session, unread: false });
-        return;
-      }
+      const session = knownSessionOf(item);
       if (session) {
-        const updated = await catalog.markUnread(session, false);
-        if (updated) mergeSessionInState(updated);
+        await setSessionUnread(session, false);
         return;
       }
       const authority = resolveSidebarThreadMutationAuthority(item);
       if (authority.kind === "unavailable") return;
       if (authority.kind === "workspace") {
-        await workspaceSessionCommands.markUnread(authority.sessionId, { unread: false });
+        await setChatUnread(queryClient, authority.sessionId, false);
         return;
       }
       await codexControl.markConversationAsRead(item.threadId);
     },
-    [catalog, codexControl, knownSessions, mergeSessionInState],
+    [codexControl, knownSessionOf, queryClient, setSessionUnread],
   );
 
   const toggleSessionUnread = useCallback(
     async (session: ProjectSessionDomain) => {
-      const hasUnreadTurn = !session.unread;
-      await runWithCleanup(
-        async () => {
-          if (session.thread && isCodexAgentBackendBinding(session.thread.backendBinding)) {
-            if (hasUnreadTurn) {
-              await codexControl.markConversationAsUnread(session.thread.threadId);
-            } else {
-              await codexControl.markConversationAsRead(session.thread.threadId);
-            }
-            mergeSessionInState({ ...session, unread: hasUnreadTurn });
-            return;
-          }
-          const updated = await catalog.markUnread(session, hasUnreadTurn);
-          if (updated) mergeSessionInState(updated);
-        },
-        {
-          onError: () => {
-            toast.danger(
-              hasUnreadTurn
-                ? getIntl().formatMessage({
-                    id: "workbench.useWorkbenchSidebarController.markUnreadFailed",
-                    defaultMessage: "Failed to mark chat unread",
-                  })
-                : getIntl().formatMessage({
-                    id: "workbench.useWorkbenchSidebarController.markReadFailed",
-                    defaultMessage: "Failed to mark chat read",
-                  }),
-            );
-          },
-        },
-      );
+      const unread = !session.unread;
+      try {
+        await setSessionUnread(session, unread);
+      } catch {
+        toast.danger(
+          unread
+            ? getIntl().formatMessage({
+                id: "workbench.useWorkbenchSidebarController.markUnreadFailed",
+                defaultMessage: "Failed to mark chat unread",
+              })
+            : getIntl().formatMessage({
+                id: "workbench.useWorkbenchSidebarController.markReadFailed",
+                defaultMessage: "Failed to mark chat read",
+              }),
+        );
+      }
     },
-    [catalog, codexControl, mergeSessionInState],
+    [setSessionUnread],
   );
 
   /** The chats the sidebar lists, top to bottom; keyboard travel reads them where it runs. */
@@ -963,35 +1004,61 @@ export function useWorkbenchSidebarController({
   );
 
   /**
-   * Settles a chat for its reader, or reopens it. Settling the chat on screen moves on to the
-   * one that takes its place, so a person works down their open chats without reaching for the
-   * sidebar. Undo puts the chat back exactly where it was.
+   * Settles chats for their reader. The chat on screen hands over to the first one below it that
+   * stays, so a person works down their open chats without reaching for the sidebar, and one Undo
+   * reopens exactly the chats that settled. All of it shows with the gesture; if Core refuses, the
+   * chats and the reader return to where they were.
    */
-  // One Settle for one chat or many: the chat on screen hands over to the first one below it
-  // that stays, and one Undo reopens exactly the chats that settled.
   const settleSessions = useCallback(
     async (sessions: readonly ProjectSessionDomain[]) => {
       const focus = beginWorkbenchFocus();
       const targets = sessions.filter((session) => !session.archived && session.settledAt == null);
       if (targets.length === 0) return;
-      const ids = new Set(targets.map((session) => session.id));
+      const ids = targets.map((session) => session.id);
+      const leaving = targets.find((session) => session.id === activeSessionId) ?? null;
       const listed = visibleChatsRef.current.map((chat) => chat.sessionId);
-      const successor =
-        activeSessionId && ids.has(activeSessionId)
-          ? resolveChatAfterLeaving(
-              listed.filter((id) => id === activeSessionId || !ids.has(id)),
-              activeSessionId,
-            )
-          : null;
-      const setSettled = async (sessionIds: readonly string[], settled: boolean) => {
-        const changed = await catalog.setSettled(sessionIds, settled);
-        await refreshSidebarThreadSnapshot();
-        return changed;
+      const successor = leaving
+        ? resolveChatAfterLeaving(
+            listed.filter((id) => id === leaving.id || !ids.includes(id)),
+            leaving.id,
+          )
+        : null;
+      let changed: readonly string[] = ids;
+      const returnTo = readSectionPlaces(queryClient, ids);
+      const settling = catalog.setSettled(ids, true);
+      void openChatById(successor, focus);
+      const reopen = () => {
+        const undoFocus = beginWorkbenchFocus();
+        const reopening = catalog.setSettled(changed, false, returnTo);
+        if (leaving && successor) selectSessionAndFocus(leaving, undoFocus);
+        reopening.catch(reportReopenError);
       };
-      let changed: readonly string[];
+      const settledToast = toast.info(
+        getIntl().formatMessage(
+          {
+            id: "workbench.useWorkbenchSidebarController.settled",
+            defaultMessage: "{count, plural, one {Settled} other {Settled # chats}}",
+          },
+          { count: ids.length },
+        ),
+        {
+          id: `settled-chats-${ids.join(",")}`,
+          action: {
+            label: getIntl().formatMessage({
+              id: "workbench.useWorkbenchSidebarController.undo",
+              defaultMessage: "Undo",
+            }),
+            onClick: reopen,
+          },
+        },
+      );
       try {
-        changed = await setSettled([...ids], true);
+        changed = await settling;
+        // They had all settled elsewhere already, so this gesture has nothing to undo.
+        if (changed.length === 0) settledToast.close();
       } catch {
+        settledToast.close();
+        if (leaving && successor) returnToSession(leaving, { sessionId: successor });
         toast.danger(
           getIntl().formatMessage(
             {
@@ -999,49 +1066,12 @@ export function useWorkbenchSidebarController({
               defaultMessage:
                 "{count, plural, one {Failed to settle chat} other {Failed to settle chats}}",
             },
-            { count: ids.size },
+            { count: ids.length },
           ),
         );
-        return;
       }
-      if (changed.length === 0) return;
-      void openChatById(successor, focus);
-      toast.info(
-        getIntl().formatMessage(
-          {
-            id: "workbench.useWorkbenchSidebarController.settled",
-            defaultMessage: "{count, plural, one {Settled} other {Settled # chats}}",
-          },
-          { count: changed.length },
-        ),
-        {
-          id: `settled-chats-${changed.join(",")}`,
-          action: {
-            label: getIntl().formatMessage({
-              id: "workbench.useWorkbenchSidebarController.undo",
-              defaultMessage: "Undo",
-            }),
-            onClick: () => {
-              const undoFocus = beginWorkbenchFocus();
-              void setSettled(changed, false)
-                .then(() => {
-                  const active = targets.find((session) => session.id === activeSessionId);
-                  if (active && successor) selectSessionAndFocus(active, undoFocus);
-                })
-                .catch(() =>
-                  toast.danger(
-                    getIntl().formatMessage({
-                      id: "workbench.useWorkbenchSidebarController.reopenFailed",
-                      defaultMessage: "Failed to reopen chat",
-                    }),
-                  ),
-                );
-            },
-          },
-        },
-      );
     },
-    [activeSessionId, catalog, openChatById, refreshSidebarThreadSnapshot, selectSessionAndFocus],
+    [activeSessionId, catalog, openChatById, queryClient, returnToSession, selectSessionAndFocus],
   );
 
   const toggleSessionSettled = useCallback(
@@ -1063,17 +1093,11 @@ export function useWorkbenchSidebarController({
       }
       try {
         await catalog.setSettled([session.id], false);
-        await refreshSidebarThreadSnapshot();
       } catch {
-        toast.danger(
-          getIntl().formatMessage({
-            id: "workbench.useWorkbenchSidebarController.reopenFailed",
-            defaultMessage: "Failed to reopen chat",
-          }),
-        );
+        reportReopenError();
       }
     },
-    [catalog, refreshSidebarThreadSnapshot, settleSessions],
+    [catalog, settleSessions],
   );
 
   // Accepting the work a chat's Page waits on settles that chat, so the reader moves on. The
@@ -1097,63 +1121,51 @@ export function useWorkbenchSidebarController({
 
   const setSessionSnooze = useCallback(
     async (session: ProjectSessionDomain, snoozedUntil: string | null) => {
+      if (!snoozedUntil) {
+        await catalog.setSnooze(session, null).catch(reportWakeError);
+        return;
+      }
       const focus = beginWorkbenchFocus();
       const previous = session.snoozedUntil;
       // Snoozing the chat on screen sets it aside, so the reader moves on as Settle does.
       const successor =
-        snoozedUntil && activeSessionId === session.id
+        activeSessionId === session.id
           ? resolveChatAfterLeaving(
               visibleChatsRef.current.map((chat) => chat.sessionId),
               session.id,
             )
           : null;
-      const apply = async (next: string | null) => {
-        const updated = await catalog.setSnooze(session, next);
-        if (updated) mergeSessionInState(updated);
-      };
-      try {
-        await apply(snoozedUntil);
-        if (!snoozedUntil) return;
-        void openChatById(successor, focus);
-        toast.success(formatChatSnoozeConfirmation(snoozedUntil, new Date()), {
-          id: `snoozed-chat-${session.id}`,
-          action: {
-            label: getIntl().formatMessage({
-              id: "workbench.useWorkbenchSidebarController.undo",
-              defaultMessage: "Undo",
-            }),
-            onClick: () => {
-              const undoFocus = beginWorkbenchFocus();
-              void apply(previous)
-                .then(() => {
-                  if (successor) selectSessionAndFocus(session, undoFocus);
-                })
-                .catch(() =>
-                  toast.danger(
-                    getIntl().formatMessage({
-                      id: "workbench.useWorkbenchSidebarController.wakeFailed",
-                      defaultMessage: "Failed to wake chat",
-                    }),
-                  ),
-                );
-            },
+      const snoozing = catalog.setSnooze(session, snoozedUntil);
+      void openChatById(successor, focus);
+      const snoozedToast = toast.success(formatChatSnoozeConfirmation(snoozedUntil, new Date()), {
+        id: `snoozed-chat-${session.id}`,
+        action: {
+          label: getIntl().formatMessage({
+            id: "workbench.useWorkbenchSidebarController.undo",
+            defaultMessage: "Undo",
+          }),
+          onClick: () => {
+            const undoFocus = beginWorkbenchFocus();
+            const waking = catalog.setSnooze(session, previous);
+            if (successor) selectSessionAndFocus(session, undoFocus);
+            waking.catch(reportWakeError);
           },
-        });
+        },
+      });
+      try {
+        await snoozing;
       } catch {
+        snoozedToast.close();
+        if (successor) returnToSession(session, { sessionId: successor });
         toast.danger(
-          snoozedUntil
-            ? getIntl().formatMessage({
-                id: "workbench.useWorkbenchSidebarController.snoozeFailed",
-                defaultMessage: "Failed to snooze chat",
-              })
-            : getIntl().formatMessage({
-                id: "workbench.useWorkbenchSidebarController.wakeFailed",
-                defaultMessage: "Failed to wake chat",
-              }),
+          getIntl().formatMessage({
+            id: "workbench.useWorkbenchSidebarController.snoozeFailed",
+            defaultMessage: "Failed to snooze chat",
+          }),
         );
       }
     },
-    [activeSessionId, catalog, mergeSessionInState, openChatById, selectSessionAndFocus],
+    [activeSessionId, catalog, openChatById, returnToSession, selectSessionAndFocus],
   );
 
   const copySessionText = useCallback(
@@ -1166,24 +1178,6 @@ export function useWorkbenchSidebarController({
       toast.danger(errorMessage);
     },
     [],
-  );
-
-  /** Native location is Core metadata; Runtime location is read once from its execution owner. */
-  const readSessionLocation = useCallback(
-    async (session: ProjectSessionDomain): Promise<SessionExecutionLocation | null> => {
-      const execution = resolveSessionExecution(session);
-      if (execution.kind !== "runtime") return resolveSessionExecutionLocation(execution, null);
-      // A hosted chat runs where its Space host keeps it, which this computer cannot read.
-      if (isHostedChat()) return null;
-      try {
-        return runtimeExecutionLocation(
-          await queryClient.fetchQuery(threadExecutionLocationQueryOptions(execution.rootThreadId)),
-        );
-      } catch {
-        return null;
-      }
-    },
-    [queryClient],
   );
 
   const forkSession = useCallback(
@@ -1289,12 +1283,7 @@ export function useWorkbenchSidebarController({
     }
     const moveTargetSectionId = readSessionMoveToSectionActionId(actionId);
     if (moveTargetSectionId) {
-      await workspaceSidebarCommands.moveItem({
-        item: { kind: "session", sessionId: session.id },
-        sectionId: moveTargetSectionId,
-        placement: { kind: "end" },
-      });
-      await queryClient.invalidateQueries({ queryKey: SIDEBAR_SECTIONS_QUERY_KEY });
+      moveChatToSection(queryClient, session.id, moveTargetSectionId).catch(reportChatMoveError);
       return;
     }
     if (actionId === SESSION_CONTEXT_MENU_ACTION_IDS.newSection) {
@@ -1308,52 +1297,32 @@ export function useWorkbenchSidebarController({
           defaultMessage: "Create a section and move this chat into it.",
         }),
         allowEmpty: true,
-        onSave: async (name) => {
-          await workspaceSidebarCommands.create({
+        onSave: (name) =>
+          createSection(queryClient, {
             name,
             initialItem: { kind: "session", sessionId: session.id },
-          });
-          await queryClient.invalidateQueries({ queryKey: SIDEBAR_SECTIONS_QUERY_KEY });
-        },
+          }),
       });
       return;
     }
     if (actionId === SESSION_CONTEXT_MENU_ACTION_IDS.removeFromSection) {
-      await workspaceSidebarCommands.moveItem({
-        item: { kind: "session", sessionId: session.id },
-        sectionId: null,
-        placement: { kind: "end" },
-      });
-      await queryClient.invalidateQueries({ queryKey: SIDEBAR_SECTIONS_QUERY_KEY });
+      moveChatToSection(queryClient, session.id, null).catch(reportChatMoveError);
       return;
     }
     const moveTargetProjectId = readSessionMoveToProjectActionId(actionId);
     if (moveTargetProjectId || actionId === SESSION_CONTEXT_MENU_ACTION_IDS.removeFromProject) {
       const move = resolveSessionProjectMove(session);
-      if (move?.kind === "runtime") {
-        await moveChatToProject({
-          sessionId: move.sessionId,
-          from: session.projectId,
-          to: moveTargetProjectId,
-          refresh: catalog.refresh,
-        }).catch(() => {
-          toast.danger(
-            getIntl().formatMessage({
-              id: "workbench.useWorkbenchSidebarController.moveFailed",
-              defaultMessage: "Couldn’t move chat",
-            }),
-          );
+      if (!move) return;
+      moveChatToProject(queryClient, session.id, moveTargetProjectId, async () => {
+        if (move.kind === "runtime") return await moveRuntimeChat(session.id, moveTargetProjectId);
+        const { projectionRevision } = await moveWorkbenchSidebarThread({
+          hostId: "local",
+          threadId: move.threadId,
+          ...resolveSessionProjectMoveContainers(session, moveTargetProjectId),
+          beforeThreadId: null,
         });
-        return;
-      }
-      if (move?.kind !== "codex-thread") return;
-      const containers = resolveSessionProjectMoveContainers(session, moveTargetProjectId);
-      await moveSidebarThreadInputForSidebar({
-        hostId: "local",
-        threadId: move.threadId,
-        ...containers,
-        beforeThreadId: null,
-      });
+        return { value: undefined, commitSeq: projectionRevision };
+      }).catch(reportChatMoveError);
       return;
     }
     if (actionId === SESSION_CONTEXT_MENU_ACTION_IDS.togglePin) {
@@ -1451,23 +1420,18 @@ export function useWorkbenchSidebarController({
   ) => {
     event.preventDefault();
     event.stopPropagation();
-    const [sections, directSectionId, availableOpeners, location] = await Promise.all([
-      listAllSidebarSections().catch(() => []),
-      readSidebarSectionItemPlacement({
-        kind: "session",
-        sessionId: session.id,
-      }).catch(() => null),
-      listAvailableFileLinkOpeners().catch(() => []),
-      readSessionLocation(session),
-    ]);
-    const customSections = sections.filter(
-      (section) => section.kind === "custom" && section.lifecycle === "active",
-    );
+    beginContextMenu(session.id);
+    // Hovering the chat has usually read these; a first read still slow by then leaves out only
+    // the items that depend on it, so the menu always opens with the click.
+    const facts = await settledWithin(readSessionMenuFacts(session), CONTEXT_MENU_READ_MS);
+    const { availableOpeners = [], location, repository = null } = facts ?? {};
+    const directSectionId =
+      readPresentedChat(queryClient, session.id)?.sectionId ?? facts?.sectionId ?? null;
+    const customSections = readShownSections(queryClient);
     const preferredOpener = readFileLinkOpener();
-    const discoveredOpeners = Array.isArray(availableOpeners) ? availableOpeners : [];
-    const openInIds = discoveredOpeners.includes(preferredOpener)
-      ? [preferredOpener, ...discoveredOpeners.filter((id) => id !== preferredOpener)]
-      : discoveredOpeners;
+    const openInIds = availableOpeners.includes(preferredOpener)
+      ? [preferredOpener, ...availableOpeners.filter((id) => id !== preferredOpener)]
+      : availableOpeners;
     const openInTargets = openInIds.flatMap((id) => {
       const option = FILE_LINK_OPENER_OPTIONS.find((candidate) => candidate.id === id);
       if (!option) return [];
@@ -1480,13 +1444,6 @@ export function useWorkbenchSidebarController({
         },
       ];
     });
-    const execution = resolveSessionExecution(session);
-    const repository =
-      execution.kind === "runtime" && location?.cwd
-        ? await queryClient
-            .fetchQuery(gitRepositoryIdentityQueryOptions(location.cwd))
-            .catch(() => null)
-        : null;
     const items = buildSessionContextMenuItems({
       session,
       scopeItems: buildHomeScopeMenuItems(homeScope, session.projectId, "chat", everyHomeMember),
@@ -1501,7 +1458,6 @@ export function useWorkbenchSidebarController({
       }),
     });
 
-    beginContextMenu(session.id);
     await runWithCleanup(
       async () => {
         const selectedId = await showNativeContextMenu(items);

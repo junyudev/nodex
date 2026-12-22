@@ -1,4 +1,4 @@
-import type { LocalCommitApply } from "../../shared/local-commit-delivery";
+import { localCommitCursor, type LocalCommitApply } from "../../shared/local-commit-delivery";
 import type { ProjectUpdateCommandInput, ProjectUpdateInput } from "../../shared/types";
 import { projectSourceIdentity, projectSourceFromIdentity } from "../../shared/project-sources";
 import {
@@ -128,19 +128,6 @@ const transportFailure = (cause: unknown): ProjectCatalogUpdateFailure => ({
   code: "transport_unknown_outcome",
   message: cause instanceof Error ? cause.message : "The Project update outcome is unknown",
 });
-
-const acknowledgementCoordinate = (
-  acknowledgement: LocalCommitApply,
-): { readonly storeEpoch: string; readonly commitSeq: number } =>
-  acknowledgement.status === "committed"
-    ? {
-        storeEpoch: acknowledgement.commit.store_epoch,
-        commitSeq: acknowledgement.commit.commit_seq,
-      }
-    : {
-        storeEpoch: acknowledgement.observed.store_epoch,
-        commitSeq: acknowledgement.observed.commit_head,
-      };
 
 function validCanonicalSnapshot(snapshot: ProjectCatalogCanonicalSnapshot): boolean {
   return (
@@ -274,7 +261,7 @@ export function createProjectCatalogStore({
 
   const directlyMaterializes = (entry: ProjectUpdateEntry): boolean => {
     if (!entry.acknowledgement || entry.phase !== "acknowledged") return false;
-    const coordinate = acknowledgementCoordinate(entry.acknowledgement);
+    const coordinate = localCommitCursor(entry.acknowledgement);
     if (coordinate.storeEpoch !== canonicalStoreEpoch) return false;
     if (canonicalProjectionRevision < coordinate.commitSeq) return false;
     const canonical = canonicalProjects.get(entry.projectId);
@@ -417,7 +404,7 @@ export function createProjectCatalogStore({
     result: Extract<ProjectCatalogUpdateTransportResult, { readonly kind: "acknowledged" }>,
   ): ProjectCatalogUpdateOutcome => {
     if (entries.get(entry.operationId) !== entry) return { kind: "superseded" };
-    const coordinate = acknowledgementCoordinate(result.acknowledgement);
+    const coordinate = localCommitCursor(result.acknowledgement);
     if (retiredStoreEpochs.has(coordinate.storeEpoch)) {
       removeEntry(entry);
       return { kind: "superseded" };

@@ -34,11 +34,15 @@ import {
   useSidebarLibraryRootDropTarget,
 } from "./sidebar-library-dnd";
 import { SidebarPaginatedItems, SidebarPaginatedRows } from "./sidebar-paginated-items";
+import { presentLibraryRoots, useLibraryRootMoves } from "@/lib/library-root-moves";
 import { cn } from "@/lib/utils";
 import { usePresentedPageTitle } from "@/lib/page-title-projection-context";
 import { WORKBENCH_SIDEBAR_ROW_FOCUS_CLASS } from "./workbench-sidebar-frame";
 
-type LibraryRootsValue = Extract<LibraryReadValue, { readonly kind: "children" }>;
+type LibraryRootsValue = Extract<LibraryReadValue, { readonly kind: "children" }> & {
+  /** The Library position the window was read at. */
+  readonly commitSeq: number;
+};
 type LibraryRoot = Exclude<LibraryNavigationNode, LibraryViewNavigationNode>;
 
 interface LibraryRootsQueryState {
@@ -73,6 +77,20 @@ const nodeTarget = (node: LibraryRoot): LibraryPlacedResourceTarget => {
 };
 
 const nodeKey = (node: LibraryRoot): string => rootKey(nodeTarget(node));
+
+const nodeBlockId = (node: LibraryRoot): string => {
+  if (node.kind === "page") return node.pageId;
+  return node.kind === "database" ? node.databaseId : node.canvasId;
+};
+
+/** The revision a move of this row names, or one that places another row beside it. */
+const nodeLocationRevision = (node: LibraryRoot): number =>
+  node.kind === "page" ? node.parentRevision : node.locationRevision;
+
+const relocatedNode = (node: LibraryRoot): LibraryRoot =>
+  node.kind === "page"
+    ? { ...node, parentRevision: node.parentRevision + 1 }
+    : { ...node, locationRevision: node.locationRevision + 1 };
 
 /** Rows shown before the first Show more. */
 const CONTENT_FIRST_PAGE_ROWS = 5;
@@ -144,8 +162,7 @@ function SidebarPageRootRow({
   );
   const actionableTarget =
     node.kind === "canvas" ? null : (target as ActionableLibraryResourceTarget);
-  const expectedLocationRevision =
-    node.kind === "page" ? node.parentRevision : node.locationRevision;
+  const expectedLocationRevision = nodeLocationRevision(node);
   // A primary Database stays while its Project or the Library Inbox depends on it: no Archive.
   const lifecycleRevision =
     node.kind === "database" && node.isPrimary ? undefined : node.metadataRevision;
@@ -299,17 +316,22 @@ export function SidebarPagesSection({
   // The listed window is a prefix of Library order whose identity never includes the
   // selection, so opening content can neither reorder rows nor drop loaded windows.
   const query = dataSource.useRoots({ limit: CONTENT_SOURCE_WINDOW_ROWS });
-  const loadedRoots = useMemo(
-    () => [
-      ...new Map(
-        (query.data?.pages ?? [])
-          .flatMap((page) => page.items)
-          .filter((node): node is LibraryRoot => node.kind !== "view")
-          .map((node) => [nodeKey(node), node] as const),
-      ).values(),
-    ],
-    [query.data?.pages],
-  );
+  const moves = useLibraryRootMoves();
+  const loadedRoots = useMemo(() => {
+    const windows = query.data?.pages ?? [];
+    const read = new Map(
+      windows
+        .flatMap((page) => page.items)
+        .filter((node): node is LibraryRoot => node.kind !== "view")
+        .map((node) => [nodeKey(node), node] as const),
+    );
+    return presentLibraryRoots([...read.values()], moves, {
+      blockIdOf: nodeBlockId,
+      relocated: relocatedNode,
+      commitSeq: Math.min(...windows.map((page) => page.commitSeq)),
+      hasMore: query.hasNextPage,
+    });
+  }, [moves, query.data?.pages, query.hasNextPage]);
   const activeKey = activeRoot ? rootKey(activeRoot) : null;
   const activeRootLoaded = loadedRoots.some((node) => nodeKey(node) === activeKey);
   const selectedRoot = dataSource.useSelectedRoot(

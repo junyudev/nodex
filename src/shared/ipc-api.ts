@@ -174,7 +174,6 @@ import type {
   SessionSidebarPlacement,
   SidebarSectionItemWindow,
   SidebarSectionItemWindowInput,
-  SidebarSectionItemRef,
   SidebarSectionSummary,
   SidebarSectionWindow,
   SidebarSectionWindowInput,
@@ -1285,10 +1284,6 @@ export interface IpcApi
   "sidebar-sections:sessions:placements": {
     args: [sessionIds: readonly string[]];
     result: readonly SessionSidebarPlacement[];
-  };
-  "sidebar-sections:item:placement": {
-    args: [item: SidebarSectionItemRef];
-    result: string | null;
   };
   "sidebar-sections:create": {
     args: [command: SidebarSectionCreateCommandInput];

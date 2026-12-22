@@ -1,14 +1,15 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { useState } from "react";
+import { useState, type ReactElement } from "react";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import type {
   LibraryNavigationNode,
   LibraryPageNavigationNode,
 } from "../../../shared/library-module";
 import { parseDatabaseId, parseDatabaseViewId } from "../../../shared/database-identities";
-import { renderWithMaitai } from "@/test/thread-maitai";
-import { TestQueryProvider } from "@/test/query";
+import { renderWithMaitai as renderInThread } from "@/test/thread-maitai";
+import { createTestQueryClient, TestQueryProvider } from "@/test/query";
 import { PageTitleProjectionProvider } from "@/lib/page-title-projection-context";
+import { presentLibraryRoots } from "@/lib/library-root-moves";
 import {
   createPageTitleProjectionStore,
   makePageTitleResourceKey,
@@ -18,6 +19,13 @@ import {
   type SidebarPagesDataSource,
   type SidebarPagesSectionProps,
 } from "./sidebar-pages-section";
+
+const renderWithMaitai = (ui: ReactElement) => {
+  const client = createTestQueryClient();
+  return renderInThread(ui, {
+    wrapper: ({ children }) => <TestQueryProvider client={client}>{children}</TestQueryProvider>,
+  });
+};
 
 const mockLibraryChildren = vi.hoisted(() => vi.fn());
 const mockSelectedRootRead = vi.hoisted(() => vi.fn());
@@ -67,6 +75,7 @@ const childrenWindow = (items: readonly LibraryNavigationNode[], hasMore: boolea
   nextCursor: hasMore ? "next" : null,
   hasMore,
   total: items.length,
+  commitSeq: 1,
 });
 
 const dataSource = (
@@ -158,6 +167,31 @@ beforeEach(() => {
 });
 
 describe("SidebarPagesSection", () => {
+  test("a moved root shows in its new place until the Library read holds the move", () => {
+    const show = (
+      moves: Parameters<typeof presentLibraryRoots>[1],
+      read: { commitSeq: number; hasMore: boolean },
+    ) =>
+      presentLibraryRoots(["a", "b", "c"], moves, {
+        blockIdOf: (row) => row.charAt(0),
+        relocated: (row) => `${row}+`,
+        ...read,
+      }).join(" ");
+    const before = (blockId: string) =>
+      ({ kind: "library", before: { blockId, expectedLocationRevision: 1 } }) as const;
+    const moves = [
+      { change: { blockId: "c", parent: before("a") }, commitSeq: 5 },
+      { change: { blockId: "a", parent: { kind: "library" } as const }, commitSeq: null },
+    ];
+
+    // A moved row names the revision its move left, so it can move again, or take a neighbour, now.
+    expect(show(moves, { commitSeq: 4, hasMore: false })).toBe("c+ b a+");
+    // Core's order already holds the first move, so only the second one still applies.
+    expect(show(moves, { commitSeq: 5, hasMore: false })).toBe("b c a+");
+    // The end of the Library is below the loaded rows.
+    expect(show(moves, { commitSeq: 4, hasMore: true })).toBe("c+ b");
+  });
+
   test("reads one Library window identity no matter which root is selected", async () => {
     mockLibraryChildren.mockImplementation(() => ({
       ...windowedDataSource(30).useRoots({ limit: 20 }),
@@ -166,14 +200,10 @@ describe("SidebarPagesSection", () => {
       childrenWindow([makePage(1), makePage(25)], true),
     );
     const view = renderWithMaitai(
-      <TestQueryProvider>
-        <SidebarPagesSection {...baseProps} activeRoot={{ kind: "page", pageId: "page:2" }} />
-      </TestQueryProvider>,
+      <SidebarPagesSection {...baseProps} activeRoot={{ kind: "page", pageId: "page:2" }} />,
     );
     view.rerender(
-      <TestQueryProvider>
-        <SidebarPagesSection {...baseProps} activeRoot={{ kind: "page", pageId: "page:25" }} />
-      </TestQueryProvider>,
+      <SidebarPagesSection {...baseProps} activeRoot={{ kind: "page", pageId: "page:25" }} />,
     );
 
     expect(await screen.findByText("Page 25")).not.toBeNull();

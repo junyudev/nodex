@@ -43,12 +43,11 @@ export interface ProjectHoverCardProps {
   pathContext: LocalPathPresentationContext | null;
   appearance?: ProjectAppearance;
   appearancePending?: boolean;
-  pinPending?: boolean;
   markerPickerOpen?: boolean;
   onMarkerPickerOpenChange?: (open: boolean) => void;
   onAppearanceChange: (appearance: ProjectAppearance) => void;
   onRename: (name: string) => Promise<void>;
-  onSetPinned?: (pinned: boolean) => Promise<void>;
+  onSetPinned?: (pinned: boolean) => void;
   onOpenSource: (path: string) => void;
   onEdit: () => void;
 }
@@ -115,7 +114,6 @@ export function ProjectHoverCard({
   pathContext,
   appearance: suppliedAppearance,
   appearancePending = false,
-  pinPending = false,
   markerPickerOpen,
   onMarkerPickerOpenChange,
   onAppearanceChange,
@@ -289,10 +287,8 @@ export function ProjectHoverCard({
                         defaultMessage: "Pin project",
                       })
                 }
-                aria-busy={pinPending}
-                disabled={pinPending}
-                className="flex h-5 w-5 items-center justify-center leading-none text-token-description-foreground hover:text-token-foreground focus-visible:outline-none disabled:opacity-50"
-                onClick={() => void onSetPinned(!project.pinned)}
+                className="flex h-5 w-5 items-center justify-center leading-none text-token-description-foreground hover:text-token-foreground focus-visible:outline-none"
+                onClick={() => onSetPinned(!project.pinned)}
               >
                 {project.pinned ? <ProjectPinnedIcon /> : <ProjectPinIcon />}
               </button>

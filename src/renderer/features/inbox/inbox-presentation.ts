@@ -756,7 +756,8 @@ export type InboxDecision =
   | {
       readonly kind: "chat";
       readonly type: "new_chat" | "send_to_chat" | "fork_chat";
-      readonly sessionId: string;
+      /** Null until Core has started the chat. */
+      readonly sessionId: string | null;
       /** The receiving chat's title, when it already has one. */
       readonly chatTitle: string | null;
       readonly projectName: string | null;
@@ -854,7 +855,7 @@ export function describeInboxDecision(
           intl,
         ),
         status: null,
-        open: { kind: "session", sessionId: decision.sessionId },
+        open: decision.sessionId ? { kind: "session", sessionId: decision.sessionId } : null,
         canReturn: false,
         done: false,
         inProgress: true,

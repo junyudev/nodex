@@ -487,7 +487,7 @@ function AutomationRow({
           )}
         >
           <StatusSlot
-            running={row.isRunning && !expanded}
+            running={(row.isRunning || tasks.startingTaskId === row.automation.id) && !expanded}
             unread={showUnread}
             waiting={row.waitingInInbox && !expanded}
             failing={
@@ -885,14 +885,11 @@ export function AutomationsSidebar({
               </NodexDialogAction>
               <NodexDialogAction
                 tone="danger"
-                disabled={deleteTarget !== null && tasks.pendingTaskId === deleteTarget.id}
                 onClick={() => {
-                  const target = deleteTarget;
-                  if (!target) return;
-                  void tasks.deleteTask(target).then((deleted) => {
-                    setDeleteTarget(null);
-                    if (deleted) navigation.onTaskDeleted(target);
-                  });
+                  if (!deleteTarget) return;
+                  setDeleteTarget(null);
+                  navigation.onTaskDeleted(deleteTarget);
+                  void tasks.deleteTask(deleteTarget);
                 }}
               >
                 <FormattedMessage

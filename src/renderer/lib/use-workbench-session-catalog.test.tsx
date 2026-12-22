@@ -14,6 +14,7 @@ import type {
   ProjectSessionSummaryWindowInput,
 } from "../../shared/types";
 import type { WorkbenchLocation } from "../../shared/workbench-layout";
+import type { SidebarSectionItem } from "../../shared/sidebar-sections";
 import { materializeInitialWorkbenchSessionView } from "../../shared/workbench-session-view";
 import {
   applyLegacySessionViewToWorkbenchScene,
@@ -40,11 +41,16 @@ import {
 import { queryKeys } from "./query-keys";
 import {
   applyProjectSessionChangeBatch,
-  applyProjectSessionSettled,
   invalidateProjectSessionScope,
+  presentChatIntents,
   presentReviewDecisions,
 } from "./project-session-query-cache";
 import { reviewKey, type ReviewDecision } from "./review-decision";
+import type { IntentReceipt } from "./local-intents";
+import { SIDEBAR_SECTION_ITEMS_QUERY_KEY } from "./sidebar-sections-api";
+import { chatChanges, setChatsSettled } from "./workspace-chat-actions";
+import { presentSectionItems, workspaceIntentsFor, type SectionRead } from "./workspace-intents";
+import { readSectionPlaces } from "./workspace-section-actions";
 import { appendProjectSessionSummaryWindow } from "./project-session-summary-window";
 import { agentRuntimeRuntime } from "./agent-runtime-runtime";
 
@@ -192,12 +198,16 @@ beforeEach(() => {
 });
 
 const WORKSPACE_SESSION_COMMANDS = new Set([
+  "project-sessions:archive",
+  "project-sessions:unarchive",
   "project-sessions:create",
   "project-sessions:ensure-default-draft",
   "project-sessions:mark-unread",
   "project-sessions:set-snooze",
   "project-sessions:place",
+  "project-sessions:rename",
   "project-sessions:set-pinned",
+  "project-sessions:set-settled",
 ]);
 
 function isWorkspaceSessionCommand(channel: string): boolean {
@@ -206,6 +216,8 @@ function isWorkspaceSessionCommand(channel: string): boolean {
 
 function legacyWorkspaceSessionArgs(channel: string, payload: Record<string, unknown>): unknown[] {
   if (channel === "project-sessions:create") return [payload.input];
+  if (channel === "project-sessions:archive" || channel === "project-sessions:unarchive")
+    return [payload.sessionId];
   if (channel === "project-sessions:ensure-default-draft") return [payload.projectId];
   if (channel === "project-sessions:place") {
     return [payload.sessionId, payload.placement];
@@ -215,6 +227,8 @@ function legacyWorkspaceSessionArgs(channel: string, payload: Record<string, unk
   if (channel === "project-sessions:mark-unread") {
     return [payload.sessionId, { unread: payload.unread }];
   }
+  if (channel === "project-sessions:rename") return [payload.sessionId, payload.input];
+  if (channel === "project-sessions:set-settled") return [payload];
   if (channel === "project-sessions:set-pinned") {
     return [payload.sessionId, { pinned: payload.pinned }];
   }
@@ -1176,61 +1190,177 @@ describe("useWorkbenchSessionCatalog", () => {
     ).toBeNull();
   });
 
-  test("does not let a failed pin operation roll a newer cache update back", async () => {
+  test("shows gestures on a chat outside every Project at once, over reads that began before them", async () => {
+    const current = makeSummary("session:loose", null) as ProjectSession;
+    const answer: Record<string, (value: ProjectSession) => void> = {};
+    invokeMock.mockImplementation((channel: string, value: string | null) => {
+      if (channel === "workspace:tasks:list")
+        return Promise.resolve(makeWindow(value === null ? [current] : []));
+      if (channel === "project-sessions:get") return Promise.resolve(current);
+      return new Promise<ProjectSession>((resolve) => {
+        answer[channel] = resolve;
+      });
+    });
+    const { client, hook } = createHarness(
+      makeWindowPort({ kind: "session", sessionId: current.id, projectContextId: null }),
+    );
+    const listed = () => hook.result.current.projectlessCollection.presentations[0]?.domain;
+    // Each read brings a newer activity time, which tells when the list has taken it.
+    const read = async (row: ProjectSessionSummary, projectionRevision: number) => {
+      const activityAt = (listed()?.activityAt ?? 0) + 1;
+      await act(async () => {
+        client.setQueryData(
+          queryKeys.projectSessions.summaries(null),
+          makeWindow([{ ...row, activityAt }], { projectionRevision }),
+        );
+        await Promise.resolve();
+      });
+      await waitFor(() => expect(listed()?.activityAt).toBe(activityAt));
+    };
+    await waitFor(() => expect(hook.result.current.selectedDetailReady).toBe(true));
+
+    let pin!: Promise<unknown>;
+    let rename!: Promise<unknown>;
+    await act(async () => {
+      pin = hook.result.current.setPinned(current, true);
+      rename = hook.result.current.rename(current, "Roadmap");
+      await Promise.resolve();
+    });
+    const both = { pinned: true, displayTitle: "Roadmap" };
+    expect(listed()).toMatchObject(both);
+    expect(hook.result.current.active?.domain).toMatchObject(both);
+    // The later gesture waits for the earlier one, whose answer must not undo it.
+    expect(Object.keys(answer)).toEqual(["project-sessions:set-pinned"]);
+
+    await read(current, 1);
+    expect(listed()).toMatchObject(both);
+
+    await act(async () => {
+      answer["project-sessions:set-pinned"]!({ ...current, pinned: true });
+      await pin;
+    });
+    expect(listed()).toMatchObject(both);
+    await waitFor(() => expect(answer["project-sessions:rename"]).toBeDefined());
+    await act(async () => {
+      answer["project-sessions:rename"]!({ ...current, ...both });
+      await rename;
+    });
+    await read(current, 1);
+    expect(listed()).toMatchObject(both);
+
+    // From the commit on, Core's rows win, whatever they say.
+    await read({ ...current, displayTitle: "Named elsewhere" }, 2);
+    expect(listed()).toMatchObject({ pinned: false, displayTitle: "Named elsewhere" });
+  });
+
+  test("undoing an archive shows the chat again at once, after every list has dropped it", async () => {
+    const kept = makeSummary("session:kept", "alpha") as ProjectSession;
+    const archived = makeSummary("session:archived", "alpha") as ProjectSession;
+    invokeMock.mockImplementation((channel: string, value: string | null) => {
+      if (channel === "workspace:tasks:list")
+        return Promise.resolve(makeWindow(value === "alpha" ? [kept, archived] : []));
+      if (channel === "project-sessions:get") return Promise.resolve(kept);
+      if (channel === "project-sessions:archive") return Promise.resolve(archived);
+      return new Promise(() => {});
+    });
+    const { client, hook } = createHarness(
+      makeWindowPort({ kind: "session", sessionId: kept.id, projectContextId: "alpha" }),
+    );
+    const listed = () =>
+      hook.result.current.collectionsByProject.alpha!.presentations.map(({ domain }) => domain.id);
+    await waitFor(() => expect(listed()).toContain(archived.id));
+
+    await act(async () => {
+      await hook.result.current.archive(archived);
+    });
+    expect(listed()).toEqual([kept.id]);
+    await act(async () => {
+      client.setQueryData(
+        queryKeys.projectSessions.summaries("alpha"),
+        makeWindow([kept], { projectionRevision: 2 }),
+      );
+      await Promise.resolve();
+    });
+    expect(listed()).toEqual([kept.id]);
+
+    await act(async () => {
+      void hook.result.current.unarchive(archived);
+      await Promise.resolve();
+    });
+    expect(listed()).toContain(archived.id);
+  });
+
+  test("undoing a settle files the chats back between the Section neighbours that stayed", async () => {
+    const client = new QueryClient();
+    const row = (id: string): SidebarSectionItem => ({
+      placementId: `session:${id}`,
+      rankKey: 0,
+      revision: 1,
+      kind: "session",
+      session: makeSummary(id, null),
+    });
+    const key = [...SIDEBAR_SECTION_ITEMS_QUERY_KEY, "release"];
+    const shown = () =>
+      presentSectionItems(
+        "release",
+        client.getQueryData<SectionRead<SidebarSectionItem>>(key)!,
+        workspaceIntentsFor(client).getSnapshot(),
+      ).map(({ placementId }) => placementId.slice("session:".length));
+    client.setQueryData(key, { items: ["a", "b", "c", "d"].map(row), projectionRevision: 1 });
+    invokeMock.mockImplementation(async (_channel, input) => ({
+      changedSessionIds: (input as { sessionIds: string[] }).sessionIds,
+    }));
+
+    const places = readSectionPlaces(client, ["b", "c"]);
+    await setChatsSettled(client, ["b", "c"], true);
+    expect(shown()).toEqual(["a", "d"]);
+    // Core lists a Section without the chats that settled out of it, though they stay filed there.
+    client.setQueryData(key, { items: ["a", "d"].map(row), projectionRevision: 1 });
+    const reopening = setChatsSettled(client, ["b", "c"], false, places);
+    expect(shown()).toEqual(["a", "b", "c", "d"]);
+    await reopening;
+    client.clear();
+  });
+
+  test("a refused gesture returns to what Core says now, and keeps the others", async () => {
     const current = makeSummary("session:alpha", "alpha") as ProjectSession;
     let rejectPin!: (error: Error) => void;
     invokeMock.mockImplementation((channel: string, value: string | null) => {
-      if (channel === "workspace:tasks:list") {
+      if (channel === "workspace:tasks:list")
         return Promise.resolve(makeWindow(value === "alpha" ? [current] : []));
-      }
       if (channel === "project-sessions:get") return Promise.resolve(current);
-      if (channel === "project-sessions:set-pinned") {
-        return new Promise<ProjectSession>((_resolve, reject) => {
-          rejectPin = reject;
-        });
-      }
-      throw new Error(`Unexpected channel: ${channel}`);
+      if (channel === "project-sessions:mark-unread") return new Promise(() => {});
+      return new Promise<ProjectSession>((_resolve, reject) => {
+        rejectPin = reject;
+      });
     });
     const { client, hook } = createHarness(makeWindowPort());
-    await waitFor(() => {
-      expect(hook.result.current.selectedDetailReady).toBe(true);
-    });
+    const listed = () => hook.result.current.collectionsByProject.alpha!.presentations[0]?.domain;
+    await waitFor(() => expect(hook.result.current.selectedDetailReady).toBe(true));
 
-    let pinRequest!: Promise<ProjectSession | null>;
-    act(() => {
-      pinRequest = hook.result.current.setPinned(current, true);
+    let pin!: Promise<unknown>;
+    await act(async () => {
+      pin = hook.result.current.setPinned(current, true);
+      void hook.result.current.markUnread(current, true);
+      await Promise.resolve();
     });
-    await waitFor(() => {
-      expect(
-        client.getQueryData<ProjectSession>(queryKeys.projectSessions.detail(current.id))?.pinned,
-      ).toBe(true);
-    });
+    expect(listed()).toMatchObject({ pinned: true, unread: true });
 
-    const newer = {
-      ...current,
-      displayTitle: "Newer title",
-      updatedAt: "2026-01-02T00:00:00.000Z",
-    };
-    const newerWindow = makeWindow([newer], { projectionRevision: 2 });
-    act(() => {
-      client.setQueryData(queryKeys.projectSessions.detail(current.id), newer);
-      client.setQueryData(queryKeys.projectSessions.summaries("alpha"), newerWindow);
-    });
-
+    const newer = { ...current, displayTitle: "Newer title" };
     const failure = new Error("pin failed");
     await act(async () => {
+      client.setQueryData(queryKeys.projectSessions.detail(current.id), newer);
+      client.setQueryData(
+        queryKeys.projectSessions.summaries("alpha"),
+        makeWindow([newer], { projectionRevision: 2 }),
+      );
       rejectPin(failure);
-      await expect(pinRequest).rejects.toBe(failure);
+      await expect(pin).rejects.toBe(failure);
     });
 
-    expect(
-      client.getQueryData<ProjectSession>(queryKeys.projectSessions.detail(current.id)),
-    ).toEqual(newer);
-    expect(
-      client.getQueryData<ProjectSessionSummaryWindow>(
-        queryKeys.projectSessions.summaries("alpha"),
-      ),
-    ).toEqual(newerWindow);
+    const shown = { pinned: false, unread: true, displayTitle: "Newer title" };
+    expect(listed()).toMatchObject(shown);
+    expect(hook.result.current.active?.domain).toMatchObject(shown);
   });
 
   test("selects projectless sessions through the WindowState command port", async () => {
@@ -1493,7 +1623,7 @@ describe("accepted reviews in chat lists", () => {
 });
 
 describe("live chat catalog repairs", () => {
-  test("settlement moves chats into only the unsearched settled lanes that include their place", () => {
+  test("settlement moves chats into only the unsearched settled lanes that include their place", async () => {
     const client = new QueryClient();
     const scope = homeScopeFilter(homeScope(["alpha", "beta", null]));
     const other = homeScopeFilter(homeScope(["gamma"]));
@@ -1508,23 +1638,42 @@ describe("live chat catalog repairs", () => {
       "settled",
       "road",
     );
-    const old = makeWindow([makeSummary("project-chat", "beta"), makeSummary("loose-chat", null)]);
+    const chats = [makeSummary("project-chat", "beta"), makeSummary("loose-chat", null)];
+    const old = makeWindow(chats, { nextCursor: "older", hasMore: true, totalCount: 9 });
     client.setQueryData(open, old);
     for (const key of [matching, projectless, unrelated, searched])
       client.setQueryData(key, makeWindow([]));
-    const lane = (key: typeof matching) => client.getQueryData<ProjectSessionSummaryWindow>(key)!;
+    const store = workspaceIntentsFor(client);
+    const lane = (key: typeof matching) =>
+      presentChatIntents(
+        key,
+        client.getQueryData<ProjectSessionSummaryWindow>(key)!,
+        store.getSnapshot(),
+      );
     const ids = (key: typeof matching) => lane(key).items.map(({ id }) => id);
+    const settle = (send: () => Promise<IntentReceipt<void>>) => {
+      const sessionIds = chats.map(({ id }) => id);
+      const patch = { settledAt: 100 };
+      const items = chatChanges(client, sessionIds, { patch });
+      return store.submit({ change: { items }, subjects: sessionIds, send });
+    };
     try {
-      const undo = applyProjectSessionSettled(client, ["project-chat", "loose-chat"], 100);
-      expect(ids(open)).toEqual([]);
-      expect(ids(matching)).toEqual(["project-chat", "loose-chat"]);
+      const refused = settle(() => Promise.reject(new Error("offline")));
+      expect(lane(open)).toMatchObject({ items: [], totalCount: 7, hasMore: true });
+      expect(ids(matching).toSorted()).toEqual(["loose-chat", "project-chat"]);
       expect(lane(matching).totalCount).toBe(2);
       expect(ids(projectless)).toEqual(["loose-chat"]);
       expect(ids(unrelated)).toEqual([]);
       expect(ids(searched)).toEqual([]);
-      undo();
-      expect(lane(open)).toEqual(old);
+      await expect(refused).rejects.toThrow("offline");
+      expect(lane(open)).toBe(old);
       expect(ids(matching)).toEqual([]);
+
+      await settle(() => Promise.resolve({ value: undefined, commitSeq: 5 }));
+      // One list reads past the commit before the other; neither shows a chat twice or not at all.
+      client.setQueryData(matching, makeWindow([chats[0]!], { projectionRevision: 5 }));
+      expect(ids(matching)).toEqual(["project-chat"]);
+      expect(ids(open)).toEqual([]);
     } finally {
       client.clear();
     }

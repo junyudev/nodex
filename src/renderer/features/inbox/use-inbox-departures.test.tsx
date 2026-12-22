@@ -1,10 +1,11 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
-import type { InboxItem } from "../../../shared/inbox";
+import { LIBRARY_INBOX, projectInbox, type InboxItem } from "../../../shared/inbox";
+import { createLocalIntentStore, type IntentReceipt } from "@/lib/local-intents";
+import { placeInStream, presentInboxItems, sentInboxItem, type InboxChange } from "./inbox-intents";
 import {
   INBOX_DEPARTURE_MS,
   INBOX_DEPARTURE_RELEASE_MS,
-  retainDeparted,
   useInboxDepartures,
 } from "./use-inbox-departures";
 
@@ -43,13 +44,109 @@ const middle = message("page:middle", "2026-10-11T11:00:00.000Z");
 const oldest = message("page:oldest", "2026-10-11T10:00:00.000Z");
 const ids = (items: readonly InboxItem[]) => items.map((item) => item.pageId);
 
-describe("retainDeparted", () => {
+describe("placeInStream", () => {
   test("puts a decided message Core no longer lists back where it was", () => {
-    expect(ids(retainDeparted([newest, oldest], [middle]))).toEqual(ids([newest, middle, oldest]));
-    expect(ids(retainDeparted([middle, oldest], [newest]))).toEqual(ids([newest, middle, oldest]));
-    expect(ids(retainDeparted([newest, middle], [oldest]))).toEqual(ids([newest, middle, oldest]));
+    expect(ids(placeInStream([newest, oldest], [middle]))).toEqual(ids([newest, middle, oldest]));
+    expect(ids(placeInStream([middle, oldest], [newest]))).toEqual(ids([newest, middle, oldest]));
+    expect(ids(placeInStream([newest, middle], [oldest]))).toEqual(ids([newest, middle, oldest]));
     // Still listed, it is not repeated.
-    expect(ids(retainDeparted([newest, middle], [middle]))).toEqual(ids([newest, middle]));
+    expect(ids(placeInStream([newest, middle], [middle]))).toEqual(ids([newest, middle]));
+  });
+});
+
+describe("an Inbox under its reader's own gestures", () => {
+  const read = (items: readonly InboxItem[], projectionRevision: number) => ({
+    pages: [{ items, projectionRevision, nextCursor: null, storeEpoch: "epoch:1" }],
+    pageParams: [null],
+  });
+  const inbox = { scope: LIBRARY_INBOX, snoozed: false };
+  const deferred = () => {
+    let resolve!: (receipt: IntentReceipt<void>) => void;
+    let reject!: (error: Error) => void;
+    const promise = new Promise<IntentReceipt<void>>((done, fail) => {
+      resolve = done;
+      reject = fail;
+    });
+    return { promise, resolve, reject };
+  };
+
+  test("decided rows stay away from reads that began before Core's commit, and wait again if refused", async () => {
+    const store = createLocalIntentStore<InboxChange>();
+    const shown = (items: readonly InboxItem[], revision: number) =>
+      ids(presentInboxItems(read(items, revision), store.getSnapshot(), inbox));
+    const accepted = deferred();
+    const refused = deferred();
+    const done = store.submit({
+      change: { kind: "leave", items: [newest] },
+      subjects: [newest.pageId],
+      send: () => accepted.promise,
+    });
+    const kept = store.submit({
+      change: { kind: "leave", items: [middle] },
+      subjects: [middle.pageId],
+      send: () => refused.promise,
+    });
+    expect(shown([newest, middle, oldest], 1)).toEqual(ids([oldest]));
+
+    accepted.resolve({ value: undefined, commitSeq: 5 });
+    refused.reject(new Error("Changed since"));
+    await done;
+    await expect(kept).rejects.toThrow("Changed since");
+    expect(shown([newest, middle, oldest], 4)).toEqual(ids([middle, oldest]));
+    // A read at the commit is Core's own word, such as a row that asks again.
+    expect(shown([newest, middle, oldest], 5)).toEqual(ids([newest, middle, oldest]));
+  });
+
+  test("an undone decision is back in its place before Core lists the row again", async () => {
+    const store = createLocalIntentStore<InboxChange>();
+    await store.submit({
+      change: { kind: "leave", items: [middle] },
+      subjects: [middle.pageId],
+      send: () => Promise.resolve({ value: undefined, commitSeq: 5 }),
+    });
+    void store.submit({
+      change: { kind: "enter", items: [middle] },
+      subjects: [middle.pageId],
+      send: () => deferred().promise,
+    });
+    const stale = read([newest, middle, oldest], 4);
+    const current = read([newest, oldest], 5);
+    for (const data of [stale, current])
+      expect(ids(presentInboxItems(data, store.getSnapshot(), inbox))).toEqual(
+        ids([newest, middle, oldest]),
+      );
+    // It is no longer set aside either.
+    expect(
+      presentInboxItems(current, store.getSnapshot(), { ...inbox, snoozed: true }).length,
+    ).toBe(2);
+    expect(
+      presentInboxItems(read([middle], 5), store.getSnapshot(), { ...inbox, snoozed: true }),
+    ).toEqual([]);
+  });
+
+  test("a sent message waits in the Inboxes that show its place, once", () => {
+    const store = createLocalIntentStore<InboxChange>();
+    const sent = sentInboxItem({
+      operationId: "operation:1",
+      pageId: "page:sent",
+      documentId: "document:sent",
+      issuedAt: Date.parse("2026-10-11T11:30:00.000Z"),
+      storeEpoch: "epoch:1",
+      scope: projectInbox("alpha"),
+      body: "Look at the login page",
+    });
+    store.show({ kind: "enter", items: [sent] }, 5);
+    const shown = (items: readonly InboxItem[], revision: number, projectId?: string) =>
+      ids(
+        presentInboxItems(read(items, revision), store.getSnapshot(), {
+          ...inbox,
+          scope: projectId ? projectInbox(projectId) : LIBRARY_INBOX,
+        }),
+      );
+    expect(shown([newest, middle], 4)).toEqual(ids([newest, sent, middle]));
+    expect(shown([], 4, "alpha")).toEqual(["page:sent"]);
+    expect(shown([], 4, "beta")).toEqual([]);
+    expect(shown([newest, sent, middle], 5)).toEqual(ids([newest, sent, middle]));
   });
 });
 
@@ -129,6 +226,29 @@ describe("useInboxDepartures", () => {
     expect(hook.result.current.outcomeOf("page:middle")).not.toBeNull();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(INBOX_DEPARTURE_MS - INBOX_DEPARTURE_RELEASE_MS);
+    });
+    expect(hook.result.current.outcomeOf("page:middle")).toBeNull();
+  });
+
+  test("a refused decision takes its outcome back, and an accepted one names the chat it started", () => {
+    const hook = renderHook(({ items }) => useInboxDepartures(items), {
+      initialProps: { items: [newest, middle] as readonly InboxItem[] },
+    });
+    const starting = {
+      kind: "chat",
+      type: "new_chat",
+      sessionId: null,
+      chatTitle: null,
+      projectName: "Nodex",
+    } as const;
+    act(() => hook.result.current.depart([newest, middle], starting));
+    expect(hook.result.current.outcomeOf("page:newest")).toMatchObject({ open: null });
+    act(() => {
+      hook.result.current.update(["page:newest"], { ...starting, sessionId: "session:new" });
+      hook.result.current.recall(["page:middle"]);
+    });
+    expect(hook.result.current.outcomeOf("page:newest")).toMatchObject({
+      open: { kind: "session", sessionId: "session:new" },
     });
     expect(hook.result.current.outcomeOf("page:middle")).toBeNull();
   });

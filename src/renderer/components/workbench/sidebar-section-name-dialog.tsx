@@ -12,14 +12,15 @@ import {
   NodexDialogHeader,
   NodexDialogTitle,
 } from "@/components/ui/dialog";
-import { toast } from "@/components/ui/toast";
+import { toastFailure } from "@/lib/failure-toast";
 
 export interface SidebarSectionNameDialogProps {
   readonly initialValue?: string;
   readonly title: string | MessageDescriptor;
   readonly description: string | MessageDescriptor;
   readonly onClose: () => void;
-  readonly onSave: (name: string) => void | Promise<void>;
+  /** Applies the name; a rejection is reported after the dialog has closed. */
+  readonly onSave: (name: string) => Promise<unknown>;
   readonly allowEmpty?: boolean;
 }
 
@@ -33,7 +34,6 @@ export function SidebarSectionNameDialog({
 }: SidebarSectionNameDialogProps) {
   const intl = useIntl();
   const [name, setName] = useState(initialValue);
-  const [saving, setSaving] = useState(false);
   const normalized = name.trim();
 
   return (
@@ -42,21 +42,18 @@ export function SidebarSectionNameDialog({
         <NodexDialogForm
           onSubmit={(event) => {
             event.preventDefault();
-            if ((!normalized && !allowEmpty) || saving) return;
-            setSaving(true);
-            void Promise.resolve(onSave(normalized || "New section"))
-              .then(onClose)
-              .catch((error: unknown) => {
-                toast.danger(
-                  error instanceof Error
-                    ? error.message
-                    : getIntl().formatMessage({
-                        id: "workbench.sidebarSectionNameDialog.saveFailed",
-                        defaultMessage: "Couldn’t save section",
-                      }),
-                );
-              })
-              .finally(() => setSaving(false));
+            if (!normalized && !allowEmpty) return;
+            // The sidebar shows the Section at once, so nothing here waits to see it land.
+            onSave(normalized || "New section").catch((error: unknown) =>
+              toastFailure(
+                getIntl().formatMessage({
+                  id: "workbench.sidebarSectionNameDialog.saveFailed",
+                  defaultMessage: "Couldn’t save section",
+                }),
+                error,
+              ),
+            );
+            onClose();
           }}
         >
           <NodexDialogHeader>
@@ -91,20 +88,11 @@ export function SidebarSectionNameDialog({
                 defaultMessage="Cancel"
               />
             </NodexDialogAction>
-            <NodexDialogAction
-              tone="primary"
-              type="submit"
-              disabled={(!normalized && !allowEmpty) || saving}
-            >
-              {saving
-                ? intl.formatMessage({
-                    id: "workbench.sidebarSectionNameDialog.saving",
-                    defaultMessage: "Saving…",
-                  })
-                : intl.formatMessage({
-                    id: "workbench.sidebarSectionNameDialog.save",
-                    defaultMessage: "Save",
-                  })}
+            <NodexDialogAction tone="primary" type="submit" disabled={!normalized && !allowEmpty}>
+              {intl.formatMessage({
+                id: "workbench.sidebarSectionNameDialog.save",
+                defaultMessage: "Save",
+              })}
             </NodexDialogAction>
           </NodexDialogFooter>
         </NodexDialogForm>

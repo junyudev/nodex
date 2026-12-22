@@ -70,7 +70,7 @@ export async function moveSidebarSession({
 }): Promise<void> {
   const targetSectionId = readSidebarSectionContainerId(drop.targetContainerId);
   if (targetSectionId !== null) {
-    const items = await listAllSidebarSectionItems(targetSectionId);
+    const { items } = await listAllSidebarSectionItems(targetSectionId);
     await workspaceSidebarCommands.moveItem({
       item: { kind: "session", sessionId: session.id },
       sectionId: targetSectionId,

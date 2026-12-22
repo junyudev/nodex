@@ -24,7 +24,7 @@ import { NodexDropdownSeparator } from "@/components/ui/dropdown";
 import { FILE_LINK_OPENER_ICON_URLS } from "@/lib/file-link-opener-icons";
 import { toast } from "@/components/ui/toast";
 import { getFileTreeEventPath } from "@/lib/file-tree-paths";
-import { listAvailableFileLinkOpeners } from "@/lib/file-system-operations";
+import { fileLinkOpenersQueryOptions } from "@/lib/query-options";
 import { useFileReferenceRouter } from "@/lib/file-reference-router";
 import { useFileLinkOpener } from "@/lib/use-file-link-opener";
 import { saveWorkspaceFileCopy } from "@/lib/workspace-file-operations";
@@ -54,12 +54,7 @@ export function FileTreeContextMenu({
   const [path, setPath] = useState<string | null>(null);
   const router = useFileReferenceRouter();
   const { opener } = useFileLinkOpener();
-  const available = useQuery({
-    queryKey: ["file-tree-openers"],
-    queryFn: listAvailableFileLinkOpeners,
-    enabled: open,
-    staleTime: 30_000,
-  });
+  const available = useQuery({ ...fileLinkOpenersQueryOptions(), enabled: open });
   const options = FILE_LINK_OPENER_OPTIONS.filter((item) => available.data?.includes(item.id));
   const openerLabel = (item: (typeof options)[number]) => {
     const message = FILE_LINK_OPENER_LABEL_MESSAGES[item.id];

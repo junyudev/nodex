@@ -146,9 +146,11 @@ import { describeChatSnoozeAbsolute } from "@/lib/chat-snooze";
 import { useSessionComposerDraftExcerpt } from "@/features/local-conversation/view/composer/composer-draft-state";
 import { cn } from "@/lib/utils";
 import {
-  workspaceProjectCommands,
-  workspaceSidebarCommands,
-} from "@/lib/workspace-catalog-commands";
+  createSection,
+  moveToSection,
+  reportProjectMoveFailure,
+  reportProjectPinFailure,
+} from "@/lib/workspace-section-actions";
 import {
   SIDEBAR_PROJECT_NEW_CHAT_BUTTON_CLASS,
   SidebarProjectNewChatButton,
@@ -163,7 +165,11 @@ import {
 import { useSidebarThreadProjectDropTargets } from "./sidebar-thread-reorder";
 import { StableWorktreeCreateDialog } from "./stable-worktree-create-dialog";
 import { suggestStableWorktreeProjectName } from "./stable-worktree-production";
-import { ProjectArchiveChatsDialog, runProjectThreadBatches } from "./project-archive-chats-dialog";
+import {
+  ProjectArchiveChatsDialog,
+  runProjectThreadBatches,
+  type ArchiveThreadItem,
+} from "./project-archive-chats-dialog";
 import { ProjectEditDialog } from "./project-edit-dialog";
 import { ProjectHoverCard } from "./project-hover-card";
 import {
@@ -476,7 +482,7 @@ interface CodexProjectActionsMenuProps {
   canCreateStableWorktree?: boolean;
   stableWorktreeWorkspaceRootOptions?: readonly string[];
   stableWorktreeWorkspaceRootLabels?: Readonly<Record<string, string | undefined>>;
-  onArchiveThreadItem?: (item: CodexSidebarThreadItem) => Promise<boolean>;
+  onArchiveThreadItem?: ArchiveThreadItem;
   onMarkThreadItemRead?: (item: CodexSidebarThreadItem) => Promise<void>;
   onThreadsChanged?: () => Promise<unknown> | void;
   onOpenChange?: (open: boolean) => void;
@@ -573,23 +579,10 @@ export const CodexProjectActionsMenu = forwardRef<
     });
   };
 
-  const unpinBeforeSectionMove = async () => {
-    if (!project.pinned) return;
-    if (onSetProjectPinned) {
-      await onSetProjectPinned(project.id, { pinned: false });
-      return;
-    }
-    await workspaceProjectCommands.setPinned(project.id, { pinned: false });
-  };
-
-  const moveProjectToSection = async (sectionId: string | null) => {
-    await unpinBeforeSectionMove();
-    await workspaceSidebarCommands.moveItem({
-      item: { kind: "project", projectId: project.id },
-      sectionId,
-      placement: { kind: "end" },
-    });
-    await sectionCatalog?.refresh();
+  const moveProjectToSection = (sectionId: string | null) => {
+    moveToSection(queryClient, { kind: "project", projectId: project.id }, sectionId).catch(
+      reportProjectMoveFailure,
+    );
   };
 
   const sectionItems: NativeContextMenuItem[] | undefined = sectionCatalog
@@ -649,12 +642,12 @@ export const CodexProjectActionsMenu = forwardRef<
       return;
     }
     if (actionId === PROJECT_CONTEXT_MENU_ACTION_IDS.moveToProjects) {
-      await moveProjectToSection(null);
+      moveProjectToSection(null);
       return;
     }
     const targetSectionId = readProjectMoveToSectionActionId(actionId);
     if (targetSectionId) {
-      await moveProjectToSection(targetSectionId);
+      moveProjectToSection(targetSectionId);
       return;
     }
     if (actionId === PROJECT_CONTEXT_MENU_ACTION_IDS.newSection) {
@@ -668,19 +661,16 @@ export const CodexProjectActionsMenu = forwardRef<
           defaultMessage: "Create a section and move this project into it.",
         }),
         allowEmpty: true,
-        onSave: async (name) => {
-          await unpinBeforeSectionMove();
-          await workspaceSidebarCommands.create({
+        onSave: (name) =>
+          createSection(queryClient, {
             name,
             initialItem: { kind: "project", projectId: project.id },
-          });
-          await sectionCatalog?.refresh();
-        },
+          }),
       });
       return;
     }
     if (actionId === PROJECT_CONTEXT_MENU_ACTION_IDS.togglePin) {
-      await onSetProjectPinned?.(project.id, { pinned: !project.pinned });
+      onSetProjectPinned?.(project.id, { pinned: !project.pinned }).catch(reportProjectPinFailure);
       return;
     }
     if (actionId === PROJECT_CONTEXT_MENU_ACTION_IDS.edit) {
@@ -975,7 +965,6 @@ function CodexProjectHoverCardContent({
   const pathContextQuery = useQuery(localPathPresentationContextQueryOptions());
   const [appearance, setAppearance] = useState(project.appearance);
   const appearanceMutation = useProjectAppearanceMutation(project);
-  const [pinPending, setPinPending] = useState(false);
 
   const [appearanceInput, setAppearanceInput] = useState({
     pending: appearanceMutation.pending,
@@ -1001,39 +990,8 @@ function CodexProjectHoverCardContent({
   };
 
   const setProjectPinned = onSetProjectPinned
-    ? async (pinned: boolean) => {
-        if (pinPending) return;
-
-        setPinPending(true);
-        return runWithCleanup(
-          async () => {
-            const updated = await onSetProjectPinned(project.id, { pinned });
-            if (!updated)
-              throw new Error(
-                getIntl().formatMessage({
-                  id: "workbench.codexSidebar.projectUnavailable",
-                  defaultMessage: "The project is no longer available",
-                }),
-              );
-          },
-          {
-            onError: (error) => {
-              toast.danger(
-                getIntl().formatMessage({
-                  id: "workbench.codexSidebar.updateProjectPinFailed",
-                  defaultMessage: "Could not update project pin",
-                }),
-                {
-                  description: error instanceof Error ? error.message : undefined,
-                },
-              );
-            },
-            cleanup: () => {
-              setPinPending(false);
-            },
-          },
-        );
-      }
+    ? (pinned: boolean) =>
+        void onSetProjectPinned(project.id, { pinned }).catch(reportProjectPinFailure)
     : undefined;
 
   const openProjectSource = (path: string) => {
@@ -1099,7 +1057,6 @@ function CodexProjectHoverCardContent({
       pathContext={pathContextQuery.data ?? null}
       appearance={appearance}
       appearancePending={false}
-      pinPending={pinPending}
       onAppearanceChange={(nextAppearance) => {
         setAppearance(nextAppearance);
         appearanceMutation.changeAppearance(nextAppearance);
@@ -1260,7 +1217,7 @@ export function CodexProjectRow({
   onCreateStableWorktree?: (project: Project, projectName: string) => Promise<void>;
   stableWorktreeWorkspaceRootOptions?: readonly string[];
   stableWorktreeWorkspaceRootLabels?: Readonly<Record<string, string | undefined>>;
-  onArchiveThreadItem?: (item: CodexSidebarThreadItem) => Promise<boolean>;
+  onArchiveThreadItem?: ArchiveThreadItem;
   onMarkThreadItemRead?: (item: CodexSidebarThreadItem) => Promise<void>;
   onThreadsChanged?: () => Promise<unknown> | void;
   hoverCardOpen?: boolean;

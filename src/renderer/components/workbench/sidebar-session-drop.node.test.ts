@@ -9,7 +9,7 @@ import {
 import type { SidebarThreadDropRequest } from "./sidebar-thread-reorder";
 
 const commands = vi.hoisted(() => ({
-  listItems: vi.fn<() => Promise<SidebarSectionItem[]>>(),
+  listItems: vi.fn<() => Promise<{ items: SidebarSectionItem[]; projectionRevision: number }>>(),
   moveItem: vi.fn(async (_input: unknown) => undefined),
   moveSession: vi.fn(async (_input: unknown) => undefined),
   place: vi.fn(async (_sessionId: string, _placement: unknown) => undefined),
@@ -83,7 +83,7 @@ const drop: SidebarThreadDropRequest = {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  commands.listItems.mockResolvedValue([]);
+  commands.listItems.mockResolvedValue({ items: [], projectionRevision: 1 });
 });
 
 describe("Sidebar Session moves", () => {
@@ -115,15 +115,18 @@ describe("Sidebar Session moves", () => {
     ["native", nativeSession],
     ["Runtime", session({ executionRef: { runtimeId: "runtime-alpha", threadId: "root-alpha" } })],
   ] as const)("places a %s Session at the exact mixed Section boundary", async (_kind, source) => {
-    commands.listItems.mockResolvedValue([
-      {
-        kind: "session",
-        placementId: "placement-beta",
-        rankKey: 1,
-        revision: 1,
-        session: { ...session(), id: "session-beta" },
-      },
-    ]);
+    commands.listItems.mockResolvedValue({
+      items: [
+        {
+          kind: "session",
+          placementId: "placement-beta",
+          rankKey: 1,
+          revision: 1,
+          session: { ...session(), id: "session-beta" },
+        },
+      ],
+      projectionRevision: 1,
+    });
     const moveNativeThread = vi.fn(async () => null);
     await moveSidebarSession({
       drop: { ...drop, threadId: source.thread?.threadId ?? null, beforeItemId: "placement-beta" },

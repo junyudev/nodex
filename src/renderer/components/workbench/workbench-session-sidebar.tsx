@@ -34,8 +34,8 @@ import {
   resolveCodexPageSearchShortcutLabel,
   type CodexProjectRowDndCapability,
 } from "./codex-sidebar";
+import type { ArchiveThreadItem } from "./project-archive-chats-dialog";
 import { SidebarDropIndicator } from "./sidebar-drop-indicator";
-import type { SidebarLibraryDragResource } from "./sidebar-library-dnd";
 import {
   SIDEBAR_SCROLL_AREA_CLASS,
   SidebarInboxButton,
@@ -69,7 +69,11 @@ import type { StableWorktreeEntry } from "./stable-worktree-production";
 import { StableWorktreeSidebarRows } from "./stable-worktree-sidebar-row";
 import { NewChatIcon, ChatIcon } from "@/components/shared/icons";
 import { toast } from "@/components/ui/toast";
-import { workspaceSidebarCommands } from "@/lib/workspace-catalog-commands";
+import {
+  moveToSection,
+  reportProjectMoveFailure,
+  reportProjectPinFailure,
+} from "@/lib/workspace-section-actions";
 import { useCurrentSpace } from "@/features/spaces/spaces-runtime";
 import { isHostedChat } from "@/lib/hosted-chat";
 import {
@@ -86,7 +90,6 @@ import {
   type CodexSidebarProjectGroup,
   type CodexSidebarThreadSyncModel,
 } from "@/lib/codex-sidebar-thread-sync";
-import { buildLibraryMoveOperation } from "@/lib/library-operations";
 import { projectActivitySummariesQueryOptions } from "@/lib/query-options";
 import { useSidebarRuntimeGroupActivity } from "@/lib/use-sidebar-runtime-group-activity";
 import {
@@ -130,7 +133,7 @@ import type {
 import type { SessionLinkedPage } from "@/lib/session-linked-page";
 import type { LinkedPageStatusPort } from "@/lib/linked-page-status-runtime";
 import { CODEX_AGENT_BACKEND_BINDING } from "../../../shared/agent-backend";
-import { useApplyLibraryOperation } from "@/lib/use-library-navigation";
+import { useMoveLibraryRoot } from "@/lib/library-root-moves";
 import { cn } from "@/lib/utils";
 import {
   projectSessionProjectionsByProject,
@@ -199,7 +202,6 @@ import { mergeRuntimeProjectActivity } from "@/lib/sidebar-runtime-group-activit
 import {
   SidebarCustomSections,
   SidebarProjectSectionMenu,
-  SIDEBAR_SECTIONS_QUERY_KEY,
   useSidebarSectionsCatalog,
 } from "./sidebar-custom-sections";
 import {
@@ -1183,7 +1185,7 @@ function SidebarThreadOrganizerSections({
     item: CodexSidebarThreadItem,
     session?: ProjectSessionDomain,
   ) => void | Promise<void>;
-  onArchiveThreadItem?: (item: CodexSidebarThreadItem) => Promise<boolean>;
+  onArchiveThreadItem?: ArchiveThreadItem;
   onMarkThreadItemRead?: (item: CodexSidebarThreadItem) => Promise<void>;
   onThreadsChanged?: () => Promise<unknown> | void;
   onToggleSessionPinned?: (session: ProjectSession) => void | Promise<void>;
@@ -2709,7 +2711,6 @@ function SidebarThreadOrganizerSections({
         onSetCollapsed={onSetSidebarSectionCollapsed}
         listExtraPages={sidebarListExtraPages}
         onListExtraPagesChange={onSidebarListExtraPagesChange}
-        onThreadsChanged={onThreadsChanged}
         getThreadKey={(sessionId) =>
           sidebarThreadKeyBySessionId.get(sessionId) ?? `section-session:${sessionId}`
         }
@@ -2865,7 +2866,7 @@ export interface ProjectSessionSidebarProps extends Omit<
     item: CodexSidebarThreadItem,
     session?: ProjectSessionDomain,
   ) => void | Promise<void>;
-  onArchiveThreadItem?: (item: CodexSidebarThreadItem) => Promise<boolean>;
+  onArchiveThreadItem?: ArchiveThreadItem;
   onMarkThreadItemRead?: (item: CodexSidebarThreadItem) => Promise<void>;
   onThreadsChanged?: () => Promise<unknown> | void;
   onToggleSessionPinned?: (session: ProjectSession) => void | Promise<void>;
@@ -2998,7 +2999,7 @@ export function ProjectSessionSidebar({
     sectionCatalog.itemsBySectionId,
     sessionCollectionsByProject,
   ]);
-  const { mutation: libraryMutation } = useApplyLibraryOperation();
+  const moveLibraryRoot = useMoveLibraryRoot();
   const { scrollAreaRef, ...sidebarScrollChrome } = useSidebarScrollChrome();
   useEffect(
     () => () => {
@@ -3011,66 +3012,19 @@ export function ProjectSessionSidebar({
       const sectionId = readSidebarSectionContainerId(drop.targetContainerId);
       if (sectionId) {
         const targetItems = sectionCatalog.itemsBySectionId.get(sectionId) ?? [];
-        void workspaceSidebarCommands
-          .moveItem({
-            item: { kind: "project", projectId: drop.projectId },
-            sectionId,
-            placement: resolveSidebarSectionItemPlacement(targetItems, drop.beforeItemId),
-          })
-          .then(async () => {
-            await queryClient.invalidateQueries({ queryKey: SIDEBAR_SECTIONS_QUERY_KEY });
-          })
-          .catch(() =>
-            toast.danger(
-              getIntl().formatMessage({
-                id: "workbench.workbenchSessionSidebar.moveProjectFailed",
-                defaultMessage: "Failed to move project to section",
-              }),
-            ),
-          );
+        moveToSection(
+          queryClient,
+          { kind: "project", projectId: drop.projectId },
+          sectionId,
+          resolveSidebarSectionItemPlacement(targetItems, drop.beforeItemId),
+        ).catch(reportProjectMoveFailure);
         return;
       }
       if (drop.targetContainerId === "pinned") {
-        void onSetProjectPinned(drop.projectId, { pinned: true }).catch(() => {
-          toast.danger(
-            getIntl().formatMessage({
-              id: "workbench.workbenchSessionSidebar.pinProjectFailed",
-              defaultMessage: "Failed to pin project",
-            }),
-          );
-        });
+        onSetProjectPinned(drop.projectId, { pinned: true }).catch(reportProjectPinFailure);
       }
     },
     [onSetProjectPinned, queryClient, sectionCatalog.itemsBySectionId],
-  );
-  const handleLibraryMove = useCallback(
-    async ({
-      resource,
-      parent,
-    }: {
-      resource: SidebarLibraryDragResource;
-      parent: import("../../../shared/library-module").LibraryWriteParent;
-    }) => {
-      try {
-        await libraryMutation.mutateAsync(
-          buildLibraryMoveOperation({
-            target: resource.target,
-            expectedLocationRevision: resource.expectedLocationRevision,
-            parent,
-          }),
-        );
-      } catch (error) {
-        toast.danger(
-          error instanceof Error
-            ? error.message
-            : getIntl().formatMessage({
-                id: "workbench.workbenchSessionSidebar.moveLibraryItemFailed",
-                defaultMessage: "Could not move Library item",
-              }),
-        );
-      }
-    },
-    [libraryMutation],
   );
   const sidebarThreadIdByKey = useMemo(() => {
     const entries: Array<readonly [string, string]> = [];
@@ -3276,7 +3230,7 @@ export function ProjectSessionSidebar({
                 onProjectDrop={handleProjectDrop}
                 onThreadError={reportSidebarThreadReorderError}
                 onThreadDrop={onMoveSidebarThread}
-                onLibraryMove={handleLibraryMove}
+                onLibraryMove={({ resource, parent }) => moveLibraryRoot({ ...resource, parent })}
               >
                 <SidebarThreadOrganizerSections
                   laneHolding={laneHold.holding}

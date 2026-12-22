@@ -28,6 +28,21 @@ export async function runProjectThreadBatches<Item, Result>(
   return results;
 }
 
+export interface ProjectArchiveChatsDialogProps {
+  open: boolean;
+  projectName: string;
+  items: readonly CodexSidebarThreadItem[];
+  onOpenChange: (open: boolean) => void;
+  /** Archives one of the items; the others leave with it, so none of them takes its place. */
+  onArchiveItem: ArchiveThreadItem;
+  onArchived?: () => Promise<unknown> | void;
+}
+
+export type ArchiveThreadItem = (
+  item: CodexSidebarThreadItem,
+  together: readonly CodexSidebarThreadItem[],
+) => Promise<boolean>;
+
 export function ProjectArchiveChatsDialog({
   open,
   projectName,
@@ -35,14 +50,7 @@ export function ProjectArchiveChatsDialog({
   onOpenChange,
   onArchiveItem,
   onArchived,
-}: {
-  open: boolean;
-  projectName: string;
-  items: readonly CodexSidebarThreadItem[];
-  onOpenChange: (open: boolean) => void;
-  onArchiveItem: (item: CodexSidebarThreadItem) => Promise<boolean>;
-  onArchived?: () => Promise<unknown> | void;
-}) {
+}: ProjectArchiveChatsDialogProps) {
   const intl = useIntl();
   const [archiving, setArchiving] = useState(false);
 
@@ -60,7 +68,7 @@ export function ProjectArchiveChatsDialog({
       async () => {
         const results = await runProjectThreadBatches(items, async (item) => {
           try {
-            return await onArchiveItem(item);
+            return await onArchiveItem(item, items);
           } catch {
             return false;
           }

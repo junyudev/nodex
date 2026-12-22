@@ -40,6 +40,7 @@ import { subscribeWorkspaceFileChanges } from "@/lib/api";
 import {
   workspaceFileBinaryQueryOptions,
   workspaceFileMetadataQueryOptions,
+  fileLinkOpenersQueryOptions,
   workspaceFileTextQueryOptions,
 } from "@/lib/query-options";
 import type { Project, ProjectSession } from "@/lib/types";
@@ -53,7 +54,6 @@ import {
   type FileReferenceRouterPort,
 } from "@/lib/file-reference-router";
 import {
-  listAvailableFileLinkOpeners,
   openExternalUrl as openUrlExternally,
   openFileWithApplication,
   openFileWithDefaultApplication,
@@ -794,10 +794,8 @@ export function WorkspaceFilesPanel({
         })
       : null;
   const availableOpenersQuery = useQuery({
-    queryKey: ["workspace-files", "available-file-link-openers"],
-    queryFn: listAvailableFileLinkOpeners,
+    ...fileLinkOpenersQueryOptions(),
     enabled: localFile,
-    staleTime: 5 * 60_000,
   });
 
   const persistTabState = useCallback((state: WorkspaceFilesTabState) => {

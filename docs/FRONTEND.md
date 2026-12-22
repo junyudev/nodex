@@ -202,6 +202,12 @@ action and product semantics.
 - Draw rows with the settings they were read with. Filters, sorts, and grouping
   belong to Core's read, so a newly chosen arrangement applies when its rows
   arrive (`src/renderer/lib/database-view-arrangement.ts`); looks apply at once.
+- For a gesture on an item of a list read, such as a chat, Section, Inbox row or
+  Automation, keep what the person asked for as a local intent
+  (`src/renderer/lib/local-intents.ts`) beside the Query cache instead of writing the
+  cache or adding a pending flag to the component. Every list presents the intents over
+  what it read until it reads through the commit Core answered with, so a read that began
+  earlier cannot bring the old state back and a refused gesture needs no rollback copy.
 - When history owns submission, presentation observes the admitted command handle
   through exact-attempt recovery. An initial unknown result is not terminal.
   Source and target projections maintain independent receipt/render fences via

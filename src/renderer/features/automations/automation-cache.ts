@@ -1,4 +1,40 @@
 import type { Automation, AutomationAttentionResponse, AutomationUpdateInput } from "@/lib/types";
+import { awaitsIntent, createCacheIntents, type LocalIntent } from "@/lib/local-intents";
+
+/** What a person just did to an Automation, shown until the list has been read after it. */
+export type AutomationChange =
+  | { readonly kind: "update"; readonly update: AutomationUpdateInput }
+  | { readonly kind: "delete"; readonly automationId: string };
+
+export const { storeFor: automationIntentsFor, useIntents: useAutomationIntents } =
+  createCacheIntents<AutomationChange>();
+
+/** The position a change is answered with when the list was read after it. */
+export const ANSWERED_BY_READ = 0;
+
+/**
+ * The list as the reader's own changes leave it. Automations name no store position: a change is
+ * answered once the list has been read after it, and from then on the list speaks for itself.
+ */
+export function presentAutomations(
+  automations: readonly Automation[],
+  intents: readonly LocalIntent<AutomationChange>[],
+): readonly Automation[] {
+  return intents
+    .filter((intent) => awaitsIntent(intent, ANSWERED_BY_READ))
+    .reduce<readonly Automation[]>(
+      (current, { change }) =>
+        change.kind === "delete"
+          ? removeAutomation(current, change.automationId)
+          : applyOptimisticAutomationUpdate(current, change.update),
+      automations,
+    );
+}
+
+export const removeAutomation = (
+  automations: readonly Automation[],
+  automationId: string,
+): Automation[] => automations.filter(({ id }) => id !== automationId);
 
 export function upsertAutomation(
   automations: Automation[] | undefined,
@@ -8,13 +44,6 @@ export function upsertAutomation(
   return automations.some((item) => item.id === automation.id)
     ? automations.map((item) => (item.id === automation.id ? automation : item))
     : [...automations, automation];
-}
-
-export function removeAutomation(
-  automations: Automation[] | undefined,
-  automationId: string,
-): Automation[] {
-  return (automations ?? []).filter((automation) => automation.id !== automationId);
 }
 
 /** A clock or script keeps its next run until Core recomputes it; pausing clears it. */
@@ -48,10 +77,9 @@ function optimisticTrigger(
 
 /** The list as it will read once an update is saved, so the UI does not wait for the round trip. */
 export function applyOptimisticAutomationUpdate(
-  automations: Automation[] | undefined,
+  automations: readonly Automation[],
   update: AutomationUpdateInput,
-): Automation[] | undefined {
-  if (!automations) return automations;
+): readonly Automation[] {
   return automations.map((automation) => {
     if (automation.id !== update.id) return automation;
     const isCron = update.kind === "cron";

@@ -355,7 +355,7 @@ test("moves draft and attached Chats through Section boundaries and built-in des
       movedProjectGroup.locator('[data-app-action-sidebar-thread-title="Inbox chat"]'),
     ).toHaveCount(0);
     await movedChat.hover();
-    await expect(movedChat.getByRole("button", { name: "Pin chat" })).toBeVisible();
+    await expect(movedChat.getByRole("button", { name: "Snooze" })).toBeVisible();
     await expect(movedChat.getByRole("button", { name: "Settle" })).toBeVisible();
 
     const later = sidebarSection(page, "Later");
@@ -461,10 +461,9 @@ test("moves draft and attached Chats through Section boundaries and built-in des
       const chats = await invokeIpc(page, "workspace:tasks:list", null, {
         placementScope: "builtin",
       });
-      const placement = await invokeIpc(page, "sidebar-sections:item:placement", {
-        kind: "session",
-        sessionId: observed.inboxSessionId,
-      });
+      const placement = await invokeIpc(page, "sidebar-sections:sessions:placements", [
+        observed.inboxSessionId,
+      ]);
       const sections = await page
         .locator("[data-app-action-sidebar-section-heading]")
         .evaluateAll((elements) =>

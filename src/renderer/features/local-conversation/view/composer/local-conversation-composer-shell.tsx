@@ -63,6 +63,8 @@ import {
 } from "@/components/ui/dialog";
 import { NodexTooltip } from "@/components/ui/tooltip";
 import { toast } from "@/components/ui/toast";
+import { toastFailure } from "@/lib/failure-toast";
+import { useCanonicalOrderHandoff } from "@/lib/use-canonical-order-handoff";
 import { cn } from "@/lib/utils";
 import { outgoingMessageOwner } from "@/features/conversation-launch/outgoing-message-owner";
 import type {
@@ -613,6 +615,28 @@ function QueuedFollowUpRow({
   );
 }
 
+const isWaitingRow = (row: ThreadComposerShellQueuedFollowUpRowModel) =>
+  !row.outgoing && !row.preloading;
+
+/** Rows on their way in or out keep their places; the waiting ones fill the rest in this order. */
+function orderWaitingRows(
+  rows: readonly ThreadComposerShellQueuedFollowUpRowModel[],
+  waitingIds: readonly string[],
+): readonly ThreadComposerShellQueuedFollowUpRowModel[] {
+  const waiting = new Map(rows.filter(isWaitingRow).map((row) => [row.followUpId, row] as const));
+  const ordered = waitingIds.flatMap((id) => waiting.get(id) ?? []);
+  return rows.map((row) => (isWaitingRow(row) ? (ordered.shift() ?? row) : row));
+}
+
+const reportQueueReorderFailure = (error: unknown) =>
+  toastFailure(
+    getIntl().formatMessage({
+      id: "conversation.localConversationComposerShell.reorderQueueFailed",
+      defaultMessage: "Could not reorder the queue",
+    }),
+    error,
+  );
+
 function QueuePanel({ model, actions }: { model: ThreadFooterModel; actions: ThreadStageActions }) {
   const intl = useIntl();
   const threadId = model.threadId;
@@ -634,14 +658,14 @@ function QueuePanel({ model, actions }: { model: ThreadFooterModel; actions: Thr
       },
     }),
   );
+  const { displayedIds: queuedFollowUpIds, submit: submitOrder } = useCanonicalOrderHandoff({
+    canonicalIds: queuedFollowUpRows.filter(isWaitingRow).map((row) => row.followUpId),
+    reportError: reportQueueReorderFailure,
+  });
 
   if (!threadId) return null;
   const preloading =
     queueStatus === "ready" && !queuePause && queuedFollowUpRows.every((row) => row.preloading);
-
-  const queuedFollowUpIds = queuedFollowUpRows
-    .filter((entry) => !entry.outgoing && !entry.preloading)
-    .map((entry) => entry.followUpId);
 
   const handleDragEnd = (event: DragEndEvent) => {
     if (hasInFlightRow) return;
@@ -662,10 +686,8 @@ function QueuePanel({ model, actions }: { model: ThreadFooterModel; actions: Thr
       return;
     }
 
-    void actions.onReorderQueuedFollowUps(
-      threadId,
-      arrayMove(queuedFollowUpIds, previousIndex, nextIndex),
-    );
+    const nextIds = arrayMove([...queuedFollowUpIds], previousIndex, nextIndex);
+    submitOrder(nextIds, () => actions.onReorderQueuedFollowUps(threadId, nextIds));
   };
 
   const handleResume = async () => {
@@ -772,7 +794,7 @@ function QueuePanel({ model, actions }: { model: ThreadFooterModel; actions: Thr
           modifiers={[restrictHorizontalTransform, restrictToScrollableAncestor]}
           onDragEnd={handleDragEnd}
         >
-          <SortableContext items={queuedFollowUpIds} strategy={verticalListSortingStrategy}>
+          <SortableContext items={[...queuedFollowUpIds]} strategy={verticalListSortingStrategy}>
             <ConversationImageScopeProvider
               hostId={model.hostId}
               cwd={model.conversation?.cwd ?? null}
@@ -780,7 +802,7 @@ function QueuePanel({ model, actions }: { model: ThreadFooterModel; actions: Thr
               resolveRuntimeAttachment={model.provider?.resolveRuntimeAttachment}
             >
               <AnimatePresence initial={false}>
-                {queuedFollowUpRows.map((row) => (
+                {orderWaitingRows(queuedFollowUpRows, queuedFollowUpIds).map((row) => (
                   <QueuedFollowUpRow
                     key={row.clientUserMessageId ?? row.followUpId}
                     row={row}

@@ -3,7 +3,6 @@ import { defineMessage, FormattedMessage, getIntl, useIntl } from "@/lib/i18n";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Fragment,
-  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -41,12 +40,13 @@ import {
   NodexDropdownSeparator,
 } from "@/components/ui/dropdown";
 import { toast } from "@/components/ui/toast";
+import { toastFailure } from "@/lib/failure-toast";
 import { serializeSortableTranslation } from "@/lib/sortable-transform";
 import { subscribeProjectChanges, subscribeProjectSessionChanges } from "@/lib/api";
 import {
-  listAllSidebarSectionItems,
-  listAllSidebarSections,
   SIDEBAR_SECTIONS_QUERY_KEY,
+  sidebarSectionItemsQueryOptions,
+  sidebarSectionListQueryOptions,
 } from "@/lib/sidebar-sections-api";
 import type { SidebarRuntimeGroupActivity } from "@/lib/sidebar-runtime-group-activity";
 import { cn } from "@/lib/utils";
@@ -54,9 +54,25 @@ import type { ProjectSession } from "@/lib/types";
 import type { SidebarListExtraPagesState } from "@/lib/sidebar-section-prefs";
 import type { ProjectSessionSummary } from "../../../shared/types";
 import {
-  workspaceProjectCommands,
-  workspaceSidebarCommands,
-} from "@/lib/workspace-catalog-commands";
+  archiveSectionChats,
+  createChatInSection,
+  createSection,
+  deleteSection,
+  isActiveCustomSection,
+  moveToSection,
+  orderSections,
+  renameSection as saveSectionName,
+  reportProjectMoveFailure,
+  reportProjectPinFailure,
+  setProjectPinned,
+} from "@/lib/workspace-section-actions";
+import {
+  presentSectionItems,
+  presentSections,
+  sectionJustAdded,
+  sidebarSectionItemRef,
+  useWorkspaceIntents,
+} from "@/lib/workspace-intents";
 import {
   sidebarSectionContainerId,
   type SidebarSectionItem,
@@ -84,7 +100,6 @@ import { SidebarSectionNameDialog } from "./sidebar-section-name-dialog";
 import {
   isSidebarSectionSessionDragDisabled,
   resolveSidebarSectionItemPlacement,
-  sidebarSectionItemRef,
 } from "./sidebar-section-item-dnd";
 import {
   SidebarThreadSortableItem,
@@ -92,14 +107,6 @@ import {
   useSidebarThreadReorderController,
   type SidebarThreadReorderController,
 } from "./sidebar-thread-reorder";
-
-export { SIDEBAR_SECTIONS_QUERY_KEY } from "@/lib/sidebar-sections-api";
-
-const sectionItemsQueryKey = (sectionId: string) => [
-  ...SIDEBAR_SECTIONS_QUERY_KEY,
-  sectionId,
-  "items",
-];
 
 /** A collapsed Section summarizes its chats with the same glyphs as a chat row. */
 function CustomSectionStatus({
@@ -220,8 +227,10 @@ function SectionSessionDraggable({
   );
 }
 
+/** The custom Sections and what they hold, with every gesture on them shown at once. */
 export function useSidebarSectionsCatalog() {
   const queryClient = useQueryClient();
+  const intents = useWorkspaceIntents();
   useEffect(() => {
     const invalidateCatalog = () => {
       void queryClient.invalidateQueries({ queryKey: SIDEBAR_SECTIONS_QUERY_KEY });
@@ -236,21 +245,32 @@ export function useSidebarSectionsCatalog() {
       unsubscribeSessions();
     };
   }, [queryClient]);
-  const sectionsQuery = useQuery({
-    queryKey: SIDEBAR_SECTIONS_QUERY_KEY,
-    queryFn: listAllSidebarSections,
-  });
-  const sections = (sectionsQuery.data ?? []).filter(
-    (section) => section.kind === "custom" && section.lifecycle === "active",
-  );
+  const sectionsQuery = useQuery(sidebarSectionListQueryOptions());
+  const readSections = (sectionsQuery.data?.items ?? []).filter(isActiveCustomSection);
   const itemQueries = useQueries({
-    queries: sections.map((section) => ({
-      queryKey: sectionItemsQueryKey(section.sectionId),
-      queryFn: () => listAllSidebarSectionItems(section.sectionId),
-    })),
+    queries: readSections.map((section) => sidebarSectionItemsQueryOptions(section.sectionId)),
   });
+  const itemReads = new Map(
+    readSections.map((section, index) => [section.sectionId, itemQueries[index]?.data]),
+  );
+  const sections = presentSections(
+    { items: readSections, projectionRevision: sectionsQuery.data?.projectionRevision ?? 0 },
+    intents,
+  );
   const itemsBySectionId = new Map(
-    sections.map((section, index) => [section.sectionId, itemQueries[index]?.data ?? []]),
+    sections.map(({ sectionId }) => [
+      sectionId,
+      presentSectionItems(
+        sectionId,
+        itemReads.get(sectionId) ?? { items: [], projectionRevision: 0 },
+        intents,
+      ),
+    ]),
+  );
+  const loadingSectionIds = new Set(
+    readSections.flatMap(({ sectionId }, index) =>
+      itemQueries[index]?.isPending && !sectionJustAdded(sectionId, intents) ? [sectionId] : [],
+    ),
   );
   const directSessionIds = new Set(
     [...itemsBySectionId.values()].flatMap((items) =>
@@ -262,17 +282,13 @@ export function useSidebarSectionsCatalog() {
       items.flatMap((item) => (item.kind === "project" ? [item.project.projectId] : [])),
     ),
   );
-  const refresh = async () => {
-    await queryClient.invalidateQueries({ queryKey: SIDEBAR_SECTIONS_QUERY_KEY });
-  };
   return {
     sections,
     sectionsQuery,
-    itemQueries,
+    loadingSectionIds,
     itemsBySectionId,
     directSessionIds,
     directProjectIds,
-    refresh,
   };
 }
 
@@ -295,13 +311,11 @@ const untitledSectionMessage = defineMessage({
 const SECTION_FIRST_PAGE_ITEMS = 50;
 
 interface SectionDirectItemsProps {
-  readonly catalog: SidebarSectionsCatalog;
   readonly extraPages: number;
   readonly onExtraPagesChange: (extraPages: number) => void;
   readonly getThreadKey: (sessionId: string) => string;
   readonly items: readonly SidebarSectionItem[];
   readonly loading: boolean;
-  readonly onThreadsChanged?: () => Promise<unknown> | void;
   readonly renderProject: (input: SidebarSectionProjectRowRenderInput) => ReactNode;
   readonly renderSession: (session: ProjectSessionSummary) => ReactNode;
   readonly section: SidebarSectionSummary;
@@ -326,11 +340,9 @@ function SectionDirectItems({ extraPages, onExtraPagesChange, ...props }: Sectio
 const sectionItemKey = (item: SidebarSectionItem): string => item.placementId;
 
 function SectionDirectItemRows({
-  catalog,
   getThreadKey,
   items,
   loading,
-  onThreadsChanged,
   pager,
   renderProject,
   renderSession,
@@ -341,6 +353,7 @@ function SectionDirectItemRows({
   readonly pager: ReactNode;
 }) {
   const intl = useIntl();
+  const queryClient = useQueryClient();
   const allItemIds = items.map((item) => item.placementId);
   const visibleItemIds = visibleItems.map((item) => item.placementId);
   const itemById = new Map(items.map((item) => [item.placementId, item]));
@@ -353,13 +366,12 @@ function SectionDirectItemRows({
       if (activeIndex < 0) return;
       const firstHiddenItemId = items[visibleItems.length]?.placementId ?? null;
       const beforeItemId = nextVisibleThreadKeys[activeIndex + 1] ?? firstHiddenItemId;
-      await workspaceSidebarCommands.moveItem({
-        item: sidebarSectionItemRef(activeItem),
-        sectionId: section.sectionId,
-        placement: resolveSidebarSectionItemPlacement(items, beforeItemId),
-      });
-      await catalog.refresh();
-      await onThreadsChanged?.();
+      await moveToSection(
+        queryClient,
+        sidebarSectionItemRef(activeItem),
+        section.sectionId,
+        resolveSidebarSectionItemPlacement(items, beforeItemId),
+      );
     },
   });
   const displayedItems = reorder.displayedVisibleThreadKeys.flatMap((itemId) => {
@@ -517,7 +529,6 @@ export function SidebarCustomSections({
   sessionsByProject,
   renderProject,
   renderSession,
-  onThreadsChanged,
   catalog,
   getThreadKey,
   activeSessionId,
@@ -537,7 +548,6 @@ export function SidebarCustomSections({
   readonly sessionsByProject: Readonly<Record<string, readonly ProjectSession[]>>;
   readonly renderProject: (input: SidebarSectionProjectRowRenderInput) => ReactNode;
   readonly renderSession: (session: ProjectSessionSummary) => ReactNode;
-  readonly onThreadsChanged?: () => Promise<unknown> | void;
   readonly catalog: SidebarSectionsCatalog;
   readonly getThreadKey: (sessionId: string) => string;
   readonly activeSessionId: string | null;
@@ -552,35 +562,73 @@ export function SidebarCustomSections({
   const [archiveSection, setArchiveSection] = useState<SidebarSectionSummary | null>(null);
   const intl = useIntl();
   const [renameSection, setRenameSection] = useState<SidebarSectionSummary | null>(null);
-  const { itemQueries, refresh, sections, sectionsQuery } = catalog;
-  const commitSectionOrder = useCallback(
-    async (sectionIds: readonly string[]) => {
-      await workspaceSidebarCommands.reorder(sectionIds);
-      await refresh();
-    },
-    [refresh],
-  );
+  const queryClient = useQueryClient();
+  const { sections, sectionsQuery } = catalog;
+  const sectionIds = sections.map((section) => section.sectionId);
+  const commitSectionOrder = (nextSectionIds: readonly string[]) => {
+    orderSections(queryClient, nextSectionIds).catch((error: unknown) =>
+      toastFailure(
+        getIntl().formatMessage({
+          id: "workbench.sidebarCustomSections.orderFailed",
+          defaultMessage: "Couldn’t reorder sections",
+        }),
+        error,
+      ),
+    );
+  };
   const rootReorder = useSidebarSectionRootReorderController({
-    sectionIds: sections.map((section) => section.sectionId),
+    sectionIds,
     reorderSections: commitSectionOrder,
   });
-  const sectionById = new Map(sections.map((section) => [section.sectionId, section]));
-  const orderedSections = rootReorder.sectionIds.flatMap((sectionId) => {
-    const section = sectionById.get(sectionId);
-    return section ? [section] : [];
-  });
-  const reorder = async (index: number, direction: -1 | 1) => {
+  const reorder = (index: number, direction: -1 | 1) => {
     const target = index + direction;
-    if (target < 0 || target >= orderedSections.length) return;
-    const ordered = orderedSections.map((section) => section.sectionId);
+    if (target < 0 || target >= sectionIds.length) return;
+    const ordered = [...sectionIds];
     [ordered[index], ordered[target]] = [ordered[target] as string, ordered[index] as string];
-    await commitSectionOrder(ordered);
+    commitSectionOrder(ordered);
+  };
+  const removeSection = (section: SidebarSectionSummary) => {
+    const { deleted, restore } = deleteSection(queryClient, section);
+    const deletedToast = toast.info(
+      getIntl().formatMessage({
+        id: "workbench.sidebarCustomSections.deleted",
+        defaultMessage: "Section deleted",
+      }),
+      {
+        action: {
+          label: getIntl().formatMessage({
+            id: "workbench.sidebarCustomSections.undo",
+            defaultMessage: "Undo",
+          }),
+          onClick: () => {
+            restore().catch((error: unknown) =>
+              toastFailure(
+                getIntl().formatMessage({
+                  id: "workbench.sidebarCustomSections.restoreFailed",
+                  defaultMessage: "Couldn’t restore section",
+                }),
+                error,
+              ),
+            );
+          },
+        },
+      },
+    );
+    deleted.catch(() => {
+      deletedToast.close();
+      toast.danger(
+        getIntl().formatMessage({
+          id: "workbench.sidebarCustomSections.deleteFailed",
+          defaultMessage: "Couldn’t delete section",
+        }),
+      );
+    });
   };
 
   return (
     <>
-      <SidebarSectionRootSortableContext sectionIds={rootReorder.sectionIds}>
-        {orderedSections.map((section, index) => {
+      <SidebarSectionRootSortableContext sectionIds={sectionIds}>
+        {sections.map((section, index) => {
           const allItems = catalog.itemsBySectionId.get(section.sectionId) ?? [];
           const items = listsPlace
             ? allItems.filter((item) =>
@@ -590,10 +638,7 @@ export function SidebarCustomSections({
               )
             : allItems;
           if (listsPlace && items.length === 0) return null;
-          const itemQuery =
-            itemQueries[
-              sections.findIndex((candidate) => candidate.sectionId === section.sectionId)
-            ];
+          const loading = catalog.loadingSectionIds.has(section.sectionId);
           const disclosureId = `custom:${section.sectionId}` as const;
           const collapsed = collapsedSections[disclosureId] ?? false;
           return (
@@ -613,7 +658,7 @@ export function SidebarCustomSections({
                       heading={section.name ?? intl.formatMessage(untitledSectionMessage)}
                       collapsed={collapsed}
                       onToggle={() => onSetCollapsed(disclosureId, !collapsed)}
-                      onMove={(direction) => void reorder(index, direction)}
+                      onMove={(direction) => reorder(index, direction)}
                       headingButtonRef={headingButtonRef}
                       headingButtonProps={headingButtonProps}
                       status={
@@ -640,15 +685,9 @@ export function SidebarCustomSections({
                                   )
                             }
                             onClick={() => {
-                              void workspaceSidebarCommands
-                                .createSession({
-                                  sectionId: section.sectionId,
-                                })
-                                .then(async (session) => {
-                                  await refresh();
-                                  await onThreadsChanged?.();
-                                  onSelectSession(session);
-                                })
+                              const focus = beginWorkbenchFocus();
+                              createChatInSection(queryClient, section.sectionId)
+                                .then((session) => onSelectSession(session, focus))
                                 .catch(() =>
                                   toast.danger(
                                     getIntl().formatMessage({
@@ -668,59 +707,20 @@ export function SidebarCustomSections({
                               archiveHandoff.current = false;
                               setArchiveSection(section);
                             }}
-                            archiveDisabled={itemQuery?.isPending ?? true}
-                            onDelete={() => {
-                              void workspaceSidebarCommands
-                                .delete(section.sectionId, {
-                                  expectedRevision: section.revision,
-                                })
-                                .then(async () => {
-                                  await refresh();
-                                  toast.info(
-                                    getIntl().formatMessage({
-                                      id: "workbench.sidebarCustomSections.deleted",
-                                      defaultMessage: "Section deleted",
-                                    }),
-                                    {
-                                      action: {
-                                        label: getIntl().formatMessage({
-                                          id: "workbench.sidebarCustomSections.undo",
-                                          defaultMessage: "Undo",
-                                        }),
-                                        onClick: () => {
-                                          void workspaceSidebarCommands
-                                            .restore(section.sectionId, {
-                                              expectedRevision: section.revision + 1,
-                                            })
-                                            .then(refresh);
-                                        },
-                                      },
-                                    },
-                                  );
-                                })
-                                .catch(() =>
-                                  toast.danger(
-                                    getIntl().formatMessage({
-                                      id: "workbench.sidebarCustomSections.deleteFailed",
-                                      defaultMessage: "Couldn’t delete section",
-                                    }),
-                                  ),
-                                );
-                            }}
+                            archiveDisabled={loading}
+                            onDelete={() => removeSection(section)}
                           />
                         </>
                       }
                     >
                       <SectionDirectItems
-                        catalog={catalog}
                         extraPages={listExtraPages[disclosureId] ?? 0}
                         onExtraPagesChange={(extraPages) =>
                           onListExtraPagesChange(disclosureId, extraPages)
                         }
                         getThreadKey={getThreadKey}
                         items={items}
-                        loading={itemQuery?.isPending ?? false}
-                        onThreadsChanged={onThreadsChanged}
+                        loading={loading}
                         renderProject={renderProject}
                         renderSession={renderSession}
                         section={section}
@@ -732,9 +732,7 @@ export function SidebarCustomSections({
             </Fragment>
           );
         })}
-        {rootReorder.dropIndicatorIndex === orderedSections.length ? (
-          <SidebarDropIndicator />
-        ) : null}
+        {rootReorder.dropIndicatorIndex === sections.length ? <SidebarDropIndicator /> : null}
       </SidebarSectionRootSortableContext>
       {sectionsQuery.isError ? (
         <button
@@ -760,13 +758,7 @@ export function SidebarCustomSections({
           })}
           initialValue={renameSection.name ?? ""}
           onClose={() => setRenameSection(null)}
-          onSave={async (name) => {
-            await workspaceSidebarCommands.rename(renameSection.sectionId, {
-              name,
-              expectedRevision: renameSection.revision,
-            });
-            await refresh();
-          }}
+          onSave={(name) => saveSectionName(queryClient, renameSection, name)}
         />
       ) : null}
       {archiveSection ? (
@@ -784,27 +776,25 @@ export function SidebarCustomSections({
                     item.kind === "project" ? [item.project.projectId] : [],
                   ),
                 );
+                const archivedSessionIds = new Set([
+                  ...directSessionIds,
+                  ...[...projectIds].flatMap((projectId) =>
+                    (sessionsByProject[projectId] ?? []).map((session) => session.id),
+                  ),
+                ]);
                 const activeWillBeArchived =
-                  activeSessionId !== null &&
-                  (directSessionIds.has(activeSessionId) ||
-                    [...projectIds].some((projectId) =>
-                      (sessionsByProject[projectId] ?? []).some(
-                        (session) =>
-                          session.id === activeSessionId && !directSessionIds.has(session.id),
-                      ),
-                    ));
+                  activeSessionId !== null && archivedSessionIds.has(activeSessionId);
                 const focus = beginWorkbenchFocus();
-                archiveHandoff.current = false;
-                void workspaceSidebarCommands
-                  .archiveSessions(archiveSection.sectionId, {
-                    createReplacement: activeWillBeArchived,
-                  })
-                  .then(async (replacement) => {
-                    archiveHandoff.current = Boolean(replacement);
-                    setArchiveSection(null);
+                archiveHandoff.current = activeWillBeArchived;
+                setArchiveSection(null);
+                archiveSectionChats(
+                  queryClient,
+                  archiveSection.sectionId,
+                  [...archivedSessionIds],
+                  activeWillBeArchived,
+                )
+                  .then((replacement) => {
                     if (replacement) onSelectSession(replacement, focus);
-                    await refresh();
-                    await onThreadsChanged?.();
                   })
                   .catch(() =>
                     toast.danger(
@@ -881,14 +871,18 @@ export function SidebarProjectSectionMenu({
   readonly pinned?: boolean;
 }) {
   const intl = useIntl();
+  const queryClient = useQueryClient();
   const [createOpen, setCreateOpen] = useState(false);
-  const move = async (sectionId: string) => {
-    await workspaceSidebarCommands.moveItem({
-      item: { kind: "project", projectId },
-      sectionId,
-      placement: { kind: "end" },
-    });
-    await catalog.refresh();
+  const choosePlace = (value: string) => {
+    if (value === "pinned") {
+      setProjectPinned(queryClient, projectId, true).catch(reportProjectPinFailure);
+      return;
+    }
+    moveToSection(
+      queryClient,
+      { kind: "project", projectId },
+      value === "default" ? null : value,
+    ).catch(reportProjectMoveFailure);
   };
 
   return (
@@ -902,28 +896,7 @@ export function SidebarProjectSectionMenu({
       >
         <NodexDropdownRadioGroup
           value={pinned ? "pinned" : (currentSectionId ?? "default")}
-          onValueChange={(value) => {
-            if (value === "default") {
-              void Promise.resolve()
-                .then(() => workspaceProjectCommands.setPinned(projectId, { pinned: false }))
-                .then(() =>
-                  workspaceSidebarCommands.moveItem({
-                    item: { kind: "project", projectId },
-                    sectionId: null,
-                    placement: { kind: "end" },
-                  }),
-                )
-                .then(catalog.refresh);
-              return;
-            }
-            if (value === "pinned") {
-              void workspaceProjectCommands
-                .setPinned(projectId, { pinned: true })
-                .then(catalog.refresh);
-              return;
-            }
-            void move(value);
-          }}
+          onValueChange={choosePlace}
         >
           <NodexDropdownRadioItem value="default">
             <FormattedMessage
@@ -962,13 +935,9 @@ export function SidebarProjectSectionMenu({
           })}
           onClose={() => setCreateOpen(false)}
           allowEmpty
-          onSave={async (name) => {
-            await workspaceSidebarCommands.create({
-              name,
-              initialItem: { kind: "project", projectId },
-            });
-            await catalog.refresh();
-          }}
+          onSave={(name) =>
+            createSection(queryClient, { name, initialItem: { kind: "project", projectId } })
+          }
         />
       ) : null}
     </>

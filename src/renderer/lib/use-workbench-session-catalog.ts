@@ -27,14 +27,12 @@ import {
   type WorkbenchSceneSnapshot,
 } from "../../shared/workbench-scene";
 import {
-  applyProjectSessionSettled,
   getCachedProjectSessionDetail,
   prefetchProjectSessionDetail,
+  presentChatIntents,
   presentReviewDecisions,
   readCurrentProjectSessionDetail,
-  projectSessionToSummary,
   seedProjectSessionDetail,
-  setProjectSessionSummaries,
 } from "./project-session-query-cache";
 import {
   loadNextProjectSessionSummaryWindow,
@@ -62,6 +60,17 @@ import {
 import type { WorkbenchSessionCatalogEntry } from "./workbench-window-state";
 import type { WorkbenchWindowOwner } from "./workbench-window-owner";
 import { workspaceSessionCommands } from "./workspace-catalog-commands";
+import {
+  archiveChat,
+  renameChat,
+  setChatPinned,
+  setChatSnooze,
+  setChatsSettled,
+  setChatUnread,
+  unarchiveChat,
+  type SectionPlaces,
+} from "./workspace-chat-actions";
+import { presentChatDetail, useWorkspaceIntents, type WorkspaceIntents } from "./workspace-intents";
 import { agentRuntimeRuntime } from "./agent-runtime-runtime";
 import { createUuidV7 } from "../../shared/uuid-v7";
 import {
@@ -186,20 +195,29 @@ export interface WorkbenchSessionCatalog {
   readonly prefetch: (sessionId: string) => Promise<ProjectSession | null>;
   readonly readCurrent: (sessionId: string) => Promise<ProjectSession | null>;
   readonly place: (sessionId: string, placement: ProjectSessionPlacement) => Promise<void>;
+  /*
+   * Each of these shows at once in every list and in the open chat, and settles with Core's
+   * answer. A refused one is taken back before it rejects.
+   */
   readonly setSnooze: (
     session: ProjectSession,
     snoozedUntil: string | null,
   ) => Promise<ProjectSession | null>;
-  readonly markUnread: (session: ProjectSession, unread: boolean) => Promise<ProjectSession | null>;
+  readonly markUnread: (
+    session: ProjectSession,
+    unread: boolean,
+    recordWithOwner?: () => Promise<void>,
+  ) => Promise<ProjectSession | null>;
   /** Settles the chat for this Member, or reopens it. */
   readonly setSettled: (
     sessionIds: readonly string[],
     settled: boolean,
+    returnTo?: SectionPlaces,
   ) => Promise<readonly string[]>;
   readonly setPinned: (session: ProjectSession, pinned: boolean) => Promise<ProjectSession | null>;
-  readonly rename: (session: ProjectSession, title: string) => Promise<ProjectSession>;
-  readonly archive: (session: ProjectSession) => Promise<readonly WorkbenchSessionPresentation[]>;
-  readonly unarchive: (session: ProjectSession) => Promise<void>;
+  readonly rename: (session: ProjectSession, title: string) => Promise<ProjectSession | null>;
+  readonly archive: (session: ProjectSession) => Promise<void>;
+  readonly unarchive: (session: ProjectSession, returnTo?: SectionPlaces) => Promise<void>;
   /*
    * Creating a chat resolves once its commit lands, with its detail seeded for selection. Chat
    * lists catch up through Core's Session change events instead of a read the creator waits on.
@@ -233,17 +251,25 @@ function sessionCollectionErrorMessage(error: unknown): string {
 }
 
 /**
- * One list's rows with how far its read has got. The reader's accepted reviews show in it before
- * Core lists them.
+ * One list's rows with how far its read has got. What the reader just did to its chats, and the
+ * reviews they accepted, show in it before Core lists them.
  */
 function buildSessionCollection(
   queryKey: QueryKey,
   rawQuery: WorkbenchSessionSummaryQueryState | undefined,
+  intents: WorkspaceIntents,
   decisions: ReviewDecisions,
   presentSummary: (summary: ProjectSessionSummary) => WorkbenchSessionPresentation,
 ): WorkbenchSessionCollection {
   const query = rawQuery?.data
-    ? { ...rawQuery, data: presentReviewDecisions(queryKey, rawQuery.data, decisions) }
+    ? {
+        ...rawQuery,
+        data: presentReviewDecisions(
+          queryKey,
+          presentChatIntents(queryKey, rawQuery.data, intents),
+          decisions,
+        ),
+      }
     : rawQuery;
   const presentations = (query?.data?.items ?? []).map(presentSummary);
   const projections = presentations.map(presentWorkbenchSession);
@@ -369,16 +395,26 @@ export function useWorkbenchSessionCollections({
     [queryClient, resolveScene],
   );
 
+  const intents = useWorkspaceIntents();
   const decisions = useReviewDecisions();
   const buildCollection = useCallback(
     (projectId: string | null): WorkbenchSessionCollection =>
       buildSessionCollection(
         queryKeys.projectSessions.summaries(projectId, placementScope, order, lifecycle),
         summaryState.queriesByScope[scopeKey(projectId)],
+        intents,
         decisions,
         presentSummary,
       ),
-    [decisions, lifecycle, order, placementScope, presentSummary, summaryState.queriesByScope],
+    [
+      decisions,
+      intents,
+      lifecycle,
+      order,
+      placementScope,
+      presentSummary,
+      summaryState.queriesByScope,
+    ],
   );
   const collectionsByProject = useMemo<Record<string, WorkbenchSessionCollection>>(
     () => Object.fromEntries(projects.map((project) => [project.id, buildCollection(project.id)])),
@@ -557,6 +593,7 @@ export function useWorkbenchLibrarySessionLane({
     },
     [queryClient, resolveScene],
   );
+  const intents = useWorkspaceIntents();
   const decisions = useReviewDecisions();
   const collection = useMemo(
     () =>
@@ -564,11 +601,21 @@ export function useWorkbenchLibrarySessionLane({
         ? buildSessionCollection(
             queryKey,
             { data: query.data, error: query.error, isFetching: query.isFetching },
+            intents,
             decisions,
             presentSummary,
           )
         : IDLE_LIBRARY_SESSION_COLLECTION,
-    [decisions, enabled, presentSummary, query.data, query.error, query.isFetching, queryKey],
+    [
+      decisions,
+      enabled,
+      intents,
+      presentSummary,
+      query.data,
+      query.error,
+      query.isFetching,
+      queryKey,
+    ],
   );
   const loadMore = useCallback(async (): Promise<void> => {
     if (!enabled || loadingRef.current.has(laneKey)) return;
@@ -684,9 +731,11 @@ export function useWorkbenchSessionCatalog({
     ...projectSessionDetailQueryOptions(activeSessionId ?? ""),
     enabled: activeSessionId !== null,
   });
+  const intents = useWorkspaceIntents();
   const active = useMemo<WorkbenchSessionPresentation | null>(() => {
-    const detail = selectedDetailQuery.data;
-    if (detail === null) return null;
+    const read = selectedDetailQuery.data;
+    if (read === null) return null;
+    const detail = read && presentChatDetail(read, intents);
     if (detail === undefined) return selectedSummaryPresentation;
     return {
       domain: selectedSummaryPresentation
@@ -694,7 +743,7 @@ export function useWorkbenchSessionCatalog({
         : detail,
       scene: resolveScene(detail),
     };
-  }, [resolveScene, selectedDetailQuery.data, selectedSummaryPresentation]);
+  }, [intents, resolveScene, selectedDetailQuery.data, selectedSummaryPresentation]);
 
   useEffect(() => {
     if (!activeSessionId || selectedDetailQuery.data !== null) return;
@@ -734,112 +783,36 @@ export function useWorkbenchSessionCatalog({
     [queryClient],
   );
   const setSnooze = useCallback(
-    async (
-      session: ProjectSession,
-      snoozedUntil: string | null,
-    ): Promise<ProjectSession | null> => {
-      const updated = await workspaceSessionCommands.setSnooze(session.id, { snoozedUntil });
-      seedProjectSessionDetail(queryClient, updated);
-      return updated;
-    },
+    (session: ProjectSession, snoozedUntil: string | null) =>
+      setChatSnooze(queryClient, session.id, snoozedUntil),
     [queryClient],
   );
   const markUnread = useCallback(
-    async (session: ProjectSession, unread: boolean): Promise<ProjectSession | null> => {
-      const updated = await workspaceSessionCommands.markUnread(session.id, { unread });
-      seedProjectSessionDetail(queryClient, updated);
-      return updated;
-    },
+    (session: ProjectSession, unread: boolean, recordWithOwner?: () => Promise<void>) =>
+      setChatUnread(queryClient, session.id, unread, recordWithOwner),
     [queryClient],
   );
   const setSettled = useCallback(
-    async (sessionIds: readonly string[], settled: boolean): Promise<readonly string[]> => {
-      const rollback = applyProjectSessionSettled(
-        queryClient,
-        sessionIds,
-        settled ? Date.now() : null,
-      );
-      try {
-        const result = await workspaceSessionCommands.setSettled({ sessionIds, settled });
-        return result.changedSessionIds;
-      } catch (error) {
-        rollback();
-        throw error;
-      }
-    },
+    (sessionIds: readonly string[], settled: boolean, returnTo?: SectionPlaces) =>
+      setChatsSettled(queryClient, sessionIds, settled, returnTo),
     [queryClient],
   );
   const setPinned = useCallback(
-    async (session: ProjectSession, pinned: boolean): Promise<ProjectSession | null> => {
-      if (session.projectId === null) return null;
-      const projectId = session.projectId;
-      const previousWindow = queryClient.getQueryData<ProjectSessionSummaryWindow>(
-        queryKeys.projectSessions.summaries(projectId),
-      );
-      const previousSummaries = previousWindow?.items ?? [];
-      const nextPinnedOrder = pinned
-        ? Math.max(-1, ...previousSummaries.map((candidate) => candidate.pinnedOrder ?? -1)) + 1
-        : null;
-      const optimistic = {
-        ...session,
-        pinned,
-        pinnedOrder: nextPinnedOrder,
-      };
-      const optimisticDetail = seedProjectSessionDetail(queryClient, optimistic);
-      const optimisticWindow = setProjectSessionSummaries(
-        queryClient,
-        projectId,
-        previousSummaries.map((candidate) =>
-          candidate.id === session.id ? projectSessionToSummary(optimistic) : candidate,
-        ),
-      );
-
-      try {
-        const updated = await workspaceSessionCommands.setPinned(session.id, { pinned });
-        seedProjectSessionDetail(queryClient, updated);
-        await refresh(projectId);
-        return updated;
-      } catch (error) {
-        queryClient.setQueryData<ProjectSession | null | undefined>(
-          queryKeys.projectSessions.detail(session.id),
-          (current) => (current === optimisticDetail ? session : current),
-        );
-        if (previousWindow) {
-          queryClient.setQueryData<ProjectSessionSummaryWindow>(
-            queryKeys.projectSessions.summaries(projectId),
-            (current) => (current === optimisticWindow ? previousWindow : current),
-          );
-        }
-        throw error;
-      }
-    },
-    [queryClient, refresh],
+    (session: ProjectSession, pinned: boolean) => setChatPinned(queryClient, session.id, pinned),
+    [queryClient],
   );
   const rename = useCallback(
-    async (session: ProjectSession, title: string): Promise<ProjectSession> => {
-      const updated = await workspaceSessionCommands.rename(session.id, { title });
-      seedProjectSessionDetail(queryClient, updated);
-      return updated;
-    },
+    (session: ProjectSession, title: string) => renameChat(queryClient, session.id, title),
     [queryClient],
   );
   const archive = useCallback(
-    async (session: ProjectSession): Promise<readonly WorkbenchSessionPresentation[]> => {
-      await workspaceSessionCommands.archive(session.id);
-      queryClient.removeQueries({
-        queryKey: queryKeys.projectSessions.detail(session.id),
-        exact: true,
-      });
-      return await refresh(session.projectId);
-    },
-    [queryClient, refresh],
+    (session: ProjectSession) => archiveChat(queryClient, session.id),
+    [queryClient],
   );
   const unarchive = useCallback(
-    async (session: ProjectSession): Promise<void> => {
-      await workspaceSessionCommands.unarchive(session.id);
-      await refresh(session.projectId);
-    },
-    [refresh],
+    (session: ProjectSession, returnTo?: SectionPlaces) =>
+      unarchiveChat(queryClient, session.id, returnTo),
+    [queryClient],
   );
   const ensureThreadSession = useCallback(
     async (threadId: string): Promise<ProjectSession | null> => {

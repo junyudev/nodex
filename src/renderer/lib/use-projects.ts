@@ -27,6 +27,8 @@ import { projectCatalogStoreFor } from "./project-catalog";
 import { projectsListQueryOptions } from "./query-options";
 import { queryKeys } from "./query-keys";
 import { workspaceProjectCommands } from "./workspace-catalog-commands";
+import { presentProjectIntents, useWorkspaceIntents } from "./workspace-intents";
+import { setProjectPinned as pinProject } from "./workspace-section-actions";
 
 const PROJECTS_LIST_QUERY_KEY = queryKeys.projects.list(false);
 const EMPTY_PROJECTS: Project[] = [];
@@ -76,10 +78,16 @@ export function useProjects() {
     if (!canonicalCatalog) return;
     projectCatalog.publishCanonical(canonicalCatalog);
   }, [canonicalCatalog, projectCatalog]);
-  const projects = projectCatalog.projectsAtRevision(
+  const catalogProjects = projectCatalog.projectsAtRevision(
     projectCatalogSnapshot.revision,
     canonicalProjects,
   ) as Project[];
+  const intents = useWorkspaceIntents();
+  const pinsReadThrough = canonicalCatalog?.projectionRevision ?? 0;
+  const projects = useMemo(
+    () => presentProjectIntents(catalogProjects, pinsReadThrough, intents) as Project[],
+    [catalogProjects, intents, pinsReadThrough],
+  );
 
   const refreshProjects = useCallback(async () => {
     setActionError(null);
@@ -171,26 +179,6 @@ export function useProjects() {
     },
   });
 
-  const { mutateAsync: setProjectPinnedRequest } = useMutation({
-    mutationFn: ({ projectId, input }: { projectId: string; input: ProjectPinnedInput }) =>
-      workspaceProjectCommands.setPinned(projectId, input),
-    onMutate: () => {
-      setActionError(null);
-    },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({
-        queryKey: PROJECTS_LIST_QUERY_KEY,
-        exact: true,
-      });
-    },
-    onError: async () => {
-      await queryClient.invalidateQueries({
-        queryKey: PROJECTS_LIST_QUERY_KEY,
-        exact: true,
-      });
-    },
-  });
-
   const { mutateAsync: setPinnedProjectOrderRequest } = useMutation({
     mutationFn: workspaceProjectCommands.setPinnedOrder,
     onMutate: () => {
@@ -264,15 +252,9 @@ export function useProjects() {
   );
 
   const setProjectPinned = useCallback(
-    async (projectId: string, input: ProjectPinnedInput): Promise<Project | null> => {
-      try {
-        return await setProjectPinnedRequest({ projectId, input });
-      } catch (err) {
-        setActionError(getErrorMessage(err));
-        return null;
-      }
-    },
-    [setProjectPinnedRequest],
+    (projectId: string, { pinned }: ProjectPinnedInput) =>
+      pinProject(queryClient, projectId, pinned),
+    [queryClient],
   );
 
   const setPinnedProjectOrder = useCallback(

@@ -6,8 +6,7 @@ import { acceptPageWork } from "./page-turn-runtime";
 import { commitInboxTurnDecision } from "./inbox-runtime";
 import { findSessionsAwaitingReview } from "./project-session-query-cache";
 import { createBoundedOperationId } from "../../shared/operation-identity";
-import type { LocalCommitApply } from "../../shared/local-commit-delivery";
-import type { ProjectionCursor } from "../../shared/projection-stream";
+import { localCommitCursor } from "../../shared/local-commit-delivery";
 import {
   reviewKey,
   type ReviewDecision,
@@ -69,17 +68,6 @@ function flushOnLeave() {
   window.addEventListener("pagehide", flushPendingAccepts);
 }
 
-const committedThrough = (acknowledgement: LocalCommitApply): ProjectionCursor =>
-  acknowledgement.status === "committed"
-    ? {
-        storeEpoch: acknowledgement.commit.store_epoch,
-        commitSeq: acknowledgement.commit.commit_seq,
-      }
-    : {
-        storeEpoch: acknowledgement.observed.store_epoch,
-        commitSeq: acknowledgement.observed.commit_head,
-      };
-
 export interface ScheduleAcceptOptions {
   /** The chat lists the decision presents itself in until Core lists the accept. */
   readonly queryClient: QueryClient;
@@ -130,7 +118,7 @@ export function scheduleAccept(
       ({ acknowledgement }) => {
         // The review stays decided while projections catch up with Core's commit.
         settle(key, {
-          decision: { ...decision, commit: committedThrough(acknowledgement) },
+          decision: { ...decision, commit: localCommitCursor(acknowledgement) },
           state: { kind: "accepted" },
         });
         onSent({ ok: true });

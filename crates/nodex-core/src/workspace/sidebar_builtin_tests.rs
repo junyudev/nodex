@@ -1,8 +1,10 @@
 use nodex_core_contracts::collection::{CollectionWindow, CollectionWindowRequest};
+use nodex_core_contracts::events::DeliveryAtomPayload;
 use nodex_core_contracts::workspace::{
-    ProjectSessionIntent, ProjectWorkspaceBuiltinSidebarLane as Lane,
+    ProjectCatalogChangeKind, ProjectSessionIntent, ProjectWorkspaceBuiltinSidebarLane as Lane,
     ProjectWorkspaceIntent as Intent, ProjectWorkspaceRead as Read,
     ProjectWorkspaceReadValue as Value, ProjectWorkspaceSidebarOrderEntry,
+    ProjectWorkspaceSidebarSectionItemPlacement as Placement,
     ProjectWorkspaceSidebarSectionItemRef as Item,
 };
 use nodex_core_contracts::{ModuleReadRequest, PROJECT_WORKSPACE_CONTRACT_VERSION};
@@ -11,6 +13,7 @@ use super::ProjectWorkspaceModule;
 use super::test_support::{
     apply, context, create_project, create_session_thread, read, request, seeded_workspace,
 };
+use crate::infrastructure::event_log::CoreEventLog;
 
 fn order(
     module: &ProjectWorkspaceModule,
@@ -225,11 +228,33 @@ fn default_placement_clears_project_and_session_pins_and_the_thread_projection()
             },
         ),
     ] {
-        apply(module, operation, Intent::MoveSidebarSectionItem {
-            item,
-            section_id: None,
-            placement: nodex_core_contracts::workspace::ProjectWorkspaceSidebarSectionItemPlacement::End,
-        });
+        let is_project = matches!(item, Item::Project { .. });
+        let moved = module
+            .apply(
+                &context(),
+                request(
+                    operation,
+                    Intent::MoveSidebarSectionItem {
+                        item,
+                        section_id: None,
+                        placement: Placement::End,
+                    },
+                ),
+            )
+            .expect("move to the built-in lane");
+        let packet = CoreEventLog::new(workspace.kernel.readers())
+            .authorized_packet(moved.committed.commit_seq, &context(), None, false)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            packet.atoms.iter().any(|atom| matches!(
+                &atom.payload,
+                DeliveryAtomPayload::ProjectWorkspace { event, .. }
+                    if event.project_catalog_change == Some(ProjectCatalogChangeKind::PinUpdated)
+            )),
+            is_project,
+            "readers of the Project catalog hear that a Project's pin ended"
+        );
     }
     assert!(ids(&order(module, Lane::PinnedProjects, None, 100).1).is_empty());
     assert!(ids(&order(module, Lane::PinnedSessions, None, 100).1).is_empty());

@@ -6,13 +6,13 @@ use nodex_core_contracts::collection::{
     CollectionWindow, CollectionWindowAuthority, CollectionWindowRequest,
 };
 use nodex_core_contracts::workspace::{
-    ProjectLifecycle, ProjectSessionInvalidationScope, ProjectWorkspaceSessionSidebarPlacement,
-    ProjectWorkspaceSidebarProjectItem, ProjectWorkspaceSidebarSectionHostLink,
-    ProjectWorkspaceSidebarSectionHostSyncState, ProjectWorkspaceSidebarSectionItem,
-    ProjectWorkspaceSidebarSectionItemPlacement, ProjectWorkspaceSidebarSectionItemRef,
-    ProjectWorkspaceSidebarSectionItemValue, ProjectWorkspaceSidebarSectionKind,
-    ProjectWorkspaceSidebarSectionLifecycle, ProjectWorkspaceSidebarSectionOrderItem,
-    ProjectWorkspaceSidebarSectionSummary,
+    ProjectCatalogChangeKind, ProjectLifecycle, ProjectSessionInvalidationScope,
+    ProjectWorkspaceSessionSidebarPlacement, ProjectWorkspaceSidebarProjectItem,
+    ProjectWorkspaceSidebarSectionHostLink, ProjectWorkspaceSidebarSectionHostSyncState,
+    ProjectWorkspaceSidebarSectionItem, ProjectWorkspaceSidebarSectionItemPlacement,
+    ProjectWorkspaceSidebarSectionItemRef, ProjectWorkspaceSidebarSectionItemValue,
+    ProjectWorkspaceSidebarSectionKind, ProjectWorkspaceSidebarSectionLifecycle,
+    ProjectWorkspaceSidebarSectionOrderItem, ProjectWorkspaceSidebarSectionSummary,
 };
 use rusqlite::types::Value as SqlValue;
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
@@ -487,8 +487,9 @@ pub(super) fn create_section(
     )?;
     let mut project_ids = Vec::new();
     let mut session_ids = Vec::new();
+    let mut catalog_change = None;
     if let Some(item) = initial_item {
-        place_item(
+        catalog_change = place_item(
             connection,
             library_id,
             section_id,
@@ -506,6 +507,7 @@ pub(super) fn create_section(
         operation_id,
         request_hash,
         "create_sidebar_section",
+        catalog_change,
         project_ids,
         session_ids,
         now,
@@ -542,6 +544,7 @@ pub(super) fn rename_section(
         operation_id,
         request_hash,
         "rename_sidebar_section",
+        None,
         Vec::new(),
         Vec::new(),
         now,
@@ -593,6 +596,7 @@ pub(super) fn set_section_deleted(
         } else {
             "restore_sidebar_section"
         },
+        None,
         project_ids,
         session_ids,
         now,
@@ -613,18 +617,18 @@ pub(super) fn move_item(
 ) -> Result<ProjectWorkspaceApplyOutcome, StoreError> {
     validate_item(connection, library_id, item)?;
     let now = sqlite_now(connection)?;
-    if let Some(section_id) = section_id {
+    let catalog_change = if let Some(section_id) = section_id {
         validate_id("section_id", section_id)?;
         require_custom_section(connection, library_id, section_id, true)?;
-        place_item(connection, library_id, section_id, item, placement, &now)?;
+        place_item(connection, library_id, section_id, item, placement, &now)?
     } else {
         connection.execute(
             "DELETE FROM workspace_sidebar_section_items \
              WHERE placement_id = ?1 AND library_id = ?2",
             params![item.stable_key(), library_id],
         )?;
-        clear_pin(connection, item)?;
-    }
+        clear_pin(connection, item)?
+    };
     let mut project_ids = Vec::new();
     let mut session_ids = Vec::new();
     collect_item_ids(item, &mut project_ids, &mut session_ids);
@@ -636,6 +640,7 @@ pub(super) fn move_item(
         operation_id,
         request_hash,
         "move_sidebar_section_item",
+        catalog_change,
         project_ids,
         session_ids,
         now,
@@ -702,6 +707,7 @@ pub(super) fn reorder_sections(
         operation_id,
         request_hash,
         "reorder_sidebar_sections",
+        None,
         Vec::new(),
         Vec::new(),
         now,
@@ -768,6 +774,7 @@ pub(super) fn reorder_section_items(
         operation_id,
         request_hash,
         "reorder_sidebar_section_items",
+        None,
         rows.iter()
             .filter_map(|row| row.project_id.clone())
             .collect(),
@@ -841,6 +848,7 @@ pub(super) fn reorder_section_sessions(
         operation_id,
         request_hash,
         "reorder_sidebar_section_sessions",
+        None,
         Vec::new(),
         session_ids.to_vec(),
         now,
@@ -912,6 +920,7 @@ pub(super) fn archive_section_sessions(
         operation_id,
         request_hash,
         "archive_sidebar_section_sessions",
+        None,
         project_ids.into_iter().collect(),
         session_ids,
         now,
@@ -963,6 +972,7 @@ pub(super) fn upsert_host_link(
         operation_id,
         request_hash,
         "upsert_sidebar_section_host_link",
+        None,
         Vec::new(),
         Vec::new(),
         now,
@@ -996,6 +1006,7 @@ pub(super) fn delete_host_link(
         operation_id,
         request_hash,
         "delete_sidebar_section_host_link",
+        None,
         Vec::new(),
         Vec::new(),
         now,
@@ -1019,7 +1030,8 @@ pub(super) fn place_created_session(
         &item,
         &ProjectWorkspaceSidebarSectionItemPlacement::Start,
         now,
-    )
+    )?;
+    Ok(())
 }
 
 fn section_summary(
@@ -1270,9 +1282,9 @@ fn place_item(
     item: &ProjectWorkspaceSidebarSectionItemRef,
     placement: &ProjectWorkspaceSidebarSectionItemPlacement,
     now: &str,
-) -> Result<(), StoreError> {
+) -> Result<Option<ProjectCatalogChangeKind>, StoreError> {
     validate_item(connection, library_id, item)?;
-    clear_pin(connection, item)?;
+    let catalog_change = clear_pin(connection, item)?;
     let placement_id = item.stable_key();
     connection.execute(
         "DELETE FROM workspace_sidebar_section_items WHERE placement_id = ?1",
@@ -1346,7 +1358,7 @@ fn place_item(
             )?;
         }
     }
-    Ok(())
+    Ok(catalog_change)
 }
 
 #[derive(Clone)]
@@ -1383,16 +1395,19 @@ fn read_placement_rows(
         .map_err(Into::into)
 }
 
+/// Ends an item's pin. A Project's pin belongs to the Project catalog, whose readers have to hear
+/// that it changed.
 fn clear_pin(
     connection: &Connection,
     item: &ProjectWorkspaceSidebarSectionItemRef,
-) -> Result<(), StoreError> {
+) -> Result<Option<ProjectCatalogChangeKind>, StoreError> {
     match item {
         ProjectWorkspaceSidebarSectionItemRef::Project { project_id } => {
-            connection.execute(
+            let unpinned = connection.execute(
                 "DELETE FROM pinned_project_order WHERE project_id = ?1",
                 [project_id],
             )?;
+            Ok((unpinned > 0).then_some(ProjectCatalogChangeKind::PinUpdated))
         }
         // Sections are the local Profile's organization, so placing a chat in one ends its pin.
         ProjectWorkspaceSidebarSectionItemRef::Session { session_id } => {
@@ -1408,9 +1423,9 @@ fn clear_pin(
                    SELECT thread_id FROM project_session_threads WHERE session_id = ?1)",
                 [session_id],
             )?;
+            Ok(None)
         }
     }
-    Ok(())
 }
 
 fn validate_item(
@@ -1543,6 +1558,7 @@ fn finish_section_mutation(
     operation_id: &str,
     request_hash: &str,
     operation_kind: &'static str,
+    project_catalog_change: Option<ProjectCatalogChangeKind>,
     project_ids: Vec<String>,
     session_ids: Vec<String>,
     committed_at: String,
@@ -1555,7 +1571,7 @@ fn finish_section_mutation(
         request_hash,
         WorkspaceMutationEffects {
             operation_kind,
-            project_catalog_change: None,
+            project_catalog_change,
             change_project_id: None,
             project_ids,
             session_ids: session_ids.clone(),

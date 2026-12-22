@@ -7,6 +7,7 @@ import {
 import { projectCoreDatabaseRowSummary } from "./database-page-projection";
 import type {
   CoreProjectionEffect,
+  ProjectionCursor,
   ProjectionDelivery,
   ProjectionEffect,
   ProjectionPatch,
@@ -26,6 +27,12 @@ export type LocalCommitApply =
       readonly status: "no_op";
       readonly observed: components["schemas"]["StoreObservation"];
     };
+
+/** The store position a read must cover to show what the command did. */
+export const localCommitCursor = (apply: LocalCommitApply): ProjectionCursor =>
+  apply.status === "committed"
+    ? { storeEpoch: apply.commit.store_epoch, commitSeq: apply.commit.commit_seq }
+    : { storeEpoch: apply.observed.store_epoch, commitSeq: apply.observed.commit_head };
 
 export interface LocalCommitCommandSuccess<Value> {
   readonly ok: true;

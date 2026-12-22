@@ -24,6 +24,7 @@ import type {
   ProjectSessionUpdateInput,
 } from "../../shared/types";
 import { createUuidV7 } from "../../shared/uuid-v7";
+import { commitReceipt } from "./local-intents";
 import {
   defineLocalCommitRendererCommand,
   invokeLocalCommitCommand,
@@ -281,6 +282,7 @@ const {
 
 const operation = (scope: string) => createBoundedOperationId(`renderer.${scope}`);
 
+/** Commands whose change shows before Core answers name the store position that holds it. */
 export const workspaceProjectCommands = {
   create: async (input: ProjectCreateInput) =>
     (
@@ -296,13 +298,13 @@ export const workspaceProjectCommands = {
         payload: input,
       })
     ).value,
-  setPinned: async (projectId: string, input: ProjectPinnedInput) =>
-    (
-      await invokeLocalCommitCommand(projectSetPinnedCommand, {
+  setPinned: (projectId: string, input: ProjectPinnedInput) =>
+    commitReceipt(
+      invokeLocalCommitCommand(projectSetPinnedCommand, {
         operationId: operation("project.set-pinned"),
         payload: { projectId, ...input },
-      })
-    ).value,
+      }),
+    ),
   setPinnedOrder: async (input: ProjectPinnedOrderInput) =>
     (
       await invokeLocalCommitCommand(projectSetPinnedOrderCommand, {
@@ -359,13 +361,13 @@ export const workspaceSessionCommands = {
         payload: { sessionId, input },
       })
     ).value,
-  rename: async (sessionId: string, input: ProjectSessionRenameInput) =>
-    (
-      await invokeLocalCommitCommand(sessionRenameCommand, {
+  rename: (sessionId: string, input: ProjectSessionRenameInput) =>
+    commitReceipt(
+      invokeLocalCommitCommand(sessionRenameCommand, {
         operationId: operation("session.rename"),
         payload: { sessionId, input },
-      })
-    ).value,
+      }),
+    ),
   delete: async (sessionId: string) =>
     (
       await invokeLocalCommitCommand(sessionDeleteCommand, {
@@ -380,27 +382,27 @@ export const workspaceSessionCommands = {
         payload: { sessionId, placement },
       })
     ).value,
-  setPinned: async (sessionId: string, input: ProjectSessionPinnedInput) =>
-    (
-      await invokeLocalCommitCommand(sessionSetPinnedCommand, {
+  setPinned: (sessionId: string, input: ProjectSessionPinnedInput) =>
+    commitReceipt(
+      invokeLocalCommitCommand(sessionSetPinnedCommand, {
         operationId: operation("session.set-pinned"),
         payload: { sessionId, ...input },
-      })
-    ).value,
-  archive: async (sessionId: string) =>
-    (
-      await invokeLocalCommitCommand(sessionArchiveCommand, {
+      }),
+    ),
+  archive: (sessionId: string) =>
+    commitReceipt(
+      invokeLocalCommitCommand(sessionArchiveCommand, {
         operationId: operation("session.archive"),
         payload: { sessionId },
-      })
-    ).value,
-  unarchive: async (sessionId: string) =>
-    (
-      await invokeLocalCommitCommand(sessionUnarchiveCommand, {
+      }),
+    ),
+  unarchive: (sessionId: string) =>
+    commitReceipt(
+      invokeLocalCommitCommand(sessionUnarchiveCommand, {
         operationId: operation("session.unarchive"),
         payload: { sessionId },
-      })
-    ).value,
+      }),
+    ),
   recordOpened: async (sessionId: string) =>
     (
       await invokeLocalCommitCommand(sessionRecordOpenedCommand, {
@@ -408,20 +410,20 @@ export const workspaceSessionCommands = {
         payload: { sessionId },
       })
     ).value,
-  setSnooze: async (sessionId: string, input: ProjectSessionSnoozeInput) =>
-    (
-      await invokeLocalCommitCommand(sessionSetSnoozeCommand, {
+  setSnooze: (sessionId: string, input: ProjectSessionSnoozeInput) =>
+    commitReceipt(
+      invokeLocalCommitCommand(sessionSetSnoozeCommand, {
         operationId: operation("session.set-snooze"),
         payload: { sessionId, ...input },
-      })
-    ).value,
-  markUnread: async (sessionId: string, input: ProjectSessionUnreadInput) =>
-    (
-      await invokeLocalCommitCommand(sessionMarkUnreadCommand, {
+      }),
+    ),
+  markUnread: (sessionId: string, input: ProjectSessionUnreadInput) =>
+    commitReceipt(
+      invokeLocalCommitCommand(sessionMarkUnreadCommand, {
         operationId: operation("session.mark-unread"),
         payload: { sessionId, ...input },
-      })
-    ).value,
+      }),
+    ),
   /** Settles every chat that asked nothing of this Member since `idleBefore` (Unix ms). */
   settleIdle: async (idleBefore: number) => {
     await invokeLocalCommitCommand(sessionSettleIdleCommand, {
@@ -430,13 +432,13 @@ export const workspaceSessionCommands = {
     });
   },
   /** Settles the chat for this Member, or reopens it. */
-  setSettled: async (input: ProjectSessionSettledInput) =>
-    (
-      await invokeLocalCommitCommand(sessionSetSettledCommand, {
+  setSettled: (input: ProjectSessionSettledInput) =>
+    commitReceipt(
+      invokeLocalCommitCommand(sessionSetSettledCommand, {
         operationId: operation("session.set-settled"),
         payload: input,
-      })
-    ).value,
+      }),
+    ),
   /**
    * Stops one of a chat's Waits without waking the chat, dismissing a wake that could not reach it,
    * or sends that wake once more.
@@ -450,48 +452,48 @@ export const workspaceSessionCommands = {
 };
 
 export const workspaceSidebarCommands = {
-  create: async (input: SidebarSectionCreateInput) =>
-    (
-      await invokeLocalCommitCommand(sidebarCreateCommand, {
+  create: (sectionId: string, input: SidebarSectionCreateInput) =>
+    commitReceipt(
+      invokeLocalCommitCommand(sidebarCreateCommand, {
         operationId: operation("sidebar-section.create"),
-        payload: { sectionId: createUuidV7(), input },
-      })
-    ).value,
-  rename: async (sectionId: string, input: SidebarSectionRenameInput) =>
-    (
-      await invokeLocalCommitCommand(sidebarRenameCommand, {
+        payload: { sectionId, input },
+      }),
+    ),
+  rename: (sectionId: string, input: SidebarSectionRenameInput) =>
+    commitReceipt(
+      invokeLocalCommitCommand(sidebarRenameCommand, {
         operationId: operation("sidebar-section.rename"),
         payload: { sectionId, input },
-      })
-    ).value,
-  delete: async (sectionId: string, input: SidebarSectionRevisionInput) =>
-    (
-      await invokeLocalCommitCommand(sidebarDeleteCommand, {
+      }),
+    ),
+  delete: (sectionId: string, input: SidebarSectionRevisionInput) =>
+    commitReceipt(
+      invokeLocalCommitCommand(sidebarDeleteCommand, {
         operationId: operation("sidebar-section.delete"),
         payload: { sectionId, ...input },
-      })
-    ).value,
-  restore: async (sectionId: string, input: SidebarSectionRevisionInput) =>
-    (
-      await invokeLocalCommitCommand(sidebarRestoreCommand, {
+      }),
+    ),
+  restore: (sectionId: string, input: SidebarSectionRevisionInput) =>
+    commitReceipt(
+      invokeLocalCommitCommand(sidebarRestoreCommand, {
         operationId: operation("sidebar-section.restore"),
         payload: { sectionId, ...input },
-      })
-    ).value,
-  moveItem: async (input: SidebarSectionMoveItemInput) =>
-    (
-      await invokeLocalCommitCommand(sidebarMoveItemCommand, {
+      }),
+    ),
+  moveItem: (input: SidebarSectionMoveItemInput) =>
+    commitReceipt(
+      invokeLocalCommitCommand(sidebarMoveItemCommand, {
         operationId: operation("sidebar-section.move-item"),
         payload: input,
-      })
-    ).value,
-  reorder: async (sectionIds: readonly string[]) =>
-    (
-      await invokeLocalCommitCommand(sidebarReorderCommand, {
+      }),
+    ),
+  reorder: (sectionIds: readonly string[]) =>
+    commitReceipt(
+      invokeLocalCommitCommand(sidebarReorderCommand, {
         operationId: operation("sidebar-section.reorder"),
         payload: { sectionIds },
-      })
-    ).value,
+      }),
+    ),
   reorderSessions: async (sectionId: string, orderedSessionIds: readonly string[]) =>
     (
       await invokeLocalCommitCommand(sidebarReorderSessionsCommand, {
@@ -499,22 +501,22 @@ export const workspaceSidebarCommands = {
         payload: { sectionId, orderedSessionIds },
       })
     ).value,
-  archiveSessions: async (sectionId: string, input?: SidebarSectionArchiveInput) =>
-    (
-      await invokeLocalCommitCommand(sidebarArchiveSessionsCommand, {
+  archiveSessions: (sectionId: string, input?: SidebarSectionArchiveInput) =>
+    commitReceipt(
+      invokeLocalCommitCommand(sidebarArchiveSessionsCommand, {
         operationId: operation("sidebar-section.archive-sessions"),
         payload: {
           sectionId,
           input,
           replacementSessionId: input?.createReplacement ? createUuidV7() : null,
         },
-      })
-    ).value,
-  createSession: async (input: SidebarSectionSessionCreateInput) =>
-    (
-      await invokeLocalCommitCommand(sidebarCreateSessionCommand, {
+      }),
+    ),
+  createSession: (input: SidebarSectionSessionCreateInput) =>
+    commitReceipt(
+      invokeLocalCommitCommand(sidebarCreateSessionCommand, {
         operationId: operation("sidebar-section.create-session"),
         payload: { sessionId: createUuidV7(), input },
-      })
-    ).value,
+      }),
+    ),
 };

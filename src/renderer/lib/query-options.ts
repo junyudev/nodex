@@ -6,6 +6,7 @@ import {
   type QueryFunctionContext,
 } from "@tanstack/react-query";
 import { readDatabaseViewWindow } from "./api";
+import { listAvailableFileLinkOpeners } from "./file-system-operations";
 import { invokeRendererQuery as invoke } from "./renderer-command";
 import { isHostedChat } from "./hosted-chat";
 import { queryKeys } from "./query-keys";
@@ -375,6 +376,15 @@ export function gitRepositoryIdentityQueryOptions(cwd: string) {
     queryFn: () => invoke("git:repository:identity", cwd) as Promise<GitRepositoryIdentity | null>,
     // A hosted chat's folder is on its Space host; this computer has no repository there.
     enabled: cwd.trim().length > 0 && !isHostedChat(),
+    staleTime: 5 * 60_000,
+  });
+}
+
+/** The apps this computer can open a folder or file in. */
+export function fileLinkOpenersQueryOptions() {
+  return queryOptions({
+    queryKey: queryKeys.shell.fileLinkOpeners(),
+    queryFn: listAvailableFileLinkOpeners,
     staleTime: 5 * 60_000,
   });
 }

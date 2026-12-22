@@ -22,6 +22,7 @@ import {
   patchProjectSessionSummaryWindow,
   PROJECT_SESSION_SUMMARY_PAGE_SIZE,
   reconcileProjectSessionSummaryHead,
+  retainProjectSessionContinuation,
   withinProjectSessionSummaryWindow,
 } from "./project-session-summary-window";
 import { librarySessionSummaryLaneInput, readSessionSummaryLane } from "./session-summary-lanes";
@@ -37,6 +38,14 @@ import {
   type ReviewDecisions,
   type ReviewTurn,
 } from "./review-decision";
+import { SIDEBAR_SECTION_ITEMS_QUERY_KEY } from "./sidebar-sections-api";
+import {
+  pendingChats,
+  workspaceIntentsFor,
+  type SectionRead,
+  type WorkspaceIntents,
+} from "./workspace-intents";
+import type { SidebarSectionItem } from "../../shared/sidebar-sections";
 
 type PageChatWindows = InfiniteData<PageChatWindow>;
 
@@ -93,49 +102,6 @@ export function getCachedProjectSessionDetail(
   );
 }
 
-export function setProjectSessionSummaries(
-  queryClient: QueryClient,
-  projectId: string | null,
-  summaries: readonly ProjectSessionSummary[],
-): ProjectSessionSummaryWindow {
-  for (const summary of summaries) {
-    queryClient.setQueryData<ProjectSession | null | undefined>(
-      queryKeys.projectSessions.detail(summary.id),
-      (current) =>
-        current
-          ? {
-              ...summary,
-              thread: summary.thread
-                ? current.thread?.threadId === summary.thread.threadId
-                  ? { ...current.thread, ...summary.thread }
-                  : null
-                : null,
-            }
-          : current,
-    );
-  }
-  const installed = queryClient.setQueryData<ProjectSessionSummaryWindow>(
-    queryKeys.projectSessions.summaries(projectId),
-    (current) => ({
-      ...current,
-      items: [...summaries],
-      totalCount: current?.totalCount ?? summaries.length,
-      nextCursor: current?.nextCursor ?? null,
-      hasMore: current?.hasMore ?? false,
-      projectionRevision: current?.projectionRevision ?? 0,
-    }),
-  );
-  return (
-    installed ?? {
-      items: [...summaries],
-      totalCount: summaries.length,
-      nextCursor: null,
-      hasMore: false,
-      projectionRevision: 0,
-    }
-  );
-}
-
 export function seedProjectSessionDetail(
   queryClient: QueryClient,
   session: ProjectSession | null | undefined,
@@ -167,7 +133,7 @@ export function seedProjectSessionDetail(
 }
 
 /** What settling changes on a chat: it leaves every lane it was waiting in. */
-function settledSessionPatch(settledAt: number) {
+export function settledSessionPatch(settledAt: number) {
   return {
     settledAt,
     pinned: false,
@@ -236,10 +202,7 @@ export function presentReviewDecisions(
   });
   if (lifecycle === "settled" && query === undefined) {
     // A list that has read Core's commit already holds the chats it settled.
-    const readThrough = Math.max(
-      window.projectionRevision,
-      window.minimumContinuationRevision ?? 0,
-    );
+    const readThrough = windowReadThrough(window);
     const listed = new Set(items.map((item) => item.id));
     const arrivals = [...decisions.values()]
       .filter(({ commit }) => commit === null || readThrough < commit.commitSeq)
@@ -264,79 +227,115 @@ export function presentReviewDecisions(
   return { ...window, items, totalCount: window.totalCount + items.length - window.items.length };
 }
 
+/** Whether a list holds this chat, as far as its lane says. */
+function laneListsChat(
+  lane: CatalogLane,
+  chat: ProjectSessionSummary,
+  sectionId: string | null | undefined,
+): boolean {
+  const { lifecycle, placementScope } = lane.input;
+  return (
+    !chat.archived &&
+    laneIncludesProject(lane, chat.projectId) &&
+    (placementScope !== "builtin" || sectionId === null) &&
+    (lifecycle !== "open" || chat.settledAt == null) &&
+    (lifecycle !== "settled" || chat.settledAt != null)
+  );
+}
+
+const windowReadThrough = (window: ProjectSessionSummaryWindow): number =>
+  Math.max(window.projectionRevision, window.minimumContinuationRevision ?? 0);
+
 /**
- * Shows a chat's settlement, or its removal, in every chat list at once, before Core confirms it.
- * A settled chat leaves the lists of open chats and heads the settled ones; a reopened chat leaves
- * the settled ones, and the lists of open chats read its place back from Core. Returns the undo.
+ * One chat list as the reader's own gestures leave it, before and while Core lists them. A chat
+ * leaves the lists it no longer belongs in and takes its place in the ones it joins, until a list
+ * reads past Core's commit and its own rows take over. A search keeps to the chats Core found.
  */
-export function applyProjectSessionSettled(
-  queryClient: QueryClient,
-  sessionIds: readonly string[],
-  settledAt: number | null,
-): () => void {
-  const ids = new Set(sessionIds);
-  const settled = settledAt !== null;
-  const patch = settled ? settledSessionPatch(settledAt) : { settledAt };
-  const shouldChange = (session: ProjectSessionSummary) =>
-    ids.has(session.id) && !session.archived && (session.settledAt != null) !== settled;
-  const lists = cachedCatalogWindows(queryClient);
-  const changes = new Map<string, ProjectSessionSummary>();
-  for (const { window } of lists) {
-    for (const summary of window?.items ?? []) {
-      if (shouldChange(summary)) changes.set(summary.id, { ...summary, ...patch });
-    }
-  }
-  const rollback: Array<() => void> = [];
-  for (const id of ids) {
-    const key = queryKeys.projectSessions.detail(id);
-    const detail = queryClient.getQueryData<ProjectSession>(key);
-    if (!detail || !shouldChange(detail)) continue;
-    changes.set(id, { ...projectSessionToSummary(detail), ...patch });
-    const installed = queryClient.setQueryData(key, { ...detail, ...patch });
-    rollback.push(() => {
-      queryClient.setQueryData<ProjectSession>(key, (current) =>
-        current === installed ? detail : current,
-      );
-    });
-  }
-  const changedSummaries = sessionIds.flatMap((id) => {
-    const summary = changes.get(id);
-    return summary ? [summary] : [];
+export function presentChatIntents(
+  key: QueryKey,
+  window: ProjectSessionSummaryWindow,
+  intents: WorkspaceIntents,
+): ProjectSessionSummaryWindow {
+  const readThrough = windowReadThrough(window);
+  const pending = pendingChats(intents, readThrough);
+  if (pending.size === 0) return window;
+  const lane = catalogLane(key);
+  const order = lane.input.order ?? "activity";
+  const listed = new Set<string>();
+  const patches: ProjectSessionSummary[] = [];
+  const items = window.items.filter((item) => {
+    const chat = pending.get(item.id);
+    if (!chat) return true;
+    listed.add(item.id);
+    const next = { ...item, ...chat.patch };
+    // A row a built-in lane lists is in no Section, unless a gesture just put it in one.
+    if (!laneListsChat(lane, next, chat.place ? chat.place.sectionId : null)) return false;
+    patches.push(next);
+    return true;
   });
-  for (const { key, window, lane } of lists) {
-    if (!window) continue;
-    const { lifecycle, query } = lane.input;
-    const items = window.items.flatMap((item) => {
-      if (!changes.has(item.id)) return [item];
-      if ((lifecycle === "open" && settled) || (lifecycle === "settled" && !settled)) return [];
-      return [{ ...item, ...patch }];
-    });
-    if (lifecycle === "settled" && settled && query === undefined) {
-      const known = new Set(items.map((item) => item.id));
-      items.unshift(
-        ...changedSummaries.filter(
-          (item) => laneIncludesProject(lane, item.projectId) && !known.has(item.id),
-        ),
-      );
-    }
-    if (
-      items.length === window.items.length &&
-      items.every((item, index) => item === window.items[index])
-    )
-      continue;
-    const installed = queryClient.setQueryData(key, {
-      ...window,
-      items,
-      totalCount: window.totalCount + items.length - window.items.length,
-    });
-    rollback.push(() => {
-      queryClient.setQueryData<ProjectSessionSummaryWindow>(key, (current) =>
-        current === installed ? window : current,
-      );
-    });
+  let arrivals = 0;
+  for (const [id, { before, after }] of pending) {
+    if (listed.has(id) || lane.input.query !== undefined) continue;
+    // A chat this list already had a place for is past its loaded rows, or Core removed it.
+    if (laneListsChat(lane, before.chat, before.sectionId)) continue;
+    if (!laneListsChat(lane, after.chat, after.sectionId)) continue;
+    arrivals += 1;
+    patches.push(after.chat);
   }
-  return () => {
-    for (const undo of rollback) undo();
+  if (patches.length === 0 && items.length === window.items.length) return window;
+  const totalCount = window.totalCount + items.length - window.items.length + arrivals;
+  // The rows Core listed still mark where its next page starts.
+  const { continuation } = window.continuation
+    ? window
+    : retainProjectSessionContinuation(window, order);
+  return patchProjectSessionSummaryWindow(
+    { ...window, continuation, items, totalCount },
+    patches,
+    readThrough,
+    order,
+  );
+}
+
+/** A chat as every list that knows it shows it to its reader now. */
+export function readPresentedChat(
+  queryClient: QueryClient,
+  sessionId: string,
+): { readonly chat: ProjectSessionSummary; readonly sectionId: string | null | undefined } | null {
+  let read: { chat: ProjectSessionSummary; revision: number } | undefined;
+  let section: { id: string | null; revision: number } | undefined;
+  for (const { window, lane } of cachedCatalogWindows(queryClient)) {
+    const chat = window?.items.find(({ id }) => id === sessionId);
+    if (!window || !chat) continue;
+    const revision = windowReadThrough(window);
+    if (!read || revision > read.revision) read = { chat, revision };
+    if (lane.input.placementScope === "builtin" && (!section || revision > section.revision))
+      section = { id: null, revision };
+  }
+  for (const [key, items] of queryClient.getQueriesData<SectionRead<SidebarSectionItem>>({
+    queryKey: SIDEBAR_SECTION_ITEMS_QUERY_KEY,
+  })) {
+    for (const item of items?.items ?? []) {
+      if (item.kind !== "session" || item.session.id !== sessionId || !items) continue;
+      const revision = items.projectionRevision;
+      if (!read || revision > read.revision) read = { chat: item.session, revision };
+      if (!section || revision > section.revision) section = { id: String(key.at(-1)), revision };
+    }
+  }
+  const intents = workspaceIntentsFor(queryClient).getSnapshot();
+  if (!read) {
+    // A gesture that took the chat out of every list, as archiving does, still knows it.
+    const left = pendingChats(intents, 0).get(sessionId)?.after;
+    if (left) return left;
+    const detail = getCachedProjectSessionDetail(queryClient, sessionId);
+    // A record names no position, so only gestures Core has not answered still apply to it.
+    if (detail) read = { chat: projectSessionToSummary(detail), revision: Number.MAX_VALUE };
+  }
+  if (!read) return null;
+  const chat = pendingChats(intents, read.revision).get(sessionId);
+  const place = pendingChats(intents, section?.revision ?? 0).get(sessionId)?.place;
+  return {
+    chat: chat ? { ...read.chat, ...chat.patch } : read.chat,
+    sectionId: place ? place.sectionId : section?.id,
   };
 }
 
@@ -446,15 +445,8 @@ async function refreshCatalogHead(
 }
 
 function catalogRowMatchesLane(row: ProjectSessionCatalogRows["rows"][number], lane: CatalogLane) {
-  const { summary, listed, builtin } = row;
-  return (
-    listed &&
-    !summary.archived &&
-    laneIncludesProject(lane, summary.projectId) &&
-    (lane.input.placementScope !== "builtin" || builtin) &&
-    (lane.input.lifecycle !== "open" || summary.settledAt == null) &&
-    (lane.input.lifecycle !== "settled" || summary.settledAt != null)
-  );
+  // Core says whether the chat is in a built-in place; which Section it is in otherwise is unsaid.
+  return row.listed && laneListsChat(lane, row.summary, row.builtin ? null : undefined);
 }
 
 function applyCatalogRows(

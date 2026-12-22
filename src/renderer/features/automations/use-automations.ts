@@ -1,6 +1,6 @@
 import { useIntl } from "@/lib/i18n";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "@/components/ui/toast";
 import {
@@ -22,10 +22,14 @@ import type {
   AutomationUpdateInput,
 } from "@/lib/types";
 import {
-  applyOptimisticAutomationUpdate,
+  ANSWERED_BY_READ,
+  automationIntentsFor,
   buildAutomationStatusUpdate,
+  presentAutomations,
   removeAutomation,
   upsertAutomation,
+  useAutomationIntents,
+  type AutomationChange,
 } from "./automation-cache";
 
 const EMPTY_TASKS: readonly Automation[] = [];
@@ -36,8 +40,8 @@ function showMutationError(title: string, error: unknown): void {
 }
 
 /**
- * Automations and their runs, with every task action the Automations destination offers.
- * Saves are optimistic: the list reflects an edit or status change before Core confirms it.
+ * Automations and their runs, with every task action the Automations destination offers. An edit,
+ * a status change and a deletion show with the gesture and are taken back if refused.
  */
 export function useAutomations() {
   const intl = useIntl();
@@ -45,11 +49,40 @@ export function useAutomations() {
   const tasksQuery = useAutomationsQuery();
   const attentionQuery = useAutomationAttentionQuery();
   const [pendingTaskId, setPendingTaskId] = useState<string | null>(null);
-  const tasks = tasksQuery.data ?? EMPTY_TASKS;
+  const [startingTaskId, setStartingTaskId] = useState<string | null>(null);
+  const intents = useAutomationIntents();
+  const tasks = useMemo(
+    () => presentAutomations(tasksQuery.data ?? EMPTY_TASKS, intents),
+    [intents, tasksQuery.data],
+  );
   const attention = attentionQuery.data?.items ?? EMPTY_ATTENTION;
   const listKey = queryKeys.automations.list();
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: queryKeys.automations.all() });
+
+  /** Shows a change now and answers with the command; it stands until the list is read after it. */
+  const change = <Value>(
+    shown: AutomationChange,
+    automationId: string,
+    command: () => Promise<Value>,
+  ): Promise<Value> =>
+    new Promise((resolve, reject) => {
+      automationIntentsFor(queryClient)
+        .submit({
+          change: shown,
+          subjects: [automationId],
+          send: async () => {
+            const value = await command();
+            resolve(value);
+            await refresh();
+            return { value, commitSeq: ANSWERED_BY_READ };
+          },
+        })
+        .catch(reject);
+    });
+
+  const saveTask = (item: Automation) =>
+    queryClient.setQueryData<Automation[]>(listKey, (current) => upsertAutomation(current, item));
 
   const saveUpdate = async (
     update: AutomationUpdateInput,
@@ -61,23 +94,16 @@ export function useAutomations() {
         id: "automations.useAutomations.couldNotUpdateAutomation",
         defaultMessage: "Could not update automation",
       });
-    const previous = queryClient.getQueryData<Automation[]>(listKey);
     setPendingTaskId(update.id);
-    queryClient.setQueryData<Automation[]>(listKey, (current) =>
-      applyOptimisticAutomationUpdate(current, update),
-    );
     return runWithCleanup(
-      async () => {
-        const { item } = await updateAutomation(update);
-        queryClient.setQueryData<Automation[]>(listKey, (current) =>
-          upsertAutomation(current, item),
-        );
-        await refresh();
-        return item;
-      },
+      () =>
+        change({ kind: "update", update }, update.id, async () => {
+          const { item } = await updateAutomation(update);
+          saveTask(item);
+          return item;
+        }),
       {
         onError: (error) => {
-          if (previous) queryClient.setQueryData(listKey, previous);
           showMutationError(errorTitle, error);
           return null;
         },
@@ -93,10 +119,8 @@ export function useAutomations() {
     return runWithCleanup(
       async () => {
         const { item } = await createAutomation(input);
-        queryClient.setQueryData<Automation[]>(listKey, (current) =>
-          upsertAutomation(current, item),
-        );
-        await refresh();
+        saveTask(item);
+        void refresh();
         return item;
       },
       {
@@ -121,18 +145,19 @@ export function useAutomations() {
     saveUpdate(buildAutomationStatusUpdate(task, status));
 
   /**
-   * Starts a run at once. Its row appears in the task's history as soon as Core records it, so
-   * only a start from elsewhere, such as the sidebar menu, confirms itself with a toast.
+   * Starts a run at once; the task shows as running from the click on. The run's row appears in the
+   * task's history as soon as Core records it, so only a start from elsewhere, such as the sidebar
+   * menu, confirms itself with a toast.
    */
   const runNow = async (
     task: Automation,
     options: { readonly showsHistory?: boolean } = {},
   ): Promise<void> => {
     setPendingTaskId(task.id);
+    setStartingTaskId(task.id);
     return runWithCleanup(
       async () => {
         await runAutomationNow({ id: task.id });
-        await refresh();
         if (options.showsHistory) return;
         toast.info(
           task.mode === "dry_run"
@@ -164,36 +189,32 @@ export function useAutomations() {
         },
         cleanup: () => {
           setPendingTaskId(null);
+          // What Core recorded of the start takes over before the click's own state ends.
+          void refresh().finally(() =>
+            setStartingTaskId((current) => (current === task.id ? null : current)),
+          );
         },
       },
     );
   };
 
-  const deleteTask = async (task: Automation): Promise<boolean> => {
-    setPendingTaskId(task.id);
-    return runWithCleanup(
+  const deleteTask = (task: Automation): Promise<boolean> =>
+    runWithCleanup(
       async () => {
-        const response = await deleteAutomation({ id: task.id });
-        if (!response.success) {
-          toast.danger(
-            intl.formatMessage({
-              id: "automations.useAutomations.couldNotDeleteAutomation",
-              defaultMessage: "Could not delete automation",
-            }),
-            {
-              description: intl.formatMessage({
+        await change({ kind: "delete", automationId: task.id }, task.id, async () => {
+          const { success } = await deleteAutomation({ id: task.id });
+          if (!success)
+            throw new Error(
+              intl.formatMessage({
                 id: "automations.useAutomations.tryAgain",
                 defaultMessage: "Try again.",
               }),
-            },
+            );
+          queryClient.setQueryData<Automation[]>(
+            listKey,
+            (current) => current && removeAutomation(current, task.id),
           );
-          await refresh();
-          return false;
-        }
-        queryClient.setQueryData<Automation[]>(listKey, (current) =>
-          removeAutomation(current, task.id),
-        );
-        await refresh();
+        });
         return true;
       },
       {
@@ -205,14 +226,11 @@ export function useAutomations() {
             }),
             error,
           );
+          void refresh();
           return false;
-        },
-        cleanup: () => {
-          setPendingTaskId(null);
         },
       },
     );
-  };
 
   const archiveOccurrence = async (dispatchId: string): Promise<void> => {
     try {
@@ -236,6 +254,8 @@ export function useAutomations() {
     isError: tasksQuery.isError,
     retry: () => void tasksQuery.refetch(),
     pendingTaskId,
+    /** The task a click just started, until its own running state shows. */
+    startingTaskId,
     createTask,
     updateTask: saveUpdate,
     setTaskStatus,

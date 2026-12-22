@@ -262,9 +262,6 @@ const readModels = Layer.effectDiscard(
     yield* ipc.handleQuery("sidebar-sections:sessions:placements", (_, ids) =>
       projects.readSessionSidebarPlacements(ids),
     );
-    yield* ipc.handleQuery("sidebar-sections:item:placement", (_, item) =>
-      projects.readSidebarSectionPlacement(item),
-    );
     yield* ipc.handleQuery("project-sessions:get", (_, id) => projects.getProjectSession(id));
     yield* ipc.handleQuery("project-sessions:side-chats", (_, sourceSessionId, input) =>
       projects.listSessionSideChats(sourceSessionId, input),

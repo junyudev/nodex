@@ -20,6 +20,7 @@ import {
   scopedAtomFamily,
   scopedAtomWithInitializer,
   useScopedAtom,
+  useScopedAtomValue,
   type PersistedAtomDefinition,
 } from "@/lib/maitai";
 import { readableIpcError } from "@/lib/ipc-error-message";
@@ -89,6 +90,19 @@ export function useInboxCaptureState(windowSessionId: string, scope: InboxScope)
   const store = useMaitaiStore();
   const read = () => store.jotaiStore.get(getConcretePersistedAtom(store, definition)).value;
   return { state, write, read, retryPersistence: () => retryPersistedAtom(store, definition) };
+}
+
+/** The messages this window's form is sending to an Inbox, before Core has taken them in. */
+export function useInboxSending(
+  windowSessionId: string,
+  scope: InboxScope,
+): readonly InboxSendInput[] {
+  const saving = useScopedAtomValue(
+    savingCapturesFamily(inboxCaptureStorageKey(windowSessionId, scope)),
+  );
+  return [...saving.values()]
+    .map((capture) => capture.intent)
+    .filter((intent) => inboxScopeKey(intent.scope) === inboxScopeKey(scope));
 }
 
 export function useInboxCapture({

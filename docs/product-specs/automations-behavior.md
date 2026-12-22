@@ -379,8 +379,9 @@ Automations, then name; Active and Paused filters, search, loading and error rec
 retain the existing behavior. Rows show name, mode, schedule, next run or paused
 state, `Can't run · <reason>` when readiness fails, waiting Inbox attention, running state,
 a failing Automation's warning and unread runs. Their actions are
-Pause or Resume, Run now, Edit and Delete. Pause and Resume are optimistic and
-roll back with an error toast on failure.
+Pause or Resume, Run now, Edit and Delete. Pause, Resume, an edit and Delete show with
+the click, and Run now shows the Automation running from the click on; a refused one is
+taken back with an error toast.
 
 The selected Automation shows its condition, action, schedule, target, its readiness banner
 and its Runs: one row per occurrence, newest first, with time, how it began (the record's title

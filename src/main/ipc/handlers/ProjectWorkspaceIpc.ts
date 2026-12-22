@@ -406,9 +406,6 @@ export const live: Layer.Layer<
     yield* invokeEffectQuery("sidebar-sections:sessions:placements", (_, sessionIds) =>
       projects.readSessionSidebarPlacements(sessionIds),
     );
-    yield* invokeEffectQuery("sidebar-sections:item:placement", (_, item) =>
-      projects.readSidebarSectionPlacement(item),
-    );
     yield* handleLocalCommitCommand("sidebar-sections:create", (event, command) =>
       authorize(event).pipe(
         Effect.andThen(

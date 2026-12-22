@@ -338,7 +338,6 @@ type QueryEndpointPolicy =
   | "shell:default-browser:get"
   | "file-open-applications"
   | "shell:path-context:get"
-  | "sidebar-sections:item:placement"
   | "sidebar-sections:sessions:placements"
   | "sidebar-sections:items:list"
   | "sidebar-sections:list"

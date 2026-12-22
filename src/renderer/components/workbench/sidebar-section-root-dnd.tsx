@@ -2,7 +2,6 @@ import type { DragCancelEvent, DragEndEvent, DragMoveEvent, DragOverEvent } from
 import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 
-import { useCanonicalOrderHandoff } from "@/lib/use-canonical-order-handoff";
 import { moveSidebarGroupBefore, resolveSidebarGroupDropTarget } from "./sidebar-project-group-dnd";
 
 const SIDEBAR_SECTION_ROOT_DND_PREFIX = "sidebar-section-root:";
@@ -60,28 +59,21 @@ export function useSidebarSectionRootReorderController({
   reorderSections,
 }: {
   readonly sectionIds: readonly string[];
-  readonly reorderSections: (sectionIds: readonly string[]) => Promise<void> | void;
+  /** Shows the new order at once, and the old one again if it does not land. */
+  readonly reorderSections: (sectionIds: readonly string[]) => void;
 }) {
   const [dropTarget, setDropTarget] = useState<{ beforeGroupId: string | null } | null>(null);
-  const orderHandoff = useCanonicalOrderHandoff({
-    canonicalIds: sectionIds,
-    reportError: (error) => console.error("Sidebar Section reorder failed", error),
-  });
-  const displayedSectionIds = useMemo(
-    () => [...orderHandoff.displayedIds],
-    [orderHandoff.displayedIds],
-  );
   const resolveDropTarget = useCallback(
     (event: DragOverEvent | DragEndEvent, pointerY: number | null) =>
       resolveSidebarGroupDropTarget({
-        groupIds: displayedSectionIds,
+        groupIds: sectionIds,
         activeGroupId: parseSidebarSectionRootDndId(String(event.active.id)),
         overGroupId: event.over ? parseSidebarSectionRootDndId(String(event.over.id)) : null,
         activeRect: event.active.rect.current.translated,
         overRect: event.over?.rect ?? null,
         pointerY,
       }),
-    [displayedSectionIds],
+    [sectionIds],
   );
   const controller = useMemo<SidebarSectionRootDndController>(
     () => ({
@@ -96,22 +88,17 @@ export function useSidebarSectionRootReorderController({
         const target = resolveDropTarget(event, pointerY);
         setDropTarget(null);
         if (!sectionId || !target) return;
-        const nextIds = moveSidebarGroupBefore(
-          displayedSectionIds,
-          sectionId,
-          target.beforeGroupId,
-        );
-        orderHandoff.submit(nextIds, () => reorderSections(nextIds));
+        reorderSections(moveSidebarGroupBefore(sectionIds, sectionId, target.beforeGroupId));
       },
     }),
-    [displayedSectionIds, orderHandoff, reorderSections, resolveDropTarget],
+    [reorderSections, resolveDropTarget, sectionIds],
   );
   const dropIndicatorIndex =
     dropTarget === null
       ? null
       : dropTarget.beforeGroupId === null
-        ? displayedSectionIds.length
-        : displayedSectionIds.indexOf(dropTarget.beforeGroupId);
+        ? sectionIds.length
+        : sectionIds.indexOf(dropTarget.beforeGroupId);
 
-  return { controller, dropIndicatorIndex, sectionIds: displayedSectionIds };
+  return { controller, dropIndicatorIndex };
 }

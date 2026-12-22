@@ -71,6 +71,7 @@ import { automationChatAgent, useInboxAutomationDecisionTask } from "./inbox-aut
 import { useInboxOutcome } from "./use-inbox-outcome";
 import {
   InboxDispatchEditor,
+  draftAsSent,
   draftForInboxItem,
   type InboxDispatchDraft,
   type InboxDispatchAutomationDecision,
@@ -672,8 +673,9 @@ export function InboxTriage({
               assigned={assigned}
               onEditTask={onOpenAutomation}
               onCancel={() => onManualDraftChange(null)}
-              onSubmit={(action, chat, droppedSkills) =>
-                manualDraft.proposal
+              onSubmit={(action, chat, droppedSkills) => {
+                onManualDraftChange(draftAsSent(manualDraft, action, chat));
+                return manualDraft.proposal
                   ? droppedSkills?.length
                     ? actions.confirm(manualDraft.proposal, action, chat, droppedSkills)
                     : actions.confirm(manualDraft.proposal, action, chat)
@@ -682,8 +684,8 @@ export function InboxTriage({
                       action,
                       manualDraft.basis ?? [item.basis],
                       chat,
-                    )
-              }
+                    );
+              }}
             />
           </div>
         ),

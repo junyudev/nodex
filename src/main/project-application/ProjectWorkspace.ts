@@ -103,7 +103,6 @@ import type {
   BuiltinSidebarOrderWindow,
   SessionSidebarPlacement,
   SidebarSectionItemPlacement,
-  SidebarSectionItemRef,
   SidebarSectionItemWindow,
   SidebarSectionItemWindowInput,
   SidebarSectionSummary,
@@ -280,9 +279,6 @@ export interface ProjectWorkspaceService {
   readonly readSessionSidebarPlacements: (
     sessionIds: readonly string[],
   ) => ProjectWorkspaceEffect<readonly SessionSidebarPlacement[]>;
-  readonly readSidebarSectionPlacement: (
-    item: SidebarSectionItemRef,
-  ) => ProjectWorkspaceEffect<string | null>;
   readonly createSidebarSection: (
     command: SidebarSectionCreateCommandInput,
   ) => ProjectWorkspaceEffect<ProjectWorkspaceCommandResult<SidebarSectionSummary>>;
@@ -1110,19 +1106,6 @@ export const make: Effect.Effect<ProjectWorkspaceService, never, CoreModules | S
           expectVariant(snapshot, "session_sidebar_placements").placements.map(
             projectWorkspaceSessionSidebarPlacementFromCore,
           ),
-        );
-      },
-    );
-
-    const readSidebarSectionPlacement = Effect.fn("ProjectWorkspace.readSidebarSectionPlacement")(
-      function* (item: SidebarSectionItemRef) {
-        const snapshot = yield* read("sidebar-section.item.placement", {
-          kind: "sidebar_section_placement",
-          item: projectWorkspaceSidebarSectionItemRefToCore(item),
-        });
-        return yield* evaluate(
-          "sidebar-section.item.placement",
-          () => expectVariant(snapshot, "sidebar_section_placement").section_id ?? null,
         );
       },
     );
@@ -1978,7 +1961,6 @@ export const make: Effect.Effect<ProjectWorkspaceService, never, CoreModules | S
       listSidebarSections,
       listSidebarSectionItems,
       readSessionSidebarPlacements,
-      readSidebarSectionPlacement,
       createSidebarSection,
       renameSidebarSection,
       deleteSidebarSection,

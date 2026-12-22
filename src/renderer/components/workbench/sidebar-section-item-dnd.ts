@@ -1,14 +1,8 @@
 import type {
   SidebarSectionItem,
   SidebarSectionItemPlacement,
-  SidebarSectionItemRef,
 } from "../../../shared/sidebar-sections";
-
-export function sidebarSectionItemRef(item: SidebarSectionItem): SidebarSectionItemRef {
-  return item.kind === "project"
-    ? { kind: "project", projectId: item.project.projectId }
-    : { kind: "session", sessionId: item.session.id };
-}
+import { sidebarSectionItemRef } from "@/lib/workspace-intents";
 
 export function isSidebarSectionSessionDragDisabled({
   placementId,

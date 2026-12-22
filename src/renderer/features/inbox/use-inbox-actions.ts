@@ -24,6 +24,7 @@ import { createBoundedOperationId } from "../../../shared/operation-identity";
 import { createUuidV7 } from "../../../shared/uuid-v7";
 import { toast } from "@/components/ui/toast";
 import {
+  commitInboxTurnDecision,
   confirmInboxDispatch,
   decideInboxTurn,
   deleteInboxMessages,
@@ -44,11 +45,13 @@ import {
   undoInboxDecision,
 } from "@/lib/inbox-runtime";
 import { CoreApiError } from "@/lib/core-api-error";
+import { commitReceipt, type IntentReceipt } from "@/lib/local-intents";
 import { workspaceSessionCommands } from "@/lib/workspace-catalog-commands";
 import { readableIpcError } from "@/lib/ipc-error-message";
 import { RendererCommandRejectedError } from "@/lib/renderer-command";
 import { inboxReceiptNeedsReview, type InboxDecision } from "./inbox-presentation";
 import { projectKnownOutsideGit } from "./inbox-chat-location";
+import { inboxIntentsFor, type InboxChange } from "./inbox-intents";
 import { describeInboxSnoozeConfirmation } from "./inbox-snooze";
 import { invalidateInbox } from "./use-inbox";
 import { useInboxCaptureState } from "./use-inbox-capture";
@@ -189,22 +192,46 @@ const clearedLabel = (outcome: "kept" | "done", count: number): string => {
 };
 
 export interface InboxActionListeners {
-  /** Hears each decision once Core has accepted it. */
-  readonly onDecided?: (pageIds: readonly string[], decision: InboxDecision) => void;
+  /** Hears each decision with its gesture, before the rows leave the Inbox. */
+  readonly onDecided?: (items: readonly InboxItem[], decision: InboxDecision) => void;
+  /** Hears what became of a decision once Core has accepted it. */
+  readonly onAccepted?: (pageIds: readonly string[], decision: InboxDecision) => void;
+  /** Hears which rows wait again: Core refused their decision, or the reader took it back. */
+  readonly onReturned?: (pageIds: readonly string[]) => void;
   /** Opens where a saved note landed: its section, or the Notes Page of its own Inbox. */
   readonly onOpenNotes?: (destinationPageId: string) => void;
   /** Opens a chat a decision sent something to. */
   readonly onOpenChat?: (sessionId: string) => void;
 }
 
-/** Decisions keep their prepared identity across transport failure and renderer restart. */
+const undoDecision = (undoToken: string) =>
+  commitReceipt(
+    undoInboxDecision({ operationId: createBoundedOperationId("inbox.undo"), undoToken }),
+  );
+
+/** How many of the moves confirmed together are on their way to Core at once. */
+const MOVES_AT_ONCE = 4;
+
+const pageIdsOf = (items: readonly InboxItem[]): readonly string[] =>
+  items.map((item) => item.pageId);
+
+/**
+ * Decisions show with their gesture and come back when Core refuses them. They keep their prepared
+ * identity across transport failure and renderer restart.
+ */
 export function useInboxActions(
   projects: readonly Project[],
   scope: InboxScope,
   windowSessionId: string,
   storeEpoch: string | null,
   visibleItems: readonly InboxItem[],
-  { onDecided = () => {}, onOpenNotes, onOpenChat }: InboxActionListeners = {},
+  {
+    onDecided = () => {},
+    onAccepted = () => {},
+    onReturned = () => {},
+    onOpenNotes,
+    onOpenChat,
+  }: InboxActionListeners = {},
 ): InboxActions {
   const intl = useIntl();
   const queryClient = useQueryClient();
@@ -259,6 +286,41 @@ export function useInboxActions(
     );
   };
 
+  const rowsOf = (pageIds: readonly string[]) =>
+    visibleItems.filter((item) => pageIds.includes(item.pageId));
+
+  /** Shows a change to rows now; Core hears of the changes to one Page in the order they came. */
+  const submit = <Value>(
+    change: InboxChange,
+    subjects: readonly string[],
+    send: () => Promise<IntentReceipt<Value>>,
+  ): Promise<Value> => inboxIntentsFor(queryClient).submit({ change, subjects, send });
+
+  /** Decided rows leave with the gesture, saying where they went, and wait again if refused. */
+  const leave = <Value>(
+    items: readonly InboxItem[],
+    decision: InboxDecision | null,
+    subjects: readonly string[],
+    send: () => Promise<IntentReceipt<Value>>,
+  ): Promise<Value> => {
+    if (decision) onDecided(items, decision);
+    return submit({ kind: "leave", items }, subjects, send).catch((error: unknown) => {
+      onReturned(pageIdsOf(items));
+      throw error;
+    });
+  };
+
+  /** Rows are back in the Inbox with the gesture that takes their decision back. */
+  const bringBack = (
+    items: readonly InboxItem[],
+    fallback: string,
+    send: () => Promise<IntentReceipt<unknown>>,
+  ) =>
+    run(fallback, () => {
+      onReturned(pageIdsOf(items));
+      return submit({ kind: "enter", items }, pageIdsOf(items), send);
+    });
+
   const announceCleared = (
     outcome: "kept" | "done",
     pageIds: readonly string[],
@@ -274,12 +336,13 @@ export function useInboxActions(
                 defaultMessage: "Undo",
               }),
               onClick: () => {
-                void run(
+                void bringBack(
+                  rowsOf(pageIds),
                   intl.formatMessage({
                     id: "inbox.useInboxActions.theMessageCouldNotBe",
                     defaultMessage: "The message could not be restored",
                   }),
-                  () => undoInboxDecision({ operationId: createUuidV7(), undoToken }),
+                  () => undoDecision(undoToken),
                 );
               },
             },
@@ -288,12 +351,13 @@ export function useInboxActions(
     );
 
   const wake = (pageIds: readonly string[]) =>
-    run(
+    bringBack(
+      rowsOf(pageIds).map((item) => ({ ...item, snooze: null })),
       intl.formatMessage({
         id: "inbox.useInboxActions.theMessageCouldNotBe2",
         defaultMessage: "The message could not be returned",
       }),
-      () => wakeInboxEntries({ pageIds }),
+      () => commitReceipt(wakeInboxEntries({ pageIds })),
     );
 
   const announceSnooze = (pageIds: readonly string[], snoozedUntil: string, undo: boolean) =>
@@ -320,11 +384,11 @@ export function useInboxActions(
       const turn = item.turn?.turn;
       const chat = item.turn?.active_chat;
       return turn && chat && isSettleableTurnReason(turn.reason)
-        ? [{ pageId: item.pageId, episode: turn.episode, sessionId: chat.session_id, adviceId }]
+        ? [{ item, episode: turn.episode, sessionId: chat.session_id, adviceId }]
         : [];
     });
     if (turns.length === 0) return false;
-    const settled = new Set<string>();
+    const settled = new Map<string, InboxItem>();
     const done = await run(
       intl.formatMessage(
         {
@@ -336,15 +400,19 @@ export function useInboxActions(
       ),
       async () => {
         const results = await Promise.allSettled(
-          turns.map(async ({ pageId, episode, sessionId, adviceId }) => {
-            await decideInboxTurn({
-              operationId: createBoundedOperationId("inbox.turn-decision"),
-              pageId,
-              episode,
-              adviceId,
-              decision: { type: "settle" },
-            });
-            settled.add(sessionId);
+          turns.map(async ({ item, episode, sessionId, adviceId }) => {
+            await leave([item], null, [item.pageId], () =>
+              commitReceipt(
+                commitInboxTurnDecision({
+                  operationId: createBoundedOperationId("inbox.turn-decision"),
+                  pageId: item.pageId,
+                  episode,
+                  adviceId,
+                  decision: { type: "settle" },
+                }),
+              ),
+            );
+            settled.set(sessionId, item);
           }),
         );
         const failure = results.find((result) => result.status === "rejected");
@@ -352,7 +420,7 @@ export function useInboxActions(
       },
     );
     if (settled.size === 0) return done;
-    const sessionIds = [...settled];
+    const sessionIds = [...settled.keys()];
     toast.success(
       intl.formatMessage(
         {
@@ -365,7 +433,8 @@ export function useInboxActions(
         action: {
           label: intl.formatMessage({ id: "inbox.useInboxActions.undo", defaultMessage: "Undo" }),
           onClick: () =>
-            void run(
+            void bringBack(
+              [...settled.values()],
               intl.formatMessage({
                 id: "inbox.useInboxActions.reopenFailed",
                 defaultMessage: "Couldn’t reopen the chat",
@@ -391,7 +460,7 @@ export function useInboxActions(
     projects.find((project) => project.id === projectId)?.name ?? null;
   const decisionOf = (
     action: InboxDispatchAction,
-    sessionId: string,
+    sessionId: string | null,
     chat: InboxChat | null,
     selection: InboxExecutionSelection | null | undefined,
     firstPageId?: string,
@@ -467,7 +536,7 @@ export function useInboxActions(
     key: string,
     chat: InboxChat | null,
     announce: boolean,
-  ): Promise<DecisionReceipt> => {
+  ): Promise<IntentReceipt<DecisionReceipt>> => {
     return runWithCleanup(
       async () => {
         const prepared = local.read().decisions[key] ?? (await prepareInboxConfirmation(draft));
@@ -475,16 +544,20 @@ export function useInboxActions(
           ...state,
           decisions: { ...state.decisions, [key]: prepared },
         }));
-        const result = await submitPrepared(prepared);
+        const result = await commitReceipt(submitPrepared(prepared));
         await local.write((state) => ({
           ...state,
           decisions: Object.fromEntries(
             Object.entries(state.decisions).filter(([id]) => id !== key),
           ),
         }));
+        const receipt = {
+          value: { undoToken: result.value.undoToken ?? null },
+          commitSeq: result.commitSeq,
+        };
         const action = draft.action;
         if (action) {
-          onDecided(
+          onAccepted(
             draft.basis.map((basis) => basis.pageId),
             decisionOf(
               action,
@@ -496,13 +569,12 @@ export function useInboxActions(
           );
         }
         // A batch confirms its decisions together, with one Undo for all of them.
-        if (!announce) return { undoToken: result.value.undoToken ?? null };
+        if (!announce) return receipt;
         if (
           result.value.undoToken &&
           (action?.type === "move_to_project" || action?.type === "save_to_notes")
         ) {
           const undoToken = result.value.undoToken;
-          const operationId = createBoundedOperationId("inbox.undo");
           const notesDestination =
             action.type === "save_to_notes"
               ? (action.parentPageId ?? result.value.notesPageId)
@@ -544,12 +616,13 @@ export function useInboxActions(
                   defaultMessage: "Undo",
                 }),
                 onClick: () => {
-                  void run(
+                  void bringBack(
+                    rowsOf(draft.basis.map((basis) => basis.pageId)),
                     intl.formatMessage({
                       id: "inbox.useInboxActions.theMoveCouldNotBe",
                       defaultMessage: "The move could not be undone",
                     }),
-                    () => undoInboxDecision({ operationId, undoToken }),
+                    () => undoDecision(undoToken),
                   );
                 },
               },
@@ -573,7 +646,7 @@ export function useInboxActions(
             action.snoozedUntil,
             true,
           );
-        return { undoToken: result.value.undoToken ?? null };
+        return receipt;
       },
       {
         onError: async (error) => {
@@ -606,7 +679,8 @@ export function useInboxActions(
     draft: InboxConfirmationDraft,
     key = JSON.stringify(draft),
     chat: InboxChat | null = null,
-    announce = true,
+    /** Given for a move confirmed with others: the one it follows, as they report together. */
+    batch: string | null = null,
   ): Promise<DecisionReceipt> => {
     if (local.state.status !== "ready")
       return Promise.reject(
@@ -649,7 +723,13 @@ export function useInboxActions(
         ),
       );
     setActiveDecisions((current) => [...current, key]);
-    const submission = performDecision(draft, key, chat, announce).finally(() => {
+    const pageIds = draft.basis.map((basis) => basis.pageId);
+    const submission = leave(
+      rowsOf(pageIds),
+      draft.action ? decisionOf(draft.action, null, chat, null, pageIds[0]) : null,
+      batch ? [...pageIds, batch] : pageIds,
+      () => performDecision(draft, key, chat, batch === null),
+    ).finally(() => {
       deciding.current.delete(key);
       setActiveDecisions((current) => current.filter((active) => active !== key));
     });
@@ -749,10 +829,9 @@ export function useInboxActions(
           defaultMessage: "The message could not be added to Todo",
         }),
         async () => {
-          const {
-            value: { undoToken },
-          } = await keepInboxEntries({ pageIds });
-          onDecided(pageIds, { kind: "keep" });
+          const { undoToken } = await leave(rowsOf(pageIds), { kind: "keep" }, pageIds, () =>
+            commitReceipt(keepInboxEntries({ pageIds })),
+          );
           announceCleared("kept", pageIds, undoToken);
         },
       ),
@@ -763,8 +842,11 @@ export function useInboxActions(
           defaultMessage: "Couldn’t snooze the message",
         }),
         async () => {
-          await setInboxSnooze({ pageIds, until: snoozedUntil });
-          if (!reschedule) onDecided(pageIds, { kind: "snooze", snoozedUntil });
+          const send = () => commitReceipt(setInboxSnooze({ pageIds, until: snoozedUntil }));
+          if (reschedule) {
+            const snooze = { setAt: new Date().toISOString(), until: snoozedUntil };
+            await submit({ kind: "edit", pageIds, patch: { snooze } }, pageIds, send);
+          } else await leave(rowsOf(pageIds), { kind: "snooze", snoozedUntil }, pageIds, send);
           announceSnooze(pageIds, snoozedUntil, !reschedule);
         },
       ),
@@ -776,7 +858,9 @@ export function useInboxActions(
           defaultMessage: "The message could not be deleted",
         }),
         async () => {
-          await deleteInboxMessages({ pageIds });
+          await leave(rowsOf(pageIds), null, pageIds, () =>
+            commitReceipt(deleteInboxMessages({ pageIds })),
+          );
           const deleted = new Set(pageIds);
           await local.write((state) => ({
             ...state,
@@ -814,10 +898,9 @@ export function useInboxActions(
             await returnInboxMessages({ pageIds });
             return;
           }
-          const {
-            value: { undoToken },
-          } = await markInboxMessagesDone({ pageIds });
-          onDecided(pageIds, { kind: "done" });
+          const { undoToken } = await leave(rowsOf(pageIds), { kind: "done" }, pageIds, () =>
+            commitReceipt(markInboxMessagesDone({ pageIds })),
+          );
           announceCleared("done", pageIds, undoToken);
         },
       ),
@@ -827,7 +910,10 @@ export function useInboxActions(
           id: "inbox.useInboxActions.theMessageCouldNotBe9",
           defaultMessage: "The message could not be updated",
         }),
-        () => setInboxEntryKind({ pageId, kind }),
+        () =>
+          submit({ kind: "edit", pageIds: [pageId], patch: { kind } }, [pageId], () =>
+            commitReceipt(setInboxEntryKind({ pageId, kind })),
+          ),
       ),
     setImportant: (pageId, important) =>
       run(
@@ -835,7 +921,10 @@ export function useInboxActions(
           id: "inbox.useInboxActions.theMessageCouldNotBe9",
           defaultMessage: "The message could not be updated",
         }),
-        () => setInboxEntryImportant({ pageId, important }),
+        () =>
+          submit({ kind: "edit", pageIds: [pageId], patch: { important } }, [pageId], () =>
+            commitReceipt(setInboxEntryImportant({ pageId, important })),
+          ),
       ),
     requestSuggestion: (pageIds, basis, refine) =>
       run(
@@ -912,19 +1001,23 @@ export function useInboxActions(
           defaultMessage: "Couldn’t complete this action",
         }),
         async () => {
-          const result = await decideInboxTurn({
+          const input = {
             operationId: createBoundedOperationId("inbox.turn-decision"),
             pageId: item.pageId,
             episode: turn.episode,
             adviceId,
             decision,
-          });
+          };
           if (decision.type === "snooze") {
-            onDecided([item.pageId], { kind: "snooze", snoozedUntil: decision.until });
+            const asSnoozed = { kind: "snooze", snoozedUntil: decision.until } as const;
+            await leave([item], asSnoozed, [item.pageId], () =>
+              commitReceipt(commitInboxTurnDecision(input)),
+            );
             announceSnooze([item.pageId], decision.until, true);
             return;
           }
-          const sessionId = result.sessionId;
+          // The Turn keeps its row until its chat takes the words up.
+          const { sessionId } = await decideInboxTurn(input);
           if (decision.type === "reply" && sessionId)
             toast.success(
               intl.formatMessage(
@@ -951,6 +1044,7 @@ export function useInboxActions(
       const snoozed: string[] = [];
       const settledChats: string[] = [];
       const accepts: { readonly undo: () => boolean }[] = [];
+      const undoneItems: InboxItem[] = [];
       const failures: string[] = [];
       const failed: InboxConfirmableMove[] = [];
       let handled = 0;
@@ -959,7 +1053,7 @@ export function useInboxActions(
         id: "inbox.useInboxActions.couldNotComplete",
         defaultMessage: "Couldn’t complete this action",
       });
-      const carryOut = async (move: InboxConfirmableMove) => {
+      const carryOut = async (move: InboxConfirmableMove, batch: string) => {
         if (move.kind === "proposal") {
           const { proposal } = move;
           const edit = editOf(proposal);
@@ -978,11 +1072,15 @@ export function useInboxActions(
             },
             undefined,
             proposal.chat,
-            false,
+            batch,
           );
           if (receipt.undoToken) undoTokens.push(receipt.undoToken);
           else if (action.type === "snooze") snoozed.push(...proposal.pageIds);
-          else irreversible += 1;
+          else {
+            irreversible += 1;
+            return;
+          }
+          undoneItems.push(...rowsOf(proposal.pageIds));
           return;
         }
         const { decision, episode, item, advice } = move;
@@ -1001,34 +1099,43 @@ export function useInboxActions(
           );
           return;
         }
-        await decideInboxTurn({
-          operationId: createBoundedOperationId("inbox.turn-decision"),
-          pageId: item.pageId,
-          episode,
-          adviceId: advice.advice_id,
-          decision,
-        });
+        const send = () =>
+          commitReceipt(
+            commitInboxTurnDecision({
+              operationId: createBoundedOperationId("inbox.turn-decision"),
+              pageId: item.pageId,
+              episode,
+              adviceId: advice.advice_id,
+              decision,
+            }),
+          );
         const chat = item.turn?.active_chat?.session_id;
+        const subjects = [item.pageId, batch];
         if (decision.type === "snooze") {
+          await leave([item], { kind: "snooze", snoozedUntil: decision.until }, subjects, send);
           snoozed.push(item.pageId);
-          onDecided([item.pageId], { kind: "snooze", snoozedUntil: decision.until });
-        } else if (decision.type === "settle" && chat) settledChats.push(chat);
-        else irreversible += 1;
+          undoneItems.push(item);
+        } else if (decision.type === "settle" && chat) {
+          await leave([item], null, subjects, send);
+          settledChats.push(chat);
+          undoneItems.push(item);
+        } else {
+          await leave([], null, subjects, send);
+          irreversible += 1;
+        }
       };
-      // A few at a time: each is fenced on its own, and none waits on another.
-      const queue = [...moves];
-      const worker = async () => {
-        for (let move = queue.shift(); move; move = queue.shift()) {
+      // Every row answers the gesture; a few at a time reach Core, each fenced on its own.
+      await Promise.all(
+        moves.map(async (move, index) => {
           try {
-            await carryOut(move);
+            await carryOut(move, `moves:${index % MOVES_AT_ONCE}`);
             handled += 1;
           } catch (error) {
             failed.push(move);
             failures.push(readableIpcError(error, fallback));
           }
-        }
-      };
-      await Promise.all(Array.from({ length: Math.min(4, moves.length) }, worker));
+        }),
+      );
       void invalidateInbox(queryClient);
       if (failures.length > 0)
         toast.danger(
@@ -1059,20 +1166,18 @@ export function useInboxActions(
                 }),
                 onClick: () => {
                   for (const accept of accepts) accept.undo();
-                  void run(
+                  void bringBack(
+                    undoneItems,
                     intl.formatMessage({
                       id: "inbox.useInboxActions.couldNotUndoAll",
                       defaultMessage: "Some of it could not be undone",
                     }),
                     async () => {
-                      await Promise.all([
-                        ...undoTokens.map((undoToken) =>
-                          undoInboxDecision({
-                            operationId: createBoundedOperationId("inbox.undo"),
-                            undoToken,
-                          }),
-                        ),
-                        ...(snoozed.length > 0 ? [wakeInboxEntries({ pageIds: snoozed })] : []),
+                      const receipts = await Promise.all([
+                        ...undoTokens.map(undoDecision),
+                        ...(snoozed.length > 0
+                          ? [commitReceipt(wakeInboxEntries({ pageIds: snoozed }))]
+                          : []),
                         ...(settledChats.length > 0
                           ? [
                               workspaceSessionCommands.setSettled({
@@ -1093,6 +1198,10 @@ export function useInboxActions(
                             { count: irreversible },
                           ),
                         );
+                      return {
+                        value: undefined,
+                        commitSeq: Math.max(0, ...receipts.map(({ commitSeq }) => commitSeq)),
+                      };
                     },
                   );
                 },

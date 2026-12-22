@@ -9,8 +9,8 @@ import type { SidebarSectionItem } from "../../../shared/sidebar-sections";
 import {
   isSidebarSectionSessionDragDisabled,
   resolveSidebarSectionItemPlacement,
-  sidebarSectionItemRef,
 } from "./sidebar-section-item-dnd";
+import { sidebarSectionItemRef } from "@/lib/workspace-intents";
 import {
   getSidebarSectionRootDndId,
   parseSidebarSectionRootDndId,

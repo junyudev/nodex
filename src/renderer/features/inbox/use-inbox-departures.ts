@@ -1,12 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useIntl } from "@/lib/i18n";
 import type { InboxItem } from "../../../shared/inbox";
-import {
-  describeInboxDecision,
-  inboxStreamTime,
-  type InboxDecision,
-  type InboxOutcome,
-} from "./inbox-presentation";
+import { placeInStream } from "./inbox-intents";
+import { describeInboxDecision, type InboxDecision, type InboxOutcome } from "./inbox-presentation";
 
 /** How long a decided message shows where it went before it folds away. */
 export const INBOX_DEPARTURE_MS = 1_800;
@@ -23,6 +19,10 @@ interface Departure {
 export interface InboxDepartures {
   /** Shows each decided message's outcome in its place, then lets it fold away. */
   readonly depart: (items: readonly InboxItem[], decision: InboxDecision) => void;
+  /** Says what Core made of a decision, such as the chat it started, on messages still leaving. */
+  readonly update: (pageIds: readonly string[], decision: InboxDecision) => void;
+  /** Takes the outcome back: Core refused the decision, so the messages still wait. */
+  readonly recall: (pageIds: readonly string[]) => void;
   /**
    * Hears the pointer resting on a message and leaving it. A decided message stays while it
    * rests there, including the pointer that just decided it, so its chat can still be opened.
@@ -35,7 +35,7 @@ export interface InboxDepartures {
 
 /**
  * Keeps a message this window just decided in its place for a moment, showing where it went,
- * even after Core has taken it out of the Inbox. Then it leaves like any handled message.
+ * although the Inbox no longer lists it. Then it leaves like any handled message.
  */
 export function useInboxDepartures(items: readonly InboxItem[]): InboxDepartures {
   const intl = useIntl();
@@ -86,6 +86,25 @@ export function useInboxDepartures(items: readonly InboxItem[]): InboxDepartures
     }
   };
 
+  const update = (pageIds: readonly string[], decision: InboxDecision) =>
+    setDepartures((current) => {
+      const next = new Map(current);
+      for (const pageId of pageIds) {
+        const departure = current.get(pageId);
+        if (departure) next.set(pageId, { ...departure, decision });
+      }
+      return next;
+    });
+
+  const recall = (pageIds: readonly string[]) => {
+    for (const pageId of pageIds) stay(pageId);
+    setDepartures((current) => {
+      const next = new Map(current);
+      for (const pageId of pageIds) next.delete(pageId);
+      return next;
+    });
+  };
+
   const hold = (pageId: string, resting: boolean) => {
     if (resting) held.current.add(pageId);
     else held.current.delete(pageId);
@@ -97,6 +116,8 @@ export function useInboxDepartures(items: readonly InboxItem[]): InboxDepartures
 
   return {
     depart,
+    update,
+    recall,
     hold,
     outcomeOf: (pageId) => {
       const departure = departures.get(pageId);
@@ -104,30 +125,9 @@ export function useInboxDepartures(items: readonly InboxItem[]): InboxDepartures
       const decidedAt = new Date(departure.until - INBOX_DEPARTURE_MS);
       return describeInboxDecision(departure.item, departure.decision, decidedAt, intl);
     },
-    items: retainDeparted(
+    items: placeInStream(
       items,
       [...departures.values()].map((departure) => departure.item),
     ),
   };
-}
-
-/**
- * Puts decided messages Core no longer lists back where they were in the newest-first stream:
- * before the first message that entered the stream earlier than each of them.
- */
-export function retainDeparted(
-  items: readonly InboxItem[],
-  departed: readonly InboxItem[],
-): readonly InboxItem[] {
-  const listed = new Set(items.map((item) => item.pageId));
-  const missing = departed.filter((item) => !listed.has(item.pageId));
-  if (missing.length === 0) return items;
-  const merged = [...items];
-  for (const item of missing) {
-    const index = merged.findIndex(
-      (other) => Date.parse(inboxStreamTime(other)) < Date.parse(inboxStreamTime(item)),
-    );
-    merged.splice(index === -1 ? merged.length : index, 0, item);
-  }
-  return merged;
 }

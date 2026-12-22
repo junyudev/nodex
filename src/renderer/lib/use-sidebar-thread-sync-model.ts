@@ -35,6 +35,11 @@ import {
   invalidateProjectSessionScope,
 } from "./project-session-query-cache";
 import { isHostedChat } from "./hosted-chat";
+import {
+  presentSidebarSnapshotIntents,
+  snapshotAwaitedPosition,
+  useWorkspaceIntents,
+} from "./workspace-intents";
 
 const EMPTY_SIDEBAR_SNAPSHOT: CodexSidebarSnapshot = {
   items: [],
@@ -291,13 +296,24 @@ export function useSidebarThreadSyncModel(input: { projects: readonly Project[] 
     return () => window.clearInterval(handle);
   }, [nativeChats, syncSidebarThreads]);
 
+  const intents = useWorkspaceIntents();
+  // Session changes do not refresh the desktop's own rows, so a gesture Core has answered does.
+  const awaitedPosition =
+    nativeChats && query.data ? snapshotAwaitedPosition(query.data, intents) : null;
+  const syncedPositionRef = useRef(0);
+  useEffect(() => {
+    if (awaitedPosition === null || awaitedPosition <= syncedPositionRef.current) return;
+    syncedPositionRef.current = awaitedPosition;
+    void syncSidebarThreads("force", "manual").catch(() => undefined);
+  }, [awaitedPosition, syncSidebarThreads]);
+
   const snapshot = useMemo(
     () =>
       mergePendingWorktreesIntoSidebarSnapshot(
-        query.data ?? EMPTY_SIDEBAR_SNAPSHOT,
+        presentSidebarSnapshotIntents(query.data ?? EMPTY_SIDEBAR_SNAPSHOT, intents),
         pendingWorktrees,
       ),
-    [pendingWorktrees, query.data],
+    [intents, pendingWorktrees, query.data],
   );
   const model = useMemo(
     () =>

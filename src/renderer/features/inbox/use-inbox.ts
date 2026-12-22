@@ -27,6 +27,7 @@ import {
 } from "@/lib/inbox-runtime";
 import { useShowPagesInChat, type ShowPagesInChatInput } from "@/lib/page-chat-actions";
 import { queryKeys } from "@/lib/query-keys";
+import { presentInboxItems, useInboxIntents } from "./inbox-intents";
 
 const INBOX_WINDOW_SIZE = 50;
 const ACTIVITY_WINDOW_SIZE = 50;
@@ -116,7 +117,10 @@ export function useUpdateInboxSettings() {
   });
 }
 
-/** Newest-first Core windows of what still needs the user; each further page reaches older. */
+/**
+ * Newest-first Core windows of what still needs the user, as their own gestures leave it; each
+ * further page reaches older.
+ */
 export function useInboxStream(scope: InboxScope) {
   const query = useInfiniteQuery({
     queryKey: queryKeys.inbox.window(inboxScopeKey(scope)),
@@ -126,9 +130,10 @@ export function useInboxStream(scope: InboxScope) {
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
     staleTime: 2_000,
   });
+  const intents = useInboxIntents();
   const items = useMemo<readonly InboxItem[]>(
-    () => (query.data?.pages ?? []).flatMap((page) => page.items),
-    [query.data],
+    () => presentInboxItems(query.data, intents, { scope, snoozed: false }),
+    [intents, query.data, scope],
   );
   return {
     items,
@@ -157,9 +162,10 @@ export function useInboxSnooze(scope: InboxScope, enabled: boolean) {
     staleTime: 2_000,
     enabled,
   });
+  const intents = useInboxIntents();
   const items = useMemo<readonly InboxItem[]>(
-    () => (query.data?.pages ?? []).flatMap((page) => page.items),
-    [query.data],
+    () => presentInboxItems(query.data, intents, { scope, snoozed: true }),
+    [intents, query.data, scope],
   );
   return {
     items,

@@ -75,6 +75,7 @@ import { captureStartLabel, captureStartRequest } from "./inbox-capture-card";
 import { InboxComposer } from "./inbox-composer";
 import {
   InboxDispatchEditor,
+  draftAsSent,
   draftFromAction,
   type InboxDispatchDraft,
 } from "./inbox-dispatch-editor";
@@ -117,13 +118,14 @@ import { InboxProjectLabel } from "./inbox-project-label";
 import { InboxSuggestionPauseNotice } from "./inbox-suggestion-pause-notice";
 import { InboxTriage } from "./inbox-triage";
 import { InboxCaptureRecovery } from "./inbox-capture-recovery";
-import { useInboxCapture } from "./use-inbox-capture";
+import { useInboxCapture, useInboxSending } from "./use-inbox-capture";
 import { useInboxImageAccess } from "./use-inbox-image-access";
 import { useInboxJump, useInboxMessagesInView } from "./use-inbox-important";
 import { useInboxActions } from "./use-inbox-actions";
 import { useOpenInboxNotes } from "./use-open-inbox-notes";
 import { useAutomationsQuery } from "@/lib/use-automations-query";
 import { useInboxDepartures } from "./use-inbox-departures";
+import { placeInStream, sentInboxItem, waitsInInbox } from "./inbox-intents";
 import {
   useInboxActivity,
   useInboxSnooze,
@@ -581,8 +583,11 @@ export function InboxRoute({
   const showPagesBesideNewChat = useShowPagesBesideNewChat();
   // A review the reader accepted leaves at once, while its Undo is still offered.
   const reviewDecisions = useReviewDecisions();
-  const streamItems = stream.items.filter(
-    (item) => !decisionOnTurn(reviewDecisions, item.turn?.turn),
+  // A message this window sends shows from the click on, before Core has taken it in.
+  const sending = useInboxSending(windowSessionId, scope);
+  const streamItems = placeInStream(
+    stream.items.filter((item) => !decisionOnTurn(reviewDecisions, item.turn?.turn)),
+    sending.filter(waitsInInbox).map(sentInboxItem),
   );
   // A message decided here shows where it went in its place before it leaves the Inbox.
   const departures = useInboxDepartures(view === "inbox" ? streamItems : []);
@@ -593,14 +598,25 @@ export function InboxRoute({
     scope,
     windowSessionId,
     summary.data?.storeEpoch ?? null,
-    stream.items,
+    view === "snoozed" ? [...stream.items, ...snoozed.items] : stream.items,
     {
       // A saved note opens where Core put it, beside this Inbox like any message's Page.
       onOpenNotes: onOpenPage,
       onOpenChat: onOpenSession,
-      onDecided: (pageIds, decision) => {
+      onDecided: (items, decision) => {
+        if (view !== "inbox") return;
+        // A message says where it went in its place; a Turn set aside simply leaves.
+        departures.depart(
+          items.filter((item) => item.rowKind === "intake"),
+          decision,
+        );
+      },
+      onReturned: departures.recall,
+      onAccepted: (pageIds, decision) => {
+        departures.update(pageIds, decision);
         if (
           decision.kind === "chat" &&
+          decision.sessionId &&
           (decision.type === "new_chat" || decision.type === "fork_chat")
         )
           showPagesBesideNewChat({
@@ -611,12 +627,6 @@ export function InboxRoute({
               titleSnapshot: stream.items.find((item) => item.pageId === pageId)?.title,
             })),
           });
-        if (view !== "inbox") return;
-        departures.depart(
-          // A message says where it went in its place; a Turn set aside simply leaves.
-          stream.items.filter((item) => item.rowKind === "intake" && pageIds.includes(item.pageId)),
-          decision,
-        );
       },
     },
   );
@@ -642,9 +652,12 @@ export function InboxRoute({
         }),
     ]),
   );
+  // A decided row is no longer there to act on; it is selected again only if it comes back.
   const selectedItems = inboxItems.filter(
     (item) =>
-      (item.rowKind === "intake" || item.rowKind === "turn") && selected.has(inboxRowKey(item)),
+      (item.rowKind === "intake" || item.rowKind === "turn") &&
+      selected.has(inboxRowKey(item)) &&
+      !(item.rowKind === "intake" && departures.outcomeOf(item.pageId)),
   );
   // Messages can be filed, kept and deleted together; a selection with Turns can only be
   // confirmed, set aside or advised, and settled when each one's chat only stopped.
@@ -841,6 +854,12 @@ export function InboxRoute({
     setSelected(new Set());
     setBulkDraft(null);
   };
+  /** Rows that were handled are no longer selected; ones selected since then still are. */
+  const deselect = (items: readonly InboxItem[]) => {
+    const handled = new Set(items.map(inboxRowKey));
+    setSelected((current) => new Set([...current].filter((key) => !handled.has(key))));
+    setBulkDraft(null);
+  };
   const send = async (intent: InboxSendInput) => {
     stickToBottomRef.current = true;
     viewport.followLatest("inbox");
@@ -908,7 +927,7 @@ export function InboxRoute({
     });
   const requestDelete = (items: readonly InboxItem[]) =>
     setDeleteRequest({
-      pageIds: items.map((item) => item.pageId),
+      items,
       preview: items.length === 1 && items[0] ? extractMarkdownText(items[0].body) : null,
     });
   const openTarget = (target: InboxOutcomeTarget) =>
@@ -944,7 +963,7 @@ export function InboxRoute({
           project={projectLabel(item)}
           selected={selected.has(rowKey)}
           highlighted={highlighted.has(rowKey)}
-          selectionActive={selected.size > 0}
+          selectionActive={selectedItems.length > 0}
           suggestionsOffered={suggestionsOffered}
           onToggleSelected={() => toggleSelected(rowKey)}
           onOpenPage={() => onOpenPage(item.pageId)}
@@ -1037,7 +1056,7 @@ export function InboxRoute({
             item={item}
             selected={selected.has(inboxRowKey(item))}
             highlighted={highlighted.has(inboxRowKey(item))}
-            selectionActive={selected.size > 0}
+            selectionActive={selectedItems.length > 0}
             onToggleSelected={() => toggleSelected(inboxRowKey(item))}
             linkedChats={triage.opensChat ? null : (linkedChats.get(item.pageId) ?? null)}
             onOpenChat={onOpenSession}
@@ -1303,13 +1322,15 @@ export function InboxRoute({
                     )}
                     onCancel={() => setBulkDraft(null)}
                     onSubmit={async (action, choice) => {
+                      // Refused rows come back selected, with what was written for them.
+                      setBulkDraft(draftAsSent(bulkDraft, action, choice));
                       const done = await actions.dispatch(
                         (bulkDraft.basis ?? []).map((basis) => basis.pageId),
                         action,
                         bulkDraft.basis ?? [],
                         choice,
                       );
-                      if (done) setSelected(new Set());
+                      if (done) deselect(selectedItems);
                       return done;
                     }}
                   />
@@ -1408,7 +1429,7 @@ export function InboxRoute({
                     align="start"
                     onChoose={(snoozedUntil) =>
                       void actions.snooze(selectedPageIds, snoozedUntil).then((done) => {
-                        if (done) clearSelection();
+                        if (done) deselect(selectedItems);
                       })
                     }
                   />
@@ -1421,7 +1442,7 @@ export function InboxRoute({
                       icon={CheckmarkIcon}
                       onClick={() =>
                         void actions.settleTurns(selectedItems).then((done) => {
-                          if (done) clearSelection();
+                          if (done) deselect(selectedItems);
                         })
                       }
                     />
@@ -1433,7 +1454,7 @@ export function InboxRoute({
                         icon={TodoIcon}
                         onClick={() =>
                           void actions.keep(selectedPageIds).then((done) => {
-                            if (done) clearSelection();
+                            if (done) deselect(selectedItems);
                           })
                         }
                       />
@@ -1447,7 +1468,7 @@ export function InboxRoute({
                               selectedItems.map((item) => item.basis),
                             )
                             .then((done) => {
-                              if (done) clearSelection();
+                              if (done) deselect(selectedItems);
                             })
                         }
                       />
@@ -1459,7 +1480,7 @@ export function InboxRoute({
                         icon={CheckmarkIcon}
                         onClick={() =>
                           void actions.setState(selectedPageIds, "done").then((done) => {
-                            if (done) clearSelection();
+                            if (done) deselect(selectedItems);
                           })
                         }
                       />
@@ -1650,14 +1671,11 @@ export function InboxRoute({
         <InboxDeleteDialog
           request={deleteRequest}
           onCancel={() => setDeleteRequest(null)}
-          onConfirm={async () => {
-            const done = await actions.delete(deleteRequest.pageIds);
-            if (!done) return;
+          onConfirm={() => {
+            const { items } = deleteRequest;
             setDeleteRequest(null);
-            setSelected((current) => {
-              const next = new Set(current);
-              for (const pageId of deleteRequest.pageIds) next.delete(`intake:${pageId}`);
-              return next;
+            void actions.delete(items.map((item) => item.pageId)).then((done) => {
+              if (done) deselect(items);
             });
           }}
         />

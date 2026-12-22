@@ -272,6 +272,7 @@ export const queryKeys = {
   },
   shell: {
     pathContext: () => spaceQueryKey(["shell", "pathContext"] as const),
+    fileLinkOpeners: () => spaceQueryKey(["shell", "fileLinkOpeners"] as const),
   },
   localEnvironments: {
     all: () => spaceQueryKey(["localEnvironments"] as const),

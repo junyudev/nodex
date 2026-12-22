@@ -1,5 +1,5 @@
 import { FormattedMessage, useIntl } from "@/lib/i18n";
-import { useState } from "react";
+import type { InboxItem } from "../../../shared/inbox";
 import {
   NodexDialog,
   NodexDialogAction,
@@ -13,7 +13,7 @@ import {
 } from "@/components/ui/dialog";
 
 export interface InboxDeleteRequest {
-  readonly pageIds: readonly string[];
+  readonly items: readonly InboxItem[];
   /** The message itself, so the user sees exactly what will be erased. */
   readonly preview: string | null;
 }
@@ -29,16 +29,15 @@ export function InboxDeleteDialog({
 }: {
   readonly request: InboxDeleteRequest;
   readonly onCancel: () => void;
-  readonly onConfirm: () => Promise<unknown>;
+  readonly onConfirm: () => void;
 }) {
   const intl = useIntl();
-  const [deleting, setDeleting] = useState(false);
-  const count = request.pageIds.length;
+  const count = request.items.length;
   return (
     <NodexDialog
       open
       onOpenChange={(open) => {
-        if (!open && !deleting) onCancel();
+        if (!open) onCancel();
       }}
     >
       <NodexDialogContent size="narrow" showCloseButton={false}>
@@ -83,17 +82,10 @@ export function InboxDeleteDialog({
             </p>
           </NodexDialogBody>
           <NodexDialogFooter>
-            <NodexDialogAction disabled={deleting} onClick={onCancel}>
+            <NodexDialogAction onClick={onCancel}>
               <FormattedMessage id="inbox.inboxDeleteDialog.cancel" defaultMessage="Cancel" />
             </NodexDialogAction>
-            <NodexDialogAction
-              tone="danger"
-              disabled={deleting}
-              onClick={() => {
-                setDeleting(true);
-                void onConfirm().finally(() => setDeleting(false));
-              }}
-            >
+            <NodexDialogAction tone="danger" onClick={onConfirm}>
               <FormattedMessage id="inbox.inboxDeleteDialog.delete" defaultMessage="Delete" />
             </NodexDialogAction>
           </NodexDialogFooter>
