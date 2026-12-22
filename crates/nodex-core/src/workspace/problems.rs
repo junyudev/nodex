@@ -77,6 +77,8 @@ pub(super) struct Failure<'a> {
 pub(super) fn fail(c: &Connection, f: Failure<'_>) -> Result<(), StoreError> {
     record_failure(c, f, None).map(|_| ())
 }
+/// Records one failure in its scope's streak. Returns the Problem's ID only when this failure
+/// opened it, so an open Problem never notifies again.
 fn record_failure(
     c: &Connection,
     f: Failure<'_>,
@@ -90,7 +92,13 @@ fn record_failure(
     }
     let id = crate::domain::identity::random_uuid_v7()
         .map_err(|_| invalid("Problem identity unavailable"))?;
-    let stored:String=c.query_row(
+    let was_open: bool = c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM problems WHERE library_id=?1 AND kind=?2 AND scope=?3
+           AND resolved_at_ms IS NULL AND opened_at_ms IS NOT NULL)",
+        params![f.library, f.kind, f.scope],
+        |r| r.get(0),
+    )?;
+    let (stored,is_open):(String,bool)=c.query_row(
       "INSERT INTO problems(id,library_id,source_id,page_id,project_id,scope,kind,first_failure_at_ms,last_failure_at_ms,consecutive_failures,summary,fix,evidence_json,opened_at_ms)
        VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?8,1,?9,?10,?11,CASE WHEN ?12 THEN ?8 END)
        ON CONFLICT(library_id,kind,scope) WHERE resolved_at_ms IS NULL DO UPDATE SET
@@ -98,8 +106,8 @@ fn record_failure(
         page_id=excluded.page_id,project_id=excluded.project_id,
         fix=excluded.fix,evidence_json=excluded.evidence_json,
         opened_at_ms=COALESCE(problems.opened_at_ms,CASE WHEN ?12 OR problems.consecutive_failures+1>=3 THEN ?8 END)
-       RETURNING id",params![id,f.library,f.source,f.page,project_id.map(str::to_owned).or(project(c,f.page)?),f.scope,f.kind,at,f.summary,f.fix,evidence,f.immediate],|r|r.get(0))?;
-    Ok((stored == id).then_some(id))
+       RETURNING id,opened_at_ms IS NOT NULL",params![id,f.library,f.source,f.page,project_id.map(str::to_owned).or(project(c,f.page)?),f.scope,f.kind,at,f.summary,f.fix,evidence,f.immediate],|r|Ok((r.get(0)?,r.get(1)?)))?;
+    Ok((is_open && !was_open).then_some(stored))
 }
 
 /// Only a terminal occurrence can change the streak. A retry, interruption or stop
@@ -175,7 +183,7 @@ pub(crate) fn record_script_failure(
         crate::automation::failure::reason(failure)
     );
     summary.truncate(summary.floor_char_boundary(2000));
-    record_failure(
+    let opened = record_failure(
         c,
         Failure {
             library,
@@ -190,15 +198,6 @@ pub(crate) fn record_script_failure(
         },
         project_id.as_deref(),
     )?;
-    // The streak opens when this failure reaches its threshold; an open one never notifies again.
-    let opened = c
-        .query_row(
-            "SELECT id FROM problems WHERE library_id=?1 AND kind='automation_failing' AND scope=?2
-               AND resolved_at_ms IS NULL AND opened_at_ms=last_failure_at_ms",
-            params![library, automation_id],
-            |r| r.get::<_, String>(0),
-        )
-        .optional()?;
     Ok(opened.map(
         |problem_id| nodex_core_contracts::automation::AutomationProblemOpened {
             automation_id: automation_id.to_owned(),
