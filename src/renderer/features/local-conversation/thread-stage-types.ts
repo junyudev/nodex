@@ -1344,6 +1344,8 @@ export interface ThreadBodyModel {
         title: string;
         description: string;
       };
+  /** Earlier history is still loading above a message the person has already sent. */
+  restoringHistory?: { title: string; description: string } | null;
   showThreadStartProgressPanel: boolean;
 }
 

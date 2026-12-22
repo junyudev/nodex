@@ -9,7 +9,6 @@ import {
   selectOutgoingFollowUps,
   selectOutgoingMessage,
   outgoingMessageOwner,
-  buildOutgoingMessagePresentationTurn,
   type OutgoingMessagePresentationTarget,
   type OutgoingMessage,
 } from "./outgoing-message-owner";
@@ -76,14 +75,12 @@ export function useOutgoingMessageTurns(
 ): {
   readonly submission: OutgoingMessage | null;
   readonly turns: CodexConversationTurn[];
-  readonly presentationTurn: CodexConversationTurn | null;
 } {
   const snapshot = useOutgoingMessagesSnapshot();
   const submission = selectOutgoingMessage(snapshot, target);
   return {
     submission,
     turns: projectOutgoingMessageTurns(snapshot, target, canonicalTurns),
-    presentationTurn: submission ? buildOutgoingMessagePresentationTurn(submission) : null,
   };
 }
 

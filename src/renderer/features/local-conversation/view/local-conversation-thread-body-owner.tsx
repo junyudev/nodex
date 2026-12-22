@@ -1605,6 +1605,7 @@ export function LocalConversationThreadBodyOwner({
             isSideChat={isSideChat}
             contentReady={
               !body.showThreadStartProgressPanel &&
+              !body.restoringHistory &&
               (body.emptyState.type === "none" ||
                 body.emptyState.type === "emptyThread" ||
                 body.emptyState.type === "archivedThread")
@@ -1721,6 +1722,11 @@ export function LocalConversationThreadBodyOwner({
                 failure={attachmentFailure}
                 onRetry={retryAttachment}
               />
+            ) : body.restoringHistory ? (
+              // Holds its height from the start, so the sent message below never moves for it.
+              <div className="flex h-24">
+                <LocalConversationResumeLoader {...body.restoringHistory} />
+              </div>
             ) : null}
             <ThreadForkSubmissionContext value={forkingTurnId}>
               <RuntimeTranscriptWork threadId={conversation?.threadId ?? body.threadId ?? null}>

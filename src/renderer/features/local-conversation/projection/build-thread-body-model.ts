@@ -7,6 +7,7 @@ import type {
 } from "../../../lib/types";
 import type { ThreadBodyModel, ThreadStageRouteInput } from "../thread-stage-types";
 import type { LocalConversationAttachmentState } from "../conversation-attachment-state";
+import type { OutgoingMessage } from "../../conversation-launch/outgoing-message-owner";
 import { selectVisibleConversationTurnStructure } from "../selectors";
 
 export interface ThreadBodyModelInput {
@@ -26,7 +27,11 @@ export interface ThreadBodyModelInput {
     outputText: string;
     updatedAt: number;
   } | null;
-  firstMessageLaunching?: boolean;
+  /**
+   * The message on its way to this chat. It stands in the transcript whatever the chat's own
+   * history is doing, so no loading, failed or empty state may take the transcript's place.
+   */
+  outgoingMessage?: Pick<OutgoingMessage, "launch" | "phase"> | null;
   readOnly?: boolean;
   /** Replaces the generic empty transcript when the conversation explains its own history. */
   emptyHistory?: { readonly title: string; readonly description: string } | null;
@@ -70,6 +75,34 @@ export function resolveThreadStartProgressPresentation(
   return "panel";
 }
 
+function describeRestoringHistory(
+  resumeState: CodexConversationSnapshot["resumeState"],
+  intl: IntlShape,
+): { title: string; description: string } {
+  return resumeState === "resuming"
+    ? {
+        title: intl.formatMessage({
+          id: "conversation.buildThreadBodyModel.restoring",
+          defaultMessage: "Restoring thread",
+        }),
+        description: intl.formatMessage({
+          id: "conversation.buildThreadBodyModel.loadingConversation",
+          defaultMessage: "Loading the latest conversation state before rendering the thread.",
+        }),
+      }
+    : {
+        title: intl.formatMessage({
+          id: "conversation.buildThreadBodyModel.preparing",
+          defaultMessage: "Preparing thread",
+        }),
+        description: intl.formatMessage({
+          id: "conversation.buildThreadBodyModel.resumeBeforeRendering",
+          defaultMessage:
+            "This thread needs to resume before the mounted conversation view can render.",
+        }),
+      };
+}
+
 export function buildThreadBodyModel(
   input: ThreadBodyModelInput,
   intl: IntlShape = getIntl(),
@@ -85,6 +118,13 @@ export function buildThreadBodyModel(
   const attachmentState: LocalConversationAttachmentState =
     input.attachmentState ??
     (resumeState === "resuming" ? { status: "attaching" } : { status: "idle" });
+  const outgoing = input.outgoingMessage ?? null;
+  const outgoingRunning = outgoing !== null && outgoing.phase !== "failed";
+  // A chat this message is creating has no history to wait for, and a failure explains itself.
+  const restoringHistory =
+    outgoing && !outgoing.launch && resumeState && attachmentState.status !== "failed"
+      ? describeRestoringHistory(resumeState, intl)
+      : null;
   const isArchivedThread = Boolean(
     input.activeThreadId && (input.activeThreadArchived || conversation?.archived),
   );
@@ -121,15 +161,16 @@ export function buildThreadBodyModel(
   }
 
   if (!conversation) {
-    if (input.firstMessageLaunching) {
+    if (outgoing) {
       return {
         threadId: input.activeThreadId,
         turnCount: 1,
-        isThreadRunning: true,
+        isThreadRunning: outgoingRunning,
         activeTurnId: null,
         latestTurnId: null,
         showThreadStartProgressPanel: false,
         emptyState: { type: "none" },
+        restoringHistory,
       };
     }
     if (input.activeThreadId && resumeState) {
@@ -187,28 +228,7 @@ export function buildThreadBodyModel(
         showThreadStartProgressPanel: false,
         emptyState: {
           type: "resumingThread",
-          title:
-            resumeState === "resuming"
-              ? intl.formatMessage({
-                  id: "conversation.buildThreadBodyModel.restoring",
-                  defaultMessage: "Restoring thread",
-                })
-              : intl.formatMessage({
-                  id: "conversation.buildThreadBodyModel.preparing",
-                  defaultMessage: "Preparing thread",
-                }),
-          description:
-            resumeState === "resuming"
-              ? intl.formatMessage({
-                  id: "conversation.buildThreadBodyModel.loadingConversation",
-                  defaultMessage:
-                    "Loading the latest conversation state before rendering the thread.",
-                })
-              : intl.formatMessage({
-                  id: "conversation.buildThreadBodyModel.resumeBeforeRendering",
-                  defaultMessage:
-                    "This thread needs to resume before the mounted conversation view can render.",
-                }),
+          ...describeRestoringHistory(resumeState, intl),
           status: resumeState,
         },
       };
@@ -310,14 +330,13 @@ export function buildThreadBodyModel(
           entry.item.type === "bemItemPromoted" ||
           entry.item.type === "realtimeSessionClosed"),
     ) === true;
-  if (
+  const awaitsHistory =
     conversation.resumeState !== "resumed" &&
     attachmentState.status !== "failed" &&
     !canReadAttachedHistory &&
     !canReadBoundedHistory &&
-    !hasRealtimeHistory &&
-    !input.firstMessageLaunching
-  ) {
+    !hasRealtimeHistory;
+  if (awaitsHistory && !outgoing) {
     if (hasThreadStartProgress) {
       return {
         threadId: conversation.threadId,
@@ -339,28 +358,7 @@ export function buildThreadBodyModel(
       showThreadStartProgressPanel: false,
       emptyState: {
         type: "resumingThread",
-        title:
-          conversation.resumeState === "resuming"
-            ? intl.formatMessage({
-                id: "conversation.buildThreadBodyModel.restoring",
-                defaultMessage: "Restoring thread",
-              })
-            : intl.formatMessage({
-                id: "conversation.buildThreadBodyModel.preparing",
-                defaultMessage: "Preparing thread",
-              }),
-        description:
-          conversation.resumeState === "resuming"
-            ? intl.formatMessage({
-                id: "conversation.buildThreadBodyModel.loadingConversation",
-                defaultMessage:
-                  "Loading the latest conversation state before rendering the thread.",
-              })
-            : intl.formatMessage({
-                id: "conversation.buildThreadBodyModel.resumeBeforeRendering",
-                defaultMessage:
-                  "This thread needs to resume before the mounted conversation view can render.",
-              }),
+        ...describeRestoringHistory(conversation.resumeState, intl),
         status: conversation.resumeState,
       },
     };
@@ -381,6 +379,7 @@ export function buildThreadBodyModel(
   if (
     visibleTurnCount === 0 &&
     !hasRealtimeHistory &&
+    !outgoing &&
     attachmentState.status === "failed" &&
     !isLocalConversationWriterConflict(attachmentState)
   ) {
@@ -403,15 +402,16 @@ export function buildThreadBodyModel(
   }
 
   if (visibleTurnCount === 0 && !hasRealtimeHistory) {
-    if (hasThreadStartProgress || input.firstMessageLaunching) {
+    if (hasThreadStartProgress || outgoing) {
       return {
         threadId: conversation.threadId,
-        turnCount: input.firstMessageLaunching ? 1 : 0,
-        isThreadRunning: input.firstMessageLaunching || isThreadRunning,
+        turnCount: outgoing ? 1 : 0,
+        isThreadRunning: outgoingRunning || isThreadRunning,
         activeTurnId,
         latestTurnId,
         showThreadStartProgressPanel,
         emptyState: { type: "none" },
+        restoringHistory: awaitsHistory ? restoringHistory : null,
       };
     }
 
@@ -449,5 +449,6 @@ export function buildThreadBodyModel(
     latestTurnId,
     showThreadStartProgressPanel: false,
     emptyState: { type: "none" },
+    restoringHistory: awaitsHistory ? restoringHistory : null,
   };
 }

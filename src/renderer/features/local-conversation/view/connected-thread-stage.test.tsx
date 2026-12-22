@@ -67,6 +67,7 @@ beforeEach(() => {
   readStateWrites = [];
   overviewChild = false;
   coordination.resumeError = null;
+  coordination.resumeGate = null;
   coordination.generation = 1;
   coordination.hostAvailable = true;
   coordination.ownerAvailable = true;
@@ -87,6 +88,7 @@ let hostMessageListener: ((message: CodexHostMessage) => void) | null = null;
 const coordination = vi.hoisted(() => ({
   getManager: null as ((hostId: string) => CodexAppServerManager) | null,
   resumeError: null as Error | null,
+  resumeGate: null as Promise<void> | null,
   generation: 1,
   hostAvailable: true,
   ownerAvailable: true,
@@ -272,6 +274,10 @@ vi.mock("../local-conversation-deps", () => ({
       };
     }
     if (channel === "codex:thread:history-hydration:prepare") {
+      if (coordination.resumeGate) {
+        await coordination.resumeGate;
+        if (coordination.resumeError) throw coordination.resumeError;
+      }
       const response = buildResumeResponse(firstArg as string);
       return {
         summary: { ...buildThreadSummary(false), threadId: firstArg },
@@ -289,6 +295,7 @@ vi.mock("../local-conversation-deps", () => ({
       };
     }
     if (channel === "codex:thread:resume:prepare") {
+      if (coordination.resumeGate) await coordination.resumeGate;
       if (coordination.resumeError) throw coordination.resumeError;
       return {
         receiptId: `resume:${firstArg}`,
@@ -1107,6 +1114,46 @@ describe("ConnectedThreadStage archived resume behavior", () => {
       await act(async () => {
         view.unmount();
       });
+    },
+  );
+
+  test.each(["restored", "failed"] as const)(
+    "shows a sent message while its chat is still restoring, and after that has %s",
+    async (outcome) => {
+      installAsyncRequestAnimationFrame();
+      outgoingMessageOwner.dispose();
+      let restore!: () => void;
+      coordination.resumeGate = new Promise<void>((resolve) => {
+        restore = resolve;
+      });
+      if (outcome === "failed")
+        coordination.resumeError = new Error("Thread could not be restored");
+      const view = await renderStage(buildThreadSummary(false));
+      const sent = () => view.queryAllByText("Sent before the history loaded.");
+      try {
+        await view.findByRole("status", { name: /thread/i });
+        await act(async () => {
+          outgoingMessageOwner.begin({
+            originProjectId: "project_1",
+            originSessionId: "session_1",
+            threadId: "thread_active",
+            prompt: "Sent before the history loaded.",
+          });
+        });
+        expect(sent()).toHaveLength(1);
+        expect(view.getByRole("status", { name: /thread/i })).toBeTruthy();
+
+        await act(async () => {
+          restore();
+          await settleAsyncRender();
+        });
+        await waitFor(() => expect(view.queryByRole("status", { name: /thread/i })).toBeNull());
+        if (outcome === "failed") await view.findByRole("alert");
+        expect(sent()).toHaveLength(1);
+      } finally {
+        view.unmount();
+        outgoingMessageOwner.dispose();
+      }
     },
   );
 

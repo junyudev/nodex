@@ -716,7 +716,7 @@ describe("LocalConversationThreadBody", () => {
       body: buildThreadBodyModel({
         activeThreadId: "thread_1",
         conversation: buildConversation({ turns: [], resumeState: "needs_resume" }),
-        firstMessageLaunching: true,
+        outgoingMessage: { launch: true, phase: "startingTurn" },
         activeThreadArchived: false,
         parentTurns: [],
         isNewThreadTab: false,

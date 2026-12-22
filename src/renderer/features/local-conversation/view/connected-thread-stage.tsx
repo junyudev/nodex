@@ -142,6 +142,7 @@ import {
   useAcknowledgeOutgoingMessage,
   useOutgoingMessagesSnapshot,
   useQueueVisibilityCutoff,
+  useOutgoingFollowUps,
   useOutgoingMessage,
   useOutgoingMessageTurns,
 } from "../../conversation-launch/use-outgoing-message";
@@ -149,6 +150,8 @@ import {
   projectOutgoingFollowUps,
   selectOutgoingFollowUps,
   outgoingMessageOwner,
+  buildOutgoingMessagePresentationTurn,
+  type OutgoingMessage,
 } from "../../conversation-launch/outgoing-message-owner";
 import type { CodexConversationTurn } from "../../../lib/types";
 import { useRuntimeExecutionLocation } from "@/lib/use-session-execution";
@@ -404,8 +407,7 @@ interface ConnectedThreadStageBodyProps {
   transcriptVisible?: boolean;
   turnDiffHoverPreviewDisabled?: boolean;
   presentedTurns?: CodexConversationTurn[];
-  outgoingMessageTurn?: CodexConversationTurn | null;
-  firstMessageLaunching?: boolean;
+  outgoingMessage?: OutgoingMessage | null;
   readOnly?: boolean;
   presentation?: ThreadBodyPresentation;
 }
@@ -423,8 +425,7 @@ function ConnectedThreadStageBody({
   transcriptVisible = true,
   turnDiffHoverPreviewDisabled = false,
   presentedTurns,
-  outgoingMessageTurn,
-  firstMessageLaunching = false,
+  outgoingMessage = null,
   readOnly = false,
   presentation = "main",
 }: ConnectedThreadStageBodyProps) {
@@ -482,6 +483,9 @@ function ConnectedThreadStageBody({
     [actions, runtime, readOnly],
   );
 
+  const outgoingFollowUps = useOutgoingFollowUps(activeThreadId);
+  const transcriptMessage =
+    outgoingMessage ?? outgoingFollowUps.find((message) => message.followUp === "steer") ?? null;
   // Compared by value: the provider rebuilds its presentation object on every render.
   const emptyHistoryTitle = input.provider?.emptyHistory?.title;
   const emptyHistoryDescription = input.provider?.emptyHistory?.description;
@@ -498,7 +502,7 @@ function ConnectedThreadStageBody({
           isNewThreadTab: input.isNewThreadTab,
           newThreadTarget: input.newThreadTarget,
           threadStartProgress: input.threadStartProgress,
-          firstMessageLaunching,
+          outgoingMessage: transcriptMessage,
           readOnly,
           emptyHistory:
             emptyHistoryTitle === undefined || emptyHistoryDescription === undefined
@@ -520,7 +524,7 @@ function ConnectedThreadStageBody({
       input.newThreadTarget,
       input.threadStartProgress,
       parentTurns,
-      firstMessageLaunching,
+      transcriptMessage,
       readOnly,
     ],
   );
@@ -536,6 +540,9 @@ function ConnectedThreadStageBody({
     [input.availableModels, input.provider, input.selectedModel, liveModel],
   );
   const history = useConversationRuntimeHistory(runtime, activeThreadId, conversationSnapshot);
+  const outgoingMessageTurn = outgoingMessage
+    ? buildOutgoingMessagePresentationTurn(outgoingMessage)
+    : null;
   const model = useMemo<ThreadBodySurfaceModel>(
     () => ({
       skills: input.provider?.skills,
@@ -645,8 +652,7 @@ type ConnectedFloatingThreadTranscriptProps = Omit<
   | "transcriptVisible"
   | "turnDiffHoverPreviewDisabled"
   | "presentedTurns"
-  | "outgoingMessageTurn"
-  | "firstMessageLaunching"
+  | "outgoingMessage"
   | "presentation"
 >;
 
@@ -683,8 +689,7 @@ function ConnectedFloatingThreadTranscript(props: ConnectedFloatingThreadTranscr
         presentation="floating"
         turnDiffHoverPreviewDisabled={true}
         presentedTurns={outgoing.turns}
-        outgoingMessageTurn={outgoing.presentationTurn}
-        firstMessageLaunching={outgoing.submission?.launch === true}
+        outgoingMessage={outgoing.submission}
       />
     </div>
   );
@@ -1973,8 +1978,7 @@ function ConnectedThreadStageContent({
             transcriptVisible={threadBodyVisible}
             turnDiffHoverPreviewDisabled={turnDiffHoverPreviewDisabled}
             presentedTurns={presentedTurns}
-            outgoingMessageTurn={outgoingProjection.presentationTurn}
-            firstMessageLaunching={hasLaunch}
+            outgoingMessage={outgoingProjection.submission}
             readOnly={childControlsUnavailable || writerConflict}
           />
         }
