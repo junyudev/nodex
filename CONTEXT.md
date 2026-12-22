@@ -977,6 +977,9 @@ answers to their Inbox questions, and open Problems. The Library Inbox includes
 every Project and Pages without a Project. A Project Inbox follows each Page's
 current Project. Core owns the windows, cursors, counts and badge eligibility.
 
+An Agent's own findings are not the person's requests, so they wait in
+[Follow-ups](#follow-up) instead.
+
 A Page appears once. Triage and delivery recovery show the captured message.
 Question, approval, review, reply, blocked, failed, stalled and newly ready work show
 the Page's Turn. Newly ready work has Prerequisites that are all Done. Todo
@@ -1005,6 +1008,25 @@ A **deferral** stores one Member's Snooze of a Page Turn episode until its chose
 The Inbox's Snoozed view lists the Member's deferred episodes. When the time arrives, the same
 episode returns if it still needs the Member and the Host can notify them.
 A new episode or loss of membership retires the deferral.
+
+### Follow-up
+
+A follow-up is an Inbox entry in Triage that an Agent or the command line left, usually about
+something noticed during other work. It waits in Follow-ups, beside the Inbox: it counts toward
+no badge and sends no notification. Core derives the place from the entry's verified source, so
+only the person's own move into the Inbox is stored. An entry stops being a follow-up when a
+decision about it needs the person again.
+
+_Avoid_: agent message, low-priority message, lane.
+
+### Batch
+
+A batch is up to sixteen follow-ups that one change can finish and one review can accept, with a
+name, a reason and one advised start. Nodex groups them and only ever adds to what exists; the
+person arranges freely. Starting a batch hands every member to one chat, and each stays its own
+Page with its own result. A batch exists while it has members.
+
+_Avoid_: group, bundle, epic. A grouped suggestion is one proposal for several messages, not a batch.
 
 ### Dispatch proposal
 
@@ -1051,8 +1073,8 @@ _Avoid_: triage sweep, inbox zero, auto-clean.
 ### Auto-handle
 
 The kinds of decision a Member lets Nodex make without asking: start the Member's own clear
-requests, return Agent follow-ups to their chats, file messages, and answer chats waiting on the
-Member. Each is the Member's own consent, off by default and checked by Core when Nodex confirms.
+requests, return Agent follow-ups to their chats, file messages, answer chats waiting on the
+Member, and start batches of follow-ups one at a time. Each is the Member's own consent, off by default and checked by Core when Nodex confirms.
 Accepting and starting work, plans and Snooze are never among them.
 
 _Avoid_: autopilot, auto-confirm setting.

@@ -125,28 +125,21 @@ pub(in crate::workspace) fn apply_reliable(
     assets_root: &Path,
 ) -> Result<ProjectWorkspaceApplyOutcome, StoreError> {
     let now = sqlite_now(connection)?;
-    if matches!(
-        intent,
-        ProjectWorkspaceIntent::PrepareInboxSuggestions { .. }
-    ) {
+    if let ProjectWorkspaceIntent::PrepareInboxSuggestions { automatic, .. } = &intent {
         require_host(context)?;
-    }
-    if matches!(
-        intent,
-        ProjectWorkspaceIntent::PrepareInboxSuggestions { .. }
-    ) && !needs_preparation(connection, library_id)?
-    {
-        return super::super::mutation::finish_no_op(
-            connection,
-            context,
-            store_epoch,
-            operation_id,
-            request_hash,
-            "inbox_prepare_suggestions",
-            Vec::new(),
-            Vec::new(),
-            &now,
-        );
+        if !needs_preparation(connection, library_id, *automatic)? {
+            return super::super::mutation::finish_no_op(
+                connection,
+                context,
+                store_epoch,
+                operation_id,
+                request_hash,
+                "inbox_prepare_suggestions",
+                Vec::new(),
+                Vec::new(),
+                &now,
+            );
+        }
     }
     if let ProjectWorkspaceIntent::EditInboxMessage {
         page_id,
@@ -373,9 +366,11 @@ pub(in crate::workspace) fn apply_reliable(
                             "Dispatch skills must match the reviewed suggestion",
                         ));
                     }
-                    let inbox_scope = require_one_scope(connection, &proposal.page_ids)?;
-                    let chat_scope = if confirmed_by == InboxConfirmedBy::User
-                        && reviewed_action != &proposal.action
+                    let inbox_scope =
+                        decision_scope(connection, &proposal.page_ids, reviewed_action)?;
+                    let chat_scope = if (confirmed_by == InboxConfirmedBy::User
+                        && reviewed_action != &proposal.action)
+                        || batches::shared(connection, &proposal.page_ids)?.is_some()
                     {
                         InboxChatScope::Any
                     } else {
@@ -430,7 +425,7 @@ pub(in crate::workspace) fn apply_reliable(
                     let pages = unique_page_ids(&page_ids, MAX_PROPOSAL_PAGES)?;
                     require_member_waiting(connection, library_id, context, &pages)?;
                     require_basis(connection, &pages, &basis)?;
-                    let inbox_scope = require_one_scope(connection, &pages)?;
+                    let inbox_scope = decision_scope(connection, &pages, &action)?;
                     let action = normalize_action(
                         connection,
                         library_id,
@@ -538,10 +533,13 @@ pub(in crate::workspace) fn apply_reliable(
                     require_host(context)?;
                     reconcile_advice(connection, library_id, &now)?;
                     if !automatic {
-                        connection.execute("UPDATE inbox_entries SET suggestion_state='none',revision=revision+1,updated_at=?2 WHERE library_id=?1 AND suggestion_state='waiting' AND source_kind NOT IN ('automation','nodex')",params![library_id,now])?;
+                        // A message goes without advice it was not given in time. Follow-ups gather
+                        // for up to a day, so they wait through a pause or a restart.
+                        connection.execute("UPDATE inbox_entries SET suggestion_state='none',revision=revision+1,updated_at=?2 WHERE library_id=?1 AND suggestion_state='waiting' AND source_kind NOT IN ('automation','nodex')
+                           AND NOT EXISTS(SELECT 1 FROM inbox_intake intake WHERE intake.page_id=inbox_entries.page_id AND intake.follow_up)",params![library_id,now])?;
                         return Ok(simple_effects("inbox_prepare_suggestions", &now));
                     }
-                    let pages=connection.prepare("WITH waiting AS (SELECT entry.page_id,entry.seq,intake.project_id AS scope_project_id,json_extract(work.value_json,'$.owner') AS author_member_id FROM inbox_entries entry JOIN inbox_intake intake ON intake.page_id=entry.page_id JOIN block_properties work ON work.block_id=entry.page_id AND work.property_key='work' WHERE entry.library_id=?1 AND EXISTS(SELECT 1 FROM inbox_intake intake WHERE intake.page_id=entry.page_id AND intake.triage) AND entry.suggestion_state='waiting' AND entry.source_kind NOT IN ('automation','nodex')), oldest AS (SELECT scope_project_id,author_member_id FROM waiting ORDER BY seq LIMIT 1) SELECT waiting.page_id FROM waiting,oldest WHERE waiting.scope_project_id IS oldest.scope_project_id AND waiting.author_member_id IS oldest.author_member_id ORDER BY waiting.seq LIMIT ?2")?.query_map(params![library_id,i64::from(limit.clamp(1,8))],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+                    let pages=connection.prepare("WITH waiting AS (SELECT entry.page_id,entry.seq,intake.project_id AS scope_project_id,json_extract(work.value_json,'$.owner') AS author_member_id FROM inbox_entries entry JOIN inbox_intake intake ON intake.page_id=entry.page_id JOIN block_properties work ON work.block_id=entry.page_id AND work.property_key='work' WHERE entry.library_id=?1 AND EXISTS(SELECT 1 FROM inbox_intake intake WHERE intake.page_id=entry.page_id AND intake.triage AND NOT intake.follow_up) AND entry.suggestion_state='waiting' AND entry.source_kind NOT IN ('automation','nodex')), oldest AS (SELECT scope_project_id,author_member_id FROM waiting ORDER BY seq LIMIT 1) SELECT waiting.page_id FROM waiting,oldest WHERE waiting.scope_project_id IS oldest.scope_project_id AND waiting.author_member_id IS oldest.author_member_id ORDER BY waiting.seq LIMIT ?2")?.query_map(params![library_id,i64::from(limit.clamp(1,8))],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
                     let mut complete = Vec::new();
                     let mut image_count = 0;
                     for page in pages {
@@ -576,6 +574,8 @@ pub(in crate::workspace) fn apply_reliable(
                             &now,
                         )?;
                     }
+                    batches::gather(connection, library_id, &now)?;
+                    batches::offer_start(connection, library_id, &request_id, &now)?;
                     Ok(simple_effects("inbox_prepare_suggestions", &now))
                 }
                 ProjectWorkspaceIntent::RequestInboxSuggestion {
@@ -621,6 +621,20 @@ pub(in crate::workspace) fn apply_reliable(
                             return Err(conflict("The suggestion membership changed"));
                         }
                     }
+                    if mode == ProjectWorkspaceInboxSuggestionMode::Batch {
+                        require_member_waiting(connection, library_id, context, &pages)?;
+                        let member =
+                            crate::infrastructure::actors::requesting_member(connection, context)?;
+                        batches::request(
+                            connection,
+                            library_id,
+                            &member,
+                            &request_id,
+                            &pages,
+                            &now,
+                        )?;
+                        return Ok(simple_effects("inbox_request_suggestion", &now));
+                    }
                     create_request(
                         connection,
                         library_id,
@@ -660,6 +674,7 @@ pub(in crate::workspace) fn apply_reliable(
                     generation,
                     titles,
                     suggestions,
+                    batches,
                     turn_advice,
                     produced_by,
                     error,
@@ -675,6 +690,7 @@ pub(in crate::workspace) fn apply_reliable(
                         generation,
                         &titles,
                         &suggestions,
+                        &batches,
                         &turn_advice,
                         produced_by.as_deref(),
                         decision_session_id.as_deref(),
@@ -683,8 +699,9 @@ pub(in crate::workspace) fn apply_reliable(
                     )?;
                     if error.is_none() {
                         let member: Option<String> = connection.query_row(
-                            "SELECT tidy_member_id FROM inbox_suggestion_requests WHERE request_id=?1",
-                            [&request_id], |r| r.get(0),
+                            "SELECT member_id FROM inbox_suggestion_requests WHERE request_id=?1",
+                            [&request_id],
+                            |r| r.get(0),
                         )?;
                         for suggestion in &suggestions {
                             start::enable_automatic_confirmation(
@@ -720,6 +737,16 @@ pub(in crate::workspace) fn apply_reliable(
                     require_basis(connection, &proposal.page_ids, &proposal.basis)?;
                     let reason = failure_text(&message);
                     let mut effects = simple_effects("inbox_start_preparation_failed", &now);
+                    // An offered batch start stays with its batch, where the person can start it.
+                    if connection.execute(
+                        "UPDATE inbox_proposals SET auto_confirm_pending=0,failure_message=?2,
+                           revision=revision+1,updated_at=?3 WHERE proposal_id=?1 AND batch_id IS NOT NULL",
+                        params![proposal_id, reason, now],
+                    )? > 0
+                    {
+                        effects.page_ids = proposal.page_ids;
+                        return Ok(effects);
+                    }
                     for basis in &proposal.basis {
                         let changed = connection.execute(
                             "UPDATE inbox_start_requests SET preparation_error=?3
@@ -904,6 +931,12 @@ pub(super) fn decide_direct(
         },
         now,
     )?;
+    if let Some((batch, _)) = batches::shared(connection, pages)? {
+        connection.execute(
+            "UPDATE inbox_proposals SET batch_id=?2 WHERE proposal_id=?1",
+            params![proposal_id, batch],
+        )?;
+    }
     decide(
         connection,
         library_id,
@@ -942,7 +975,8 @@ fn decide(
     previous: Option<Vec<DecisionPage>>,
 ) -> Result<(WorkspaceMutationEffects, Option<InboxNotesResult>), StoreError> {
     require_live_entries(connection, library_id, pages)?;
-    let inbox_scope = require_one_scope(connection, pages)?;
+    let inbox_scope = decision_scope(connection, pages, action)?;
+    let mixed = page_scopes(connection, pages)?.len() > 1;
     for page in pages {
         start::withdraw(connection, page)?;
     }
@@ -1031,6 +1065,19 @@ fn decide(
                 [page_id], |row| row.get::<_, String>(0),
             ).optional()?;
             if current_source.as_deref() == Some(home.data_source_id.as_str()) {
+                continue;
+            }
+            // One chat can work for several Projects. Each Project keeps its own Pages, and only
+            // a message without a Project is filed with the chat.
+            if mixed
+                && !matches!(
+                    action,
+                    ProjectWorkspaceInboxDispatchAction::MoveToProject { .. }
+                )
+                && page_scopes(connection, std::slice::from_ref(page_id))?
+                    .iter()
+                    .any(Option::is_some)
+            {
                 continue;
             }
             let move_id = format!("{operation_id}:inbox-move:{position}");
@@ -1136,6 +1183,10 @@ fn decide(
             for addition in additions {
                 text.push_str("\n\n");
                 text.push_str(addition);
+            }
+            if pages.len() > 1 && batches::shared(connection, pages)?.is_some() {
+                text.push_str("\n\n");
+                text.push_str(batches::START_NOTE);
             }
             text.push_str("\n\nOriginal Inbox messages:\n");
             let mut images = Vec::new();
@@ -1555,7 +1606,7 @@ pub(in crate::workspace) fn stop_suggestion(
         "SELECT request.request_id FROM inbox_member_rows row
          JOIN inbox_suggestion_requests request ON request.library_id=row.library_id
          WHERE row.library_id=?1 AND row.page_id=?2 AND row.member_id=?3
-           AND request.state='pending' AND request.mode='tidy' AND request.tidy_member_id=?3
+           AND request.state='pending' AND request.mode='tidy' AND request.member_id=?3
            AND ((row.row_kind='intake' AND request.request_id=(
                 SELECT suggestion_request_id FROM inbox_entries WHERE page_id=row.page_id))
              OR (row.row_kind='turn' AND EXISTS(SELECT 1 FROM inbox_suggestion_request_turns turn
@@ -1659,7 +1710,8 @@ pub(in crate::workspace) fn stop_suggestion(
     )
 }
 
-/// A new request replaces prior work, while each member keeps its last visible advice.
+/// A new request replaces prior work, while each member keeps its last visible advice. The rest of
+/// an interrupted grouping run waits for the next one.
 pub(super) fn supersede_requests(
     connection: &Connection,
     pages: &[String],
@@ -1673,7 +1725,10 @@ fn clear_superseded_pointers(connection: &Connection, now: &str) -> Result<(), S
     connection.execute("UPDATE inbox_entries SET suggestion_request_id=NULL,
         suggestion_state=CASE WHEN EXISTS(SELECT 1 FROM inbox_proposals proposal
             WHERE proposal.proposal_id=inbox_entries.current_proposal_id AND proposal.state='open')
-            THEN 'settled' ELSE 'none' END,
+            THEN 'settled'
+          WHEN EXISTS(SELECT 1 FROM inbox_suggestion_requests request
+            WHERE request.request_id=inbox_entries.suggestion_request_id AND request.mode='batch')
+            THEN 'waiting' ELSE 'none' END,
         suggestion_error=NULL,revision=revision+1,updated_at=?1
         WHERE suggestion_request_id IN (SELECT request_id FROM inbox_suggestion_requests WHERE state='superseded')",[now])?;
     Ok(())
@@ -1692,7 +1747,11 @@ pub(super) fn create_request(
     now: &str,
 ) -> Result<(), StoreError> {
     validate_id("request_id", id)?;
-    let inbox_scope = require_one_scope(connection, pages)?;
+    let inbox_scope = if mode == ProjectWorkspaceInboxSuggestionMode::Batch {
+        None
+    } else {
+        require_one_scope(connection, pages)?
+    };
     let inputs = super::super::inbox_read::frozen_suggestion_inputs(connection, library_id, pages)?;
     if inputs
         .iter()
@@ -1713,6 +1772,7 @@ pub(super) fn create_request(
         ProjectWorkspaceInboxSuggestionMode::Auto => "auto",
         ProjectWorkspaceInboxSuggestionMode::Grouped => "grouped",
         ProjectWorkspaceInboxSuggestionMode::Refine => "refine",
+        ProjectWorkspaceInboxSuggestionMode::Batch => "batch",
         ProjectWorkspaceInboxSuggestionMode::Tidy => {
             return Err(invalid("Use RequestInboxTidy to advise the Inbox"));
         }
@@ -1776,15 +1836,19 @@ fn settle_request(
     generation: i64,
     titles: &[ProjectWorkspaceInboxSuggestionTitle],
     suggestions: &[ProjectWorkspaceInboxSuggestedDispatch],
+    settled_batches: &[InboxSettledBatch],
     turn_advice: &[InboxSettledTurnAdvice],
     produced_by: Option<&str>,
     decision_session_id: Option<&str>,
     error: Option<&str>,
     now: &str,
 ) -> Result<(), StoreError> {
-    let (state,actual,mode,json,tidy_member):(String,i64,String,String,Option<String>)=connection.query_row("SELECT state,generation,mode,basis_json,tidy_member_id FROM inbox_suggestion_requests WHERE request_id=?1 AND library_id=?2",params![id,library_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).optional()?.ok_or_else(||not_found("Suggestion request is unavailable"))?;
+    let (state,actual,mode,json,request_member):(String,i64,String,String,Option<String>)=connection.query_row("SELECT state,generation,mode,basis_json,member_id FROM inbox_suggestion_requests WHERE request_id=?1 AND library_id=?2",params![id,library_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).optional()?.ok_or_else(||not_found("Suggestion request is unavailable"))?;
     if mode != "tidy" && !turn_advice.is_empty() {
         return Err(invalid("Only a tidy can settle Turn advice"));
+    }
+    if mode != "batch" && !settled_batches.is_empty() {
+        return Err(invalid("Only a grouping run can settle batches"));
     }
     if state != "pending" || actual != generation {
         return Err(conflict("This suggestion request has been replaced"));
@@ -1816,7 +1880,7 @@ fn settle_request(
     let decision = decision_session_id.ok_or_else(super::super::decision_run::denied)?;
     require_routing_delivery(connection, library_id, id, generation, decision)?;
     if mode == "tidy" {
-        let member = tidy_member
+        let member = request_member
             .as_deref()
             .ok_or_else(|| corrupt("Saved tidy Member is unavailable"))?;
         turn_advice::settle(
@@ -1840,10 +1904,19 @@ fn settle_request(
     for suggestion in suggestions {
         validate_id("proposal_id", &suggestion.proposal_id)?;
         unique_page_ids(&suggestion.page_ids, MAX_PROPOSAL_PAGES)?;
-        for page in &suggestion.page_ids {
-            if !pages.contains(page) || !covered.insert(page.clone()) {
-                return Err(invalid("Suggestion memberships must partition the request"));
-            }
+        if mode == "batch" && (suggestion.page_ids.len() > 1 || suggestion.explicit_request) {
+            return Err(invalid(
+                "Messages that belong together form a batch; a suggestion here advises one message, and nobody asked for it to start",
+            ));
+        }
+    }
+    for page in suggestions
+        .iter()
+        .flat_map(|suggestion| &suggestion.page_ids)
+        .chain(settled_batches.iter().flat_map(|batch| &batch.page_ids))
+    {
+        if !pages.contains(page) || !covered.insert(page.clone()) {
+            return Err(invalid("Suggestion memberships must partition the request"));
         }
     }
     if covered.len() != pages.len() {
@@ -1883,8 +1956,21 @@ fn settle_request(
             )?;
         }
     }
-    let inbox_scope = require_one_scope(connection, &pages)?;
+    if mode == "batch" {
+        let member = request_member
+            .as_deref()
+            .ok_or_else(|| corrupt("Saved grouping Member is unavailable"))?;
+        batches::settle(
+            connection,
+            library_id,
+            member,
+            settled_batches,
+            produced_by,
+            now,
+        )?;
+    }
     for suggestion in suggestions {
+        let inbox_scope = require_one_scope(connection, &suggestion.page_ids)?;
         if suggestion.explicit_request {
             for page in &suggestion.page_ids {
                 if super::handback::context(connection, library_id, page)?.is_some()
@@ -2111,14 +2197,30 @@ fn pickup_request(
         library_id,
         inputs.into_iter().map(|frozen| frozen.input).collect(),
         turn_inputs,
-        Some(
+        Some(if row.mode == "batch" {
+            ProjectWorkspaceInboxScope::All
+        } else {
             row.scope_project_id
                 .clone()
                 .map_or(ProjectWorkspaceInboxScope::Library, |project_id| {
                     ProjectWorkspaceInboxScope::Project { project_id }
-                }),
-        ),
+                })
+        }),
     )?;
+    if row.mode == "batch" {
+        let member: Option<String> = connection.query_row(
+            "SELECT member_id FROM inbox_suggestion_requests WHERE request_id=?1",
+            [&row.id],
+            |row| row.get(0),
+        )?;
+        context.batches = batches::context(
+            connection,
+            library_id,
+            member
+                .as_deref()
+                .ok_or_else(|| corrupt("Saved grouping Member is unavailable"))?,
+        )?;
+    }
     if let Some(id) = row.proposal_id.as_deref() {
         let proposal = require_proposal(connection, library_id, id)?;
         let summary: String = connection.query_row(
@@ -2300,13 +2402,27 @@ const STALE_REQUESTS: &str = "
         OR entry.suggestion_request_id IS NOT request.request_id
         OR (request.mode='tidy' AND NOT EXISTS(SELECT 1 FROM inbox_member_rows row
             WHERE row.page_id=entry.page_id AND row.row_kind='intake' AND row.in_inbox=1
-              AND row.member_id=request.tidy_member_id AND row.project_id IS request.scope_project_id))
+              AND row.member_id=request.member_id AND row.project_id IS request.scope_project_id))
         OR block.lifecycle IS NOT 'active'
         OR document.id IS NULL
     )";
-fn needs_preparation(connection: &Connection, library_id: &str) -> Result<bool, StoreError> {
-    let waiting:bool=connection.query_row("SELECT EXISTS(SELECT 1 FROM inbox_entries entry WHERE entry.library_id=?1 AND entry.suggestion_state='waiting' AND entry.source_kind NOT IN ('automation','nodex'))",[library_id],|r|r.get(0))?;
-    if waiting {
+fn needs_preparation(
+    connection: &Connection,
+    library_id: &str,
+    automatic: bool,
+) -> Result<bool, StoreError> {
+    // Follow-ups gather on their own schedule instead of asking for advice as they arrive.
+    let waiting: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM inbox_entries entry WHERE entry.library_id=?1
+           AND entry.suggestion_state='waiting' AND entry.source_kind NOT IN ('automation','nodex')
+           AND NOT EXISTS(SELECT 1 FROM inbox_intake intake WHERE intake.page_id=entry.page_id AND intake.follow_up))",
+        [library_id],
+        |r| r.get(0),
+    )?;
+    if waiting
+        || (automatic && batches::needs_gathering(connection, library_id)?)
+        || (automatic && batches::needs_start(connection, library_id)?)
+    {
         return Ok(true);
     }
     for sql in [STALE_ADVICE, STALE_REQUESTS] {
@@ -2351,6 +2467,17 @@ fn reconcile_advice(
         .query_map([library_id], |r| r.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for id in requests {
+        let grouping: bool = connection.query_row(
+            "SELECT mode='batch' FROM inbox_suggestion_requests WHERE request_id=?1",
+            [&id],
+            |row| row.get(0),
+        )?;
+        if grouping {
+            // One follow-up decided meanwhile leaves the others to the next run.
+            supersede_request(connection, &id, now)?;
+            clear_superseded_pointers(connection, now)?;
+            continue;
+        }
         invalidate(connection, &request_pages(connection, &id)?, now)?;
         supersede_request(connection, &id, now)?;
     }

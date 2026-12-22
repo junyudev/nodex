@@ -155,6 +155,7 @@ fn automatic_inbox_confirmation_enforces_source_intent_basis_and_action_in_the_t
             m,
             "settle",
             ProjectWorkspaceIntent::SettleInboxSuggestion {
+                batches: vec![],
                 turn_advice: vec![],
                 decision_session_id: None,
                 automatic_dispatch: case != "suggest",
@@ -1545,6 +1546,9 @@ mod remote_tests;
 #[path = "inbox_handback_tests.rs"]
 mod handback_tests;
 
+#[path = "inbox_batches_tests.rs"]
+mod batches_tests;
+
 fn tidy_item(module: &ProjectWorkspaceModule, page: &str) -> ProjectWorkspaceInboxItem {
     let ProjectWorkspaceReadValue::InboxMessage { item } = read_host(
         module,
@@ -1610,6 +1614,7 @@ fn tidy_settlement(
 ) -> ProjectWorkspaceIntent {
     use nodex_core_contracts::inbox::InboxSettledTurnAdvice;
     ProjectWorkspaceIntent::SettleInboxSuggestion {
+        batches: vec![],
         decision_session_id: None,
         automatic_dispatch: true,
         request_id: request.request_id.clone(),
@@ -2440,7 +2445,7 @@ fn automatic_filing_requires_file_consent_and_rechecks_it_before_confirming() {
         "agent-advice",
         ProjectWorkspaceInboxScope::Library,
         None,
-        None,
+        Some(&["page:agent-report"]),
     );
     apply_host(
         m,
@@ -2531,7 +2536,12 @@ fn automatic_follow_ups_require_one_source_and_strip_extras() {
         "route-follow-ups",
         ProjectWorkspaceInboxScope::Library,
         None,
-        None,
+        Some(&[
+            "page:fork",
+            "page:return",
+            "page:wrong",
+            "page:user-follow-up",
+        ]),
     );
     let req = requests(m).remove(0);
     let mut settle = tidy_settlement(&req, &[]);

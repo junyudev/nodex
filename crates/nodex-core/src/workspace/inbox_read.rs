@@ -13,8 +13,8 @@ use nodex_core_contracts::collection::{
     CollectionWindow, CollectionWindowAuthority, CollectionWindowRequest,
 };
 use nodex_core_contracts::inbox::{
-    InboxConfirmedBy, InboxReplyContext, InboxRowKind, NodexEntryPurpose,
-    ProjectWorkspaceInboxTurnInput,
+    InboxBatch, InboxBatchOrigin, InboxConfirmedBy, InboxPlace, InboxReplyContext, InboxRowKind,
+    NodexEntryPurpose, ProjectWorkspaceInboxTurnInput,
 };
 use nodex_core_contracts::inbox::{
     ProjectWorkspaceInboxChat, ProjectWorkspaceInboxContextProject,
@@ -104,24 +104,26 @@ pub(super) fn read_summary(
     let all = matches!(scope, ProjectWorkspaceInboxScope::All);
     let home = scope_home(connection, library_id, project_id)?;
     let now = super::inbox::snooze::now(connection)?;
-    let (entries, actionable, decision, pending, important_count, snoozed_count) =
+    let (entries, actionable, decision, pending, important_count, snoozed_count, follow_ups) =
         connection.query_row(&format!(
             "WITH scoped AS (
                SELECT rows.*, {deferred} AS deferred
                FROM inbox_member_rows rows {DEFERRAL_JOIN}
                WHERE rows.member_id=?4 AND rows.library_id=?1 AND (?3 OR rows.project_id IS ?2)
              )
-             SELECT COALESCE(sum(in_inbox AND NOT deferred),0), COALESCE(sum(actionable AND NOT deferred),0),
-               COALESCE(sum(scoped.in_inbox AND proposal.state='open' AND NOT deferred),0),
-               COALESCE(sum(scoped.in_inbox AND entry.suggestion_state IN ('waiting','pending')
+             SELECT count(DISTINCT CASE WHEN place='inbox' AND in_inbox AND NOT deferred THEN row_group END),
+               count(DISTINCT CASE WHEN place='inbox' AND actionable AND NOT deferred THEN row_group END),
+               COALESCE(sum(place='inbox' AND scoped.in_inbox AND proposal.state='open' AND NOT deferred),0),
+               COALESCE(sum(place='inbox' AND scoped.in_inbox AND entry.suggestion_state IN ('waiting','pending')
                   AND entry.source_kind<>'automation' AND NOT deferred),0),
                COALESCE(sum(entry.important=1 AND scoped.actionable=1 AND NOT deferred),0),
-               COALESCE(sum(deferred),0)
+               COALESCE(sum(deferred),0),
+               COALESCE(sum(place='follow_ups' AND NOT deferred),0)
              FROM scoped LEFT JOIN inbox_entries entry ON scoped.row_kind='intake' AND entry.page_id=scoped.page_id
              LEFT JOIN inbox_proposals proposal ON proposal.proposal_id=entry.current_proposal_id",
             deferred = deferred_sql("?5"),
         ), params![library_id,project_id,all,&member,&now], |r|
-            Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?)))?;
+            Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?)))?;
     let important = connection.prepare(&format!(
         "SELECT rows.page_id,COALESCE(materialization.title,''),MAX({STREAM_TIME},COALESCE(deferral.until_at,''))
          FROM inbox_member_rows rows {DEFERRAL_JOIN}
@@ -139,6 +141,7 @@ pub(super) fn read_summary(
     Ok(ProjectWorkspaceInboxSummary {
         notes_page_id: super::inbox::notes::notes_page(connection, library_id, project_id)?,
         snoozed_count: count(snoozed_count)?,
+        follow_ups_count: count(follow_ups)?,
         database_id: home.as_ref().map(|h| h.database_id.clone()),
         view_id: home.map(|h| h.view_id),
         entry_count: count(entries)?,
@@ -151,7 +154,8 @@ pub(super) fn read_summary(
     })
 }
 
-/// Messages still waiting in the Library Inbox and in each active Project's Inbox.
+/// Rows still waiting in the Library Inbox and in each active Project's Inbox. Follow-ups never
+/// count, and the Pages one chat hands back together count as the one row they share.
 pub(super) fn read_counts(
     connection: &Connection,
     context: &BoundModuleContext,
@@ -161,13 +165,13 @@ pub(super) fn read_counts(
     let now = super::inbox::snooze::now(connection)?;
     let rows = connection.prepare(&format!(
         "WITH scoped AS (
-           SELECT rows.project_id, count(*) AS inbox_count,
+           SELECT rows.project_id, count(DISTINCT rows.row_group) AS inbox_count,
              MAX(CASE WHEN episode.signature ->> '$[1]' IN ('question','approval') THEN 1 ELSE 0 END) AS asks
            FROM inbox_member_rows rows {DEFERRAL_JOIN}
            LEFT JOIN page_turn_episodes episode
              ON rows.row_kind='turn' AND episode.page_id=rows.page_id
            WHERE rows.member_id=?3 AND rows.library_id=?1 AND rows.actionable=1
-             AND NOT {deferred}
+             AND rows.place='inbox' AND NOT {deferred}
            GROUP BY rows.project_id
          )
          SELECT project_id, inbox_count, asks, MAX(asks) OVER ()
@@ -176,8 +180,18 @@ pub(super) fn read_counts(
     ))?.query_map(params![library_id, MAX_COUNTED_PROJECTS + 1, member, now], |r| {
         Ok((r.get::<_, Option<String>>(0)?, r.get::<_, i64>(1)?, r.get::<_, bool>(2)?, r.get::<_, bool>(3)?))
     })?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let library_count = connection.query_row(
+        &format!(
+            "SELECT count(DISTINCT rows.row_group) FROM inbox_member_rows rows {DEFERRAL_JOIN}
+             WHERE rows.member_id=?2 AND rows.library_id=?1 AND rows.actionable=1
+               AND rows.place='inbox' AND NOT {}",
+            deferred_sql("?3")
+        ),
+        params![library_id, member, now],
+        |row| row.get::<_, i64>(0),
+    )?;
     let mut counts = ProjectWorkspaceInboxCounts {
-        library_count: 0,
+        library_count: count(library_count)?,
         projects: Vec::new(),
         waiting: ProjectWorkspaceInboxWaiting {
             library: rows.first().is_some_and(|row| row.3),
@@ -186,7 +200,6 @@ pub(super) fn read_counts(
     };
     for (project_id, inbox_count, asks, _) in rows {
         let inbox_count = count(inbox_count)?;
-        counts.library_count += inbox_count;
         if let Some(project_id) = project_id {
             counts.waiting.projects.insert(project_id.clone(), asks);
             counts.projects.push(ProjectWorkspaceInboxProjectCount {
@@ -203,6 +216,7 @@ pub(super) fn read_counts(
 struct InboxReadCache {
     bases: HashMap<String, ProjectWorkspaceInboxPageBasis>,
     proposals: HashMap<String, Option<ProjectWorkspaceInboxProposal>>,
+    batches: HashMap<String, Option<InboxBatch>>,
 }
 
 impl InboxReadCache {
@@ -233,9 +247,111 @@ impl InboxReadCache {
             .insert(proposal_id.to_owned(), proposal.clone());
         Ok(proposal)
     }
+
+    fn batch(
+        &mut self,
+        connection: &Connection,
+        library_id: &str,
+        member: &str,
+        batch_id: &str,
+    ) -> Result<Option<InboxBatch>, StoreError> {
+        if let Some(batch) = self.batches.get(batch_id) {
+            return Ok(batch.clone());
+        }
+        let batch = read_batch(connection, library_id, member, batch_id, self)?;
+        self.batches.insert(batch_id.to_owned(), batch.clone());
+        Ok(batch)
+    }
 }
 
-/// Newest-first stream window ordered by submission sequence.
+/// The Member's batch as it stands: what waits in it now, with each member's content fence.
+fn read_batch(
+    connection: &Connection,
+    library_id: &str,
+    member: &str,
+    batch_id: &str,
+    cache: &mut InboxReadCache,
+) -> Result<Option<InboxBatch>, StoreError> {
+    let Some((name, origin, action, rationale, produced_by, created_at)) = connection
+        .query_row(
+            "SELECT name,origin,action_json,rationale,produced_by,created_at FROM inbox_batches
+             WHERE batch_id=?1 AND library_id=?2 AND member_id=?3",
+            params![batch_id, library_id, member],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                    row.get::<_, String>(5)?,
+                ))
+            },
+        )
+        .optional()?
+    else {
+        return Ok(None);
+    };
+    let action = match action.as_deref() {
+        Some(action) => parse_action(action)?,
+        None => ProjectWorkspaceInboxDispatchAction::NewChat {
+            project_id: super::inbox::batches::shared_project(connection, batch_id)?,
+            prompt: name.clone(),
+            additions: Vec::new(),
+            skills: Vec::new(),
+            agent: None,
+        },
+    };
+    let target_project_name = match &action {
+        ProjectWorkspaceInboxDispatchAction::NewChat {
+            project_id: Some(project_id),
+            ..
+        } => project_name(connection, library_id, project_id)?,
+        _ => None,
+    };
+    let chat = match &action {
+        ProjectWorkspaceInboxDispatchAction::SendToChat { session_id, .. } => {
+            read_chat(connection, library_id, session_id)?
+        }
+        _ => None,
+    };
+    Ok(Some(InboxBatch {
+        batch_id: batch_id.to_owned(),
+        name,
+        origin: if origin == "agent" {
+            InboxBatchOrigin::Agent
+        } else {
+            InboxBatchOrigin::User
+        },
+        action,
+        rationale,
+        produced_by,
+        target_project_name,
+        chat,
+        members: super::inbox::batches::members(connection, member, batch_id)?
+            .iter()
+            .map(|page| cache.basis(connection, page))
+            .collect::<Result<_, _>>()?,
+        created_at,
+    }))
+}
+
+fn project_name(
+    connection: &Connection,
+    library_id: &str,
+    project_id: &str,
+) -> Result<Option<String>, StoreError> {
+    Ok(connection
+        .query_row(
+            "SELECT name FROM projects WHERE id = ?1 AND library_id = ?2",
+            params![project_id, library_id],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+/// Newest-first stream window. Rows that share one card, a chat's Pages or a batch's messages, stay
+/// next to each other where the newest of them belongs, so no window splits a card.
 pub(super) fn read_window(
     connection: &Connection,
     context: &BoundModuleContext,
@@ -249,7 +365,7 @@ pub(super) fn read_window(
     let project_id = scope_project(scope)?;
     let normalized = normalize_request(request)?;
     let fingerprint =
-        cursor::query_fingerprint(&("workspace_inbox_window_v7", &member, scope, filter))?;
+        cursor::query_fingerprint(&("workspace_inbox_window_v8", &member, scope, filter))?;
     let subject = CollectionCursorSubject {
         kind: "workspace_inbox_rows",
         library_id,
@@ -261,6 +377,8 @@ pub(super) fn read_window(
         .transpose()?
         .map(|(direction, coordinate)| {
             let [
+                KeysetValue::Text { value: group_at },
+                KeysetValue::Text { value: group },
                 KeysetValue::Text { value: at },
                 KeysetValue::Text { value: id },
             ] = coordinate.values.as_slice()
@@ -270,28 +388,39 @@ pub(super) fn read_window(
             if direction != CursorDirection::Forward {
                 return Err(invalid("Inbox cursor is incompatible"));
             }
-            Ok((at.clone(), id.clone()))
+            Ok([group_at, group, at, id].map(Clone::clone))
         })
         .transpose()?;
-    let (after_at, after_id) = after.map_or((None, None), |(at, id)| (Some(at), Some(id)));
+    let [after_group_at, after_group, after_at, after_id] =
+        after.map_or([None, None, None, None], |values| values.map(Some));
     let deferred = deferred_sql("?9");
+    let place = match filter {
+        ProjectWorkspaceInboxWindowFilter::Inbox => "rows.place='inbox'",
+        ProjectWorkspaceInboxWindowFilter::FollowUps => "rows.place='follow_ups'",
+        ProjectWorkspaceInboxWindowFilter::Processed
+        | ProjectWorkspaceInboxWindowFilter::Snoozed => "1",
+    };
     let sql = if filter == ProjectWorkspaceInboxWindowFilter::Snoozed {
         format!(
-            "SELECT rows.row_kind,rows.page_id,deferral.until_at,rows.row_id
+            "SELECT rows.row_kind,rows.page_id,deferral.until_at,rows.row_id,deferral.until_at,''
           FROM inbox_member_rows rows {DEFERRAL_JOIN}
           WHERE rows.member_id=?8 AND rows.library_id=?1 AND (?3 OR rows.project_id IS ?2)
             AND rows.in_inbox=?4 AND {deferred}
             AND (?5 IS NULL OR (deferral.until_at,rows.row_id)>(?5,?6))
+            AND (?10 IS NULL OR ?11 IS NOT NULL)
           ORDER BY deferral.until_at,rows.row_id LIMIT ?7"
         )
     } else {
         format!("WITH stream AS (
-          SELECT rows.row_kind,rows.page_id,MAX({STREAM_TIME},COALESCE(deferral.until_at,'')) AS sort_at,rows.row_id
+          SELECT rows.row_kind,rows.page_id,MAX({STREAM_TIME},COALESCE(deferral.until_at,'')) AS sort_at,rows.row_id,rows.row_group
           FROM inbox_member_rows rows {DEFERRAL_JOIN}
           WHERE rows.member_id=?8 AND rows.library_id=?1 AND (?3 OR rows.project_id IS ?2)
-            AND rows.in_inbox=?4 AND (?4 OR rows.row_kind='intake') AND NOT {deferred}
-        ) SELECT row_kind,page_id,sort_at,row_id FROM stream
-          WHERE (?5 IS NULL OR (sort_at,row_id)<(?5,?6)) ORDER BY sort_at DESC,row_id DESC LIMIT ?7")
+            AND rows.in_inbox=?4 AND (?4 OR rows.row_kind='intake') AND {place} AND NOT {deferred}
+        ), grouped AS (
+          SELECT *,MAX(sort_at) OVER (PARTITION BY row_group) AS group_at FROM stream
+        ) SELECT row_kind,page_id,sort_at,row_id,group_at,row_group FROM grouped
+          WHERE (?5 IS NULL OR (group_at,row_group,sort_at,row_id)<(?10,?11,?5,?6))
+          ORDER BY group_at DESC,row_group DESC,sort_at DESC,row_id DESC LIMIT ?7")
     };
     let rows = connection
         .prepare(&sql)?
@@ -305,7 +434,9 @@ pub(super) fn read_window(
                 after_id,
                 (normalized.first + 1) as i64,
                 &member,
-                super::inbox::snooze::now(connection)?
+                super::inbox::snooze::now(connection)?,
+                after_group_at,
+                after_group,
             ],
             |r| {
                 Ok((
@@ -313,13 +444,15 @@ pub(super) fn read_window(
                     r.get::<_, String>(1)?,
                     r.get::<_, String>(2)?,
                     r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, String>(5)?,
                 ))
             },
         )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut candidates = Vec::with_capacity(rows.len());
     let mut cache = InboxReadCache::default();
-    for (kind, page, at, id) in rows {
+    for (kind, page, at, id, group_at, group) in rows {
         let item = if kind == "intake" {
             let project: Option<String> = connection.query_row(
                 "SELECT scope_project_id FROM inbox_entries WHERE page_id=?1",
@@ -335,13 +468,12 @@ pub(super) fn read_window(
         };
         candidates.push(WindowCandidate {
             coordinate: KeysetCoordinate {
-                values: vec![
-                    KeysetValue::Text { value: at },
-                    KeysetValue::Text { value: id.clone() },
-                ],
+                values: [group_at, group, at, id.clone()]
+                    .map(|value| KeysetValue::Text { value })
+                    .to_vec(),
                 stable_id: id,
             },
-            item: project_member_item(connection, &member, item)?,
+            item: member_item(connection, library_id, &member, item, &mut cache)?,
         });
     }
     assemble(
@@ -660,7 +792,7 @@ pub(super) fn read_single_entry(
     }
     if let Some(kind) = row_kind.filter(|kind| kind != "intake") {
         return super::inbox_projection::item(connection, library, id, &kind, &member)
-            .and_then(|item| project_member_item(connection, &member, item))
+            .and_then(|item| project_member_item(connection, library, &member, item))
             .map(Some);
     }
     let project=connection.query_row("SELECT entry.scope_project_id FROM inbox_entries entry JOIN blocks block ON block.id=entry.page_id AND block.lifecycle='active' WHERE entry.page_id=?1 AND entry.library_id=?2",params![id,library],|r|r.get::<_,Option<String>>(0)).optional()?;
@@ -671,14 +803,9 @@ pub(super) fn read_single_entry(
         Some(project) => super::inbox::project_home(connection, library, &project)?,
         None => super::inbox::read_registry(connection, library)?,
     };
-    read_item(
-        connection,
-        library,
-        home.as_ref(),
-        id,
-        &mut InboxReadCache::default(),
-    )
-    .and_then(|(item, _)| project_member_item(connection, &member, item).map(Some))
+    let mut cache = InboxReadCache::default();
+    let (item, _) = read_item(connection, library, home.as_ref(), id, &mut cache)?;
+    member_item(connection, library, &member, item, &mut cache).map(Some)
 }
 
 /// The messages an Activity window's message facts are about, as each stands now and as the
@@ -703,7 +830,7 @@ pub(super) fn read_message_items<'a>(
         let (item, _) = read_item(connection, library, home.as_ref(), page_id, &mut cache)?;
         items.insert(
             page_id.to_owned(),
-            project_member_item(connection, member, item)?,
+            member_item(connection, library, member, item, &mut cache)?,
         );
     }
     Ok(items)
@@ -711,11 +838,38 @@ pub(super) fn read_message_items<'a>(
 
 pub(super) fn project_member_item(
     connection: &Connection,
+    library: &str,
+    member: &str,
+    item: ProjectWorkspaceInboxItem,
+) -> Result<ProjectWorkspaceInboxItem, StoreError> {
+    member_item(
+        connection,
+        library,
+        member,
+        item,
+        &mut InboxReadCache::default(),
+    )
+}
+
+/// What only the reading Member knows about a row: when it returns, its batch and unread chats.
+fn member_item(
+    connection: &Connection,
+    library: &str,
     member: &str,
     mut item: ProjectWorkspaceInboxItem,
+    cache: &mut InboxReadCache,
 ) -> Result<ProjectWorkspaceInboxItem, StoreError> {
     if matches!(item.row_kind, InboxRowKind::Intake | InboxRowKind::Turn) {
         item.snooze = super::inbox::snooze::record(connection, &item.page_id, member)?;
+    }
+    if item.place == InboxPlace::FollowUps
+        && let Some(batch) = connection.query_row(
+            "SELECT batch_id FROM inbox_entries WHERE page_id=?1",
+            [&item.page_id],
+            |row| row.get::<_, Option<String>>(0),
+        )?
+    {
+        item.batch = cache.batch(connection, library, member, &batch)?;
     }
     let project = |chat: &mut ProjectWorkspaceInboxChat| -> Result<(), StoreError> {
         chat.unread=connection.query_row("SELECT EXISTS(SELECT 1 FROM member_session_unread WHERE member_id=?1 AND session_id=?2)",params![member,chat.session_id],|r|r.get(0))?;
@@ -779,6 +933,12 @@ fn read_item(
     let row = read_entry(connection, page_id, MAX_STREAM_BODY_BYTES)?;
     let (body, body_truncated) = stream_body(&row);
     let location = location(connection, home, &row)?;
+    let (important, moved_to_inbox, follow_up) = connection.query_row(
+        "SELECT entry.important,entry.moved_to_inbox,COALESCE((SELECT follow_up FROM inbox_intake WHERE page_id=?1),0)
+         FROM inbox_entries entry WHERE entry.page_id=?1",
+        [page_id],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get::<_, bool>(2)?)),
+    )?;
     let proposal = row
         .current_proposal_id
         .as_deref()
@@ -814,11 +974,14 @@ fn read_item(
             source: source(connection, page_id, &row)?,
             reply_to_page_id: row.reply_to_page_id.clone(),
             kind: parse_kind(row.kind.as_deref())?,
-            important: connection.query_row(
-                "SELECT important FROM inbox_entries WHERE page_id=?1",
-                [page_id],
-                |row| row.get::<_, bool>(0),
-            )?,
+            important,
+            moved_to_inbox,
+            place: if follow_up {
+                InboxPlace::FollowUps
+            } else {
+                InboxPlace::Inbox
+            },
+            batch: None,
             waiting: connection.query_row(
                 "SELECT COALESCE((SELECT in_inbox FROM inbox_rows WHERE row_kind='intake' AND page_id=?1),0)",
                 [page_id], |r| r.get(0),
@@ -976,15 +1139,7 @@ fn read_proposal(
         _ => None,
     };
     let target_project_name = target_project_id
-        .map(|project_id| {
-            connection
-                .query_row(
-                    "SELECT name FROM projects WHERE id = ?1 AND library_id = ?2",
-                    params![project_id, library_id],
-                    |row| row.get::<_, String>(0),
-                )
-                .optional()
-        })
+        .map(|project_id| project_name(connection, library_id, &project_id))
         .transpose()?
         .flatten();
     let dispatch_session_id = if let ProjectWorkspaceInboxDispatchAction::ExecuteDecision {
@@ -1106,6 +1261,11 @@ fn read_proposal(
         },
         state,
         page_ids: written.page_ids,
+        batch_id: connection.query_row(
+            "SELECT batch_id FROM inbox_proposals WHERE proposal_id=?1",
+            [proposal_id],
+            |r| r.get(0),
+        )?,
         assigned_agent,
         action,
         kind: parse_kind(kind.as_deref())?,
@@ -1205,7 +1365,7 @@ pub(super) fn read_pending_suggestions(
             "WITH waiting AS (\
                SELECT entry.page_id, entry.seq, intake.project_id AS scope_project_id FROM inbox_entries entry JOIN inbox_intake intake ON intake.page_id=entry.page_id \
                JOIN blocks block ON block.id = entry.page_id AND block.lifecycle = 'active' \
-               WHERE entry.library_id = ?1 AND EXISTS(SELECT 1 FROM inbox_intake intake WHERE intake.page_id=entry.page_id AND intake.triage) \
+               WHERE entry.library_id = ?1 AND EXISTS(SELECT 1 FROM inbox_intake intake WHERE intake.page_id=entry.page_id AND intake.triage AND NOT intake.follow_up) \
                  AND entry.suggestion_state IN ('waiting','pending') AND entry.source_kind NOT IN ('automation','nodex')), \
              oldest AS (SELECT scope_project_id FROM waiting ORDER BY seq LIMIT 1) \
              SELECT waiting.page_id FROM waiting, oldest \
@@ -1390,10 +1550,18 @@ pub(super) fn read_dispatch_context(
         .into_iter()
         .map(|frozen| frozen.input)
         .collect::<Vec<_>>();
-    let scope = entries
-        .first()
-        .map(|entry| entry.scope.clone())
-        .or_else(|| turns.first().map(|turn| turn.scope.clone()));
+    // Messages of one Inbox keep its routing bounds. A batch can gather several Projects'.
+    let mut scopes = entries
+        .iter()
+        .map(|entry| &entry.scope)
+        .chain(turns.iter().map(|turn| &turn.scope));
+    let scope = scopes.next().cloned().map(|first| {
+        if scopes.all(|scope| *scope == first) {
+            first
+        } else {
+            ProjectWorkspaceInboxScope::All
+        }
+    });
     let mut result = dispatch_context_for_inputs(connection, library_id, entries, turns, scope)?;
     let mut proposals = Vec::with_capacity(result.open_proposals.len());
     for proposal in result.open_proposals {
@@ -1423,8 +1591,10 @@ pub(super) fn dispatch_context_for_inputs(
     let scope = scope
         .or_else(|| entries.first().map(|entry| entry.scope.clone()))
         .unwrap_or(ProjectWorkspaceInboxScope::Library);
-    if entries.iter().any(|entry| entry.scope != scope)
-        || turns.iter().any(|turn| turn.scope != scope)
+    let all = scope == ProjectWorkspaceInboxScope::All;
+    if !all
+        && (entries.iter().any(|entry| entry.scope != scope)
+            || turns.iter().any(|turn| turn.scope != scope))
     {
         return Err(invalid(
             "Messages from different Inboxes cannot be routed together",
@@ -1528,11 +1698,11 @@ pub(super) fn dispatch_context_for_inputs(
                AND EXISTS (SELECT 1 FROM inbox_proposal_pages link \
                  JOIN inbox_entries entry ON entry.page_id = link.page_id \
                  WHERE link.proposal_id = proposal.proposal_id \
-                   AND entry.scope_project_id IS ?3) \
+                   AND (?4 OR entry.scope_project_id IS ?3)) \
              ORDER BY proposal.created_at DESC, proposal.proposal_id LIMIT ?2",
         )?
         .query_map(
-            params![library_id, MAX_CONTEXT_PROPOSALS, project_id],
+            params![library_id, MAX_CONTEXT_PROPOSALS, project_id, all],
             |row| {
                 Ok((
                     row.get::<_, String>(0)?,
@@ -1577,6 +1747,7 @@ pub(super) fn dispatch_context_for_inputs(
         projects,
         sessions,
         open_proposals,
+        batches: Vec::new(),
     })
 }
 

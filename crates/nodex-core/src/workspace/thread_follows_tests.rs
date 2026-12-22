@@ -1446,6 +1446,7 @@ fn external_intake_refuses_explicit_request_even_when_start_my_requests_is_enabl
     let settlement = crate::workspace::inbox_tests::with_routing_delivery(
         &w.module,
         ProjectWorkspaceIntent::SettleInboxSuggestion {
+            batches: vec![],
             turn_advice: vec![],
             decision_session_id: None,
             automatic_dispatch: true,

@@ -179,6 +179,7 @@ fn apply_proposal(
     let intent = with_routing_delivery(
         module,
         ProjectWorkspaceIntent::SettleInboxSuggestion {
+            batches: vec![],
             turn_advice: vec![],
             decision_session_id: None,
             automatic_dispatch: false,
@@ -826,6 +827,7 @@ fn inbox_fork_confirm_creates_the_destination_once_and_freezes_the_handoff() {
             skills: vec![],
         };
         let advice = |explicit_request| ProjectWorkspaceIntent::SettleInboxSuggestion {
+            batches: vec![],
             turn_advice: vec![],
             decision_session_id: None,
             request_id: "request:fork".into(),
@@ -1614,22 +1616,31 @@ fn agents_capture_authenticated_provenance_with_a_replay_safe_turn_cap() {
     module
         .apply(&agent, request("agent:write", command("write", "agent")))
         .expect("Agent Inbox drop");
-    // The Turn works in the default Project, so its message waits in that Project's Inbox.
-    assert!(window(module, ProjectWorkspaceInboxWindowFilter::Inbox).is_empty());
+    // The Turn works in the default Project, so its message waits beside that Project's Inbox,
+    // and asks for no advice of its own.
+    assert!(window(module, ProjectWorkspaceInboxWindowFilter::FollowUps).is_empty());
+    assert!(
+        window_in(
+            module,
+            project_scope(),
+            ProjectWorkspaceInboxWindowFilter::Inbox
+        )
+        .is_empty()
+    );
+    assert!(pending(module).is_empty());
     let item = window_in(
         module,
         project_scope(),
-        ProjectWorkspaceInboxWindowFilter::Inbox,
+        ProjectWorkspaceInboxWindowFilter::FollowUps,
     )
     .remove(0);
     assert_eq!(item.scope, project_scope());
-    // A sender's own title is final; only Core's provisional title is open to naming.
+    // A sender's own title is final.
     assert_eq!(item.title, "Label the settings buttons");
     assert_eq!(
         item.body,
         "The settings buttons are missing accessible labels"
     );
-    assert!(!pending(module)[0].title_provisional);
     assert_eq!(
         item.source,
         ProjectWorkspaceInboxSource::Agent {
@@ -1668,7 +1679,7 @@ fn agents_capture_authenticated_provenance_with_a_replay_safe_turn_cap() {
         window_in(
             module,
             project_scope(),
-            ProjectWorkspaceInboxWindowFilter::Inbox
+            ProjectWorkspaceInboxWindowFilter::FollowUps
         )
         .len(),
         usize::try_from(cap).expect("cap")
@@ -1710,7 +1721,7 @@ fn command_line_sends_are_labeled_with_their_project() {
     let project_items = window_in(
         module,
         project_scope(),
-        ProjectWorkspaceInboxWindowFilter::Inbox,
+        ProjectWorkspaceInboxWindowFilter::FollowUps,
     );
     assert_eq!(project_items.len(), 1);
     let ProjectWorkspaceInboxSource::CommandLine {
@@ -1721,9 +1732,9 @@ fn command_line_sends_are_labeled_with_their_project() {
         panic!("Project-scoped source: {:?}", project_items[0].source);
     };
     assert_eq!(project_id, PROJECT);
-    // The Project's Inbox already names the Project.
+    // The Project's Follow-ups already names the Project.
     assert_eq!(label, "Command line");
-    let library_items = window(module, ProjectWorkspaceInboxWindowFilter::Inbox);
+    let library_items = window(module, ProjectWorkspaceInboxWindowFilter::FollowUps);
     assert_eq!(library_items.len(), 1);
     assert_eq!(
         library_items[0].source,
@@ -1747,7 +1758,7 @@ fn command_line_sends_are_labeled_with_their_project() {
     let ProjectWorkspaceReadValue::InboxSummary { summary } = read.value else {
         panic!("summary")
     };
-    assert_eq!(summary.entry_count, 1);
+    assert_eq!((summary.entry_count, summary.follow_ups_count), (0, 1));
     set_status_in_context(&workspace, &command_line(true), "page:project", "plan");
     assert_eq!(
         window_in(
@@ -2142,11 +2153,11 @@ fn runtime_child_capture_uses_its_bound_session_and_run_after_other_sessions_sta
     create_session_thread(module, "other", "session:other", "thread:other", None, 2);
     agent_send(module, &provenance, "runtime-child")
         .expect("child can capture while another Session runs");
-    // The Session belongs to a Project, so its Agent's message waits in that Project's Inbox.
+    // The Session belongs to a Project, so its Agent's message waits in that Project's Follow-ups.
     let item = window_in(
         module,
         project_scope(),
-        ProjectWorkspaceInboxWindowFilter::Inbox,
+        ProjectWorkspaceInboxWindowFilter::FollowUps,
     )
     .remove(0);
     assert_eq!(
@@ -2211,7 +2222,7 @@ fn native_connection_capture_keeps_unknown_run_empty_with_its_own_budget() {
     } = window_in(
         module,
         project_scope(),
-        ProjectWorkspaceInboxWindowFilter::Inbox,
+        ProjectWorkspaceInboxWindowFilter::FollowUps,
     )
     .remove(0)
     .source
@@ -2341,11 +2352,11 @@ fn session_follow_ups_track_the_agents_messages_after_routing() {
     let inbox = window_in(
         module,
         project_scope(),
-        ProjectWorkspaceInboxWindowFilter::Inbox,
+        ProjectWorkspaceInboxWindowFilter::FollowUps,
     )
     .into_iter()
     .find(|item| item.page_id == first.page_id)
-    .expect("The message is waiting in its Project Inbox");
+    .expect("The message is waiting in its Project's Follow-ups");
     assert_eq!(first.run_id.as_deref(), Some("run:follow-ups"));
     assert_eq!(first.page_key, inbox.page_key);
     assert_eq!(first.title, inbox.title);
@@ -3220,7 +3231,9 @@ fn one_suggestion_pass_never_mixes_inboxes() {
                 execution_selection: Some(selection()),
                 proposal_id: "proposal:mixed".into(),
                 page_ids: vec!["page:first".into(), "page:project".into()],
-                action: ProjectWorkspaceInboxDispatchAction::Keep,
+                action: ProjectWorkspaceInboxDispatchAction::SaveToNotes {
+                    parent_page_id: None,
+                },
                 session_id: None,
             },
         ),
@@ -3541,6 +3554,7 @@ fn proposal_basis(
     for scope in [ProjectWorkspaceInboxScope::Library, project_scope()] {
         for filter in [
             ProjectWorkspaceInboxWindowFilter::Inbox,
+            ProjectWorkspaceInboxWindowFilter::FollowUps,
             ProjectWorkspaceInboxWindowFilter::Processed,
         ] {
             for item in window_in(module, scope.clone(), filter) {
@@ -4135,6 +4149,7 @@ fn grouped_settlement_is_atomic_and_refine_preserves_explicit_membership() {
     let pages = vec!["page:a".into(), "page:b".into()];
     grouped_request(module, "request:ab", pages.clone());
     let settlement = ProjectWorkspaceIntent::SettleInboxSuggestion {
+        batches: vec![],
         turn_advice: vec![],
         decision_session_id: None,
         automatic_dispatch: false,
@@ -4553,6 +4568,7 @@ fn successful_suggestion_settlement_requires_a_concrete_action_for_every_member(
                 module,
                 operation,
                 ProjectWorkspaceIntent::SettleInboxSuggestion {
+                    batches: vec![],
                     turn_advice: vec![],
                     decision_session_id: None,
                     automatic_dispatch: false,
@@ -4625,6 +4641,7 @@ fn failed_settlement_rolls_back_titles_and_prior_suggestions() {
             module,
             "settle:bad",
             ProjectWorkspaceIntent::SettleInboxSuggestion {
+                batches: vec![],
                 turn_advice: vec![],
                 decision_session_id: None,
                 automatic_dispatch: false,
@@ -4943,6 +4960,7 @@ fn keep_request(
 ) -> ProjectWorkspaceIntent {
     use nodex_core_contracts::inbox::ProjectWorkspaceInboxSuggestedDispatch;
     ProjectWorkspaceIntent::SettleInboxSuggestion {
+        batches: vec![],
         turn_advice: vec![],
         decision_session_id: None,
         automatic_dispatch: false,
@@ -9806,6 +9824,7 @@ mod plans {
         let pages = vec!["page:first".into(), "page:second".into()];
         grouped_request(&w.module, "request:plan", pages.clone());
         let mut settlement = ProjectWorkspaceIntent::SettleInboxSuggestion {
+            batches: vec![],
             turn_advice: vec![],
             decision_session_id: None,
             automatic_dispatch: true,
@@ -10390,6 +10409,7 @@ mod start_requests {
             module,
             &format!("settle:{}", request.request_id),
             ProjectWorkspaceIntent::SettleInboxSuggestion {
+                batches: vec![],
                 turn_advice: vec![],
                 request_id: request.request_id,
                 generation: request.generation,
@@ -10508,6 +10528,7 @@ mod start_requests {
             module,
             "capture:fail",
             ProjectWorkspaceIntent::SettleInboxSuggestion {
+                batches: vec![],
                 turn_advice: vec![],
                 request_id: request.request_id,
                 generation: request.generation,

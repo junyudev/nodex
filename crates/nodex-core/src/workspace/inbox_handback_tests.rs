@@ -233,6 +233,7 @@ fn handback_preserves_original_page_images_without_granting_new_consent() {
             &w.module,
             "no-new-consent",
             ProjectWorkspaceIntent::SettleInboxSuggestion {
+                batches: vec![],
                 turn_advice: vec![],
                 decision_session_id: None,
                 automatic_dispatch: true,
@@ -284,6 +285,7 @@ fn handback_preserves_original_page_images_without_granting_new_consent() {
         &w.module,
         "resend-returned",
         ProjectWorkspaceIntent::SettleInboxSuggestion {
+            batches: vec![],
             turn_advice: vec![],
             decision_session_id: None,
             automatic_dispatch: true,

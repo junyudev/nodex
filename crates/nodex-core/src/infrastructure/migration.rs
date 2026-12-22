@@ -605,6 +605,11 @@ const MIGRATION_STEPS: &[MigrationStep] = &[
         to_revision: 237,
         apply: migrate_v236_to_v237,
     },
+    MigrationStep {
+        from_revision: 237,
+        to_revision: 238,
+        apply: migrate_v237_to_v238,
+    },
 ];
 
 fn resolve_migration_path(
@@ -3032,6 +3037,27 @@ fn migrate_v235_to_v236(
     Ok(())
 }
 
+/// Follow-ups leave the Inbox for their own place, where Members keep them in batches.
+fn migrate_v237_to_v238(
+    connection: &Connection,
+    context: &MigrationContext,
+) -> Result<(), StoreError> {
+    connection.execute_batch(include_str!("../../schema/migrations/v237_to_v238.sql"))?;
+    let follow_ups: i64 = connection.query_row(
+        "SELECT count(*) FROM inbox_intake WHERE follow_up",
+        [],
+        |row| row.get(0),
+    )?;
+    connection.execute(
+        "INSERT INTO core_store_migration_history(source_revision,target_revision,source_schema_fingerprint,target_schema_fingerprint,backup_name,completed_at_unix_ms,evidence_json) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        params![context.source_revision, context.target_revision, context.source_schema_fingerprint,
+            context.target_schema_fingerprint, context.backup_name, context.completed_at_unix_ms,
+            json!({"follow_ups_moved_from_inbox": follow_ups}).to_string()],
+    )?;
+    connection.pragma_update(None, "user_version", context.target_revision)?;
+    Ok(())
+}
+
 /// Nodex no longer runs commands for Waits. A command Wait still waiting ends broken with the one
 /// wake a broken Wait gets, so its chat hears why and what to do instead; the Host delivers it as
 /// it delivers any wake. Ended ones stay in their chats' history.
@@ -4807,6 +4833,10 @@ fn prepare_current_inbox_capture_columns(connection: &Connection) -> Result<(), 
         ALTER TABLE inbox_proposals ADD COLUMN explicit_request INTEGER NOT NULL DEFAULT 0;
         ALTER TABLE inbox_proposals ADD COLUMN confirmed_by TEXT;
         ALTER TABLE inbox_proposals ADD COLUMN auto_confirm_pending INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE inbox_proposals ADD COLUMN batch_id TEXT;
+        ALTER TABLE inbox_entries ADD COLUMN batch_id TEXT;
+        ALTER TABLE inbox_entries ADD COLUMN moved_to_inbox INTEGER NOT NULL DEFAULT 0;
+        CREATE TABLE chat_message_handback_pages (receipt_id TEXT, page_id TEXT);
         ALTER TABLE data_source_relation_edges ADD COLUMN target_data_source_id TEXT REFERENCES data_sources(id);",
     )?;
     let mut current = Connection::open_in_memory()?;
@@ -4824,6 +4854,7 @@ fn prepare_current_inbox_capture_columns(connection: &Connection) -> Result<(), 
         "inbox_note_saves",
         "inbox_deferrals",
         "inbox_snooze_notifications",
+        "inbox_batches",
         "activity_page_scopes",
         "inbox_intake",
         "inbox_rows",
@@ -4856,6 +4887,8 @@ fn finish_current_inbox_capture_columns(connection: &Connection) -> Result<(), S
         DROP TABLE member_session_settled;
         DROP VIEW inbox_intake;
         DROP VIEW activity_page_scopes;
+        DROP TABLE chat_message_handback_pages;
+        DROP TABLE inbox_batches;
         DROP TABLE inbox_snooze_notifications;
         DROP TABLE inbox_deferrals;
         DROP TABLE inbox_note_saves;
@@ -4886,6 +4919,9 @@ fn finish_current_inbox_capture_columns(connection: &Connection) -> Result<(), S
         ALTER TABLE inbox_entries DROP COLUMN subject_page_id;
         ALTER TABLE inbox_entries DROP COLUMN reply_to_page_id;
         ALTER TABLE inbox_entries DROP COLUMN nodex_idempotency_key;
+        ALTER TABLE inbox_entries DROP COLUMN moved_to_inbox;
+        ALTER TABLE inbox_entries DROP COLUMN batch_id;
+        ALTER TABLE inbox_proposals DROP COLUMN batch_id;
         ALTER TABLE inbox_proposals DROP COLUMN auto_confirm_pending;
         ALTER TABLE inbox_proposals DROP COLUMN confirmed_by;
         ALTER TABLE inbox_proposals DROP COLUMN explicit_request;",
@@ -4919,6 +4955,7 @@ fn rewind_inbox_turn_settlement_to_v232(connection: &Connection) -> Result<(), S
     rewind_tables(
         connection,
         &[
+            include_str!("../../tests/fixtures/rewind-v238-to-v237.sql"),
             include_str!("../../tests/fixtures/rewind-v237-to-v236.sql"),
             include_str!("../../tests/fixtures/rewind-v235-to-v234.sql"),
             include_str!("../../tests/fixtures/rewind-v234-to-v233.sql"),
@@ -5604,6 +5641,7 @@ mod tests {
             )
             .unwrap();
         with_schema_rebuild_transaction(&mut connection, |c| {
+            c.execute_batch(include_str!("../../tests/fixtures/rewind-v238-to-v237.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v237-to-v236.sql"))?;
             c.pragma_update(None, "user_version", 235)?;
             validate_schema_identity(c, 235)
@@ -10143,6 +10181,7 @@ mod tests {
         let mut c = open_writer(&profile.path().join("nodex.db")).unwrap();
         prepare_profile_store(&mut c, profile.path()).unwrap();
         with_schema_rebuild_transaction(&mut c, |c| {
+            c.execute_batch(include_str!("../../tests/fixtures/rewind-v238-to-v237.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v237-to-v236.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v235-to-v234.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v234-to-v233.sql"))?;
@@ -10188,11 +10227,152 @@ mod tests {
     }
 
     #[test]
+    fn follow_ups_migration_moves_unasked_messages_out_of_the_inbox_and_queues_their_first_grouping()
+     {
+        use crate::infrastructure::store::SqliteStoreKernel;
+        use crate::workspace::ProjectWorkspaceModule;
+        use nodex_core_contracts::workspace::ProjectWorkspaceIntent;
+        use nodex_core_contracts::{
+            AdapterKind, BoundModuleContext, LibraryId, ModuleApplyRequest,
+            PROJECT_WORKSPACE_CONTRACT_VERSION, ProfileId, StoreEpoch,
+        };
+
+        let profile = tempdir().unwrap();
+        let kernel = SqliteStoreKernel::open_test(profile.path()).unwrap();
+        kernel
+            .writer()
+            .call(|c| {
+                c.execute_batch(ONE_SPACE)?;
+                c.execute(
+                    "INSERT INTO block_store_metadata(id,store_epoch,created_at,updated_at)
+                     VALUES(1,'epoch-1','2026-11-01T00:00:00.000Z','2026-11-01T00:00:00.000Z')",
+                    [],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let module = ProjectWorkspaceModule::new("own", "own-space", &kernel).unwrap();
+        module.seed_rootless_default_project_for_test();
+        let apply = |adapter: AdapterKind, intent| {
+            module
+                .apply(
+                    &BoundModuleContext {
+                        actor: nodex_core_contracts::Actor::Service {
+                            kind: nodex_core_contracts::ServiceKind::Maintenance,
+                        },
+                        authorizing_member_id: None,
+                        editor_history_owner: None,
+                        principal: None,
+                        agent_attribution: None,
+                        profile_id: ProfileId("own".into()),
+                        library_id: LibraryId("own-space".into()),
+                        project_id: None,
+                        connection_id: "migration-follow-ups".into(),
+                        adapter,
+                    },
+                    ModuleApplyRequest {
+                        contract_version: PROJECT_WORKSPACE_CONTRACT_VERSION,
+                        operation_id: random_uuid_v7().unwrap(),
+                        store_epoch: StoreEpoch("epoch-1".into()),
+                        intent,
+                    },
+                )
+                .unwrap();
+        };
+        for (id, adapter) in [
+            ("mine", AdapterKind::ElectronHost),
+            ("noticed", AdapterKind::NativeCli),
+            ("starred", AdapterKind::NativeCli),
+        ] {
+            apply(
+                adapter,
+                ProjectWorkspaceIntent::SendInboxMessage {
+                    agent: None,
+                    start: None,
+                    reply_to_page_id: None,
+                    expected_store_epoch: None,
+                    page_id: format!("page:{id}"),
+                    document_id: format!("document:{id}"),
+                    body: id.into(),
+                    title: None,
+                    project_id: None,
+                },
+            );
+        }
+        apply(
+            AdapterKind::ElectronHost,
+            ProjectWorkspaceIntent::SetInboxEntryImportant {
+                page_id: "page:starred".into(),
+                important: true,
+            },
+        );
+        kernel
+            .writer()
+            .call(|c| {
+                c.execute("UPDATE inbox_entries SET suggestion_state='settled'", [])?;
+                rewind_tables(
+                    c,
+                    &[include_str!("../../tests/fixtures/rewind-v238-to-v237.sql")],
+                )?;
+                c.pragma_update(None, "user_version", 237)?;
+                Ok(())
+            })
+            .unwrap();
+        drop(module);
+        drop(kernel);
+
+        let mut c = open_writer(&profile.path().join("nodex.db")).unwrap();
+        validate_schema_identity(&c, 237).unwrap();
+        let prepared = prepare_profile_store(&mut c, profile.path()).unwrap();
+        assert_eq!(prepared.migrated_from_version, Some(237));
+        validate_schema_identity(&c, CURRENT_STORE_REVISION).unwrap();
+        let rows = c
+            .prepare(
+                "SELECT entry.page_id,rows.place,entry.moved_to_inbox,entry.suggestion_state
+                 FROM inbox_entries entry JOIN inbox_rows rows ON rows.page_id=entry.page_id
+                 ORDER BY entry.page_id",
+            )
+            .unwrap()
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, bool>(2)?,
+                    r.get::<_, String>(3)?,
+                ))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        let row = |page: &str, place: &str, moved, state: &str| {
+            (page.to_owned(), place.to_owned(), moved, state.to_owned())
+        };
+        assert_eq!(
+            rows,
+            [
+                row("page:mine", "inbox", false, "settled"),
+                row("page:noticed", "follow_ups", false, "waiting"),
+                // What the person marked important was already chosen for the Inbox.
+                row("page:starred", "inbox", true, "settled"),
+            ]
+        );
+        let evidence: String = c
+            .query_row(
+                "SELECT evidence_json FROM core_store_migration_history WHERE target_revision=238",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(evidence, r#"{"follow_ups_moved_from_inbox":1}"#);
+    }
+
+    #[test]
     fn command_wait_migration_wakes_each_waiting_chat_once_and_keeps_ended_history() {
         let profile = tempdir().unwrap();
         let mut c = open_writer(&profile.path().join("nodex.db")).unwrap();
         prepare_profile_store(&mut c, profile.path()).unwrap();
         with_schema_rebuild_transaction(&mut c, |c| {
+            c.execute_batch(include_str!("../../tests/fixtures/rewind-v238-to-v237.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v237-to-v236.sql"))?;
             c.pragma_update(None, "user_version", 236)?;
             validate_schema_identity(c, 236)
@@ -10341,6 +10521,7 @@ mod tests {
         let mut c = open_writer(&profile.path().join("nodex.db")).unwrap();
         prepare_profile_store(&mut c, profile.path()).unwrap();
         with_schema_rebuild_transaction(&mut c, |c| {
+            c.execute_batch(include_str!("../../tests/fixtures/rewind-v238-to-v237.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v237-to-v236.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v235-to-v234.sql"))?;
             c.pragma_update(None, "user_version", 234)?;
@@ -10510,7 +10691,8 @@ mod tests {
                 (233, 234),
                 (234, 235),
                 (235, 236),
-                (236, 237)
+                (236, 237),
+                (237, 238)
             ]
         );
     }

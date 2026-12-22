@@ -510,6 +510,30 @@ pub(super) fn apply(
                         *important,
                     )
                 }
+                ProjectWorkspaceIntent::ArrangeInboxFollowUps { page_ids, destination } => {
+                    super::inbox::batches::arrange(
+                        transaction,
+                        &library_id,
+                        &context,
+                        &store_epoch,
+                        &request.operation_id,
+                        &request_hash,
+                        page_ids,
+                        destination,
+                    )
+                }
+                ProjectWorkspaceIntent::RenameInboxBatch { batch_id, name } => {
+                    super::inbox::batches::rename(
+                        transaction,
+                        &library_id,
+                        &context,
+                        &store_epoch,
+                        &request.operation_id,
+                        &request_hash,
+                        batch_id,
+                        name,
+                    )
+                }
                 ProjectWorkspaceIntent::ReviseInboxMessage { page_id } => {
                     super::inbox::revise_message(
                         transaction,

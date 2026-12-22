@@ -231,6 +231,15 @@ const AUTOMATIC_CONSENT: &str = "
                   OR EXISTS(SELECT 1 FROM chat_message_handback_pages returned WHERE returned.page_id=entry.page_id)
                 )
             ))
+        OR (:standing AND proposal.batch_id IS NOT NULL
+            AND json_extract(proposal.action_json,'$.type') IN ('new_chat','send_to_chat')
+            AND EXISTS(SELECT 1 FROM json_each(preference.auto_handle) WHERE value='start_batches')
+            AND NOT EXISTS (
+                SELECT 1 FROM inbox_proposal_pages link JOIN inbox_entries entry USING(page_id)
+                JOIN inbox_intake intake ON intake.page_id=entry.page_id
+                WHERE link.proposal_id=proposal.proposal_id
+                  AND (entry.batch_id IS NOT proposal.batch_id OR NOT intake.follow_up)
+            ))
         OR (:standing AND json_extract(proposal.action_json,'$.type') IN ('keep','save_to_notes','move_to_project','mark_done')
             AND EXISTS(SELECT 1 FROM json_each(preference.auto_handle) WHERE value='file_messages'))
     )";

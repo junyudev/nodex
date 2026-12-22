@@ -11470,6 +11470,8 @@
                 "source",
                 "important",
                 "waiting",
+                "place",
+                "moved_to_inbox",
                 "suggestion_state",
                 "scope",
                 "location",
@@ -11500,6 +11502,17 @@
                 },
                 "basis": {
                   "$ref": "#/components/schemas/ProjectWorkspaceInboxPageBasis"
+                },
+                "batch": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/InboxBatch",
+                      "description": "The reading Member's batch, while the message waits in Follow-ups."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 },
                 "body": {
                   "type": "string",
@@ -11539,6 +11552,10 @@
                 "location": {
                   "$ref": "#/components/schemas/ProjectWorkspaceInboxLocation"
                 },
+                "moved_to_inbox": {
+                  "type": "boolean",
+                  "description": "The person moved this follow-up into their Inbox, and can move it back."
+                },
                 "page_id": {
                   "type": "string"
                 },
@@ -11557,6 +11574,9 @@
                       "type": "null"
                     }
                   ]
+                },
+                "place": {
+                  "$ref": "#/components/schemas/InboxPlace"
                 },
                 "problem": {
                   "oneOf": [
@@ -23085,12 +23105,115 @@
       },
       "InboxAutoHandle": {
         "type": "string",
-        "description": "A kind of decision the Member lets Nodex make without asking. Accepting work, starting it and\nsettling a chat are never among them.",
+        "description": "A kind of decision the Member lets Nodex make without asking. Accepting work and settling a\nchat are never among them.",
         "enum": [
           "start_my_requests",
           "return_follow_ups",
           "file_messages",
-          "answer_chats"
+          "answer_chats",
+          "start_batches"
+        ]
+      },
+      "InboxBatch": {
+        "type": "object",
+        "description": "Follow-ups one change can finish together. Each stays its own Page with its own Status, so a\nbatch is an arrangement, not a container: a member that is decided on its own simply leaves.",
+        "required": [
+          "batch_id",
+          "name",
+          "origin",
+          "action",
+          "members",
+          "created_at"
+        ],
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/ProjectWorkspaceInboxDispatchAction",
+            "description": "The chat a start would use: what Nodex advised, or a new chat in the Project its messages\nshare when a person made the batch."
+          },
+          "batch_id": {
+            "type": "string"
+          },
+          "chat": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProjectWorkspaceInboxChat",
+                "description": "Current state of the chat named by the action."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectWorkspaceInboxPageBasis"
+            },
+            "description": "Every follow-up waiting in the batch, from any Project, fenced by its current content."
+          },
+          "name": {
+            "type": "string"
+          },
+          "origin": {
+            "$ref": "#/components/schemas/InboxBatchOrigin"
+          },
+          "produced_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rationale": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "target_project_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Display context for the action's target Project."
+          }
+        }
+      },
+      "InboxBatchDraft": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "action": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProjectWorkspaceInboxDispatchAction"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "rationale": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "InboxBatchOrigin": {
+        "type": "string",
+        "description": "Who gathered a batch first. The person may rearrange either kind.",
+        "enum": [
+          "agent",
+          "user"
         ]
       },
       "InboxConfirmedBy": {
@@ -23099,6 +23222,43 @@
           "user",
           "nodex"
         ]
+      },
+      "InboxContextBatch": {
+        "type": "object",
+        "description": "A batch already waiting when a grouping run starts, which it may add to.",
+        "required": [
+          "batch_id",
+          "name",
+          "titles",
+          "room"
+        ],
+        "properties": {
+          "batch_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "rationale": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "room": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many more members it can take.",
+            "minimum": 0
+          },
+          "titles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Member titles, bounded for the routing prompt."
+          }
+        }
       },
       "InboxDueTurnAdvice": {
         "type": "object",
@@ -23119,6 +23279,97 @@
             "type": "string"
           }
         }
+      },
+      "InboxFollowUpDestination": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Out of Follow-ups: the person wants to decide these one by one.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "inbox"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Back from the Inbox, to where a follow-up waits by itself.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "follow_ups"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "batch_id",
+              "kind"
+            ],
+            "properties": {
+              "batch_id": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "batch"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "batch_id",
+              "name",
+              "kind"
+            ],
+            "properties": {
+              "batch_id": {
+                "type": "string",
+                "description": "Allocated by the caller, so a replay names the same batch."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "new_batch"
+                ]
+              },
+              "name": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Still a follow-up, in no batch. Automatic grouping leaves it alone from now on.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "ungrouped"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "Where the person puts follow-ups. Nodex adds to batches but never moves what a person placed."
       },
       "InboxHandback": {
         "type": "object",
@@ -23191,6 +23442,14 @@
             "type": "string"
           }
         }
+      },
+      "InboxPlace": {
+        "type": "string",
+        "description": "Where an open message waits. A follow-up is something the person never asked for: an Agent or\nthe command line noticed it. Core derives the place from the verified source; only the\nperson's own move into the Inbox is stored.",
+        "enum": [
+          "inbox",
+          "follow_ups"
+        ]
       },
       "InboxPlanAgent": {
         "type": "object",
@@ -23409,6 +23668,36 @@
           "turn",
           "answer"
         ]
+      },
+      "InboxSettledBatch": {
+        "type": "object",
+        "description": "One batch a grouping run settles: new, or more members for a batch that is already there.",
+        "required": [
+          "batch_id",
+          "page_ids"
+        ],
+        "properties": {
+          "batch_id": {
+            "type": "string"
+          },
+          "create": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/InboxBatchDraft",
+                "description": "Present for a new batch."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "page_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
       },
       "InboxSettledTurnAdvice": {
         "type": "object",
@@ -40242,7 +40531,55 @@
               },
               {
                 "type": "object",
-                "description": "Reconciles advice lifecycle and admits or clears sends awaiting automatic advice.",
+                "description": "Puts follow-ups where the person wants them: in a batch, out of one, or in the Inbox.",
+                "required": [
+                  "page_ids",
+                  "destination",
+                  "kind"
+                ],
+                "properties": {
+                  "destination": {
+                    "$ref": "#/components/schemas/InboxFollowUpDestination"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "arrange_inbox_follow_ups"
+                    ]
+                  },
+                  "page_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "batch_id",
+                  "name",
+                  "kind"
+                ],
+                "properties": {
+                  "batch_id": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "rename_inbox_batch"
+                    ]
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "description": "Reconciles advice lifecycle and admits or clears sends awaiting automatic advice. Follow-ups\nwait until enough have gathered, then one request groups them. A batch the Member lets Nodex\nstart is offered as an automatic dispatch.",
                 "required": [
                   "automatic",
                   "request_id",
@@ -40394,6 +40731,13 @@
                 "properties": {
                   "automatic_dispatch": {
                     "type": "boolean"
+                  },
+                  "batches": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/InboxSettledBatch"
+                    },
+                    "description": "The batches a grouping run made or added to. Every message is in one batch or suggestion."
                   },
                   "decision_session_id": {
                     "type": [
@@ -50768,6 +51112,13 @@
           "open_proposals"
         ],
         "properties": {
+          "batches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InboxContextBatch"
+            },
+            "description": "The batches a grouping run may add to."
+          },
           "entries": {
             "type": "array",
             "items": {
@@ -51038,6 +51389,8 @@
           "source",
           "important",
           "waiting",
+          "place",
+          "moved_to_inbox",
           "suggestion_state",
           "scope",
           "location",
@@ -51068,6 +51421,17 @@
           },
           "basis": {
             "$ref": "#/components/schemas/ProjectWorkspaceInboxPageBasis"
+          },
+          "batch": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/InboxBatch",
+                "description": "The reading Member's batch, while the message waits in Follow-ups."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "body": {
             "type": "string",
@@ -51107,6 +51471,10 @@
           "location": {
             "$ref": "#/components/schemas/ProjectWorkspaceInboxLocation"
           },
+          "moved_to_inbox": {
+            "type": "boolean",
+            "description": "The person moved this follow-up into their Inbox, and can move it back."
+          },
           "page_id": {
             "type": "string"
           },
@@ -51125,6 +51493,9 @@
                 "type": "null"
               }
             ]
+          },
+          "place": {
+            "$ref": "#/components/schemas/InboxPlace"
           },
           "problem": {
             "oneOf": [
@@ -51455,6 +51826,13 @@
               "$ref": "#/components/schemas/ProjectWorkspaceInboxPageBasis"
             },
             "description": "Current member fingerprints, fenced when the user confirms."
+          },
+          "batch_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The batch of follow-ups this start delivers."
           },
           "chat": {
             "oneOf": [
@@ -52048,7 +52426,8 @@
           "auto",
           "grouped",
           "refine",
-          "tidy"
+          "tidy",
+          "batch"
         ]
       },
       "ProjectWorkspaceInboxSuggestionRequest": {
@@ -52163,6 +52542,7 @@
         "required": [
           "entry_count",
           "inbox_count",
+          "follow_ups_count",
           "snoozed_count",
           "needs_decision_count",
           "pending_suggestion_count",
@@ -52186,6 +52566,12 @@
           "entry_count": {
             "type": "integer",
             "format": "int32",
+            "minimum": 0
+          },
+          "follow_ups_count": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Follow-ups waiting beside the Inbox. They never count as Inbox messages.",
             "minimum": 0
           },
           "important": {
@@ -52332,7 +52718,8 @@
         "enum": [
           "inbox",
           "processed",
-          "snoozed"
+          "snoozed",
+          "follow_ups"
         ]
       },
       "ProjectWorkspaceIntent": {
@@ -55754,7 +56141,55 @@
           },
           {
             "type": "object",
-            "description": "Reconciles advice lifecycle and admits or clears sends awaiting automatic advice.",
+            "description": "Puts follow-ups where the person wants them: in a batch, out of one, or in the Inbox.",
+            "required": [
+              "page_ids",
+              "destination",
+              "kind"
+            ],
+            "properties": {
+              "destination": {
+                "$ref": "#/components/schemas/InboxFollowUpDestination"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "arrange_inbox_follow_ups"
+                ]
+              },
+              "page_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "batch_id",
+              "name",
+              "kind"
+            ],
+            "properties": {
+              "batch_id": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "rename_inbox_batch"
+                ]
+              },
+              "name": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Reconciles advice lifecycle and admits or clears sends awaiting automatic advice. Follow-ups\nwait until enough have gathered, then one request groups them. A batch the Member lets Nodex\nstart is offered as an automatic dispatch.",
             "required": [
               "automatic",
               "request_id",
@@ -55906,6 +56341,13 @@
             "properties": {
               "automatic_dispatch": {
                 "type": "boolean"
+              },
+              "batches": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/InboxSettledBatch"
+                },
+                "description": "The batches a grouping run made or added to. Every message is in one batch or suggestion."
               },
               "decision_session_id": {
                 "type": [

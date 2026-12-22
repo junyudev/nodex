@@ -63,7 +63,7 @@ pub(super) fn request(
          JOIN page_turn_episodes episode ON episode.page_id=rows.page_id
          LEFT JOIN inbox_entries entry ON entry.page_id=rows.page_id AND rows.row_kind='intake'
          WHERE rows.library_id=?1 AND rows.member_id=?2 AND rows.in_inbox=1 AND (?3 OR rows.project_id IS ?4)
-           AND (?5 IS NULL OR rows.page_id IN (SELECT value FROM json_each(?5)))
+           AND CASE WHEN ?5 IS NULL THEN rows.place='inbox' ELSE rows.page_id IN (SELECT value FROM json_each(?5)) END
            AND NOT {deferred}
            AND ((rows.row_kind='intake' AND entry.source_kind NOT IN ('automation','nodex')
                  AND json_extract(episode.signature,'$[1]')='triage'
@@ -226,7 +226,8 @@ pub(in crate::workspace) fn turn_input(
     }
     let item =
         super::super::super::inbox_projection::item(connection, library, page, "turn", member)?;
-    let item = super::super::super::inbox_read::project_member_item(connection, member, item)?;
+    let item =
+        super::super::super::inbox_read::project_member_item(connection, library, member, item)?;
     let turn = item
         .turn
         .ok_or_else(|| corrupt("Inbox Turn is unavailable"))?;
@@ -276,7 +277,7 @@ fn insert_request(
         .map(|frozen| &frozen.input.basis)
         .collect::<Vec<_>>();
     connection.execute(
-        "INSERT INTO inbox_suggestion_requests(request_id,library_id,scope_project_id,mode,state,basis_json,created_at,updated_at,inputs_json,instruction,tidy_member_id)
+        "INSERT INTO inbox_suggestion_requests(request_id,library_id,scope_project_id,mode,state,basis_json,created_at,updated_at,inputs_json,instruction,member_id)
          VALUES (?1,?2,?3,'tidy','pending',?4,?5,?5,?6,?7,?8)",
         params![id,library,project,encode(&basis)?,now,encode(&inputs)?,instruction,member],
     )?;
@@ -333,6 +334,6 @@ fn replaceable_turn_requests(
 ) -> Result<Vec<String>, StoreError> {
     Ok(connection.prepare(
         "SELECT request_id FROM inbox_suggestion_request_turns turn JOIN inbox_suggestion_requests request USING(request_id)
-         WHERE turn.page_id=?1 AND turn.episode=?2 AND request.tidy_member_id=?3 AND request.state IN ('pending','failed')"
+         WHERE turn.page_id=?1 AND turn.episode=?2 AND request.member_id=?3 AND request.state IN ('pending','failed')"
     )?.query_map(params![page,episode,member], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
 }

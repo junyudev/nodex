@@ -225,6 +225,8 @@ impl RemoteAdmission for ProjectWorkspaceIntent {
             | Self::ReturnInboxMessages { .. }
             | Self::SetInboxEntryKind { .. }
             | Self::SetInboxEntryImportant { .. }
+            | Self::ArrangeInboxFollowUps { .. }
+            | Self::RenameInboxBatch { .. }
             | Self::EditInboxMessage { .. }
             | Self::UndoInboxDecision { .. }
             | Self::ReviseInboxMessage { .. } => true,
