@@ -72,7 +72,6 @@ pub(crate) use projection_delta::{
 pub(crate) use relation::{
     RelationValueRevision, copy_relation_edges, remove_membership_task_parent_edges,
 };
-pub(crate) use view_contract::is_exact_primary_view_config;
 pub(crate) use window::{
     default_page_move_view_id, mint_page_move_etag_prevalidated, page_relocation_database_targets,
     presented_list_projection,
