@@ -39,11 +39,17 @@ export const arrangeDatabaseView = (
   if (!rows || arrangementKey(rows) === arrangementKey(chosen))
     return { effective: chosen, arranging: false };
   const { rules, ...arrangement } = arrangementOf(rows);
+  const { showEmptyGroups } = rows.presentation.display;
   return {
     effective: {
       ...chosen,
       rules,
-      presentation: { ...chosen.presentation, ...arrangement },
+      presentation: {
+        ...chosen.presentation,
+        ...arrangement,
+        // The rows' own groups keep their empty ones, which the chosen groups may not have.
+        display: { ...chosen.presentation.display, showEmptyGroups },
+      },
     },
     arranging: true,
   };

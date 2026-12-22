@@ -7,6 +7,7 @@ import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
 import { TestClock } from "effect/testing";
 import { parseDatabaseId } from "../../shared/database-identities";
+import { readDatabasePropertyOptions } from "../../shared/database-property-options";
 import { upgradeDatabaseViewConfigV2 } from "../../shared/database-view-presentation";
 import type { CoreGenerationClient } from "../core-client/core-generation-client";
 import { createFakeCoreHandshake, FakeCoreClient } from "../core-client/testing/fake-core-client";
@@ -156,8 +157,43 @@ const rowDetailSnapshot = (commitHead: number): DatabaseReadSnapshot => ({
   },
 });
 
-const enqueueDatabaseViewReference = (client: FakeCoreClient): void => {
-  const commitHead = 23;
+const priorityProperty = {
+  property_id: "priority",
+  data_source_id: "source:test",
+  name: "Priority",
+  schema: { kind: "select" as const },
+  capabilities: {
+    filter_operators: ["select_is", "select_is_not", "is_empty", "is_not_empty"] as const,
+    sortable: true,
+    groupable: true,
+  },
+  management_policy: {
+    can_rename: true,
+    can_reorder: true,
+    can_change_type: false,
+    can_duplicate: true,
+    can_delete: true,
+    can_restore: false,
+    can_permanently_delete: false,
+    can_manage_options: true,
+    allowed_types: [],
+    blocked_reasons: [],
+  },
+  non_empty_value_count: 0,
+  referenced_view_ids: [],
+  option_count: 2,
+  rank_key: "a",
+  lifecycle: "active",
+  revision: 3,
+  created_at: "2026-08-23T00:00:00.000Z",
+  updated_at: "2026-08-23T00:00:00.000Z",
+};
+
+const enqueueDatabaseViewReference = (
+  client: FakeCoreClient,
+  properties: readonly (typeof priorityProperty)[] = [],
+  commitHead = 23,
+): void => {
   const config = upgradeDatabaseViewConfigV2({
     schemaKey: "nodex.database-view",
     schemaVersion: 2,
@@ -269,7 +305,11 @@ const enqueueDatabaseViewReference = (client: FakeCoreClient): void => {
     ...base,
     value: {
       kind: "property_window",
-      properties: { items: [], next_cursor: null, authority: { projection_revision: commitHead } },
+      properties: {
+        items: [...properties],
+        next_cursor: null,
+        authority: { projection_revision: commitHead },
+      },
     },
   });
 };
@@ -420,6 +460,59 @@ it.effect("resolves a Database View reference from one bounded authoritative win
     }),
   );
 });
+
+it.effect(
+  "names the groups of a window from the first read, once for each Property revision",
+  () => {
+    const client = new FakeCoreClient();
+    enqueueDatabaseViewReference(client, [priorityProperty]);
+    client.enqueueDatabaseRead({
+      contract_version: 10,
+      store_epoch: identity.storeEpoch,
+      commit_head: 23,
+      value: {
+        kind: "option_window",
+        options: {
+          items: [
+            { id: "p0-critical", name: "Drop everything", selected_page_count: 0 },
+            { id: "p1-high", name: "Soon", color: "orange", selected_page_count: 4 },
+          ],
+          next_cursor: null,
+          authority: { projection_revision: 23 },
+        },
+      },
+    });
+
+    return withDatabaseModule(client, (database) =>
+      Effect.gen(function* () {
+        const read = database.viewWindow(
+          { kind: "project", projectId },
+          {
+            databaseViewId: "view:test",
+            preferencesOverride: {
+              rulesOverride: {},
+              presentationOverride: { group: { propertyId: "priority" } },
+            },
+          },
+        );
+        const first = yield* read;
+        enqueueDatabaseViewReference(client, [priorityProperty], 24);
+        const second = yield* read;
+
+        const options = [
+          { id: "p0-critical", name: "Drop everything" },
+          { id: "p1-high", name: "Soon", color: "orange" },
+        ];
+        assert.deepEqual(first.query.properties.map(readDatabasePropertyOptions), [options]);
+        assert.deepEqual(second.query.properties.map(readDatabasePropertyOptions), [options]);
+        assert.lengthOf(
+          client.databaseReads.filter(({ kind }) => kind === "option_window"),
+          1,
+        );
+      }),
+    );
+  },
+);
 
 it.effect("reads a causally fenced Database row through the Project authority", () => {
   const client = new FakeCoreClient();

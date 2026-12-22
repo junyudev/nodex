@@ -731,18 +731,8 @@ test("keeps the canonical Board while grouping and dragging by Priority", async 
         target: targetCard,
         expectPropertyChangeIndicator: true,
       });
-      await expect
-        .poll(
-          async () =>
-            await page
-              .locator(`[data-board-uuid-v7="${sourcePageId}"]`)
-              .evaluate(
-                (element) =>
-                  element.closest<HTMLElement>("[data-board-column-root]")?.dataset.boardColumnId ??
-                  "missing",
-              ),
-        )
-        .toBe("p3-low");
+      await expect(lowColumn.locator(`[data-board-uuid-v7="${sourcePageId}"]`)).toBeVisible();
+      // The emptied column folds away with its last card still in it.
       await expect(highColumn.locator(`[data-board-uuid-v7="${sourcePageId}"]`)).toHaveCount(0);
 
       await testInfo.attach("priority-grouped-board", {

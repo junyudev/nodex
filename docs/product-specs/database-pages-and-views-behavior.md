@@ -220,9 +220,10 @@ migrate to List; inline `pageRef` and toggle-list Blocks remain editor features.
 A Board reads Status in pipeline order (Triage, Todo, In Progress, In Review,
 Done, Canceled). A List reads active work first (In Review, In Progress, Todo,
 Triage, Done, Canceled), so the next thing to do is never below finished work.
-Other option-backed grouping Properties follow their option order. Values outside
-the options, including the empty value, follow. Group direction reverses the
-sequence in both layouts, and the order of the Pages inside never moves a group.
+Other option-backed grouping Properties follow their option order, and each group
+carries its option's name from the first rows it shows. Values outside the options,
+including the empty value, follow. Group direction reverses the sequence in both
+layouts, and the order of the Pages inside never moves a group.
 
 Grouped Views page independently per group and show the canonical total even
 when only one window is loaded. Flat Views use one cursor window. Refresh after

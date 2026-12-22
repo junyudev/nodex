@@ -410,7 +410,6 @@ export function DbViewSessionTab({
           propertyId: property.propertyId,
           sortable: property.capabilities.sortable,
           groupable: property.capabilities.groupable,
-          finite: property.valueType === "select" || property.valueType === "checkbox",
         })) ?? [],
       intrinsicFields: supportedDatabaseIntrinsicFields(),
       ...(databaseView?.query.properties.some((property) => property.propertyId === "status")

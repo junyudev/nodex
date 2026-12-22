@@ -21,3 +21,18 @@ export const readDatabasePropertyOptions = (
     return [{ id, name, ...(color === undefined ? {} : { color }) }];
   });
 };
+
+/** Properties with the options that a read of their own returned for some of them. */
+export const withDatabasePropertyOptions = (
+  properties: readonly DataSourcePropertyRecordV2[],
+  options: ReadonlyMap<string, readonly DatabasePropertyOption[]>,
+): readonly DataSourcePropertyRecordV2[] =>
+  properties.map((property) => {
+    const own = options.get(property.propertyId);
+    return own
+      ? {
+          ...property,
+          config: { ...property.config, options: own.map((option) => ({ ...option })) },
+        }
+      : property;
+  });

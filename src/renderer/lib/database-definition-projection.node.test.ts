@@ -220,19 +220,18 @@ describe("rows read for settings a person has since changed", () => {
   const status = { propertyId: parseDataSourcePropertyId("p_STATUS01") };
 
   test("change their looks at once but keep their groups and order until Core arranges them", () => {
-    const looks: EffectiveDatabaseView = {
+    const showing = (display: Partial<typeof presentation.display>): EffectiveDatabaseView => ({
       ...read,
-      presentation: {
-        ...presentation,
-        display: {
-          ...presentation.display,
-          showEmptyGroups: !presentation.display.showEmptyGroups,
-        },
-      },
-    };
+      presentation: { ...presentation, display: { ...presentation.display, ...display } },
+    });
+    const looks = showing({ showDescription: false, showEmptyGroups: false });
     expect(arrangeDatabaseView(looks, read)).toEqual({ effective: looks, arranging: false });
     const grouped = { ...looks, presentation: { ...looks.presentation, group: status } };
-    expect(arrangeDatabaseView(grouped, read)).toEqual({ effective: looks, arranging: true });
+    // The groups still on screen keep their empty ones, whatever the chosen groups show.
+    expect(arrangeDatabaseView(grouped, read)).toEqual({
+      effective: showing({ showDescription: false }),
+      arranging: true,
+    });
     expect(arrangeDatabaseView(grouped, grouped)).toEqual({ effective: grouped, arranging: false });
   });
 });

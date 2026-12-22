@@ -25,6 +25,7 @@ import {
   parseDataSourcePropertyId,
   parseDataSourceOptionId,
 } from "../../../shared/database-identities";
+import { readDatabasePropertyOptions } from "../../../shared/database-property-options";
 import { testPropertySemantics } from "../../../shared/testing/database-property-record";
 import { upgradeDatabaseViewConfigV2 } from "../../../shared/database-view-presentation";
 import { render as renderDom, settleAsyncRender } from "../../test/dom";
@@ -490,7 +491,7 @@ describe("DatabaseViewSurface", () => {
                 { id: "p2-medium", name: "P2 - Medium" },
                 { id: "p3-low", name: "P3 - Low" },
               ]
-            : [],
+            : readDatabasePropertyOptions(property),
       nextCursor: null,
       projectionRevision: 1,
     }));

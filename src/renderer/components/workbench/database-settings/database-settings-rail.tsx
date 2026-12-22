@@ -88,6 +88,7 @@ import {
 import {
   databaseViewConditionalColorBackground,
   databaseViewConditionalColorBorder,
+  canShowEmptyDatabaseGroups,
   type DatabaseViewRoutingContext,
   type DatabaseViewRenderModel,
 } from "@/lib/database-view-render-model";
@@ -1585,6 +1586,7 @@ function ViewLayoutOptionsRoute({
   const statusCapable = properties.some(
     (property) => property.lifecycle === "active" && property.systemRole === "status",
   );
+  const canShowEmptyGroups = canShowEmptyDatabaseGroups(effective, properties);
   return (
     <div className="py-2">
       {statusCapable ? (
@@ -1751,8 +1753,8 @@ function ViewLayoutOptionsRoute({
                 id: "settings.database.showEmptyGroups",
                 defaultMessage: "Show empty groups",
               })}
-              checked={display.showEmptyGroups}
-              disabled={busy || presentation.group === null}
+              checked={canShowEmptyGroups && display.showEmptyGroups}
+              disabled={busy || !canShowEmptyGroups}
               onCheckedChange={(showEmptyGroups) =>
                 updatePresentation({ display: { ...display, showEmptyGroups } })
               }

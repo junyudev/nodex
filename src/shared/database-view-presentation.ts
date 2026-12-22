@@ -29,8 +29,6 @@ export interface DatabaseViewPropertyCapability {
   readonly propertyId: string;
   readonly sortable: boolean;
   readonly groupable: boolean;
-  /** Finite properties can enumerate meaningful empty groups. */
-  readonly finite: boolean;
 }
 
 export interface DatabaseViewCapabilities {
@@ -127,7 +125,6 @@ const normalizedCompletedRange = (range: DatabaseViewCompletedRange): DatabaseVi
 
 const normalizedLayout = (
   layout: DatabaseViewLayoutDisplayConfig,
-  group: DatabaseViewPresentationConfig["group"],
   properties: ReadonlyMap<string, DatabaseViewPropertyCapability>,
   intrinsicFields: ReadonlySet<string>,
 ): DatabaseViewLayoutDisplayConfig => {
@@ -151,8 +148,9 @@ const normalizedLayout = (
   return {
     fields: normalizedDisplayFields,
     propertyOrder,
-    showEmptyGroups:
-      layout.showEmptyGroups && group !== null && properties.get(group.propertyId)?.finite === true,
+    // A choice for the View, kept while its groups have no empty ones to show, so
+    // passing through such a group does not turn it off for the next one.
+    showEmptyGroups: layout.showEmptyGroups,
     showDescription: layout.showDescription !== false,
   };
 };
@@ -250,12 +248,7 @@ export const resolveEffectiveDatabaseView = (
         showSubPages: overlaid.hierarchy.showSubPages,
         nestedSubPages: overlaid.hierarchy.showSubPages && overlaid.hierarchy.nestedSubPages,
       },
-      display: normalizedLayout(
-        overlaid.display,
-        group && (!subgroup || properties.get(subgroup.propertyId)?.finite) ? group : null,
-        properties,
-        intrinsicFields,
-      ),
+      display: normalizedLayout(overlaid.display, properties, intrinsicFields),
       conditionalColors: overlaid.conditionalColors.filter((rule) =>
         properties.has(rule.propertyId),
       ),

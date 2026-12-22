@@ -218,7 +218,7 @@ export const projectDataSourceProperties = (
       projected = projected.filter((property) => !addressed(property));
     } else if ("optionId" in operation) {
       const current = projected.find(addressed);
-      // Only Status carries its options here; the others are read on their own.
+      // Only Status and a View's groups carry their options; others are read on their own.
       if (!current || !Array.isArray(current.config.options)) continue;
       const before = readDatabasePropertyOptions(current);
       const options = projectPropertyOptions(before, current, [operation]);

@@ -318,6 +318,32 @@ const hasStatusGroupContract = (
   });
 };
 
+/** Whether a View's groups are a fixed set, so that some of them can be empty. */
+export const canShowEmptyDatabaseGroups = (
+  { layout, presentation: { group, subgroup } }: EffectiveDatabaseView,
+  properties: readonly DataSourcePropertyRecordV2[],
+): boolean => {
+  const fixed = (propertyId: string | undefined) =>
+    properties.some(
+      (property) =>
+        property.propertyId === propertyId &&
+        (property.valueType === "select" || property.valueType === "checkbox"),
+    );
+  // A Board's columns do not depend on its subgroups; a List's groups hold theirs.
+  return (
+    fixed(group?.propertyId) &&
+    (layout === "board" || subgroup === null || fixed(subgroup.propertyId))
+  );
+};
+
+/** The groups a Property has whether or not a Page is in them, in option order. */
+export const finiteDatabaseGroupKeys = (property: DataSourcePropertyRecordV2): readonly string[] =>
+  property.valueType === "checkbox"
+    ? ["false", "true"]
+    : property.valueType === "select"
+      ? readDatabasePropertyOptions(property).map((option) => option.id)
+      : [];
+
 export const buildDatabaseViewColumns = (
   query: DatabaseViewQueryResultV2,
   groupPropertyId: string | null,
@@ -372,7 +398,9 @@ export const buildDatabaseViewColumns = (
     // Option order places groups; row order only places keys outside the registry.
     const rowGroupKeys = new Set(rows.map(({ row }) => row.effectiveGroupKey));
     const configuredGroupKeys = [
-      ...options.map((option) => option.id).filter((id) => showEmptyGroups || rowGroupKeys.has(id)),
+      ...finiteDatabaseGroupKeys(groupProperty).filter(
+        (key) => showEmptyGroups || rowGroupKeys.has(key),
+      ),
       ...rowGroupKeys,
     ].filter((key, index, all): key is string | null => all.indexOf(key) === index);
     const groupKeys = configuredGroupKeys.length > 0 ? configuredGroupKeys : [null];

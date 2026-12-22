@@ -1,4 +1,7 @@
-import { readDatabasePropertyOptions } from "../../shared/database-property-options";
+import {
+  readDatabasePropertyOptions,
+  withDatabasePropertyOptions,
+} from "../../shared/database-property-options";
 import { projectCoreDatabaseQueryRow } from "../../shared/core-database-row-projection";
 import {
   projectCoreDatabaseRowSummaries,
@@ -11,6 +14,7 @@ import type {
   DatabaseModuleReadResultV2,
   DatabaseViewRecordV2,
   DataSourceDescriptorV2,
+  DataSourcePropertyRecordV2,
   LibraryDatabaseModuleReadResultV2,
 } from "../../shared/database-module-v2";
 import type {
@@ -26,7 +30,11 @@ import {
   parseDatabaseViewId,
   parseDataSourceId,
 } from "../../shared/database-identities";
-import { stableStringifyDatabaseJson, type DatabaseJsonValue } from "../../shared/database-kernel";
+import {
+  stableStringifyDatabaseJson,
+  type DatabaseJsonValue,
+  type DatabasePropertyOption,
+} from "../../shared/database-kernel";
 import type { DatabaseRead, DatabaseReadSnapshot } from "../core-client/types";
 import { toCoreDatabaseViewPreferencesOverride } from "../core-client/database-presentation-adapter";
 
@@ -137,6 +145,25 @@ const projectionCoordinate = (
   effectHash: projection.effect_hash ?? null,
 });
 
+/** The option-backed Properties whose options are a window's groups. */
+export const groupOptionProperties = (
+  { preferencesOverride }: DatabaseViewWindowInput,
+  view: DescriptorReadResult,
+  dataSource: DescriptorReadResult,
+): readonly DataSourcePropertyRecordV2[] => {
+  const { group, subgroup } = {
+    ...requireDescriptor(view, "view").config.presentation,
+    ...preferencesOverride?.presentationOverride,
+  };
+  return requireDescriptor(dataSource, "data_source").properties.filter(
+    (property) =>
+      property.lifecycle === "active" &&
+      (property.valueType === "select" || property.valueType === "multi_select") &&
+      property.config.options === undefined &&
+      (property.propertyId === group?.propertyId || property.propertyId === subgroup?.propertyId),
+  );
+};
+
 export const projectDatabaseViewWindow = <ProjectScope extends string | null>(input: {
   readonly projectId: ProjectScope;
   readonly libraryId: string;
@@ -144,6 +171,8 @@ export const projectDatabaseViewWindow = <ProjectScope extends string | null>(in
   readonly view: DescriptorReadResult;
   readonly database: DescriptorReadResult;
   readonly dataSource: DescriptorReadResult;
+  /** Options of the Properties that group this window, so each group has its name and place. */
+  readonly groupOptions: ReadonlyMap<string, readonly DatabasePropertyOption[]>;
 }): DatabaseViewWindowSnapshot<ProjectScope> => {
   if (input.snapshot.value.kind !== "view_window") {
     throw new Error("Database Core returned a non-window View snapshot");
@@ -151,7 +180,11 @@ export const projectDatabaseViewWindow = <ProjectScope extends string | null>(in
   const value = input.snapshot.value.value;
   const view = requireDescriptor(input.view, "view");
   const database = requireDescriptor(input.database, "database");
-  const dataSource = requireDescriptor(input.dataSource, "data_source");
+  const descriptor = requireDescriptor(input.dataSource, "data_source");
+  const dataSource = {
+    ...descriptor,
+    properties: withDatabasePropertyOptions(descriptor.properties, input.groupOptions),
+  };
   const summaries = projectCoreDatabaseRowSummaries(value.rows.items);
   const rows = summaries.map((page, index) => ({
     page,

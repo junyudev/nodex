@@ -8,6 +8,7 @@ import type {
   DatabaseApplyV2,
   DatabaseModuleReadRequestV2,
   DatabaseModuleReadResultV2,
+  DataSourcePropertyRecordV2,
   LibraryDatabaseApplyResultV2,
   LibraryDatabaseApplyV2,
   LibraryDatabaseModuleReadRequestV2,
@@ -24,6 +25,8 @@ import type {
   DatabaseViewWindowSnapshot,
   ReadDatabaseViewReferenceInput,
 } from "../../shared/database-views";
+import type { DatabasePropertyOption } from "../../shared/database-kernel";
+import { MAX_DATA_SOURCE_PROPERTY_OPTIONS } from "../../shared/data-source-option-registry";
 import type { ProjectionCursor } from "../../shared/projection-stream";
 import type { DatabasePage } from "../../shared/types";
 import { parseDatabaseViewId } from "../../shared/database-identities";
@@ -49,6 +52,7 @@ import {
   databaseListWindowRead,
   databaseViewGroupsRead,
   databaseViewWindowRead,
+  groupOptionProperties,
   DatabaseProjectionDescriptorError,
   listDescriptorRead,
   minimumCommitSeqForDatabaseProjection,
@@ -57,6 +61,8 @@ import {
   projectDatabaseViewWindow,
   viewDescriptorReads,
 } from "./DatabaseProjection";
+
+const MAX_CACHED_OPTION_REGISTRIES = 64;
 
 export class DatabaseModuleError extends Schema.TaggedError<DatabaseModuleError>()(
   "DatabaseModuleError",
@@ -223,6 +229,36 @@ export const live: Layer.Layer<DatabaseModule, never, CoreAuthority | CoreSessio
         access.kind === "project"
           ? read({ projectId: access.projectId, read: descriptorRead })
           : readLibrary({ read: descriptorRead as LibraryDatabaseReadV2 });
+      // Core raises a Property's revision with every option it changes, so options
+      // are read once for each revision rather than once for each window.
+      const optionsByRevision = new Map<string, readonly DatabasePropertyOption[]>();
+      const readGroupOptions = (
+        access: ContentRoutingContext,
+        property: DataSourcePropertyRecordV2,
+        minimumCommitSeq: number,
+      ): DatabaseEffect<readonly DatabasePropertyOption[]> =>
+        Effect.gen(function* () {
+          const { dataSourceId, propertyId, revision } = property;
+          const key = JSON.stringify([dataSourceId, propertyId, revision]);
+          const known = optionsByRevision.get(key);
+          if (known) return known;
+          const result = yield* descriptor(access, {
+            target: { kind: "property", dataSourceId, propertyId },
+            mode: "option_window",
+            window: { first: MAX_DATA_SOURCE_PROPERTY_OPTIONS },
+            minimumCommitSeq,
+          });
+          // Without its options a group still shows, under its own key.
+          if (!result.ok || result.value.value.kind !== "option_window") return [];
+          const options = result.value.value.value.options.map(({ id, name, color }) => ({
+            id,
+            name,
+            ...(color === undefined ? {} : { color }),
+          }));
+          if (optionsByRevision.size >= MAX_CACHED_OPTION_REGISTRIES) optionsByRevision.clear();
+          optionsByRevision.set(key, options);
+          return options;
+        });
       const evaluate = <A>(operation: string, run: () => A): DatabaseEffect<A> =>
         Effect.try({
           try: run,
@@ -281,6 +317,14 @@ export const live: Layer.Layer<DatabaseModule, never, CoreAuthority | CoreSessio
             descriptor(access, reads.database),
             descriptor(access, reads.dataSource),
           ]);
+          const grouped = yield* evaluate("database.viewWindow.groups", () =>
+            groupOptionProperties(input, view, dataSource),
+          );
+          const groupOptions = yield* Effect.forEach(
+            grouped,
+            (property) => readGroupOptions(access, property, reads.dataSource.minimumCommitSeq),
+            { concurrency: "unbounded" },
+          );
           return yield* evaluate("database.viewWindow.project", () =>
             projectDatabaseViewWindow({
               projectId: projectScopeForAccess(access),
@@ -289,6 +333,9 @@ export const live: Layer.Layer<DatabaseModule, never, CoreAuthority | CoreSessio
               view,
               database,
               dataSource,
+              groupOptions: new Map(
+                grouped.map((property, index) => [property.propertyId, groupOptions[index] ?? []]),
+              ),
             }),
           );
         });

@@ -1,0 +1,1 @@
+Boards and Lists grouped by Priority, or by any other option Property, now name each group after its option and follow the option order. Before, groups showed internal names such as `p1-high`, and a Board left out groups that had no Pages, so you could not drop a card there. **Show empty groups** now also works on Boards.

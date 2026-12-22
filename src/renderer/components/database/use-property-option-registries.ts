@@ -100,6 +100,14 @@ const entriesFor = (
     }),
   );
 
+/**
+ * Options that came with a View's rows are complete, but do not say how many
+ * Pages use each one, so a surface that asks for them still gets a read. The
+ * fixed Status options need no counts.
+ */
+const lacksUsage = (property: DataSourcePropertyRecordV2, entry: PropertyOptionRegistryEntry) =>
+  entry.options.length > 0 && entry.projectionRevision === null && property.propertyId !== "status";
+
 const isOutdated = (entry: PropertyOptionRegistryEntry): boolean =>
   entry.loadedRevision !== null && entry.loadedRevision !== entry.revision;
 
@@ -209,7 +217,8 @@ export function usePropertyOptionRegistries({
       const loadKey = `${identity}\0${revision}`;
       if (loadsRef.current.has(loadKey)) return;
       if (mode === "more" && (!current.nextCursor || current.state !== "ready")) return;
-      if (mode === "first" && current.state === "ready") return;
+      const known = current.state === "ready";
+      if (mode === "first" && known && !lacksUsage(property, current)) return;
       const update = (change: Partial<PropertyOptionRegistryEntry>) =>
         setEntries((all) => {
           const entry = all[propertyId] ?? initial;
@@ -217,7 +226,7 @@ export function usePropertyOptionRegistries({
           if (entry.identity !== identity || entry.revision !== revision) return all;
           return { ...all, [propertyId]: { ...entry, ...change } };
         });
-      if (mode === "first") update({ state: "loading", loadingMore: false });
+      if (mode === "first" && !known) update({ state: "loading", loadingMore: false });
       if (mode === "more") update({ loadingMore: true });
 
       loadsRef.current.add(loadKey);
@@ -231,7 +240,11 @@ export function usePropertyOptionRegistries({
         .then((change) => update({ ...change, loadedRevision: revision }))
         .catch((cause: unknown) => {
           console.error("Failed to load property options", cause);
-          update({ loadedRevision: revision, state: "error", loadingMore: false });
+          update(
+            mode === "first" && known
+              ? {}
+              : { loadedRevision: revision, state: "error", loadingMore: false },
+          );
         })
         .finally(() => loadsRef.current.delete(loadKey));
     },

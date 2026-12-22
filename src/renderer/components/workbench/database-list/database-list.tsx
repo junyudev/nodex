@@ -49,6 +49,7 @@ import {
 } from "@/lib/data-source-relation-runtime";
 import { arrangeDatabaseView, databaseViewRowsClassName } from "@/lib/database-view-arrangement";
 import { readDatabasePropertyOptions } from "@/lib/database-view-authoring";
+import { optionLabel } from "@/lib/database-labels";
 import { collectRequiredPropertyOptionIds } from "@/lib/database-option-registry-requirements";
 import { useWorkbenchViewContent } from "@/lib/use-workbench-view-content";
 import {
@@ -60,6 +61,7 @@ import {
 import { resolveDatabaseTaskFilterCapabilities } from "@/lib/database-view-task-filter";
 import {
   buildDatabaseViewColumns,
+  canShowEmptyDatabaseGroups,
   projectDataSourcePageRowToDatabaseViewRenderRow,
   type DatabaseViewRenderColumn,
   type DatabaseViewRenderModel,
@@ -81,6 +83,7 @@ import { cn } from "@/lib/utils";
 import { StatusIcon } from "@/lib/status-presentation";
 import type {
   DatabaseJsonValue,
+  DatabasePropertyOption,
   DatabaseViewField,
   EffectiveDatabaseView,
 } from "../../../../shared/database-kernel";
@@ -346,6 +349,7 @@ const groupLabel = (
   intl: IntlShape,
   model: DatabaseViewRenderModel,
   members: readonly Member[],
+  optionRegistries: Readonly<Record<string, readonly DatabasePropertyOption[]>>,
   propertyId: string | undefined,
   key: string | null,
 ): string => {
@@ -355,10 +359,18 @@ const groupLabel = (
   if (property?.valueType === "assignment") {
     return pageAssigneeName(pageAssigneeFromGroupKey(key), members, intl.formatMessage);
   }
-  const option = property
-    ? readDatabasePropertyOptions(property).find((candidate) => candidate.id === key)
-    : undefined;
-  return databaseListGroupLabel(propertyId, key, option?.name, intl);
+  const options = property
+    ? (optionRegistries[property.propertyId] ?? readDatabasePropertyOptions(property))
+    : [];
+  const option = options.find((candidate) => candidate.id === key);
+  // The List's rows can arrive just before the names of a newly chosen group.
+  if (key !== null && !option && property && options.length < property.optionCount) return "";
+  return databaseListGroupLabel(
+    propertyId,
+    key,
+    option && property ? optionLabel(property.propertyId, option, intl) : undefined,
+    intl,
+  );
 };
 
 const databaseListGroupMarker = (propertyId: string | undefined, key: string | null): ReactNode => {
@@ -533,6 +545,8 @@ export function DatabaseList({
   const grouped = presentation.group !== null;
   const subgrouped = presentation.subgroup !== null;
   const listConfig = presentation.display;
+  const showEmptyGroups =
+    listConfig.showEmptyGroups && canShowEmptyDatabaseGroups(effective, model.query.properties);
   const sessionListFields = useMemo(() => {
     return withForcedDatabaseListField(listConfig.fields, forcedDisplayField);
   }, [forcedDisplayField, listConfig.fields]);
@@ -542,6 +556,8 @@ export function DatabaseList({
         field.kind === "property" ? [String(field.propertyId)] : [],
       ),
     );
+    for (const group of [presentation.group, presentation.subgroup])
+      if (group) displayedPropertyIds.add(group.propertyId);
     return collectRequiredPropertyOptionIds({
       properties: model.query.properties,
       rows: [
@@ -550,12 +566,20 @@ export function DatabaseList({
       ],
       propertyIds: displayedPropertyIds,
     });
-  }, [coreWindow.rows, model.query.properties, model.query.rows, sessionListFields]);
+  }, [
+    coreWindow.rows,
+    model.query.properties,
+    model.query.rows,
+    presentation.group,
+    presentation.subgroup,
+    sessionListFields,
+  ]);
   const propertyOptionRegistries = usePropertyOptionRegistries({
     routingContext: model.routingContext,
     properties: model.query.properties,
     requiredOptionIds,
   });
+  const groupNames = propertyOptionRegistries.options;
   const nested = presentation.hierarchy.showSubPages && presentation.hierarchy.nestedSubPages;
   const [localCollapsedOccurrenceKeys, setLocalCollapsedOccurrenceKeys] = useState<
     ReadonlySet<string>
@@ -591,18 +615,26 @@ export function DatabaseList({
     const projected = buildDatabaseViewColumns(
       model.query,
       presentation.group?.propertyId ?? null,
-      listConfig.showEmptyGroups,
+      showEmptyGroups,
       members,
       intl,
     );
     const labeled = projected.map((column): DatabaseViewRenderColumn => ({
       ...column,
-      name: groupLabel(intl, model, members, presentation.group?.propertyId, column.groupKey),
+      name: groupLabel(
+        intl,
+        model,
+        members,
+        groupNames,
+        presentation.group?.propertyId,
+        column.groupKey,
+      ),
     }));
     return presentation.groupDirection === "desc" ? labeled.reverse() : labeled;
   }, [
+    groupNames,
     intl,
-    listConfig.showEmptyGroups,
+    showEmptyGroups,
     members,
     model,
     presentation.group?.propertyId,
@@ -656,13 +688,15 @@ export function DatabaseList({
         properties: model.query.properties,
         conditionalColors: presentation.conditionalColors,
         collapsedOccurrenceKeys,
-        groupLabel: (key) => groupLabel(intl, model, members, presentation.group?.propertyId, key),
+        groupLabel: (key) =>
+          groupLabel(intl, model, members, groupNames, presentation.group?.propertyId, key),
         subgroupLabel: (key) =>
-          groupLabel(intl, model, members, presentation.subgroup?.propertyId, key),
+          groupLabel(intl, model, members, groupNames, presentation.subgroup?.propertyId, key),
       }),
     [
       collapsedOccurrenceKeys,
       coreWindow.rows,
+      groupNames,
       intl,
       members,
       model,
@@ -2249,6 +2283,7 @@ export function DatabaseList({
                                 intl,
                                 model,
                                 members,
+                                groupNames,
                                 presentation.subgroup?.propertyId,
                                 item.subgroupKey,
                               )}
@@ -2265,6 +2300,7 @@ export function DatabaseList({
                     intl,
                     model,
                     members,
+                    groupNames,
                     presentation.group?.propertyId,
                     item.groupKey,
                   );

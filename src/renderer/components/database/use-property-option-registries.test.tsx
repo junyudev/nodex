@@ -204,6 +204,34 @@ describe("usePropertyOptionRegistries", () => {
     expect(optionRuntime.readWindow).toHaveBeenCalledTimes(1);
   });
 
+  // Settings asks before deleting an option that Pages use, so it needs the count.
+  test("uses options that came with the rows, and still reads how many Pages use them", async () => {
+    const carried = [
+      { id: "o_AAAAAAAA", name: "First" },
+      { id: "o_BBBBBBBB", name: "Second" },
+      { id: "o_CCCCCCCC", name: "Third" },
+    ];
+    const grouped = { ...property, config: { options: carried } };
+    optionRuntime.readWindow.mockResolvedValueOnce({
+      options: carried.map((option) => ({ ...option, selectedPageCount: 2 })),
+      nextCursor: null,
+      projectionRevision: 1,
+    });
+    const hook = renderHook(() =>
+      usePropertyOptionRegistries({
+        routingContext: { kind: "project", projectId: "project-1" },
+        properties: [grouped],
+      }),
+    );
+    expect(hook.result.current.states.tags).toBe("ready");
+    expect(hook.result.current.options.tags).toEqual(carried);
+    expect(optionRuntime.readWindow).not.toHaveBeenCalled();
+
+    act(() => hook.result.current.requestOptions(grouped));
+    expect(hook.result.current.states.tags).toBe("ready");
+    await waitFor(() => expect(hook.result.current.options.tags?.[0]?.selectedPageCount).toBe(2));
+  });
+
   test("keeps its options on screen through a change, and shows this window's own at once", async () => {
     const first = { id: "o_AAAAAAAA", name: "First" };
     const window = (options: readonly object[], projectionRevision: number) => ({

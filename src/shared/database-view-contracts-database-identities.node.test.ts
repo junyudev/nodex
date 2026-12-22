@@ -221,10 +221,10 @@ describe("database identities", () => {
 describe("database view presentation", () => {
   const capabilities: DatabaseViewCapabilities = {
     properties: [
-      { propertyId: "status", sortable: true, groupable: true, finite: true },
-      { propertyId: "priority", sortable: true, groupable: true, finite: true },
-      { propertyId: "estimate", sortable: true, groupable: false, finite: false },
-      { propertyId: "notes", sortable: false, groupable: false, finite: false },
+      { propertyId: "status", sortable: true, groupable: true },
+      { propertyId: "priority", sortable: true, groupable: true },
+      { propertyId: "estimate", sortable: true, groupable: false },
+      { propertyId: "notes", sortable: false, groupable: false },
     ],
     taskStatusPropertyId: "status",
   };
@@ -458,6 +458,25 @@ describe("database view presentation", () => {
           },
         },
       });
+    });
+
+    test("keeps the choice to show empty groups through a group that has none", () => {
+      const shown = {
+        ...presentation,
+        display: { ...presentation.display, showEmptyGroups: true },
+      };
+      const byNotes = resolveEffectiveDatabaseView(
+        "board",
+        shown,
+        { group: { propertyId: "notes" } },
+        {
+          ...capabilities,
+          properties: capabilities.properties.map((property) => ({ ...property, groupable: true })),
+        },
+      );
+      // Choosing the next group saves these settings as they resolved here.
+      expect(byNotes.presentation.group).toEqual({ propertyId: "notes" });
+      expect(byNotes.presentation.display.showEmptyGroups).toBe(true);
     });
 
     test("keeps a complete View-owned order for shown and hidden Properties", () => {

@@ -51,6 +51,7 @@ import {
 } from "@/lib/database-view-row-mutations";
 import {
   buildDatabaseViewColumns,
+  finiteDatabaseGroupKeys,
   groupScopeKeyForPath,
   presentDatabaseGroupPagination,
   withEffectiveDatabaseView,
@@ -552,7 +553,7 @@ function BoardDatabaseViewSurface({
     const projected = buildDatabaseViewColumns(
       mutationModel.query,
       presentation.group?.propertyId ?? null,
-      true,
+      presentation.display.showEmptyGroups,
       members,
       intl,
     );
@@ -651,13 +652,8 @@ function BoardDatabaseViewSurface({
       intl,
     );
     const optionNames = new Map(options.map((option) => [option.id, option.name]));
-    const showEmpty = presentation.display.showEmptyGroups;
-    const finiteKeys = showEmpty
-      ? property.valueType === "checkbox"
-        ? ["false", "true"]
-        : property.valueType === "select"
-          ? options.map((option) => option.id)
-          : []
+    const finiteKeys = presentation.display.showEmptyGroups
+      ? finiteDatabaseGroupKeys(property)
       : [];
     return new Map(
       columns.map((column) => {
