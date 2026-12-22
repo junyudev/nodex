@@ -1446,6 +1446,8 @@ mod tests {
         const VIEW: &str = "019b1000-0000-7000-8000-000000000003";
         const PAGE: &str = "019b1000-0000-7000-8000-000000000004";
         const REBALANCED_PAGE: &str = "019b1000-0000-7000-8000-000000000005";
+        const SORTED_PAGE: &str = "019b1000-0000-7000-8000-000000000006";
+        const UNSORTED_PAGE: &str = "019b1000-0000-7000-8000-000000000007";
         let persistent_context = BoundModuleContext {
             actor: nodex_core_contracts::Actor::Service {
                 kind: nodex_core_contracts::ServiceKind::Maintenance,
@@ -1628,28 +1630,31 @@ mod tests {
                 Ok(())
             })
             .expect("exhaust create rank space");
-        let mut rebalance_request = create_request;
-        rebalance_request.operation_id = "lifecycle:create-page-rebalanced".to_owned();
-        let LibraryIntent::ApplyPageLifecycle { mutation } = &mut rebalance_request.intent else {
-            panic!("Page lifecycle create request");
+        let create_next_page = |next_page_id: &str, next_title: &str| {
+            let mut request = create_request.clone();
+            request.operation_id = format!("lifecycle:create:{}", next_title.to_lowercase());
+            let LibraryIntent::ApplyPageLifecycle { mutation } = &mut request.intent else {
+                panic!("Page lifecycle create request");
+            };
+            let LibraryPageLifecycleMutation::CreatePage {
+                page_id,
+                title,
+                new_tag_options,
+                expected_tags_property_revision,
+                ..
+            } = mutation.as_mut()
+            else {
+                panic!("Create Page mutation");
+            };
+            *page_id = next_page_id.to_owned();
+            *title = next_title.to_owned();
+            new_tag_options.clear();
+            *expected_tags_property_revision = 2;
+            module
+                .apply(&persistent_context, request)
+                .expect("create the next Page")
         };
-        let LibraryPageLifecycleMutation::CreatePage {
-            page_id,
-            title,
-            new_tag_options,
-            expected_tags_property_revision,
-            ..
-        } = mutation.as_mut()
-        else {
-            panic!("Create Page mutation");
-        };
-        *page_id = REBALANCED_PAGE.to_owned();
-        *title = "Rebalanced lifecycle".to_owned();
-        new_tag_options.clear();
-        *expected_tags_property_revision = 2;
-        let rebalanced = module
-            .apply(&persistent_context, rebalance_request)
-            .expect("create Page through rank rebalance");
+        let rebalanced = create_next_page(REBALANCED_PAGE, "Rebalanced lifecycle");
         let rebalance_commit = kernel
             .readers()
             .read_default(|connection| {
@@ -1675,33 +1680,77 @@ mod tests {
         assert_eq!(row.page_id, REBALANCED_PAGE);
         assert_eq!(row.position_order, Some(1));
         let database = DatabaseModule::new("profile-1", "library-1", &kernel);
-        let snapshot = database
-            .read(
-                &persistent_context,
-                ModuleReadRequest {
-                    contract_version: DATABASE_CONTRACT_VERSION,
-                    read: DatabaseRead::ViewWindow {
-                        search_query: None,
-                        target: DatabaseViewReadTarget::View {
-                            view_id: VIEW.to_owned(),
+        let view_page_ids = || {
+            let snapshot = database
+                .read(
+                    &persistent_context,
+                    ModuleReadRequest {
+                        contract_version: DATABASE_CONTRACT_VERSION,
+                        read: DatabaseRead::ViewWindow {
+                            search_query: None,
+                            target: DatabaseViewReadTarget::View {
+                                view_id: VIEW.to_owned(),
+                            },
+                            window: Default::default(),
+                            group_scope: None,
                         },
-                        window: Default::default(),
-                        group_scope: None,
                     },
-                },
-            )
-            .expect("read canonical order after bounded rank repair");
-        let DatabaseReadValue::ViewWindow { value: window } = snapshot.value else {
-            panic!("View window");
-        };
-        assert_eq!(
+                )
+                .expect("read canonical View order");
+            let DatabaseReadValue::ViewWindow { value: window } = snapshot.value else {
+                panic!("View window");
+            };
             window
                 .rows
                 .items
-                .iter()
-                .map(|row| row.page_id.as_str())
-                .collect::<Vec<_>>(),
-            [PAGE, REBALANCED_PAGE]
+                .into_iter()
+                .map(|row| row.page_id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(view_page_ids(), [PAGE, REBALANCED_PAGE]);
+
+        // The default View is a Board whose rules anyone may save for everyone, like any other View.
+        let save_board_rules = |sorts: &'static str, property_filters: &'static str| {
+            kernel
+                .writer()
+                .call(move |connection| {
+                    connection.execute(
+                        "UPDATE database_views SET layout = 'board', config_json = json_set( \
+                             config_json, '$.rules.sorts', json(?2), \
+                             '$.rules.propertyFilters', json(?3)) \
+                         WHERE id = ?1",
+                        params![VIEW, sorts, property_filters],
+                    )?;
+                    Ok(())
+                })
+                .expect("save default Board rules");
+        };
+        save_board_rules(
+            r#"[{"field":{"kind":"title"},"direction":"desc","nulls":"last"}]"#,
+            r#"[{"filterId":"filter:tags","clause":{"kind":"clause","propertyId":"tags","operator":"multi_select_contains","value":"o_CCCCCCCC"}}]"#,
+        );
+        create_next_page(SORTED_PAGE, "Sorted lifecycle");
+        assert_eq!(view_page_ids(), [SORTED_PAGE, REBALANCED_PAGE, PAGE]);
+
+        // Clearing the last sort is manual order again, so the new row needs no View read.
+        save_board_rules("[]", "[]");
+        let unsorted = create_next_page(UNSORTED_PAGE, "Unsorted lifecycle");
+        let unsorted_commit = kernel
+            .readers()
+            .read_default(|connection| {
+                local_commit::read_manifest(connection, unsorted.committed.commit_seq)
+            })
+            .expect("unsorted Page create CommitManifest");
+        assert!(unsorted_commit.projection_effects.iter().any(|effect| {
+            matches!(
+                &effect.patch,
+                Some(LocalProjectionPatch::DatabaseRowUpsert { row, .. })
+                    if row.page_id == UNSORTED_PAGE && row.position_order == Some(3)
+            )
+        }));
+        assert_eq!(
+            view_page_ids(),
+            [PAGE, REBALANCED_PAGE, SORTED_PAGE, UNSORTED_PAGE]
         );
         let LibraryReadValue::PageContent { value } = module
             .read(

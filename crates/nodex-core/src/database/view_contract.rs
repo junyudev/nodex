@@ -490,6 +490,7 @@ pub(crate) fn filter_value_is_empty(
     }
 }
 
+#[cfg(test)]
 pub(super) fn decode_definition_value(value: Value) -> Result<DatabaseViewDefinition, String> {
     serde_json::from_value::<StoredViewDefinition>(value)
         .map_err(|_| "Database View definition is invalid".to_owned())?
@@ -519,23 +520,21 @@ pub(crate) fn fractional_order_direction(
 pub(crate) fn is_exact_primary_view_definition(definition: &DatabaseViewDefinition) -> bool {
     let has_empty_filter =
         definition.rules.property_filters.is_empty() && definition.rules.advanced_filter.is_none();
-    let has_manual_sort = matches!(
-        definition.rules.sorts.as_slice(),
-        [rule]
-            if rule.field == DatabaseViewSortField::Manual
+    // Clearing the last sort leaves an empty tuple, which is the same manual order.
+    let has_manual_sort = match definition.rules.sorts.as_slice() {
+        [] => true,
+        [rule] => {
+            rule.field == DatabaseViewSortField::Manual
                 && rule.direction == DatabaseViewSortDirection::Asc
                 && rule.nulls == DatabaseViewNullOrder::Last
-    );
+        }
+        _ => false,
+    };
     let has_status_group = definition.presentation.group.as_ref()
         == Some(&DatabaseViewGroup {
             property_id: "status".to_owned(),
         });
     has_empty_filter && has_manual_sort && has_status_group
-}
-
-pub(crate) fn is_exact_primary_view_config(config: &Value) -> bool {
-    decode_definition_value(config.clone())
-        .is_ok_and(|definition| is_exact_primary_view_definition(&definition))
 }
 
 #[cfg(test)]

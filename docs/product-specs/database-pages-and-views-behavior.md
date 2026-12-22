@@ -912,6 +912,9 @@ metadata only when that same submit introduces the option; an existing option's
 identity is never re-resolved from its label. Submit creates Page identity,
 title, body, membership, any new options, values, and View placement atomically.
 A failed submission keeps the complete draft and exact selected identities.
+The rules saved on a View never refuse a new Page. It takes the requested place
+in the View's manual order, and the View's own filters, sorts, and grouping
+decide where it shows and whether it shows at all.
 
 Closing a modified draft provides short-lived reversible recovery using only
 serializable authored data. Live editors, Y.Docs, DOM nodes, and authority

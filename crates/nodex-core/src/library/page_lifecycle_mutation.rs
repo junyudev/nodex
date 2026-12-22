@@ -731,7 +731,7 @@ fn read_create_source(
 ) -> Result<CreateSource, StoreError> {
     let row = connection
         .query_row(
-            "SELECT source.home_database_block_id, view.id, view.config_json, view.layout \
+            "SELECT source.home_database_block_id, view.id, view.config_json \
              FROM data_sources source \
              JOIN database_containers container ON container.block_id = source.home_database_block_id \
                AND container.library_id = source.library_id AND container.lifecycle = 'active' \
@@ -745,24 +745,15 @@ fn read_create_source(
                     row.get::<_, String>(0)?,
                     row.get::<_, String>(1)?,
                     row.get::<_, String>(2)?,
-                    row.get::<_, String>(3)?,
                 ))
             },
         )
         .optional()?;
-    let Some((database_id, view_id, config_json, layout)) = row else {
+    let Some((database_id, view_id, config_json)) = row else {
         return Err(invalid("Data Source or its default View is unavailable"));
     };
     let view_config = serde_json::from_str(&config_json)
         .map_err(|_| corrupt("Default View config is invalid JSON"))?;
-    if layout == "board"
-        && !database::is_exact_primary_view_config(&view_config)
-        && database::property_semantics::source_tracks_work(connection, data_source_id)?
-    {
-        return Err(invalid(
-            "Default Board cannot provide exact primary View placement",
-        ));
-    }
     Ok(CreateSource {
         database_id,
         view_id,
@@ -3430,105 +3421,9 @@ fn corrupt(message: &str) -> StoreError {
 mod tests {
     use std::collections::BTreeMap;
 
-    use rusqlite::Connection;
     use serde_json::{Value, json};
 
-    use crate::infrastructure::sqlite::StoreErrorCode;
-
-    use super::{
-        CreateProperty, LibraryPageWorkflowStatus, read_create_source, validate_create_values,
-    };
-
-    fn exact_primary_view_config() -> Value {
-        json!({
-            "schemaKey": "nodex.database-view",
-            "schemaVersion": 6,
-            "rules": {
-                "propertyFilters": [],
-                "advancedFilter": null,
-                "sorts": [{
-                    "field": { "kind": "manual" },
-                    "direction": "asc",
-                    "nulls": "last"
-                }]
-            },
-            "presentation": {
-                "group": { "propertyId": "status" },
-                "subgroup": null,
-                "groupDirection": "asc",
-                "completion": { "range": "all", "orderByRecency": false },
-                "hierarchy": { "showSubPages": true, "nestedSubPages": false },
-                "display": { "fields": [], "showEmptyGroups": false }
-            }
-        })
-    }
-
-    #[test]
-    fn create_source_rejects_inexact_default_board_configs() {
-        let connection = Connection::open_in_memory().expect("in-memory Database");
-        connection
-            .execute_batch(
-                "CREATE TABLE data_sources( \
-                   id TEXT NOT NULL, library_id TEXT NOT NULL, lifecycle TEXT NOT NULL, \
-                   home_database_block_id TEXT NOT NULL); \
-                 CREATE TABLE database_containers( \
-                   block_id TEXT NOT NULL, library_id TEXT NOT NULL, lifecycle TEXT NOT NULL, \
-                   default_view_id TEXT); \
-                 CREATE TABLE database_views( \
-                   id TEXT NOT NULL, database_block_id TEXT NOT NULL, data_source_id TEXT NOT NULL, \
-                   lifecycle TEXT NOT NULL, layout TEXT NOT NULL, config_json TEXT NOT NULL); \
-                 CREATE TABLE data_source_properties(data_source_id TEXT, id TEXT, lifecycle TEXT); \
-                 INSERT INTO data_source_properties VALUES ('source-1', 'status', 'active'); \
-                 INSERT INTO data_sources VALUES \
-                   ('source-1', 'library-1', 'active', 'database-1'); \
-                 INSERT INTO database_containers VALUES \
-                   ('database-1', 'library-1', 'active', 'view-1'); \
-                 INSERT INTO database_views VALUES \
-                   ('view-1', 'database-1', 'source-1', 'active', 'board', '{}');",
-            )
-            .expect("seed default View authority");
-        let set_config = |config: &Value| {
-            connection
-                .execute(
-                    "UPDATE database_views SET config_json = ?1 WHERE id = 'view-1'",
-                    [config.to_string()],
-                )
-                .expect("set View config");
-        };
-
-        let exact = exact_primary_view_config();
-        set_config(&exact);
-        read_create_source(&connection, "library-1", "source-1")
-            .expect("exact primary View source");
-
-        let mut filtered = exact.clone();
-        filtered["filter"] = json!({
-            "kind": "clause",
-            "propertyId": "status",
-            "operator": "equals",
-            "value": "triage"
-        });
-        let mut sorted = exact.clone();
-        sorted["presentation"]["sort"] = json!([{
-            "field": { "kind": "title" },
-            "direction": "asc",
-            "nulls": "last"
-        }]);
-        let mut custom_group = exact;
-        custom_group["presentation"]["group"] = json!({ "propertyId": "priority" });
-
-        for (label, config) in [
-            ("filtered", filtered),
-            ("custom sorted", sorted),
-            ("custom grouped", custom_group),
-        ] {
-            set_config(&config);
-            let error = read_create_source(&connection, "library-1", "source-1")
-                .err()
-                .expect(label);
-            assert_eq!(error.code, StoreErrorCode::InvalidInput, "{label}");
-        }
-    }
+    use super::{CreateProperty, LibraryPageWorkflowStatus, validate_create_values};
 
     #[test]
     fn create_values_follow_the_active_sparse_schema() {
