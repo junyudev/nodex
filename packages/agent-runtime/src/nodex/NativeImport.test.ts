@@ -18,8 +18,11 @@ import {
   ThreadId,
 } from "@nodex/runtime-contracts";
 import type { ThreadItemEntry } from "@nodex/codex-app-server-protocol/v2";
-import type { CodexNativeInteraction } from "@nodex/provider-core/server/nativeInteraction";
-import type * as Adapter from "@nodex/provider-core/server/ProviderAdapter";
+import {
+  CODEX_RESPONSE_TOO_LARGE,
+  type CodexNativeInteraction,
+} from "@nodex/provider-core/server/nativeInteraction";
+import * as Adapter from "@nodex/provider-core/server/ProviderAdapter";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as ServerConfig from "../config.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
@@ -189,6 +192,8 @@ const fixture = (
     userEntry?: ThreadItemEntry;
     assistantEntry?: ThreadItemEntry;
     deniedImagePath?: string;
+    /** Replaces the two-step history with one whose replies cannot exceed `replyBytes`. */
+    history?: { readonly entries: readonly ThreadItemEntry[]; readonly replyBytes: number };
   } = {},
 ) => {
   const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
@@ -216,6 +221,39 @@ const fixture = (
           nextCursor: null,
           activeRealtimeSessionAtPageStart: null,
         });
+      if (options.history && method !== "thread/timeline/list") {
+        const { entries, replyBytes } = options.history;
+        const start = params.cursor ? Number(params.cursor) : 0;
+        if (failSecondPage && start > 0) return Effect.fail(new Error("Source disconnected"));
+        const limit = Number(params.limit);
+        const rows =
+          params.sortDirection === "desc"
+            ? entries.slice(-limit)
+            : entries.slice(start, start + limit);
+        const end = start + rows.length;
+        const reply = {
+          data:
+            method === "thread/items/list"
+              ? rows
+              : rows.map((row) => ({
+                  id: row.turnId,
+                  status: "completed",
+                  items: params.itemsView === "full" ? [row.item] : [],
+                  startedAt: 1_700_000_000,
+                  completedAt: 1_700_000_001,
+                })),
+          nextCursor: end < entries.length ? String(end) : null,
+        };
+        return JSON.stringify(reply).length <= replyBytes
+          ? Effect.succeed(reply)
+          : Effect.fail(
+              new Adapter.ProviderAdapterProtocolError({
+                driver: ProviderDriverKind.make("codex"),
+                detail: `Native interaction ${method} failed`,
+                reason: CODEX_RESPONSE_TOO_LARGE,
+              }),
+            );
+      }
       if (method === "thread/turns/list" && params.sortDirection === "desc")
         return Effect.succeed({
           data: [
@@ -245,6 +283,8 @@ const fixture = (
           nextCursor: null,
         });
       if (method !== "thread/items/list") return Effect.die(`Unexpected source mutation ${method}`);
+      if (params.sortDirection === "desc")
+        return Effect.succeed({ data: [sourceAssistant], nextCursor: null });
       if (params.cursor === null)
         return Effect.succeed({
           data: [sourceUser, ...(options.tool ? [options.tool] : [])],
@@ -451,6 +491,98 @@ it.effect("copies legacy history through bounded Turn pages", () =>
     assert.isFalse(source.calls.some(({ method }) => method === "thread/items/list"));
   }).pipe(Effect.provide(layer)),
 );
+
+const pictureEntry = (index: number, bytes: number): ThreadItemEntry => ({
+  ...user,
+  turnId: `turn:picture-${index}`,
+  item: {
+    type: "userMessage",
+    id: `picture-${index}`,
+    clientId: null,
+    content: [
+      { type: "text", text: `Picture ${index}`, text_elements: [] },
+      {
+        type: "image",
+        url: `data:image/png;base64,${Buffer.alloc(bytes, index + 1).toString("base64")}`,
+      },
+    ],
+  },
+});
+
+for (const legacy of [false, true])
+  it.effect(
+    `copies ${legacy ? "legacy" : "paginated"} history whose steps outgrow one reply, resuming between pages`,
+    () =>
+      Effect.gen(function* () {
+        const pictures = Array.from({ length: 6 }, (_, index) => pictureEntry(index, 2_500_000));
+        const output: ThreadItemEntry = {
+          ...user,
+          turnId: "turn:output",
+          item: {
+            type: "commandExecution",
+            id: "output",
+            pluginId: null,
+            scriptPath: null,
+            command: "make",
+            cwd: process.cwd(),
+            processId: null,
+            source: "agent",
+            status: "completed",
+            commandActions: [],
+            aggregatedOutput: "x".repeat(9 * 1024 * 1024),
+            exitCode: 0,
+            durationMs: 1,
+          },
+        };
+        const source = fixture({
+          legacy,
+          failSecondPage: true,
+          history: { entries: [...pictures, output], replyBytes: 12 * 1024 * 1024 },
+        });
+        const target = input(`large-${legacy}`);
+        const store = yield* ProjectionStoreV2;
+        const first = yield* source.makeImport;
+        assert.equal((yield* first(target).pipe(Effect.result))._tag, "Failure");
+        const partial = yield* store.getThreadProjection(target.threadId);
+        assert.isAbove(partial.messages.length, 0);
+        assert.isBelow(partial.messages.length, pictures.length);
+
+        source.recover();
+        yield* (yield* source.makeImport)(target);
+        const copied = yield* store.getThreadProjection(target.threadId);
+        assert.deepEqual(
+          copied.messages.map((message) => [
+            message.text,
+            message.attachments.map((attachment) => attachment.sizeBytes),
+          ]),
+          pictures.map((_, index) => [`Picture ${index}`, [2_500_000]]),
+        );
+        assert.lengthOf(copied.turnItems, pictures.length + 1);
+        assert.isNull(copied.thread.executionHandoff);
+      }).pipe(Effect.provide(layer)),
+  );
+
+for (const [part, bytes, replyBytes, message] of [
+  [
+    "step",
+    2_000_000,
+    1_000_000,
+    "One step of this conversation is larger than 32 MB and cannot be imported.",
+  ],
+  [
+    "picture",
+    10 * 1024 * 1024 + 1,
+    32 * 1024 * 1024,
+    "An image in this conversation is larger than 10 MB and cannot be imported.",
+  ],
+] as const)
+  it.effect(`names the ${part} that is too large to import`, () =>
+    Effect.gen(function* () {
+      const source = fixture({ history: { entries: [pictureEntry(0, bytes)], replyBytes } });
+      const importThread = yield* source.makeImport;
+      assert.equal((yield* importThread(input(part)).pipe(Effect.flip)).message, message);
+    }).pipe(Effect.provide(layer)),
+  );
 
 it.effect("deletes an incomplete import through the normal conversation lifecycle", () =>
   Effect.gen(function* () {

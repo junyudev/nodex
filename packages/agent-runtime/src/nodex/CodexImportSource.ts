@@ -1,5 +1,4 @@
 import { nativeHistoryItems } from "./NativeHistoryItems.ts";
-import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
 import * as nodePath from "node:path";
 import type {
@@ -7,7 +6,11 @@ import type {
   InlineThreadTurnsListResponse,
 } from "@nodex/codex-app-server-protocol/inline-history";
 import type { ThreadTimelineListResponse } from "@nodex/codex-app-server-protocol/v2";
-import type { CodexNativeInteraction } from "@nodex/provider-core/server/nativeInteraction";
+import {
+  isCodexResponseTooLarge,
+  type CodexNativeInteraction,
+} from "@nodex/provider-core/server/nativeInteraction";
+import type { ProviderAdapterV2Error } from "@nodex/provider-core/server/ProviderAdapter";
 import { EventId, NARROWEST_RUNTIME_MODE, ProviderSessionId } from "@nodex/runtime-contracts";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
@@ -19,6 +22,34 @@ import { isAgentRuntimeCodexThreadSource } from "./CodexThreadSource.ts";
 import type { NativeImportInput } from "./NativeImport.ts";
 import type { NativeImportBoundary } from "./NativeImportSource.ts";
 const fail = (message: string) => Effect.fail(new Error(message));
+
+/**
+ * Codex sizes a page by count, but one reply holds at most 32 MB, which a few pictures can fill.
+ * The reader asks for fewer entries until they fit, and for more again once pages are small.
+ */
+const historyPageReader = (maximum: number) => {
+  let limit = maximum;
+  return Effect.fnUntraced(function* <A>(
+    read: (limit: number) => Effect.Effect<A, ProviderAdapterV2Error>,
+  ) {
+    let shrunk = false;
+    while (true) {
+      const page = yield* read(limit).pipe(
+        Effect.catchIf(isCodexResponseTooLarge, () => Effect.succeed(null)),
+      );
+      if (page !== null) {
+        if (!shrunk) limit = Math.min(maximum, limit * 2);
+        return page;
+      }
+      if (limit === 1)
+        return yield* fail(
+          "One step of this conversation is larger than 32 MB and cannot be imported.",
+        );
+      limit = Math.floor(limit / 2);
+      shrunk = true;
+    }
+  });
+};
 
 export class NativeImportSourceBusyError extends Schema.TaggedError<NativeImportSourceBusyError>()(
   "NativeImportSourceBusyError",
@@ -70,6 +101,8 @@ export const openCodexImportSource = Effect.fn("CodexImportSource.open")(functio
   const native = session.codexNative;
   if (!native) return yield* fail("The Codex Agent does not expose native import capabilities.");
   yield* native.initialize;
+  const readTurns = historyPageReader(20);
+  const readItems = historyPageReader(50);
   return {
     capture: Effect.fn("CodexImportSource.capture")(function* () {
       const source = (yield* native.request("thread/read", {
@@ -91,26 +124,38 @@ export const openCodexImportSource = Effect.fn("CodexImportSource.open")(functio
           reason: "active_source_busy",
           message: "This Native conversation is still running. Continue after it finishes.",
         });
-      if (source.historyMode === "paginated")
-        yield* assertOrdinaryHistory(native, input.sourceNativeThreadId);
-      const latest = yield* native.request("thread/turns/list", {
-        threadId: input.sourceNativeThreadId,
-        limit: 1,
-        sortDirection: "desc",
-        itemsView: "full",
-      });
-      const turn = latest.data[0];
+      const paginated = source.historyMode === "paginated";
+      if (paginated) yield* assertOrdinaryHistory(native, input.sourceNativeThreadId);
+      const latestTurns = yield* historyPageReader(1)((limit) =>
+        native.request("thread/turns/list", {
+          threadId: input.sourceNativeThreadId,
+          limit,
+          sortDirection: "desc",
+          itemsView: paginated ? "notLoaded" : "full",
+        }),
+      );
+      const turn = latestTurns.data[0];
       if (!input.sideChatCapture && turn?.status === "inProgress")
         return yield* new NativeImportSourceBusyError({
           reason: "active_source_busy",
           message: "This Native conversation is still running. Continue after it finishes.",
         });
-      const boundary = turn?.items.at(-1);
+      // One item bounds a paginated history, however much its latest turn holds.
+      const latestItems = paginated
+        ? yield* historyPageReader(1)((limit) =>
+            native.request("thread/items/list", {
+              threadId: input.sourceNativeThreadId,
+              limit,
+              sortDirection: "desc",
+            }),
+          )
+        : { data: nativeHistoryItems(latestTurns, "legacy").slice(-1) };
+      const boundary = latestItems.data[0];
       if (turn && !boundary)
         return yield* fail("Codex could not read the latest turn of this conversation.");
       return {
-        boundaryItemId: boundary?.id ?? null,
-        boundaryTurnId: turn?.id ?? null,
+        boundaryItemId: boundary?.item.id ?? null,
+        boundaryTurnId: boundary?.turnId ?? null,
         historyMode: source.historyMode,
         sourceCwd: source.cwd,
         sourceRevision: null,
@@ -124,19 +169,23 @@ export const openCodexImportSource = Effect.fn("CodexImportSource.open")(functio
         boundary.boundaryItemId === null
           ? { data: [], nextCursor: null, backwardsCursor: null }
           : boundary.historyMode === "legacy"
-            ? yield* native.request("thread/turns/list", {
-                threadId: input.sourceNativeThreadId,
-                cursor,
-                limit: 20,
-                sortDirection: "asc",
-                itemsView: "full",
-              })
-            : yield* native.request("thread/items/list", {
-                threadId: input.sourceNativeThreadId,
-                cursor,
-                limit: 50,
-                sortDirection: "asc",
-              });
+            ? yield* readTurns((limit) =>
+                native.request("thread/turns/list", {
+                  threadId: input.sourceNativeThreadId,
+                  cursor,
+                  limit,
+                  sortDirection: "asc",
+                  itemsView: "full",
+                }),
+              )
+            : yield* readItems((limit) =>
+                native.request("thread/items/list", {
+                  threadId: input.sourceNativeThreadId,
+                  cursor,
+                  limit,
+                  sortDirection: "asc",
+                }),
+              );
       const entries = nativeHistoryItems(
         nativePage,
         boundary.historyMode === "legacy" ? "legacy" : "paginated",
@@ -153,19 +202,16 @@ const assertOrdinaryHistory = Effect.fn("NativeImport.assertOrdinaryHistory")(fu
 ) {
   let cursor: string | null = null;
   const seen = new Set<string>();
+  const readTimeline = historyPageReader(100);
   do {
-    const page: ThreadTimelineListResponse = yield* native.request("thread/timeline/list", {
-      threadId,
-      cursor,
-      limit: 100,
-    });
+    const page: ThreadTimelineListResponse = yield* readTimeline((limit) =>
+      native.request("thread/timeline/list", { threadId, cursor, limit }),
+    );
     if (
       page.activeRealtimeSessionAtPageStart ||
       page.data.some((entry) => entry.type === "realtime")
     )
       return yield* fail("Voice conversations cannot yet be copied into Nodex.");
-    if (Buffer.byteLength(JSON.stringify(page), "utf8") > 8 * 1024 * 1024)
-      return yield* fail("Part of this conversation is too large to import.");
     if (page.nextCursor !== null && (page.nextCursor === cursor || seen.has(page.nextCursor)))
       return yield* fail("Codex import timeline repeated a continuation cursor.");
     cursor = page.nextCursor;

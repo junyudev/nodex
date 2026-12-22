@@ -52,8 +52,14 @@ The next message starts new work through the Runtime and its own native
 conversation. Earlier conversation context uses the same bounded portable handoff as changing
 Agent; hidden model state, prompt caches, active execution, queued work, pending approvals and
 authentication are not transferred. History capture does not replay tool calls or start a model
-request. An unsupported item or exceeded capture budget reports a failure rather than claiming
-that a partial import is complete.
+request. An unsupported item reports a failure rather than claiming that a partial import is
+complete.
+
+A conversation's length and the total size of its pictures never prevent import. The reader copies
+history in pages, asking Codex for fewer steps whenever a page would exceed the 32 MB one reply can
+carry, and each page is saved before the next is read. Only a single step (one item, or one Turn of
+a legacy Codex history) larger than that limit, or a picture in a user message larger than 10 MB,
+stops an import, and the failure names which.
 
 Readable user images, local images in assistant Markdown, image-view files, generated images
 and supported tool media are copied into Runtime-owned storage; audio is retained as a file

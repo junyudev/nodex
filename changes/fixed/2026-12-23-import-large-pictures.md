@@ -1,0 +1,1 @@
+Codex conversations with many large pictures can be imported. Before, a few pictures you had sent close together could stop the import with "Part of this conversation is too large to import"; now only a single picture over 10 MB or a single step over 32 MB does, and the message says which.

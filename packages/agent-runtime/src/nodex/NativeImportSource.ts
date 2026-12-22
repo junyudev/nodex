@@ -3,13 +3,14 @@ import type {
   ThreadItemEntry,
 } from "@nodex/codex-app-server-protocol/v2";
 import * as Effect from "effect/Effect";
-import { omitToolOutputImageData } from "@nodex/runtime-shared/toolOutput";
-import { NATIVE_IMPORT_HISTORY_PAGE_BYTES } from "./NativeImportLimits.ts";
-import { toolReadImagePath } from "@nodex/runtime-shared/filePreview";
 import { field } from "../orchestration-v2/unknownField.ts";
 import { createHash } from "node:crypto";
 
 import type { ImportedClaudeWorkflow } from "./ClaudeImportWorkflow.ts";
+
+/** Each page commits on its own, so its size bounds what an interrupted import repeats. */
+const FROZEN_PAGE_ENTRIES = 25;
+const FROZEN_PAGE_BYTES = 8 * 1024 * 1024;
 
 export type NativeImportHistoryEntry = ThreadItemEntry & {
   readonly workflow?: ImportedClaudeWorkflow;
@@ -28,43 +29,6 @@ export function nativeReadPath(item: ThreadItemEntry["item"]): string | undefine
   if (item.type !== "dynamicToolCall" || item.tool !== "Read") return undefined;
   const value = field(item.arguments, "path") ?? field(item.arguments, "file_path");
   return typeof value === "string" ? value.trim() : undefined;
-}
-
-/** Tool images use the same byte limits as live results, separately from the history text budget. */
-export function nativeHistoryPageBytes(
-  entries: readonly NativeImportHistoryEntry[],
-  includeToolImages: boolean,
-): number {
-  const metadata = includeToolImages
-    ? entries
-    : entries.map((entry) => {
-        const { item } = entry;
-        if (item.type === "imageGeneration" && "result" in item)
-          return { ...entry, item: { ...item, result: "" } };
-        if (item.type === "imageView" && item.path.startsWith("data:image/"))
-          return { ...entry, item: { ...item, path: "" } };
-        if (item.type === "dynamicToolCall" && toolReadImagePath(nativeReadPath(item)))
-          return {
-            ...entry,
-            item: {
-              ...item,
-              contentItems: item.contentItems?.map((block) =>
-                block.type === "inputImage" && block.imageUrl.startsWith("data:image/")
-                  ? { ...block, imageUrl: "" }
-                  : block,
-              ),
-            },
-          };
-        if (item.type !== "mcpToolCall" || item.result === null) return entry;
-        return {
-          ...entry,
-          item: {
-            ...item,
-            result: { ...item.result, content: omitToolOutputImageData(item.result.content) },
-          },
-        };
-      });
-  return Buffer.byteLength(JSON.stringify(metadata), "utf8");
 }
 
 /** A restarted reader can continue only when the captured prefix is unchanged. */
@@ -110,10 +74,13 @@ export function frozenNativeImportSource(
           const start = after + 1;
           const data: NativeImportHistoryEntry[] = [];
           let bytes = 0;
-          for (const entry of entries.slice(start, Math.min(start + 25, end + 1))) {
-            const size = nativeHistoryPageBytes([entry], true);
-            // Give a large image-bearing step its own transaction.
-            if (data.length > 0 && bytes + size > NATIVE_IMPORT_HISTORY_PAGE_BYTES) break;
+          for (const entry of entries.slice(
+            start,
+            Math.min(start + FROZEN_PAGE_ENTRIES, end + 1),
+          )) {
+            const size = Buffer.byteLength(JSON.stringify(entry), "utf8");
+            // A step larger than a page is a page of its own.
+            if (data.length > 0 && bytes + size > FROZEN_PAGE_BYTES) break;
             data.push(entry);
             bytes += size;
           }

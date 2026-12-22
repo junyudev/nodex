@@ -47,7 +47,6 @@ import * as Option from "effect/Option";
 import { field } from "../orchestration-v2/unknownField.ts";
 import { importHistoryEvents, importIdentity } from "./NativeImportHistory.ts";
 import {
-  nativeHistoryPageBytes,
   nativeReadPath,
   type NativeImportBoundary,
   type NativeImportHistoryEntry,
@@ -60,7 +59,6 @@ import { importClaudeWorkflowProjection } from "./NativeImportWorkflowProjection
 import {
   AGENT_RUNTIME_NATIVE_IMPORT_MAX_TIMEOUT_MS,
   NATIVE_THREAD_IMPORT_OPERATION_PREFIX,
-  NATIVE_IMPORT_HISTORY_PAGE_BYTES,
 } from "./NativeImportLimits.ts";
 
 const NativeSessionId = Schema.String.check(Schema.isUUID());
@@ -323,8 +321,6 @@ export const make = Effect.fn("NativeImport.make")(function* (
       if (page.nextCursor !== null && (page.nextCursor === cursor || seen.has(page.nextCursor)))
         return yield* fail("Import history repeated a continuation cursor.");
       if (page.nextCursor !== null) seen.add(page.nextCursor);
-      if (nativeHistoryPageBytes(page.data, false) > NATIVE_IMPORT_HISTORY_PAGE_BYTES)
-        return yield* fail("Part of this conversation is too large to import.");
       let events: OrchestrationV2DomainEvent[] = [];
       const writes: (
         | { readonly events: readonly OrchestrationV2DomainEvent[] }
@@ -532,6 +528,8 @@ const persistAdditionalMedia = Effect.fn("NativeImport.persistMedia")(function* 
 }, Effect.scoped);
 
 const IMPORTED_IMAGE_BYTES = 10 * 1024 * 1024;
+const IMAGE_TOO_LARGE =
+  "An image in this conversation is larger than 10 MB and cannot be imported.";
 
 const persistImages = Effect.fn("NativeImport.persistImages")(function* (
   input: Input,
@@ -557,11 +555,13 @@ const persistImages = Effect.fn("NativeImport.persistImages")(function* (
   for (const part of content) {
     if (part.type === "image" && "url" in part && part.url.startsWith("data:image/")) {
       const mimeType = part.url.slice(5, part.url.indexOf(";"));
+      const sizeBytes = Buffer.from(part.url.slice(part.url.indexOf(",") + 1), "base64").byteLength;
+      if (sizeBytes > IMPORTED_IMAGE_BYTES) return yield* fail(IMAGE_TOO_LARGE);
       images.push({
         type: "image",
         name: `image-${images.length + 1}`,
         mimeType,
-        sizeBytes: Buffer.from(part.url.slice(part.url.indexOf(",") + 1), "base64").byteLength,
+        sizeBytes,
         dataUrl: part.url,
       });
       continue;
@@ -597,9 +597,7 @@ const persistImages = Effect.fn("NativeImport.persistImages")(function* (
     if (assistantImages && info !== null && info.type !== "File") continue;
     if (info !== null && info.size > IMPORTED_IMAGE_BYTES) {
       if (assistantImages) continue;
-      return yield* fail(
-        "An image in this conversation is larger than 10 MB and cannot be imported.",
-      );
+      return yield* fail(IMAGE_TOO_LARGE);
     }
     const bytes =
       info === null
@@ -629,7 +627,7 @@ const persistImages = Effect.fn("NativeImport.persistImages")(function* (
       if (assistantImages) continue;
       return yield* fail(
         bytes.byteLength > IMPORTED_IMAGE_BYTES
-          ? "An image in this conversation is larger than 10 MB and cannot be imported."
+          ? IMAGE_TOO_LARGE
           : "An image in this conversation uses a format Nodex cannot import.",
       );
     }
