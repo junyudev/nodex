@@ -6,6 +6,10 @@ import type { TurnItemsView } from "./TurnItemsView";
 
 export type ThreadTurnsListParams = { threadId: string,
 /**
+ * Replace inline images in paginated turn summaries with references. Defaults to false.
+ */
+deferImages?: boolean,
+/**
  * Opaque cursor to pass to the next call to continue after the last turn.
  */
 cursor?: string | null,

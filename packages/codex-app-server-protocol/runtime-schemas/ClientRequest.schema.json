@@ -171,6 +171,16 @@
       "description": "A path that is guaranteed to be absolute and normalized (though it is not guaranteed to be canonicalized or exist on the filesystem).\n\nIMPORTANT: When deserializing an `AbsolutePathBuf`, a base path must be set using [AbsolutePathBufGuard::new]. If no base path is set, the deserialization will fail unless the path being deserialized is already absolute.",
       "type": "string"
     },
+    "definitions__v2__AccountSessionsAddParams": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "properties": {
+        "switchToAddedAccount": {
+          "type": "boolean"
+        }
+      },
+      "title": "AccountSessionsAddParams",
+      "type": "object"
+    },
     "definitions__v2__AccountSessionsListParams": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "properties": {
@@ -193,7 +203,7 @@
           "type": "boolean"
         },
         "sessionId": {
-          "description": "Opaque active-login identifier returned by accountSession/list.",
+          "description": "Opaque saved-login identifier returned by accountSession/list.",
           "type": "string"
         }
       },
@@ -6385,6 +6395,41 @@
       ],
       "type": "string"
     },
+    "definitions__v2__ThreadImageReadParams": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "properties": {
+        "index": {
+          "description": "Image position within user content. Generated images use zero.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "itemId": {
+          "type": "string"
+        },
+        "sourceKey": {
+          "description": "Identifies the expected image in this saved item.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "threadId": {
+          "type": "string"
+        },
+        "turnId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "index",
+        "itemId",
+        "threadId",
+        "turnId"
+      ],
+      "title": "ThreadImageReadParams",
+      "type": "object"
+    },
     "definitions__v2__ThreadIncrementElicitationParams": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "description": "Parameters for `thread/increment_elicitation`.",
@@ -6482,6 +6527,10 @@
           ],
           "description": "Opaque continuation cursor or an exclusive item anchor in the requested visible turn. An item anchor requires a non-empty `turnId`; ascending (the default) returns items after it, and descending returns items before it. Continue with the returned string cursor."
         },
+        "deferImages": {
+          "description": "Replace eligible inline images on this page with references. Defaults to false.",
+          "type": "boolean"
+        },
         "deferOutput": {
           "anyOf": [
             {
@@ -6534,6 +6583,21 @@
       "$schema": "http://json-schema.org/draft-07/schema#",
       "description": "EXPERIMENTAL - retrieve a bounded set of persisted items from one turn.",
       "properties": {
+        "deferImages": {
+          "description": "Replace eligible inline images with references. Defaults to false.",
+          "type": "boolean"
+        },
+        "deferOutput": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/definitions__v2__ThreadItemOutputDeferral"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Choose which saved outputs to omit. Leave unset to retrieve the full saved output."
+        },
         "itemIds": {
           "description": "Item IDs to retrieve. Supply 1 to 100 IDs.",
           "items": {
@@ -8558,6 +8622,10 @@
           ],
           "description": "Persisted thread history contract to use for this new thread."
         },
+        "isolatedDynamicTools": {
+          "description": "Start a fresh ephemeral thread without inherited instructions, MCP or built-in tools.",
+          "type": "boolean"
+        },
         "mockExperimentalField": {
           "description": "Test-only experimental field used to validate experimental gating and schema filtering behavior in a stable way.",
           "type": [
@@ -8731,6 +8799,10 @@
             "string",
             "null"
           ]
+        },
+        "deferImages": {
+          "description": "Replace inline images in paginated turn summaries with references. Defaults to false.",
+          "type": "boolean"
         },
         "itemsView": {
           "anyOf": [
@@ -9099,7 +9171,7 @@
           "additionalProperties": {
             "type": "string"
           },
-          "description": "Optional metadata to enrich Codex's ResponsesAPI turn metadata. Replaces unprotected client-provided entries when supplied; an empty map clears them.\n\nEntries are flattened into the JSON string sent as `client_metadata[\"x-codex-turn-metadata\"]` on ResponsesAPI HTTP and websocket requests.\n\nThey are not sent as top-level ResponsesAPI `client_metadata` keys, and reserved keys such as `session_id`, `thread_id`, `turn_id`, and `window_id` cannot be overridden.",
+          "description": "Optional metadata to enrich Codex's ResponsesAPI turn metadata. Replaces unprotected client-provided entries when supplied; an empty map clears them.\n\nOrdinary entries are flattened into the JSON string sent as `client_metadata[\"x-codex-turn-metadata\"]` on Responses API HTTP and WebSocket requests. Reserved keys such as `session_id`, `thread_id`, `turn_id`, and `window_id` cannot be overridden.\n\n`ws_request_header_oai_client_session` supplies client-session attribution when this request starts a turn. Core forwards it as a top-level `client_metadata` entry on eligible Responses API WebSocket requests. If both metadata maps supply the key, the patch value wins.",
           "type": [
             "object",
             "null"
@@ -9109,7 +9181,7 @@
           "additionalProperties": {
             "type": "string"
           },
-          "description": "Merge entries into the ResponsesAPI turn metadata without removing existing entries. Applied after `responsesapiClientMetadata` if both are provided; reserved keys remain protected.",
+          "description": "Merge entries into the ResponsesAPI turn metadata without removing existing entries. Applied after `responsesapiClientMetadata` if both are provided. The same reserved-key rules and turn-start session attribution exception apply.",
           "type": [
             "object",
             "null"
@@ -11359,6 +11431,30 @@
       "type": "object"
     },
     {
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/definitions__v2__RequestId"
+        },
+        "method": {
+          "enum": [
+            "thread/images/read"
+          ],
+          "title": "Thread/images/readRequestMethod",
+          "type": "string"
+        },
+        "params": {
+          "$ref": "#/definitions/definitions__v2__ThreadImageReadParams"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "title": "Thread/images/readRequest",
+      "type": "object"
+    },
+    {
       "description": "Assess a supplied tool call against an idle thread's history without executing it.",
       "properties": {
         "id": {
@@ -13471,6 +13567,30 @@
         "params"
       ],
       "title": "Account/login/cancelRequest",
+      "type": "object"
+    },
+    {
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/definitions__v2__RequestId"
+        },
+        "method": {
+          "enum": [
+            "accountSession/add"
+          ],
+          "title": "AccountSession/addRequestMethod",
+          "type": "string"
+        },
+        "params": {
+          "$ref": "#/definitions/definitions__v2__AccountSessionsAddParams"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "title": "AccountSession/addRequest",
       "type": "object"
     },
     {

@@ -1542,24 +1542,39 @@ export const ClientRequest__ThreadItemOutputDeferral = Schema.StructWithRest(
   [Schema.Record(Schema.String, CodexJsonExtension)],
 ).annotate({ identifier: "ClientRequest__ThreadItemOutputDeferral" });
 
-export type ClientRequest__ThreadItemsReadParams = {
-  readonly itemIds: ReadonlyArray<string>;
+export type ClientRequest__ThreadImageReadParams = {
+  readonly index: number;
+  readonly itemId: string;
+  readonly sourceKey?: string | null;
   readonly threadId: string;
   readonly turnId: string;
 } & { readonly [x: string]: CodexJsonExtension };
-export const ClientRequest__ThreadItemsReadParams = Schema.StructWithRest(
+export const ClientRequest__ThreadImageReadParams = Schema.StructWithRest(
   Schema.Struct({
-    itemIds: Schema.Array(Schema.String).annotate({
-      description: "Item IDs to retrieve. Supply 1 to 100 IDs.",
-    }),
+    index: Schema.Number.annotate({
+      description: "Image position within user content. Generated images use zero.",
+      format: "uint32",
+    })
+      .check(Schema.isInt().annotate({ expected: "an integer" }))
+      .check(
+        Schema.isGreaterThanOrEqualTo(0).annotate({
+          expected: "a value greater than or equal to 0",
+        }),
+      ),
+    itemId: Schema.String,
+    sourceKey: Schema.optionalKey(
+      Schema.Union([
+        Schema.String.annotate({
+          description: "Identifies the expected image in this saved item.",
+        }),
+        Schema.Null,
+      ]),
+    ),
     threadId: Schema.String,
     turnId: Schema.String,
   }),
   [Schema.Record(Schema.String, CodexJsonExtension)],
-).annotate({
-  description: "EXPERIMENTAL - retrieve a bounded set of persisted items from one turn.",
-  identifier: "ClientRequest__ThreadItemsReadParams",
-});
+).annotate({ identifier: "ClientRequest__ThreadImageReadParams" });
 
 export type ClientRequest__GuardianRootEvidenceMessage =
   | ({ readonly role: "user"; readonly text: string } & {
@@ -2738,6 +2753,14 @@ export const ClientRequest__CancelLoginAccountParams = Schema.StructWithRest(
   [Schema.Record(Schema.String, CodexJsonExtension)],
 ).annotate({ identifier: "ClientRequest__CancelLoginAccountParams" });
 
+export type ClientRequest__AccountSessionsAddParams = {
+  readonly switchToAddedAccount?: boolean;
+} & { readonly [x: string]: CodexJsonExtension };
+export const ClientRequest__AccountSessionsAddParams = Schema.StructWithRest(
+  Schema.Struct({ switchToAddedAccount: Schema.optionalKey(Schema.Boolean) }),
+  [Schema.Record(Schema.String, CodexJsonExtension)],
+).annotate({ identifier: "ClientRequest__AccountSessionsAddParams" });
+
 export type ClientRequest__AccountSessionsListParams = {
   readonly refreshWorkspaceMetadata?: boolean;
 } & { readonly [x: string]: CodexJsonExtension };
@@ -2763,7 +2786,7 @@ export const ClientRequest__AccountSessionsSwitchParams = Schema.StructWithRest(
       }),
     ),
     sessionId: Schema.String.annotate({
-      description: "Opaque active-login identifier returned by accountSession/list.",
+      description: "Opaque saved-login identifier returned by accountSession/list.",
     }),
   }),
   [Schema.Record(Schema.String, CodexJsonExtension)],
@@ -6210,6 +6233,22 @@ export const V2ConfigRequirementsReadResponse__OtelToolResultLogConfig = Schema.
   [Schema.Record(Schema.String, CodexJsonExtension)],
 ).annotate({ identifier: "V2ConfigRequirementsReadResponse__OtelToolResultLogConfig" });
 
+export type V2ConfigRequirementsReadResponse__WorkspaceAnnouncement = {
+  readonly buttonLabel?: string | null;
+  readonly id: string;
+  readonly message: string;
+  readonly title?: string | null;
+} & { readonly [x: string]: CodexJsonExtension };
+export const V2ConfigRequirementsReadResponse__WorkspaceAnnouncement = Schema.StructWithRest(
+  Schema.Struct({
+    buttonLabel: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+    id: Schema.String,
+    message: Schema.String,
+    title: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+  }),
+  [Schema.Record(Schema.String, CodexJsonExtension)],
+).annotate({ identifier: "V2ConfigRequirementsReadResponse__WorkspaceAnnouncement" });
+
 export type V2ConfigValueWriteParams__MergeStrategy = ClientRequest__MergeStrategy;
 export const V2ConfigValueWriteParams__MergeStrategy = ClientRequest__MergeStrategy;
 
@@ -8884,6 +8923,69 @@ export const V2ThreadItemsListResponse__ImageGenerationFailure =
 export type V2ThreadItemsListResponse__AbsolutePathBuf = ClientRequest__AbsolutePathBuf;
 export const V2ThreadItemsListResponse__AbsolutePathBuf = ClientRequest__AbsolutePathBuf;
 
+export type V2ThreadItemsListResponse__ThreadImageRef = {
+  readonly height?: number | null;
+  readonly index: number;
+  readonly itemId: string;
+  readonly sourceKey?: string | null;
+  readonly turnId: string;
+  readonly width?: number | null;
+} & { readonly [x: string]: CodexJsonExtension };
+export const V2ThreadItemsListResponse__ThreadImageRef = Schema.StructWithRest(
+  Schema.Struct({
+    height: Schema.optionalKey(
+      Schema.Union([
+        Schema.Number.annotate({ format: "uint32" })
+          .check(Schema.isInt().annotate({ expected: "an integer" }))
+          .check(
+            Schema.isGreaterThanOrEqualTo(0).annotate({
+              expected: "a value greater than or equal to 0",
+            }),
+          ),
+        Schema.Null,
+      ]),
+    ),
+    index: Schema.Number.annotate({
+      description: "Position in the full user content array, or zero for a generated image.",
+      format: "uint32",
+    })
+      .check(Schema.isInt().annotate({ expected: "an integer" }))
+      .check(
+        Schema.isGreaterThanOrEqualTo(0).annotate({
+          expected: "a value greater than or equal to 0",
+        }),
+      ),
+    itemId: Schema.String,
+    sourceKey: Schema.optionalKey(
+      Schema.Union([
+        Schema.String.annotate({
+          description: "Client message ID and zero-based image attachment position, if available.",
+        }),
+        Schema.Null,
+      ]),
+    ),
+    turnId: Schema.String,
+    width: Schema.optionalKey(
+      Schema.Union([
+        Schema.Number.annotate({ format: "uint32" })
+          .check(Schema.isInt().annotate({ expected: "an integer" }))
+          .check(
+            Schema.isGreaterThanOrEqualTo(0).annotate({
+              expected: "a value greater than or equal to 0",
+            }),
+          ),
+        Schema.Null,
+      ]),
+    ),
+  }),
+  [Schema.Record(Schema.String, CodexJsonExtension)],
+).annotate({ identifier: "V2ThreadItemsListResponse__ThreadImageRef" });
+
+export type V2ThreadItemsReadParams__ThreadItemOutputDeferral =
+  ClientRequest__ThreadItemOutputDeferral;
+export const V2ThreadItemsReadParams__ThreadItemOutputDeferral =
+  ClientRequest__ThreadItemOutputDeferral;
+
 export type V2ThreadItemsReadResponse__ByteRange = ClientRequest__ByteRange;
 export const V2ThreadItemsReadResponse__ByteRange = ClientRequest__ByteRange;
 
@@ -9003,6 +9105,9 @@ export const V2ThreadItemsReadResponse__ImageGenerationFailure =
 
 export type V2ThreadItemsReadResponse__AbsolutePathBuf = ClientRequest__AbsolutePathBuf;
 export const V2ThreadItemsReadResponse__AbsolutePathBuf = ClientRequest__AbsolutePathBuf;
+
+export type V2ThreadItemsReadResponse__ThreadImageRef = V2ThreadItemsListResponse__ThreadImageRef;
+export const V2ThreadItemsReadResponse__ThreadImageRef = V2ThreadItemsListResponse__ThreadImageRef;
 
 export type V2ThreadListParams__ThreadListCwdFilter = ClientRequest__ThreadListCwdFilter;
 export const V2ThreadListParams__ThreadListCwdFilter = ClientRequest__ThreadListCwdFilter;
@@ -9169,14 +9274,184 @@ export const V2ThreadListResponse__ThreadUnreadPosition = ServerNotification__Th
 export type V2ThreadMemoryModeSetParams__ThreadMemoryMode = ClientRequest__ThreadMemoryMode;
 export const V2ThreadMemoryModeSetParams__ThreadMemoryMode = ClientRequest__ThreadMemoryMode;
 
+export type V2ThreadMetadataListResponse__LegacyAppPathString = ClientRequest__LegacyAppPathString;
+export const V2ThreadMetadataListResponse__LegacyAppPathString = ClientRequest__LegacyAppPathString;
+
+export type V2ThreadMetadataListResponse__ThreadTurnMetadataResourceActivity =
+  | "read"
+  | "created"
+  | "updated";
+export const V2ThreadMetadataListResponse__ThreadTurnMetadataResourceActivity = Schema.Literals([
+  "read",
+  "created",
+  "updated",
+]).annotate({ identifier: "V2ThreadMetadataListResponse__ThreadTurnMetadataResourceActivity" });
+
+export type V2ThreadMetadataListResponse__SiteAutomation = {
+  readonly display_schedule?: string | null;
+  readonly id: string;
+  readonly is_enabled: boolean;
+  readonly next_run_times?: ReadonlyArray<string> | null;
+  readonly schedule: string;
+  readonly title: string;
+} & { readonly [x: string]: CodexJsonExtension };
+export const V2ThreadMetadataListResponse__SiteAutomation = Schema.StructWithRest(
+  Schema.Struct({
+    display_schedule: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+    id: Schema.String,
+    is_enabled: Schema.Boolean,
+    next_run_times: Schema.optionalKey(
+      Schema.Union([
+        Schema.Array(Schema.String).annotate({
+          description: "Only the first upcoming run is displayed.",
+        }),
+        Schema.Null,
+      ]),
+    ),
+    schedule: Schema.String,
+    title: Schema.String,
+  }),
+  [Schema.Record(Schema.String, CodexJsonExtension)],
+).annotate({
+  description:
+    "Display fields from a successfully created Sites schedule, in the original tool schema.",
+  identifier: "V2ThreadMetadataListResponse__SiteAutomation",
+});
+
+export type V2ThreadMetadataListResponse__SiteMcpConnection = { readonly [x: string]: Schema.Json };
+export const V2ThreadMetadataListResponse__SiteMcpConnection = Schema.Record(
+  Schema.String,
+  Schema.Json.annotate({ expected: "JSON value" }),
+).annotate({
+  description: "Presence alone matters. Connection details stay on the source item.",
+  identifier: "V2ThreadMetadataListResponse__SiteMcpConnection",
+});
+
+export type V2ThreadMetadataListResponse__SiteScheduleSuggestion = {
+  readonly schedule?: string | null;
+  readonly title: string;
+} & { readonly [x: string]: CodexJsonExtension };
+export const V2ThreadMetadataListResponse__SiteScheduleSuggestion = Schema.StructWithRest(
+  Schema.Struct({
+    schedule: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+    title: Schema.String,
+  }),
+  [Schema.Record(Schema.String, CodexJsonExtension)],
+).annotate({ identifier: "V2ThreadMetadataListResponse__SiteScheduleSuggestion" });
+
+export type V2ThreadMetadataListResponse__BrowserHistory = {
+  readonly browser_id: string;
+  readonly provider: string;
+} & { readonly [x: string]: CodexJsonExtension };
+export const V2ThreadMetadataListResponse__BrowserHistory = Schema.StructWithRest(
+  Schema.Struct({ browser_id: Schema.String, provider: Schema.String }),
+  [Schema.Record(Schema.String, CodexJsonExtension)],
+).annotate({ identifier: "V2ThreadMetadataListResponse__BrowserHistory" });
+
+export type V2ThreadMetadataListResponse__BrowserTab = {
+  readonly faviconUrl?: string | null;
+  readonly id: number;
+  readonly title?: string | null;
+  readonly url?: string | null;
+} & { readonly [x: string]: CodexJsonExtension };
+export const V2ThreadMetadataListResponse__BrowserTab = Schema.StructWithRest(
+  Schema.Struct({
+    faviconUrl: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+    id: Schema.Number.annotate({ format: "uint64" })
+      .check(Schema.isInt().annotate({ expected: "an integer" }))
+      .check(
+        Schema.isGreaterThanOrEqualTo(0).annotate({
+          expected: "a value greater than or equal to 0",
+        }),
+      ),
+    title: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+    url: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+  }),
+  [Schema.Record(Schema.String, CodexJsonExtension)],
+).annotate({ identifier: "V2ThreadMetadataListResponse__BrowserTab" });
+
+export type V2ThreadMetadataListResponse__WebMcpCallKind = "listTools" | "invokeTool";
+export const V2ThreadMetadataListResponse__WebMcpCallKind = Schema.Literals([
+  "listTools",
+  "invokeTool",
+]).annotate({ identifier: "V2ThreadMetadataListResponse__WebMcpCallKind" });
+
+export type V2ThreadMetadataListResponse__ComputerUseApp =
+  | ({ readonly appId: string; readonly kind: "appId" } & {
+      readonly [x: string]: CodexJsonExtension;
+    })
+  | ({ readonly displayName: string; readonly kind: "displayName" } & {
+      readonly [x: string]: CodexJsonExtension;
+    });
+export const V2ThreadMetadataListResponse__ComputerUseApp = Schema.Union(
+  [
+    Schema.StructWithRest(Schema.Struct({ appId: Schema.String, kind: Schema.Literal("appId") }), [
+      Schema.Record(Schema.String, CodexJsonExtension),
+    ]),
+    Schema.StructWithRest(
+      Schema.Struct({ displayName: Schema.String, kind: Schema.Literal("displayName") }),
+      [Schema.Record(Schema.String, CodexJsonExtension)],
+    ),
+  ],
+  { mode: "oneOf" },
+).annotate({ identifier: "V2ThreadMetadataListResponse__ComputerUseApp" });
+
+export type V2ThreadMetadataListResponse__AutomationKind = "cron" | "heartbeat";
+export const V2ThreadMetadataListResponse__AutomationKind = Schema.Literals([
+  "cron",
+  "heartbeat",
+]).annotate({ identifier: "V2ThreadMetadataListResponse__AutomationKind" });
+
+export type V2ThreadMetadataListResponse__AutomationDeleteStatus = "deleted" | "not_found";
+export const V2ThreadMetadataListResponse__AutomationDeleteStatus = Schema.Literals([
+  "deleted",
+  "not_found",
+]).annotate({ identifier: "V2ThreadMetadataListResponse__AutomationDeleteStatus" });
+
+export type V2ThreadMetadataListResponse__McpToolCallAppContext =
+  ServerNotification__McpToolCallAppContext;
+export const V2ThreadMetadataListResponse__McpToolCallAppContext =
+  ServerNotification__McpToolCallAppContext;
+
+export type V2ThreadMetadataListResponse__ThreadTurnProviderIcon = {
+  readonly src: string;
+  readonly theme?: string | null;
+} & { readonly [x: string]: CodexJsonExtension };
+export const V2ThreadMetadataListResponse__ThreadTurnProviderIcon = Schema.StructWithRest(
+  Schema.Struct({
+    src: Schema.String,
+    theme: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+  }),
+  [Schema.Record(Schema.String, CodexJsonExtension)],
+).annotate({ identifier: "V2ThreadMetadataListResponse__ThreadTurnProviderIcon" });
+
+export type V2ThreadMetadataListResponse__SubAgentActivityKind =
+  ServerNotification__SubAgentActivityKind;
+export const V2ThreadMetadataListResponse__SubAgentActivityKind =
+  ServerNotification__SubAgentActivityKind;
+
+export type V2ThreadMetadataListResponse__CollabAgentToolCallStatus =
+  ServerNotification__CollabAgentToolCallStatus;
+export const V2ThreadMetadataListResponse__CollabAgentToolCallStatus =
+  ServerNotification__CollabAgentToolCallStatus;
+
+export type V2ThreadMetadataListResponse__CollabAgentTool = ServerNotification__CollabAgentTool;
+export const V2ThreadMetadataListResponse__CollabAgentTool = ServerNotification__CollabAgentTool;
+
+export type V2ThreadMetadataListResponse__CollabAgentStatus = ServerNotification__CollabAgentStatus;
+export const V2ThreadMetadataListResponse__CollabAgentStatus =
+  ServerNotification__CollabAgentStatus;
+
 export type V2ThreadMetadataListResponse__ByteRange = ClientRequest__ByteRange;
 export const V2ThreadMetadataListResponse__ByteRange = ClientRequest__ByteRange;
 
 export type V2ThreadMetadataListResponse__ImageDetail = ClientRequest__ImageDetail;
 export const V2ThreadMetadataListResponse__ImageDetail = ClientRequest__ImageDetail;
 
-export type V2ThreadMetadataListResponse__LegacyAppPathString = ClientRequest__LegacyAppPathString;
-export const V2ThreadMetadataListResponse__LegacyAppPathString = ClientRequest__LegacyAppPathString;
+export type V2ThreadMetadataListResponse__ImageGenerationFailure =
+  ServerNotification__ImageGenerationFailure;
+export const V2ThreadMetadataListResponse__ImageGenerationFailure =
+  ServerNotification__ImageGenerationFailure;
 
 export type V2ThreadMetadataListResponse__ThreadTurnSearchLink = {
   readonly title?: string | null;
@@ -11482,8 +11757,64 @@ export const V2ThreadTurnsListResponse__ImageGenerationFailure =
 export type V2ThreadTurnsListResponse__AbsolutePathBuf = ClientRequest__AbsolutePathBuf;
 export const V2ThreadTurnsListResponse__AbsolutePathBuf = ClientRequest__AbsolutePathBuf;
 
+export type V2ThreadTurnsListResponse__ThreadImageRef = V2ThreadItemsListResponse__ThreadImageRef;
+export const V2ThreadTurnsListResponse__ThreadImageRef = V2ThreadItemsListResponse__ThreadImageRef;
+
 export type V2ThreadTurnsListResponse__TurnItemsView = ClientRequest__TurnItemsView;
 export const V2ThreadTurnsListResponse__TurnItemsView = ClientRequest__TurnItemsView;
+
+export type V2ThreadTurnsListResponse__ThreadTurnMetadataResourceActivity =
+  V2ThreadMetadataListResponse__ThreadTurnMetadataResourceActivity;
+export const V2ThreadTurnsListResponse__ThreadTurnMetadataResourceActivity =
+  V2ThreadMetadataListResponse__ThreadTurnMetadataResourceActivity;
+
+export type V2ThreadTurnsListResponse__SiteAutomation =
+  V2ThreadMetadataListResponse__SiteAutomation;
+export const V2ThreadTurnsListResponse__SiteAutomation =
+  V2ThreadMetadataListResponse__SiteAutomation;
+
+export type V2ThreadTurnsListResponse__SiteMcpConnection =
+  V2ThreadMetadataListResponse__SiteMcpConnection;
+export const V2ThreadTurnsListResponse__SiteMcpConnection =
+  V2ThreadMetadataListResponse__SiteMcpConnection;
+
+export type V2ThreadTurnsListResponse__SiteScheduleSuggestion =
+  V2ThreadMetadataListResponse__SiteScheduleSuggestion;
+export const V2ThreadTurnsListResponse__SiteScheduleSuggestion =
+  V2ThreadMetadataListResponse__SiteScheduleSuggestion;
+
+export type V2ThreadTurnsListResponse__BrowserHistory =
+  V2ThreadMetadataListResponse__BrowserHistory;
+export const V2ThreadTurnsListResponse__BrowserHistory =
+  V2ThreadMetadataListResponse__BrowserHistory;
+
+export type V2ThreadTurnsListResponse__BrowserTab = V2ThreadMetadataListResponse__BrowserTab;
+export const V2ThreadTurnsListResponse__BrowserTab = V2ThreadMetadataListResponse__BrowserTab;
+
+export type V2ThreadTurnsListResponse__WebMcpCallKind =
+  V2ThreadMetadataListResponse__WebMcpCallKind;
+export const V2ThreadTurnsListResponse__WebMcpCallKind =
+  V2ThreadMetadataListResponse__WebMcpCallKind;
+
+export type V2ThreadTurnsListResponse__ComputerUseApp =
+  V2ThreadMetadataListResponse__ComputerUseApp;
+export const V2ThreadTurnsListResponse__ComputerUseApp =
+  V2ThreadMetadataListResponse__ComputerUseApp;
+
+export type V2ThreadTurnsListResponse__AutomationKind =
+  V2ThreadMetadataListResponse__AutomationKind;
+export const V2ThreadTurnsListResponse__AutomationKind =
+  V2ThreadMetadataListResponse__AutomationKind;
+
+export type V2ThreadTurnsListResponse__AutomationDeleteStatus =
+  V2ThreadMetadataListResponse__AutomationDeleteStatus;
+export const V2ThreadTurnsListResponse__AutomationDeleteStatus =
+  V2ThreadMetadataListResponse__AutomationDeleteStatus;
+
+export type V2ThreadTurnsListResponse__ThreadTurnProviderIcon =
+  V2ThreadMetadataListResponse__ThreadTurnProviderIcon;
+export const V2ThreadTurnsListResponse__ThreadTurnProviderIcon =
+  V2ThreadMetadataListResponse__ThreadTurnProviderIcon;
 
 export type V2ThreadTurnsListResponse__ThreadTurnSearchLink =
   V2ThreadMetadataListResponse__ThreadTurnSearchLink;
@@ -13179,6 +13510,7 @@ export const ClientRequest__ThreadResumeInitialTurnsPageParams = Schema.StructWi
 
 export type ClientRequest__ThreadTurnsListParams = {
   readonly cursor?: string | null;
+  readonly deferImages?: boolean;
   readonly itemsView?: ClientRequest__TurnItemsView | null;
   readonly limit?: number | null;
   readonly sortDirection?: ClientRequest__SortDirection | null;
@@ -13193,6 +13525,12 @@ export const ClientRequest__ThreadTurnsListParams = Schema.StructWithRest(
         }),
         Schema.Null,
       ]),
+    ),
+    deferImages: Schema.optionalKey(
+      Schema.Boolean.annotate({
+        description:
+          "Replace inline images in paginated turn summaries with references. Defaults to false.",
+      }),
     ),
     itemsView: Schema.optionalKey(
       Schema.Union([ClientRequest__TurnItemsView, Schema.Null]).annotate({
@@ -13774,6 +14112,38 @@ export const ClientRequest__ThreadItemsListCursor = Schema.Union([
 ]).annotate({
   description: "Starting position for an item-history page.",
   identifier: "ClientRequest__ThreadItemsListCursor",
+});
+
+export type ClientRequest__ThreadItemsReadParams = {
+  readonly deferImages?: boolean;
+  readonly deferOutput?: ClientRequest__ThreadItemOutputDeferral | null;
+  readonly itemIds: ReadonlyArray<string>;
+  readonly threadId: string;
+  readonly turnId: string;
+} & { readonly [x: string]: CodexJsonExtension };
+export const ClientRequest__ThreadItemsReadParams = Schema.StructWithRest(
+  Schema.Struct({
+    deferImages: Schema.optionalKey(
+      Schema.Boolean.annotate({
+        description: "Replace eligible inline images with references. Defaults to false.",
+      }),
+    ),
+    deferOutput: Schema.optionalKey(
+      Schema.Union([ClientRequest__ThreadItemOutputDeferral, Schema.Null]).annotate({
+        description:
+          "Choose which saved outputs to omit. Leave unset to retrieve the full saved output.",
+      }),
+    ),
+    itemIds: Schema.Array(Schema.String).annotate({
+      description: "Item IDs to retrieve. Supply 1 to 100 IDs.",
+    }),
+    threadId: Schema.String,
+    turnId: Schema.String,
+  }),
+  [Schema.Record(Schema.String, CodexJsonExtension)],
+).annotate({
+  description: "EXPERIMENTAL - retrieve a bounded set of persisted items from one turn.",
+  identifier: "ClientRequest__ThreadItemsReadParams",
 });
 
 export type ClientRequest__GuardianRootEvidence = {
@@ -15285,6 +15655,7 @@ export type ServerNotification__CodexErrorInfo =
   | "apiKeySpendLimitExceeded"
   | "projectSpendLimitExceeded"
   | "organizationSpendLimitExceeded"
+  | "gatewaySpendLimitExceeded"
   | "rateLimitExceeded"
   | "flexUnavailable"
   | "serverOverloaded"
@@ -15336,6 +15707,7 @@ export const ServerNotification__CodexErrorInfo = Schema.Union([
     "apiKeySpendLimitExceeded",
     "projectSpendLimitExceeded",
     "organizationSpendLimitExceeded",
+    "gatewaySpendLimitExceeded",
     "rateLimitExceeded",
     "flexUnavailable",
     "serverOverloaded",
@@ -16563,14 +16935,20 @@ export const V2AccountRateLimitsUpdatedNotification__SpendControlLimitSnapshot =
 
 export type V2AccountSessionsResponse__AccountSessionWorkspace = {
   readonly accountId: string;
+  readonly canAccessWithSession?: boolean | null;
   readonly imageUrl?: string | null;
+  readonly isDeactivated?: boolean;
+  readonly isFedrampCompliantWorkspace?: boolean;
   readonly kind?: V2AccountSessionsResponse__AccountSessionWorkspaceKind | null;
   readonly name?: string | null;
 } & { readonly [x: string]: CodexJsonExtension };
 export const V2AccountSessionsResponse__AccountSessionWorkspace = Schema.StructWithRest(
   Schema.Struct({
     accountId: Schema.String,
+    canAccessWithSession: Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.Null])),
     imageUrl: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+    isDeactivated: Schema.optionalKey(Schema.Boolean.annotate({ default: false })),
+    isFedrampCompliantWorkspace: Schema.optionalKey(Schema.Boolean.annotate({ default: false })),
     kind: Schema.optionalKey(
       Schema.Union([V2AccountSessionsResponse__AccountSessionWorkspaceKind, Schema.Null]),
     ),
@@ -17054,6 +17432,7 @@ export type V2ConfigRequirementsReadResponse__ConfiguredHookHandler =
       readonly async: boolean;
       readonly command: string;
       readonly commandWindows?: string | null;
+      readonly includeWorkspaceRoots?: boolean;
       readonly onFailure?: V2ConfigRequirementsReadResponse__ConfiguredHookFailurePolicy | null;
       readonly statusMessage?: string | null;
       readonly timeoutSec?: number | null;
@@ -17061,6 +17440,7 @@ export type V2ConfigRequirementsReadResponse__ConfiguredHookHandler =
     } & { readonly [x: string]: CodexJsonExtension })
   | ({
       readonly additionalContextLimit?: number | null;
+      readonly includeWorkspaceRoots?: boolean;
       readonly input: { readonly [x: string]: Schema.Json };
       readonly onFailure?: V2ConfigRequirementsReadResponse__ConfiguredHookFailurePolicy | null;
       readonly server: string;
@@ -17094,6 +17474,11 @@ export const V2ConfigRequirementsReadResponse__ConfiguredHookHandler = Schema.Un
         async: Schema.Boolean,
         command: Schema.String,
         commandWindows: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+        includeWorkspaceRoots: Schema.optionalKey(
+          Schema.Boolean.annotate({
+            description: "Request authoritative workspace roots in supported hook events.",
+          }),
+        ),
         onFailure: Schema.optionalKey(
           Schema.Union([
             V2ConfigRequirementsReadResponse__ConfiguredHookFailurePolicy,
@@ -17134,6 +17519,11 @@ export const V2ConfigRequirementsReadResponse__ConfiguredHookHandler = Schema.Un
               ),
             Schema.Null,
           ]),
+        ),
+        includeWorkspaceRoots: Schema.optionalKey(
+          Schema.Boolean.annotate({
+            description: "Request authoritative workspace roots in supported hook events.",
+          }),
         ),
         input: Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" })),
         onFailure: Schema.optionalKey(
@@ -19008,6 +19398,27 @@ export const V2ThreadItemsListResponse__McpAppUi = ServerNotification__McpAppUi;
 export type V2ThreadItemsListResponse__CollabAgentState = ServerNotification__CollabAgentState;
 export const V2ThreadItemsListResponse__CollabAgentState = ServerNotification__CollabAgentState;
 
+export type V2ThreadItemsListResponse__DeferredImageInput = {
+  readonly detail?: V2ThreadItemsListResponse__ImageDetail | null;
+  readonly imageRef: V2ThreadItemsListResponse__ThreadImageRef;
+  readonly type: "image";
+} & { readonly [x: string]: CodexJsonExtension };
+export const V2ThreadItemsListResponse__DeferredImageInput = Schema.Union(
+  [
+    Schema.StructWithRest(
+      Schema.Struct({
+        detail: Schema.optionalKey(
+          Schema.Union([V2ThreadItemsListResponse__ImageDetail, Schema.Null]),
+        ),
+        imageRef: V2ThreadItemsListResponse__ThreadImageRef,
+        type: Schema.Literal("image").annotate({ title: "ImageDeferredImageInputType" }),
+      }),
+      [Schema.Record(Schema.String, CodexJsonExtension)],
+    ).annotate({ title: "ImageDeferredImageInput" }),
+  ],
+  { mode: "oneOf" },
+).annotate({ identifier: "V2ThreadItemsListResponse__DeferredImageInput" });
+
 export type V2ThreadItemsReadResponse__TextElement = ClientRequest__TextElement;
 export const V2ThreadItemsReadResponse__TextElement = ClientRequest__TextElement;
 
@@ -19040,6 +19451,11 @@ export const V2ThreadItemsReadResponse__McpAppUi = ServerNotification__McpAppUi;
 
 export type V2ThreadItemsReadResponse__CollabAgentState = ServerNotification__CollabAgentState;
 export const V2ThreadItemsReadResponse__CollabAgentState = ServerNotification__CollabAgentState;
+
+export type V2ThreadItemsReadResponse__DeferredImageInput =
+  V2ThreadItemsListResponse__DeferredImageInput;
+export const V2ThreadItemsReadResponse__DeferredImageInput =
+  V2ThreadItemsListResponse__DeferredImageInput;
 
 export type V2ThreadListResponse__ThreadEnvironment = ServerNotification__ThreadEnvironment;
 export const V2ThreadListResponse__ThreadEnvironment = ServerNotification__ThreadEnvironment;
@@ -19096,6 +19512,275 @@ export const V2ThreadListResponse__CollabAgentState = ServerNotification__Collab
 
 export type V2ThreadListResponse__ThreadReadState = ServerNotification__ThreadReadState;
 export const V2ThreadListResponse__ThreadReadState = ServerNotification__ThreadReadState;
+
+export type V2ThreadMetadataListResponse__ThreadTurnMetadataFileEdit = {
+  readonly added?: number | null;
+  readonly path: V2ThreadMetadataListResponse__LegacyAppPathString;
+  readonly removed?: number | null;
+  readonly renamedTo?: V2ThreadMetadataListResponse__LegacyAppPathString | null;
+} & { readonly [x: string]: CodexJsonExtension };
+export const V2ThreadMetadataListResponse__ThreadTurnMetadataFileEdit = Schema.StructWithRest(
+  Schema.Struct({
+    added: Schema.optionalKey(
+      Schema.Union([
+        Schema.Number.annotate({ format: "uint32" })
+          .check(Schema.isInt().annotate({ expected: "an integer" }))
+          .check(
+            Schema.isGreaterThanOrEqualTo(0).annotate({
+              expected: "a value greater than or equal to 0",
+            }),
+          ),
+        Schema.Null,
+      ]),
+    ),
+    path: V2ThreadMetadataListResponse__LegacyAppPathString,
+    removed: Schema.optionalKey(
+      Schema.Union([
+        Schema.Number.annotate({ format: "uint32" })
+          .check(Schema.isInt().annotate({ expected: "an integer" }))
+          .check(
+            Schema.isGreaterThanOrEqualTo(0).annotate({
+              expected: "a value greater than or equal to 0",
+            }),
+          ),
+        Schema.Null,
+      ]),
+    ),
+    renamedTo: Schema.optionalKey(
+      Schema.Union([V2ThreadMetadataListResponse__LegacyAppPathString, Schema.Null]),
+    ),
+  }),
+  [Schema.Record(Schema.String, CodexJsonExtension)],
+).annotate({
+  description:
+    "One file in an original patch. Only the final occurrence carries net counts. Both counts are null for earlier occurrences and fully reverted edits.",
+  identifier: "V2ThreadMetadataListResponse__ThreadTurnMetadataFileEdit",
+});
+
+export type V2ThreadMetadataListResponse__ThreadTurnMetadataExternalResource = {
+  readonly activities: ReadonlyArray<V2ThreadMetadataListResponse__ThreadTurnMetadataResourceActivity>;
+  readonly id: string;
+  readonly mimeType?: string | null;
+  readonly title?: string | null;
+  readonly url: string;
+} & { readonly [x: string]: CodexJsonExtension };
+export const V2ThreadMetadataListResponse__ThreadTurnMetadataExternalResource =
+  Schema.StructWithRest(
+    Schema.Struct({
+      activities: Schema.Array(V2ThreadMetadataListResponse__ThreadTurnMetadataResourceActivity),
+      id: Schema.String.annotate({ description: "Scoped to the call's provider." }),
+      mimeType: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+      title: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+      url: Schema.String,
+    }),
+    [Schema.Record(Schema.String, CodexJsonExtension)],
+  ).annotate({ identifier: "V2ThreadMetadataListResponse__ThreadTurnMetadataExternalResource" });
+
+export type V2ThreadMetadataListResponse__SitePublication = {
+  readonly current_live_url?: string | null;
+  readonly current_preview_url?: string | null;
+  readonly deployment_url?: string | null;
+  readonly error?: boolean | null;
+  readonly has_mcp?: boolean | null;
+  readonly id?: string | null;
+  readonly is_async_publication?: boolean | null;
+  readonly is_current?: boolean | null;
+  readonly kind?: string | null;
+  readonly mcp_connection?: V2ThreadMetadataListResponse__SiteMcpConnection | null;
+  readonly project_id?: string | null;
+  readonly slug?: string | null;
+  readonly status?: string | null;
+  readonly title?: string | null;
+  readonly type?: string | null;
+  readonly updated_at?: string | null;
+  readonly url?: string | null;
+  readonly version_id?: string | null;
+} & { readonly [x: string]: CodexJsonExtension };
+export const V2ThreadMetadataListResponse__SitePublication = Schema.StructWithRest(
+  Schema.Struct({
+    current_live_url: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+    current_preview_url: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+    deployment_url: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+    error: Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.Null])),
+    has_mcp: Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.Null])),
+    id: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+    is_async_publication: Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.Null])),
+    is_current: Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.Null])),
+    kind: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+    mcp_connection: Schema.optionalKey(
+      Schema.Union([V2ThreadMetadataListResponse__SiteMcpConnection, Schema.Null]),
+    ),
+    project_id: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+    slug: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+    status: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+    title: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+    type: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+    updated_at: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+    url: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+    version_id: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+  }),
+  [Schema.Record(Schema.String, CodexJsonExtension)],
+).annotate({ identifier: "V2ThreadMetadataListResponse__SitePublication" });
+
+export type V2ThreadMetadataListResponse__WebMcpCall = {
+  readonly hasDetails?: boolean;
+  readonly kind: V2ThreadMetadataListResponse__WebMcpCallKind;
+  readonly name: string;
+  readonly sourceHostname?: string | null;
+  readonly title?: string | null;
+} & { readonly [x: string]: CodexJsonExtension };
+export const V2ThreadMetadataListResponse__WebMcpCall = Schema.StructWithRest(
+  Schema.Struct({
+    hasDetails: Schema.optionalKey(Schema.Boolean),
+    kind: V2ThreadMetadataListResponse__WebMcpCallKind,
+    name: Schema.String,
+    sourceHostname: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+    title: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+  }),
+  [Schema.Record(Schema.String, CodexJsonExtension)],
+).annotate({ identifier: "V2ThreadMetadataListResponse__WebMcpCall" });
+
+export type V2ThreadMetadataListResponse__AutomationSnapshot = {
+  readonly kind: V2ThreadMetadataListResponse__AutomationKind;
+  readonly name: string;
+  readonly rrule: string;
+} & { readonly [x: string]: CodexJsonExtension };
+export const V2ThreadMetadataListResponse__AutomationSnapshot = Schema.StructWithRest(
+  Schema.Struct({
+    kind: V2ThreadMetadataListResponse__AutomationKind,
+    name: Schema.String,
+    rrule: Schema.String,
+  }),
+  [Schema.Record(Schema.String, CodexJsonExtension)],
+).annotate({ identifier: "V2ThreadMetadataListResponse__AutomationSnapshot" });
+
+export type V2ThreadMetadataListResponse__ThreadTurnProviderCredit = {
+  readonly accessMode?: string | null;
+  readonly delayMinutes?: number | null;
+  readonly icons?: ReadonlyArray<V2ThreadMetadataListResponse__ThreadTurnProviderIcon> | null;
+  readonly id: string;
+  readonly title: string;
+} & { readonly [x: string]: CodexJsonExtension };
+export const V2ThreadMetadataListResponse__ThreadTurnProviderCredit = Schema.StructWithRest(
+  Schema.Struct({
+    accessMode: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+    delayMinutes: Schema.optionalKey(
+      Schema.Union([
+        Schema.Number.annotate({ format: "uint32" })
+          .check(Schema.isInt().annotate({ expected: "an integer" }))
+          .check(
+            Schema.isGreaterThanOrEqualTo(0).annotate({
+              expected: "a value greater than or equal to 0",
+            }),
+          ),
+        Schema.Null,
+      ]),
+    ),
+    icons: Schema.optionalKey(
+      Schema.Union([
+        Schema.Array(V2ThreadMetadataListResponse__ThreadTurnProviderIcon),
+        Schema.Null,
+      ]),
+    ),
+    id: Schema.String,
+    title: Schema.String,
+  }),
+  [Schema.Record(Schema.String, CodexJsonExtension)],
+).annotate({ identifier: "V2ThreadMetadataListResponse__ThreadTurnProviderCredit" });
+
+export type V2ThreadMetadataListResponse__ThreadTurnAgentActivity =
+  | ({
+      readonly agentPath: string;
+      readonly agentThreadId: string;
+      readonly kind: V2ThreadMetadataListResponse__SubAgentActivityKind;
+      readonly model?: string | null;
+      readonly type: "lifecycle";
+    } & { readonly [x: string]: CodexJsonExtension })
+  | ({
+      readonly assignmentPreview?: string | null;
+      readonly assignmentPreviewDeferred?: boolean;
+      readonly model?: string | null;
+      readonly senderThreadId: string;
+      readonly status: V2ThreadMetadataListResponse__CollabAgentToolCallStatus;
+      readonly tool: V2ThreadMetadataListResponse__CollabAgentTool;
+      readonly type: "collaboration";
+    } & { readonly [x: string]: CodexJsonExtension })
+  | ({
+      readonly receiverIndex?: number | null;
+      readonly status?: V2ThreadMetadataListResponse__CollabAgentStatus | null;
+      readonly threadId: string;
+      readonly type: "participant";
+    } & { readonly [x: string]: CodexJsonExtension });
+export const V2ThreadMetadataListResponse__ThreadTurnAgentActivity = Schema.Union(
+  [
+    Schema.StructWithRest(
+      Schema.Struct({
+        agentPath: Schema.String,
+        agentThreadId: Schema.String,
+        kind: V2ThreadMetadataListResponse__SubAgentActivityKind,
+        model: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+        type: Schema.Literal("lifecycle").annotate({
+          title: "LifecycleThreadTurnAgentActivityType",
+        }),
+      }),
+      [Schema.Record(Schema.String, CodexJsonExtension)],
+    ).annotate({ title: "LifecycleThreadTurnAgentActivity" }),
+    Schema.StructWithRest(
+      Schema.Struct({
+        assignmentPreview: Schema.optionalKey(
+          Schema.Union([
+            Schema.String.annotate({
+              description:
+                "Bounded title input for each recipient. Null preserves the prior assignment unless deferred.",
+            }),
+            Schema.Null,
+          ]),
+        ),
+        assignmentPreviewDeferred: Schema.optionalKey(
+          Schema.Boolean.annotate({
+            description: "The assignment changed. Read the source item to display its title.",
+          }),
+        ),
+        model: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+        senderThreadId: Schema.String,
+        status: V2ThreadMetadataListResponse__CollabAgentToolCallStatus,
+        tool: V2ThreadMetadataListResponse__CollabAgentTool,
+        type: Schema.Literal("collaboration").annotate({
+          title: "CollaborationThreadTurnAgentActivityType",
+        }),
+      }),
+      [Schema.Record(Schema.String, CodexJsonExtension)],
+    ).annotate({ title: "CollaborationThreadTurnAgentActivity" }),
+    Schema.StructWithRest(
+      Schema.Struct({
+        receiverIndex: Schema.optionalKey(
+          Schema.Union([
+            Schema.Number.annotate({ format: "uint32" })
+              .check(Schema.isInt().annotate({ expected: "an integer" }))
+              .check(
+                Schema.isGreaterThanOrEqualTo(0).annotate({
+                  expected: "a value greater than or equal to 0",
+                }),
+              ),
+            Schema.Null,
+          ]),
+        ),
+        status: Schema.optionalKey(
+          Schema.Union([V2ThreadMetadataListResponse__CollabAgentStatus, Schema.Null]),
+        ),
+        threadId: Schema.String,
+        type: Schema.Literal("participant").annotate({
+          title: "ParticipantThreadTurnAgentActivityType",
+        }),
+      }),
+      [Schema.Record(Schema.String, CodexJsonExtension)],
+    ).annotate({
+      title: "ParticipantThreadTurnAgentActivity",
+      description: "A recipient or reported state of the same collaboration item.",
+    }),
+  ],
+  { mode: "oneOf" },
+).annotate({ identifier: "V2ThreadMetadataListResponse__ThreadTurnAgentActivity" });
 
 export type V2ThreadMetadataListResponse__TextElement = ClientRequest__TextElement;
 export const V2ThreadMetadataListResponse__TextElement = ClientRequest__TextElement;
@@ -19821,6 +20506,11 @@ export type V2ThreadTurnsListResponse__ImageGenerationInputImage =
 export const V2ThreadTurnsListResponse__ImageGenerationInputImage =
   ServerNotification__ImageGenerationInputImage;
 
+export type V2ThreadTurnsListResponse__ThreadTurnMetadataFileEdit =
+  V2ThreadMetadataListResponse__ThreadTurnMetadataFileEdit;
+export const V2ThreadTurnsListResponse__ThreadTurnMetadataFileEdit =
+  V2ThreadMetadataListResponse__ThreadTurnMetadataFileEdit;
+
 export type V2ThreadTurnsListResponse__FileUpdateChange = ServerNotification__FileUpdateChange;
 export const V2ThreadTurnsListResponse__FileUpdateChange = ServerNotification__FileUpdateChange;
 
@@ -19829,6 +20519,39 @@ export const V2ThreadTurnsListResponse__McpAppUi = ServerNotification__McpAppUi;
 
 export type V2ThreadTurnsListResponse__CollabAgentState = ServerNotification__CollabAgentState;
 export const V2ThreadTurnsListResponse__CollabAgentState = ServerNotification__CollabAgentState;
+
+export type V2ThreadTurnsListResponse__ThreadTurnAgentActivity =
+  V2ThreadMetadataListResponse__ThreadTurnAgentActivity;
+export const V2ThreadTurnsListResponse__ThreadTurnAgentActivity =
+  V2ThreadMetadataListResponse__ThreadTurnAgentActivity;
+
+export type V2ThreadTurnsListResponse__DeferredImageInput =
+  V2ThreadItemsListResponse__DeferredImageInput;
+export const V2ThreadTurnsListResponse__DeferredImageInput =
+  V2ThreadItemsListResponse__DeferredImageInput;
+
+export type V2ThreadTurnsListResponse__ThreadTurnMetadataExternalResource =
+  V2ThreadMetadataListResponse__ThreadTurnMetadataExternalResource;
+export const V2ThreadTurnsListResponse__ThreadTurnMetadataExternalResource =
+  V2ThreadMetadataListResponse__ThreadTurnMetadataExternalResource;
+
+export type V2ThreadTurnsListResponse__SitePublication =
+  V2ThreadMetadataListResponse__SitePublication;
+export const V2ThreadTurnsListResponse__SitePublication =
+  V2ThreadMetadataListResponse__SitePublication;
+
+export type V2ThreadTurnsListResponse__WebMcpCall = V2ThreadMetadataListResponse__WebMcpCall;
+export const V2ThreadTurnsListResponse__WebMcpCall = V2ThreadMetadataListResponse__WebMcpCall;
+
+export type V2ThreadTurnsListResponse__AutomationSnapshot =
+  V2ThreadMetadataListResponse__AutomationSnapshot;
+export const V2ThreadTurnsListResponse__AutomationSnapshot =
+  V2ThreadMetadataListResponse__AutomationSnapshot;
+
+export type V2ThreadTurnsListResponse__ThreadTurnProviderCredit =
+  V2ThreadMetadataListResponse__ThreadTurnProviderCredit;
+export const V2ThreadTurnsListResponse__ThreadTurnProviderCredit =
+  V2ThreadMetadataListResponse__ThreadTurnProviderCredit;
 
 export type V2ThreadUnarchiveResponse__ThreadEnvironment = ServerNotification__ThreadEnvironment;
 export const V2ThreadUnarchiveResponse__ThreadEnvironment = ServerNotification__ThreadEnvironment;
@@ -20324,6 +21047,7 @@ export type ClientRequest__ThreadStartParams = {
   readonly ephemeral?: boolean | null;
   readonly experimentalRawEvents?: boolean;
   readonly historyMode?: ClientRequest__ThreadHistoryMode | null;
+  readonly isolatedDynamicTools?: boolean;
   readonly mockExperimentalField?: string | null;
   readonly model?: string | null;
   readonly modelProvider?: string | null;
@@ -20404,6 +21128,12 @@ export const ClientRequest__ThreadStartParams = Schema.StructWithRest(
     historyMode: Schema.optionalKey(
       Schema.Union([ClientRequest__ThreadHistoryMode, Schema.Null]).annotate({
         description: "Persisted thread history contract to use for this new thread.",
+      }),
+    ),
+    isolatedDynamicTools: Schema.optionalKey(
+      Schema.Boolean.annotate({
+        description:
+          "Start a fresh ephemeral thread without inherited instructions, MCP or built-in tools.",
       }),
     ),
     mockExperimentalField: Schema.optionalKey(
@@ -20758,6 +21488,7 @@ export const ClientRequest__CommandExecParams = Schema.StructWithRest(
 
 export type ClientRequest__ThreadItemsListParams = {
   readonly cursor?: ClientRequest__ThreadItemsListCursor | null;
+  readonly deferImages?: boolean;
   readonly deferOutput?: ClientRequest__ThreadItemOutputDeferral | null;
   readonly limit?: number | null;
   readonly sortDirection?: ClientRequest__SortDirection | null;
@@ -20770,6 +21501,12 @@ export const ClientRequest__ThreadItemsListParams = Schema.StructWithRest(
       Schema.Union([ClientRequest__ThreadItemsListCursor, Schema.Null]).annotate({
         description:
           "Opaque continuation cursor or an exclusive item anchor in the requested visible turn. An item anchor requires a non-empty `turnId`; ascending (the default) returns items after it, and descending returns items before it. Continue with the returned string cursor.",
+      }),
+    ),
+    deferImages: Schema.optionalKey(
+      Schema.Boolean.annotate({
+        description:
+          "Replace eligible inline images on this page with references. Defaults to false.",
       }),
     ),
     deferOutput: Schema.optionalKey(
@@ -22613,6 +23350,118 @@ export const V2ThreadListResponse__FunctionCallOutputBody = ClientRequest__Funct
 export type V2ThreadListResponse__AgentMessageDisplay = ServerNotification__AgentMessageDisplay;
 export const V2ThreadListResponse__AgentMessageDisplay = ServerNotification__AgentMessageDisplay;
 
+export type V2ThreadMetadataListResponse__SiteReceipt = {
+  readonly current_live_url?: string | null;
+  readonly current_preview_url?: string | null;
+  readonly deployment?: V2ThreadMetadataListResponse__SitePublication | null;
+  readonly deployment_url?: string | null;
+  readonly error?: boolean | null;
+  readonly has_mcp?: boolean | null;
+  readonly id?: string | null;
+  readonly is_async_publication?: boolean | null;
+  readonly is_current?: boolean | null;
+  readonly kind?: string | null;
+  readonly mcp_connection?: V2ThreadMetadataListResponse__SiteMcpConnection | null;
+  readonly project_id?: string | null;
+  readonly schedule_suggestion?: V2ThreadMetadataListResponse__SiteScheduleSuggestion | null | null;
+  readonly slug?: string | null;
+  readonly status?: string | null;
+  readonly title?: string | null;
+  readonly type?: string | null;
+  readonly updated_at?: string | null;
+  readonly url?: string | null;
+  readonly version_id?: string | null;
+} & { readonly [x: string]: CodexJsonExtension };
+export const V2ThreadMetadataListResponse__SiteReceipt = Schema.StructWithRest(
+  Schema.Struct({
+    current_live_url: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+    current_preview_url: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+    deployment: Schema.optionalKey(
+      Schema.Union([V2ThreadMetadataListResponse__SitePublication, Schema.Null]),
+    ),
+    deployment_url: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+    error: Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.Null])),
+    has_mcp: Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.Null])),
+    id: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+    is_async_publication: Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.Null])),
+    is_current: Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.Null])),
+    kind: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+    mcp_connection: Schema.optionalKey(
+      Schema.Union([V2ThreadMetadataListResponse__SiteMcpConnection, Schema.Null]),
+    ),
+    project_id: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+    schedule_suggestion: Schema.optionalKey(
+      Schema.Union([
+        Schema.Union([V2ThreadMetadataListResponse__SiteScheduleSuggestion, Schema.Null]),
+        Schema.Null,
+      ]).annotate({ description: "Omission keeps the previous suggestion. Null clears it." }),
+    ),
+    slug: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+    status: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+    title: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+    type: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+    updated_at: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+    url: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+    version_id: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+  }),
+  [Schema.Record(Schema.String, CodexJsonExtension)],
+).annotate({
+  description:
+    "Sparse project and deployment fields retain the originating tool's snake_case names.",
+  identifier: "V2ThreadMetadataListResponse__SiteReceipt",
+});
+
+export type V2ThreadMetadataListResponse__ToolSurface =
+  | ({
+      readonly backend?: string | null;
+      readonly browserFamily?: string | null;
+      readonly browserId?: string | null;
+      readonly extensionInstanceId?: string | null;
+      readonly history?: V2ThreadMetadataListResponse__BrowserHistory | null;
+      readonly kind: "browserUse";
+      readonly openTabs?: ReadonlyArray<V2ThreadMetadataListResponse__BrowserTab> | null;
+      readonly sessionEnded?: boolean | null;
+      readonly webMcpCalls?: ReadonlyArray<V2ThreadMetadataListResponse__WebMcpCall> | null;
+    } & { readonly [x: string]: CodexJsonExtension })
+  | ({
+      readonly app?: V2ThreadMetadataListResponse__ComputerUseApp | null;
+      readonly kind: "computerUse";
+    } & { readonly [x: string]: CodexJsonExtension });
+export const V2ThreadMetadataListResponse__ToolSurface = Schema.Union(
+  [
+    Schema.StructWithRest(
+      Schema.Struct({
+        backend: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+        browserFamily: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+        browserId: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+        extensionInstanceId: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+        history: Schema.optionalKey(
+          Schema.Union([V2ThreadMetadataListResponse__BrowserHistory, Schema.Null]),
+        ),
+        kind: Schema.Literal("browserUse"),
+        openTabs: Schema.optionalKey(
+          Schema.Union([Schema.Array(V2ThreadMetadataListResponse__BrowserTab), Schema.Null]),
+        ),
+        sessionEnded: Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.Null])),
+        webMcpCalls: Schema.optionalKey(
+          Schema.Union([Schema.Array(V2ThreadMetadataListResponse__WebMcpCall), Schema.Null]),
+        ),
+      }),
+      [Schema.Record(Schema.String, CodexJsonExtension)],
+    ).annotate({ title: "BrowserUseToolSurface" }),
+    Schema.StructWithRest(
+      Schema.Struct({
+        app: Schema.optionalKey(
+          Schema.Union([V2ThreadMetadataListResponse__ComputerUseApp, Schema.Null]),
+        ),
+        kind: Schema.Literal("computerUse"),
+      }),
+      [Schema.Record(Schema.String, CodexJsonExtension)],
+    ).annotate({ title: "ComputerUseToolSurface" }),
+  ],
+  { mode: "oneOf" },
+).annotate({ identifier: "V2ThreadMetadataListResponse__ToolSurface" });
+
 export type V2ThreadMetadataListResponse__UserInput = ClientRequest__UserInput;
 export const V2ThreadMetadataListResponse__UserInput = ClientRequest__UserInput;
 
@@ -22844,6 +23693,12 @@ export type V2ThreadTurnsListResponse__AgentMessageDisplay =
   ServerNotification__AgentMessageDisplay;
 export const V2ThreadTurnsListResponse__AgentMessageDisplay =
   ServerNotification__AgentMessageDisplay;
+
+export type V2ThreadTurnsListResponse__SiteReceipt = V2ThreadMetadataListResponse__SiteReceipt;
+export const V2ThreadTurnsListResponse__SiteReceipt = V2ThreadMetadataListResponse__SiteReceipt;
+
+export type V2ThreadTurnsListResponse__ToolSurface = V2ThreadMetadataListResponse__ToolSurface;
+export const V2ThreadTurnsListResponse__ToolSurface = V2ThreadMetadataListResponse__ToolSurface;
 
 export type V2ThreadUnarchiveResponse__SessionSource = ServerNotification__SessionSource;
 export const V2ThreadUnarchiveResponse__SessionSource = ServerNotification__SessionSource;
@@ -24360,10 +25215,22 @@ export const V2ThreadForkResponse__AgentMessageModeration =
 export type V2ThreadGuardianReviewParams__ResponseItem = ClientRequest__ResponseItem;
 export const V2ThreadGuardianReviewParams__ResponseItem = ClientRequest__ResponseItem;
 
+export type V2ThreadItemsListResponse__ThreadListInput =
+  | V2ThreadItemsListResponse__UserInput
+  | V2ThreadItemsListResponse__DeferredImageInput;
+export const V2ThreadItemsListResponse__ThreadListInput = Schema.Union([
+  V2ThreadItemsListResponse__UserInput,
+  V2ThreadItemsListResponse__DeferredImageInput,
+]).annotate({ identifier: "V2ThreadItemsListResponse__ThreadListInput" });
+
 export type V2ThreadItemsListResponse__AgentMessageModeration =
   ServerNotification__AgentMessageModeration;
 export const V2ThreadItemsListResponse__AgentMessageModeration =
   ServerNotification__AgentMessageModeration;
+
+export type V2ThreadItemsReadResponse__ThreadListInput = V2ThreadItemsListResponse__ThreadListInput;
+export const V2ThreadItemsReadResponse__ThreadListInput =
+  V2ThreadItemsListResponse__ThreadListInput;
 
 export type V2ThreadItemsReadResponse__AgentMessageModeration =
   ServerNotification__AgentMessageModeration;
@@ -24375,117 +25242,200 @@ export type V2ThreadListResponse__AgentMessageModeration =
 export const V2ThreadListResponse__AgentMessageModeration =
   ServerNotification__AgentMessageModeration;
 
-export type V2ThreadMetadataListResponse__ThreadTurnMetadataRecord =
+export type V2ThreadMetadataListResponse__ThreadTurnToolCard =
   | ({
-      readonly clientId?: string | null;
-      readonly contentIndex: number;
-      readonly input: V2ThreadMetadataListResponse__UserInput;
-      readonly type: "steer";
+      readonly activity: V2ThreadMetadataListResponse__ThreadTurnMetadataResourceActivity;
+      readonly pageId: string;
+      readonly title?: string | null;
+      readonly type: "page";
     } & { readonly [x: string]: CodexJsonExtension })
   | ({
-      readonly clientId?: string | null;
-      readonly contentIndex: number;
-      readonly type: "steerInlineImage";
+      readonly mimeType?: string | null;
+      readonly title?: string | null;
+      readonly type: "drive";
+      readonly urls: ReadonlyArray<string>;
     } & { readonly [x: string]: CodexJsonExtension })
   | ({
-      readonly path: V2ThreadMetadataListResponse__LegacyAppPathString;
-      readonly type: "attachment";
+      readonly automation: V2ThreadMetadataListResponse__SiteAutomation;
+      readonly type: "siteSchedule";
     } & { readonly [x: string]: CodexJsonExtension })
   | ({
-      readonly links: ReadonlyArray<V2ThreadMetadataListResponse__ThreadTurnSearchLink>;
-      readonly queries: ReadonlyArray<string>;
-      readonly query?: string | null;
-      readonly type: "webSearch";
-      readonly viewedUrl?: string | null;
+      readonly projectId?: string | null;
+      readonly receipt: V2ThreadMetadataListResponse__SiteReceipt;
+      readonly type: "site";
+    } & { readonly [x: string]: CodexJsonExtension })
+  | ({
+      readonly computerUseChrome: boolean;
+      readonly pageUrl?: string | null;
+      readonly surface?: V2ThreadMetadataListResponse__ToolSurface | null;
+      readonly title?: string | null;
+      readonly type: "browserTool";
+    } & { readonly [x: string]: CodexJsonExtension })
+  | ({ readonly type: "environmentReview" } & { readonly [x: string]: CodexJsonExtension })
+  | ({
+      readonly clientThreadId?: string | null;
+      readonly hostId?: string | null;
+      readonly kind: string;
+      readonly target?: string | null;
+      readonly threadId?: string | null;
+      readonly type: "createdTask";
+    } & { readonly [x: string]: CodexJsonExtension })
+  | ({ readonly automationId: string; readonly type: "automationView" } & {
+      readonly [x: string]: CodexJsonExtension;
+    })
+  | ({
+      readonly automationId: string;
+      readonly snapshot?: V2ThreadMetadataListResponse__AutomationSnapshot | null;
+      readonly status: V2ThreadMetadataListResponse__AutomationDeleteStatus;
+      readonly type: "automationDelete";
+    } & { readonly [x: string]: CodexJsonExtension })
+  | ({
+      readonly access: string;
+      readonly name: string;
+      readonly networkDomains?: ReadonlyArray<string> | null;
+      readonly networkEnabled: boolean;
+      readonly repositories: ReadonlyArray<string>;
+      readonly secretNames: ReadonlyArray<string>;
+      readonly success: boolean;
+      readonly type: "environmentSetup";
     } & { readonly [x: string]: CodexJsonExtension });
-export const V2ThreadMetadataListResponse__ThreadTurnMetadataRecord = Schema.Union(
+export const V2ThreadMetadataListResponse__ThreadTurnToolCard = Schema.Union(
   [
     Schema.StructWithRest(
       Schema.Struct({
-        clientId: Schema.optionalKey(
-          Schema.Union([
-            Schema.String.annotate({
-              description:
-                "Original message ID supplied by the client, only at content index zero.",
-            }),
-            Schema.Null,
-          ]),
-        ),
-        contentIndex: Schema.Number.annotate({ format: "uint32" })
-          .check(Schema.isInt().annotate({ expected: "an integer" }))
-          .check(
-            Schema.isGreaterThanOrEqualTo(0).annotate({
-              expected: "a value greater than or equal to 0",
-            }),
-          ),
-        input: V2ThreadMetadataListResponse__UserInput,
-        type: Schema.Literal("steer").annotate({ title: "SteerThreadTurnMetadataRecordType" }),
+        activity: V2ThreadMetadataListResponse__ThreadTurnMetadataResourceActivity,
+        pageId: Schema.String,
+        title: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+        type: Schema.Literal("page").annotate({ title: "PageThreadTurnToolCardType" }),
       }),
       [Schema.Record(Schema.String, CodexJsonExtension)],
-    ).annotate({ title: "SteerThreadTurnMetadataRecord" }),
+    ).annotate({ title: "PageThreadTurnToolCard" }),
     Schema.StructWithRest(
       Schema.Struct({
-        clientId: Schema.optionalKey(
+        mimeType: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+        title: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+        type: Schema.Literal("drive").annotate({ title: "DriveThreadTurnToolCardType" }),
+        urls: Schema.Array(Schema.String),
+      }),
+      [Schema.Record(Schema.String, CodexJsonExtension)],
+    ).annotate({ title: "DriveThreadTurnToolCard" }),
+    Schema.StructWithRest(
+      Schema.Struct({
+        automation: V2ThreadMetadataListResponse__SiteAutomation,
+        type: Schema.Literal("siteSchedule").annotate({
+          title: "SiteScheduleThreadTurnToolCardType",
+        }),
+      }),
+      [Schema.Record(Schema.String, CodexJsonExtension)],
+    ).annotate({ title: "SiteScheduleThreadTurnToolCard" }),
+    Schema.StructWithRest(
+      Schema.Struct({
+        projectId: Schema.optionalKey(
           Schema.Union([
             Schema.String.annotate({
-              description:
-                "Original message ID supplied by the client, only at content index zero.",
+              description: "Argument fallback only. A result project ID belongs to the receipt.",
             }),
             Schema.Null,
           ]),
         ),
-        contentIndex: Schema.Number.annotate({ format: "uint32" })
-          .check(Schema.isInt().annotate({ expected: "an integer" }))
-          .check(
-            Schema.isGreaterThanOrEqualTo(0).annotate({
-              expected: "a value greater than or equal to 0",
-            }),
-          ),
-        type: Schema.Literal("steerInlineImage").annotate({
-          title: "SteerInlineImageThreadTurnMetadataRecordType",
+        receipt: Schema.suspend(
+          (): Schema.Codec<V2ThreadMetadataListResponse__SiteReceipt> =>
+            V2ThreadMetadataListResponse__SiteReceipt,
+        ).annotate({
+          description: "Project and deployment fields in the originating tool's schema.",
+        }),
+        type: Schema.Literal("site").annotate({ title: "SiteThreadTurnToolCardType" }),
+      }),
+      [Schema.Record(Schema.String, CodexJsonExtension)],
+    ).annotate({ title: "SiteThreadTurnToolCard" }),
+    Schema.StructWithRest(
+      Schema.Struct({
+        computerUseChrome: Schema.Boolean,
+        pageUrl: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+        surface: Schema.optionalKey(
+          Schema.Union([V2ThreadMetadataListResponse__ToolSurface, Schema.Null]).annotate({
+            description:
+              "Display fields from codex/toolSurface, with ordered WebMCP calls for this item.",
+          }),
+        ),
+        title: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+        type: Schema.Literal("browserTool").annotate({
+          title: "BrowserToolThreadTurnToolCardType",
+        }),
+      }),
+      [Schema.Record(Schema.String, CodexJsonExtension)],
+    ).annotate({ title: "BrowserToolThreadTurnToolCard" }),
+    Schema.StructWithRest(
+      Schema.Struct({
+        type: Schema.Literal("environmentReview").annotate({
+          title: "EnvironmentReviewThreadTurnToolCardType",
         }),
       }),
       [Schema.Record(Schema.String, CodexJsonExtension)],
     ).annotate({
-      title: "SteerInlineImageThreadTurnMetadataRecord",
-      description: "Read the original steering input at this index for preview bytes.",
+      title: "EnvironmentReviewThreadTurnToolCard",
+      description: "Successful review before environment setup. Details remain on the source item.",
     }),
     Schema.StructWithRest(
       Schema.Struct({
-        path: V2ThreadMetadataListResponse__LegacyAppPathString,
-        type: Schema.Literal("attachment").annotate({
-          title: "AttachmentThreadTurnMetadataRecordType",
+        clientThreadId: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+        hostId: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+        kind: Schema.String,
+        target: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+        threadId: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+        type: Schema.Literal("createdTask").annotate({
+          title: "CreatedTaskThreadTurnToolCardType",
         }),
       }),
       [Schema.Record(Schema.String, CodexJsonExtension)],
-    ).annotate({ title: "AttachmentThreadTurnMetadataRecord" }),
+    ).annotate({ title: "CreatedTaskThreadTurnToolCard" }),
     Schema.StructWithRest(
       Schema.Struct({
-        links: Schema.Array(V2ThreadMetadataListResponse__ThreadTurnSearchLink),
-        queries: Schema.Array(Schema.String),
-        query: Schema.optionalKey(
+        automationId: Schema.String,
+        type: Schema.Literal("automationView").annotate({
+          title: "AutomationViewThreadTurnToolCardType",
+        }),
+      }),
+      [Schema.Record(Schema.String, CodexJsonExtension)],
+    ).annotate({ title: "AutomationViewThreadTurnToolCard" }),
+    Schema.StructWithRest(
+      Schema.Struct({
+        automationId: Schema.String,
+        snapshot: Schema.optionalKey(
+          Schema.Union([V2ThreadMetadataListResponse__AutomationSnapshot, Schema.Null]),
+        ),
+        status: V2ThreadMetadataListResponse__AutomationDeleteStatus,
+        type: Schema.Literal("automationDelete").annotate({
+          title: "AutomationDeleteThreadTurnToolCardType",
+        }),
+      }),
+      [Schema.Record(Schema.String, CodexJsonExtension)],
+    ).annotate({ title: "AutomationDeleteThreadTurnToolCard" }),
+    Schema.StructWithRest(
+      Schema.Struct({
+        access: Schema.String,
+        name: Schema.String,
+        networkDomains: Schema.optionalKey(
           Schema.Union([
-            Schema.String.annotate({
-              description:
-                "The search action's singular query, carried only on the item's first record.",
+            Schema.Array(Schema.String).annotate({
+              description: "A missing domain list is distinct from an explicitly empty list.",
             }),
             Schema.Null,
           ]),
         ),
-        type: Schema.Literal("webSearch").annotate({
-          title: "WebSearchThreadTurnMetadataRecordType",
+        networkEnabled: Schema.Boolean,
+        repositories: Schema.Array(Schema.String),
+        secretNames: Schema.Array(Schema.String),
+        success: Schema.Boolean,
+        type: Schema.Literal("environmentSetup").annotate({
+          title: "EnvironmentSetupThreadTurnToolCardType",
         }),
-        viewedUrl: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
       }),
       [Schema.Record(Schema.String, CodexJsonExtension)],
-    ).annotate({
-      title: "WebSearchThreadTurnMetadataRecord",
-      description:
-        "Search occurrences and result links can span multiple entries for the same item.",
-    }),
+    ).annotate({ title: "EnvironmentSetupThreadTurnToolCard" }),
   ],
   { mode: "oneOf" },
-).annotate({ identifier: "V2ThreadMetadataListResponse__ThreadTurnMetadataRecord" });
+).annotate({ identifier: "V2ThreadMetadataListResponse__ThreadTurnToolCard" });
 
 export type V2ThreadMetadataUpdateResponse__AgentMessageModeration =
   ServerNotification__AgentMessageModeration;
@@ -24599,15 +25549,19 @@ export type V2ThreadTimelineListResponse__ThreadRealtimeItem =
 export const V2ThreadTimelineListResponse__ThreadRealtimeItem =
   ServerNotification__ThreadRealtimeItem;
 
-export type V2ThreadTurnsListResponse__ThreadTurnMetadataRecord =
-  V2ThreadMetadataListResponse__ThreadTurnMetadataRecord;
-export const V2ThreadTurnsListResponse__ThreadTurnMetadataRecord =
-  V2ThreadMetadataListResponse__ThreadTurnMetadataRecord;
+export type V2ThreadTurnsListResponse__ThreadListInput = V2ThreadItemsListResponse__ThreadListInput;
+export const V2ThreadTurnsListResponse__ThreadListInput =
+  V2ThreadItemsListResponse__ThreadListInput;
 
 export type V2ThreadTurnsListResponse__AgentMessageModeration =
   ServerNotification__AgentMessageModeration;
 export const V2ThreadTurnsListResponse__AgentMessageModeration =
   ServerNotification__AgentMessageModeration;
+
+export type V2ThreadTurnsListResponse__ThreadTurnToolCard =
+  V2ThreadMetadataListResponse__ThreadTurnToolCard;
+export const V2ThreadTurnsListResponse__ThreadTurnToolCard =
+  V2ThreadMetadataListResponse__ThreadTurnToolCard;
 
 export type V2ThreadUnarchiveResponse__AgentMessageModeration =
   ServerNotification__AgentMessageModeration;
@@ -24929,7 +25883,7 @@ export const ClientRequest__TurnStartParams = Schema.StructWithRest(
       Schema.Union([
         Schema.Record(Schema.String, Schema.String).annotate({
           description:
-            'Optional metadata to enrich Codex\'s ResponsesAPI turn metadata. Replaces unprotected client-provided entries when supplied; an empty map clears them.\n\nEntries are flattened into the JSON string sent as `client_metadata["x-codex-turn-metadata"]` on ResponsesAPI HTTP and websocket requests.\n\nThey are not sent as top-level ResponsesAPI `client_metadata` keys, and reserved keys such as `session_id`, `thread_id`, `turn_id`, and `window_id` cannot be overridden.',
+            'Optional metadata to enrich Codex\'s ResponsesAPI turn metadata. Replaces unprotected client-provided entries when supplied; an empty map clears them.\n\nOrdinary entries are flattened into the JSON string sent as `client_metadata["x-codex-turn-metadata"]` on Responses API HTTP and WebSocket requests. Reserved keys such as `session_id`, `thread_id`, `turn_id`, and `window_id` cannot be overridden.\n\n`ws_request_header_oai_client_session` supplies client-session attribution when this request starts a turn. Core forwards it as a top-level `client_metadata` entry on eligible Responses API WebSocket requests. If both metadata maps supply the key, the patch value wins.',
         }),
         Schema.Null,
       ]),
@@ -24938,7 +25892,7 @@ export const ClientRequest__TurnStartParams = Schema.StructWithRest(
       Schema.Union([
         Schema.Record(Schema.String, Schema.String).annotate({
           description:
-            "Merge entries into the ResponsesAPI turn metadata without removing existing entries. Applied after `responsesapiClientMetadata` if both are provided; reserved keys remain protected.",
+            "Merge entries into the ResponsesAPI turn metadata without removing existing entries. Applied after `responsesapiClientMetadata` if both are provided. The same reserved-key rules and turn-start session attribution exception apply.",
         }),
         Schema.Null,
       ]),
@@ -26387,6 +27341,7 @@ export type V2ConfigRequirementsReadResponse__ConfigRequirements = {
   readonly network?: V2ConfigRequirementsReadResponse__NetworkRequirements | null;
   readonly otel?: V2ConfigRequirementsReadResponse__OtelRequirements | null;
   readonly sqliteHome?: string | null;
+  readonly workspaceAnnouncements?: ReadonlyArray<V2ConfigRequirementsReadResponse__WorkspaceAnnouncement> | null;
 } & { readonly [x: string]: CodexJsonExtension };
 export const V2ConfigRequirementsReadResponse__ConfigRequirements = Schema.StructWithRest(
   Schema.Struct({
@@ -26505,6 +27460,14 @@ export const V2ConfigRequirementsReadResponse__ConfigRequirements = Schema.Struc
       Schema.Union([V2ConfigRequirementsReadResponse__OtelRequirements, Schema.Null]),
     ),
     sqliteHome: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+    workspaceAnnouncements: Schema.optionalKey(
+      Schema.Union([
+        Schema.Array(V2ConfigRequirementsReadResponse__WorkspaceAnnouncement).annotate({
+          description: "Managed workspace announcements in display order.",
+        }),
+        Schema.Null,
+      ]),
+    ),
   }),
   [Schema.Record(Schema.String, CodexJsonExtension)],
 ).annotate({ identifier: "V2ConfigRequirementsReadResponse__ConfigRequirements" });
@@ -26639,32 +27602,274 @@ export const V2ThreadItemsReadResponse__ThreadItem = ServerNotification__ThreadI
 export type V2ThreadListResponse__ThreadItem = ServerNotification__ThreadItem;
 export const V2ThreadListResponse__ThreadItem = ServerNotification__ThreadItem;
 
-export type V2ThreadMetadataListResponse__ThreadMetadataEntry = {
-  readonly firstSeenOrdinal: number;
-  readonly record: V2ThreadMetadataListResponse__ThreadTurnMetadataRecord;
-  readonly sourceItemId?: string | null;
-  readonly turnId: string;
-} & { readonly [x: string]: CodexJsonExtension };
-export const V2ThreadMetadataListResponse__ThreadMetadataEntry = Schema.StructWithRest(
-  Schema.Struct({
-    firstSeenOrdinal: Schema.Number.annotate({
-      description: "Rollout ordinal of the originating item or completion event.",
-      format: "int64",
-    }).check(Schema.isInt().annotate({ expected: "an integer" })),
-    record: V2ThreadMetadataListResponse__ThreadTurnMetadataRecord,
-    sourceItemId: Schema.optionalKey(
-      Schema.Union([
-        Schema.String.annotate({
-          description:
-            "Original history item for disclosure. Null for facts captured at turn completion.",
+export type V2ThreadMetadataListResponse__ThreadTurnMetadataRecord =
+  | ({
+      readonly cwd?: V2ThreadMetadataListResponse__LegacyAppPathString | null;
+      readonly files: ReadonlyArray<V2ThreadMetadataListResponse__ThreadTurnMetadataFileEdit>;
+      readonly type: "fileEdits";
+    } & { readonly [x: string]: CodexJsonExtension })
+  | ({
+      readonly card: V2ThreadMetadataListResponse__ThreadTurnToolCard;
+      readonly type: "toolCard";
+    } & { readonly [x: string]: CodexJsonExtension })
+  | ({
+      readonly appContext?: V2ThreadMetadataListResponse__McpToolCallAppContext | null;
+      readonly card?: V2ThreadMetadataListResponse__ThreadTurnToolCard | null;
+      readonly hasExplicitResourceActivities: boolean;
+      readonly pluginId?: string | null;
+      readonly providers?: ReadonlyArray<V2ThreadMetadataListResponse__ThreadTurnProviderCredit> | null;
+      readonly requiresFullItem?: boolean;
+      readonly resourceUri?: string | null;
+      readonly resources: ReadonlyArray<V2ThreadMetadataListResponse__ThreadTurnMetadataExternalResource>;
+      readonly server: string;
+      readonly tool: string;
+      readonly type: "mcpToolCall";
+    } & { readonly [x: string]: CodexJsonExtension })
+  | ({
+      readonly activity: V2ThreadMetadataListResponse__ThreadTurnAgentActivity;
+      readonly type: "agent";
+    } & { readonly [x: string]: CodexJsonExtension })
+  | ({ readonly type: "command" } & { readonly [x: string]: CodexJsonExtension })
+  | ({ readonly type: "reasoning" } & { readonly [x: string]: CodexJsonExtension })
+  | ({ readonly type: "commentary" } & { readonly [x: string]: CodexJsonExtension })
+  | ({
+      readonly clientId?: string | null;
+      readonly contentIndex: number;
+      readonly input: V2ThreadMetadataListResponse__UserInput;
+      readonly type: "steer";
+    } & { readonly [x: string]: CodexJsonExtension })
+  | ({
+      readonly clientId?: string | null;
+      readonly contentIndex: number;
+      readonly type: "steerInlineImage";
+    } & { readonly [x: string]: CodexJsonExtension })
+  | ({
+      readonly path: V2ThreadMetadataListResponse__LegacyAppPathString;
+      readonly type: "attachment";
+    } & { readonly [x: string]: CodexJsonExtension })
+  | ({
+      readonly failure?: V2ThreadMetadataListResponse__ImageGenerationFailure | null;
+      readonly fileId?: string | null;
+      readonly hasPanoramaPrompt?: boolean | null;
+      readonly savedPath?: V2ThreadMetadataListResponse__LegacyAppPathString | null;
+      readonly status: string;
+      readonly transparentBackground?: boolean | null;
+      readonly type: "generatedImage";
+    } & { readonly [x: string]: CodexJsonExtension })
+  | ({
+      readonly links: ReadonlyArray<V2ThreadMetadataListResponse__ThreadTurnSearchLink>;
+      readonly queries: ReadonlyArray<string>;
+      readonly query?: string | null;
+      readonly type: "webSearch";
+      readonly viewedUrl?: string | null;
+    } & { readonly [x: string]: CodexJsonExtension });
+export const V2ThreadMetadataListResponse__ThreadTurnMetadataRecord = Schema.Union(
+  [
+    Schema.StructWithRest(
+      Schema.Struct({
+        cwd: Schema.optionalKey(
+          Schema.Union([V2ThreadMetadataListResponse__LegacyAppPathString, Schema.Null]),
+        ),
+        files: Schema.Array(V2ThreadMetadataListResponse__ThreadTurnMetadataFileEdit),
+        type: Schema.Literal("fileEdits").annotate({
+          title: "FileEditsThreadTurnMetadataRecordType",
         }),
-        Schema.Null,
-      ]),
-    ),
-    turnId: Schema.String,
-  }),
-  [Schema.Record(Schema.String, CodexJsonExtension)],
-).annotate({ identifier: "V2ThreadMetadataListResponse__ThreadMetadataEntry" });
+      }),
+      [Schema.Record(Schema.String, CodexJsonExtension)],
+    ).annotate({
+      title: "FileEditsThreadTurnMetadataRecord",
+      description:
+        "Ordered changes from one patch, with the last preceding command's working directory.",
+    }),
+    Schema.StructWithRest(
+      Schema.Struct({
+        card: V2ThreadMetadataListResponse__ThreadTurnToolCard,
+        type: Schema.Literal("toolCard").annotate({
+          title: "ToolCardThreadTurnMetadataRecordType",
+        }),
+      }),
+      [Schema.Record(Schema.String, CodexJsonExtension)],
+    ).annotate({ title: "ToolCardThreadTurnMetadataRecord" }),
+    Schema.StructWithRest(
+      Schema.Struct({
+        appContext: Schema.optionalKey(
+          Schema.Union([V2ThreadMetadataListResponse__McpToolCallAppContext, Schema.Null]),
+        ),
+        card: Schema.optionalKey(
+          Schema.Union([V2ThreadMetadataListResponse__ThreadTurnToolCard, Schema.Null]),
+        ),
+        hasExplicitResourceActivities: Schema.Boolean.annotate({
+          description: "Use only declared resources when true, even if the declaration is empty.",
+        }),
+        pluginId: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+        providers: Schema.optionalKey(
+          Schema.Union([
+            Schema.Array(V2ThreadMetadataListResponse__ThreadTurnProviderCredit).annotate({
+              description:
+                "Null uses the tool's default attribution. An empty list explicitly suppresses it.",
+            }),
+            Schema.Null,
+          ]),
+        ),
+        requiresFullItem: Schema.optionalKey(
+          Schema.Boolean.annotate({
+            description:
+              "Widgets and errors need the original item for display. Sources remain available.",
+          }),
+        ),
+        resourceUri: Schema.optionalKey(
+          Schema.Union([
+            Schema.String.annotate({ description: "When absent, use the URI from appContext." }),
+            Schema.Null,
+          ]),
+        ),
+        resources: Schema.Array(
+          V2ThreadMetadataListResponse__ThreadTurnMetadataExternalResource,
+        ).annotate({
+          description:
+            "Occurrences in source order, including repeated references to the same resource.",
+        }),
+        server: Schema.String,
+        tool: Schema.String,
+        type: Schema.Literal("mcpToolCall").annotate({
+          title: "McpToolCallThreadTurnMetadataRecordType",
+        }),
+      }),
+      [Schema.Record(Schema.String, CodexJsonExtension)],
+    ).annotate({ title: "McpToolCallThreadTurnMetadataRecord" }),
+    Schema.StructWithRest(
+      Schema.Struct({
+        activity: V2ThreadMetadataListResponse__ThreadTurnAgentActivity,
+        type: Schema.Literal("agent").annotate({ title: "AgentThreadTurnMetadataRecordType" }),
+      }),
+      [Schema.Record(Schema.String, CodexJsonExtension)],
+    ).annotate({ title: "AgentThreadTurnMetadataRecord" }),
+    Schema.StructWithRest(
+      Schema.Struct({
+        type: Schema.Literal("command").annotate({ title: "CommandThreadTurnMetadataRecordType" }),
+      }),
+      [Schema.Record(Schema.String, CodexJsonExtension)],
+    ).annotate({ title: "CommandThreadTurnMetadataRecord" }),
+    Schema.StructWithRest(
+      Schema.Struct({
+        type: Schema.Literal("reasoning").annotate({
+          title: "ReasoningThreadTurnMetadataRecordType",
+        }),
+      }),
+      [Schema.Record(Schema.String, CodexJsonExtension)],
+    ).annotate({ title: "ReasoningThreadTurnMetadataRecord" }),
+    Schema.StructWithRest(
+      Schema.Struct({
+        type: Schema.Literal("commentary").annotate({
+          title: "CommentaryThreadTurnMetadataRecordType",
+        }),
+      }),
+      [Schema.Record(Schema.String, CodexJsonExtension)],
+    ).annotate({ title: "CommentaryThreadTurnMetadataRecord" }),
+    Schema.StructWithRest(
+      Schema.Struct({
+        clientId: Schema.optionalKey(
+          Schema.Union([
+            Schema.String.annotate({
+              description:
+                "Original message ID supplied by the client, only at content index zero.",
+            }),
+            Schema.Null,
+          ]),
+        ),
+        contentIndex: Schema.Number.annotate({ format: "uint32" })
+          .check(Schema.isInt().annotate({ expected: "an integer" }))
+          .check(
+            Schema.isGreaterThanOrEqualTo(0).annotate({
+              expected: "a value greater than or equal to 0",
+            }),
+          ),
+        input: V2ThreadMetadataListResponse__UserInput,
+        type: Schema.Literal("steer").annotate({ title: "SteerThreadTurnMetadataRecordType" }),
+      }),
+      [Schema.Record(Schema.String, CodexJsonExtension)],
+    ).annotate({ title: "SteerThreadTurnMetadataRecord" }),
+    Schema.StructWithRest(
+      Schema.Struct({
+        clientId: Schema.optionalKey(
+          Schema.Union([
+            Schema.String.annotate({
+              description:
+                "Original message ID supplied by the client, only at content index zero.",
+            }),
+            Schema.Null,
+          ]),
+        ),
+        contentIndex: Schema.Number.annotate({ format: "uint32" })
+          .check(Schema.isInt().annotate({ expected: "an integer" }))
+          .check(
+            Schema.isGreaterThanOrEqualTo(0).annotate({
+              expected: "a value greater than or equal to 0",
+            }),
+          ),
+        type: Schema.Literal("steerInlineImage").annotate({
+          title: "SteerInlineImageThreadTurnMetadataRecordType",
+        }),
+      }),
+      [Schema.Record(Schema.String, CodexJsonExtension)],
+    ).annotate({
+      title: "SteerInlineImageThreadTurnMetadataRecord",
+      description: "Read the original steering input at this index for preview bytes.",
+    }),
+    Schema.StructWithRest(
+      Schema.Struct({
+        path: V2ThreadMetadataListResponse__LegacyAppPathString,
+        type: Schema.Literal("attachment").annotate({
+          title: "AttachmentThreadTurnMetadataRecordType",
+        }),
+      }),
+      [Schema.Record(Schema.String, CodexJsonExtension)],
+    ).annotate({ title: "AttachmentThreadTurnMetadataRecord" }),
+    Schema.StructWithRest(
+      Schema.Struct({
+        failure: Schema.optionalKey(
+          Schema.Union([V2ThreadMetadataListResponse__ImageGenerationFailure, Schema.Null]),
+        ),
+        fileId: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+        hasPanoramaPrompt: Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.Null])),
+        savedPath: Schema.optionalKey(
+          Schema.Union([V2ThreadMetadataListResponse__LegacyAppPathString, Schema.Null]),
+        ),
+        status: Schema.String,
+        transparentBackground: Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.Null])),
+        type: Schema.Literal("generatedImage").annotate({
+          title: "GeneratedImageThreadTurnMetadataRecordType",
+        }),
+      }),
+      [Schema.Record(Schema.String, CodexJsonExtension)],
+    ).annotate({ title: "GeneratedImageThreadTurnMetadataRecord" }),
+    Schema.StructWithRest(
+      Schema.Struct({
+        links: Schema.Array(V2ThreadMetadataListResponse__ThreadTurnSearchLink),
+        queries: Schema.Array(Schema.String),
+        query: Schema.optionalKey(
+          Schema.Union([
+            Schema.String.annotate({
+              description:
+                "The search action's singular query, carried only on the item's first record.",
+            }),
+            Schema.Null,
+          ]),
+        ),
+        type: Schema.Literal("webSearch").annotate({
+          title: "WebSearchThreadTurnMetadataRecordType",
+        }),
+        viewedUrl: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+      }),
+      [Schema.Record(Schema.String, CodexJsonExtension)],
+    ).annotate({
+      title: "WebSearchThreadTurnMetadataRecord",
+      description:
+        "Search occurrences and result links can span multiple entries for the same item.",
+    }),
+  ],
+  { mode: "oneOf" },
+).annotate({ identifier: "V2ThreadMetadataListResponse__ThreadTurnMetadataRecord" });
 
 export type V2ThreadMetadataUpdateResponse__ThreadItem = ServerNotification__ThreadItem;
 export const V2ThreadMetadataUpdateResponse__ThreadItem = ServerNotification__ThreadItem;
@@ -26714,13 +27919,13 @@ export const V2ThreadStartResponse__ThreadItem = ServerNotification__ThreadItem;
 export type V2ThreadTimelineListResponse__ThreadItem = ServerNotification__ThreadItem;
 export const V2ThreadTimelineListResponse__ThreadItem = ServerNotification__ThreadItem;
 
-export type V2ThreadTurnsListResponse__ThreadMetadataEntry =
-  V2ThreadMetadataListResponse__ThreadMetadataEntry;
-export const V2ThreadTurnsListResponse__ThreadMetadataEntry =
-  V2ThreadMetadataListResponse__ThreadMetadataEntry;
-
 export type V2ThreadTurnsListResponse__ThreadItem = ServerNotification__ThreadItem;
 export const V2ThreadTurnsListResponse__ThreadItem = ServerNotification__ThreadItem;
+
+export type V2ThreadTurnsListResponse__ThreadTurnMetadataRecord =
+  V2ThreadMetadataListResponse__ThreadTurnMetadataRecord;
+export const V2ThreadTurnsListResponse__ThreadTurnMetadataRecord =
+  V2ThreadMetadataListResponse__ThreadTurnMetadataRecord;
 
 export type V2ThreadUnarchiveResponse__ThreadItem = ServerNotification__ThreadItem;
 export const V2ThreadUnarchiveResponse__ThreadItem = ServerNotification__ThreadItem;
@@ -26980,53 +28185,151 @@ export const V2ReviewStartResponse__Turn = ServerNotification__Turn;
 export type V2ThreadForkResponse__Turn = ServerNotification__Turn;
 export const V2ThreadForkResponse__Turn = ServerNotification__Turn;
 
-export type V2ThreadItemsListResponse__ThreadItemEntry = {
-  readonly completedAtMs?: number | null;
-  readonly item: V2ThreadItemsListResponse__ThreadItem;
-  readonly outputDeferred?: boolean;
-  readonly startedAtMs?: number | null;
-  readonly turnId: string;
-} & { readonly [x: string]: CodexJsonExtension };
-export const V2ThreadItemsListResponse__ThreadItemEntry = Schema.StructWithRest(
-  Schema.Struct({
-    completedAtMs: Schema.optionalKey(
-      Schema.Union([
-        Schema.Number.annotate({
-          description:
-            "Unix timestamp (milliseconds) when the item completed, if recorded by the producer.",
-          format: "int64",
-        }).check(Schema.isInt().annotate({ expected: "an integer" })),
-        Schema.Null,
-      ]),
-    ),
-    item: V2ThreadItemsListResponse__ThreadItem,
-    outputDeferred: Schema.optionalKey(
-      Schema.Boolean.annotate({
+export type V2ThreadItemsListResponse__ThreadListItem =
+  | V2ThreadItemsListResponse__ThreadItem
+  | ({
+      readonly completedAtMs?: number | null;
+      readonly startedAtMs?: number | null;
+      readonly clientId?: string | null;
+      readonly content: ReadonlyArray<V2ThreadItemsListResponse__ThreadListInput>;
+      readonly id: string;
+      readonly type: "userMessage";
+    } & { readonly [x: string]: CodexJsonExtension })
+  | ({
+      readonly completedAtMs?: number | null;
+      readonly startedAtMs?: number | null;
+      readonly failure?: V2ThreadItemsListResponse__ImageGenerationFailure | null;
+      readonly generationId?: string | null;
+      readonly id: string;
+      readonly imageMetadata?: { readonly [x: string]: Schema.Json };
+      readonly imageRef: V2ThreadItemsListResponse__ThreadImageRef;
+      readonly inputImages?: ReadonlyArray<V2ThreadItemsListResponse__ImageGenerationInputImage>;
+      readonly revisedPrompt?: string | null;
+      readonly savedPath?: V2ThreadItemsListResponse__AbsolutePathBuf | null;
+      readonly status: string;
+      readonly transparentBackground?: boolean | null;
+      readonly type: "imageGeneration";
+    } & { readonly [x: string]: CodexJsonExtension });
+export const V2ThreadItemsListResponse__ThreadListItem = Schema.Union([
+  V2ThreadItemsListResponse__ThreadItem,
+  Schema.Union(
+    [
+      Schema.StructWithRest(
+        Schema.Struct({
+          completedAtMs: Schema.optionalKey(
+            Schema.Union([
+              Schema.Number.annotate({
+                description: "Unix timestamp in milliseconds when the item completed, if recorded.",
+                format: "int64",
+              }).check(Schema.isInt().annotate({ expected: "an integer" })),
+              Schema.Null,
+            ]),
+          ),
+          startedAtMs: Schema.optionalKey(
+            Schema.Union([
+              Schema.Number.annotate({
+                description: "Unix timestamp in milliseconds when the item started, if recorded.",
+                format: "int64",
+              }).check(Schema.isInt().annotate({ expected: "an integer" })),
+              Schema.Null,
+            ]),
+          ),
+          clientId: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+          content: Schema.Array(V2ThreadItemsListResponse__ThreadListInput),
+          id: Schema.String,
+          type: Schema.Literal("userMessage").annotate({ title: "UserMessageThreadListItemType" }),
+        }),
+        [Schema.Record(Schema.String, CodexJsonExtension)],
+      ).annotate({
+        title: "UserMessageThreadListItem",
         description:
-          "The saved output was omitted. Fetch the complete item with `thread/items/read`.",
+          "A thread item and its recorded lifecycle times. The payload stays flat on the wire.",
       }),
-    ),
-    startedAtMs: Schema.optionalKey(
-      Schema.Union([
-        Schema.Number.annotate({
-          description:
-            "Unix timestamp (milliseconds) when the item started, if recorded by the producer.",
-          format: "int64",
-        }).check(Schema.isInt().annotate({ expected: "an integer" })),
-        Schema.Null,
-      ]),
-    ),
-    turnId: Schema.String.annotate({ description: "Turn containing this item." }),
-  }),
-  [Schema.Record(Schema.String, CodexJsonExtension)],
-).annotate({ identifier: "V2ThreadItemsListResponse__ThreadItemEntry" });
+      Schema.StructWithRest(
+        Schema.Struct({
+          completedAtMs: Schema.optionalKey(
+            Schema.Union([
+              Schema.Number.annotate({
+                description: "Unix timestamp in milliseconds when the item completed, if recorded.",
+                format: "int64",
+              }).check(Schema.isInt().annotate({ expected: "an integer" })),
+              Schema.Null,
+            ]),
+          ),
+          startedAtMs: Schema.optionalKey(
+            Schema.Union([
+              Schema.Number.annotate({
+                description: "Unix timestamp in milliseconds when the item started, if recorded.",
+                format: "int64",
+              }).check(Schema.isInt().annotate({ expected: "an integer" })),
+              Schema.Null,
+            ]),
+          ),
+          failure: Schema.optionalKey(
+            Schema.Union([V2ThreadItemsListResponse__ImageGenerationFailure, Schema.Null]),
+          ),
+          generationId: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+          id: Schema.String,
+          imageMetadata: Schema.optionalKey(
+            Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" })),
+          ),
+          imageRef: V2ThreadItemsListResponse__ThreadImageRef,
+          inputImages: Schema.optionalKey(
+            Schema.Array(V2ThreadItemsListResponse__ImageGenerationInputImage),
+          ),
+          revisedPrompt: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+          savedPath: Schema.optionalKey(
+            Schema.Union([V2ThreadItemsListResponse__AbsolutePathBuf, Schema.Null]),
+          ),
+          status: Schema.String,
+          transparentBackground: Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.Null])),
+          type: Schema.Literal("imageGeneration").annotate({
+            title: "ImageGenerationThreadListItemType",
+          }),
+        }),
+        [Schema.Record(Schema.String, CodexJsonExtension)],
+      ).annotate({
+        title: "ImageGenerationThreadListItem",
+        description:
+          "A thread item and its recorded lifecycle times. The payload stays flat on the wire.",
+      }),
+    ],
+    { mode: "oneOf" },
+  ),
+]).annotate({ identifier: "V2ThreadItemsListResponse__ThreadListItem" });
 
-export type V2ThreadItemsReadResponse__ThreadItemEntry = V2ThreadItemsListResponse__ThreadItemEntry;
-export const V2ThreadItemsReadResponse__ThreadItemEntry =
-  V2ThreadItemsListResponse__ThreadItemEntry;
+export type V2ThreadItemsReadResponse__ThreadListItem = V2ThreadItemsListResponse__ThreadListItem;
+export const V2ThreadItemsReadResponse__ThreadListItem = V2ThreadItemsListResponse__ThreadListItem;
 
 export type V2ThreadListResponse__Turn = ServerNotification__Turn;
 export const V2ThreadListResponse__Turn = ServerNotification__Turn;
+
+export type V2ThreadMetadataListResponse__ThreadMetadataEntry = {
+  readonly firstSeenOrdinal: number;
+  readonly record: V2ThreadMetadataListResponse__ThreadTurnMetadataRecord;
+  readonly sourceItemId?: string | null;
+  readonly turnId: string;
+} & { readonly [x: string]: CodexJsonExtension };
+export const V2ThreadMetadataListResponse__ThreadMetadataEntry = Schema.StructWithRest(
+  Schema.Struct({
+    firstSeenOrdinal: Schema.Number.annotate({
+      description: "Rollout ordinal of the originating item or completion event.",
+      format: "int64",
+    }).check(Schema.isInt().annotate({ expected: "an integer" })),
+    record: V2ThreadMetadataListResponse__ThreadTurnMetadataRecord,
+    sourceItemId: Schema.optionalKey(
+      Schema.Union([
+        Schema.String.annotate({
+          description:
+            "Original history item for disclosure. Null for facts captured at turn completion.",
+        }),
+        Schema.Null,
+      ]),
+    ),
+    turnId: Schema.String,
+  }),
+  [Schema.Record(Schema.String, CodexJsonExtension)],
+).annotate({ identifier: "V2ThreadMetadataListResponse__ThreadMetadataEntry" });
 
 export type V2ThreadMetadataUpdateResponse__Turn = ServerNotification__Turn;
 export const V2ThreadMetadataUpdateResponse__Turn = ServerNotification__Turn;
@@ -27189,28 +28492,13 @@ export const V2ThreadTimelineListResponse__ThreadTimelineEntry = Schema.Union(
   identifier: "V2ThreadTimelineListResponse__ThreadTimelineEntry",
 });
 
-export type V2ThreadTurnsListResponse__ThreadTurnMetadataPage = {
-  readonly data: ReadonlyArray<V2ThreadTurnsListResponse__ThreadMetadataEntry>;
-  readonly nextCursor?: string | null;
-} & { readonly [x: string]: CodexJsonExtension };
-export const V2ThreadTurnsListResponse__ThreadTurnMetadataPage = Schema.StructWithRest(
-  Schema.Struct({
-    data: Schema.Array(V2ThreadTurnsListResponse__ThreadMetadataEntry),
-    nextCursor: Schema.optionalKey(
-      Schema.Union([
-        Schema.String.annotate({
-          description:
-            "Continue with `thread/metadata/list` in the same scope. Null marks the end.",
-        }),
-        Schema.Null,
-      ]),
-    ),
-  }),
-  [Schema.Record(Schema.String, CodexJsonExtension)],
-).annotate({
-  description: "A page of facts. Multiple entries can refer to the same original item.",
-  identifier: "V2ThreadTurnsListResponse__ThreadTurnMetadataPage",
-});
+export type V2ThreadTurnsListResponse__ThreadListItem = V2ThreadItemsListResponse__ThreadListItem;
+export const V2ThreadTurnsListResponse__ThreadListItem = V2ThreadItemsListResponse__ThreadListItem;
+
+export type V2ThreadTurnsListResponse__ThreadMetadataEntry =
+  V2ThreadMetadataListResponse__ThreadMetadataEntry;
+export const V2ThreadTurnsListResponse__ThreadMetadataEntry =
+  V2ThreadMetadataListResponse__ThreadMetadataEntry;
 
 export type V2ThreadUnarchiveResponse__Turn = ServerNotification__Turn;
 export const V2ThreadUnarchiveResponse__Turn = ServerNotification__Turn;
@@ -27687,7 +28975,7 @@ export const ServerRequest__CommandExecutionRequestApprovalParams = Schema.Struc
       Schema.Union([
         Schema.String.annotate({
           description:
-            "Unique identifier for this specific approval callback.\n\nFor regular shell/unified_exec approvals, this is null.\n\nFor zsh-exec-bridge subcommand approvals, multiple callbacks can belong to one parent `itemId`, so `approvalId` is a distinct opaque callback id (a UUID) used to disambiguate routing. Stdin approvals also use a distinct callback id; inspect `kind` to distinguish them.",
+            "Unique identifier for this specific approval callback.\n\nA regular initial command approval uses null. A sandbox retry keeps the same `itemId` and gets its own opaque `approvalId`.\n\nFor zsh-exec-bridge subcommand approvals, multiple callbacks can belong to one parent `itemId`, so `approvalId` is a distinct opaque callback id (a UUID) used to disambiguate routing. Stdin approvals also use a distinct callback id; inspect `kind` to distinguish them.",
         }),
         Schema.Null,
       ]),
@@ -27821,6 +29109,51 @@ export const V2ItemGuardianApprovalReviewStartedNotification__GuardianApprovalRe
 export type V2ThreadForkResponse__Thread = ServerNotification__Thread;
 export const V2ThreadForkResponse__Thread = ServerNotification__Thread;
 
+export type V2ThreadItemsListResponse__ThreadListEntry = {
+  readonly completedAtMs?: number | null;
+  readonly item: V2ThreadItemsListResponse__ThreadListItem;
+  readonly outputDeferred?: boolean;
+  readonly startedAtMs?: number | null;
+  readonly turnId: string;
+} & { readonly [x: string]: CodexJsonExtension };
+export const V2ThreadItemsListResponse__ThreadListEntry = Schema.StructWithRest(
+  Schema.Struct({
+    completedAtMs: Schema.optionalKey(
+      Schema.Union([
+        Schema.Number.annotate({
+          description:
+            "Unix timestamp (milliseconds) when the item completed, if recorded by the producer.",
+          format: "int64",
+        }).check(Schema.isInt().annotate({ expected: "an integer" })),
+        Schema.Null,
+      ]),
+    ),
+    item: V2ThreadItemsListResponse__ThreadListItem,
+    outputDeferred: Schema.optionalKey(
+      Schema.Boolean.annotate({
+        description:
+          "The saved output was omitted. Fetch the complete item with `thread/items/read`.",
+      }),
+    ),
+    startedAtMs: Schema.optionalKey(
+      Schema.Union([
+        Schema.Number.annotate({
+          description:
+            "Unix timestamp (milliseconds) when the item started, if recorded by the producer.",
+          format: "int64",
+        }).check(Schema.isInt().annotate({ expected: "an integer" })),
+        Schema.Null,
+      ]),
+    ),
+    turnId: Schema.String.annotate({ description: "Turn containing this item." }),
+  }),
+  [Schema.Record(Schema.String, CodexJsonExtension)],
+).annotate({ identifier: "V2ThreadItemsListResponse__ThreadListEntry" });
+
+export type V2ThreadItemsReadResponse__ThreadListEntry = V2ThreadItemsListResponse__ThreadListEntry;
+export const V2ThreadItemsReadResponse__ThreadListEntry =
+  V2ThreadItemsListResponse__ThreadListEntry;
+
 export type V2ThreadListResponse__Thread = ServerNotification__Thread;
 export const V2ThreadListResponse__Thread = ServerNotification__Thread;
 
@@ -27862,95 +29195,28 @@ export const V2ThreadStartedNotification__Thread = ServerNotification__Thread;
 export type V2ThreadStartResponse__Thread = ServerNotification__Thread;
 export const V2ThreadStartResponse__Thread = ServerNotification__Thread;
 
-export type V2ThreadTurnsListResponse__ThreadTurnsListTurn = {
-  readonly clientTurnId?: string | null;
-  readonly completedAt?: number | null;
-  readonly durationMs?: number | null;
-  readonly error?: V2ThreadTurnsListResponse__TurnError | null;
-  readonly id: string;
-  readonly items: ReadonlyArray<V2ThreadTurnsListResponse__ThreadItem>;
-  readonly itemsView?: V2ThreadTurnsListResponse__TurnItemsView;
-  readonly metadata?: V2ThreadTurnsListResponse__ThreadTurnMetadataPage | null;
-  readonly rootTurnId?: string | null;
-  readonly startedAt?: number | null;
-  readonly status: V2ThreadTurnsListResponse__TurnStatus;
+export type V2ThreadTurnsListResponse__ThreadTurnMetadataPage = {
+  readonly data: ReadonlyArray<V2ThreadTurnsListResponse__ThreadMetadataEntry>;
+  readonly nextCursor?: string | null;
 } & { readonly [x: string]: CodexJsonExtension };
-export const V2ThreadTurnsListResponse__ThreadTurnsListTurn = Schema.StructWithRest(
+export const V2ThreadTurnsListResponse__ThreadTurnMetadataPage = Schema.StructWithRest(
   Schema.Struct({
-    clientTurnId: Schema.optionalKey(
-      Schema.Union([
-        Schema.String.annotate({
-          description: "Opaque identifier supplied by the caller when starting this turn, if any.",
-        }),
-        Schema.Null,
-      ]),
-    ),
-    completedAt: Schema.optionalKey(
-      Schema.Union([
-        Schema.Number.annotate({
-          description: "Unix timestamp (in seconds) when the turn completed.",
-          format: "int64",
-        }).check(Schema.isInt().annotate({ expected: "an integer" })),
-        Schema.Null,
-      ]),
-    ),
-    durationMs: Schema.optionalKey(
-      Schema.Union([
-        Schema.Number.annotate({
-          description: "Duration between turn start and completion in milliseconds, if known.",
-          format: "int64",
-        }).check(Schema.isInt().annotate({ expected: "an integer" })),
-        Schema.Null,
-      ]),
-    ),
-    error: Schema.optionalKey(
-      Schema.Union([V2ThreadTurnsListResponse__TurnError, Schema.Null]).annotate({
-        description: "Error associated with a failed or interrupted turn.",
-      }),
-    ),
-    id: Schema.String.annotate({
-      description: "Identifier for this turn. Codex-generated turn IDs are UUIDv7.",
-    }),
-    items: Schema.Array(V2ThreadTurnsListResponse__ThreadItem).annotate({
-      description: "Thread items currently included in this turn payload.",
-    }),
-    itemsView: Schema.optionalKey(
-      Schema.suspend(
-        (): Schema.Codec<V2ThreadTurnsListResponse__TurnItemsView> =>
-          V2ThreadTurnsListResponse__TurnItemsView,
-      ).annotate({
-        description: "Describes how much of `items` has been loaded for this turn.",
-        default: "full",
-      }),
-    ),
-    metadata: Schema.optionalKey(
-      Schema.Union([V2ThreadTurnsListResponse__ThreadTurnMetadataPage, Schema.Null]).annotate({
-        description:
-          "First page of metadata for this turn. Null means metadata is unavailable. An empty page with no continuation means extraction found no records. Continue via `thread/metadata/list` with this turn ID and the page's cursor.",
-      }),
-    ),
-    rootTurnId: Schema.optionalKey(
+    data: Schema.Array(V2ThreadTurnsListResponse__ThreadMetadataEntry),
+    nextCursor: Schema.optionalKey(
       Schema.Union([
         Schema.String.annotate({
           description:
-            "ID of the first turn in the chain of work that led to this turn. Pass this as `rootTurnId` when starting work on behalf of this turn. May be null in older history or a `review/start` response.",
+            "Continue with `thread/metadata/list` in the same scope. Null marks the end.",
         }),
         Schema.Null,
       ]),
     ),
-    startedAt: Schema.optionalKey(
-      Schema.Union([
-        Schema.Number.annotate({
-          description: "Unix timestamp (in seconds) when the turn started.",
-          format: "int64",
-        }).check(Schema.isInt().annotate({ expected: "an integer" })),
-        Schema.Null,
-      ]),
-    ),
-    status: V2ThreadTurnsListResponse__TurnStatus,
   }),
   [Schema.Record(Schema.String, CodexJsonExtension)],
-).annotate({ identifier: "V2ThreadTurnsListResponse__ThreadTurnsListTurn" });
+).annotate({
+  description: "A page of facts. Multiple entries can refer to the same original item.",
+  identifier: "V2ThreadTurnsListResponse__ThreadTurnMetadataPage",
+});
 
 export type V2ThreadUnarchiveResponse__Thread = ServerNotification__Thread;
 export const V2ThreadUnarchiveResponse__Thread = ServerNotification__Thread;
@@ -28271,6 +29537,95 @@ export const V2ThreadSearchPartialNotification__ThreadSearchResult =
 
 export type V2ThreadSearchResponse__ThreadSearchResult = ServerNotification__ThreadSearchResult;
 export const V2ThreadSearchResponse__ThreadSearchResult = ServerNotification__ThreadSearchResult;
+
+export type V2ThreadTurnsListResponse__ThreadListTurn = {
+  readonly clientTurnId?: string | null;
+  readonly completedAt?: number | null;
+  readonly durationMs?: number | null;
+  readonly error?: V2ThreadTurnsListResponse__TurnError | null;
+  readonly id: string;
+  readonly items: ReadonlyArray<V2ThreadTurnsListResponse__ThreadListItem>;
+  readonly itemsView?: V2ThreadTurnsListResponse__TurnItemsView;
+  readonly metadata?: V2ThreadTurnsListResponse__ThreadTurnMetadataPage | null;
+  readonly rootTurnId?: string | null;
+  readonly startedAt?: number | null;
+  readonly status: V2ThreadTurnsListResponse__TurnStatus;
+} & { readonly [x: string]: CodexJsonExtension };
+export const V2ThreadTurnsListResponse__ThreadListTurn = Schema.StructWithRest(
+  Schema.Struct({
+    clientTurnId: Schema.optionalKey(
+      Schema.Union([
+        Schema.String.annotate({
+          description: "Opaque identifier supplied by the caller when starting this turn, if any.",
+        }),
+        Schema.Null,
+      ]),
+    ),
+    completedAt: Schema.optionalKey(
+      Schema.Union([
+        Schema.Number.annotate({
+          description: "Unix timestamp (in seconds) when the turn completed.",
+          format: "int64",
+        }).check(Schema.isInt().annotate({ expected: "an integer" })),
+        Schema.Null,
+      ]),
+    ),
+    durationMs: Schema.optionalKey(
+      Schema.Union([
+        Schema.Number.annotate({
+          description: "Duration between turn start and completion in milliseconds, if known.",
+          format: "int64",
+        }).check(Schema.isInt().annotate({ expected: "an integer" })),
+        Schema.Null,
+      ]),
+    ),
+    error: Schema.optionalKey(
+      Schema.Union([V2ThreadTurnsListResponse__TurnError, Schema.Null]).annotate({
+        description: "Error associated with a failed or interrupted turn.",
+      }),
+    ),
+    id: Schema.String.annotate({
+      description: "Identifier for this turn. Codex-generated turn IDs are UUIDv7.",
+    }),
+    items: Schema.Array(V2ThreadTurnsListResponse__ThreadListItem).annotate({
+      description: "Thread items currently included in this turn payload.",
+    }),
+    itemsView: Schema.optionalKey(
+      Schema.suspend(
+        (): Schema.Codec<V2ThreadTurnsListResponse__TurnItemsView> =>
+          V2ThreadTurnsListResponse__TurnItemsView,
+      ).annotate({
+        description: "Describes how much of `items` has been loaded for this turn.",
+        default: "full",
+      }),
+    ),
+    metadata: Schema.optionalKey(
+      Schema.Union([V2ThreadTurnsListResponse__ThreadTurnMetadataPage, Schema.Null]).annotate({
+        description: "First page of saved metadata, if available.",
+      }),
+    ),
+    rootTurnId: Schema.optionalKey(
+      Schema.Union([
+        Schema.String.annotate({
+          description:
+            "ID of the first turn in the chain of work that led to this turn. Pass this as `rootTurnId` when starting work on behalf of this turn. May be null in older history or a `review/start` response.",
+        }),
+        Schema.Null,
+      ]),
+    ),
+    startedAt: Schema.optionalKey(
+      Schema.Union([
+        Schema.Number.annotate({
+          description: "Unix timestamp (in seconds) when the turn started.",
+          format: "int64",
+        }).check(Schema.isInt().annotate({ expected: "an integer" })),
+        Schema.Null,
+      ]),
+    ),
+    status: V2ThreadTurnsListResponse__TurnStatus,
+  }),
+  [Schema.Record(Schema.String, CodexJsonExtension)],
+).annotate({ identifier: "V2ThreadTurnsListResponse__ThreadListTurn" });
 
 export type ServerNotification__ThreadSearchPartialNotification = {
   readonly data: ReadonlyArray<ServerNotification__ThreadSearchResult>;
@@ -28765,6 +30120,11 @@ export type ClientRequest =
     } & { readonly [x: string]: CodexJsonExtension })
   | ({
       readonly id: ClientRequest__RequestId;
+      readonly method: "thread/images/read";
+      readonly params: ClientRequest__ThreadImageReadParams;
+    } & { readonly [x: string]: CodexJsonExtension })
+  | ({
+      readonly id: ClientRequest__RequestId;
       readonly method: "thread/guardianReview";
       readonly params: ClientRequest__ThreadGuardianReviewParams;
     } & { readonly [x: string]: CodexJsonExtension })
@@ -29197,6 +30557,11 @@ export type ClientRequest =
       readonly id: ClientRequest__RequestId;
       readonly method: "account/login/cancel";
       readonly params: ClientRequest__CancelLoginAccountParams;
+    } & { readonly [x: string]: CodexJsonExtension })
+  | ({
+      readonly id: ClientRequest__RequestId;
+      readonly method: "accountSession/add";
+      readonly params: ClientRequest__AccountSessionsAddParams;
     } & { readonly [x: string]: CodexJsonExtension })
   | ({
       readonly id: ClientRequest__RequestId;
@@ -30087,6 +31452,16 @@ export const ClientRequest = Schema.Union(
     Schema.StructWithRest(
       Schema.Struct({
         id: ClientRequest__RequestId,
+        method: Schema.Literal("thread/images/read").annotate({
+          title: "Thread/images/readRequestMethod",
+        }),
+        params: ClientRequest__ThreadImageReadParams,
+      }),
+      [Schema.Record(Schema.String, CodexJsonExtension)],
+    ).annotate({ title: "Thread/images/readRequest" }),
+    Schema.StructWithRest(
+      Schema.Struct({
+        id: ClientRequest__RequestId,
         method: Schema.Literal("thread/guardianReview").annotate({
           title: "Thread/guardianReviewRequestMethod",
         }),
@@ -30946,6 +32321,16 @@ export const ClientRequest = Schema.Union(
     Schema.StructWithRest(
       Schema.Struct({
         id: ClientRequest__RequestId,
+        method: Schema.Literal("accountSession/add").annotate({
+          title: "AccountSession/addRequestMethod",
+        }),
+        params: ClientRequest__AccountSessionsAddParams,
+      }),
+      [Schema.Record(Schema.String, CodexJsonExtension)],
+    ).annotate({ title: "AccountSession/addRequest" }),
+    Schema.StructWithRest(
+      Schema.Struct({
+        id: ClientRequest__RequestId,
         method: Schema.Literal("accountSession/list").annotate({
           title: "AccountSession/listRequestMethod",
         }),
@@ -31336,7 +32721,7 @@ export const CommandExecutionRequestApprovalParams = Schema.StructWithRest(
       Schema.Union([
         Schema.String.annotate({
           description:
-            "Unique identifier for this specific approval callback.\n\nFor regular shell/unified_exec approvals, this is null.\n\nFor zsh-exec-bridge subcommand approvals, multiple callbacks can belong to one parent `itemId`, so `approvalId` is a distinct opaque callback id (a UUID) used to disambiguate routing. Stdin approvals also use a distinct callback id; inspect `kind` to distinguish them.",
+            "Unique identifier for this specific approval callback.\n\nA regular initial command approval uses null. A sandbox retry keeps the same `itemId` and gets its own opaque `approvalId`.\n\nFor zsh-exec-bridge subcommand approvals, multiple callbacks can belong to one parent `itemId`, so `approvalId` is a distinct opaque callback id (a UUID) used to disambiguate routing. Stdin approvals also use a distinct callback id; inspect `kind` to distinguish them.",
         }),
         Schema.Null,
       ]),
@@ -34344,6 +35729,26 @@ export const V2AccountRateLimitsUpdatedNotification = Schema.StructWithRest(
     "Sparse rolling rate-limit update.\n\nClients should merge available values into the most recent `account/rateLimits/read` response or refetch that snapshot. Nullable account metadata may be unavailable in a rolling update and does not clear a previously observed value.",
 });
 
+export type V2AccountSessionsAddParams = { readonly switchToAddedAccount?: boolean } & {
+  readonly [x: string]: CodexJsonExtension;
+};
+export const V2AccountSessionsAddParams = Schema.StructWithRest(
+  Schema.Struct({ switchToAddedAccount: Schema.optionalKey(Schema.Boolean) }),
+  [Schema.Record(Schema.String, CodexJsonExtension)],
+).annotate({ title: "AccountSessionsAddParams" });
+
+export type V2AccountSessionsAddResponse = {
+  readonly authUrl: string;
+  readonly loginId: string;
+} & { readonly [x: string]: CodexJsonExtension };
+export const V2AccountSessionsAddResponse = Schema.StructWithRest(
+  Schema.Struct({ authUrl: Schema.String, loginId: Schema.String }),
+  [Schema.Record(Schema.String, CodexJsonExtension)],
+).annotate({
+  title: "AccountSessionsAddResponse",
+  description: "A pending browser authorization that adds an independently managed ChatGPT login.",
+});
+
 export type V2AccountSessionsListParams = { readonly refreshWorkspaceMetadata?: boolean } & {
   readonly [x: string]: CodexJsonExtension;
 };
@@ -34355,11 +35760,18 @@ export const V2AccountSessionsListParams = Schema.StructWithRest(
 export type V2AccountSessionsResponse = {
   readonly activeSessionId?: string | null;
   readonly sessions: ReadonlyArray<V2AccountSessionsResponse__AccountSession>;
+  readonly supportsChatgptAccountSwitching?: boolean;
 } & { readonly [x: string]: CodexJsonExtension };
 export const V2AccountSessionsResponse = Schema.StructWithRest(
   Schema.Struct({
     activeSessionId: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
     sessions: Schema.Array(V2AccountSessionsResponse__AccountSession),
+    supportsChatgptAccountSwitching: Schema.optionalKey(
+      Schema.Boolean.annotate({
+        description: "Older servers only support selecting workspaces within the active login.",
+        default: false,
+      }),
+    ),
   }),
   [Schema.Record(Schema.String, CodexJsonExtension)],
 ).annotate({ title: "AccountSessionsResponse" });
@@ -34381,7 +35793,7 @@ export const V2AccountSessionsSwitchParams = Schema.StructWithRest(
       }),
     ),
     sessionId: Schema.String.annotate({
-      description: "Opaque active-login identifier returned by accountSession/list.",
+      description: "Opaque saved-login identifier returned by accountSession/list.",
     }),
   }),
   [Schema.Record(Schema.String, CodexJsonExtension)],
@@ -34391,6 +35803,7 @@ export type V2AccountSessionsSwitchResponse =
   | ({
       readonly activeSessionId?: string | null;
       readonly sessions: ReadonlyArray<V2AccountSessionsSwitchResponse__AccountSession>;
+      readonly supportsChatgptAccountSwitching?: boolean;
     } & { readonly [x: string]: CodexJsonExtension })
   | ({ readonly auth_url: string; readonly login_id: string } & {
       readonly [x: string]: CodexJsonExtension;
@@ -34400,6 +35813,12 @@ export const V2AccountSessionsSwitchResponse = Schema.Union([
     Schema.Struct({
       activeSessionId: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
       sessions: Schema.Array(V2AccountSessionsSwitchResponse__AccountSession),
+      supportsChatgptAccountSwitching: Schema.optionalKey(
+        Schema.Boolean.annotate({
+          description: "Older servers only support selecting workspaces within the active login.",
+          default: false,
+        }),
+      ),
     }),
     [Schema.Record(Schema.String, CodexJsonExtension)],
   ).annotate({ title: "Sessionsv2::AccountSessionsSwitchResponse" }),
@@ -40110,6 +41529,58 @@ export const V2ThreadGuardianReviewResponse = Schema.StructWithRest(
   [Schema.Record(Schema.String, CodexJsonExtension)],
 ).annotate({ title: "ThreadGuardianReviewResponse" });
 
+export type V2ThreadImageReadParams = {
+  readonly index: number;
+  readonly itemId: string;
+  readonly sourceKey?: string | null;
+  readonly threadId: string;
+  readonly turnId: string;
+} & { readonly [x: string]: CodexJsonExtension };
+export const V2ThreadImageReadParams = Schema.StructWithRest(
+  Schema.Struct({
+    index: Schema.Number.annotate({
+      description: "Image position within user content. Generated images use zero.",
+      format: "uint32",
+    })
+      .check(Schema.isInt().annotate({ expected: "an integer" }))
+      .check(
+        Schema.isGreaterThanOrEqualTo(0).annotate({
+          expected: "a value greater than or equal to 0",
+        }),
+      ),
+    itemId: Schema.String,
+    sourceKey: Schema.optionalKey(
+      Schema.Union([
+        Schema.String.annotate({
+          description: "Identifies the expected image in this saved item.",
+        }),
+        Schema.Null,
+      ]),
+    ),
+    threadId: Schema.String,
+    turnId: Schema.String,
+  }),
+  [Schema.Record(Schema.String, CodexJsonExtension)],
+).annotate({ title: "ThreadImageReadParams" });
+
+export type V2ThreadImageReadResponse =
+  | ({ readonly url: string } & { readonly [x: string]: CodexJsonExtension })
+  | ({ readonly result: string } & { readonly [x: string]: CodexJsonExtension });
+export const V2ThreadImageReadResponse = Schema.Union([
+  Schema.StructWithRest(Schema.Struct({ url: Schema.String }), [
+    Schema.Record(Schema.String, CodexJsonExtension),
+  ]).annotate({
+    title: "Urlv2::ThreadImageReadResponse",
+    description: "The inline data URL from a user image.",
+  }),
+  Schema.StructWithRest(Schema.Struct({ result: Schema.String }), [
+    Schema.Record(Schema.String, CodexJsonExtension),
+  ]).annotate({
+    title: "Resultv2::ThreadImageReadResponse",
+    description: "The inline result from an image generation.",
+  }),
+]).annotate({ title: "ThreadImageReadResponse" });
+
 export type V2ThreadIncrementElicitationParams = { readonly threadId: string } & {
   readonly [x: string]: CodexJsonExtension;
 };
@@ -40167,6 +41638,7 @@ export const V2ThreadInjectItemsResponse = Schema.Record(
 
 export type V2ThreadItemsListParams = {
   readonly cursor?: V2ThreadItemsListParams__ThreadItemsListCursor | null;
+  readonly deferImages?: boolean;
   readonly deferOutput?: V2ThreadItemsListParams__ThreadItemOutputDeferral | null;
   readonly limit?: number | null;
   readonly sortDirection?: V2ThreadItemsListParams__SortDirection | null;
@@ -40179,6 +41651,12 @@ export const V2ThreadItemsListParams = Schema.StructWithRest(
       Schema.Union([V2ThreadItemsListParams__ThreadItemsListCursor, Schema.Null]).annotate({
         description:
           "Opaque continuation cursor or an exclusive item anchor in the requested visible turn. An item anchor requires a non-empty `turnId`; ascending (the default) returns items after it, and descending returns items before it. Continue with the returned string cursor.",
+      }),
+    ),
+    deferImages: Schema.optionalKey(
+      Schema.Boolean.annotate({
+        description:
+          "Replace eligible inline images on this page with references. Defaults to false.",
       }),
     ),
     deferOutput: Schema.optionalKey(
@@ -40220,7 +41698,7 @@ export const V2ThreadItemsListParams = Schema.StructWithRest(
 
 export type V2ThreadItemsListResponse = {
   readonly backwardsCursor?: string | null;
-  readonly data: ReadonlyArray<V2ThreadItemsListResponse__ThreadItemEntry>;
+  readonly data: ReadonlyArray<V2ThreadItemsListResponse__ThreadListEntry>;
   readonly nextCursor?: string | null;
 } & { readonly [x: string]: CodexJsonExtension };
 export const V2ThreadItemsListResponse = Schema.StructWithRest(
@@ -40234,7 +41712,7 @@ export const V2ThreadItemsListResponse = Schema.StructWithRest(
         Schema.Null,
       ]),
     ),
-    data: Schema.Array(V2ThreadItemsListResponse__ThreadItemEntry),
+    data: Schema.Array(V2ThreadItemsListResponse__ThreadListEntry),
     nextCursor: Schema.optionalKey(
       Schema.Union([
         Schema.String.annotate({
@@ -40249,12 +41727,25 @@ export const V2ThreadItemsListResponse = Schema.StructWithRest(
 ).annotate({ title: "ThreadItemsListResponse" });
 
 export type V2ThreadItemsReadParams = {
+  readonly deferImages?: boolean;
+  readonly deferOutput?: V2ThreadItemsReadParams__ThreadItemOutputDeferral | null;
   readonly itemIds: ReadonlyArray<string>;
   readonly threadId: string;
   readonly turnId: string;
 } & { readonly [x: string]: CodexJsonExtension };
 export const V2ThreadItemsReadParams = Schema.StructWithRest(
   Schema.Struct({
+    deferImages: Schema.optionalKey(
+      Schema.Boolean.annotate({
+        description: "Replace eligible inline images with references. Defaults to false.",
+      }),
+    ),
+    deferOutput: Schema.optionalKey(
+      Schema.Union([V2ThreadItemsReadParams__ThreadItemOutputDeferral, Schema.Null]).annotate({
+        description:
+          "Choose which saved outputs to omit. Leave unset to retrieve the full saved output.",
+      }),
+    ),
     itemIds: Schema.Array(Schema.String).annotate({
       description: "Item IDs to retrieve. Supply 1 to 100 IDs.",
     }),
@@ -40268,10 +41759,10 @@ export const V2ThreadItemsReadParams = Schema.StructWithRest(
 });
 
 export type V2ThreadItemsReadResponse = {
-  readonly data: ReadonlyArray<V2ThreadItemsReadResponse__ThreadItemEntry>;
+  readonly data: ReadonlyArray<V2ThreadItemsReadResponse__ThreadListEntry>;
 } & { readonly [x: string]: CodexJsonExtension };
 export const V2ThreadItemsReadResponse = Schema.StructWithRest(
-  Schema.Struct({ data: Schema.Array(V2ThreadItemsReadResponse__ThreadItemEntry) }),
+  Schema.Struct({ data: Schema.Array(V2ThreadItemsReadResponse__ThreadListEntry) }),
   [Schema.Record(Schema.String, CodexJsonExtension)],
 ).annotate({
   title: "ThreadItemsReadResponse",
@@ -41804,6 +43295,7 @@ export type V2ThreadResumeResponse = {
   readonly initialTurnsPage?: V2ThreadResumeResponse__TurnsPage | null;
   readonly instructionSources?: ReadonlyArray<V2ThreadResumeResponse__LegacyAppPathString>;
   readonly itemsBackwardsCursor?: string | null;
+  readonly itemsRevision?: string | null;
   readonly model: string;
   readonly modelProvider: string;
   readonly multiAgentMode?: V2ThreadResumeResponse__MultiAgentMode;
@@ -41856,6 +43348,15 @@ export const V2ThreadResumeResponse = Schema.StructWithRest(
         Schema.String.annotate({
           description:
             'Opaque cursor for hydrating paginated items backwards.\n\nPass this as `cursor` to `thread/items/list` with `sortDirection: "desc"`. The first page includes the item identified by the cursor.',
+        }),
+        Schema.Null,
+      ]),
+    ),
+    itemsRevision: Schema.optionalKey(
+      Schema.Union([
+        Schema.String.annotate({
+          description:
+            "Opaque revision of the thread's persisted items.\n\nSee `thread/turns/list` for when you can reuse item pages across resume.",
         }),
         Schema.Null,
       ]),
@@ -42739,6 +44240,7 @@ export type V2ThreadStartParams = {
   readonly ephemeral?: boolean | null;
   readonly experimentalRawEvents?: boolean;
   readonly historyMode?: V2ThreadStartParams__ThreadHistoryMode | null;
+  readonly isolatedDynamicTools?: boolean;
   readonly mockExperimentalField?: string | null;
   readonly model?: string | null;
   readonly modelProvider?: string | null;
@@ -42821,6 +44323,12 @@ export const V2ThreadStartParams = Schema.StructWithRest(
     historyMode: Schema.optionalKey(
       Schema.Union([V2ThreadStartParams__ThreadHistoryMode, Schema.Null]).annotate({
         description: "Persisted thread history contract to use for this new thread.",
+      }),
+    ),
+    isolatedDynamicTools: Schema.optionalKey(
+      Schema.Boolean.annotate({
+        description:
+          "Start a fresh ephemeral thread without inherited instructions, MCP or built-in tools.",
       }),
     ),
     mockExperimentalField: Schema.optionalKey(
@@ -42909,6 +44417,7 @@ export type V2ThreadStartResponse = {
   readonly cwd: V2ThreadStartResponse__AbsolutePathBuf;
   readonly disabledPluginIds?: ReadonlyArray<string>;
   readonly instructionSources?: ReadonlyArray<V2ThreadStartResponse__LegacyAppPathString>;
+  readonly isolatedDynamicTools?: boolean;
   readonly model: string;
   readonly modelProvider: string;
   readonly multiAgentMode?: V2ThreadStartResponse__MultiAgentMode;
@@ -42943,6 +44452,11 @@ export const V2ThreadStartResponse = Schema.StructWithRest(
         description:
           "Environment-native paths to instruction source files currently loaded for this thread.",
         default: [],
+      }),
+    ),
+    isolatedDynamicTools: Schema.optionalKey(
+      Schema.Boolean.annotate({
+        description: "True only when the host applied the requested dynamic-only startup policy.",
       }),
     ),
     model: Schema.String,
@@ -43055,6 +44569,7 @@ export const V2ThreadTokenUsageUpdatedNotification = Schema.StructWithRest(
 
 export type V2ThreadTurnsListParams = {
   readonly cursor?: string | null;
+  readonly deferImages?: boolean;
   readonly itemsView?: V2ThreadTurnsListParams__TurnItemsView | null;
   readonly limit?: number | null;
   readonly sortDirection?: V2ThreadTurnsListParams__SortDirection | null;
@@ -43069,6 +44584,12 @@ export const V2ThreadTurnsListParams = Schema.StructWithRest(
         }),
         Schema.Null,
       ]),
+    ),
+    deferImages: Schema.optionalKey(
+      Schema.Boolean.annotate({
+        description:
+          "Replace inline images in paginated turn summaries with references. Defaults to false.",
+      }),
     ),
     itemsView: Schema.optionalKey(
       Schema.Union([V2ThreadTurnsListParams__TurnItemsView, Schema.Null]).annotate({
@@ -43100,7 +44621,8 @@ export const V2ThreadTurnsListParams = Schema.StructWithRest(
 
 export type V2ThreadTurnsListResponse = {
   readonly backwardsCursor?: string | null;
-  readonly data: ReadonlyArray<V2ThreadTurnsListResponse__ThreadTurnsListTurn>;
+  readonly data: ReadonlyArray<V2ThreadTurnsListResponse__ThreadListTurn>;
+  readonly itemsRevision?: string | null;
   readonly nextCursor?: string | null;
 } & { readonly [x: string]: CodexJsonExtension };
 export const V2ThreadTurnsListResponse = Schema.StructWithRest(
@@ -43114,7 +44636,16 @@ export const V2ThreadTurnsListResponse = Schema.StructWithRest(
         Schema.Null,
       ]),
     ),
-    data: Schema.Array(V2ThreadTurnsListResponse__ThreadTurnsListTurn),
+    data: Schema.Array(V2ThreadTurnsListResponse__ThreadListTurn),
+    itemsRevision: Schema.optionalKey(
+      Schema.Union([
+        Schema.String.annotate({
+          description:
+            "Opaque revision of the thread's persisted items. Available on `notLoaded` pages and eligible local experimental `summary` pages.\n\nTo reuse item pages across `thread/resume`, read this revision before fetching the items and again after both the item reads and resume finish. All three revisions, including the one returned by `thread/resume`, must be non-null and equal.\n\nThe same check permits reusing completed turns' summary items and saved records. Finish metadata continuations before the last read. Use fresh turn headers and cursors, and reuse records only for turns that remain completed. Require the same ordered turn IDs and output options.",
+        }),
+        Schema.Null,
+      ]),
+    ),
     nextCursor: Schema.optionalKey(
       Schema.Union([
         Schema.String.annotate({
@@ -43461,7 +44992,7 @@ export const V2TurnStartParams = Schema.StructWithRest(
       Schema.Union([
         Schema.Record(Schema.String, Schema.String).annotate({
           description:
-            'Optional metadata to enrich Codex\'s ResponsesAPI turn metadata. Replaces unprotected client-provided entries when supplied; an empty map clears them.\n\nEntries are flattened into the JSON string sent as `client_metadata["x-codex-turn-metadata"]` on ResponsesAPI HTTP and websocket requests.\n\nThey are not sent as top-level ResponsesAPI `client_metadata` keys, and reserved keys such as `session_id`, `thread_id`, `turn_id`, and `window_id` cannot be overridden.',
+            'Optional metadata to enrich Codex\'s ResponsesAPI turn metadata. Replaces unprotected client-provided entries when supplied; an empty map clears them.\n\nOrdinary entries are flattened into the JSON string sent as `client_metadata["x-codex-turn-metadata"]` on Responses API HTTP and WebSocket requests. Reserved keys such as `session_id`, `thread_id`, `turn_id`, and `window_id` cannot be overridden.\n\n`ws_request_header_oai_client_session` supplies client-session attribution when this request starts a turn. Core forwards it as a top-level `client_metadata` entry on eligible Responses API WebSocket requests. If both metadata maps supply the key, the patch value wins.',
         }),
         Schema.Null,
       ]),
@@ -43470,7 +45001,7 @@ export const V2TurnStartParams = Schema.StructWithRest(
       Schema.Union([
         Schema.Record(Schema.String, Schema.String).annotate({
           description:
-            "Merge entries into the ResponsesAPI turn metadata without removing existing entries. Applied after `responsesapiClientMetadata` if both are provided; reserved keys remain protected.",
+            "Merge entries into the ResponsesAPI turn metadata without removing existing entries. Applied after `responsesapiClientMetadata` if both are provided. The same reserved-key rules and turn-start session attribution exception apply.",
         }),
         Schema.Null,
       ]),

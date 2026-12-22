@@ -9,19 +9,22 @@ import type {
   ThreadResumeParams, ThreadResumeResponse, ThreadForkParams, ThreadForkResponse,
   TurnStartParams, TurnStartResponse, TurnInterruptParams, TurnInterruptResponse,
   ThreadUnsubscribeParams, ThreadUnsubscribeResponse, ExperimentalFeatureListParams, ExperimentalFeatureListResponse,
-  ThreadReadParams, ThreadReadResponse, ThreadTurnsListParams, ThreadTurnsListResponse,
-  ThreadItemsListParams, ThreadItemsListResponse,
+  ThreadReadParams, ThreadReadResponse,
   ThreadTimelineListParams, ThreadTimelineListResponse,
   ThreadBackgroundTerminalsCleanParams, ThreadBackgroundTerminalsCleanResponse,
   ThreadBackgroundTerminalsTerminateParams, ThreadBackgroundTerminalsTerminateResponse,
 } from "@nodex/codex-app-server-protocol/v2";
+import type {
+  InlineThreadItemsListParams, InlineThreadItemsListResponse,
+  InlineThreadTurnsListParams, InlineThreadTurnsListResponse,
+} from "@nodex/codex-app-server-protocol/inline-history";
 import type { ProviderAdapterV2Error } from "./ProviderAdapter.ts";
 
 /** Finite native capabilities on the Session's existing client; never a transport RPC. */
 export interface CodexNativeMethods {
   "thread/read": [ThreadReadParams, ThreadReadResponse];
-  "thread/turns/list": [ThreadTurnsListParams, ThreadTurnsListResponse];
-  "thread/items/list": [ThreadItemsListParams, ThreadItemsListResponse];
+  "thread/turns/list": [InlineThreadTurnsListParams, InlineThreadTurnsListResponse];
+  "thread/items/list": [InlineThreadItemsListParams, InlineThreadItemsListResponse];
   "thread/timeline/list": [ThreadTimelineListParams, ThreadTimelineListResponse];
   "thread/backgroundTerminals/clean": [ThreadBackgroundTerminalsCleanParams, ThreadBackgroundTerminalsCleanResponse];
   "thread/backgroundTerminals/terminate": [ThreadBackgroundTerminalsTerminateParams, ThreadBackgroundTerminalsTerminateResponse];

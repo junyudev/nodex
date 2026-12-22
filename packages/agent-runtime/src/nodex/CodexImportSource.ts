@@ -3,10 +3,10 @@ import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
 import * as nodePath from "node:path";
 import type {
-  ThreadItemsListResponse,
-  ThreadTurnsListResponse,
-  ThreadTimelineListResponse,
-} from "@nodex/codex-app-server-protocol/v2";
+  InlineThreadItemsListResponse,
+  InlineThreadTurnsListResponse,
+} from "@nodex/codex-app-server-protocol/inline-history";
+import type { ThreadTimelineListResponse } from "@nodex/codex-app-server-protocol/v2";
 import type { CodexNativeInteraction } from "@nodex/provider-core/server/nativeInteraction";
 import { EventId, NARROWEST_RUNTIME_MODE, ProviderSessionId } from "@nodex/runtime-contracts";
 import * as Effect from "effect/Effect";
@@ -120,7 +120,7 @@ export const openCodexImportSource = Effect.fn("CodexImportSource.open")(functio
       boundary: NativeImportBoundary,
       cursor: string | null,
     ) {
-      const nativePage: ThreadItemsListResponse | ThreadTurnsListResponse =
+      const nativePage: InlineThreadItemsListResponse | InlineThreadTurnsListResponse =
         boundary.boundaryItemId === null
           ? { data: [], nextCursor: null, backwardsCursor: null }
           : boundary.historyMode === "legacy"

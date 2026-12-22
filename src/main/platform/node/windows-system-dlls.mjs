@@ -44,6 +44,7 @@ const systemDlls = new Set([
   "oleacc.dll",
   "oleaut32.dll",
   "pdh.dll",
+  "powrprof.dll",
   "propsys.dll",
   "psapi.dll",
   "rpcrt4.dll",
