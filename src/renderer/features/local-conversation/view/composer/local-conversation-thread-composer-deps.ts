@@ -9,7 +9,6 @@ export {
   NodexDropdownMenu,
   NodexDropdownMessage,
   NodexDropdownScrollList,
-  NodexDropdownSearchInput,
   NodexDropdownSection,
   NodexDropdownSelectedIcon,
   NodexDropdownSeparator,

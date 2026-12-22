@@ -41,6 +41,7 @@ import type { Project } from "./types";
 import {
   buildNewChatProjectSelectorOptions,
   filterNewChatProjectSelectorOptions,
+  orderProjectsForChoice,
   resolveSelectedNewChatProjectSelectorOption,
 } from "./new-chat-project-selector";
 
@@ -846,10 +847,15 @@ describe("new chat project selector", () => {
       }),
     ]);
 
-    test("matches projects by display name", () => {
-      const filtered = filterNewChatProjectSelectorOptions(options, "nodex");
-      expect(filtered.length).toBe(1);
-      expect(filtered[0]?.id).toBe("nodex");
+    test("puts name matches ahead of projects that only share the folder", () => {
+      const shared = buildNewChatProjectSelectorOptions(
+        ["Core", "My nodex", "Annodex", "Nodex"].map((name) =>
+          makeProject({ id: name, name, primaryWorkspaceRoot: `/repo/nodex/${name}` }),
+        ),
+      );
+      expect(
+        filterNewChatProjectSelectorOptions(shared, " NOD").map((option) => option.label),
+      ).toEqual(["Nodex", "My nodex", "Annodex", "Core"]);
     });
 
     test("matches projects by workspace path", () => {
@@ -863,6 +869,17 @@ describe("new chat project selector", () => {
       expect(filtered.length).toBe(3);
       expect(filtered[0]?.id).toBe("nodex");
       expect(filtered[2]?.id).toBe("videos");
+    });
+
+    test("lists the current project, then recent ones, then the sidebar order", () => {
+      const projects = ["a", "b", "c", "d"].map((id) => ({ id }));
+      const order = (current: string | null, recent: string[]) =>
+        orderProjectsForChoice(projects, current, recent)
+          .map(({ id }) => id)
+          .join("");
+      expect(order("b", ["d", "b", "gone"])).toBe("bdac");
+      expect(order(null, ["c"])).toBe("cabd");
+      expect(order(null, [])).toBe("abcd");
     });
 
     test("preserves selected-project metadata", () => {

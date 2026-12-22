@@ -8,11 +8,12 @@ import {
   NodexDropdownMenu,
   NodexDropdownMessage,
   NodexDropdownScrollList,
-  NodexDropdownSearchInput,
   NodexDropdownSection,
   NodexDropdownSelectedIcon,
   NodexDropdownSeparator,
 } from "@/components/ui/dropdown";
+import { orderProjectsForChoice } from "@/lib/new-chat-project-selector";
+import { useRecentProjectIds } from "@/lib/recent-projects";
 import { USE_A_WORKTREE } from "../inbox/inbox-chat-location";
 import { persistedAtom, usePersistedAtomValue, useSetPersistedAtom } from "@/lib/maitai";
 import { COMPOSER_PICKER_ITEM_CLASS_NAME } from "../local-conversation/view/shared/inline-composer-picker";
@@ -95,16 +96,20 @@ export function MiniLocationMenu({
   const intl = useIntl();
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
+  const recentProjectIds = useRecentProjectIds();
   const filtered = useMemo(() => {
     const query = search.trim().toLowerCase();
+    const ordered = orderProjectsForChoice(projects, project?.id ?? null, recentProjectIds);
     return query
-      ? projects.filter((candidate) => candidate.name.toLowerCase().includes(query))
-      : projects;
-  }, [projects, search]);
+      ? ordered.filter((candidate) => candidate.name.toLowerCase().includes(query))
+      : ordered;
+  }, [project?.id, projects, recentProjectIds, search]);
   const noProject = intl.formatMessage({
     id: "mini.location.noProject",
     defaultMessage: "No project",
   });
+  // While searching, a row that is not a Project answers to its name like the Projects do.
+  const matches = (label: string) => label.toLowerCase().includes(search.trim().toLowerCase());
   const choose = (projectId: string | null) => {
     onChange(projectId);
     setOpen(false);
@@ -112,10 +117,19 @@ export function MiniLocationMenu({
   return (
     <NodexDropdownMenu
       open={open}
-      onOpenChange={(next) => {
-        setOpen(next);
-        if (!next) setSearch("");
-      }}
+      onOpenChange={setOpen}
+      search={
+        projects.length > 5
+          ? {
+              query: search,
+              onQueryChange: setSearch,
+              placeholder: intl.formatMessage({
+                id: "mini.location.searchProjects",
+                defaultMessage: "Search projects",
+              }),
+            }
+          : undefined
+      }
       side="top"
       align="start"
       sideOffset={6}
@@ -143,57 +157,46 @@ export function MiniLocationMenu({
         </button>
       }
     >
-      <NodexDropdownSection className="flex flex-col">
-        <NodexDropdownItem
-          className={COMPOSER_PICKER_ITEM_CLASS_NAME}
-          leftSlot={<FolderIcon className="icon-xs text-token-description-foreground" />}
-          rightSlot={project === null ? <NodexDropdownSelectedIcon /> : null}
-          onSelect={() => choose(null)}
-        >
-          {noProject}
-        </NodexDropdownItem>
-      </NodexDropdownSection>
       {projects.length > 0 ? (
-        <>
-          <NodexDropdownSeparator />
-          <NodexDropdownSection className="flex min-w-0 flex-col overflow-hidden">
-            {projects.length > 5 ? (
-              <NodexDropdownSearchInput
-                className="mb-1"
-                value={search}
-                placeholder={intl.formatMessage({
-                  id: "mini.location.searchProjects",
-                  defaultMessage: "Search projects",
+        <NodexDropdownSection className="flex min-w-0 flex-col overflow-hidden">
+          <NodexDropdownScrollList className="vertical-scroll-fade-mask max-h-[calc((1lh+var(--padding-row-y)*2)*6)]">
+            {filtered.length === 0 ? (
+              <NodexDropdownMessage compact>
+                {intl.formatMessage({
+                  id: "mini.location.noMatches",
+                  defaultMessage: "No projects found",
                 })}
-                onChange={(event) => setSearch(event.currentTarget.value)}
-              />
-            ) : null}
-            <NodexDropdownScrollList className="vertical-scroll-fade-mask max-h-[calc((1lh+var(--padding-row-y)*2)*6)]">
-              {filtered.length === 0 ? (
-                <NodexDropdownMessage compact>
-                  {intl.formatMessage({
-                    id: "mini.location.noMatches",
-                    defaultMessage: "No projects found",
-                  })}
-                </NodexDropdownMessage>
-              ) : (
-                filtered.map((candidate) => (
-                  <NodexDropdownItem
-                    key={candidate.id}
-                    className={COMPOSER_PICKER_ITEM_CLASS_NAME}
-                    leftSlot={<FolderIcon className="icon-xs text-token-description-foreground" />}
-                    rightSlot={candidate.id === project?.id ? <NodexDropdownSelectedIcon /> : null}
-                    onSelect={() => choose(candidate.id)}
-                  >
-                    {candidate.name}
-                  </NodexDropdownItem>
-                ))
-              )}
-            </NodexDropdownScrollList>
-          </NodexDropdownSection>
-        </>
+              </NodexDropdownMessage>
+            ) : (
+              filtered.map((candidate) => (
+                <NodexDropdownItem
+                  key={candidate.id}
+                  className={COMPOSER_PICKER_ITEM_CLASS_NAME}
+                  leftSlot={<FolderIcon className="icon-xs text-token-description-foreground" />}
+                  rightSlot={candidate.id === project?.id ? <NodexDropdownSelectedIcon /> : null}
+                  onSelect={() => choose(candidate.id)}
+                >
+                  {candidate.name}
+                </NodexDropdownItem>
+              ))
+            )}
+          </NodexDropdownScrollList>
+        </NodexDropdownSection>
       ) : null}
-      {project?.supportsWorktree ? (
+      {matches(noProject) ? (
+        <NodexDropdownSection className="flex flex-col">
+          {projects.length > 0 ? <NodexDropdownSeparator /> : null}
+          <NodexDropdownItem
+            className={COMPOSER_PICKER_ITEM_CLASS_NAME}
+            leftSlot={<FolderIcon className="icon-xs text-token-description-foreground" />}
+            rightSlot={project === null ? <NodexDropdownSelectedIcon /> : null}
+            onSelect={() => choose(null)}
+          >
+            {noProject}
+          </NodexDropdownItem>
+        </NodexDropdownSection>
+      ) : null}
+      {project?.supportsWorktree && matches(intl.formatMessage(USE_A_WORKTREE)) ? (
         <>
           <NodexDropdownSeparator />
           <NodexDropdownItem

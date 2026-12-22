@@ -606,6 +606,15 @@ export const CODEX_COMMAND_REGISTRY = [
     },
   ),
   command(
+    "chooseNewChatProject",
+    "Choose project for new chat",
+    "Pick the project a new chat works in, starting one if needed",
+    21,
+    "app",
+    EDITABLE_SHORTCUT,
+    ["CmdOrCtrl+Alt+Shift+O"],
+  ),
+  command(
     "openInbox",
     "Open Inbox",
     "Open the Inbox and focus its composer",
@@ -1435,6 +1444,10 @@ const COMMAND_TITLE_MESSAGES = defineMessages({
     id: "command.newThread.title",
     defaultMessage: "New chat",
   },
+  chooseNewChatProject: {
+    id: "command.chooseNewChatProject.title",
+    defaultMessage: "Choose project for new chat",
+  },
   openInbox: {
     id: "command.openInbox.title",
     defaultMessage: "Open Inbox",
@@ -1757,6 +1770,10 @@ const COMMAND_DESCRIPTION_MESSAGES = defineMessages({
   newThread: {
     id: "command.newThread.description",
     defaultMessage: "Start a new chat",
+  },
+  chooseNewChatProject: {
+    id: "command.chooseNewChatProject.description",
+    defaultMessage: "Pick the project a new chat works in, starting one if needed",
   },
   openInbox: {
     id: "command.openInbox.description",

@@ -3,6 +3,7 @@ import { getIntl } from "@/lib/i18n";
 import { runWithCleanup } from "./run-with-cleanup";
 import { workflowRunDisplayName } from "./workflow-run-name";
 import { composerDraftIntents, requestComposerFocus } from "./composer-draft-intents";
+import { newChatProjectPicker } from "./new-chat-project-picker";
 import { requestTerminalFocus } from "./terminal-focus";
 import { collectCodexSubagentThreadIds } from "../../shared/codex-subagent-metadata";
 import { conversationTurnsWithOverlay } from "../../shared/codex-conversation-state/codex-conversation-state";
@@ -843,9 +844,12 @@ export function useWorkbenchSessionCommands({
     [pageChatSender],
   );
 
+  /** The New chat press still landing, which a second press can turn into choosing a Project. */
+  const newChatPressRef = useRef<{ chooseProject: boolean } | null>(null);
+
   /** Opens the Project's new chat with its composer focused, keeping any draft it already has. */
-  const startNewChatInProject = useCallback(
-    async (projectId: string | null) => {
+  const arriveInNewChat = useCallback(
+    async (projectId: string | null, choosesProject: (sessionId: string) => boolean) => {
       const isSourceCurrent = holdPlace();
       await ensureDefaultDraftSessionForProject(projectId, {
         isSourceCurrent,
@@ -853,11 +857,64 @@ export function useWorkbenchSessionCommands({
           panelControllerRef.current.durable.patchPanel(session, "right", {
             size: { ...session.panels.right.size, fullWidth: false },
           });
-          requestComposerFocus({ kind: "session", sessionId: session.id });
+          if (choosesProject(session.id)) newChatProjectPicker.open(session.id);
+          else requestComposerFocus({ kind: "session", sessionId: session.id });
         },
       });
     },
     [ensureDefaultDraftSessionForProject, holdPlace],
+  );
+
+  const startNewChatInProject = useCallback(
+    (projectId: string | null) => arriveInNewChat(projectId, () => false),
+    [arriveInNewChat],
+  );
+
+  /**
+   * The New chat key. Pressed again while the new chat already has the keyboard, or before it has
+   * arrived, it chooses that chat's Project instead of doing nothing.
+   */
+  const pressNewChat = useCallback(
+    async (projectId: string | null) => {
+      if (newChatPressRef.current) {
+        newChatPressRef.current.chooseProject = true;
+        return;
+      }
+      const press = { chooseProject: false };
+      newChatPressRef.current = press;
+      const { location } = windowOwner.read().windowState;
+      const chat =
+        location.kind === "session"
+          ? ({ kind: "session", sessionId: location.sessionId } as const)
+          : null;
+      const typingIn =
+        chat && (composerDraftIntents.holdsKeyboard(chat) || composerDraftIntents.read(chat))
+          ? chat.sessionId
+          : null;
+      return runWithCleanup(
+        () =>
+          arriveInNewChat(projectId, (sessionId) => press.chooseProject || sessionId === typingIn),
+        {
+          cleanup: () => {
+            newChatPressRef.current = null;
+          },
+        },
+      );
+    },
+    [arriveInNewChat, windowOwner],
+  );
+
+  /** Opens the Project picker of the unstarted chat on screen, or of a new chat elsewhere. */
+  const chooseNewChatProject = useCallback(
+    async (projectId: string | null) => {
+      const { location } = windowOwner.read().windowState;
+      if (location.kind === "session" && newChatProjectPicker.isShown(location.sessionId)) {
+        newChatProjectPicker.open(location.sessionId);
+        return;
+      }
+      await arriveInNewChat(projectId, () => true);
+    },
+    [arriveInNewChat, windowOwner],
   );
 
   const prefillNewChat = useCallback(
@@ -966,7 +1023,13 @@ export function useWorkbenchSessionCommands({
         matchesKeyboardActionCommand(event, keymap, commandId);
       if (matches("newThread") || matches("quickChat")) {
         event.preventDefault();
-        void startNewChatInProject(newChatProjectId);
+        // Holding the key is one press, not a second one.
+        if (!event.repeat) void pressNewChat(newChatProjectId);
+        return;
+      }
+      if (matches("chooseNewChatProject")) {
+        event.preventDefault();
+        if (!event.repeat) void chooseNewChatProject(newChatProjectId);
         return;
       }
       if (matches("openProcessManager")) {
@@ -1036,7 +1099,8 @@ export function useWorkbenchSessionCommands({
     archiveSession,
     commandKeymapState,
     onOpenProjectSessionInNewWindow,
-    startNewChatInProject,
+    pressNewChat,
+    chooseNewChatProject,
     setProcessManagerOpen,
     toggleSessionPin,
     toggleSessionUnread,
@@ -1898,6 +1962,8 @@ export function useWorkbenchSessionCommands({
     showPagesInChat,
     sendPageToChat,
     startNewChatInProject,
+    pressNewChat,
+    chooseNewChatProject,
     startNewChatWithPrompt,
     addToChatComposer,
     openSidebarCommandPalette,

@@ -22,6 +22,20 @@ The New Chat home is one focused composition: a decorative Nodex mark, a Project
 
 The heading uses normal tracking and asks what to build in the selected Project. The entire trailing `Project?` text is the selector trigger with a dotted underline. Its searchable picker reuses the shared semantic dropdown surface, selected-row check, Project creation action, and conditional projectless action.
 
+The picker, `/project` and the `+` menu list the chat's current Project first, then the Projects
+worked in most recently in this Space, then the sidebar's order, and each can leave the chat in no
+Project. `⌘/Ctrl+Alt+Shift+O` or **Choose project for new chat** in the command palette opens the
+picker of the unstarted chat on screen, or starts a new chat and opens it there. Pressing the New
+chat shortcut again does the same once the new chat has the keyboard, or while it is still opening;
+buttons never do, so a double click on New chat only opens the chat. The chip's tooltip shows the
+shortcut.
+
+Typing filters Projects and actions by name, and Enter chooses the highlighted row. Because the
+current Project leads, a bare Enter keeps it. Projects whose name matches come before those whose
+description or folder does, and a search that finds nothing still offers **New project**, which is
+always last. Choosing a place returns the keyboard to the message, as does closing a picker a
+shortcut opened; Escape from a picker opened at its chip returns to the chip.
+
 The selected Project is the chat's own. Choosing another Project, or no Project, moves this
 unstarted chat there at once, with its Composer, attachments and tabs, so its sidebar row
 shows where it will run and no second chat is made when it starts. The choice shows

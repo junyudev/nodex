@@ -355,6 +355,7 @@ import {
   type OpenPageInNewWindowHandler,
 } from "@/lib/workbench-shell-operations";
 import { useWorkbenchPanelCommandRouter } from "@/lib/use-workbench-panel-command-router";
+import { useRecordRecentProject } from "@/lib/recent-projects";
 import { useWorkbenchSessionCommands } from "@/lib/use-workbench-session-commands";
 import {
   useWorkbenchPanelProjection,
@@ -1054,6 +1055,7 @@ export function WorkbenchRuntime({
   const everyHomeMember = useMemo(() => [...listedProjectIds, null], [listedProjectIds]);
   const libraryFilter = useMemo(() => homeScopeFilter(homeScope), [homeScope]);
   // New chat starts where the person is when Home shows it, otherwise in the scope's first place.
+  useRecordRecentProject(activeProjectId);
   const newChatProjectId = resolveHomeNewChatProjectId(homeScope, activeProjectId, everyHomeMember);
   // A Project the person creates joins the places Home shows, so it never starts out hidden.
   const createProjectInHome = async (input: ProjectCreateInput) => {
@@ -4706,7 +4708,10 @@ export function WorkbenchRuntime({
         toggleActiveWorkspaceFullView();
         return true;
       case "newThread":
-        void sessionCommands.startNewChatInProject(newChatProjectId);
+        void sessionCommands.pressNewChat(newChatProjectId);
+        return true;
+      case "chooseNewChatProject":
+        void sessionCommands.chooseNewChatProject(newChatProjectId);
         return true;
       case "openCommandMenu":
         openCommandPalette({ mode: "root" });

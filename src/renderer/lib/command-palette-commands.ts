@@ -70,6 +70,7 @@ export type CommandPaletteShellCommandId =
   | typeof NAVIGATE_BACK_COMMAND_ID
   | typeof NAVIGATE_FORWARD_COMMAND_ID
   | "newThread"
+  | "chooseNewChatProject"
   | "newThreadInProject"
   | "openFolder"
   | typeof CAPTURE_TO_INBOX_COMMAND_ID
@@ -153,6 +154,7 @@ export function isCommandPaletteShellCommandId(id: string): id is CommandPalette
     id === NAVIGATE_BACK_COMMAND_ID ||
     id === NAVIGATE_FORWARD_COMMAND_ID ||
     id === "newThread" ||
+    id === "chooseNewChatProject" ||
     id === "newThreadInProject" ||
     id === "openFolder" ||
     id === CAPTURE_TO_INBOX_COMMAND_ID ||
@@ -413,6 +415,24 @@ export function buildCommandPaletteCommands(
       1120,
       {
         shortcut: shortcutLabel("newThread", "CmdOrCtrl+N"),
+        disabled: !context.canStartNewChat,
+      },
+    ),
+    command(
+      "chooseNewChatProject",
+      "Chat",
+      {
+        id: "lib.commandPaletteCommands.chooseNewChatProject.title",
+        defaultMessage: "Choose project for new chat",
+      },
+      {
+        id: "lib.commandPaletteCommands.chooseNewChatProject.description",
+        defaultMessage: "Pick the project a new chat works in, starting one if needed",
+      },
+      ["project", "switch", "folder", "workspace", "new", "chat"],
+      1118,
+      {
+        shortcut: shortcutLabel("chooseNewChatProject", "CmdOrCtrl+Alt+Shift+O"),
         disabled: !context.canStartNewChat,
       },
     ),

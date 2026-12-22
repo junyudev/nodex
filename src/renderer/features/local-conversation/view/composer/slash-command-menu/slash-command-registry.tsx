@@ -9,8 +9,8 @@ import {
 } from "@/components/shared/icons/generic-icons";
 import {
   ClearContextIcon,
+  CloseIcon,
   FastModeIcon,
-  FolderIcon,
   GoalTargetIcon,
   ForkIcon,
   SlashFeedbackIcon,
@@ -29,6 +29,7 @@ import { AgentInstanceIcon, AgentProviderIcon } from "@/components/shared/icons/
 import { NativeMenuIcon } from "@/components/shared/icons/native-menu-icon";
 import type { AgentIntelligenceMenu } from "@/components/shared/agent-runtime/use-agent-intelligence-menu";
 import { toast } from "@/components/ui/toast";
+import { ProjectMarker } from "@/components/workbench/project-marker";
 import { forkChatWithFeedback } from "@/components/workbench/fork-chat-feedback";
 import { sessionForkDestinations } from "@/lib/session-fork";
 import type { ThreadFooterModel, ThreadStageActions } from "../../../thread-stage-types";
@@ -438,7 +439,7 @@ export function buildComposerSlashCommands(
         model.newThreadProjectSelector &&
         !model.newThreadProjectSelector.disabled,
       ),
-      action: { kind: "submenu", submenu: buildProjectSubmenu(model, actions) },
+      action: { kind: "submenu", submenu: buildProjectSubmenu(model, actions, intl) },
     },
     {
       id: "reasoning",
@@ -724,6 +725,7 @@ function buildForkCommand(input: BuildSlashCommandsInput, intl: IntlShape): Comp
 function buildProjectSubmenu(
   model: ThreadFooterModel,
   actions: ThreadStageActions,
+  intl: IntlShape,
 ): { sections: ComposerSlashSubmenuSection[] } {
   const selector = model.newThreadProjectSelector;
   return {
@@ -734,10 +736,25 @@ function buildProjectSubmenu(
           id: project.id,
           title: project.label,
           description: project.description,
-          icon: <FolderIcon className={iconClassName} />,
+          icon: <ProjectMarker appearance={project.appearance} className={iconClassName} />,
           current: project.id === selector?.selectedProjectId,
           run: () => actions.onNewThreadProjectChange?.(project.id),
         })),
+      },
+      {
+        id: "no-project",
+        items: [
+          {
+            id: "no-project",
+            title: intl.formatMessage({
+              id: "conversation.newChatProjectSelector.clearProject",
+              defaultMessage: "Don't work in a project",
+            }),
+            icon: <CloseIcon className={iconClassName} />,
+            current: selector?.selectedProjectId === null,
+            run: () => actions.onNewThreadProjectChange?.(null),
+          },
+        ],
       },
     ],
   };

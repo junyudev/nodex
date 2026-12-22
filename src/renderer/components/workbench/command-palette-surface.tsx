@@ -287,7 +287,10 @@ function CommandGlyph({ id, className }: { id: string; className: string }) {
   if (id === "toggleThreadUnread") return <NativeMenuIcon iconKey="unread" className={className} />;
   if (id === "settleThread") return <NativeMenuIcon iconKey="markRead" className={className} />;
   const name =
-    id === "newThread" || id === "newThreadInProject" || id === RENAME_THREAD_COMMAND_ID
+    id === "newThread" ||
+    id === "newThreadInProject" ||
+    id === "chooseNewChatProject" ||
+    id === RENAME_THREAD_COMMAND_ID
       ? "compose"
       : id === "archiveThread"
         ? "archive"

@@ -107,6 +107,8 @@ export interface NewChatProjectSelectorModel {
   selectedProjectId: string | null;
   disabled: boolean;
   canAddProject: boolean;
+  /** The key that opens the picker from anywhere, as this computer writes it. */
+  shortcutLabel?: string;
   /** The draft chat whose place is being chosen, and the Chat folder it has when in no Project. */
   sessionId?: string;
   folder?: SessionFolder | null;

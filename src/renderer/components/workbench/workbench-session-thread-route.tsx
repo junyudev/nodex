@@ -46,7 +46,11 @@ import {
   resolveCommandShortcutPresentation,
   type CommandKeymapState,
 } from "../../../shared/command-keybindings";
-import { buildNewChatProjectSelectorOptions } from "@/lib/new-chat-project-selector";
+import {
+  buildNewChatProjectSelectorOptions,
+  orderProjectsForChoice,
+} from "@/lib/new-chat-project-selector";
+import { useRecentProjectIds } from "@/lib/recent-projects";
 import type { ComposerEnterBehavior } from "@/lib/composer-enter-behavior";
 import type { CodexCollaborationModeKind, Project, CodexThreadSummary } from "@/lib/types";
 import type { WorkbenchSessionRenderProjection } from "@/lib/workbench-session-presentation";
@@ -280,9 +284,13 @@ function SharedConnectedSessionThread({
     environmentAvailable && selectedNewThreadRunInTarget === "newWorktree"
       ? newThreadEnvironmentResolution.resolvedConfigPath
       : null;
+  const recentProjectIds = useRecentProjectIds();
   const projectSelectorOptions = useMemo(
-    () => buildNewChatProjectSelectorOptions(projects),
-    [projects],
+    () =>
+      buildNewChatProjectSelectorOptions(
+        orderProjectsForChoice(projects, effectiveProjectId, recentProjectIds),
+      ),
+    [effectiveProjectId, projects, recentProjectIds],
   );
   const resolvedCommandKeymapState = useMemo(
     () => commandKeymapState ?? createCommandKeymapState({}, isMac ? "macOS" : "windows"),
@@ -323,6 +331,11 @@ function SharedConnectedSessionThread({
         "openModelPicker",
         "Ctrl+Shift+M",
       ),
+    [resolvedCommandKeymapState],
+  );
+
+  const projectPickerShortcut = useMemo(
+    () => formatCommandShortcutLabel(resolvedCommandKeymapState, "chooseNewChatProject"),
     [resolvedCommandKeymapState],
   );
 
@@ -531,6 +544,7 @@ function SharedConnectedSessionThread({
           selectedProjectId: effectiveProjectId,
           disabled: !projectChoice.choose,
           canAddProject: Boolean(projectChoice.choose),
+          shortcutLabel: projectPickerShortcut,
           sessionId: session.id,
           folder: session.projectId === null ? (session.folder ?? null) : null,
         },

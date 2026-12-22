@@ -1,6 +1,8 @@
 import { useIntl } from "@/lib/i18n";
 import { CloseIcon, FolderIcon, FolderOpenIcon, PlusIcon } from "@/components/shared/icons";
-import { useMemo, useState } from "react";
+import { useRef, useState } from "react";
+import { requestComposerFocus } from "@/lib/composer-draft-intents";
+import { useNewChatProjectPickerRequests } from "@/lib/new-chat-project-picker";
 import { toastFailure } from "@/lib/failure-toast";
 import { chooseSessionFolder, pickSessionFolder, resetSessionFolder } from "@/lib/session-folders";
 import type { SessionFolder } from "@/lib/types";
@@ -17,7 +19,6 @@ import {
   NodexDropdownMenu,
   NodexDropdownMessage,
   NodexDropdownScrollList,
-  NodexDropdownSearchInput,
   NodexDropdownSection,
   NodexDropdownSelectedIcon,
   NodexDropdownSeparator,
@@ -87,6 +88,9 @@ function useDraftChatFolder(model: NewChatProjectSelectorModel) {
   return { folder, chooseFolder, resetToNewFolder, canChoose: Boolean(sessionId) };
 }
 
+/** Where the keyboard goes when the menu closes: the message about to be written, or the chip. */
+type CloseTarget = "composer" | "trigger";
+
 export function NewChatProjectSelector({
   model,
   actions,
@@ -96,13 +100,14 @@ export function NewChatProjectSelector({
   const intl = useIntl();
   const [search, setSearch] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
+  const closeTargetRef = useRef<CloseTarget>("trigger");
+  // Choosing a Project moves it to the front of the list. The closing menu keeps the order the
+  // choice was made from.
+  const [listedProjects, setListedProjects] = useState(model.projects);
+  if (menuOpen && listedProjects !== model.projects) setListedProjects(model.projects);
   const selectedOption = resolveSelectedNewChatProjectSelectorOption(
     model.projects,
     model.selectedProjectId,
-  );
-  const filteredOptions = useMemo(
-    () => filterNewChatProjectSelectorOptions(model.projects, search),
-    [model.projects, search],
   );
   const selectorDisabled = disabled || model.disabled || !actions.onNewThreadProjectChange;
   const chatFolder = useDraftChatFolder(model);
@@ -116,32 +121,61 @@ export function NewChatProjectSelector({
           id: "conversation.newChatProjectSelector.newFolder",
           defaultMessage: "New folder",
         }));
-  const handleMenuOpenChange = (open: boolean) => {
-    setMenuOpen(open);
-    if (!open) setSearch("");
-  };
-  const menuContent = (
-    <ProjectSelectorMenuContent
-      model={model}
-      actions={actions}
-      search={search}
-      setSearch={setSearch}
-      filteredOptions={filteredOptions}
-      chatFolder={chatFolder}
-    />
+  // The heading names the same choice, so only the chip answers a request to open it.
+  useNewChatProjectPickerRequests(
+    variant === "footer" && !selectorDisabled ? (model.sessionId ?? null) : null,
+    () => {
+      closeTargetRef.current = "composer";
+      setMenuOpen(true);
+    },
   );
+  const menuProps = {
+    disabled: selectorDisabled,
+    open: menuOpen,
+    onOpenChange: (open: boolean) => {
+      if (open) closeTargetRef.current = "trigger";
+      setMenuOpen(open);
+    },
+    search: {
+      query: search,
+      onQueryChange: setSearch,
+      placeholder: intl.formatMessage({
+        id: "conversation.newChatProjectSelector.search",
+        defaultMessage: "Search projects",
+      }),
+    },
+    finalFocus: () => {
+      if (closeTargetRef.current === "trigger" || !model.sessionId) return true;
+      // A click that closed the menu may already have put the keyboard somewhere else.
+      const active = document.activeElement;
+      if (active && active !== document.body && !active.closest('[data-slot="dropdown-content"]'))
+        return false;
+      requestComposerFocus({ kind: "session", sessionId: model.sessionId });
+      return false;
+    },
+    side: "top",
+    contentWidth: "workspace",
+    contentMaxHeight: "tall",
+    contentClassName: PROJECT_SELECTOR_MENU_CLASS_NAME,
+    children: (
+      <ProjectSelectorMenuContent
+        model={model}
+        actions={actions}
+        projects={listedProjects}
+        search={search}
+        chatFolder={chatFolder}
+        onChoose={() => {
+          closeTargetRef.current = "composer";
+        }}
+      />
+    ),
+  } as const;
 
   if (variant === "heading") {
     return (
       <NodexDropdownMenu
-        disabled={selectorDisabled}
-        open={menuOpen}
-        onOpenChange={handleMenuOpenChange}
-        side="top"
+        {...menuProps}
         align="center"
-        contentWidth="workspace"
-        contentMaxHeight="tall"
-        contentClassName={PROJECT_SELECTOR_MENU_CLASS_NAME}
         triggerButton={
           <button
             type="button"
@@ -156,21 +190,17 @@ export function NewChatProjectSelector({
             {triggerLabel}
           </button>
         }
-      >
-        {menuContent}
-      </NodexDropdownMenu>
+      />
     );
   }
 
   return (
     <div className="group/project-selector relative inline-flex w-fit max-w-56">
       <NodexDropdownMenu
-        disabled={selectorDisabled}
-        open={menuOpen}
-        onOpenChange={handleMenuOpenChange}
-        side="top"
+        {...menuProps}
         align="start"
         sideOffset={1}
+        triggerTooltipShortcutLabel={model.shortcutLabel}
         triggerTooltipContent={
           selectedOption
             ? intl.formatMessage({
@@ -184,9 +214,6 @@ export function NewChatProjectSelector({
                   defaultMessage: "This chat works in a new folder of its own",
                 })
         }
-        contentWidth="workspace"
-        contentMaxHeight="tall"
-        contentClassName={PROJECT_SELECTOR_MENU_CLASS_NAME}
         triggerButton={
           <button
             type="button"
@@ -215,9 +242,7 @@ export function NewChatProjectSelector({
             <span className="min-w-0 truncate whitespace-nowrap text-left">{triggerLabel}</span>
           </button>
         }
-      >
-        {menuContent}
-      </NodexDropdownMenu>
+      />
       {selectedOption && !selectorDisabled && !menuOpen ? (
         <NodexTooltip
           tooltipContent={intl.formatMessage({
@@ -247,115 +272,91 @@ export function NewChatProjectSelector({
 function ProjectSelectorMenuContent({
   model,
   actions,
+  projects,
   search,
-  setSearch,
-  filteredOptions,
   chatFolder,
+  onChoose,
 }: {
   model: NewChatProjectSelectorModel;
   actions: ThreadStageActions;
+  projects: NewChatProjectSelectorModel["projects"];
   search: string;
-  setSearch: (value: string) => void;
-  filteredOptions: ReturnType<typeof filterNewChatProjectSelectorOptions>;
   chatFolder: ReturnType<typeof useDraftChatFolder>;
+  /** The person settled where the chat works, so they are ready to write. */
+  onChoose: () => void;
 }) {
   const intl = useIntl();
-  const inNoProject = model.selectedProjectId === null;
+  const options = filterNewChatProjectSelectorOptions(projects, search);
+  const query = search.trim().toLocaleLowerCase();
+  const matches = (label: string) => label.toLocaleLowerCase().includes(query);
   const chosenFolder = chatFolder.folder?.origin === "chosen" ? chatFolder.folder : null;
-  const showFooter = Boolean(
-    (model.canAddProject && actions.onRequestNewChatProjectCreate) ||
-    (model.selectedProjectId && actions.onNewThreadProjectChange),
-  );
+  const noProjectLabel = intl.formatMessage({
+    id: "conversation.newChatProjectSelector.clearProject",
+    defaultMessage: "Don't work in a project",
+  });
+  const newFolderLabel = intl.formatMessage({
+    id: "conversation.newChatProjectSelector.newFolder",
+    defaultMessage: "New folder",
+  });
+  const chooseFolderLabel = chosenFolder
+    ? intl.formatMessage({
+        id: "conversation.newChatProjectSelector.chooseAnotherFolder",
+        defaultMessage: "Choose another folder",
+      })
+    : intl.formatMessage({
+        id: "conversation.newChatProjectSelector.chooseFolder",
+        defaultMessage: "Choose folder",
+      });
+  // A search that finds no Project still offers to make one. That row comes last, so whatever the
+  // search did find is highlighted before it.
+  const showNewProject = model.canAddProject && Boolean(actions.onRequestNewChatProjectCreate);
+  const showNoProject = model.selectedProjectId !== null && matches(noProjectLabel);
+  const choosesFolder = model.selectedProjectId === null && chatFolder.canChoose;
+  const showNewFolder = choosesFolder && matches(newFolderLabel);
+  const showChosenFolder =
+    choosesFolder && chosenFolder !== null && matches(folderName(chosenFolder.path));
+  const showChooseFolder = choosesFolder && matches(chooseFolderLabel);
 
   return (
     <>
-      <NodexDropdownSection className="flex min-w-0 flex-col overflow-hidden">
-        <NodexDropdownSearchInput
-          className="mb-1"
-          value={search}
-          placeholder={intl.formatMessage({
-            id: "conversation.newChatProjectSelector.search",
-            defaultMessage: "Search projects",
-          })}
-          onChange={(event) => setSearch(event.currentTarget.value)}
-          data-new-chat-project-search="true"
-        />
-        <NodexDropdownScrollList className="vertical-scroll-fade-mask max-h-[calc((1lh+var(--padding-row-y)*2)*5)]">
-          {filteredOptions.length === 0 ? (
-            <NodexDropdownMessage compact>
-              {intl.formatMessage({
-                id: "conversation.newChatProjectSelector.noMatches",
-                defaultMessage: "No projects found",
-              })}
-            </NodexDropdownMessage>
-          ) : (
-            filteredOptions.map((option) => {
-              const selected = option.id === model.selectedProjectId;
-              return (
-                <NodexDropdownItem
-                  className={COMPOSER_PICKER_ITEM_CLASS_NAME}
-                  key={option.id}
-                  leftSlot={
-                    <ProjectMarker
-                      appearance={option.appearance}
-                      className="size-4 text-token-description-foreground"
-                    />
-                  }
-                  rightSlot={selected ? <NodexDropdownSelectedIcon /> : null}
-                  tooltipText={option.primaryWorkspaceRoot ?? undefined}
-                  onSelect={() => {
-                    actions.onNewThreadProjectChange?.(option.id);
-                  }}
-                  data-new-chat-project-option={option.id}
-                  data-selected={selected ? "true" : undefined}
-                >
-                  {option.label}
-                </NodexDropdownItem>
-              );
-            })
-          )}
-        </NodexDropdownScrollList>
-      </NodexDropdownSection>
-
-      {showFooter ? (
-        <>
-          <NodexDropdownSeparator />
-          <NodexDropdownSection className="flex flex-col">
-            {model.canAddProject && actions.onRequestNewChatProjectCreate ? (
+      <NodexDropdownScrollList className="vertical-scroll-fade-mask max-h-[calc((1lh+var(--padding-row-y)*2)*5)] shrink-0">
+        {options.length === 0 ? (
+          <NodexDropdownMessage compact>
+            {intl.formatMessage({
+              id: "conversation.newChatProjectSelector.noMatches",
+              defaultMessage: "No projects found",
+            })}
+          </NodexDropdownMessage>
+        ) : (
+          options.map((option) => {
+            const selected = option.id === model.selectedProjectId;
+            return (
               <NodexDropdownItem
                 className={COMPOSER_PICKER_ITEM_CLASS_NAME}
-                leftSlot={<PlusIcon className="icon-xs text-token-description-foreground" />}
+                key={option.id}
+                leftSlot={
+                  <ProjectMarker
+                    appearance={option.appearance}
+                    className="size-4 text-token-description-foreground"
+                  />
+                }
+                rightSlot={selected ? <NodexDropdownSelectedIcon /> : null}
+                tooltipText={option.primaryWorkspaceRoot ?? undefined}
                 onSelect={() => {
-                  actions.onRequestNewChatProjectCreate?.();
+                  onChoose();
+                  if (!selected) actions.onNewThreadProjectChange?.(option.id);
                 }}
-                data-new-chat-project-add="true"
+                data-new-chat-project-option={option.id}
+                data-selected={selected ? "true" : undefined}
               >
-                {intl.formatMessage({
-                  id: "conversation.newChatProjectSelector.newProject",
-                  defaultMessage: "New project",
-                })}
+                {option.label}
               </NodexDropdownItem>
-            ) : null}
-            {model.selectedProjectId && actions.onNewThreadProjectChange ? (
-              <NodexDropdownItem
-                className={COMPOSER_PICKER_ITEM_CLASS_NAME}
-                leftSlot={<CloseIcon className="icon-xs text-token-description-foreground" />}
-                onSelect={() => {
-                  actions.onNewThreadProjectChange?.(null);
-                }}
-                data-new-chat-project-clear="true"
-              >
-                {intl.formatMessage({
-                  id: "conversation.newChatProjectSelector.clearProject",
-                  defaultMessage: "Don't work in a project",
-                })}
-              </NodexDropdownItem>
-            ) : null}
-          </NodexDropdownSection>
-        </>
-      ) : null}
+            );
+          })
+        )}
+      </NodexDropdownScrollList>
 
-      {inNoProject && chatFolder.canChoose ? (
+      {showNewFolder || showChosenFolder || showChooseFolder ? (
         <>
           <NodexDropdownSeparator />
           <NodexDropdownSection className="flex flex-col">
@@ -365,51 +366,85 @@ function ProjectSelectorMenuContent({
                 defaultMessage: "No project",
               })}
             </NodexDropdownTitle>
-            <NodexDropdownItem
-              className={COMPOSER_PICKER_ITEM_CLASS_NAME}
-              leftSlot={<FolderIcon className="icon-xs text-token-description-foreground" />}
-              rightSlot={chosenFolder ? null : <NodexDropdownSelectedIcon />}
-              tooltipText={intl.formatMessage({
-                id: "conversation.newChatProjectSelector.newFolderHint",
-                defaultMessage: "Nodex makes a folder for this chat when it first needs one",
-              })}
-              onSelect={() => void chatFolder.resetToNewFolder()}
-              data-new-chat-folder-new="true"
-              data-selected={chosenFolder ? undefined : "true"}
-            >
-              {intl.formatMessage({
-                id: "conversation.newChatProjectSelector.newFolder",
-                defaultMessage: "New folder",
-              })}
-            </NodexDropdownItem>
-            {chosenFolder ? (
+            {showNewFolder ? (
+              <NodexDropdownItem
+                className={COMPOSER_PICKER_ITEM_CLASS_NAME}
+                leftSlot={<FolderIcon className="icon-xs text-token-description-foreground" />}
+                rightSlot={chosenFolder ? null : <NodexDropdownSelectedIcon />}
+                tooltipText={intl.formatMessage({
+                  id: "conversation.newChatProjectSelector.newFolderHint",
+                  defaultMessage: "Nodex makes a folder for this chat when it first needs one",
+                })}
+                onSelect={() => {
+                  onChoose();
+                  void chatFolder.resetToNewFolder();
+                }}
+                data-new-chat-folder-new="true"
+                data-selected={chosenFolder ? undefined : "true"}
+              >
+                {newFolderLabel}
+              </NodexDropdownItem>
+            ) : null}
+            {showChosenFolder && chosenFolder ? (
               <NodexDropdownItem
                 className={COMPOSER_PICKER_ITEM_CLASS_NAME}
                 leftSlot={<FolderOpenIcon className="icon-xs text-token-description-foreground" />}
                 rightSlot={<NodexDropdownSelectedIcon />}
                 tooltipText={chosenFolder.path}
+                onSelect={onChoose}
                 data-new-chat-folder-chosen="true"
                 data-selected="true"
               >
                 {folderName(chosenFolder.path)}
               </NodexDropdownItem>
             ) : null}
-            <NodexDropdownItem
-              className={COMPOSER_PICKER_ITEM_CLASS_NAME}
-              leftSlot={<FolderOpenIcon className="icon-xs text-token-description-foreground" />}
-              onSelect={() => void chatFolder.chooseFolder()}
-              data-new-chat-folder-choose="true"
-            >
-              {chosenFolder
-                ? intl.formatMessage({
-                    id: "conversation.newChatProjectSelector.chooseAnotherFolder",
-                    defaultMessage: "Choose another folder",
-                  })
-                : intl.formatMessage({
-                    id: "conversation.newChatProjectSelector.chooseFolder",
-                    defaultMessage: "Choose folder",
-                  })}
-            </NodexDropdownItem>
+            {showChooseFolder ? (
+              <NodexDropdownItem
+                className={COMPOSER_PICKER_ITEM_CLASS_NAME}
+                leftSlot={<FolderOpenIcon className="icon-xs text-token-description-foreground" />}
+                onSelect={() => {
+                  onChoose();
+                  void chatFolder.chooseFolder();
+                }}
+                data-new-chat-folder-choose="true"
+              >
+                {chooseFolderLabel}
+              </NodexDropdownItem>
+            ) : null}
+          </NodexDropdownSection>
+        </>
+      ) : null}
+
+      {showNewProject || showNoProject ? (
+        <>
+          <NodexDropdownSeparator />
+          <NodexDropdownSection className="flex flex-col">
+            {showNoProject ? (
+              <NodexDropdownItem
+                className={COMPOSER_PICKER_ITEM_CLASS_NAME}
+                leftSlot={<CloseIcon className="icon-xs text-token-description-foreground" />}
+                onSelect={() => {
+                  onChoose();
+                  actions.onNewThreadProjectChange?.(null);
+                }}
+                data-new-chat-project-clear="true"
+              >
+                {noProjectLabel}
+              </NodexDropdownItem>
+            ) : null}
+            {showNewProject ? (
+              <NodexDropdownItem
+                className={COMPOSER_PICKER_ITEM_CLASS_NAME}
+                leftSlot={<PlusIcon className="icon-xs text-token-description-foreground" />}
+                onSelect={() => actions.onRequestNewChatProjectCreate?.()}
+                data-new-chat-project-add="true"
+              >
+                {intl.formatMessage({
+                  id: "conversation.newChatProjectSelector.newProject",
+                  defaultMessage: "New project",
+                })}
+              </NodexDropdownItem>
+            ) : null}
           </NodexDropdownSection>
         </>
       ) : null}

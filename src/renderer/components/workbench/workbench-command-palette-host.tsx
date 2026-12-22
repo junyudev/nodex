@@ -69,7 +69,10 @@ import { useSpaceSwitchCommands } from "@/features/spaces/space-switching";
 type ProjectSession = WorkbenchSessionRenderProjection;
 type SessionCommands = Pick<
   ReturnType<typeof useWorkbenchSessionCommands>,
-  "openProjectSessionById" | "requestContentSearchOpen" | "startNewChatInProject"
+  | "openProjectSessionById"
+  | "requestContentSearchOpen"
+  | "startNewChatInProject"
+  | "chooseNewChatProject"
 >;
 type PanelCommands = Pick<
   ReturnType<typeof useWorkbenchPanelCommandRouter>,
@@ -283,6 +286,9 @@ export function WorkbenchCommandPaletteHost({
     },
     newThread: () => {
       void sessionCommands.startNewChatInProject(newChatProjectId);
+    },
+    chooseNewChatProject: () => {
+      void sessionCommands.chooseNewChatProject(newChatProjectId);
     },
     newThreadInProject: () => {
       void sessionCommands.startNewChatInProject(newChatProjectId);

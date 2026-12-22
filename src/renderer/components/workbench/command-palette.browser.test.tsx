@@ -149,6 +149,7 @@ const commandHandlers: CommandPaletteShellCommandHandlers = {
   navigateBack: ignore,
   navigateForward: ignore,
   newThread: ignore,
+  chooseNewChatProject: ignore,
   newThreadInProject: ignore,
   openFolder: ignore,
   captureToInbox: ignore,

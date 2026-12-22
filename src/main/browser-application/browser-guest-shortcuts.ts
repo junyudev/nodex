@@ -15,6 +15,7 @@ type MainGuestShortcutCommand = "newWindow" | "navigateBack" | "navigateForward"
 
 const RESERVED_COMMANDS = [
   "newThread",
+  "chooseNewChatProject",
   "newWindow",
   "focusBrowserAddressBar",
   "openBrowserTab",

@@ -136,6 +136,12 @@ function createComposerDraftIntents() {
         editorReady.delete(ready);
       };
     },
+    /** Whether the caret is in one of this chat's composers. */
+    holdsKeyboard(chat: ComposerChatKey): boolean {
+      const active = typeof document === "undefined" ? null : document.activeElement;
+      const editor = active instanceof HTMLElement ? editors.get(active) : undefined;
+      return editor !== undefined && resolve(editor.key) === resolve(keyOf(chat));
+    },
     /** A navigation has no draft to deliver. An actual handoff owns its own focus and selection. */
     focusEditor(chat: ComposerChatKey, element: HTMLElement): "handed-off" | "waiting" | "focused" {
       const key = resolve(keyOf(chat));
