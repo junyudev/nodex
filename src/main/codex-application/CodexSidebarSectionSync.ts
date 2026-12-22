@@ -682,10 +682,13 @@ export const make: Effect.Effect<
     }
     if (listed._tag === "Failure") return yield* listed.failure;
     unsupportedGenerations.delete(hostId);
-    const remoteSections = listed.success.filter(
-      (remote) => remote.id !== CODEX_PINNED_THREAD_SECTION_ID,
+    // The host's Sections as this pass leaves them: every remote delete, create and rename below
+    // is recorded here, so a later step never acts on a Section that no longer exists.
+    const remoteById = new Map(
+      listed.success
+        .filter((remote) => remote.id !== CODEX_PINNED_THREAD_SECTION_ID)
+        .map((remote) => [remote.id, remote]),
     );
-    const remoteById = new Map(remoteSections.map((remote) => [remote.id, remote]));
     const sectionById = new Map(sections.map((section) => [section.section_id, section]));
     const localProjection = yield* readLocalProjection(hostId, sections);
     const desiredThreadCount = new Map<string, number>();
@@ -707,6 +710,7 @@ export const make: Effect.Effect<
       if (section.lifecycle === "deleted") {
         if (remote) {
           yield* gateway.requestOnHost(hostId, "threadSection/delete", { sectionId: remote.id });
+          remoteById.delete(remote.id);
         }
         if (existing) yield* deleteLink(section.section_id, hostId);
         continue;
@@ -718,7 +722,7 @@ export const make: Effect.Effect<
             hostId,
             generation,
             section,
-            knownRemoteSections: remoteSections,
+            knownRemoteSections: [...remoteById.values()],
             boundRemoteIds,
           });
           if (created) {
@@ -770,7 +774,7 @@ export const make: Effect.Effect<
         hostId,
         generation,
         section,
-        knownRemoteSections: remoteSections,
+        knownRemoteSections: [...remoteById.values()],
         boundRemoteIds,
       });
       if (!created) continue;
@@ -792,7 +796,7 @@ export const make: Effect.Effect<
       links.flatMap((link) => (link.remote_section_id ? [link.remote_section_id] : [])),
     );
     let importedSections = 0;
-    for (const remote of remoteSections) {
+    for (const remote of remoteById.values()) {
       if (linkedRemoteIds.has(remote.id)) continue;
       const sectionId = yield* importRemoteSection(hostId, generation, remote);
       sectionById.set(sectionId, {

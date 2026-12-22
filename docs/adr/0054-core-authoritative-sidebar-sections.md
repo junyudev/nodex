@@ -68,7 +68,8 @@ Sessions, and root order remain local Core facts.
 
 Synchronization is eventually consistent and cannot block local organization. Unsupported hosts
 are recorded per endpoint generation. Remote deletion removes or conflicts only that host link; it
-does not erase a still-meaningful logical Section. app-server has no root-order contract, so root
+does not erase a still-meaningful logical Section. Deleting a logical Section deletes its host copies,
+and the pass that deletes one never imports it again. app-server has no root-order contract, so root
 order is deliberately not projected.
 
 The renderer must consume bounded Core reads and may optimistically hand off ordering only until the

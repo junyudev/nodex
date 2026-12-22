@@ -564,7 +564,7 @@ describe("CodexSidebarSectionSync", () => {
     name: "Work",
     rank_key: 1_000_000_000_000,
     revision: 1,
-    lifecycle: "active" as const,
+    lifecycle: "active" as "active" | "deleted",
     direct_item_count: 1,
     effective_session_count: 1,
     has_waiting: false,
@@ -613,9 +613,15 @@ describe("CodexSidebarSectionSync", () => {
   };
 
   const harness = (
-    mode: "unsupported" | "supported" | "persistent-failure" | "concurrent-revision",
+    mode:
+      | "unsupported"
+      | "supported"
+      | "persistent-failure"
+      | "concurrent-revision"
+      | "deleted-section",
     backendKind: "codex" | "acp" = "codex",
   ) => {
+    const alreadySynced = mode === "concurrent-revision" || mode === "deleted-section";
     let links: Array<{
       section_id: string;
       host_id: string;
@@ -624,26 +630,26 @@ describe("CodexSidebarSectionSync", () => {
       observed_generation: number;
       last_error?: string | null;
       updated_at: string;
-    }> =
-      mode === "concurrent-revision"
-        ? [
-            {
-              section_id: section.section_id,
-              host_id: "local",
-              remote_section_id: "remote:work",
-              sync_state: "ready",
-              observed_generation: 7,
-              last_error: null,
-              updated_at: "2026-01-01T00:00:00.000Z",
-            },
-          ]
-        : [];
+    }> = alreadySynced
+      ? [
+          {
+            section_id: section.section_id,
+            host_id: "local",
+            remote_section_id: "remote:work",
+            sync_state: "ready",
+            observed_generation: 7,
+            last_error: null,
+            updated_at: "2026-01-01T00:00:00.000Z",
+          },
+        ]
+      : [];
     const applied: unknown[] = [];
     const requests: Array<{ method: string; params: unknown }> = [];
-    let currentSection = section;
+    let currentSection: typeof section =
+      mode === "deleted-section" ? { ...section, lifecycle: "deleted", revision: 2 } : section;
     let sectionReads = 0;
     let revisionConflictPending = mode === "concurrent-revision";
-    let remoteCreated = mode === "concurrent-revision";
+    let remoteExists = alreadySynced;
     let persistentFailure = mode === "persistent-failure";
     const workspace = {
       read: (request: { readonly kind: string }) =>
@@ -814,7 +820,7 @@ describe("CodexSidebarSectionSync", () => {
             );
           }
           return Effect.succeed({
-            data: remoteCreated
+            data: remoteExists
               ? [
                   {
                     id: "remote:work",
@@ -827,10 +833,14 @@ describe("CodexSidebarSectionSync", () => {
           });
         }
         if (method === "threadSection/create") {
-          remoteCreated = true;
+          remoteExists = true;
           return Effect.succeed({
             section: { id: "remote:work", name: "Work", appearance: null },
           });
+        }
+        if (method === "threadSection/delete") {
+          remoteExists = false;
+          return Effect.succeed({});
         }
         if (method === "thread/list") {
           const listParams = params as {
@@ -934,6 +944,32 @@ describe("CodexSidebarSectionSync", () => {
           renameIntents.map((intent) => intent.expected_revision),
           [1, 2],
         );
+      }),
+    ),
+  );
+
+  it.effect("a Section deleted here is deleted on the host and does not come back", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const test = harness("deleted-section");
+        const service = yield* test.runtime;
+
+        const result = yield* service.syncHost("local", "local-mutation");
+
+        assert.strictEqual(result.importedSections, 0);
+        assert.deepEqual(
+          test.requests.flatMap(({ method, params }) =>
+            method === "threadSection/delete" ? [params] : [],
+          ),
+          [{ sectionId: "remote:work" }],
+        );
+        assert.isFalse(
+          test.applied.some(
+            (entry) =>
+              (entry as { intent: { kind: string } }).intent.kind === "create_sidebar_section",
+          ),
+        );
+        assert.deepEqual(test.readLinks(), []);
       }),
     ),
   );
