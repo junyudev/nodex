@@ -13,7 +13,6 @@ import type {
   BrowserSidebarOpenSurfaceRequest,
   BrowserSidebarStateSnapshot,
   BrowserSidebarTabIdentity,
-  BrowserSidebarWebviewAttached,
   BrowserUseCursorState,
   BrowserUsePageClosedEvent,
   BrowserUsePresentationRequest,
@@ -48,7 +47,7 @@ export type BrowserSidebarEvent =
   | { readonly kind: "contextMenuAction"; readonly value: BrowserSidebarContextMenuActionEvent }
   | { readonly kind: "openNewTab"; readonly value: BrowserSidebarOpenNewTabRequest }
   | { readonly kind: "openSurface"; readonly value: BrowserSidebarOpenSurfaceRequest }
-  | { readonly kind: "webviewAttached"; readonly value: BrowserSidebarWebviewAttached }
+  | { readonly kind: "webviewAttached"; readonly value: BrowserSidebarTabIdentity }
   | { readonly kind: "destroyWebview"; readonly value: BrowserSidebarDestroyWebviewRequest }
   | {
       readonly kind: "browserUseOwnerReleased";
@@ -64,7 +63,7 @@ export interface BrowserSidebarEventHubService extends BrowserSidebarEventPublis
   readonly events: Stream.Stream<BrowserSidebarEvent>;
   /** Synchronous seam required by the IAB page-attachment Promise adapter. */
   readonly subscribeWebviewAttached: (
-    listener: (value: BrowserSidebarWebviewAttached) => void,
+    listener: (value: BrowserSidebarTabIdentity) => void,
   ) => () => void;
 }
 
@@ -73,7 +72,7 @@ export const make: Effect.Effect<BrowserSidebarEventHubService, never, Scope.Sco
   function* () {
     let accepting = true;
     const events = yield* PubSub.sliding<BrowserSidebarEvent>(MAIN_OBSERVATION_EVENT_CAPACITY);
-    const webviewAttachedSubscribers = new Set<(value: BrowserSidebarWebviewAttached) => void>();
+    const webviewAttachedSubscribers = new Set<(value: BrowserSidebarTabIdentity) => void>();
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
         accepting = false;

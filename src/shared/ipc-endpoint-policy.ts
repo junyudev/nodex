@@ -378,7 +378,6 @@ type ControlEndpointPolicy =
   | "agent-backend:model-catalog:cancel"
   | "app:flush-before-close:done"
   | "browser-sidebar-webview-destroyed"
-  | "browser-sidebar-webview-host-created"
   | "canvas-scene:presence:publish"
   | "canvas-scene:subscribe"
   | "canvas-scene:sync"

@@ -23,7 +23,6 @@ import type {
   BrowserSidebarTabIdentity,
   BrowserSidebarTabSnapshot,
   BrowserSidebarWebviewDestroyed,
-  BrowserSidebarWebviewHostCreated,
   BrowserUseCursorState,
   BrowserUsePresentationRequest,
   BrowserUseTabState,
@@ -53,8 +52,6 @@ import {
 import { makeBrowserPageEmulationRuntime } from "../browser/browser-page-emulation";
 import {
   type BrowserAttachmentAuthorizationResult,
-  type BrowserAttachedGuestOwnership,
-  type BrowserAttachmentRoute,
   makeBrowserRuntimeRegistry,
 } from "../browser/browser-runtime-registry";
 import { makeBrowserWebContentsListenerRuntime } from "../browser/BrowserWebContentsListenerRuntime";
@@ -89,11 +86,12 @@ export interface BrowserGuestHost {
     ownerWebContentsId: number,
     route: BrowserSidebarPhysicalHostIdentity,
   ) => BrowserAttachmentAuthorizationResult;
-  readonly consumeAuthorizedAttachment: (
+  /** Adopts an attached guest, or returns false when the caller must close it. */
+  readonly attach: (
     attachToken: string,
     ownerWebContentsId: number,
     guestWebContentsId: number,
-  ) => BrowserAttachedGuestOwnership | null;
+  ) => boolean;
   readonly endImageDrag: (guestWebContentsId: number, dragToken: string) => void;
   readonly getIdentity: (guestWebContentsId: number) => BrowserSidebarTabIdentity | null;
   readonly getOwnerWebContentsId: (guestWebContentsId: number) => number | null;
@@ -108,12 +106,6 @@ export interface BrowserGuestHost {
     identity: BrowserSidebarTabIdentity,
     browserStorageId: string | undefined,
   ) => boolean;
-  readonly registerOwnership: (
-    ownerWebContentsId: number,
-    guestWebContentsId: number,
-    identity: BrowserSidebarTabIdentity | BrowserAttachmentRoute,
-    browserStorageId?: string,
-  ) => void;
   readonly releaseOwner: (ownerWebContentsId: number) => void;
   readonly revokeAttachment: (attachToken: string) => void;
   readonly startImageDrag: (
@@ -197,10 +189,6 @@ export class BrowserApplication extends Context.Service<
     readonly projection: BrowserProjection;
     readonly webviewDestroyed: (
       event: BrowserSidebarWebviewDestroyed,
-    ) => Effect.Effect<BrowserSidebarCommandResult, BrowserApplicationError>;
-    readonly webviewHostCreated: (
-      event: BrowserSidebarWebviewHostCreated,
-      ownerWebContentsId?: number,
     ) => Effect.Effect<BrowserSidebarCommandResult, BrowserApplicationError>;
   }
 >()("nodex/main/browser-application/BrowserApplication") {}
@@ -306,12 +294,8 @@ export const live = (
           state.forwardGuestPageShortcut(guestId, commandId, accelerator),
         authorizeAttachment: (ownerWebContentsId, route) =>
           state.authorizeWebviewAttachment(ownerWebContentsId, route),
-        consumeAuthorizedAttachment: (attachToken, ownerWebContentsId, guestWebContentsId) =>
-          state.consumeAuthorizedWebviewAttachment(
-            attachToken,
-            ownerWebContentsId,
-            guestWebContentsId,
-          ),
+        attach: (attachToken, ownerWebContentsId, guestWebContentsId) =>
+          state.attachGuest(attachToken, ownerWebContentsId, guestWebContentsId),
         endImageDrag: (guestWebContentsId, dragToken) =>
           state.endBrowserImageDrag(guestWebContentsId, dragToken),
         getIdentity: (guestWebContentsId) => state.getIdentityForWebContents(guestWebContentsId),
@@ -325,13 +309,6 @@ export const live = (
           state.isRestrictedBrowserNavigation(guestWebContentsId, url, resourceType),
         isRegisteredStorage: (identity, browserStorageId) =>
           state.isRegisteredBrowserStorage(identity, browserStorageId),
-        registerOwnership: (ownerWebContentsId, guestWebContentsId, identity, browserStorageId) =>
-          state.registerAttachedWebviewOwnership(
-            ownerWebContentsId,
-            guestWebContentsId,
-            identity,
-            browserStorageId,
-          ),
         releaseOwner: (ownerWebContentsId) => state.releaseRendererOwner(ownerWebContentsId),
         revokeAttachment: (attachToken) => state.revokeAuthorizedWebviewAttachment(attachToken),
         startImageDrag: (guestWebContentsId, sourceUrl, dragToken) =>
@@ -376,10 +353,6 @@ export const live = (
         permissions: state.permissions,
         projection,
         webviewDestroyed: (event) => state.handleWebviewDestroyed(event),
-        webviewHostCreated: (event, ownerWebContentsId) =>
-          state
-            .handleWebviewHostCreated(event, ownerWebContentsId)
-            .pipe(Effect.mapError((cause) => applicationError("register-webview", cause))),
       });
     }),
   ).pipe(Layer.provide(WebContentsDestructionSubscriptions.live));

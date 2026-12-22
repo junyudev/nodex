@@ -244,12 +244,7 @@ export const live = (
             guest.close();
             return;
           }
-          const ownership = options.browser.consumeAuthorizedAttachment(
-            pending.attachToken,
-            webContentsId,
-            guest.id,
-          );
-          if (!ownership) {
+          if (!options.browser.attach(pending.attachToken, webContentsId, guest.id)) {
             logger.warn("Rejected unauthorized Browser webview attachment", {
               browserConversationId: pending.browserConversationId,
               browserViewScopeId: pending.browserViewScopeId,
@@ -258,14 +253,7 @@ export const live = (
               ownerWebContentsId: webContentsId,
             });
             guest.close();
-            return;
           }
-          options.browser.registerOwnership(
-            webContentsId,
-            guest.id,
-            ownership,
-            ownership.browserStorageId,
-          );
         });
 
         let rendererRegistration: RendererClientRegistration | null =

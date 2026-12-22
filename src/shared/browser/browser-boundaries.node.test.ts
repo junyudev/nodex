@@ -3,7 +3,6 @@ import {
   BrowserSidebarContextMenuActionEventSchema,
   parseBrowserSidebarCommand,
   parseBrowserSidebarWebviewDestroyed,
-  parseBrowserSidebarWebviewHostCreated,
 } from "./browser-schemas";
 
 describe("browser schemas", () => {
@@ -35,18 +34,6 @@ describe("browser schemas", () => {
       expect(parseBrowserSidebarCommand({ type: "navigate", ...identity, url })).toMatchObject({
         url,
       });
-      expect(
-        parseBrowserSidebarWebviewHostCreated({
-          ...identity,
-          rendererInstanceId: "renderer-1",
-          hostGeneration: 1,
-          projectId: null,
-          hostKind: "panel",
-          mountGeneration: 1,
-          webContentsId: 42,
-          initialUrl: url,
-        }),
-      ).toMatchObject({ initialUrl: url });
     });
 
     test("validates generation-bound host presentation and theme sync", () => {
@@ -123,20 +110,7 @@ describe("browser schemas", () => {
       ).toThrow("exceeds");
     });
 
-    test("validates host ownership messages", () => {
-      expect(
-        parseBrowserSidebarWebviewHostCreated({
-          ...identity,
-          rendererInstanceId: "renderer-1",
-          hostGeneration: 1,
-          projectId: "project-1",
-          hostKind: "panel",
-          mountGeneration: 1,
-          webContentsId: 42,
-          initialUrl: "https://example.com/",
-        }).webContentsId,
-      ).toBe(42);
-
+    test("validates host teardown messages", () => {
       expect(
         parseBrowserSidebarWebviewDestroyed({
           ...identity,
@@ -144,7 +118,6 @@ describe("browser schemas", () => {
           reason: "closed",
           teardownId: "teardown-1",
           disposition: "destroyed",
-          webContentsId: 42,
         }).teardownId,
       ).toBe("teardown-1");
     });

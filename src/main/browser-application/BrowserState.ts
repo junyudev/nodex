@@ -58,7 +58,6 @@ import {
   type BrowserSidebarThemeVariant,
   type BrowserSidebarViewport,
   type BrowserSidebarWebviewDestroyed,
-  type BrowserSidebarWebviewHostCreated,
   type BrowserUsePageClosedEvent,
   type BrowserUsePresentationRequest,
   type BrowserUsePresentationResult,
@@ -76,10 +75,7 @@ import {
   isBrowserUseNavigationUrl,
 } from "../../shared/browser-url-policy";
 import { type BrowserPageRuntime, type BrowserSerializedPage } from "../browser/browser-page-store";
-import {
-  type BrowserRuntimeRegistry,
-  type BrowserAttachmentRoute,
-} from "../browser/browser-runtime-registry";
+import { type BrowserRuntimeRegistry } from "../browser/browser-runtime-registry";
 import type { BrowserWebContentsListenerRuntime } from "../browser/BrowserWebContentsListenerRuntime";
 import { selectBrowserTabsToSuspend } from "../browser/browser-tab-budget";
 import { type BrowserPageEmulationRuntime } from "../browser/browser-page-emulation";
@@ -335,15 +331,7 @@ interface PendingWebviewTeardown extends BrowserSidebarTabIdentity {
   mountGeneration: number;
   reason: BrowserSidebarDestroyWebviewRequest["reason"];
   teardownId: string;
-}
-
-interface AttachedBrowserWebviewOwnership {
-  ownerWebContentsId: number;
-  identity: BrowserSidebarTabIdentity;
-  browserStorageId?: string;
-  rendererInstanceId?: string;
-  hostGeneration?: number;
-  mountGeneration?: number;
+  webContentsId: number;
 }
 
 interface ActiveBrowserImageDrag extends BrowserSidebarTabIdentity {
@@ -368,11 +356,8 @@ export class BrowserState {
   private readonly webContentsTabIds = new Map<number, string>();
   // Identity fences asynchronous completions, even when the next request has the same URL.
   private readonly navigations = new WeakMap<BrowserWebContentsLike, BrowserNavigation>();
-  private readonly initialLoads = new Map<
-    number,
-    { bornWithDestination: boolean | null; started: boolean; downloadCompleted: boolean }
-  >();
-  private readonly attachedWebviewOwnership = new Map<number, AttachedBrowserWebviewOwnership>();
+  /** Guests still on the first page of a tab opened for an address, until it commits or fails. */
+  private readonly initialLoads = new Map<number, { started: boolean }>();
   private readonly activeImageDragsByOwnerWebContentsId = new Map<number, ActiveBrowserImageDrag>();
   private readonly pendingTeardowns = new Map<string, PendingWebviewTeardown>();
   private readonly browserUseTabs = new Map<string, BrowserUseTabState>();
@@ -545,7 +530,7 @@ export class BrowserState {
     const owner = this.electron.webContentsFromId(ownership.ownerWebContentsId);
     if (
       !tab ||
-      (tab.webContentsId !== null && tab.webContentsId !== webContentsId) ||
+      tab.webContentsId !== webContentsId ||
       !contents ||
       contents.isDestroyed() ||
       (contents.isCrashed?.() ?? tab.lifecycleState === "crashed") ||
@@ -556,12 +541,8 @@ export class BrowserState {
       tab.lifecycleState === "closed"
     )
       return null;
-    // Electron can request permission after attachment and before the renderer's
-    // host-created acknowledgement. The admitted native route already owns it.
-    const route = {
-      ...ownership,
-      mountGeneration: tab.webContentsId === null ? ownership.mountGeneration : tab.mountGeneration,
-    };
+    // A guest outlives the presentation it attached under; the tab holds the current one.
+    const route = { ...ownership, mountGeneration: tab.mountGeneration };
     if (!this.runtimeRegistry.matchHost(ownership.ownerWebContentsId, route).ok) return null;
     return {
       ...route,
@@ -590,15 +571,82 @@ export class BrowserState {
     return this.runtimeRegistry.authorizeAttachment(ownerWebContentsId, route);
   }
 
-  consumeAuthorizedWebviewAttachment(
+  /**
+   * Takes over the guest Electron has just attached and starts its first page. Main has already
+   * admitted the attachment, so nothing here waits for the renderer: its webview element cannot
+   * name its guest until a page loads, and no page loads before this. Returns false when the tab
+   * or its host is gone, and the caller must close the guest.
+   */
+  attachGuest(
     attachToken: string,
     ownerWebContentsId: number,
     guestWebContentsId: number,
-  ) {
-    return this.runtimeRegistry.consumeAuthorizedAttachment(
+  ): boolean {
+    const ownership = this.runtimeRegistry.consumeAuthorizedAttachment(
       attachToken,
       ownerWebContentsId,
       guestWebContentsId,
+    );
+    if (!ownership) return false;
+    const key = browserTabKey(ownership);
+    const contents = this.electron.webContentsFromId(guestWebContentsId);
+    const current = this.tabs.get(key);
+    if (
+      !contents ||
+      contents.isDestroyed() ||
+      current?.browserStorageId !== ownership.browserStorageId
+    ) {
+      this.runtimeRegistry.releaseGuest(guestWebContentsId);
+      return false;
+    }
+
+    this.observeRendererOwner(ownerWebContentsId);
+    if (current.webContentsId !== null) this.detachWebview(key, current.webContentsId);
+    this.pendingTeardowns.delete(key);
+    this.runtimeRegistry.markPendingTeardown(ownership, false);
+    this.webContentsTabIds.set(guestWebContentsId, key);
+    this.ensureWebContentsListeners(key, guestWebContentsId, contents);
+    if (!isBlankBrowserUrl(current.pendingUrl ?? current.url))
+      this.initialLoads.set(guestWebContentsId, { started: false });
+    const attached = this.updateTab(key, {
+      webContentsId: guestWebContentsId,
+      mountGeneration: ownership.mountGeneration,
+      errorMessage: undefined,
+      // The page budget is least recently used, and this page has only just come alive.
+      lastSelectedAt: Date.now(),
+      lifecycleState: current.presented ? "live-attached" : "live-detached",
+    });
+    this.sendGuestShortcuts(contents);
+    contents.send("browser-annotation-saved", attached.annotations ?? []);
+    this.logger.info("Browser webview attached", {
+      ...browserIdentity(ownership),
+      mountGeneration: ownership.mountGeneration,
+      webContentsId: guestWebContentsId,
+    });
+    this.fork(this.startGuest(key, contents, attached));
+    return true;
+  }
+
+  private startGuest(
+    key: string,
+    contents: BrowserWebContentsLike,
+    attached: BrowserSidebarTabSnapshot,
+  ): Effect.Effect<void> {
+    return Effect.gen(
+      function* (this: BrowserState) {
+        this.fork(this.pageEmulation.retainDebugger(contents).pipe(Effect.asVoid));
+        yield* this.startPage(key, contents, attached);
+        yield* this.syncPageColorScheme(
+          attached,
+          contents,
+          this.themeVariantsByViewScope.get(attached.browserViewScopeId) ?? "light",
+        );
+        if (contents.isDestroyed()) return;
+        yield* this.syncDeviceEmulation(this.tabs.get(key) ?? attached, contents);
+        if (!this.isCurrentBrowserGuest(contents.id, contents)) return;
+        this.events.publish({ kind: "webviewAttached", value: browserIdentity(attached) });
+        this.enforceBrowserTabBudget(attached.browserViewScopeId);
+      }.bind(this),
     );
   }
 
@@ -612,10 +660,9 @@ export class BrowserState {
 
   releaseRendererOwner(ownerWebContentsId: number): void {
     this.clearBrowserImageDrag(ownerWebContentsId);
-    for (const [guestId, ownership] of this.attachedWebviewOwnership) {
-      if (ownership.ownerWebContentsId !== ownerWebContentsId) continue;
-      this.permissions.release(guestId);
-      const key = this.webContentsTabIds.get(guestId);
+    for (const { guestWebContentsId } of this.runtimeRegistry.guestsOwnedBy(ownerWebContentsId)) {
+      this.permissions.release(guestWebContentsId);
+      const key = this.webContentsTabIds.get(guestWebContentsId);
       if (key) this.browserUseNavigationRestrictions.delete(key);
     }
     this.runtimeRegistry.releaseOwner(ownerWebContentsId);
@@ -838,16 +885,16 @@ export class BrowserState {
     const tabKey = this.webContentsTabIds.get(webContentsId);
     const tab = tabKey ? this.tabs.get(tabKey) : null;
     if (tab) return browserIdentity(tab);
-    const ownership = this.attachedWebviewOwnership.get(webContentsId);
-    return ownership ? browserIdentity(ownership.identity) : null;
+    const ownership = this.runtimeRegistry.getGuestOwnership(webContentsId);
+    return ownership ? browserIdentity(ownership) : null;
   }
 
   getOwnerWebContentsIdForGuest(webContentsId: number): number | null {
-    return this.attachedWebviewOwnership.get(webContentsId)?.ownerWebContentsId ?? null;
+    return this.runtimeRegistry.getGuestOwnership(webContentsId)?.ownerWebContentsId ?? null;
   }
 
   startBrowserImageDrag(guestWebContentsId: number, sourceUrl: string, dragToken: string): boolean {
-    const ownership = this.attachedWebviewOwnership.get(guestWebContentsId);
+    const ownership = this.runtimeRegistry.getGuestOwnership(guestWebContentsId);
     if (!ownership || sourceUrl.length === 0) {
       return false;
     }
@@ -858,7 +905,7 @@ export class BrowserState {
       return false;
     }
     const active: ActiveBrowserImageDrag = {
-      ...browserIdentity(ownership.identity),
+      ...browserIdentity(ownership),
       dragToken,
       guestWebContentsId,
       ownerWebContentsId: ownership.ownerWebContentsId,
@@ -882,7 +929,7 @@ export class BrowserState {
   private getBrowserImageDragForGuest(
     guestWebContentsId: number,
   ): ActiveBrowserImageDrag | undefined {
-    const ownership = this.attachedWebviewOwnership.get(guestWebContentsId);
+    const ownership = this.runtimeRegistry.getGuestOwnership(guestWebContentsId);
     if (!ownership) return undefined;
     const active = this.activeImageDragsByOwnerWebContentsId.get(ownership.ownerWebContentsId);
     return active?.guestWebContentsId === guestWebContentsId ? active : undefined;
@@ -942,16 +989,10 @@ export class BrowserState {
     const key = this.webContentsTabIds.get(webContentsId);
     const current = key ? this.tabs.get(key) : null;
     if (current?.webContentsId === webContentsId) return current;
-    const ownership = this.attachedWebviewOwnership.get(webContentsId);
+    const ownership = this.runtimeRegistry.getGuestOwnership(webContentsId);
     if (!ownership) return null;
-    const tab = this.tabs.get(browserTabKey(ownership.identity));
-    if (
-      !tab ||
-      (ownership.browserStorageId !== undefined &&
-        tab.browserStorageId !== ownership.browserStorageId)
-    )
-      return null;
-    return tab;
+    const tab = this.tabs.get(browserTabKey(ownership));
+    return tab?.browserStorageId === ownership.browserStorageId ? tab : null;
   }
 
   private reportNavigationBlocked(
@@ -999,10 +1040,9 @@ export class BrowserState {
   ): void {
     if (this.isRestrictedBrowserNavigation(webContentsId, targetUrl) || disposition === "other")
       return;
-    const ownership = this.attachedWebviewOwnership.get(webContentsId);
+    const ownership = this.runtimeRegistry.getGuestOwnership(webContentsId);
     if (!ownership || !this.isCurrentBrowserGuest(webContentsId, contents)) return;
-    if (isBlankBrowserUrl(targetUrl) || this.routeBrowserSurface(ownership.identity, targetUrl))
-      return;
+    if (isBlankBrowserUrl(targetUrl) || this.routeBrowserSurface(ownership, targetUrl)) return;
     const destination = URL.parse(targetUrl);
     if (destination && isExternalAppUrl(destination)) {
       this.permissions.requestExternalOpen(
@@ -1021,7 +1061,7 @@ export class BrowserState {
     this.events.publish({
       kind: "openNewTab",
       value: {
-        ...browserIdentity(ownership.identity),
+        ...browserIdentity(ownership),
         url: targetUrl,
         background: disposition === "background-tab",
       },
@@ -1045,23 +1085,9 @@ export class BrowserState {
 
   /** Only admitted downloads can finish a guest's initial load. */
   handleDownloadFinished(webContentsId: number, status: BrowserDownloadDoneStatus): void {
-    const initialLoad = this.initialLoads.get(webContentsId);
-    if (!initialLoad) return;
-    if (status !== "completed") {
-      this.initialLoads.delete(webContentsId);
-      return;
-    }
-    initialLoad.downloadCompleted = true;
-    this.closeCompletedInitialDownload(webContentsId);
-  }
-
-  private closeCompletedInitialDownload(webContentsId: number): void {
-    const initialLoad = this.initialLoads.get(webContentsId);
-    if (!initialLoad?.bornWithDestination || !initialLoad.downloadCompleted) return;
+    if (!this.initialLoads.delete(webContentsId) || status !== "completed") return;
     this.fork(
       Effect.suspend(() => {
-        if (this.initialLoads.get(webContentsId) !== initialLoad) return Effect.void;
-        this.initialLoads.delete(webContentsId);
         const key = this.webContentsTabIds.get(webContentsId);
         const tab = key ? this.tabs.get(key) : null;
         if (!tab || tab.webContentsId !== webContentsId) return Effect.void;
@@ -1243,12 +1269,7 @@ export class BrowserState {
     return { _tag: "Allowed", url: input.url };
   }
 
-  registerAttachedWebviewOwnership(
-    ownerWebContentsId: number,
-    guestWebContentsId: number,
-    identity: BrowserSidebarTabIdentity | BrowserAttachmentRoute,
-    browserStorageId?: string,
-  ): void {
+  private observeRendererOwner(ownerWebContentsId: number): void {
     const owner = this.electron.webContentsFromId(ownerWebContentsId);
     if (owner && !owner.isDestroyed())
       this.webContentsListeners.acquire(ownerWebContentsId, () => {
@@ -1270,23 +1291,6 @@ export class BrowserState {
           owner.removeListener("did-start-navigation", navigation);
         };
       });
-    this.attachedWebviewOwnership.set(guestWebContentsId, {
-      ownerWebContentsId,
-      identity: browserIdentity(identity),
-      browserStorageId,
-      ...("rendererInstanceId" in identity
-        ? {
-            rendererInstanceId: identity.rendererInstanceId,
-            hostGeneration: identity.hostGeneration,
-            mountGeneration: identity.mountGeneration,
-          }
-        : {}),
-    });
-    const key = browserTabKey(identity);
-    const contents = this.electron.webContentsFromId(guestWebContentsId);
-    if (!contents || !this.tabs.has(key)) return;
-    this.webContentsTabIds.set(guestWebContentsId, key);
-    this.ensureWebContentsListeners(key, guestWebContentsId, contents);
   }
 
   isRegisteredBrowserStorage(
@@ -1353,75 +1357,6 @@ export class BrowserState {
     );
   }
 
-  handleWebviewHostCreated(
-    event: BrowserSidebarWebviewHostCreated,
-    ownerWebContentsId?: number,
-  ): Effect.Effect<BrowserSidebarCommandResult> {
-    return Effect.gen(
-      function* (this: BrowserState) {
-        if (
-          ownerWebContentsId !== undefined &&
-          !this.isRegisteredWebviewOwner(event, ownerWebContentsId)
-        ) {
-          this.logger.warn("Rejected unowned Browser webview registration", {
-            ...browserIdentity(event),
-            ownerWebContentsId,
-            guestWebContentsId: event.webContentsId,
-          });
-          return {
-            ok: false,
-            message: "Browser webview does not belong to the requesting window",
-          };
-        }
-        const key = browserTabKey(event);
-        const alreadyLive = this.tabs.get(key)?.webContentsId === event.webContentsId;
-        const attachedSnapshot = this.attachWebview(event);
-        if (!attachedSnapshot) {
-          return { ok: false, message: "Browser tab is not registered" };
-        }
-        let snapshot: BrowserSidebarTabSnapshot = attachedSnapshot;
-        const contents = this.electron.webContentsFromId(event.webContentsId);
-        if (contents && !contents.isDestroyed()) {
-          this.fork(this.pageEmulation.retainDebugger(contents).pipe(Effect.asVoid));
-          const initialColorSchemeSync = this.syncPageColorScheme(
-            attachedSnapshot,
-            contents,
-            this.themeVariantsByViewScope.get(event.browserViewScopeId) ?? "light",
-          );
-          if (!alreadyLive && isBlankBrowserUrl(contents.getURL())) {
-            yield* this.startPage(key, contents, attachedSnapshot);
-          } else if (!alreadyLive) {
-            // A guest already displaying a document keeps its native history.
-            yield* this.persistPageSnapshotForWebContents(contents.id, contents);
-          }
-          yield* initialColorSchemeSync;
-          if (!contents.isDestroyed()) {
-            yield* this.syncDeviceEmulation(this.tabs.get(key) ?? attachedSnapshot, contents);
-          }
-          if (!this.isCurrentBrowserGuest(event.webContentsId, contents))
-            return { ok: false, message: "Browser webview was released during attachment" };
-          snapshot = this.tabs.get(key)!;
-        }
-        this.events.publish({
-          kind: "webviewAttached",
-          value: {
-            ...browserIdentity(event),
-            mountGeneration: event.mountGeneration,
-            webContentsId: event.webContentsId,
-          },
-        });
-        this.enforceBrowserTabBudget(event.browserViewScopeId);
-        const initialLoad = this.initialLoads.get(event.webContentsId);
-        if (initialLoad && initialLoad.bornWithDestination === null) {
-          initialLoad.bornWithDestination = !isBlankBrowserUrl(event.initialUrl);
-          if (!initialLoad.bornWithDestination) this.initialLoads.delete(event.webContentsId);
-          this.closeCompletedInitialDownload(event.webContentsId);
-        }
-        return { ok: true as const, snapshot };
-      }.bind(this),
-    );
-  }
-
   handleWebviewDestroyed(
     event: BrowserSidebarWebviewDestroyed,
   ): Effect.Effect<BrowserSidebarCommandResult> {
@@ -1444,6 +1379,14 @@ export class BrowserState {
       }
 
       if (event.disposition !== "destroyed") {
+        // The renderer kept the page, so it is live again and can attach, ask or be put away.
+        this.pendingTeardowns.delete(key);
+        this.runtimeRegistry.markPendingTeardown(event, false);
+        if (current?.lifecycleState === "suspending") {
+          this.updateTab(key, {
+            lifecycleState: current.presented ? "live-attached" : "live-detached",
+          });
+        }
         this.logger.warn("Browser webview teardown was not completed", {
           ...browserIdentity(event),
           disposition: event.disposition,
@@ -1467,16 +1410,11 @@ export class BrowserState {
 
       this.pendingTeardowns.delete(key);
       this.runtimeRegistry.markPendingTeardown(event, false);
-      if (event.webContentsId !== undefined) {
-        this.runtimeRegistry.releaseGuest(event.webContentsId);
-      }
       if (event.reason === "closed" || event.reason === "reset" || event.reason === "suspend") {
         this.runtimeRegistry.releaseHost(event);
       }
-      if (event.webContentsId !== undefined) {
-        this.attachedWebviewOwnership.delete(event.webContentsId);
-      }
-      this.detachWebview(key, event.webContentsId);
+      this.detachWebview(key, pending.webContentsId);
+      this.runtimeRegistry.releaseGuest(pending.webContentsId);
       this.logger.info("Browser webview destroyed", {
         ...browserIdentity(event),
         mountGeneration: event.mountGeneration,
@@ -1538,6 +1476,7 @@ export class BrowserState {
               message: `Browser host registration failed: ${result.reason}`,
             };
           this.setThemeVariantForViewScope(command.browserViewScopeId, command.themeVariant);
+          this.remountGuest(key, command);
           return { ok: true };
         }
 
@@ -2161,12 +2100,12 @@ export class BrowserState {
     contents: BrowserWebContentsLike,
     params: BrowserContextMenuParams,
   ): void {
-    const ownership = this.attachedWebviewOwnership.get(webContentsId);
+    const ownership = this.runtimeRegistry.getGuestOwnership(webContentsId);
     const tabId = this.webContentsTabIds.get(webContentsId);
     const tab = tabId ? this.tabs.get(tabId) : null;
     if (!ownership || !tab || contents.isDestroyed()) return;
 
-    const identity = browserIdentity(ownership.identity);
+    const identity = browserIdentity(ownership);
     const annotationScale = Math.max(tab.zoomPercent / 100, 0.01);
     const template = buildBrowserContextMenuTemplate({
       canAnnotate: this.siteStatus.cachedCommentModeBlocked(tab.url) !== true,
@@ -2503,8 +2442,10 @@ export class BrowserState {
     this.requestDestroyWebview(tabId, "closed");
     const tab = this.tabs.get(tabId);
     if (tab && tab.webContentsId !== null) {
-      this.webContentsTabIds.delete(tab.webContentsId);
-      this.webContentsListeners.release(tab.webContentsId);
+      this.releaseGuestResources(tab.webContentsId);
+    } else if (tab) {
+      // No guest will acknowledge a teardown; one still on its way is refused when it attaches.
+      this.runtimeRegistry.releaseHost(tab);
     }
     this.annotations.delete(tabId);
     this.tabs.delete(tabId);
@@ -2513,102 +2454,46 @@ export class BrowserState {
     this.emitState();
   }
 
-  private isRegisteredWebviewOwner(
-    event: BrowserSidebarWebviewHostCreated,
-    ownerWebContentsId: number,
-  ): boolean {
-    const ownership = this.attachedWebviewOwnership.get(event.webContentsId);
-    if (!ownership || ownership.ownerWebContentsId !== ownerWebContentsId) {
-      return false;
-    }
-    const physicalHostMatches =
-      ownership.identity.browserConversationId === event.browserConversationId &&
-      ownership.identity.browserViewScopeId === event.browserViewScopeId &&
-      ownership.identity.browserTabId === event.browserTabId &&
-      ownership.browserStorageId === event.browserStorageId &&
-      (ownership.rendererInstanceId === undefined ||
-        (ownership.rendererInstanceId === event.rendererInstanceId &&
-          ownership.hostGeneration === event.hostGeneration));
-    if (!physicalHostMatches) return false;
-    if (event.rendererInstanceId === undefined || event.hostGeneration === undefined) return true;
-    const currentHost = this.runtimeRegistry.matchHost(ownerWebContentsId, {
-      ...browserIdentity(event),
-      rendererInstanceId: event.rendererInstanceId,
-      hostGeneration: event.hostGeneration,
-      mountGeneration: event.mountGeneration,
-    });
-    return currentHost.ok && currentHost.registration.hostKind === event.hostKind;
-  }
-
-  private attachWebview(event: BrowserSidebarWebviewHostCreated): BrowserSidebarTabSnapshot | null {
-    const key = browserTabKey(event);
-    const current = this.tabs.get(key);
-    if (!current) return null;
-
-    const existingKey = this.webContentsTabIds.get(event.webContentsId);
-    if (existingKey && existingKey !== key) {
-      this.detachWebview(existingKey, event.webContentsId);
-    }
-    if (current.webContentsId !== null && current.webContentsId !== event.webContentsId) {
-      this.detachWebview(key, current.webContentsId);
-    }
-
-    this.webContentsTabIds.set(event.webContentsId, key);
-    const contents = this.electron.webContentsFromId(event.webContentsId);
-    if (contents) this.ensureWebContentsListeners(key, event.webContentsId, contents);
-
+  /** A new presentation claimed the host whose guest is already alive: the page moves to it. */
+  private remountGuest(
+    key: string,
+    host: BrowserSidebarPhysicalHostIdentity & { mountGeneration: number },
+  ): void {
+    const tab = this.tabs.get(key);
+    if (!tab || tab.webContentsId === null || tab.mountGeneration === host.mountGeneration) return;
+    const ownership = this.runtimeRegistry.getGuestOwnership(tab.webContentsId);
+    if (
+      ownership?.rendererInstanceId !== host.rendererInstanceId ||
+      ownership.hostGeneration !== host.hostGeneration
+    )
+      return;
     this.pendingTeardowns.delete(key);
-    const initialUrl = directBrowserUrl(event.initialUrl);
-    const attached = this.updateTab(key, {
-      webContentsId: event.webContentsId,
-      mountGeneration: event.mountGeneration,
-      url: isBlankBrowserUrl(current.url) ? initialUrl : current.url,
-      title: event.title?.trim() || current.title,
-      errorMessage: undefined,
-      presented: event.hostKind === "panel",
-      visible: event.hostKind === "panel",
-      lastSelectedAt: event.hostKind === "panel" ? Date.now() : current.lastSelectedAt,
-      lifecycleState: event.hostKind === "panel" ? "live-attached" : "live-detached",
+    this.updateTab(key, {
+      mountGeneration: host.mountGeneration,
+      lifecycleState: tab.lifecycleState === "suspending" ? "live-detached" : tab.lifecycleState,
     });
-    // A live guest can move between panel and background hosts without navigating.
-    const snapshot =
-      contents && !contents.isDestroyed() && !isBlankBrowserUrl(contents.getURL())
-        ? this.refreshSnapshotFromWebContents(key, contents, {
-            isWaitingForResponse: contents.isLoading() && attached.isWaitingForResponse,
-            ...(contents.isLoading() ? {} : { pendingUrl: undefined }),
-          })
-        : attached;
-    if (contents && !contents.isDestroyed()) {
-      this.sendGuestShortcuts(contents);
-      contents.send("browser-annotation-saved", snapshot?.annotations ?? []);
-    }
-    this.logger.info("Browser webview attached", {
-      ...browserIdentity(event),
-      mountGeneration: event.mountGeneration,
-      webContentsId: event.webContentsId,
-      hostKind: event.hostKind,
-    });
-    return snapshot;
+    this.events.publish({ kind: "webviewAttached", value: browserIdentity(tab) });
   }
 
-  private detachWebview(tabId: string, webContentsId?: number): void {
+  /** Everything Main holds for one guest, except the ownership its teardown still answers to. */
+  private releaseGuestResources(webContentsId: number): void {
+    this.clearBrowserImageDragForGuest(webContentsId);
+    this.permissions.release(webContentsId);
+    this.permissionNavigationVersions.delete(webContentsId);
+    this.permissionInputTimes.delete(webContentsId);
+    const contents = this.electron.webContentsFromId(webContentsId);
+    if (contents) {
+      this.navigations.delete(contents);
+      this.fork(this.pageEmulation.release(contents));
+    }
+    this.webContentsTabIds.delete(webContentsId);
+    this.webContentsListeners.release(webContentsId);
+  }
+
+  private detachWebview(tabId: string, webContentsId: number): void {
     const current = this.tabs.get(tabId);
     if (!current) return;
-    const detachedWebContentsId =
-      typeof webContentsId === "number" ? webContentsId : current.webContentsId;
-    if (detachedWebContentsId !== null && detachedWebContentsId !== undefined) {
-      this.clearBrowserImageDragForGuest(detachedWebContentsId);
-      this.permissions.release(detachedWebContentsId);
-      this.permissionNavigationVersions.delete(detachedWebContentsId);
-      this.permissionInputTimes.delete(detachedWebContentsId);
-      const contents = this.electron.webContentsFromId(detachedWebContentsId);
-      if (contents) {
-        this.navigations.delete(contents);
-        this.fork(this.pageEmulation.release(contents));
-      }
-      this.webContentsTabIds.delete(detachedWebContentsId);
-      this.webContentsListeners.release(detachedWebContentsId);
-    }
+    this.releaseGuestResources(webContentsId);
     this.updateTab(tabId, {
       webContentsId: null,
       isLoading: false,
@@ -2645,15 +2530,6 @@ export class BrowserState {
         ).setBackgroundThrottling?.(false);
       }
 
-      // Native attachment precedes the host-created acknowledgement. Observe navigation
-      // immediately, then confirm whether this guest was born with a destination.
-      if (isBlankBrowserUrl(contents.getURL())) {
-        this.initialLoads.set(webContentsId, {
-          bornWithDestination: null,
-          started: false,
-          downloadCompleted: false,
-        });
-      }
       const dialogs = new BrowserPageDialogs((pageDialog) => {
         const key = this.webContentsTabIds.get(webContentsId) ?? tabId;
         if (this.tabs.has(key)) this.updateTab(key, { pageDialog });
@@ -2695,11 +2571,9 @@ export class BrowserState {
         dialogs.settle();
         const activeTabId = this.webContentsTabIds.get(webContentsId) ?? tabId;
         this.logger.info("Browser webContents destroyed", { tabId: activeTabId, webContentsId });
-        this.clearBrowserImageDragForGuest(webContentsId);
-        this.attachedWebviewOwnership.delete(webContentsId);
         this.fork(this.pageEmulation.release(contents));
-        this.runtimeRegistry.releaseGuest(webContentsId);
         this.detachWebview(activeTabId, webContentsId);
+        this.runtimeRegistry.releaseGuest(webContentsId);
       });
       add("context-menu", (...args) => {
         const params = args[1] as BrowserContextMenuParams | undefined;
@@ -3417,7 +3291,7 @@ export class BrowserState {
       reason,
       teardownId,
     };
-    this.pendingTeardowns.set(tabId, request);
+    this.pendingTeardowns.set(tabId, { ...request, webContentsId: tab.webContentsId });
     this.runtimeRegistry.markPendingTeardown(tab, true);
     this.logger.info("Browser destroy webview requested", {
       ...browserIdentity(tab),

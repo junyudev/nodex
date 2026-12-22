@@ -917,7 +917,7 @@ provides attribution, and removing it drops Agent authorship.
   the guest's window-open handler below is the only popup policy.
   Main correlates Electron's attach `instanceId`/`viewInstanceId` pair and
   activates ownership during `did-attach-webview`, before accepting any
-  renderer host acknowledgement or guest preload message. Guest preload
+  guest preload message. The renderer never names a guest to Main. Guest preload
   messages are enumerated and rebound to that registered guest route; remote
   pages receive no Node, filesystem, arbitrary IPC/invoke, or credential
   capability. Annotation selection, anchor updates, pin-open and cancel messages are

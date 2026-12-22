@@ -11,7 +11,6 @@ import type {
   BrowserSidebarLocalServerThumbnailRequest,
   BrowserSidebarTabIdentity,
   BrowserSidebarWebviewDestroyed,
-  BrowserSidebarWebviewHostCreated,
 } from "../browser-sidebar";
 
 const MAX_ID_LENGTH = 512;
@@ -468,24 +467,11 @@ export const BrowserBrowsingDataKindSchema = z.enum([
   "downloads",
 ]) satisfies z.ZodType<BrowserBrowsingDataKind>;
 
-export const BrowserSidebarWebviewHostCreatedSchema = BrowserSidebarTabIdentitySchema.extend({
-  browserStorageId: BrowserIdSchema.optional(),
-  rendererInstanceId: BrowserIdSchema,
-  hostGeneration: z.number().int().positive(),
-  projectId: BrowserIdSchema.nullable(),
-  hostKind: z.enum(["panel", "background", "retained"]),
-  mountGeneration: z.number().int().positive(),
-  webContentsId: z.number().int().positive(),
-  initialUrl: BrowserUrlSchema,
-  title: BrowserTitleSchema.optional(),
-}).strict() satisfies z.ZodType<BrowserSidebarWebviewHostCreated>;
-
 export const BrowserSidebarWebviewDestroyedSchema = BrowserSidebarTabIdentitySchema.extend({
   mountGeneration: z.number().int().positive(),
   reason: z.enum(["closed", "reset", "replaced", "stale", "unmounted", "suspend"]),
   teardownId: BrowserIdSchema,
-  disposition: z.enum(["destroyed", "rejected", "cancelled"]),
-  webContentsId: z.number().int().positive().optional(),
+  disposition: z.enum(["destroyed", "rejected"]),
 }).strict() satisfies z.ZodType<BrowserSidebarWebviewDestroyed>;
 
 function assertBrowserIpcPayloadBudget(value: unknown): void {
@@ -515,13 +501,6 @@ function assertBrowserIpcPayloadBudget(value: unknown): void {
 export function parseBrowserSidebarCommand(value: unknown): BrowserSidebarCommand {
   assertBrowserIpcPayloadBudget(value);
   return BrowserSidebarCommandSchema.parse(value);
-}
-
-export function parseBrowserSidebarWebviewHostCreated(
-  value: unknown,
-): BrowserSidebarWebviewHostCreated {
-  assertBrowserIpcPayloadBudget(value);
-  return BrowserSidebarWebviewHostCreatedSchema.parse(value);
 }
 
 export function parseBrowserSidebarWebviewDestroyed(

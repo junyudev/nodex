@@ -470,23 +470,6 @@ export type BrowserSidebarWebviewDestroyReason =
   | "unmounted"
   | "suspend";
 
-export interface BrowserSidebarWebviewHostCreated extends BrowserSidebarTabIdentity {
-  browserStorageId?: string;
-  rendererInstanceId?: string;
-  hostGeneration?: number;
-  projectId: string | null;
-  hostKind: BrowserSidebarWebviewHostKind;
-  mountGeneration: number;
-  webContentsId: number;
-  initialUrl: string;
-  title?: string;
-}
-
-export interface BrowserSidebarWebviewAttached extends BrowserSidebarTabIdentity {
-  mountGeneration: number;
-  webContentsId: number;
-}
-
 export interface BrowserSidebarDestroyWebviewRequest extends BrowserSidebarTabIdentity {
   mountGeneration: number;
   reason: BrowserSidebarWebviewDestroyReason;
@@ -497,8 +480,7 @@ export interface BrowserSidebarWebviewDestroyed extends BrowserSidebarTabIdentit
   mountGeneration: number;
   reason: BrowserSidebarWebviewDestroyReason;
   teardownId: string;
-  disposition: "destroyed" | "rejected" | "cancelled";
-  webContentsId?: number;
+  disposition: "destroyed" | "rejected";
 }
 
 type BrowserSidebarTargetedCommand<Command> = Command & BrowserSidebarTabIdentity;
