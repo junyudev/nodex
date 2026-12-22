@@ -14,6 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import claudeCodeLock from "../resources/agent-runtime/claude-code.lock.json";
 import { materializeAgentRuntimeNative } from "./agent-runtime-native";
 import { immutableDirectoryDigest } from "./immutable-artifact-cache";
 import { buildAgentRuntime } from "./build-agent-runtime";
@@ -126,12 +127,10 @@ function fixture() {
     "node_modules/esbuild/bin/esbuild": "bundler",
     "node_modules/dependency/package.json": '{"name":"dependency","main":"index.js"}',
     "node_modules/dependency/index.js": "export const dependency = true;",
-    "node_modules/@anthropic-ai/claude-agent-sdk/package.json":
-      '{"version":"0.3.341","main":"sdk.mjs","optionalDependencies":{"@anthropic-ai/claude-agent-sdk-darwin-arm64":"0.3.341"}}',
+    "node_modules/@anthropic-ai/claude-agent-sdk/package.json": `{"version":"${claudeCodeLock.version}","main":"sdk.mjs","optionalDependencies":{"@anthropic-ai/claude-agent-sdk-darwin-arm64":"${claudeCodeLock.version}"}}`,
     "node_modules/@anthropic-ai/claude-agent-sdk/sdk.mjs": "export const sdk = true;",
     "node_modules/@anthropic-ai/claude-agent-sdk/native/worker": "native helper",
-    "node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64/package.json":
-      '{"name":"@anthropic-ai/claude-agent-sdk-darwin-arm64","version":"0.3.341"}',
+    "node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64/package.json": `{"name":"@anthropic-ai/claude-agent-sdk-darwin-arm64","version":"${claudeCodeLock.version}"}`,
     "node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64/claude": "bundled Claude executable",
   };
   for (const [path, contents] of Object.entries(sources)) write(join(root, path), contents);
