@@ -4,6 +4,7 @@ import { projectSourceIdentity } from "../../../shared/project-sources";
 import {
   useId,
   useState,
+  type ComponentProps,
   type Dispatch,
   type DragEvent,
   type FormEvent,
@@ -671,7 +672,17 @@ function ProjectEditorForm({
   );
 }
 
-function ProjectDialogShell({ onClose, children }: { onClose: () => void; children: ReactNode }) {
+type DialogFinalFocus = ComponentProps<typeof NodexDialogContent>["finalFocus"];
+
+function ProjectDialogShell({
+  onClose,
+  finalFocus,
+  children,
+}: {
+  onClose: () => void;
+  finalFocus?: DialogFinalFocus;
+  children: ReactNode;
+}) {
   return (
     <NodexDialog
       open
@@ -682,6 +693,7 @@ function ProjectDialogShell({ onClose, children }: { onClose: () => void; childr
       <NodexDialogContent
         className="max-h-[calc(100dvh/var(--codex-window-zoom,1)-2rem)]"
         aria-describedby={undefined}
+        finalFocus={finalFocus}
       >
         {children}
       </NodexDialogContent>
@@ -768,16 +780,25 @@ export function ProjectEditDialog(props: ProjectEditDialogProps) {
   );
 }
 
+/** Opens the one dialog that makes a Project. It stays open, with the reason, when that fails. */
+export type OpenProjectCreateDialog = (request?: {
+  readonly onCreated?: (project: Project) => void;
+  /** Where the keyboard goes when the dialog closes, whether or not it made a Project. */
+  readonly finalFocus?: DialogFinalFocus;
+}) => void;
+
 export function ProjectCreateDialog({
   onClose,
   onCreate,
+  finalFocus,
 }: {
   onClose: () => void;
+  finalFocus?: DialogFinalFocus;
   onCreate: (input: ProjectDialogSubmitInput) => Promise<void>;
 }) {
   const intl = useIntl();
   return (
-    <ProjectDialogShell onClose={onClose}>
+    <ProjectDialogShell onClose={onClose} finalFocus={finalFocus}>
       <ProjectEditorForm
         mode="create"
         title={intl.formatMessage({

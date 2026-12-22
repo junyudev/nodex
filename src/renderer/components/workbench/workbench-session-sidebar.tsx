@@ -119,7 +119,6 @@ import {
 import type {
   CodexSidebarThreadItem,
   Project,
-  ProjectCreateInput,
   ProjectLifecycleMutationResult,
   ProjectOrderInput,
   ProjectPinnedInput,
@@ -1110,8 +1109,7 @@ function SidebarThreadOrganizerSections({
   pendingStableWorktrees,
   onOpenStableWorktree,
   onCreateStableWorktree,
-  projectPickerOpenTick,
-  onCreateProject,
+  onAddProject,
   onUpdateProject,
   onArchiveProject,
   onReorderProjects,
@@ -1194,8 +1192,7 @@ function SidebarThreadOrganizerSections({
   pendingStableWorktrees: readonly StableWorktreeEntry[];
   onOpenStableWorktree: (pendingWorktreeId: string) => void;
   onCreateStableWorktree: (project: Project, projectName: string) => Promise<void>;
-  projectPickerOpenTick: number;
-  onCreateProject: (input: ProjectCreateInput) => Promise<Project | null>;
+  onAddProject: () => void;
   onUpdateProject: (projectId: string, updates: ProjectUpdateInput) => Promise<Project | null>;
   onArchiveProject: (projectId: string) => Promise<ProjectLifecycleMutationResult>;
   onReorderProjects: (input: ProjectOrderInput) => Promise<void>;
@@ -2562,8 +2559,7 @@ function SidebarThreadOrganizerSections({
                 organize={lifecycle.organize}
                 autoSettleDays={lifecycle.autoSettleDays}
                 onAutoSettleDaysChange={lifecycle.onAutoSettleDaysChange}
-                onCreateProject={onCreateProject}
-                openCreateDialogTick={projectPickerOpenTick}
+                onAddProject={onAddProject}
                 onChooseProjects={chooseProjects}
                 chooseProjectsShortcutLabel={lifecycle.homeScopeShortcutLabel}
                 soloMute={lifecycle.soloMute}
@@ -2737,8 +2733,7 @@ function SidebarThreadOrganizerSections({
               onAutoSettleDaysChange={lifecycle.onAutoSettleDaysChange}
               projectGroupCollapseAction={projectGroupCollapseAction}
               onProjectGroupCollapseAction={runProjectGroupCollapseAction}
-              onCreateProject={onCreateProject}
-              openCreateDialogTick={projectPickerOpenTick}
+              onAddProject={onAddProject}
               onChooseProjects={chooseProjects}
               chooseProjectsShortcutLabel={lifecycle.homeScopeShortcutLabel}
               soloMute={lifecycle.soloMute}
@@ -2883,8 +2878,7 @@ export interface ProjectSessionSidebarProps extends Omit<
   inboxActive: boolean;
   /** Messages waiting in the Library Inbox and in each Project's Inbox. */
   inboxCounts: InboxCounts;
-  projectPickerOpenTick?: number;
-  onCreateProject: (input: ProjectCreateInput) => Promise<Project | null>;
+  onAddProject: () => void;
   onUpdateProject: (projectId: string, updates: ProjectUpdateInput) => Promise<Project | null>;
   onArchiveProject: (projectId: string) => Promise<ProjectLifecycleMutationResult>;
   onReorderProjects: (input: ProjectOrderInput) => Promise<void>;
@@ -2958,8 +2952,7 @@ export function ProjectSessionSidebar({
   onOpenInbox,
   inboxActive,
   inboxCounts,
-  projectPickerOpenTick = 0,
-  onCreateProject,
+  onAddProject,
   onUpdateProject,
   onArchiveProject,
   onReorderProjects,
@@ -3342,8 +3335,7 @@ export function ProjectSessionSidebar({
                   pendingStableWorktrees={pendingStableWorktrees}
                   onOpenStableWorktree={onOpenStableWorktree}
                   onCreateStableWorktree={onCreateStableWorktree}
-                  projectPickerOpenTick={projectPickerOpenTick}
-                  onCreateProject={onCreateProject}
+                  onAddProject={onAddProject}
                   onUpdateProject={onUpdateProject}
                   onArchiveProject={onArchiveProject}
                   onReorderProjects={onReorderProjects}

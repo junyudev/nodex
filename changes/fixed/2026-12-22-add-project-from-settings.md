@@ -1,0 +1,1 @@
+**Add project** works again in Settings › Worktrees › Environments. It opens the Create project dialog, and the new project appears in the list without leaving Settings; before, the button did nothing.

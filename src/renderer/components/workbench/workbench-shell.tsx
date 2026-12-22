@@ -38,7 +38,6 @@ import type { OpenPageStageOptions } from "@/components/board/open-page-stage";
 import type { PageStageSessionSnapshot } from "@/components/board/page-stage/types";
 import type {
   Project,
-  ProjectCreateInput,
   ProjectOrderInput,
   ProjectPinnedInput,
   ProjectPinnedOrderInput,
@@ -165,7 +164,6 @@ export function WorkbenchShell({
   } = useWorkbenchProfilePreferences();
   const projectOrder = useMemo(() => projects.map((project) => project.id), [projects]);
   const setDbProjectState = workbenchWindow.selectProject;
-  const [projectPickerOpenTick, setProjectPickerOpenTick] = useState(0);
   const pageStageCloseRef = useRef<(() => Promise<void>) | null>(null);
   const pageStagePersistRef = useRef<(() => Promise<void>) | null>(null);
   const pageStageSessionSnapshotRef = useRef<PageStageSessionSnapshot | null>(null);
@@ -210,17 +208,6 @@ export function WorkbenchShell({
       await flushWindowSessionLayout();
     });
   }, [flushWindowSessionLayout]);
-
-  const handleCreateProject = useCallback(
-    async (input: ProjectCreateInput) => {
-      const result = await createProjectOrThrow(input);
-      if (result) {
-        setDbProjectState(result.id);
-      }
-      return result;
-    },
-    [createProjectOrThrow, setDbProjectState],
-  );
 
   const handleArchiveProject = useCallback(
     async (projectId: string) => await archiveProject(projectId),
@@ -268,10 +255,6 @@ export function WorkbenchShell({
     },
     [],
   );
-
-  const handleOpenProjectPicker = useCallback(() => {
-    setProjectPickerOpenTick((tick) => tick + 1);
-  }, []);
 
   const { landOnScene } = workbenchWindow;
   const navigateToProject = useCallback(
@@ -495,12 +478,10 @@ export function WorkbenchShell({
       setSidebarAutoSettleDays={setSidebarAutoSettleDays}
       onLeavePageStage={recordPageLeave}
       pageStageSessionSnapshotRef={pageStageSessionSnapshotRef}
-      onRequestProjectPickerOpen={handleOpenProjectPicker}
-      projectPickerOpenTick={projectPickerOpenTick}
       taskSearchOpenTick={0}
       threadSearchOpenTick={0}
       onRegisterCommandPort={workbenchCommands.register}
-      onCreateProject={handleCreateProject}
+      onCreateProject={createProjectOrThrow}
       onArchiveProject={handleArchiveProject}
       onUpdateProject={handleUpdateProject}
       onReorderProjects={handleReorderProjects}

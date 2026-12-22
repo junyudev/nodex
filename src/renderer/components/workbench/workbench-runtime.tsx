@@ -386,6 +386,7 @@ import {
 } from "@/lib/workbench-agents-tab";
 import { WorkbenchAgentsSurface } from "./workbench-agents-surface";
 import { WorkbenchCommandPaletteHost } from "./workbench-command-palette-host";
+import { ProjectCreateDialog, type OpenProjectCreateDialog } from "./project-edit-dialog";
 import { ProductAnalyticsNotice } from "../product-analytics-notice";
 import { recordFeatureUsed, recordPresentedSurfaces } from "@/lib/product-analytics";
 import { openCommandPaletteFolder } from "@/lib/command-palette-projects";
@@ -665,13 +666,12 @@ export interface WorkbenchRuntimeProps {
   onOpenPageInNewWindow?: OpenPageInNewWindowHandler;
   onOpenProjectSessionInNewWindow?: (session: ProjectSession) => Promise<void>;
   onLeavePageStage: (snapshot: PageStageSessionSnapshot) => void;
-  onCreateProject: (input: ProjectCreateInput) => Promise<Project | null>;
+  onCreateProject: (input: ProjectCreateInput) => Promise<Project>;
   onUpdateProject: (projectId: string, updates: ProjectUpdateInput) => Promise<Project | null>;
   onArchiveProject: (projectId: string) => Promise<ProjectLifecycleMutationResult>;
   onReorderProjects: (input: ProjectOrderInput) => Promise<void>;
   onSetProjectPinned: (projectId: string, input: ProjectPinnedInput) => Promise<Project | null>;
   onSetPinnedProjectOrder: (input: ProjectPinnedOrderInput) => Promise<void>;
-  onRequestProjectPickerOpen: () => void;
   threadSearchOpenTick: number;
   contentSearchOpenRequest?: ContentSearchOpenRequest | null;
   setSidebarCollapsed?: (collapsed: boolean) => void;
@@ -689,7 +689,6 @@ export interface WorkbenchRuntimeProps {
   setSidebarSoloMute?: (soloMute: boolean) => void;
   setSidebarAutoSettleDays?: (days: SidebarAutoSettleDays) => void;
   recentPageSessions?: readonly RecentPageSession[];
-  projectPickerOpenTick?: number;
   taskSearchOpenTick?: number;
   onNavigationStateChange?: (state: WorkbenchNavigationCommandState) => void;
   onRegisterCommandPort?: (port: WorkbenchCommandPort) => () => void;
@@ -738,8 +737,6 @@ export function WorkbenchRuntime({
   onReorderProjects,
   onSetProjectPinned,
   onSetPinnedProjectOrder,
-  onRequestProjectPickerOpen,
-  projectPickerOpenTick = 0,
   taskSearchOpenTick = 0,
   threadSearchOpenTick,
   contentSearchOpenRequest = null,
@@ -1061,12 +1058,21 @@ export function WorkbenchRuntime({
   const createProjectInHome = async (input: ProjectCreateInput) => {
     const project = await onCreateProject(input);
     const scope = workbenchWindow.owner.read().windowState.homeScope;
-    if (project && !homeScopeIncludes(scope, project.id))
+    if (!homeScopeIncludes(scope, project.id))
       workbenchWindow.setHomeScope(
         showInHomeScope(scope, project.id, [...listedProjectIds, project.id, null]),
       );
     return project;
   };
+  // Whoever asks for a Project says what follows it: opening it, or moving a chat there.
+  const openProjectCreateDialog: OpenProjectCreateDialog = (request) =>
+    openModal(appHandle, ProjectCreateDialog, {
+      onCreate: async (input) => {
+        const project = await createProjectInHome(input);
+        request?.onCreated?.(project);
+      },
+      finalFocus: request?.finalFocus,
+    });
   const sidebarAutoSettleDays =
     sidebar?.autoSettleDays === undefined
       ? DEFAULT_SIDEBAR_AUTO_SETTLE_DAYS
@@ -5264,7 +5270,7 @@ export function WorkbenchRuntime({
       props: {
         onPathChange: setSettingsPath,
         onBackToApp: closeSettings,
-        onRequestProjectPickerOpen,
+        onAddProject: () => openProjectCreateDialog(),
         onOpenThread: openSettingsThreadSessionById,
         onOpenCustomize: openCustomize,
         onOpenAutomations: openAutomations,
@@ -6644,7 +6650,7 @@ export function WorkbenchRuntime({
               );
             }}
             onOpenLocalEnvironmentsSettings={openLocalEnvironmentsSettings}
-            onRequestProjectPickerOpen={onRequestProjectPickerOpen}
+            onOpenProjectCreateDialog={openProjectCreateDialog}
             onOpenHooksSettings={openHooksSettings}
             onOpenVoiceSettings={openVoiceSettings}
             threadQueueFollowUpsEnabled={threadQueueFollowUpsEnabled}
@@ -6838,7 +6844,7 @@ export function WorkbenchRuntime({
           onRefreshProjectSessions: refreshProjectSessions,
           onStartNewChatWithPrompt: startNewChatWithPrompt,
           onOpenPendingWorktree: setPendingWorktreeClientThreadId,
-          onRequestProjectPickerOpen,
+          onOpenProjectCreateDialog: openProjectCreateDialog,
           onOpenLocalEnvironmentsSettings: openLocalEnvironmentsSettings,
           onOpenHooksSettings: openHooksSettings,
           onOpenVoiceSettings: openVoiceSettings,
@@ -7003,8 +7009,8 @@ export function WorkbenchRuntime({
     activeResourceTarget: librarySceneNavigation.activeRoot,
     inboxActive: workbenchWindow.location.kind === "inbox",
     inboxCounts,
-    projectPickerOpenTick,
-    onCreateProject: async (input) => await createProjectInHome(input),
+    onAddProject: () =>
+      openProjectCreateDialog({ onCreated: (project) => workbenchWindow.openProject(project.id) }),
     onUpdateProject: onUpdateProject ?? (async () => null),
     onArchiveProject: onArchiveProject ?? (async () => ({ kind: "not-found" })),
     onReorderProjects,

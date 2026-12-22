@@ -10737,7 +10737,6 @@
   "workbench.sidebarPaginatedItems.showLess": "收起",
   "workbench.sidebarPaginatedItems.showMore": "显示更多",
   "workbench.sidebarProjectAddButton.add": "添加新项目",
-  "workbench.sidebarProjectAddButton.createFailed": "无法创建项目",
   "workbench.sidebarProjectsSectionActions.autoSettle": "自动收尾闲置对话",
   "workbench.sidebarProjectsSectionActions.autoSettleAfter": "{days, plural, other {# 天后}}",
   "workbench.sidebarProjectsSectionActions.autoSettleNever": "永不",

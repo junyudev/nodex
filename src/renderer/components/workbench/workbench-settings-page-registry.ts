@@ -55,7 +55,7 @@ export interface SettingsSectionPageProps {
   /** Starts a new chat with an unsent draft. */
   onStartChat?: (prompt: string) => void;
   onPathChange: (path: string) => void;
-  onRequestProjectPickerOpen: () => void;
+  onAddProject: () => void;
   onTaskShorthandPagePromotionEnabledChange: (value: boolean) => void;
   onThreadQueueFollowUpsEnabledChange: (value: boolean) => void;
   onWorktreeAutoBranchPrefixChange: (value: string) => void;

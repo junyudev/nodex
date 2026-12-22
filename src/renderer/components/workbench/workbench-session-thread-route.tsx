@@ -37,6 +37,8 @@ import { useAgentInstances } from "@/features/local-conversation/use-agent-insta
 import { useNewChatExecutionDraft } from "@/features/local-conversation/use-new-chat-execution-draft";
 import { useUnstartedChatProject } from "@/features/local-conversation/use-unstarted-chat-project";
 import { moveChatToProject } from "@/lib/chat-project-move";
+import { requestComposerFocus } from "@/lib/composer-draft-intents";
+import type { OpenProjectCreateDialog } from "./project-edit-dialog";
 import { useWorkbenchWindowOwner } from "@/lib/use-workbench-window-state";
 import { buildSettingsPath } from "./workbench-settings-routes";
 import { useLocalEnvironmentConfigs } from "@/lib/use-local-environment-queries";
@@ -81,7 +83,7 @@ function SharedConnectedSessionThread({
   projects,
   routeActive,
   threadBodyVisible,
-  onRequestProjectPickerOpen,
+  onOpenProjectCreateDialog,
   onStartNewChatWithPrompt,
   onOpenLocalEnvironmentsSettings,
   onOpenHooksSettings,
@@ -157,7 +159,7 @@ function SharedConnectedSessionThread({
   ) => Promise<WorkbenchSessionRenderProjection[]>;
   onStartNewChatWithPrompt?: NonNullable<ThreadStageActions["onStartNewChatWithPrompt"]>;
   onOpenPendingWorktree: (clientThreadId: string, projectSessionId: string) => void;
-  onRequestProjectPickerOpen: () => void;
+  onOpenProjectCreateDialog: OpenProjectCreateDialog;
   onOpenLocalEnvironmentsSettings: (input?: {
     projectId?: string | null;
     configPath?: string | null;
@@ -430,7 +432,15 @@ function SharedConnectedSessionThread({
     {
       onQueueingEnabledChange,
       ...(projectChoice.choose ? { onNewThreadProjectChange: executionDraft.changeProject } : {}),
-      onRequestNewChatProjectCreate: onRequestProjectPickerOpen,
+      // The chat is still being written, so it moves into the new Project instead of being left.
+      onRequestNewChatProjectCreate: () =>
+        onOpenProjectCreateDialog({
+          onCreated: (created) => executionDraft.changeProject(created.id),
+          finalFocus: () => {
+            requestComposerFocus({ kind: "session", sessionId: session.id });
+            return false;
+          },
+        }),
       onStartNewChatWithPrompt,
       onNewThreadStartInTargetChange: executionDraft.changeTarget,
       onNewThreadStartInEnvironmentChange: changeNewThreadEnvironment,
@@ -906,7 +916,7 @@ export function ProjectSessionThreadComposerDock({
   onCommitMaterializedProjectDraft,
   onRefreshProjectSessions,
   onOpenPendingWorktree,
-  onRequestProjectPickerOpen,
+  onOpenProjectCreateDialog,
   onOpenLocalEnvironmentsSettings,
   onOpenHooksSettings,
   onOpenVoiceSettings,
@@ -933,7 +943,7 @@ export function ProjectSessionThreadComposerDock({
   readonly onCommitMaterializedProjectDraft?: SessionThreadCommands["onCommitMaterializedProjectDraft"];
   readonly onRefreshProjectSessions: ConnectedSessionThreadProps["onRefreshProjectSessions"];
   readonly onOpenPendingWorktree: ConnectedSessionThreadProps["onOpenPendingWorktree"];
-  readonly onRequestProjectPickerOpen: ConnectedSessionThreadProps["onRequestProjectPickerOpen"];
+  readonly onOpenProjectCreateDialog: ConnectedSessionThreadProps["onOpenProjectCreateDialog"];
   readonly onOpenLocalEnvironmentsSettings: ConnectedSessionThreadProps["onOpenLocalEnvironmentsSettings"];
   readonly onOpenHooksSettings: ConnectedSessionThreadProps["onOpenHooksSettings"];
   readonly onOpenVoiceSettings?: ConnectedSessionThreadProps["onOpenVoiceSettings"];
@@ -960,7 +970,7 @@ export function ProjectSessionThreadComposerDock({
       threadBodyVisible={false}
       onRefreshProjectSessions={onRefreshProjectSessions}
       onOpenPendingWorktree={onOpenPendingWorktree}
-      onRequestProjectPickerOpen={onRequestProjectPickerOpen}
+      onOpenProjectCreateDialog={onOpenProjectCreateDialog}
       onOpenLocalEnvironmentsSettings={onOpenLocalEnvironmentsSettings}
       onOpenHooksSettings={onOpenHooksSettings}
       onOpenVoiceSettings={onOpenVoiceSettings}

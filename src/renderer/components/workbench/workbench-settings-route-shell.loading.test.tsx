@@ -51,7 +51,7 @@ function SettingsLoadingHarness({
         path={path}
         onPathChange={setPath}
         onBackToApp={onBackToApp}
-        onRequestProjectPickerOpen={() => {}}
+        onAddProject={() => {}}
         projects={[]}
         activeProjectId={null}
         threadQueueFollowUpsEnabled={false}

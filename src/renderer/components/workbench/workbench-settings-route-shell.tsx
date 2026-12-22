@@ -40,7 +40,7 @@ export interface SettingsRouteShellProps {
   path: string;
   onPathChange: (path: string) => void;
   onBackToApp: () => void;
-  onRequestProjectPickerOpen: () => void;
+  onAddProject: () => void;
   onOpenThread?: SettingsOpenThread;
   onOpenCustomize?: (path: string) => void;
   onOpenAutomations?: (path: string) => void;
@@ -189,7 +189,7 @@ export function SettingsRouteShell({
   path,
   onPathChange,
   onBackToApp,
-  onRequestProjectPickerOpen,
+  onAddProject,
   onOpenThread,
   onOpenCustomize,
   onOpenAutomations,
@@ -361,7 +361,7 @@ export function SettingsRouteShell({
                   activeProjectId={activeProjectId}
                   initialLocalEnvironmentProjectId={initialLocalEnvironmentProjectId}
                   initialLocalEnvironmentConfigPath={initialLocalEnvironmentConfigPath}
-                  onRequestProjectPickerOpen={onRequestProjectPickerOpen}
+                  onAddProject={onAddProject}
                   onOpenThread={onOpenThread}
                   onOpenCustomize={onOpenCustomize}
                   onOpenAutomations={onOpenAutomations}

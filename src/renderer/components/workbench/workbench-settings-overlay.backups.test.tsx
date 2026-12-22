@@ -150,7 +150,7 @@ async function renderOverlay(path = buildSettingsPath("backups")) {
         path={path}
         onPathChange={() => {}}
         onBackToApp={() => {}}
-        onRequestProjectPickerOpen={() => {}}
+        onAddProject={() => {}}
         projects={PROJECTS}
         activeProjectId="default"
         threadQueueFollowUpsEnabled={false}

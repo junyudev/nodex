@@ -1,6 +1,5 @@
 import { defineMessages, FormattedMessage, useIntl, type MessageDescriptor } from "@/lib/i18n";
 import { useState } from "react";
-import type { Project, ProjectCreateInput } from "@/lib/types";
 import {
   MoonIcon,
   ProjectActionsIcon,
@@ -41,8 +40,7 @@ export function SidebarProjectsSectionActions({
   onAutoSettleDaysChange,
   projectGroupCollapseAction,
   onProjectGroupCollapseAction,
-  onCreateProject,
-  openCreateDialogTick,
+  onAddProject,
   onChooseProjects,
   chooseProjectsShortcutLabel,
   soloMute,
@@ -61,8 +59,7 @@ export function SidebarProjectsSectionActions({
   onAutoSettleDaysChange: (days: SidebarAutoSettleDays) => void;
   projectGroupCollapseAction?: SidebarProjectGroupCollapseAction | null;
   onProjectGroupCollapseAction?: (action: SidebarProjectGroupCollapseAction) => void;
-  onCreateProject: (input: ProjectCreateInput) => Promise<Project | null>;
-  openCreateDialogTick: number;
+  onAddProject: () => void;
 }) {
   const intl = useIntl();
   const [removedProjectsOpen, setRemovedProjectsOpen] = useState(false);
@@ -106,10 +103,7 @@ export function SidebarProjectsSectionActions({
         soloMute={soloMute}
         onSoloMuteChange={onSoloMuteChange}
       />
-      <SidebarProjectAddButton
-        onCreateProject={onCreateProject}
-        openDialogTick={openCreateDialogTick}
-      />
+      <SidebarProjectAddButton onClick={onAddProject} />
       <RemovedProjectsDialog open={removedProjectsOpen} onOpenChange={setRemovedProjectsOpen} />
     </>
   );

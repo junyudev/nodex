@@ -43,6 +43,11 @@ immediately; a first message sent before the move lands waits for it. A move tha
 returns the selector to the chat's Project and says so. The Project Agent Dock keeps its
 chats in its own Project and does not offer the choice.
 
+**New project** opens the ordinary Create project dialog over the chat. Creating one moves the
+chat into it, like choosing any other Project, and the person stays in the chat. Closing the
+dialog, with or without a new Project, returns the keyboard to the message. A Project that cannot
+be created keeps the dialog open with the reason.
+
 ## Execution context
 
 New Chat offers the local Project workspace or a new worktree. Both choices use

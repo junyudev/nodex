@@ -436,7 +436,11 @@ function ProjectSelectorMenuContent({
               <NodexDropdownItem
                 className={COMPOSER_PICKER_ITEM_CLASS_NAME}
                 leftSlot={<PlusIcon className="icon-xs text-token-description-foreground" />}
-                onSelect={() => actions.onRequestNewChatProjectCreate?.()}
+                onSelect={() => {
+                  // Handing the keyboard back to the chip would take it from the opening dialog.
+                  onChoose();
+                  actions.onRequestNewChatProjectCreate?.();
+                }}
                 data-new-chat-project-add="true"
               >
                 {intl.formatMessage({

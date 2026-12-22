@@ -22,7 +22,7 @@ export function WorktreesSettingsPage({
   initialLocalEnvironmentProjectId,
   onOpenThread,
   onPathChange,
-  onRequestProjectPickerOpen,
+  onAddProject,
   open,
   projects,
   settingsAnchor,
@@ -56,7 +56,7 @@ export function WorktreesSettingsPage({
         activeProjectId={activeProjectId}
         initialProjectId={initialLocalEnvironmentProjectId}
         initialConfigPath={initialLocalEnvironmentConfigPath}
-        onAddProject={onRequestProjectPickerOpen}
+        onAddProject={onAddProject}
         renderShell={(shell) =>
           // A Project's environment is a detail page with its own heading and way back.
           shell.backSlot ? (

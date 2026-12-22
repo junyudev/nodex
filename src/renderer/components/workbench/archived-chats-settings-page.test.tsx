@@ -96,7 +96,7 @@ function renderPage() {
       onComposerEnterBehaviorChange={() => undefined}
       onOpenBrowserDetail={() => undefined}
       onPathChange={() => undefined}
-      onRequestProjectPickerOpen={() => undefined}
+      onAddProject={() => undefined}
       onTaskShorthandPagePromotionEnabledChange={() => undefined}
       onThreadQueueFollowUpsEnabledChange={() => undefined}
       onWorktreeAutoBranchPrefixChange={() => undefined}

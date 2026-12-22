@@ -50,7 +50,7 @@ const input: Parameters<typeof useWorkbenchRouteSurfaces>[0] = {
     props: {
       onPathChange: vi.fn(),
       onBackToApp: vi.fn(),
-      onRequestProjectPickerOpen: vi.fn(),
+      onAddProject: vi.fn(),
       projects: [],
       activeProjectId: null,
       threadQueueFollowUpsEnabled: false,
