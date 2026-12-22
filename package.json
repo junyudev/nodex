@@ -186,6 +186,7 @@
     "verify:token-color-utilities": "tsx scripts/ci/verify-token-color-utilities.ts",
     "verify:host-boundaries": "tsx scripts/ci/verify-host-boundaries.ts",
     "verify:effect-boundaries": "tsx scripts/ci/verify-effect-boundaries.ts",
+    "verify:module-reachability": "tsx scripts/ci/verify-module-reachability.ts",
     "verify:source-type-ownership": "tsx scripts/ci/verify-source-type-ownership.ts",
     "tooling:verify": "tsx scripts/ci/verify-tooling-contracts.ts",
     "tooling:benchmark": "tsx scripts/tooling/benchmark.ts",

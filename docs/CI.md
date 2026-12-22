@@ -241,7 +241,9 @@ Every TypeScript source or project configuration change selects the lightweight
 `source-ownership` static group. It compares the actual compiler graphs with the
 owned source inventory, so independently routed Landing changes
 cannot introduce files outside their checker projects. Landing source changes
-retain their own build and test owners alongside this check.
+retain their own build and test owners alongside this check. The same group runs
+`verify:module-reachability`, which fails when a module in `src/` is reached only
+by tests or by nothing at all.
 
 Documentation paths do not widen an accompanying executable change. A source,
 dependency, or workflow edit with its owning documentation therefore receives

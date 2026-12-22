@@ -33,6 +33,12 @@ export const STATIC_CHECKS: readonly StaticCheck[] = [
     name: "TypeScript compiler project ownership",
   },
   {
+    command: ["run", "verify:module-reachability"],
+    group: "source-ownership",
+    id: "module-reachability",
+    name: "every application module reachable from an entry point",
+  },
+  {
     command: ["run", "react-compiler:check"],
     group: "ui-contracts",
     id: "react-compiler-coverage",

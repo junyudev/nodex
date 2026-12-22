@@ -22,7 +22,7 @@ const rawFixtureDirectories = [
   "scripts/fixtures/renderer-command-boundaries/",
 ];
 
-async function sourceFileInventory(directory: string): Promise<readonly string[]> {
+export async function sourceFileInventory(directory: string): Promise<readonly string[]> {
   const result = await runToolingProbe("source file inventory", {
     command: "git",
     args: ["ls-files", "--cached", "--others", "--exclude-standard", "-z"],
