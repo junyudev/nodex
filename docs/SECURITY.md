@@ -623,6 +623,16 @@ provides attribution, and removing it drops Agent authorship.
   incompatible asar 4 and rimraf 4 APIs onto pinned packaging tools. Remove the
   exception when Electron Builder and `electron-winstaller` leave glob 7, and
   reassess it before any caller passes `ignore` to this copy.
+- [GHSA-rwwr-mcmf-whxp](https://github.com/advisories/GHSA-rwwr-mcmf-whxp) is accepted
+  for `plist@3.1.0`, reached only through build tooling: Electron Builder and
+  its `@electron/osx-sign` and `@electron/universal`, Nodex's own
+  `@electron/osx-sign`, and Expo's `@expo/config-plugins → xcode → simple-plist`.
+  The advisory concerns `parseBinary`, which plist 3 does not contain: it reads
+  and writes XML property lists only, and its inputs are build files. plist 5
+  drops the default export that `@electron/osx-sign` and `simple-plist` import,
+  so forcing it would break application signing. Remove the exception when these
+  tools adopt a patched plist, and reassess it before plist enters an
+  application bundle.
 
 ### Release supply chain
 

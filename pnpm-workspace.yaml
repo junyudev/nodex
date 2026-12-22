@@ -135,6 +135,8 @@ audit:
     - GHSA-fc5q-39xc-vjpf
     # Packaging-only glob 7 lacks the glob 9+ root-composed ignore path; see docs/SECURITY.md.
     - GHSA-c6wh-w8c3-cv3g
+    # Packaging-only plist 3 has no binary parser, which the advisory concerns; see docs/SECURITY.md.
+    - GHSA-rwwr-mcmf-whxp
 
 allowBuilds:
   "@parcel/watcher": true
