@@ -188,6 +188,17 @@ export interface ScenarioTurnAdviceSeed {
   readonly rationale: string | null;
 }
 
+/** What one grouping run settles over follow-ups: the batches it makes and what it advises alone. */
+export interface ScenarioFollowUpGroupingSeed {
+  readonly batches: readonly {
+    readonly name: string;
+    readonly pageIds: readonly string[];
+    readonly action: import("../../src/shared/inbox").InboxBatchAction;
+    readonly rationale: string;
+  }[];
+  readonly suggestions: readonly Omit<ScenarioRoutingSuggestionSeed, "explicitRequest">[];
+}
+
 export interface ScenarioInboxDispatchSeed {
   readonly pageIds: readonly string[];
   readonly action: InboxDispatchAction;
@@ -256,6 +267,8 @@ export interface ScenarioSeedPort {
     readonly pageId: string;
     readonly outcome: "ready" | "blocked" | "failed" | "dropped";
     readonly summary: string;
+    /** A chat that reports several Pages does it in one Run; without this each report is its own. */
+    readonly runId?: string;
   }): Promise<void>;
   handBackChatMessage(input: {
     readonly body: string;
@@ -267,6 +280,8 @@ export interface ScenarioSeedPort {
   }): Promise<{ readonly pageId: string }>;
   /** Begins Host routing and settles the same request as inbox_suggest. */
   settleRoutingSuggestion(input: ScenarioRoutingSuggestionSeed): Promise<string>;
+  /** Asks Nodex to group these follow-ups and settles that request with the given batches. */
+  groupFollowUps(input: ScenarioFollowUpGroupingSeed): Promise<void>;
   /** Asks Nodex to advise one Turn and settles that tidy request with the given advice. */
   settleTurnAdvice(input: ScenarioTurnAdviceSeed): Promise<string>;
   setInboxRoutingConsent(startMyRequests: boolean): Promise<void>;
@@ -331,6 +346,12 @@ export interface ScenarioSeedPort {
   listSidebarSectionItems(sectionId: string): Promise<SidebarSectionItemWindow>;
   /** Sends into the Library Inbox unless a Project's Inbox is named. */
   sendInboxMessage(text: string, scope?: InboxScope): Promise<{ readonly pageId: string }>;
+  /** Leaves what a chat's Agent noticed, as its `send_to_inbox` does. Core seeding only. */
+  sendFollowUp(input: {
+    readonly sessionId: string;
+    readonly title: string;
+    readonly body: string;
+  }): Promise<{ readonly pageId: string }>;
   /** Admits or clears sends waiting for automatic advice, without starting Agents. */
   prepareInboxSuggestions(automatic: boolean): Promise<void>;
   dispatchInboxEntries(input: ScenarioInboxDispatchSeed): Promise<void>;
@@ -341,7 +362,7 @@ export interface ScenarioSeedPort {
   completeInboxDispatch(proposalId: string, threadId: string | null): Promise<void>;
   /** What still needs the user in one Inbox, newest first. */
   readInboxNotesPage(scope: InboxScope): Promise<string | null>;
-  readInbox(scope?: InboxScope, filter?: "inbox" | "snoozed"): Promise<InboxWindow>;
+  readInbox(scope?: InboxScope, filter?: "inbox" | "follow_ups" | "snoozed"): Promise<InboxWindow>;
   /** One Inbox's handled messages as Activity holds them: by their newest decision, once each. */
   readHandledMessages(scope?: InboxScope): Promise<readonly InboxItem[]>;
   /** Automation transitions use Core and the Inbox application without starting Agents. */

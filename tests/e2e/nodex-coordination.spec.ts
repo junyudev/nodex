@@ -209,7 +209,7 @@ test("shows Nodex's Inbox, managed work and the work graph", async ({}, testInfo
       await expect(settings.getByRole("heading", { name: "Nodex", exact: true })).toBeVisible();
       await expect(
         settings.getByRole("button", { name: "Without asking", exact: true }),
-      ).toHaveText("1 of 4");
+      ).toHaveText("1 of 5");
       await screenshot("05-inbox-settings");
       await page.keyboard.press("Escape");
       await result.getByRole("button", { name: "Reply", exact: true }).click();

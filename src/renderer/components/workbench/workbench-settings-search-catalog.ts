@@ -340,6 +340,14 @@ export const settingsMessages = defineMessages({
     id: "settings.search.inbox.autoStartDescription",
     defaultMessage: "What you clearly ask for starts without a click.",
   },
+  inboxSearchStartBatches: {
+    id: "settings.search.inbox.startBatches",
+    defaultMessage: "Start batches of follow-ups",
+  },
+  inboxSearchStartBatchesDescription: {
+    id: "settings.search.inbox.startBatchesDescription",
+    defaultMessage: "Nodex hands a batch to a chat while its Agent has usage to spare.",
+  },
   inboxSearchRoutingPreferences: {
     id: "settings.search.inbox.routingPreferences",
     defaultMessage: "Routing preferences",
@@ -2341,6 +2349,11 @@ export const SETTINGS_SEARCH_PANELS = {
             settingsMessages.inboxSearchAutoStart,
             settingsMessages.inboxSearchAutoStartDescription,
             ["start", "automatic", "requests"],
+          ),
+          entry(
+            settingsMessages.inboxSearchStartBatches,
+            settingsMessages.inboxSearchStartBatchesDescription,
+            ["follow-ups", "batch", "automatic", "group"],
           ),
           entry(
             settingsMessages.inboxSearchRoutingPreferences,

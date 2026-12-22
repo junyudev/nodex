@@ -2,7 +2,13 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { LIBRARY_INBOX, projectInbox, type InboxItem } from "../../../shared/inbox";
 import { createLocalIntentStore, type IntentReceipt } from "@/lib/local-intents";
-import { placeInStream, presentInboxItems, sentInboxItem, type InboxChange } from "./inbox-intents";
+import {
+  arrangeInboxItems,
+  placeInStream,
+  presentInboxItems,
+  sentInboxItem,
+  type InboxChange,
+} from "./inbox-intents";
 import {
   INBOX_DEPARTURE_MS,
   INBOX_DEPARTURE_RELEASE_MS,
@@ -28,6 +34,9 @@ const message = (pageId: string, submittedAt: string): InboxItem => ({
   replyToPageId: null,
   kind: null,
   important: false,
+  place: "inbox",
+  movedToInbox: false,
+  batch: null,
   waiting: true,
   suggestionState: "settled",
   suggestionError: null,
@@ -59,7 +68,7 @@ describe("an Inbox under its reader's own gestures", () => {
     pages: [{ items, projectionRevision, nextCursor: null, storeEpoch: "epoch:1" }],
     pageParams: [null],
   });
-  const inbox = { scope: LIBRARY_INBOX, snoozed: false };
+  const inbox = { scope: LIBRARY_INBOX, filter: "inbox" } as const;
   const deferred = () => {
     let resolve!: (receipt: IntentReceipt<void>) => void;
     let reject!: (error: Error) => void;
@@ -117,11 +126,63 @@ describe("an Inbox under its reader's own gestures", () => {
       );
     // It is no longer set aside either.
     expect(
-      presentInboxItems(current, store.getSnapshot(), { ...inbox, snoozed: true }).length,
+      presentInboxItems(current, store.getSnapshot(), { ...inbox, filter: "snoozed" }).length,
     ).toBe(2);
     expect(
-      presentInboxItems(read([middle], 5), store.getSnapshot(), { ...inbox, snoozed: true }),
+      presentInboxItems(read([middle], 5), store.getSnapshot(), { ...inbox, filter: "snoozed" }),
     ).toEqual([]);
+  });
+
+  test("follow-ups stand where the reader puts them, and their batches count the ones they hold", () => {
+    const store = createLocalIntentStore<InboxChange>();
+    const pending = () => deferred().promise;
+    const [first, second, third] = [newest, middle, oldest].map((item) => ({
+      ...item,
+      place: "follow_ups" as const,
+    })) as [InboxItem, InboxItem, InboxItem];
+    const list = (filter: "inbox" | "follow_ups", items: readonly InboxItem[]) =>
+      presentInboxItems(read(items, 1), store.getSnapshot(), { ...inbox, filter }).map(
+        ({ pageId, batch }) => [
+          pageId,
+          batch && [batch.name, batch.members.map((member) => member.pageId)],
+        ],
+      );
+    const arrange = (
+      items: readonly InboxItem[],
+      destination: Parameters<typeof arrangeInboxItems>[1],
+    ) =>
+      void store.submit({
+        change: { kind: "arrange", items: arrangeInboxItems(items, destination, []) },
+        subjects: ids(items),
+        send: pending,
+      });
+
+    arrange([first, third], { kind: "new_batch", batchId: "batch:1", name: "First" });
+    void store.submit({
+      change: { kind: "rename_batch", batchId: "batch:1", name: "Keyboard" },
+      subjects: ["batch:1"],
+      send: pending,
+    });
+    const both = ["Keyboard", [first.pageId, third.pageId]];
+    expect(list("follow_ups", [first, second, third])).toEqual([
+      [first.pageId, both],
+      [second.pageId, null],
+      [third.pageId, both],
+    ]);
+
+    // One that goes to the Inbox leaves its batch smaller, as does one that is decided.
+    arrange([third], { kind: "inbox" });
+    expect(list("follow_ups", [first, second, third])).toEqual([
+      [first.pageId, ["Keyboard", [first.pageId]]],
+      [second.pageId, null],
+    ]);
+    expect(list("inbox", [])).toEqual([[third.pageId, null]]);
+    void store.submit({
+      change: { kind: "leave", items: [first] },
+      subjects: [first.pageId],
+      send: pending,
+    });
+    expect(list("follow_ups", [first, second, third])).toEqual([[second.pageId, null]]);
   });
 
   test("a sent message waits in the Inboxes that show its place, once", () => {

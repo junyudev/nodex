@@ -113,7 +113,7 @@ describe("the Inbox's settings panel", () => {
     render(<InboxAgentsPopover agents={agents} onOpenSettings={vi.fn()} />);
     await click(screen.getByRole("button", { name: "Inbox settings" }));
     const withoutAsking = await screen.findByRole("button", { name: "Without asking" });
-    expect(withoutAsking.textContent).toBe("1 of 4");
+    expect(withoutAsking.textContent).toBe("1 of 5");
     await click(withoutAsking);
     await click(await screen.findByRole("menuitem", { name: /^Return follow-ups to their chats/ }));
     // Settings keeps the kinds in its own order, whatever order they were chosen in.

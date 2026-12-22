@@ -164,11 +164,14 @@ export function inboxTriageModel(
       subjectPageId: null,
     };
   // A message waiting for automatic advice gets it only while suggestions run on their own;
-  // otherwise Main releases it and it simply has none.
+  // otherwise Main releases it and it simply has none. A follow-up waits to be grouped instead,
+  // which can take a day, so nothing is being written for it yet.
   const advising =
     policy.kind !== "off" &&
     (item.suggestionState === "pending" ||
-      (item.suggestionState === "waiting" && policy.kind === "automatic"));
+      (item.suggestionState === "waiting" &&
+        item.place === "inbox" &&
+        policy.kind === "automatic"));
   const failure =
     item.suggestionState === "failed"
       ? (item.suggestionError ??
@@ -900,7 +903,7 @@ export function describeInboxAction(
           id: "inbox.inboxPresentation.snooze",
           defaultMessage: "Snooze",
         }),
-        target: getIntl().formatMessage(
+        target: intl.formatMessage(
           { id: "inbox.inboxPresentation.snoozeAt", defaultMessage: "Snooze · {time}" },
           { time: formatInboxSnoozeTime(action.snoozedUntil, context.now ?? new Date()) },
         ),

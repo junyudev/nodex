@@ -215,7 +215,7 @@ export class CoreClientSeedAdapter implements ScenarioSeedPort {
   }
 
   async reportPageWork(input: Parameters<ScenarioSeedPort["reportPageWork"]>[0]) {
-    const runId = createUuidV7();
+    const runId = input.runId ?? createUuidV7();
     const runStartedAt = Date.now();
     await this.#agentCommand(
       input.sessionId,
@@ -510,7 +510,56 @@ export class CoreClientSeedAdapter implements ScenarioSeedPort {
     return { pageId };
   }
 
-  async #beginRouting(pageIds: readonly string[], title: string) {
+  async sendFollowUp(input: Parameters<ScenarioSeedPort["sendFollowUp"]>[0]) {
+    const pageId = createUuidV7();
+    await this.#agentCommand(input.sessionId, {
+      kind: "send_inbox_message",
+      page_id: pageId,
+      document_id: createUuidV7(),
+      title: input.title,
+      body: input.body,
+    });
+    return { pageId };
+  }
+
+  async groupFollowUps(input: Parameters<ScenarioSeedPort["groupFollowUps"]>[0]) {
+    const request = await this.#beginRouting(
+      [...input.batches, ...input.suggestions].flatMap(({ pageIds }) => pageIds),
+      "Nodex · Grouping follow-ups",
+      "batch",
+    );
+    await runScenarioInbox(this.#runtime, (inbox) =>
+      inbox.settleSuggestion({
+        request_id: request.requestId,
+        generation: request.generation,
+        decision_session_id: request.sessionId,
+        titles: [],
+        produced_by: "Nodex",
+        error: null,
+        automatic_dispatch: false,
+        batches: input.batches.map((batch) => ({
+          batch_id: createUuidV7(),
+          page_ids: batch.pageIds,
+          create: {
+            name: batch.name,
+            action: inboxDispatchActionToCore(batch.action),
+            rationale: batch.rationale,
+          },
+        })),
+        suggestions: input.suggestions.map((suggestion) => ({
+          proposal_id: createUuidV7(),
+          page_ids: suggestion.pageIds,
+          action: inboxDispatchActionToCore(suggestion.action),
+          entry_kind: suggestion.kind,
+          summary: suggestion.summary,
+          rationale: suggestion.rationale,
+          explicit_request: false,
+        })),
+      }),
+    );
+  }
+
+  async #beginRouting(pageIds: readonly string[], title: string, mode: "auto" | "batch" = "auto") {
     const client = this.#runtime.rootClient;
     return runScenarioInbox(this.#runtime, function (inbox) {
       return Effect.gen(function* () {
@@ -519,7 +568,7 @@ export class CoreClientSeedAdapter implements ScenarioSeedPort {
         yield* inbox.requestSuggestion({
           requestId,
           pageIds,
-          mode: "auto",
+          mode,
           basis: context.entries.map((entry) => inboxPageBasisFromCore(entry.basis)),
         });
         const request = yield* inbox.suggestionRequest(requestId);
@@ -1341,7 +1390,7 @@ export class CoreClientSeedAdapter implements ScenarioSeedPort {
 
   async readInbox(
     scope: InboxScope = LIBRARY_INBOX,
-    filter: "inbox" | "snoozed" = "inbox",
+    filter: "inbox" | "follow_ups" | "snoozed" = "inbox",
   ): Promise<InboxWindow> {
     return await runScenarioInbox(this.#runtime, (inbox) =>
       inbox.window({ scope, filter, first: 200 }),

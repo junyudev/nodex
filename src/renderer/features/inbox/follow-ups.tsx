@@ -38,7 +38,7 @@ export const orderFollowUps = (items: readonly SessionFollowUp[]): SessionFollow
 
 const HANDOFF_PROMPT = defineMessage({
   id: "inbox.followUps.handoffPrompt",
-  defaultMessage: "Please handle this follow-up you left in the Inbox.",
+  defaultMessage: "Please handle this follow-up you left for later.",
 });
 
 /**
@@ -239,7 +239,7 @@ export function describeFollowUpState(
     case "waiting":
       return intl.formatMessage({
         id: "inbox.followUps.waiting",
-        defaultMessage: "Waiting in Inbox",
+        defaultMessage: "Waiting for you",
       });
     case "snoozed":
       return describeInboxSnoozedOutcome(state.until, now);

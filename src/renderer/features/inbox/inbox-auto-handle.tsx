@@ -26,6 +26,10 @@ export const INBOX_AUTO_HANDLE_LABELS = defineMessages({
     id: "inbox.inboxAutoHandle.answerChats",
     defaultMessage: "Answer chats waiting on me",
   },
+  start_batches: {
+    id: "inbox.inboxAutoHandle.startBatches",
+    defaultMessage: "Start batches of follow-ups",
+  },
 } satisfies Record<InboxAutoHandle, unknown>);
 
 export const INBOX_AUTO_HANDLE_HINTS = defineMessages({
@@ -46,6 +50,11 @@ export const INBOX_AUTO_HANDLE_HINTS = defineMessages({
     id: "inbox.inboxAutoHandle.answerChatsHint",
     defaultMessage: "Nodex replies when your words or preferences settle the answer.",
   },
+  start_batches: {
+    id: "inbox.inboxAutoHandle.startBatchesHint",
+    defaultMessage:
+      "One batch at a time, while its Agent has usage to spare. You still accept each result.",
+  },
 } satisfies Record<InboxAutoHandle, unknown>);
 
 /** A choice of kinds as Settings stores it: in Settings' own order, each once. */
@@ -58,7 +67,7 @@ export const toggleInboxAutoHandle = (
 
 /**
  * The Inbox gear's compact form of the same choice: one line that says how much Nodex decides on
- * its own, opening the four kinds to switch in place.
+ * its own, opening the kinds to switch in place.
  */
 export function InboxAutoHandleMenu({
   value,

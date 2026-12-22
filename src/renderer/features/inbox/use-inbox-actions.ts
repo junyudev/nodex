@@ -9,6 +9,7 @@ import {
   type InboxDispatchAction,
   type InboxEntryKind,
   type InboxExecutionSelection,
+  type InboxFollowUpDestination,
   type InboxPageBasis,
   type InboxProposal,
   type InboxPreparedConfirmation,
@@ -24,6 +25,7 @@ import { createBoundedOperationId } from "../../../shared/operation-identity";
 import { createUuidV7 } from "../../../shared/uuid-v7";
 import { toast } from "@/components/ui/toast";
 import {
+  arrangeInboxFollowUps,
   commitInboxTurnDecision,
   confirmInboxDispatch,
   decideInboxTurn,
@@ -32,6 +34,7 @@ import {
   editInboxMessage,
   keepInboxEntries,
   prepareInboxConfirmation,
+  renameInboxBatch,
   requestInboxSuggestion,
   requestInboxTidy,
   retryInboxDispatch,
@@ -51,13 +54,14 @@ import { readableIpcError } from "@/lib/ipc-error-message";
 import { RendererCommandRejectedError } from "@/lib/renderer-command";
 import { inboxReceiptNeedsReview, type InboxDecision } from "./inbox-presentation";
 import { projectKnownOutsideGit } from "./inbox-chat-location";
-import { inboxIntentsFor, type InboxChange } from "./inbox-intents";
+import { arrangeInboxItems, inboxIntentsFor, type InboxChange } from "./inbox-intents";
 import { describeInboxSnoozeConfirmation } from "./inbox-snooze";
 import { invalidateInbox } from "./use-inbox";
 import { useInboxCaptureState } from "./use-inbox-capture";
 import { useSendInboxMessage } from "./use-send-inbox-message";
-import type { InboxConfirmableMove } from "./inbox-tidy";
+import { inboxCurrentTurnAdvice, type InboxConfirmableMove } from "./inbox-tidy";
 import {
+  acceptReviewsWithUndo,
   acceptReviewWithUndo,
   scheduleAccept,
   ACCEPT_UNDO_WINDOW_MS,
@@ -119,6 +123,14 @@ export interface InboxActions {
     refine?: { readonly proposal: InboxProposal; readonly correction: string },
   ) => Promise<boolean>;
   readonly stopSuggestion: (pageId: string) => Promise<boolean>;
+  /** Puts follow-ups in a batch, out of one, or into the Inbox and back. */
+  readonly arrange: (
+    pageIds: readonly string[],
+    destination: InboxFollowUpDestination,
+  ) => Promise<boolean>;
+  readonly renameBatch: (batchId: string, name: string) => Promise<boolean>;
+  /** Asks Nodex to group these follow-ups by what one change can finish. */
+  readonly groupFollowUps: (basis: readonly InboxPageBasis[]) => Promise<boolean>;
   readonly retryDispatch: (proposalId: string) => Promise<boolean>;
   /**
    * Asks Nodex to go through this Inbox, or the given rows, following the reader's instruction.
@@ -142,6 +154,8 @@ export interface InboxActions {
    * rows leave until their chats ask again. One Undo reopens the chats.
    */
   readonly settleTurns: (items: readonly InboxItem[]) => Promise<boolean>;
+  /** Accepts each review at the episode its row shows, with one Undo for all of them. */
+  readonly acceptTurns: (items: readonly InboxItem[]) => void;
   /**
    * Carries out every move as the reader reviewed it, then confirms them together with one Undo
    * for what can be taken back. `actionOf` supplies a suggestion as its row edited it.
@@ -194,8 +208,15 @@ const clearedLabel = (outcome: "kept" | "done", count: number): string => {
 export interface InboxActionListeners {
   /** Hears each decision with its gesture, before the rows leave the Inbox. */
   readonly onDecided?: (items: readonly InboxItem[], decision: InboxDecision) => void;
-  /** Hears what became of a decision once Core has accepted it. */
-  readonly onAccepted?: (pageIds: readonly string[], decision: InboxDecision) => void;
+  /**
+   * Hears what became of a decision once Core has accepted it. `together` is set when one
+   * confirmation makes several and reports them itself.
+   */
+  readonly onAccepted?: (
+    pageIds: readonly string[],
+    decision: InboxDecision,
+    together: boolean,
+  ) => void;
   /** Hears which rows wait again: Core refused their decision, or the reader took it back. */
   readonly onReturned?: (pageIds: readonly string[]) => void;
   /** Opens where a saved note landed: its section, or the Notes Page of its own Inbox. */
@@ -320,6 +341,25 @@ export function useInboxActions(
       onReturned(pageIdsOf(items));
       return submit({ kind: "enter", items }, pageIdsOf(items), send);
     });
+
+  /** Rows stand where the reader puts them with the gesture; `as` says how, when they stood there before. */
+  const arrange = (
+    pageIds: readonly string[],
+    destination: InboxFollowUpDestination,
+    as?: readonly InboxItem[],
+  ) => {
+    const batches = visibleItems.flatMap((item) => item.batch ?? []);
+    const batchId = "batchId" in destination ? [destination.batchId] : [];
+    return submit(
+      {
+        kind: "arrange",
+        items: as ?? arrangeInboxItems(rowsOf(pageIds), destination, batches),
+      },
+      // A batch exists before anything else is asked of it.
+      [...pageIds, ...batchId],
+      () => commitReceipt(arrangeInboxFollowUps({ pageIds, destination })),
+    );
+  };
 
   const announceCleared = (
     outcome: "kept" | "done",
@@ -566,6 +606,7 @@ export function useInboxActions(
               prepared.executionSelection,
               draft.basis[0]?.pageId,
             ),
+            !announce,
           );
         }
         // A batch confirms its decisions together, with one Undo for all of them.
@@ -955,6 +996,76 @@ export function useInboxActions(
         }),
         () => stopInboxSuggestion({ pageId }),
       ),
+    arrange: (pageIds, destination) =>
+      run(
+        intl.formatMessage({
+          id: "inbox.useInboxActions.theMessageCouldNotBeMoved",
+          defaultMessage: "Couldn’t move the message",
+        }),
+        async () => {
+          const rows = rowsOf(pageIds);
+          await arrange(pageIds, destination);
+          // Only a move to the other view takes the rows out of sight.
+          if (destination.kind !== "inbox" && destination.kind !== "follow_ups") return;
+          // A message keeps its batch while it waits in the Inbox, so it returns to it.
+          const back: InboxFollowUpDestination = {
+            kind: destination.kind === "inbox" ? "follow_ups" : "inbox",
+          };
+          toast.success(
+            destination.kind === "inbox"
+              ? intl.formatMessage({
+                  id: "inbox.useInboxActions.movedToInbox",
+                  defaultMessage: "Moved to Inbox",
+                })
+              : intl.formatMessage({
+                  id: "inbox.useInboxActions.movedToFollowUps",
+                  defaultMessage: "Moved to Follow-ups",
+                }),
+            {
+              action: {
+                label: intl.formatMessage({
+                  id: "inbox.useInboxActions.undo",
+                  defaultMessage: "Undo",
+                }),
+                onClick: () => {
+                  void run(
+                    intl.formatMessage({
+                      id: "inbox.useInboxActions.theMoveCouldNotBe",
+                      defaultMessage: "The move could not be undone",
+                    }),
+                    () => arrange(pageIds, back, rows),
+                  );
+                },
+              },
+            },
+          );
+        },
+      ),
+    renameBatch: (batchId, name) =>
+      run(
+        intl.formatMessage({
+          id: "inbox.useInboxActions.theBatchCouldNotBeRenamed",
+          defaultMessage: "Couldn’t rename the batch",
+        }),
+        () =>
+          submit({ kind: "rename_batch", batchId, name }, [batchId], () =>
+            commitReceipt(renameInboxBatch({ batchId, name })),
+          ),
+      ),
+    groupFollowUps: (basis) =>
+      run(
+        intl.formatMessage({
+          id: "inbox.useInboxActions.couldNotGroup",
+          defaultMessage: "Nodex couldn’t group these follow-ups",
+        }),
+        () =>
+          requestInboxSuggestion({
+            requestId: createUuidV7(),
+            mode: "batch",
+            pageIds: basis.map(({ pageId }) => pageId),
+            basis,
+          }),
+      ),
     retryDispatch: (proposalId) =>
       run(
         intl.formatMessage({
@@ -982,6 +1093,21 @@ export function useInboxActions(
       return tidied;
     },
     settleTurns: (items) => settle(items.map((item) => ({ item, adviceId: null }))),
+    acceptTurns: (items) =>
+      acceptReviewsWithUndo(
+        items.flatMap((item) => {
+          if (item.turn?.turn.reason !== "review") return [];
+          const advice = inboxCurrentTurnAdvice(item);
+          return [
+            {
+              turn: item.turn.turn,
+              // Accepting confirms advice only where the advice was to accept.
+              adviceId: advice?.action?.type === "accept" ? advice.advice_id : null,
+            },
+          ];
+        }),
+        { queryClient },
+      ),
     decideTurn: (item, decision, adviceId = null) => {
       const turn = item.turn?.turn;
       if (!turn) return Promise.resolve(false);
