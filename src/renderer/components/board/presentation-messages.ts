@@ -9,17 +9,6 @@ export const pageDescriptionPlaceholderMessage = defineMessage({
   defaultMessage: "Add description...",
 });
 
-export const BOARD_SORT_FIELD_MESSAGES = defineMessages({
-  "board-order": { id: "board.sortField.boardOrder", defaultMessage: "Board Order" },
-  status: { id: "board.sortField.status", defaultMessage: "Status" },
-  priority: { id: "board.sortField.priority", defaultMessage: "Priority" },
-  estimate: { id: "board.sortField.estimate", defaultMessage: "Estimate" },
-  created: { id: "board.sortField.created", defaultMessage: "Created" },
-  title: { id: "board.sortField.title", defaultMessage: "Title" },
-  tags: { id: "board.sortField.tags", defaultMessage: "Tags" },
-  assignee: { id: "board.sortField.assignee", defaultMessage: "Assignee" },
-});
-
 export const TEXT_STYLE_MESSAGES = defineMessages({
   paragraph: { id: "lib.nfmTurnIntoTargets.text", defaultMessage: "Text" },
   "heading-1": { id: "lib.nfmTurnIntoTargets.headingOne", defaultMessage: "Heading 1" },

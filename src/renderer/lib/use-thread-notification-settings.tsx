@@ -5,7 +5,6 @@ import type { ThreadNotificationSettings, UpdateThreadNotificationSettingsInput 
 import {
   DEFAULT_THREAD_NOTIFICATION_SETTINGS,
   normalizeThreadNotificationSettings,
-  resetMainReturnedSettingsOwnersForTests,
   threadNotificationSettingsOwnerFor,
 } from "./main-returned-settings";
 
@@ -53,5 +52,3 @@ export function useThreadNotificationSettings(): {
     reloadSettings,
   };
 }
-
-export const __resetThreadNotificationSettingsForTests = resetMainReturnedSettingsOwnersForTests;

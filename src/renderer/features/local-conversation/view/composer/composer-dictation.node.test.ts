@@ -6,7 +6,7 @@ import {
   encodeDictationBase64,
   sanitizeDictationFilename,
   transcribeDictationBlob,
-} from "./composer-dictation-transport";
+} from "@/features/dictation/dictation-buffered-client";
 import {
   COMPOSER_DICTATION_WAVEFORM_ADVANCE_INTERVAL_MS,
   COMPOSER_DICTATION_WAVEFORM_SAMPLE_FLOOR,

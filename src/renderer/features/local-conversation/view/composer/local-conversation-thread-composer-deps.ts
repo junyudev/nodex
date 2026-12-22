@@ -17,4 +17,4 @@ export {
 } from "@/components/ui/dropdown";
 export { BranchSelectorPopover } from "../shared/branch-selector-popover";
 export { EnvironmentSelectorPopover } from "../shared/environment-selector-popover";
-export { ContextWindowIndicator, resolvePromptTextareaMaxHeightPx } from "../shared/context-window";
+export { ContextWindowIndicator } from "../shared/context-window";

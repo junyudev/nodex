@@ -8,18 +8,13 @@ import type {
   RecurrenceFrequency,
   ReminderConfig,
 } from "@/lib/types";
-import { formatTimeRange } from "@/lib/calendar-utils";
-import {
-  resolveAllDaySpanDays,
-  resolveAllDayToTimedDurationMs,
-  toAllDayRangeFromTimedDrop,
-} from "@/lib/calendar-all-day-utils";
 
 // ── Constants ────────────────────────────────────────────────────────────────
 
 export const REPEAT_FREQUENCIES: RecurrenceFrequency[] = ["daily", "weekly", "monthly", "yearly"];
 export const REMINDER_PRESET_OFFSETS = [0, 10, 30, 60, 24 * 60];
 const DEFAULT_SCHEDULE_DURATION_MINUTES = 60;
+const DAY_MS = 24 * 60 * 60_000;
 export const WEEKDAY_OPTIONS = ([0, 1, 2, 3, 4, 5, 6] as const).map((value) => ({
   value,
   get label() {
@@ -179,6 +174,28 @@ function buildDefaultScheduleRange(baseDate: Date = new Date()): { start: Date; 
   }
   const end = new Date(start.getTime() + DEFAULT_SCHEDULE_DURATION_MINUTES * 60_000);
   return { start, end };
+}
+
+/** Whole days from the first day of a timed range, with an exclusive end. */
+function toAllDayRange(start: Date, end: Date): { start: Date; end: Date } {
+  const firstDay = new Date(start);
+  firstDay.setHours(0, 0, 0, 0);
+  const days = Math.max(1, Math.ceil((end.getTime() - start.getTime()) / DAY_MS));
+  return { start: firstDay, end: addDays(firstDay, days) };
+}
+
+/** Days between two midnights. Rounding absorbs the hour a daylight-saving change adds or drops. */
+function countAllDayDays(start: Date, end: Date): number {
+  return Math.max(1, Math.round((end.getTime() - start.getTime()) / DAY_MS));
+}
+
+function formatTimeRange(start: Date, end: Date): string {
+  const intl = getIntl();
+  const format = (date: Date) => intl.formatTime(date, { hour: "numeric", minute: "2-digit" });
+  return intl.formatMessage(
+    { id: "lib.useScheduleState.timeRange", defaultMessage: "{start} – {end}" },
+    { start: format(start), end: format(end) },
+  );
 }
 
 export function formatScheduleDuration(start: Date, end: Date): string {
@@ -597,14 +614,12 @@ export function useScheduleState({
     const currentTimedStart = parseDateTimeLocalValue(scheduledStart);
     const currentTimedEnd = parseDateTimeLocalValue(scheduledEnd);
     const currentAllDayStart = parseDateLocalValue(scheduledStart);
-    const currentAllDayEnd = parseAllDayEndInputValue(scheduledEnd);
 
     if (nextIsAllDay) {
       const fallback = buildDefaultScheduleRange();
       const baseStart = currentTimedStart ?? fallback.start;
       const baseEnd = currentTimedEnd ?? fallback.end;
-      const durationMs = Math.max(60_000, baseEnd.getTime() - baseStart.getTime());
-      const nextRange = toAllDayRangeFromTimedDrop(baseStart, durationMs);
+      const nextRange = toAllDayRange(baseStart, baseEnd);
       const nextStartValue = toDateLocalValue(nextRange.start);
       const nextEndValue = toAllDayEndInputValue(nextRange.end);
       setIsAllDay(true);
@@ -615,11 +630,9 @@ export function useScheduleState({
     }
 
     const baseStart = currentAllDayStart ?? parseDateLocalValue(toDateLocalValue(new Date()))!;
-    const baseEnd = currentAllDayEnd ?? addDays(baseStart, 1);
     const start = new Date(baseStart);
     start.setHours(9, 0, 0, 0);
-    const durationMs = resolveAllDayToTimedDurationMs(baseEnd.getTime() - baseStart.getTime());
-    const end = new Date(start.getTime() + durationMs);
+    const end = new Date(start.getTime() + DEFAULT_SCHEDULE_DURATION_MINUTES * 60_000);
     const nextStartValue = toDateTimeLocalValue(start);
     const nextEndValue = toDateTimeLocalValue(end);
     setIsAllDay(false);
@@ -687,7 +700,7 @@ export function useScheduleState({
               defaultMessage: "All day",
             }),
             duration: formatAllDayDuration(
-              resolveAllDaySpanDays(parsedScheduledStart, parsedScheduledEnd),
+              countAllDayDays(parsedScheduledStart, parsedScheduledEnd),
             ),
           }
         : {

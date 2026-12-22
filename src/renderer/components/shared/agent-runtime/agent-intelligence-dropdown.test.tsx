@@ -4,7 +4,7 @@ import { describe, expect, test, vi } from "vite-plus/test";
 import { NodexTooltipProvider } from "@/components/ui/tooltip";
 import { renderWithMaitai } from "@/test/thread-maitai";
 import type { CodexModelOption } from "../../../../shared/types";
-import { projectNativeModelOption } from "@/lib/native-model-option";
+import { projectNativeModelOption } from "../../../../shared/native-model-option";
 import {
   AgentIntelligenceDropdown,
   type AgentIntelligenceDropdownProps,

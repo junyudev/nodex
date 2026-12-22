@@ -7,18 +7,10 @@ import type {
   Automation,
   AutomationCreateInput,
   AutomationTrigger,
-  Estimate,
-  PageOccurrence,
-  PageOccurrenceUpdateInput,
-  PageRunInTarget,
-  Priority,
 } from "../../shared/types";
 import { normalizeCodexServiceTier } from "../../shared/codex-service-tier";
 import { CODEX_AGENT_BACKEND_BINDING } from "../../shared/agent-backend";
 import { AgentBackendBindingSchema } from "../../shared/schemas/agent-backend";
-import { canonicalizePortableRichText } from "../../shared/block-documents/portable-rich-text";
-import { PRIORITY_VALUES } from "../../shared/priority";
-import { isWorkflowStatus } from "../../shared/workflow-status";
 import type {
   AutomationApplyResult,
   AutomationIntent,
@@ -34,16 +26,6 @@ export type CoreAutomationRun = Extract<
   AutomationReadSnapshot["value"],
   { readonly kind: "runs" }
 >["window"]["items"][number];
-
-export type CoreScheduledPageOccurrence = Extract<
-  AutomationReadSnapshot["value"],
-  { readonly kind: "occurrences" }
->["window"]["items"][number];
-
-export type CorePageOccurrenceSchedulePatch = Extract<
-  AutomationIntent,
-  { readonly kind: "update_page_occurrence" }
->["updates"];
 
 const projectAutomationTrigger = (trigger: CoreAutomation["trigger"]): AutomationTrigger => {
   if (trigger.kind === "clock") {
@@ -195,95 +177,6 @@ export const projectAutomationAttention = (
     : null,
 });
 
-const priorities = new Set<Priority>(PRIORITY_VALUES);
-const estimates = new Set<Estimate>(["xs", "s", "m", "l", "xl"]);
-const runTargets = new Set<PageRunInTarget>(["localProject", "newWorktree", "cloud"]);
-
-const optionalSetValue = <T extends string>(
-  value: string | null | undefined,
-  allowed: ReadonlySet<T>,
-  label: string,
-): T | undefined => {
-  if (value === null || value === undefined) return undefined;
-  if (allowed.has(value as T)) return value as T;
-  throw new Error(`Core Scheduled Page ${label} is invalid`);
-};
-
-const projectOccurrenceRecurrence = (
-  recurrence: CoreScheduledPageOccurrence["recurrence"],
-): NonNullable<PageOccurrence["recurrence"]> | undefined => {
-  if (!recurrence) return undefined;
-  return {
-    frequency: recurrence.frequency,
-    interval: recurrence.interval,
-    ...(recurrence.byWeekdays ? { byWeekdays: [...recurrence.byWeekdays] } : {}),
-    ...(recurrence.endCondition ? { endCondition: { ...recurrence.endCondition } } : {}),
-  };
-};
-
-export const projectPageOccurrence = (occurrence: CoreScheduledPageOccurrence): PageOccurrence => {
-  if (occurrence.status != null && !isWorkflowStatus(occurrence.status)) {
-    throw new Error("Core Scheduled Page workflow status is invalid");
-  }
-  const occurrenceStart = new Date(occurrence.occurrence_start_ms);
-  const occurrenceEnd = new Date(occurrence.occurrence_end_ms);
-  const dueDate = occurrence.due_date ? new Date(occurrence.due_date) : undefined;
-  const created = new Date(occurrence.created_at);
-  const runInTarget = optionalSetValue(occurrence.run_in_target, runTargets, "run target");
-  const recurrence = projectOccurrenceRecurrence(occurrence.recurrence);
-  if (
-    !Number.isFinite(occurrenceStart.getTime()) ||
-    !Number.isFinite(occurrenceEnd.getTime()) ||
-    (dueDate && !Number.isFinite(dueDate.getTime())) ||
-    !Number.isFinite(created.getTime())
-  ) {
-    throw new Error("Core Scheduled Page returned an invalid date");
-  }
-  if (!occurrence.occurrence_id || !occurrence.page_id) {
-    throw new Error("Core Scheduled Page returned an invalid identity");
-  }
-  return {
-    id: occurrence.occurrence_id,
-    pageId: occurrence.page_id,
-    pageKey: occurrence.page_key ?? null,
-    status: occurrence.status ?? null,
-    statusName: occurrence.status_name ?? null,
-    archived: occurrence.archived,
-    title: occurrence.title,
-    richTitle: canonicalizePortableRichText(occurrence.rich_title),
-    description: occurrence.description,
-    priority: optionalSetValue(occurrence.priority, priorities, "priority"),
-    estimate: optionalSetValue(occurrence.estimate, estimates, "estimate"),
-    tags: [...occurrence.tags],
-    ...(dueDate ? { dueDate } : {}),
-    scheduledStart: occurrenceStart,
-    scheduledEnd: occurrenceEnd,
-    isAllDay: occurrence.is_all_day,
-    ...(recurrence ? { recurrence } : {}),
-    reminders: occurrence.reminders.map((reminder) => ({
-      offsetMinutes: reminder.offsetMinutes,
-    })),
-    ...(occurrence.schedule_timezone ? { scheduleTimezone: occurrence.schedule_timezone } : {}),
-    ...(occurrence.assignee ? { assignee: occurrence.assignee } : {}),
-    ...(runInTarget ? { runInTarget } : {}),
-    ...(occurrence.run_in_local_path ? { runInLocalPath: occurrence.run_in_local_path } : {}),
-    ...(occurrence.run_in_base_branch ? { runInBaseBranch: occurrence.run_in_base_branch } : {}),
-    ...(occurrence.run_in_worktree_path
-      ? { runInWorktreePath: occurrence.run_in_worktree_path }
-      : {}),
-    ...(occurrence.run_in_environment_path
-      ? { runInEnvironmentPath: occurrence.run_in_environment_path }
-      : {}),
-    revision: occurrence.metadata_revision,
-    created,
-    order: occurrence.order,
-    occurrenceStart,
-    occurrenceEnd,
-    isRecurring: occurrence.is_recurring,
-    thisAndFutureEquivalentToAll: occurrence.this_and_future_equivalent_to_all,
-  };
-};
-
 type CoreAutomationInput = Extract<AutomationIntent, { kind: "create_automation" }>["automation"];
 
 const toCoreAutomationTrigger = (
@@ -357,23 +250,6 @@ export function finiteDateMilliseconds(
   if (Number.isFinite(milliseconds)) return milliseconds;
   throw new Error(`Scheduled Page ${label} is invalid`);
 }
-
-export const toCoreOccurrenceSchedulePatch = (
-  updates: PageOccurrenceUpdateInput["updates"],
-): CorePageOccurrenceSchedulePatch => ({
-  ...(Object.hasOwn(updates, "scheduledStart")
-    ? { scheduled_start_ms: finiteDateMilliseconds(updates.scheduledStart, "start") }
-    : {}),
-  ...(Object.hasOwn(updates, "scheduledEnd")
-    ? { scheduled_end_ms: finiteDateMilliseconds(updates.scheduledEnd, "end") }
-    : {}),
-  ...(Object.hasOwn(updates, "isAllDay") ? { is_all_day: updates.isAllDay } : {}),
-  ...(Object.hasOwn(updates, "recurrence") ? { recurrence: updates.recurrence ?? null } : {}),
-  ...(Object.hasOwn(updates, "reminders") ? { reminders: updates.reminders ?? [] } : {}),
-  ...(Object.hasOwn(updates, "scheduleTimezone")
-    ? { schedule_timezone: updates.scheduleTimezone ?? null }
-    : {}),
-});
 
 export const requireAutomation = (
   committed: AutomationApplyResult,

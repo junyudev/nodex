@@ -264,13 +264,6 @@ export const FILTER_OPERATOR_MESSAGES = {
   is_not_empty: operatorMessages.isNotEmpty,
 } satisfies Record<DatabaseViewFilterOperator, MessageDescriptor>;
 
-export const FILTER_OPERATOR_LABELS = Object.fromEntries(
-  Object.entries(FILTER_OPERATOR_MESSAGES).map(([operator, message]) => [
-    operator,
-    message.defaultMessage,
-  ]),
-) as Readonly<Record<DatabaseViewFilterOperator, string>>;
-
 const propertyForClause = (
   properties: readonly DataSourcePropertyRecordV2[],
   clause: DatabaseViewFilterClause,

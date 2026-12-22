@@ -57,7 +57,6 @@ const readsKey = (values: ProfileValues) =>
 const readsCloudProject = (values: ProfileValues) =>
   values.authMethod === "oauth-business" || values.authMethod === "agent-platform";
 
-export type AntigravityProfileAuthMethod = (typeof SIGN_IN_METHODS)[number]["value"];
 const gcpProjectOptional = defineMessage({
   id: "settings.antigravity.gcpProject.optional",
   defaultMessage: "Optional. The project your key's usage belongs to.",

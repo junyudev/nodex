@@ -49,7 +49,6 @@ export const PROJECT_MARKER_ICONS = [
 
 export type ProjectMarkerIcon = components["schemas"]["ProjectMarkerIcon"];
 
-export type ProjectMarker = components["schemas"]["ProjectMarker"];
 export type ProjectAppearance = components["schemas"]["ProjectAppearance"];
 
 export const DEFAULT_PROJECT_APPEARANCE = {
@@ -59,50 +58,6 @@ export const DEFAULT_PROJECT_APPEARANCE = {
     icon: "folder",
   },
 } as const satisfies ProjectAppearance;
-
-export const PROJECT_MARKER_COLOR_LABELS: Record<ProjectMarkerColor, string> = {
-  black: "Default",
-  red: "Red",
-  orange: "Orange",
-  yellow: "Yellow",
-  green: "Green",
-  blue: "Blue",
-  purple: "Purple",
-  pink: "Pink",
-};
-
-export const PROJECT_MARKER_ICON_LABELS: Record<ProjectMarkerIcon, string> = {
-  folder: "Folder",
-  "currency-dollar": "Currency dollar",
-  book: "Book",
-  "graduation-cap": "Graduation cap",
-  edit: "Pencil",
-  writing: "Writing",
-  function: "Code brackets",
-  terminal: "Terminal",
-  music: "Music",
-  popcorn: "Popcorn",
-  customize: "Customize",
-  palette: "Palette",
-  stethoscope: "Stethoscope",
-  health: "Health",
-  lotus: "Lotus",
-  suitcase: "Suitcase",
-  "bar-chart": "Bar chart",
-  kettlebell: "Kettlebell",
-  dumbbell: "Dumbbell",
-  logs: "Notebook",
-  scale: "Balancing scale",
-  "desk-globe": "Globe spin",
-  plane: "Plane",
-  globe: "Globe",
-  wrench: "Wrench",
-  paw: "Paw",
-  flask: "Flask",
-  brain: "Brain",
-  heart: "Heart",
-  plant: "Plant",
-};
 
 export const PROJECT_MARKER_COLOR_LABEL_MESSAGES = defineMessages({
   black: {

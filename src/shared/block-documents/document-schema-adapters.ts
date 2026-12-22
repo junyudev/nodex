@@ -372,28 +372,6 @@ export const getYjsDocumentSchemaAdapter = (input: {
   return getRegisteredBlockDocumentSchemaAdapter(input);
 };
 
-/** BlockNote/Nodex Markdown pipelines must opt into the block-tree content model. */
-export const getBlockDocumentSchemaAdapter = (input: {
-  readonly ownerType: string;
-  readonly schemaKey: string;
-  readonly schemaVersion: number;
-}): BlockDocumentSchemaAdapter => {
-  const adapter = getYjsDocumentSchemaAdapter(input);
-  if (adapter.contentModel === "block_tree") return adapter;
-  throw new BlockDocumentSchemaError(
-    `Owned Document ${input.ownerType}/${input.schemaKey}@${input.schemaVersion} does not use the block-tree content model`,
-  );
-};
-
-export const inspectOwnedBlockDocument = (
-  document: Y.Doc,
-  input: {
-    readonly ownerType: string;
-    readonly schemaKey: string;
-    readonly schemaVersion: number;
-  },
-): OwnedDocumentInspection => getBlockDocumentSchemaAdapter(input).inspect(document);
-
 export const inspectRegisteredOwnedBlockDocument = (
   document: Y.Doc,
   input: {

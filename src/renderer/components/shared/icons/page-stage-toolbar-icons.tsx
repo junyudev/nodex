@@ -26,12 +26,6 @@ const FULL_WIDTH_IDLE_PATH = "M6.75 10h6.5M8.25 8.5 6.75 10l1.5 1.5M11.75 8.5 13
 /** The span reaches both sides of the pane: the body fills it. */
 const FULL_WIDTH_ACTIVE_PATH = "M5.25 10h9.5M6.75 8.5 5.25 10l1.5 1.5M13.25 8.5 14.75 10l-1.5 1.5";
 
-const HISTORY_DIAL_PATH =
-  "M2.5 10a7.5 7.5 0 1 0 7.5-7.5 8.125 8.125 0 0 0-5.617 2.283L2.5 6.667M2.5 3.333v3.334h3.333";
-const HISTORY_IDLE_HANDS_PATH = "M10 6.25V10l2.5 1.25";
-/** The hands turn back a quarter, sweeping the dial: earlier versions are open. */
-const HISTORY_ACTIVE_SWEEP_PATH = "M10 6.25V10H6.25A3.75 3.75 0 0 1 10 6.25Z";
-
 function PageStageToolbarGlyph({
   className,
   children,
@@ -79,19 +73,6 @@ export function PageFullWidthIcon({ active = false, className }: PageStageToolba
     <PageStageToolbarGlyph className={className}>
       <path d={PANE_FRAME_PATH} />
       <path d={active ? FULL_WIDTH_ACTIVE_PATH : FULL_WIDTH_IDLE_PATH} />
-    </PageStageToolbarGlyph>
-  );
-}
-
-export function PageHistoryIcon({ active = false, className }: PageStageToolbarIconProps) {
-  return (
-    <PageStageToolbarGlyph className={className}>
-      <path d={HISTORY_DIAL_PATH} />
-      {active ? (
-        <path d={HISTORY_ACTIVE_SWEEP_PATH} fill="currentColor" />
-      ) : (
-        <path d={HISTORY_IDLE_HANDS_PATH} />
-      )}
     </PageStageToolbarGlyph>
   );
 }

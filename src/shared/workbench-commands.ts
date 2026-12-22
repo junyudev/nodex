@@ -42,7 +42,3 @@ export interface WorkbenchCommandInvocation {
   browserTab?: BrowserSidebarTabIdentity;
   inboxScope?: InboxScope;
 }
-
-export interface WorkbenchCommandRequest extends WorkbenchCommandInvocation {
-  tick: number;
-}

@@ -214,7 +214,7 @@ within seconds. Expiry also closes streams so a new session can be presented.
 
 SSE emits a heartbeat every 15 seconds. The TypeScript remote transport treats
 45 seconds without bytes as peer loss. Scoped reconnect uses exponential delay
-with jitter, capped at 15 seconds, and resumes at the last successfully delivered
+with jitter, capped at 5 seconds, and resumes at the last successfully delivered
 checkpoint's existing `after` cursor. Retention gaps retain the existing resync
 contract; certificate, membership and compatibility failures are terminal.
 Document/projection streams retain their existing barrier and repair protocols.
@@ -913,7 +913,7 @@ The Main application scope owns reminder and scheduled-agent timers, native
 reminder notifications, and the system-resume listener as one runtime.
 
 Read [Automations Behavior](product-specs/automations-behavior.md),
-[Calendar and Reminders Behavior](product-specs/calendar-and-reminders-behavior.md),
+[Schedules and Reminders Behavior](product-specs/schedules-and-reminders-behavior.md),
 and [Desktop Notification Behavior](product-specs/desktop-notification-behavior.md).
 
 ## Failure matrix

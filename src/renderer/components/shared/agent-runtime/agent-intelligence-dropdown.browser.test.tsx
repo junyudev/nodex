@@ -4,7 +4,7 @@ import { expect, test, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import "../../../globals.css";
 import { NodexTooltipProvider } from "@/components/ui/tooltip";
-import { projectNativeModelOption } from "@/lib/native-model-option";
+import { projectNativeModelOption } from "../../../../shared/native-model-option";
 import {
   AgentIntelligenceDropdown,
   type AgentIntelligenceSelection,

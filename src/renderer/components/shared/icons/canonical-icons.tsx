@@ -16,7 +16,6 @@ import {
   EyeSlash16Glyph,
   Photo16Glyph,
   ArrowRotateClockwise16Glyph,
-  Smartphone16Glyph,
   Notebook16Glyph,
   CheckmarkCircle16Glyph,
   CircleQuestionmark16Glyph,
@@ -342,11 +341,6 @@ export function ImportantIcon(props: CanonicalIconProps) {
 /** Something the user marked important: the same star, filled. */
 export function ImportantFilledIcon(props: CanonicalIconProps) {
   return <CanonicalGlyph {...props} paths={IMPORTANT_FILLED_PATHS} />;
-}
-
-/** A phone paired with this Profile. */
-export function MobileIcon(props: CanonicalIconProps) {
-  return <CanonicalOutlineGlyph glyph={Smartphone16Glyph} width={20} height={20} {...props} />;
 }
 
 /** A thought kept for later: a sheet with its corner turned. */

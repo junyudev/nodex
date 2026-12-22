@@ -4,7 +4,6 @@ import { BrowserSidebarTabIdentitySchema } from "./browser/browser-schemas";
 
 const BrowserIdSchema = z.string().trim().min(1).max(512);
 const BrowserPathSchema = z.string().trim().min(1).max(8_192);
-const BrowserUrlSchema = z.string().trim().min(1).max(16_384);
 const BrowserLabelSchema = z.string().max(2_048);
 const BrowserUsernameSchema = z.string().max(8_192);
 const BrowserDomainSchema = z.string().trim().min(1).max(253);
@@ -306,12 +305,5 @@ export const BrowserCredentialGuestCandidateSchema = z
       .string()
       .min(1)
       .max(1024 * 1024),
-  })
-  .strict();
-
-export const BrowserContactInfoGuestFillSchema = z
-  .object({
-    origin: BrowserUrlSchema,
-    contactInfo: BrowserContactInfoFieldsSchema.omit({ label: true }),
   })
   .strict();

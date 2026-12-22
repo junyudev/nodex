@@ -336,21 +336,6 @@ export function sessionLiveIndicatorLabel(
   return intl.formatMessage(SESSION_LIVE_INDICATOR_MESSAGES[indicator]);
 }
 
-export const SESSION_LIVE_INDICATOR_LABELS: Readonly<Record<SessionLiveIndicator, string>> = {
-  get running() {
-    return sessionLiveIndicatorLabel("running");
-  },
-  get waiting() {
-    return sessionLiveIndicatorLabel("waiting");
-  },
-  get approval() {
-    return sessionLiveIndicatorLabel("approval");
-  },
-  get background() {
-    return sessionLiveIndicatorLabel("background");
-  },
-};
-
 function normalizePath(value: string | null | undefined): string | null {
   const trimmed = value?.trim();
   return trimmed ? trimmed : null;

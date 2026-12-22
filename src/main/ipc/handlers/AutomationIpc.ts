@@ -115,14 +115,6 @@ const requireOccurrence = (input: PageOccurrenceActionInput): void => {
   ) {
     throw new Error("Missing or invalid occurrenceStart");
   }
-  if (
-    input.source !== "calendar" &&
-    input.source !== "page-detail" &&
-    input.source !== "notification" &&
-    input.source !== "api"
-  ) {
-    throw new Error("Missing or invalid occurrence source");
-  }
 };
 
 const requireCompleteOccurrence = (input: PageOccurrenceCompleteInput): void => {

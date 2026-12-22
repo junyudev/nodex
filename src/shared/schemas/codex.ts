@@ -1,12 +1,8 @@
 import modeKindJsonSchema from "@nodex/codex-app-server-protocol/runtime-schemas/ModeKind.schema.json";
 import threadActiveFlagJsonSchema from "@nodex/codex-app-server-protocol/runtime-schemas/ThreadActiveFlag.schema.json";
-import threadGoalJsonSchema from "@nodex/codex-app-server-protocol/runtime-schemas/ThreadGoal.schema.json";
-import threadGoalStatusJsonSchema from "@nodex/codex-app-server-protocol/runtime-schemas/ThreadGoalStatus.schema.json";
 import threadStatusJsonSchema from "@nodex/codex-app-server-protocol/runtime-schemas/ThreadStatus.schema.json";
 import threadTokenUsageJsonSchema from "@nodex/codex-app-server-protocol/runtime-schemas/ThreadTokenUsage.schema.json";
-import tokenUsageBreakdownJsonSchema from "@nodex/codex-app-server-protocol/runtime-schemas/TokenUsageBreakdown.schema.json";
 import { z } from "zod";
-import type { ThreadGoal, ThreadGoalStatus } from "@nodex/codex-app-server-protocol/v2";
 import type { CodexAsyncQuestionResponseInput } from "../codex-async-user-input";
 import type {
   CodexCollaborationModeKind,
@@ -17,7 +13,6 @@ import type {
   CodexThreadSettings,
   CodexThreadRuntimeStatus,
   CodexThreadStatusType,
-  CodexTokenUsageBreakdown,
 } from "../types";
 import {
   createGeneratedCodexSchema,
@@ -88,16 +83,6 @@ export const CodexThreadStatusSchema =
 
 export const CodexThreadActiveFlagSchema = createGeneratedCodexSchema<CodexThreadActiveFlag>(
   threadActiveFlagJsonSchema,
-);
-
-export const CodexThreadGoalSchema = createGeneratedCodexSchema<ThreadGoal>(threadGoalJsonSchema);
-
-export const CodexThreadGoalStatusSchema = createGeneratedCodexSchema<ThreadGoalStatus>(
-  threadGoalStatusJsonSchema,
-);
-
-export const CodexTokenUsageBreakdownSchema = createGeneratedCodexSchema<CodexTokenUsageBreakdown>(
-  tokenUsageBreakdownJsonSchema,
 );
 
 export const CodexThreadTokenUsageSchema = createGeneratedCodexSchema<CodexThreadTokenUsage>(

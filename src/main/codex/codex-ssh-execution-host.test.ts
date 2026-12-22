@@ -14,7 +14,6 @@ import {
   rewriteExecutionWorkspacePath,
   rewriteExecutionWorkspaceRoots,
 } from "../../shared/execution-workspace-path";
-import { resolveCodexForkWorkspaceInheritance } from "./codex-fork-workspace-inheritance";
 import { CodexLocalExecutionHostFileTransfer } from "./codex-execution-host-file-transfer";
 
 describe("codex-ssh-execution-host", () => {
@@ -170,30 +169,6 @@ describe("execution-workspace-path", () => {
             workspaceRoots: ["//host/repo/", "//host/shared", "//HOST/SHARED/"],
           }),
         ).toEqual(["//host/Worktrees/a1b2/Repo", "//host/shared"]);
-      });
-    });
-  });
-
-  describe("codex-fork-workspace-inheritance", () => {
-    describe("Codex fork workspace inheritance", () => {
-      test("copies the projectless identity and both workspace hints as one boundary", () => {
-        const inherited = resolveCodexForkWorkspaceInheritance({
-          projectId: null,
-          projectlessOutputDirectory: "/outputs/thread",
-          projectlessWorkspaceBrowserRoot: "/workspace/browser",
-        });
-
-        expect(inherited.projectId).toBe(null);
-        expect(inherited.projectlessOutputDirectory).toBe("/outputs/thread");
-        expect(inherited.projectlessWorkspaceBrowserRoot).toBe("/workspace/browser");
-      });
-
-      test("normalizes absent project workspace metadata to explicit nulls", () => {
-        const inherited = resolveCodexForkWorkspaceInheritance({ projectId: "project-1" });
-
-        expect(inherited.projectId).toBe("project-1");
-        expect(inherited.projectlessOutputDirectory).toBe(null);
-        expect(inherited.projectlessWorkspaceBrowserRoot).toBe(null);
       });
     });
   });

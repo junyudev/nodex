@@ -93,8 +93,7 @@ Project work also receives short Database-scoped Page keys such as `LAB-13`.
 They make Pages easier to scan, copy, search, and discuss while the stable Page
 UUID remains the identity used by Documents, references, links, and mutations.
 
-Database Views provide Board, List, Table, Toggle List, and Calendar-shaped
-presentations. Saved filters, sorts, grouping, displayed properties, and manual
+Database Views provide Board and List layouts. Saved filters, sorts, grouping, displayed properties, and manual
 positions belong to the exact View. Every growing list is bounded and honest
 about continuation and totals.
 
@@ -119,17 +118,14 @@ selection, tools, and undo.
 
 Read [Canvas Behavior](canvas-behavior.md).
 
-### Calendar and Automations work
+### Schedules and Automations
 
-Page schedule, recurrence, occurrences, reminders, and notifications are
-available independently of the Calendar renderer. Recurring edits require an
-explicit occurrence scope and are idempotent semantic operations. Calendar
-presentation remains behind its checked-in release gate while preserving all
-durable View and scheduling data.
+A Page can carry a schedule, recurrence and reminders whatever View shows it.
+Completing or skipping an occurrence is an idempotent semantic operation.
 
 Automations hold standing Agent instructions, with clock conditions for recurring work
 and one Owner-authorized Dry run, Ask first or Run mode. Read
-[Calendar and Reminders Behavior](calendar-and-reminders-behavior.md),
+[Schedules and Reminders Behavior](schedules-and-reminders-behavior.md),
 [Automations Behavior](automations-behavior.md), and
 [Desktop Notification Behavior](desktop-notification-behavior.md).
 

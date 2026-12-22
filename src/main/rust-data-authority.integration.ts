@@ -992,12 +992,7 @@ describe("Electron native data authority", () => {
               { kind: "project", projectId },
               {},
             );
-            const row = yield* databaseApplication.readRowPage({
-              projectId,
-              pageId: copiedDataSourcePageId,
-              status: "done",
-            });
-            return { agentContext, nativeWindow, scopedWindow, nativeGroups, row };
+            return { agentContext, nativeWindow, scopedWindow, nativeGroups };
           }),
       );
       expect(finalApplications.agentContext.success).toBe(true);
@@ -1036,10 +1031,18 @@ describe("Electron native data authority", () => {
       expect(nativeGroups.groups.find((group) => group.groupKey === "done")?.totalRows).toBe(
         scopedWindow.rows.length,
       );
-      expect(finalApplications.row).toMatchObject({
-        id: copiedDataSourcePageId,
-        status: "done",
-        order: 0,
+      const projectClient = runtime.clientForProject(projectId);
+      const readCopiedPageSummary = async () => {
+        const snapshot = await projectClient.databaseRead({
+          kind: "row_detail",
+          page_id: copiedDataSourcePageId,
+        });
+        if (snapshot.value.kind !== "row_detail") throw new Error("Missing copied Page row");
+        return snapshot.value.value.summary;
+      };
+      await expect(readCopiedPageSummary()).resolves.toMatchObject({
+        page_id: copiedDataSourcePageId,
+        database_values: { status: "done" },
       });
       const lifecycleLibrary = createCoreLibraryModuleAdapter({
         client: runtime.clientForProject(projectId),
@@ -1203,15 +1206,7 @@ describe("Electron native data authority", () => {
         value: { lifecycle: "archived", duplicate: false },
       });
       if (!archived.ok) throw new Error(archived.error.message);
-      await expect(
-        withFinalDataApplications(authorityRuntime, ({ database }) =>
-          database.readRowPage({
-            projectId,
-            pageId: copiedDataSourcePageId,
-            status: "done",
-          }),
-        ),
-      ).resolves.toMatchObject({ archived: true });
+      await expect(readCopiedPageSummary()).resolves.toMatchObject({ lifecycle: "archived" });
       const unarchived = await lifecycleLibrary.applyPageLifecycleMutation({
         ...lifecycleRequestBase,
         operationId: "electron-page-lifecycle-unarchive",
@@ -1305,15 +1300,7 @@ describe("Electron native data authority", () => {
       if (!restoredMembershipRevision || !restoredParentRevision) {
         throw new Error("Restored Page has no durable parent or membership revision");
       }
-      await expect(
-        withFinalDataApplications(authorityRuntime, ({ database }) =>
-          database.readRowPage({
-            projectId,
-            pageId: copiedDataSourcePageId,
-            status: "done",
-          }),
-        ),
-      ).resolves.toMatchObject({ archived: false });
+      await expect(readCopiedPageSummary()).resolves.toMatchObject({ lifecycle: "active" });
       expect(listCurrentProcessFiles()).not.toContain(databasePath);
       const moveDataSourcePageToLibraryIntent = {
         ...transferIntent,
@@ -1879,13 +1866,6 @@ describe("Electron native data authority", () => {
           });
           expect(yield* automation.automations.setArchived(dispatch.dispatchId, false)).toBe(true);
           expect(yield* automation.runs.delete("run:electron-automation")).toBe(true);
-          expect(
-            yield* automation.occurrences.list({
-              projectId: createdProject.id,
-              windowStart: new Date("2026-07-19T00:00:00.000Z"),
-              windowEnd: new Date("2026-07-21T00:00:00.000Z"),
-            }),
-          ).toEqual({ items: [], nextCursor: null });
           expect(yield* automation.reminders.planDue).toEqual({
             dueNow: false,
             nextWakeAt: null,

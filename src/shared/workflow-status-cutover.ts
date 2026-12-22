@@ -1,4 +1,4 @@
-import { isWorkflowStatus, type WorkflowStatus } from "./workflow-status";
+import { type WorkflowStatus } from "./workflow-status";
 
 export const LEGACY_WORKFLOW_STATUS_ORDER = [
   "draft",
@@ -19,18 +19,3 @@ export const WORKFLOW_STATUS_CUTOVER_MAP: Readonly<Record<LegacyWorkflowStatus, 
   done: "done",
   canceled: "canceled",
 };
-
-export function isLegacyWorkflowStatus(value: unknown): value is LegacyWorkflowStatus {
-  return (
-    typeof value === "string" &&
-    LEGACY_WORKFLOW_STATUS_ORDER.includes(value as LegacyWorkflowStatus)
-  );
-}
-
-export function upgradeLegacyWorkflowStatus(value: unknown): WorkflowStatus | null {
-  if (isWorkflowStatus(value)) return value;
-  if (value === "build") return "doing";
-  if (value === "ship") return "done";
-  if (!isLegacyWorkflowStatus(value)) return null;
-  return WORKFLOW_STATUS_CUTOVER_MAP[value];
-}

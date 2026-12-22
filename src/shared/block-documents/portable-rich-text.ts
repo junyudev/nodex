@@ -8,7 +8,6 @@ import {
 } from "../rich-text/date-mention";
 import { RICH_TEXT_ALL_COLORS, type RichTextColor } from "../rich-text/colors";
 
-export const PORTABLE_RICH_TEXT_VERSION = 1;
 export const PORTABLE_RICH_TEXT_ATOM_CHARACTER = "\uFFFC";
 export const MAX_PORTABLE_RICH_TEXT_SEGMENTS = 512;
 export const MAX_PORTABLE_RICH_TEXT_BYTES = 64 * 1024;

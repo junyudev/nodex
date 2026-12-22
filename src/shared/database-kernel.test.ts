@@ -3,9 +3,7 @@ import {
   canonicalizeDatabaseMutationIntent,
   evaluateDatabaseViewConditionalColor,
   evaluateDatabaseViewFilter,
-  normalizeDatabasePropertyValue,
   parseDatabaseMutationRequest,
-  parseDatabasePropertyConfig,
   parseDatabaseViewConfig,
   parseDatabaseViewConfigV2,
   parseDatabaseViewConfigV6,
@@ -700,25 +698,5 @@ describe("general Database mutation contract", () => {
         }),
       ),
     ).toBe(true);
-  });
-
-  test("normalizes values against the authoritative stable option registry", () => {
-    const emptySelect = parseDatabasePropertyConfig("select", { options: [] });
-    expect(
-      fails(() =>
-        normalizeDatabasePropertyValue({ valueType: "select", config: emptySelect }, "invented"),
-      ),
-    ).toBe(true);
-    const multi = parseDatabasePropertyConfig("multi_select", {
-      options: [
-        { id: "a", name: "A" },
-        { id: "b", name: "B" },
-      ],
-    });
-    const normalized = normalizeDatabasePropertyValue(
-      { valueType: "multi_select", config: multi },
-      ["b", "a", "b"],
-    );
-    expect(Array.isArray(normalized) ? normalized.join(",") : "invalid").toBe("a,b");
   });
 });

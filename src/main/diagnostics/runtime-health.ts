@@ -5,9 +5,6 @@ import type { ProcessGroupReading, ProcessGroupRequest } from "../process-teleme
 type CoreHealthMetrics = components["schemas"]["CoreHealthMetrics"];
 type HealthDurationMetric = components["schemas"]["HealthDurationMetric"];
 
-/** Where CPU and memory go: Nodex's own processes by role, and everything they run as `work`. */
-export type ProcessGroupKey = "main" | ElectronProcessKind | "core" | "agent-runtime" | "work";
-
 export interface ProcessFamily {
   readonly mainPid: number;
   readonly corePid: number | null;

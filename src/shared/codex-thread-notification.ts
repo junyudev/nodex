@@ -322,14 +322,6 @@ export function resolveCodexTurnNotificationBody(
   return resolveCodexTurnNotificationReply(event) ?? "Nodex finished a turn.";
 }
 
-export function resolveCodexTurnNotificationTitle(title: string | null): string {
-  return normalizeDesktopNotificationText(title) ?? "Turn complete";
-}
-
-export function resolveCodexQuestionNotificationTitle(title: string | null): string {
-  return normalizeDesktopNotificationText(title) ?? "Need your input";
-}
-
 export function resolveCodexQuestionNotificationBody(questionCount: number): string {
   if (questionCount > 1) return `Answer ${questionCount} questions to proceed.`;
   if (questionCount === 1) return "Answer 1 question to proceed.";

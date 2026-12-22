@@ -23,11 +23,3 @@ export const parseCanonicalPageKey = (raw: string): string | null => {
   const parsedNumber = parsePositivePageKeyNumber(number);
   return parsedNumber === null ? null : `${prefix}-${parsedNumber}`;
 };
-
-export const isExplicitPageKeySearch = (raw: string): boolean => raw.trim().startsWith("#");
-
-/** Canonical and compact aliases used by loaded-row search indexes. */
-export const buildCurrentPageKeySearchAliases = (pageKey: string): string[] => {
-  const canonical = parseCanonicalPageKey(pageKey.toUpperCase());
-  return canonical ? [canonical, canonical.replace("-", "")] : [];
-};

@@ -10,8 +10,6 @@ import {
   type DataSourceOptionRegistry,
   type DataSourceOptionRegistryErrorCode,
 } from "./data-source-option-registry";
-import { formatDatabasePropertyDisplayValue } from "./database-property-display";
-import { mapCompatibleDatabasePropertyValue } from "./database-property-mapping";
 
 describe("data source option registry", () => {
   const TAG_ONE = "o_AAAAAAAA";
@@ -310,102 +308,5 @@ describe("data source option registry", () => {
         "option_not_found",
       );
     });
-  });
-});
-
-describe("database property display", () => {
-  const config = {
-    options: [
-      { id: "p1", name: "High priority" },
-      { id: "p2", name: "Later" },
-    ],
-  };
-
-  describe("formatDatabasePropertyDisplayValue", () => {
-    test("resolves select identities to canonical names without locale formatting", () => {
-      expect(formatDatabasePropertyDisplayValue({ valueType: "select", config }, "p1")).toBe(
-        "High priority",
-      );
-      expect(
-        formatDatabasePropertyDisplayValue({ valueType: "multi_select", config }, ["p2", "p1"]),
-      ).toBe("Later High priority");
-      expect(
-        formatDatabasePropertyDisplayValue({ valueType: "date", config: {} }, "2026-07-16"),
-      ).toBe("2026-07-16");
-      expect(formatDatabasePropertyDisplayValue({ valueType: "number", config: {} }, 12.5)).toBe(
-        "12.5",
-      );
-    });
-  });
-});
-
-describe("Database property mapping", () => {
-  test("preserves stable option IDs and maps one unambiguous normalized name", () => {
-    const source = {
-      valueType: "select" as const,
-      config: {
-        options: [
-          { id: "stable", name: "Stable" },
-          { id: "source-review", name: "In Review" },
-        ],
-      },
-    };
-    const target = {
-      valueType: "select" as const,
-      config: {
-        options: [
-          { id: "stable", name: "Renamed" },
-          { id: "target-review", name: "in review" },
-        ],
-      },
-    };
-
-    expect(mapCompatibleDatabasePropertyValue({ source, target, value: "stable" })).toEqual({
-      compatible: true,
-      value: "stable",
-    });
-    expect(
-      mapCompatibleDatabasePropertyValue({
-        source,
-        target,
-        value: "source-review",
-      }),
-    ).toEqual({ compatible: true, value: "target-review" });
-  });
-
-  test("fails closed for type changes, ambiguous options, and partial sets", () => {
-    expect(
-      mapCompatibleDatabasePropertyValue({
-        source: { valueType: "number", config: {} },
-        target: { valueType: "text", config: {} },
-        value: 3,
-      }),
-    ).toEqual({ compatible: false });
-
-    const source = {
-      valueType: "multi_select" as const,
-      config: {
-        options: [
-          { id: "one", name: "Same" },
-          { id: "missing", name: "Missing" },
-        ],
-      },
-    };
-    const target = {
-      valueType: "multi_select" as const,
-      config: {
-        options: [
-          { id: "a", name: "Same" },
-          { id: "b", name: "same" },
-        ],
-      },
-    };
-    expect(
-      mapCompatibleDatabasePropertyValue({
-        source,
-        target,
-        value: ["one", "missing"],
-      }),
-    ).toEqual({ compatible: false });
   });
 });

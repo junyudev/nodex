@@ -13,7 +13,6 @@ import type {
 import type { OrderedExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import "@excalidraw/excalidraw/index.css";
 import {
-  loadCanvasCardSidebar,
   loadExcalidraw,
   RegisteredOwnedBlockDocumentBoundary,
   compactCanvasScene,
@@ -23,15 +22,10 @@ import {
   readCanvasSceneCompaction,
 } from "../board/canvas-view-deps";
 import {
-  createPageElement,
-  collectPlacedPageIds,
-  isCardElement,
   getPageIdFromElement,
   getPageTitleHintFromElement,
-  syncPlacedPageIds,
-  updatePageElements,
+  isCardElement,
 } from "@/lib/canvas-card-elements";
-import type { BoardSummary, DatabasePageSummary } from "@/lib/types";
 import type { PortableCanvasScene } from "../../../shared/block-documents";
 import {
   CanvasBinaryFileResolver,
@@ -48,8 +42,6 @@ import type {
 } from "../../../shared/content-routing-context";
 import { canvasSceneSurfaceRegistry } from "@/lib/canvas-scene-surface-runtime";
 import type { ReadyRegisteredOwnedBlockDocumentDescriptor } from "@/lib/owned-block-document";
-import { LayoutGrid } from "@/components/shared/icons/generic-icons";
-import { NodexTooltip } from "@/components/ui/tooltip";
 import { CanvasDocumentState } from "../board/canvas-document-state";
 import {
   createCanvasPresenceController,
@@ -66,24 +58,10 @@ const ExcalidrawLazy = lazy(async () => {
   return { default: mod.Excalidraw };
 });
 
-const CanvasCardSidebarLazy = lazy(async () => {
-  const mod = await loadCanvasCardSidebar();
-  return { default: mod.CanvasCardSidebar };
-});
-
-// Lazy-load convertToExcalidrawElements alongside Excalidraw
-const convertPromise = loadExcalidraw().then((mod) => mod.convertToExcalidrawElements);
-
 const collaborationPromise = loadExcalidraw().then((mod) => ({
   reconcileElements: mod.reconcileElements,
   CaptureUpdateAction: mod.CaptureUpdateAction,
-  newElementWith: mod.newElementWith,
 }));
-
-export interface CanvasPagePaletteCapability {
-  readonly board: BoardSummary | null;
-  readonly createPage: () => Promise<DatabasePageSummary | null>;
-}
 
 export type CanvasOpenPageInput = ContentPageNavigationTarget;
 
@@ -94,10 +72,7 @@ export interface CanvasDocumentSurfaceProps {
   readonly viewportPreferenceScope: string;
   readonly variant: "inline" | "stage";
   readonly active: boolean;
-  readonly pagePalette?: CanvasPagePaletteCapability;
   readonly onOpenPage?: (input: CanvasOpenPageInput) => void;
-  readonly activePageId?: string;
-  readonly onCloseActivePage?: () => Promise<void>;
 }
 
 export function CanvasDocumentSurface({
@@ -107,10 +82,7 @@ export function CanvasDocumentSurface({
   viewportPreferenceScope,
   variant,
   active,
-  pagePalette,
   onOpenPage,
-  activePageId,
-  onCloseActivePage,
 }: CanvasDocumentSurfaceProps) {
   const intl = useIntl();
   if (!active) return null;
@@ -165,10 +137,7 @@ export function CanvasDocumentSurface({
             variant={variant}
             descriptor={descriptor as CanvasEditorProps["descriptor"]}
             onReload={controls.reload}
-            pagePalette={pagePalette}
             onOpenPage={onOpenPage}
-            activePageId={activePageId}
-            onCloseActivePage={onCloseActivePage}
           />
         );
       }}
@@ -192,13 +161,9 @@ function CanvasEditor({
   variant,
   descriptor,
   onReload,
-  pagePalette,
   onOpenPage,
-  activePageId,
-  onCloseActivePage,
 }: CanvasEditorProps) {
   const intl = useIntl();
-  const board = pagePalette?.board ?? null;
   const { resolved: themeResolved } = useTheme();
   const excalidrawApiRef = useRef<ExcalidrawImperativeAPI | null>(null);
   const bindingRef = useRef<CanvasSceneBinding | null>(null);
@@ -226,7 +191,6 @@ function CanvasEditor({
   const exportRecoveryRef = useRef<(() => Promise<void>) | null>(null);
   const retrySceneRef = useRef<(() => void) | null>(null);
   const latestElementsRef = useRef<readonly OrderedExcalidrawElement[]>([]);
-  const [placedPageIds, setPlacedPageIds] = useState(() => collectPlacedPageIds([]));
   const [writeFrozen, setWriteFrozen] = useState(false);
 
   const handleExcalidrawAPI = useCallback((api: ExcalidrawImperativeAPI) => {
@@ -492,7 +456,6 @@ function CanvasEditor({
             captureUpdate: collaboration.CaptureUpdateAction.NEVER,
           });
           latestElementsRef.current = reconciled;
-          setPlacedPageIds((previous) => syncPlacedPageIds(previous, reconciled));
           setResolvedScene({ materialization, files });
           setSceneError(null);
         },
@@ -549,104 +512,22 @@ function CanvasEditor({
     };
   }, [descriptor, documentClientSessionId, onReload, presenceClientSessionId, surfaceKey]);
 
-  // Sync card labels when board changes
-  useEffect(() => {
-    const api = excalidrawApiRef.current;
-    const binding = bindingRef.current;
-    if (!resolvedScene || !api || !binding || !board || writeFrozen) return;
-    let active = true;
-
-    void collaborationPromise
-      .then(async ({ CaptureUpdateAction, newElementWith }) => {
-        if (!active) return;
-        const elements = api.getSceneElementsIncludingDeleted();
-        const updated = updatePageElements(
-          elements as readonly Record<string, unknown>[],
-          board,
-          (element, changes) =>
-            newElementWith(
-              element as unknown as OrderedExcalidrawElement,
-              changes as never,
-            ) as unknown as Record<string, unknown>,
-        );
-        if (!updated || !active) return;
-
-        const nextElements = updated as unknown as readonly OrderedExcalidrawElement[];
-        latestElementsRef.current = nextElements;
-        api.updateScene({
-          elements: nextElements,
-          captureUpdate: CaptureUpdateAction.NEVER,
-        });
-        setPlacedPageIds((previous) => syncPlacedPageIds(previous, nextElements));
-        await binding.submitLocalScene({
-          elementsIncludingDeleted: nextElements,
-          appState: api.getAppState() as unknown as Record<string, unknown>,
-          binaryFiles: api.getFiles() as unknown as CanvasBinaryFiles,
-        }).committed;
-      })
-      .catch((error: unknown) => {
-        if (active) {
-          setSceneError(error instanceof Error ? error.message : String(error));
-        }
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [board, resolvedScene, writeFrozen]);
-
   // Excalidraw renders a native link badge on elements with a `link` property.
   // Clicking that badge fires onLinkOpen — we intercept to open the page-stage.
   const handleLinkOpen = useCallback(
-    async (element: any, event: any) => {
+    (element: any, event: any) => {
       if (!isCardElement(element)) return;
       event.preventDefault();
 
       const pageId = getPageIdFromElement(element);
       if (!pageId) return;
 
-      // Toggle: clicking the already-peeked card closes it (matches board/list behavior)
-      if (activePageId === pageId) {
-        await onCloseActivePage?.();
-        return;
-      }
-
       onOpenPage?.({
         pageId,
         titleSnapshot: getPageTitleHintFromElement(element),
       });
     },
-    [activePageId, onCloseActivePage, onOpenPage],
-  );
-
-  // Place an existing card on the canvas
-  const handlePlaceCard = useCallback(
-    async (card: DatabasePageSummary) => {
-      const api = excalidrawApiRef.current;
-      const binding = bindingRef.current;
-      if (!api || !binding || writeFrozen) return;
-      const [convert, collaboration] = await Promise.all([convertPromise, collaborationPromise]);
-
-      const skeleton = createPageElement(card, {
-        x: 100 + Math.random() * 300,
-        y: 100 + Math.random() * 300,
-      });
-      const elements = convert([skeleton] as Parameters<typeof convert>[0]);
-      const existing = api.getSceneElementsIncludingDeleted();
-      const nextElements = [...existing, ...elements] as readonly OrderedExcalidrawElement[];
-      latestElementsRef.current = nextElements;
-      api.updateScene({
-        elements: nextElements,
-        captureUpdate: collaboration.CaptureUpdateAction.IMMEDIATELY,
-      });
-      setPlacedPageIds((previous) => syncPlacedPageIds(previous, nextElements));
-      await binding.submitLocalScene({
-        elementsIncludingDeleted: nextElements,
-        appState: api.getAppState() as unknown as Record<string, unknown>,
-        binaryFiles: api.getFiles() as unknown as CanvasBinaryFiles,
-      }).committed;
-    },
-    [writeFrozen],
+    [onOpenPage],
   );
 
   const handlePointerUpdate = useCallback(
@@ -666,14 +547,6 @@ function CanvasEditor({
     [],
   );
 
-  // Create a new card and place it on canvas
-  const handleCreateAndPlace = useCallback(async () => {
-    if (!excalidrawApiRef.current || !pagePalette) return;
-    const card = await pagePalette.createPage();
-    if (!card) return;
-    await handlePlaceCard(card);
-  }, [handlePlaceCard, pagePalette]);
-
   // Excalidraw observations become mergeable scene mutations with explicit tombstones.
   const handleChange = useCallback(
     (elements: readonly OrderedExcalidrawElement[], appState: AppState, files: BinaryFiles) => {
@@ -686,7 +559,6 @@ function CanvasEditor({
       );
       if (!api || !binding || writeFrozen) return;
       latestElementsRef.current = elements;
-      setPlacedPageIds((previous) => syncPlacedPageIds(previous, elements));
       void binding
         .submitLocalScene({
           elementsIncludingDeleted: api.getSceneElementsIncludingDeleted(),
@@ -699,42 +571,6 @@ function CanvasEditor({
     },
     [writeFrozen],
   );
-
-  // Render top-right UI: card sidebar toggle button
-  const renderTopRightUI = useCallback(() => {
-    return (
-      <NodexTooltip
-        tooltipContent={intl.formatMessage({
-          id: "components.canvasDocumentSurface.pages",
-          defaultMessage: "Pages",
-        })}
-      >
-        <button
-          type="button"
-          onClick={() =>
-            excalidrawApiRef.current?.toggleSidebar({
-              name: "cards",
-              tab: "browse",
-            })
-          }
-          className="excalidraw-button"
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 4,
-            padding: "6px 10px",
-            fontSize: 13,
-          }}
-        >
-          <LayoutGrid size={16} />
-          {intl.formatMessage({
-            id: "components.canvasDocumentSurface.pages",
-            defaultMessage: "Pages",
-          })}
-        </button>
-      </NodexTooltip>
-    );
-  }, [intl]);
 
   if (!resolvedScene) {
     if (!sceneError) {
@@ -843,22 +679,12 @@ function CanvasEditor({
             onPointerUpdate={handlePointerUpdate}
             onLinkOpen={handleLinkOpen}
             generateIdForFile={generateIdForFile}
-            renderTopRightUI={pagePalette ? renderTopRightUI : undefined}
             UIOptions={{
               canvasActions: {
                 loadScene: false,
               },
             }}
-          >
-            {pagePalette ? (
-              <CanvasCardSidebarLazy
-                board={board}
-                placedPageIds={placedPageIds}
-                onPlaceCard={handlePlaceCard}
-                onCreateAndPlace={handleCreateAndPlace}
-              />
-            ) : null}
-          </ExcalidrawLazy>
+          />
         </div>
       </Suspense>
     </div>

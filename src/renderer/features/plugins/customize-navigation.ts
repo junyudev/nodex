@@ -16,8 +16,6 @@ export type CustomizeItem =
   | { readonly kind: "plugin"; readonly target: PluginRouteTarget }
   | { readonly kind: "agent_instructions"; readonly agentId: string | null };
 
-export type CustomizeItemKind = CustomizeItem["kind"];
-
 /** One identity per item, the same one its tab has, so lists can mark the item on screen. */
 export function customizeItemKey(item: CustomizeItem): string {
   switch (item.kind) {

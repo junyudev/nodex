@@ -1,5 +1,4 @@
 import {
-  GIT_WORKER_PROTOCOL_VERSION,
   isGitWorkerMessageForView,
   type GitWorkerMessageForView,
   type GitWorkerMethod,
@@ -152,5 +151,3 @@ export class GitWorkerClient {
     pending.resolve(rawMessage.result.value);
   }
 }
-
-export const GIT_WORKER_CLIENT_PROTOCOL_VERSION = GIT_WORKER_PROTOCOL_VERSION;

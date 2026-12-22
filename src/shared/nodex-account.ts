@@ -90,8 +90,6 @@ export const NodexExchangeRatesSchema = z.object({
     .record(z.string().regex(/^[A-Z]{3}$/u), z.number().finite().positive())
     .refine((rates) => Object.keys(rates).length <= 16),
 });
-export type NodexExchangeRates = z.infer<typeof NodexExchangeRatesSchema>;
-
 /** Checkout methods the server declares, as Stripe names them; unknown ones are ignored. */
 export const NODEX_PAYMENT_METHODS = ["card", "alipay", "wechat_pay"] as const;
 export type NodexPaymentMethod = (typeof NODEX_PAYMENT_METHODS)[number];

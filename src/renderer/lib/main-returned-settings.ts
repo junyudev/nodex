@@ -162,8 +162,3 @@ export function threadNotificationSettingsOwnerFor(
   threadNotificationOwners.set(queryClient, owner);
   return owner;
 }
-
-export function resetMainReturnedSettingsOwnersForTests(): void {
-  windowRestoreOwners = new WeakMap();
-  threadNotificationOwners = new WeakMap();
-}

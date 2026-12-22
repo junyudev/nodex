@@ -21,7 +21,7 @@ import { prepareUntrustedAppInput } from "../../../shared/codex-untrusted-app-in
 import type { ThreadRevertResponse } from "@nodex/codex-app-server-protocol/v2";
 import { useDefaultCodexAppServerManager } from "./local-conversation-store";
 import { residentConversationTurns } from "../../../shared/codex-conversation-state/codex-turn-mutation";
-import { applyPatches, produceWithPatches, enablePatches } from "immer";
+import { applyPatches, produceWithPatches, enablePatches, type Patch } from "immer";
 import type {
   ConversationCoordinationHost,
   ConversationCoordinationEvent,
@@ -35,7 +35,6 @@ import { createCodexQueuedFollowUp } from "../../../shared/codex-queued-follow-u
 import type {
   CodexConnectionState,
   CodexConversationChildMembership,
-  CodexConversationStateUpdate,
   CodexConversationItem,
   CodexConversationSnapshot,
   CodexEvent,
@@ -58,7 +57,6 @@ import type {
   TurnStartResponse,
 } from "@nodex/codex-app-server-protocol/v2";
 import type { CodexAppServerManager as CodexAppServerManagerInstance } from "./local-conversation-store";
-import { projectCodexConversationDocument } from "../../../shared/codex-conversation-document";
 import { type CodexCanonicalLiveTurnParams } from "../../../shared/codex-conversation-state/codex-conversation-state";
 import { getCodexFileChangeList, getCodexFileChangePaths } from "../../../shared/codex-file-change";
 import { render, settleAsyncRender, textContent } from "../../test/dom";
@@ -1127,7 +1125,7 @@ function replayCanonicalPublications(
     const { change } = record.args[0] as {
       change:
         | { type: "snapshot"; conversationState: typeof state }
-        | { type: "patches"; patches: CodexConversationStateUpdate[] };
+        | { type: "patches"; patches: Patch[] };
     };
     state =
       change.type === "snapshot" ? change.conversationState : applyPatches(state, change.patches);
@@ -1157,9 +1155,10 @@ type TestStreamFixtureEvent = {
         readonly type: "patches";
         readonly revision: number;
         readonly baseRevision: number;
-        readonly patches: CodexConversationStateUpdate[];
+        readonly patches: Patch[];
       };
 };
+
 function canonicalFixture(
   value:
     | CodexConversationSnapshot
@@ -1173,7 +1172,7 @@ function canonicalFixture(
 function buildCanonicalFixturePatches(
   before: CodexConversationSnapshot,
   next: CodexConversationSnapshot,
-): CodexConversationStateUpdate[] {
+): Patch[] {
   const previous = canonicalFixture(before);
   const state =
     next.canonicalState && next.canonicalState !== before.canonicalState
@@ -3980,7 +3979,7 @@ describe("local-conversation-store", () => {
                 type: "patches";
                 baseRevision: number;
                 revision: number;
-                patches: CodexConversationStateUpdate[];
+                patches: Patch[];
               };
             }
           | undefined
@@ -4806,7 +4805,7 @@ describe("local-conversation-store", () => {
           },
         ],
       };
-      const invalidPatches: CodexConversationStateUpdate[] = [
+      const invalidPatches: Patch[] = [
         {
           op: "replace",
           path: ["turns", 99, "status"],
@@ -9347,7 +9346,7 @@ describe("local-conversation-store", () => {
         type?: string;
         baseRevision?: number;
         revision?: number;
-        patches?: CodexConversationStateUpdate[];
+        patches?: Patch[];
       };
     }> = [];
     const publishResolvers: Array<(accepted: boolean) => void> = [];
@@ -15007,7 +15006,7 @@ describe("local-conversation-store", () => {
               type?: string;
               revision?: number;
               baseRevision?: number;
-              patches?: CodexConversationStateUpdate[];
+              patches?: Patch[];
             };
           }
         | undefined;
@@ -15020,7 +15019,7 @@ describe("local-conversation-store", () => {
                 type?: string;
                 revision?: number;
                 baseRevision?: number;
-                patches?: CodexConversationStateUpdate[];
+                patches?: Patch[];
                 conversationState?: CodexConversationSnapshot;
               };
             },
@@ -15335,7 +15334,7 @@ describe("local-conversation-store", () => {
           (record) =>
             record.args[0] as {
               change?: {
-                patches?: CodexConversationStateUpdate[];
+                patches?: Patch[];
               };
             },
         );
@@ -19045,7 +19044,7 @@ describe("local-conversation-store", () => {
           | {
               change?: {
                 type?: string;
-                patches?: CodexConversationStateUpdate[];
+                patches?: Patch[];
               };
             }
           | undefined
@@ -22824,35 +22823,32 @@ describe("local-conversation-store", () => {
     );
     await settleAsyncRender();
 
-    const before = projectCodexConversationDocument({
-      ...buildConversation("thread-1", "project-1"),
-      turns: [
+    const settledTurn: CodexConversationSnapshot["turns"][number] = {
+      threadId: "thread-1",
+      turnId: "turn-boot",
+      status: "completed",
+      itemIds: ["answer-boot"],
+      items: [
         {
           threadId: "thread-1",
           turnId: "turn-boot",
-          status: "completed",
-          errorMessage: "A prior failure",
-          diff: undefined,
-          itemIds: ["answer-boot"],
-          items: [
-            {
-              threadId: "thread-1",
-              turnId: "turn-boot",
-              itemId: "answer-boot",
-              type: "agentMessage",
-              kind: "assistantMessage",
-              markdownText: "BOOT_OK",
-              createdAt: 0,
-              updatedAt: 0,
-            },
-          ],
+          itemId: "answer-boot",
+          type: "agentMessage",
+          kind: "assistantMessage",
+          markdownText: "BOOT_OK",
+          createdAt: 0,
+          updatedAt: 0,
         },
       ],
-    });
-    const next = projectCodexConversationDocument({
-      ...before,
-      turns: [{ ...before.turns[0]!, errorMessage: undefined }],
-    });
+    };
+    const next: CodexConversationSnapshot = {
+      ...buildConversation("thread-1", "project-1"),
+      turns: [settledTurn],
+    };
+    const before: CodexConversationSnapshot = {
+      ...next,
+      turns: [{ ...settledTurn, errorMessage: "A prior failure" }],
+    };
     const deliver = async (change: TestStreamFixtureEvent["change"]) => {
       await act(async () => {
         dispatchTestThreadStreamStateChanged(undefined, {

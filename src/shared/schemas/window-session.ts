@@ -1,6 +1,5 @@
 import { z } from "zod";
 import type {
-  WindowRestoreSettings,
   WindowSessionBounds,
   WindowSessionCatalog,
   WindowSessionLifecycle,
@@ -10,12 +9,6 @@ import type {
 } from "../window-session";
 import { WorkbenchLayoutSnapshotSchema } from "./workbench-layout";
 import { WorkbenchPageStageSurfaceConfigSchema } from "./workbench-scene";
-
-export const WindowRestorePolicySchema = z.enum(["all", "last-window", "none"]);
-
-export const WindowRestoreSettingsSchema = z.object({
-  policy: WindowRestorePolicySchema.catch("all"),
-}) satisfies z.ZodType<WindowRestoreSettings>;
 
 export const WindowSessionBoundsSchema = z.object({
   x: z.number().finite(),

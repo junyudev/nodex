@@ -6,7 +6,6 @@ export { ImageEditorTabIcon } from "@/components/shared/icons";
 export {
   areGeneratedImageLiveGroupsEqual,
   beginOptimisticGeneratedImageEdit,
-  clearOptimisticGeneratedImageEdits,
   getGeneratedImageLiveCollectionSnapshot,
   projectGeneratedImageCanonicalGroups,
   replaceGeneratedImageCanonicalGroups,

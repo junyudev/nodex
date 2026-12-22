@@ -466,14 +466,6 @@ export function resolveMcpElicitationIcon(
   return semanticToolIcon(request.kind === "toolSuggestion" ? "plugin" : "connector");
 }
 
-export function resolveApprovalIcon(status: string | undefined): ToolActivityIconDescriptor | null {
-  if (status === "approved") return semanticToolIcon("approved");
-  if (status === "denied" || status === "aborted" || status === "declined" || status === "failed") {
-    return semanticToolIcon("denied");
-  }
-  return null;
-}
-
 export function resolveToolActivityEntryIcon(
   block: Extract<ThreadBlockModel, { type: "agentActivityGroup" }>["entries"][number],
   resolvedApps: readonly ProtocolAppInfo[],
@@ -564,9 +556,3 @@ export function resolveToolActivitySprite(
       return null;
   }
 }
-
-export const toolCallIconTestHelpers = {
-  resolveApprovalIcon,
-  resolveExplorationActionIcon,
-  selectConnectorLogoUrl,
-};

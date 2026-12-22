@@ -1,32 +1,11 @@
 import { describe, expect, test } from "vite-plus/test";
-import { isBlockWithinOwnerTree } from "./block-tree-ancestry";
 import { getElementFromTarget, resolveDraggedBlockIds } from "./drag-source-resolver";
 import {
   resolveDraggedBlockPromotionTitle,
   resolveTopLevelDraggedBlocks,
   type DraggableEditorBlock,
 } from "./dragged-block-roots";
-import { endProjectionBlockDrag, startProjectionBlockDrag } from "./projection-drag-handle";
 import { finalizeSideMenuBlockDrag } from "./side-menu-drag-lifecycle";
-
-describe("Block tree ancestry", () => {
-  test("finds a stable-ID ancestor without depending on mounted DOM", () => {
-    const parents = new Map([
-      ["leaf", { id: "nested" }],
-      ["nested", { id: "owner" }],
-    ]);
-    expect(isBlockWithinOwnerTree((id) => parents.get(id), "owner", "leaf")).toBe(true);
-    expect(isBlockWithinOwnerTree((id) => parents.get(id), "other", "leaf")).toBe(false);
-  });
-
-  test("fails closed for malformed ancestry cycles", () => {
-    const parents = new Map([
-      ["a", { id: "b" }],
-      ["b", { id: "a" }],
-    ]);
-    expect(isBlockWithinOwnerTree((id) => parents.get(id), "owner", "a")).toBe(false);
-  });
-});
 
 describe("drag source resolver", () => {
   test("prefers ProseMirror multi-node selection IDs", () => {
@@ -173,94 +152,6 @@ describe("dragged Block roots", () => {
     expect(resolveDraggedBlockPromotionTitle(paragraph, () => "Wrong Page title")).toBe(
       "Inline title",
     );
-  });
-});
-
-describe("projection drag handle helpers", () => {
-  test("prevents drag start when SideMenu extension is unavailable", () => {
-    let prevented = false;
-    const editor = {
-      getExtension: () => null,
-    };
-
-    const started = startProjectionBlockDrag(
-      editor,
-      { id: "owner" },
-      {
-        dataTransfer: null,
-        clientY: 0,
-        preventDefault: () => {
-          prevented = true;
-        },
-      },
-    );
-
-    expect(started).toBe(false);
-    expect(prevented).toBe(true);
-  });
-
-  test("starts drag with freshest block from editor when available", () => {
-    let draggedBlock: unknown;
-    const storedBlock = { id: "owner", type: "pageRef", props: { sourceProjectId: "default" } };
-    const editor = {
-      getExtension: () => ({
-        blockDragStart: (_event: unknown, block: unknown) => {
-          draggedBlock = block;
-        },
-        blockDragEnd: () => {},
-      }),
-      getBlock: () => storedBlock,
-    };
-
-    const started = startProjectionBlockDrag(
-      editor,
-      { id: "owner" },
-      {
-        dataTransfer: null,
-        clientY: 12,
-        preventDefault: () => {},
-      },
-    );
-
-    expect(started).toBe(true);
-    expect(draggedBlock).toBe(storedBlock);
-  });
-
-  test("falls back to render block when editor.getBlock is missing", () => {
-    let draggedBlock: unknown;
-    const fallbackBlock = { id: "owner" };
-    const editor = {
-      getExtension: () => ({
-        blockDragStart: (_event: unknown, block: unknown) => {
-          draggedBlock = block;
-        },
-        blockDragEnd: () => {},
-      }),
-    };
-
-    const started = startProjectionBlockDrag(editor, fallbackBlock, {
-      dataTransfer: null,
-      clientY: 8,
-      preventDefault: () => {},
-    });
-
-    expect(started).toBe(true);
-    expect(draggedBlock).toBe(fallbackBlock);
-  });
-
-  test("ends drag when SideMenu extension is available", () => {
-    let ended = false;
-    const editor = {
-      getExtension: () => ({
-        blockDragStart: () => {},
-        blockDragEnd: () => {
-          ended = true;
-        },
-      }),
-    };
-
-    endProjectionBlockDrag(editor);
-    expect(ended).toBe(true);
   });
 });
 

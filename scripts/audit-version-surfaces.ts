@@ -543,12 +543,6 @@ const VERSION_SURFACES: readonly Surface[] = [
     "rebuild materialized state",
   ],
   [
-    "src/main/codex/codex-thread-handoff-capability.ts:MINIMUM_HANDOFF_RUNTIME_VERSION",
-    "runtimeCompatibility",
-    "Codex handoff capability",
-    "disable on older runtimes",
-  ],
-  [
     "src/main/codex/codex-thread-config.ts:CODEX_DESKTOP_RECOMMENDED_PLUGINS_MINIMUM_VERSION",
     "runtimeCompatibility",
     "Codex Desktop recommended-plugins wire format",
@@ -609,12 +603,6 @@ const VERSION_SURFACES: readonly Surface[] = [
     "upgrade IndexedDB",
   ],
   [
-    "src/renderer/lib/git-worker-client.ts:GIT_WORKER_CLIENT_PROTOCOL_VERSION",
-    "runtimeCompatibility",
-    "Git worker client",
-    "alias worker authority",
-  ],
-  [
     "src/renderer/lib/owned-block-document.ts:PAGE_BLOCK_DOCUMENT_SCHEMA_VERSION",
     "durableFormat",
     "Page Document adapter",
@@ -663,12 +651,6 @@ const VERSION_SURFACES: readonly Surface[] = [
     "select decoder",
   ],
   [
-    "src/shared/block-documents/portable-rich-text.ts:PORTABLE_RICH_TEXT_VERSION",
-    "durableFormat",
-    "portable rich text",
-    "decode persisted text",
-  ],
-  [
     "src/shared/block-documents/synced-block-document.ts:SYNCED_BLOCK_DOCUMENT_SCHEMA_VERSION",
     "durableFormat",
     "Synced Block Document",
@@ -681,22 +663,10 @@ const VERSION_SURFACES: readonly Surface[] = [
     "alias the shared manifest schema for decoding and packaging",
   ],
   [
-    "src/shared/browser/browser-use-capability-projection.ts:BROWSER_USE_CAPABILITY_FORMAT_VERSION",
-    "runtimeCompatibility",
-    "Browser Use artifact",
-    "reject incompatible artifacts",
-  ],
-  [
     "src/shared/codex-conversation-state/test-fixtures/agent-activity-v2-fixture-schema.ts:AGENT_ACTIVITY_V2_FIXTURE_SCHEMA_VERSION",
     "durableFormat",
     "Agent activity fixture",
     "decode frozen fixtures",
-  ],
-  [
-    "src/shared/codex-conversation-state/test-fixtures/agent-activity-v2-payload-corpus-manifest.ts:AGENT_ACTIVITY_V2_PAYLOAD_CORPUS_MANIFEST_SCHEMA_VERSION",
-    "durableFormat",
-    "Agent activity corpus",
-    "decode frozen manifests",
   ],
   [
     "src/shared/codex-runtime-metadata.ts:AGENT_RUNTIME_LAYOUT_VERSION",

@@ -4,20 +4,7 @@ import { cn } from "../../../../lib/utils";
 import type { CodexAccountSnapshot } from "@/lib/types";
 import type { ContextWindowIndicatorState } from "@/lib/context-window";
 
-const PROMPT_TEXTAREA_MAX_VIEWPORT_RATIO = 0.25;
-const FALLBACK_PROMPT_TEXTAREA_MAX_HEIGHT_PX = 220;
 const CONTEXT_RING_RADIUS = 5;
-
-export function resolvePromptTextareaMaxHeightPx(): number {
-  if (typeof window === "undefined") return FALLBACK_PROMPT_TEXTAREA_MAX_HEIGHT_PX;
-
-  const maxHeightPx = Math.floor(window.innerHeight * PROMPT_TEXTAREA_MAX_VIEWPORT_RATIO);
-  if (!Number.isFinite(maxHeightPx) || maxHeightPx <= 0) {
-    return FALLBACK_PROMPT_TEXTAREA_MAX_HEIGHT_PX;
-  }
-
-  return maxHeightPx;
-}
 
 function formatRoundedTokenThousands(intl: IntlShape, value: number | null): string {
   const thousands =

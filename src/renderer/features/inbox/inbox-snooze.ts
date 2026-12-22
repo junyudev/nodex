@@ -8,8 +8,6 @@ import { formatChatSnoozeTime, localDayDistance } from "@/lib/chat-snooze";
  * back, the same way wherever Snoozed is named: a row's decision, the Snoozed view, a toast.
  */
 
-const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
-
 /** When a set-aside message comes back, mid-sentence: "tomorrow at 9:00 AM". */
 export function formatInboxSnoozeTime(
   snoozedUntil: string,
@@ -18,13 +16,6 @@ export function formatInboxSnoozeTime(
 ): string {
   return formatChatSnoozeTime(snoozedUntil, now, locale) ?? "";
 }
-
-/** The same, standing alone as a label: "Tomorrow at 9:00 AM". */
-export const describeInboxSnoozeTime = (
-  snoozedUntil: string,
-  now: Date,
-  locale = getIntl().locale,
-): string => capitalize(formatInboxSnoozeTime(snoozedUntil, now, locale));
 
 /** What a message says in its place once it is set aside: "Snoozed · tomorrow at 9:00 AM". */
 export const describeInboxSnoozedOutcome = (

@@ -31,7 +31,6 @@
     "src/renderer/components/workbench/database-list/database-list-icons.tsx": 2,
     "src/renderer/components/workbench/database-list/database-list-nesting-lines.tsx": 1,
     "src/renderer/components/workbench/review-diff-panel.tsx": 1,
-    "src/renderer/components/workbench/toggle-list-icon.tsx": 1,
     "src/renderer/components/workbench/workbench-rail-update-button.tsx": {
       "count": 1,
       "reason": "The rail update fills a data-driven download progress ring inside its accent disc; the arc encodes how much of the update has downloaded, not a reusable control icon."

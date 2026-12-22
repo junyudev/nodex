@@ -21,7 +21,3 @@ export {
 export function loadExcalidraw() {
   return import("@excalidraw/excalidraw");
 }
-
-export function loadCanvasCardSidebar() {
-  return import("./canvas-card-sidebar");
-}

@@ -1136,7 +1136,3 @@ export const useDatabaseListEditPreviews = (
   // A List that opens over older rows shows this window's edits in its first frame.
   useLayoutEffect(() => store.attach(), [store]);
 };
-
-export const resetDatabaseListWindowStoresForTests = (): void => {
-  sharedListWindowRegistry.reset();
-};

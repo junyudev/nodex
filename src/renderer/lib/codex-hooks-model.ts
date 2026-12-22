@@ -38,51 +38,6 @@ export function codexHookEventLabel(event: HookEventName, intl: IntlShape = getI
   return intl.formatMessage(CODEX_HOOK_EVENT_LABEL_MESSAGES[event]);
 }
 
-export const CODEX_HOOK_EVENT_LABELS: Record<HookEventName, string> = {
-  get preModelRequest() {
-    return codexHookEventLabel("preModelRequest");
-  },
-  get postModelRequest() {
-    return codexHookEventLabel("postModelRequest");
-  },
-  get preToolUse() {
-    return codexHookEventLabel("preToolUse");
-  },
-  get permissionRequest() {
-    return codexHookEventLabel("permissionRequest");
-  },
-  get postToolUse() {
-    return codexHookEventLabel("postToolUse");
-  },
-  get preCompact() {
-    return codexHookEventLabel("preCompact");
-  },
-  get postCompact() {
-    return codexHookEventLabel("postCompact");
-  },
-  get sessionStart() {
-    return codexHookEventLabel("sessionStart");
-  },
-  get sessionEnd() {
-    return codexHookEventLabel("sessionEnd");
-  },
-  get userPromptSubmit() {
-    return codexHookEventLabel("userPromptSubmit");
-  },
-  get subagentStart() {
-    return codexHookEventLabel("subagentStart");
-  },
-  get subagentStop() {
-    return codexHookEventLabel("subagentStop");
-  },
-  get stop() {
-    return codexHookEventLabel("stop");
-  },
-  get interrupt() {
-    return codexHookEventLabel("interrupt");
-  },
-};
-
 export const CODEX_HOOK_EVENT_ORDER: readonly HookEventName[] = [
   "preModelRequest",
   "postModelRequest",

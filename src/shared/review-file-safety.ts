@@ -255,10 +255,6 @@ export function classifyReviewFileMetadata(input: {
   });
 }
 
-export function describeReviewFileSafety(safety: ReviewFileSafety): string {
-  return reviewFileSafetyMessage(safety).defaultMessage;
-}
-
 export function reviewFileSafetyMessage(safety: ReviewFileSafety) {
   const messages = REVIEW_FILE_SAFETY_MESSAGES;
   if (safety.skipReason === "binary") return messages.binary;

@@ -53,9 +53,6 @@ import type {
   RateLimitResetCreditsSummary as CodexAppServerRateLimitResetCreditsSummary,
   SandboxPolicy as CodexAppServerSandboxPolicy,
   SkillScope as CodexAppServerSkillScope,
-  ReviewStartParams as CodexAppServerReviewStartParams,
-  ReviewStartResponse as CodexAppServerReviewStartResponse,
-  ReviewTarget as CodexAppServerReviewTarget,
   ReasoningEffortOption as CodexAppServerReasoningEffortOption,
   ThreadActiveFlag as CodexAppServerThreadActiveFlag,
   ThreadGoal as CodexAppServerThreadGoal,
@@ -66,7 +63,6 @@ import type {
   ThreadSource as CodexAppServerThreadSource,
   ThreadItem as CodexAppServerThreadItem,
   ThreadTokenUsage as CodexAppServerThreadTokenUsage,
-  TokenUsageBreakdown as CodexAppServerTokenUsageBreakdown,
   TurnItemsView as CodexAppServerTurnItemsView,
   UserInput as CodexAppServerUserInput,
   ToolRequestUserInputOption as CodexAppServerUserInputOption,
@@ -205,57 +201,17 @@ export interface ReminderConfig {
   offsetMinutes: number;
 }
 
-export type OccurrenceEditScope = "this" | "this-and-future" | "all";
-
-export interface OccurrenceTimingUpdates {
-  scheduledStart?: Date;
-  scheduledEnd?: Date;
-  isAllDay?: boolean;
-  recurrence?: RecurrenceConfig | null;
-  reminders?: ReminderConfig[];
-  scheduleTimezone?: string | null;
-}
-
-export type OccurrenceActionSource = "calendar" | "page-detail" | "notification" | "api";
-
-/** Calendar projection of one scheduled Page occurrence. */
-export interface PageOccurrence extends Omit<DatabasePage, "status"> {
-  pageId: string;
-  status: WorkflowStatus | null;
-  statusName: string | null;
-  occurrenceStart: Date;
-  occurrenceEnd: Date;
-  isRecurring: boolean;
-  thisAndFutureEquivalentToAll?: boolean;
-}
-
 export interface PageOccurrenceActionInput {
   /** Stable logical identity for exact retry across transport/session loss. */
   operationId: string;
   pageId: string;
   occurrenceStart: Date;
-  source: OccurrenceActionSource;
 }
 
 export interface PageOccurrenceCompleteInput extends PageOccurrenceActionInput {
   /** Preallocated identity for the archived Page created by completion. */
   createdPageId: string;
 }
-
-export type PageOccurrenceUpdateInput = PageOccurrenceActionInput &
-  (
-    | {
-        scope: "all";
-        createdPageId?: never;
-        updates: OccurrenceTimingUpdates;
-      }
-    | {
-        scope: Exclude<OccurrenceEditScope, "all">;
-        /** Preallocated identity if this command needs to detach or split a Page. */
-        createdPageId: string;
-        updates: OccurrenceTimingUpdates;
-      }
-  );
 
 export interface PageOccurrenceCommitCursor {
   readonly storeEpoch: string;
@@ -312,16 +268,6 @@ export interface DatabasePageSummary extends Omit<DatabasePage, "description"> {
   descriptionPreview: string;
   descriptionLength: number;
   hasDescription: boolean;
-}
-
-export interface Column {
-  id: WorkflowStatus;
-  name: string;
-  cards: DatabasePage[];
-}
-
-export interface Board {
-  columns: Column[];
 }
 
 export interface BoardSummaryColumn {
@@ -382,28 +328,6 @@ export type PageCreateInput = Omit<PageInput, "tags"> & {
    */
   readonly tagOptions?: readonly PageCreateTagOptionInput[];
 };
-
-export type PageUpdateField = keyof PageInput;
-
-export type PageUpdateResult =
-  | {
-      status: "updated";
-      projectId: string;
-      pageId: string;
-      /** Present when a post-commit Board projection was available. */
-      revision?: number;
-      /** A best-effort visual projection, never the durable write receipt. */
-      summary?: DatabasePageSummary;
-      changedFields: PageUpdateField[];
-      didMutate: boolean;
-    }
-  | {
-      status: "conflict";
-      page: DatabasePage;
-    }
-  | {
-      status: "not_found";
-    };
 
 export interface PageSearchInput {
   /** Optional Project placement filter. Omit to search the readable Library. */
@@ -527,26 +451,6 @@ export interface PageSearchMetadataSnapshot {
 }
 
 export type PageCreatePlacement = "top" | "bottom" | { readonly beforePageId: string };
-
-export interface MovePageInput {
-  pageId: string;
-  fromStatus?: WorkflowStatus;
-  toStatus: WorkflowStatus;
-  // Insertion index after removing the dragged card from the target column.
-  newOrder?: number;
-  fieldPatch?: Pick<Partial<PageInput>, "priority" | "estimate">;
-  groupId?: string;
-}
-
-export interface MovePagesInput {
-  pageIds: string[];
-  fromStatus?: WorkflowStatus;
-  toStatus: WorkflowStatus;
-  // Insertion index after removing the dragged cards from the target column.
-  newOrder?: number;
-  fieldPatch?: Pick<Partial<PageInput>, "priority" | "estimate">;
-  groupId?: string;
-}
 
 export type ProjectSource = import("./project-sources").ProjectSource;
 
@@ -1472,19 +1376,6 @@ export interface WorkbenchTabUpdateInput {
   state?: unknown;
 }
 
-export interface WorkbenchTabDeleteInput {
-  tabId: string;
-  preserveEmptyLeafIds?: string[];
-  preferredActiveLeafId?: string | null;
-  preferredActiveTabId?: string | null;
-}
-
-export interface WorkbenchPanelEnsureRightLeafResult {
-  session: ProjectSession;
-  leafId: string;
-  created: boolean;
-}
-
 export interface ProjectSessionThreadLinkInput {
   sessionId: string;
   projectId: string | null;
@@ -1608,13 +1499,6 @@ export interface CodexSidebarSyncResult {
   projectlessChanged: boolean;
   materializedSessionIds: string[];
   failedThreadIds: string[];
-}
-
-export interface UploadedResourceAsset {
-  source: string;
-  name: string;
-  mimeType: string;
-  bytes: number;
 }
 
 export interface ClipboardPasteInspectionItem {
@@ -2611,11 +2495,6 @@ export interface AutomationDecision {
   sessionId: string | null;
 }
 
-export interface AutomationDecisionsInput {
-  automationId: string;
-  limit?: number;
-}
-
 export interface AutomationDecisionsResponse {
   items: AutomationDecision[];
 }
@@ -2697,25 +2576,6 @@ export interface CodexHeartbeatAutomationThreadStateChangedInput {
   collaborationMode?: CodexHeartbeatAutomationCollaborationMode | null;
 }
 
-export interface AutomationRunArchiveInput {
-  runId: string;
-  archivedAssistantMessage?: string | null;
-  archivedUserMessage?: string | null;
-  archivedReason?: string | null;
-}
-
-export interface AutomationRunDeleteInput {
-  runId: string;
-}
-
-export interface AutomationRunUnarchiveInput {
-  runId: string;
-}
-
-export interface AutomationRunMutationResponse {
-  success: boolean;
-}
-
 export type AutomationRunStatus = "IN_PROGRESS" | "PENDING_REVIEW" | "ACCEPTED" | "ARCHIVED";
 
 export interface AutomationRun {
@@ -2775,14 +2635,6 @@ export interface AutomationRunsInboxResponse {
 export interface AutomationRunReadStateInput {
   runId: string;
   readAt: number | null;
-}
-
-export interface AutomationRunMarkAllReadInput {
-  readAt: number;
-}
-
-export interface AutomationRunMarkAllReadResponse {
-  changedCount: number;
 }
 
 export interface AutomationChangedEvent {
@@ -3155,13 +3007,6 @@ export type ReviewDiffAnnotationSide = "additions" | "deletions";
 
 export type ReviewDiffCommentPositionSide = "left" | "right";
 
-export interface ReviewDiffLineRange {
-  side: ReviewDiffAnnotationSide;
-  line: number;
-  startSide?: ReviewDiffAnnotationSide;
-  startLine?: number;
-}
-
 export interface ReviewDiffCommentPosition {
   side: ReviewDiffCommentPositionSide;
   path: string;
@@ -3297,8 +3142,6 @@ export interface CodexThreadActionResult {
 }
 
 export type CodexTurnStatus = CodexAppServerTurnStatus;
-
-export type CodexTokenUsageBreakdown = CodexAppServerTokenUsageBreakdown;
 
 export type CodexThreadTokenUsage = CodexAppServerThreadTokenUsage;
 
@@ -3933,13 +3776,6 @@ export interface CodexTranscriptEntry extends CodexCommandExecutionAttachmentFie
   updatedAt: number;
 }
 
-export interface CodexThreadDetail extends CodexThreadSummary {
-  latestCollaborationMode?: CodexCollaborationModeState;
-  latestThreadSettings?: CodexConversationThreadSettings | null;
-  turns: CodexTurnSummary[];
-  transcript: CodexTranscriptEntry[];
-}
-
 export interface CodexConversationItem extends CodexTranscriptEntry {
   requestId?: CodexAppServerRequestId;
 }
@@ -4152,14 +3988,6 @@ export interface CodexBackgroundProcessRunActionInput {
   terminalSessionId: string;
 }
 
-export type ReviewDiffSourceKind =
-  | "last-turn"
-  | "unstaged"
-  | "staged"
-  | "branch"
-  | "commit"
-  | "pull-request";
-
 export type GitReviewSource = "unstaged" | "staged" | "branch" | "commit";
 
 export interface GitReviewSnapshotRequest {
@@ -4194,8 +4022,6 @@ export interface GitReviewBranchCommitsResult {
   errorMessage: string | null;
 }
 
-export type ReviewDiffFilter = "last-turn" | GitReviewSource | "pull-request";
-
 export type ReviewDiffSourceDescriptor =
   | { kind: "last-turn" }
   | { kind: "unstaged" }
@@ -4203,21 +4029,6 @@ export type ReviewDiffSourceDescriptor =
   | { kind: "branch"; baseBranch?: string | null }
   | { kind: "commit"; commitSha: string; title?: string | null }
   | { kind: "pull-request"; prNumber: number; baseBranch?: string | null };
-
-export interface ReviewPanelTabStateV1 {
-  version: 1;
-  source: ReviewDiffSourceDescriptor;
-  diffMode: "unified" | "split";
-  fileTreeOpen: boolean;
-  sidePaneWidth: number;
-  hideWhitespace: boolean;
-  wrap: boolean;
-  richPreview: boolean;
-  fullFile: boolean;
-  selectedPath: string | null;
-  filter: string;
-  expandedPaths: string[];
-}
 
 export type GitReviewFileStatus =
   | "modified"
@@ -4657,10 +4468,6 @@ export interface GitMergeBaseResult {
   errorMessage: string | null;
 }
 
-export type CodexReviewTarget = CodexAppServerReviewTarget;
-export type CodexReviewStartParams = CodexAppServerReviewStartParams;
-export type CodexReviewStartResponse = CodexAppServerReviewStartResponse;
-
 export interface GitReviewCatFileRequest {
   oid: string | null;
   path: string;
@@ -4741,10 +4548,6 @@ export interface GitApplyPatchResult {
   conflictedPaths: string[];
   errorCode: string | null;
   errorMessage: string | null;
-}
-
-export interface GitReviewCancelInput {
-  requestId: string;
 }
 
 export interface GitReviewBlameInput {
@@ -5028,14 +4831,6 @@ export interface CodexSelectedSubagentHydrateResult {
   errorMessage: string | null;
 }
 
-export type CodexConversationPatchPathSegment = string | number;
-
-export interface CodexConversationStateUpdate {
-  op: "add" | "replace" | "remove";
-  path: CodexConversationPatchPathSegment[];
-  value?: unknown;
-}
-
 export type CodexThreadStartProgressPhase =
   | "creatingWorktree"
   | "runningSetup"
@@ -5090,11 +4885,6 @@ export type CodexEvent =
       updatedAt: number;
     }
   | { type: "error"; message: string; detail?: string };
-
-export type CodexPendingThreadRequest =
-  | CodexApprovalRequest
-  | CodexUserInputRequest
-  | CodexPlanImplementationRequest;
 
 export type CodexSharedObject =
   | {

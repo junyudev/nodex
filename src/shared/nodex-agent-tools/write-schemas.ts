@@ -3,11 +3,9 @@ import { MAX_PAGE_WRITE_BODY_BYTES } from "../page-limits";
 import {
   BlockIdSchema,
   BlockLocationSchema,
-  createToolSuccessSchema,
   DataSourceIdSchema,
   DocumentAnchorSchema,
   DocumentIdSchema,
-  ETagSchema,
   JsonValueSchema,
   PropertyIdSchema,
   SiblingAnchorSchema,
@@ -63,30 +61,6 @@ export const CreateInputSchema = z.strictObject({
     })
     .optional(),
 });
-
-export const CreateDataSchema = z.strictObject({
-  resource: z.strictObject({
-    kind: z.literal("page"),
-    blockId: BlockIdSchema,
-    documentId: DocumentIdSchema,
-    location: BlockLocationSchema,
-    bodyBlockCount: z.number().int().min(0),
-    createdBodyBlockIds: z.array(BlockIdSchema).optional(),
-    etags: z
-      .strictObject({
-        title: ETagSchema,
-        body: ETagSchema,
-      })
-      .optional(),
-  }),
-  database: z
-    .strictObject({
-      databaseBlockId: BlockIdSchema,
-    })
-    .optional(),
-});
-
-export const CreateOutputSchema = createToolSuccessSchema(CreateDataSchema);
 
 export interface NewBlockDraftInput {
   readonly localId: string;
@@ -164,23 +138,6 @@ export const TransferBlocksInputSchema = z.discriminatedUnion("mode", [
     return: TransferReturnSchema.optional(),
   }),
 ]);
-
-export const TransferBlocksDataSchema = z.strictObject({
-  mode: z.enum(["move", "copy"]),
-  results: z
-    .array(
-      z.strictObject({
-        sourceBlockId: BlockIdSchema,
-        resultBlockId: BlockIdSchema,
-        location: BlockLocationSchema,
-        transformation: z.enum(["preserved", "wrapped", "promoted"]),
-      }),
-    )
-    .max(16),
-  copiedBlockIds: z.record(BlockIdSchema, BlockIdSchema).optional(),
-});
-
-export const TransferBlocksOutputSchema = createToolSuccessSchema(TransferBlocksDataSchema);
 
 export type CreateInput = z.infer<typeof CreateInputSchema>;
 export type TransferBlocksInput = z.infer<typeof TransferBlocksInputSchema>;
