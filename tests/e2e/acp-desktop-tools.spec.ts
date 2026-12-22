@@ -29,7 +29,9 @@ interface Observation {
 
 for (const scenario of ["browser", "approval", "unavailable"] as const) {
   const available = scenario !== "unavailable";
-  test(`ACP drives the shared signed Desktop Tools through a local stdio agent (${scenario})`, async () => {
+  // Nightly runs one real Agent-opened Browser tab; the other cases stay manual.
+  const tag = scenario === "browser" ? " @automatic" : "";
+  test(`ACP drives the shared signed Desktop Tools through a local stdio agent (${scenario})${tag}`, async () => {
     // oxlint-disable-next-line nodex/no-explicit-test-timeout -- One scenario runs several real Turns, a Stop and an app restart against the signed REPL.
     test.setTimeout(360_000);
     test.skip(

@@ -7,7 +7,6 @@ import {
   type BrowserSidebarTabSnapshot,
   type BrowserSidebarThemeVariant,
   type BrowserSidebarWebviewDestroyed,
-  type BrowserSidebarWebviewHostCreated,
   type BrowserSidebarWebviewHostKind,
 } from "../../../shared/browser-sidebar";
 import type { BrowserAnnotationDesignChange } from "../../../shared/browser-annotation";
@@ -16,15 +15,10 @@ import {
   APP_SHELL_BROWSER_PAINT_SURFACE_LAYER_INDEX,
   APP_SHELL_BROWSER_WEBVIEW_LAYER_INDEX,
 } from "../../lib/app-shell-layers";
-import { isBlankBrowserUrl } from "../../../shared/browser-url";
-import {
-  invokeBrowserSidebarCommand,
-  notifyBrowserWebviewHostCreated,
-} from "./browser-sidebar-commands";
+import { invokeBrowserSidebarCommand } from "./browser-sidebar-commands";
 
 export type BrowserSidebarWebviewElement = HTMLElement & {
   executeJavaScript?: (code: string, userGesture?: boolean) => Promise<unknown>;
-  getWebContentsId?: () => number;
   getTitle?: () => string;
   getURL?: () => string;
   send?: (channel: string, ...args: unknown[]) => void;
@@ -47,7 +41,6 @@ interface ManagedWebviewInput extends WebviewHostKey {
   browserStorageId?: string;
   projectId: string | null;
   hostKind: BrowserSidebarWebviewHostKind;
-  initialUrl: string;
 }
 
 interface SyncWebviewInput extends ManagedWebviewInput {
@@ -57,7 +50,6 @@ interface SyncWebviewInput extends ManagedWebviewInput {
   shouldPaint?: boolean;
   scale?: number;
   windowZoom?: number;
-  onHostCreated: (event: BrowserSidebarWebviewHostCreated) => void;
 }
 
 export interface BrowserSidebarHostPresentation {
@@ -73,6 +65,7 @@ export interface BrowserSidebarHostClaimInput extends ManagedWebviewInput {
   readonly deviceToolbarState?: BrowserSidebarTabSnapshot["deviceToolbarState"];
   readonly deviceToolbarVisible?: boolean;
   readonly faviconUrl?: string;
+  readonly initialUrl: string;
   readonly pagePersistence: "browser-use" | "durable";
   readonly presentation: BrowserSidebarHostPresentation;
   /** Whether this claim owns creating the Main-side tab route before it registers a host. */
@@ -147,8 +140,6 @@ class BrowserSidebarRendererWebviewHost implements ManagedBrowserWebviewHost {
   private readonly disposers: Array<() => void> = [];
   private readonly pendingMessages = new Map<string, unknown[]>();
   private domReady = false;
-  private notifiedMountGeneration: number | null = null;
-  private latestInput: ResolvedSyncWebviewInput | null = null;
   private scale = 1;
   private shouldPaint = true;
   private windowZoom = 1;
@@ -196,7 +187,6 @@ class BrowserSidebarRendererWebviewHost implements ManagedBrowserWebviewHost {
     this.isVisible = input.isVisible !== false;
     this.mountGeneration = input.mountGeneration;
     this.bounds = input.bounds;
-    this.latestInput = input;
     this.scale = input.scale ?? 1;
     this.shouldPaint = input.shouldPaint !== false;
     this.windowZoom = input.windowZoom ?? 1;
@@ -219,8 +209,6 @@ class BrowserSidebarRendererWebviewHost implements ManagedBrowserWebviewHost {
     this.webview.setAttribute("data-browser-sidebar-webview-host-kind", input.hostKind);
 
     this.syncContainerStyle();
-
-    queueMicrotask(() => this.notifyHostCreated(input));
   }
 
   detach(mountGeneration: number): void {
@@ -368,11 +356,9 @@ class BrowserSidebarRendererWebviewHost implements ManagedBrowserWebviewHost {
   private ensureLifecycleListeners(): void {
     if (this.disposers.length > 0) return;
 
-    const notify = () => this.notifyHostCreated();
     const ready = () => {
       this.domReady = true;
       this.flushPendingMessages();
-      this.notifyHostCreated();
     };
     const disposed = () => {
       this.disposed = true;
@@ -380,11 +366,9 @@ class BrowserSidebarRendererWebviewHost implements ManagedBrowserWebviewHost {
       this.pendingMessages.clear();
       this.container.remove();
     };
-    this.webview.addEventListener("did-attach", notify);
     this.webview.addEventListener("dom-ready", ready);
     this.webview.addEventListener("destroyed", disposed);
     this.disposers.push(
-      () => this.webview.removeEventListener("did-attach", notify),
       () => this.webview.removeEventListener("dom-ready", ready),
       () => this.webview.removeEventListener("destroyed", disposed),
     );
@@ -398,40 +382,6 @@ class BrowserSidebarRendererWebviewHost implements ManagedBrowserWebviewHost {
       this.send(channel, ...args);
       if (!this.domReady) return;
     }
-  }
-
-  private notifyHostCreated(input?: ResolvedSyncWebviewInput): void {
-    const latestInput = this.latestInput ?? input;
-    if (!latestInput) return;
-    let webContentsId: number | undefined;
-    try {
-      webContentsId = this.webview.getWebContentsId?.();
-    } catch {
-      return;
-    }
-    if (typeof webContentsId !== "number") return;
-    if (this.notifiedMountGeneration === latestInput.mountGeneration) return;
-    this.notifiedMountGeneration = latestInput.mountGeneration;
-    let title: string | undefined;
-    try {
-      title = this.webview.getTitle?.();
-    } catch {
-      title = undefined;
-    }
-    latestInput.onHostCreated({
-      browserConversationId: latestInput.browserConversationId,
-      browserViewScopeId: latestInput.browserViewScopeId,
-      browserTabId: latestInput.browserTabId,
-      browserStorageId: resolveBrowserStorageId(latestInput),
-      rendererInstanceId: latestInput.rendererInstanceId,
-      hostGeneration: latestInput.hostGeneration,
-      projectId: latestInput.projectId,
-      hostKind: latestInput.hostKind,
-      mountGeneration: latestInput.mountGeneration,
-      webContentsId,
-      initialUrl: normalizeInitialWebviewUrl(latestInput.initialUrl),
-      title,
-    });
   }
 }
 
@@ -739,16 +689,12 @@ export class BrowserSidebarRendererWebviewManager {
       browserStorageId: input.browserStorageId,
       projectId: input.projectId,
       hostKind: input.hostKind,
-      initialUrl: input.initialUrl,
       bounds: presentation.bounds,
       mountGeneration,
       isVisible: presentation.isVisible,
       shouldPaint: presentation.shouldPaint,
       scale: presentation.scale,
       windowZoom: presentation.windowZoom,
-      onHostCreated: (event) => {
-        void notifyBrowserWebviewHostCreated(event);
-      },
     });
     const presented = Boolean(
       input.hostKind === "panel" &&
@@ -834,12 +780,6 @@ export class BrowserSidebarRendererWebviewManager {
     const key = makeHostKey(request);
     const managedHost = this.hosts.get(key);
     const shouldDestroy = managedHost?.shouldDestroyForHostRequest(request) ?? false;
-    let webContentsId: number | undefined;
-    try {
-      webContentsId = managedHost?.webview.getWebContentsId?.();
-    } catch {
-      webContentsId = undefined;
-    }
     if (shouldDestroy && managedHost) {
       managedHost.dispose();
       this.hosts.delete(key);
@@ -867,7 +807,6 @@ export class BrowserSidebarRendererWebviewManager {
       reason: request.reason,
       teardownId: request.teardownId,
       disposition: shouldDestroy ? "destroyed" : "rejected",
-      webContentsId,
     });
     if (shouldDestroy) {
       this.reservedHostGenerations.delete(key);
@@ -971,10 +910,6 @@ function hostClaimPriority(input: BrowserSidebarHostClaimInput): number {
   if (input.hostKind === "retained") return 2;
   if (input.hostKind === "panel") return 1;
   return 1;
-}
-
-function normalizeInitialWebviewUrl(url: string): string {
-  return isBlankBrowserUrl(url) ? "about:blank" : url;
 }
 
 function resolveBrowserStorageId(

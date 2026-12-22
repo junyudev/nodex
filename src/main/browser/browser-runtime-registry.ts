@@ -128,6 +128,7 @@ export interface BrowserRuntimeRegistry {
   ) => BrowserAttachedGuestOwnership | null;
   readonly revokeAuthorizedAttachment: (attachToken: string) => void;
   readonly getGuestOwnership: (guestWebContentsId: number) => BrowserAttachedGuestOwnership | null;
+  readonly guestsOwnedBy: (ownerWebContentsId: number) => readonly BrowserAttachedGuestOwnership[];
   readonly markPendingTeardown: (identity: BrowserSidebarTabIdentity, pending: boolean) => void;
   readonly releaseGuest: (guestWebContentsId: number) => void;
   readonly releaseHost: (identity: BrowserSidebarTabIdentity) => void;
@@ -300,8 +301,14 @@ export function makeBrowserRuntimeRegistry(
       if (!authorization || authorization.ownerWebContentsId !== ownerWebContentsId) {
         return null;
       }
+      // Electron finishes attaching asynchronously. A newer presentation may have claimed the
+      // host meanwhile and now owns the guest; a replaced or released host owns nothing.
+      const host = hosts.get(makeBrowserSidebarTabKey(authorization));
+      if (!host || !isSamePhysicalHost(host, authorization)) return null;
       const ownership: BrowserAttachedGuestOwnership = {
         ...authorization,
+        browserStorageId: host.browserStorageId,
+        mountGeneration: host.mountGeneration,
         guestWebContentsId,
       };
       guestOwnership.set(guestWebContentsId, ownership);
@@ -314,6 +321,12 @@ export function makeBrowserRuntimeRegistry(
 
     getGuestOwnership(guestWebContentsId) {
       return guestOwnership.get(guestWebContentsId) ?? null;
+    },
+
+    guestsOwnedBy(ownerWebContentsId) {
+      return [...guestOwnership.values()].filter(
+        (guest) => guest.ownerWebContentsId === ownerWebContentsId,
+      );
     },
 
     markPendingTeardown(identity, pending) {

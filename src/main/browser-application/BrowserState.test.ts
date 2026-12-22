@@ -2,7 +2,6 @@ import { EventEmitter } from "node:events";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
 import * as FiberSet from "effect/FiberSet";
 import * as Scope from "effect/Scope";
 import { describe, expect } from "vite-plus/test";
@@ -222,13 +221,17 @@ const makeFixture = (
     };
   });
 
-const registerTab = (state: BrowserState, browserStorageId = "browser:durable") =>
+const registerTab = (
+  state: BrowserState,
+  browserStorageId = "browser:durable",
+  initialUrl = "about:blank",
+) =>
   state.handleCommand({
     type: "register-tab",
     ...identity,
     browserStorageId,
     projectId: "project-1",
-    initialUrl: "about:blank",
+    initialUrl,
     title: "Browser",
   });
 
@@ -253,19 +256,71 @@ const hostRoute = {
   mountGeneration: 2,
 } as const;
 
-const hostCreated = (state: BrowserState, ownerWebContentsId?: number) =>
-  state.handleWebviewHostCreated(
+type HostRoute = {
+  -readonly [Key in keyof typeof hostRoute]: (typeof hostRoute)[Key] extends number
+    ? number
+    : (typeof hostRoute)[Key];
+};
+
+const claimHost = (
+  state: BrowserState,
+  route: HostRoute = hostRoute,
+  hostKind: "panel" | "retained" | "background" = "panel",
+) =>
+  Effect.gen(function* () {
+    const context = { ownerWebContentsId: 7 };
+    yield* state.handleCommand(
+      {
+        type: "register-renderer-session",
+        browserViewScopeId: route.browserViewScopeId,
+        rendererInstanceId: route.rendererInstanceId,
+      },
+      context,
+    );
+    const registered = yield* state.handleCommand(
+      {
+        ...route,
+        type: "register-host",
+        hostKind,
+        pagePersistence: "durable",
+        themeVariant: "light",
+      },
+      context,
+    );
+    assert.isTrue(registered.ok);
+  });
+
+const syncHost = (
+  state: BrowserState,
+  { browserStorageId: _storage, ...route }: HostRoute = hostRoute,
+  presented = true,
+) =>
+  state.handleCommand(
     {
-      ...identity,
-      browserStorageId: "browser:durable",
-      projectId: "project-1",
+      ...route,
+      type: "sync-host",
       hostKind: "panel",
-      mountGeneration: 2,
-      webContentsId: 101,
-      initialUrl: "about:blank",
+      presented,
+      visible: presented,
+      themeVariant: "light",
     },
-    ownerWebContentsId,
+    { ownerWebContentsId: 7 },
   );
+
+const admitGuest = (state: BrowserState, route: HostRoute = hostRoute) => {
+  const admission = state.authorizeWebviewAttachment(7, route);
+  if (!admission.ok) throw new Error(`Browser guest was refused: ${admission.reason}`);
+  return admission.authorization.attachToken;
+};
+
+/** The renderer claims a panel, Electron attaches its guest, and the panel shows it. */
+const attachGuest = (state: BrowserState, guestId = 101, route: HostRoute = hostRoute) =>
+  Effect.gen(function* () {
+    yield* claimHost(state, route);
+    assert.isTrue(state.attachGuest(admitGuest(state, route), 7, guestId));
+    yield* syncHost(state, route);
+    yield* Effect.yieldNow;
+  });
 
 describe("BrowserState semantic capability", () => {
   it.effect("binds durable history to one storage identity and admits direct navigation", () =>
@@ -328,7 +383,7 @@ describe("BrowserState semantic capability", () => {
       yield* registerTab(state);
       const url = "https://new.example/";
       yield* state.handleCommand({ ...identity, type: "navigate", url });
-      yield* hostCreated(state);
+      yield* attachGuest(state);
       expect(contents.loadUrls).toEqual([url]);
       expect(contents.restoredHistory).toBeNull();
     }),
@@ -341,8 +396,7 @@ describe("BrowserState semantic capability", () => {
         throw new Error("Invalid history");
       };
       yield* registerTab(state);
-      yield* hostCreated(state);
-      yield* hostCreated(state);
+      yield* attachGuest(state);
       expect(contents.loadUrls).toEqual([savedPage.url]);
       contents.emit("did-start-navigation", { url: savedPage.url, isMainFrame: true });
       contents.emit("did-fail-load", {}, -6, "ERR_FILE_NOT_FOUND", savedPage.url, true);
@@ -368,7 +422,7 @@ describe("BrowserState semantic capability", () => {
           rejectRestore = reject;
         });
         yield* registerTab(state);
-        const attached = yield* Effect.forkChild(hostCreated(state), { startImmediately: true });
+        yield* attachGuest(state);
         if (action === "release") {
           contents.destroyed = true;
           contents.emit("destroyed");
@@ -381,7 +435,8 @@ describe("BrowserState semantic capability", () => {
             url: "https://new.example/",
           });
         rejectRestore(new Error("Late history error"));
-        expect((yield* Fiber.join(attached)).ok).toBe(action !== "release");
+        yield* Effect.yieldNow;
+        expect(readTab(state).webContentsId).toBe(action === "release" ? null : contents.id);
         expect(contents.loadUrls).toEqual(action === "navigate" ? ["https://new.example/"] : []);
         expect(readTab(state).failure).toBeUndefined();
         expect(pages.get(savedPage.browserStorageId)).toEqual(savedPage);
@@ -393,7 +448,7 @@ describe("BrowserState semantic capability", () => {
     Effect.gen(function* () {
       const { state, contents } = yield* makeFixture();
       yield* registerTab(state);
-      yield* hostCreated(state);
+      yield* attachGuest(state);
       const a = "https://first.example/";
       const b = "https://second.example/";
       const c = "https://redirect.example/";
@@ -415,21 +470,44 @@ describe("BrowserState semantic capability", () => {
     }),
   );
 
-  it.effect("authorizes a guest only for its exact Electron owner", () =>
+  it.effect("adopts a guest only for its exact Electron owner", () =>
     Effect.gen(function* () {
       const { state } = yield* makeFixture();
       yield* registerTab(state);
-      state.registerAttachedWebviewOwnership(7, 101, identity, "browser:durable");
-
-      expect(yield* hostCreated(state, 8)).toEqual({
-        ok: false,
-        message: "Browser webview does not belong to the requesting window",
-      });
+      yield* claimHost(state);
+      assert.isFalse(state.attachGuest(admitGuest(state), 8, 101));
       assert.isNull(readTab(state).webContentsId);
-      expect(yield* hostCreated(state, 7)).toMatchObject({
-        ok: true,
-        snapshot: { webContentsId: 101 },
+      assert.isTrue(state.attachGuest(admitGuest(state), 7, 101));
+      assert.strictEqual(readTab(state).webContentsId, 101);
+    }),
+  );
+
+  it.effect("makes a blank background tab live as soon as Electron attaches its guest", () =>
+    Effect.gen(function* () {
+      const { contents, events, state } = yield* makeFixture();
+      yield* registerTab(state);
+      yield* claimHost(state, hostRoute, "retained");
+      assert.isTrue(state.attachGuest(admitGuest(state), 7, contents.id));
+      yield* Effect.yieldNow;
+      expect(readTab(state)).toMatchObject({
+        webContentsId: contents.id,
+        lifecycleState: "live-detached",
+        presented: false,
       });
+      expect(contents.loadUrls).toEqual(["about:blank"]);
+      expect(events).toContainEqual({ kind: "webviewAttached", value: identity });
+    }),
+  );
+
+  it.effect("refuses a guest whose tab closed while Electron was attaching it", () =>
+    Effect.gen(function* () {
+      const { runtimeRegistry, state } = yield* makeFixture();
+      yield* registerTab(state);
+      yield* claimHost(state);
+      const attachToken = admitGuest(state);
+      yield* state.closeBrowserTab(identity);
+      assert.isFalse(state.attachGuest(attachToken, 7, 101));
+      expect(runtimeRegistry.getDiagnosticSnapshot()).toMatchObject({ guests: 0, hosts: 0 });
     }),
   );
 
@@ -534,86 +612,45 @@ describe("BrowserState semantic capability", () => {
     }),
   );
 
-  it.effect("rejects a late host-created acknowledgement from a superseded presentation", () =>
+  it.effect("gives the guest to the presentation that is current when it attaches", () =>
     Effect.gen(function* () {
-      const { runtimeRegistry, state } = yield* makeFixture();
+      const { state } = yield* makeFixture();
       yield* registerTab(state);
-      runtimeRegistry.registerRendererSession({
-        browserViewScopeId: identity.browserViewScopeId,
-        ownerWebContentsId: 7,
-        rendererInstanceId: "renderer-1",
-      });
-      expect(
-        runtimeRegistry.registerHost(7, {
-          ...identity,
-          browserStorageId: "browser:durable",
-          rendererInstanceId: "renderer-1",
-          hostGeneration: 1,
-          mountGeneration: 1,
-          hostKind: "retained",
-          pagePersistence: "durable",
-        }).ok,
-      ).toBe(true);
-      state.registerAttachedWebviewOwnership(
-        7,
-        101,
-        {
-          ...identity,
-          browserStorageId: "browser:durable",
-          rendererInstanceId: "renderer-1",
-          hostGeneration: 1,
-          mountGeneration: 1,
-        },
-        "browser:durable",
-      );
-      expect(
-        runtimeRegistry.registerHost(7, {
-          ...identity,
-          browserStorageId: "browser:durable",
-          rendererInstanceId: "renderer-1",
-          hostGeneration: 1,
-          mountGeneration: 2,
-          hostKind: "panel",
-          pagePersistence: "durable",
-        }).ok,
-      ).toBe(true);
+      yield* claimHost(state, hostRoute, "retained");
+      const attachToken = admitGuest(state);
+      yield* claimHost(state, { ...hostRoute, mountGeneration: 3 });
+      assert.isTrue(state.attachGuest(attachToken, 7, 101));
+      assert.strictEqual(readTab(state).mountGeneration, 3);
+    }),
+  );
 
-      const late = yield* state.handleWebviewHostCreated(
-        {
-          ...identity,
-          browserStorageId: "browser:durable",
-          rendererInstanceId: "renderer-1",
-          hostGeneration: 1,
-          mountGeneration: 1,
-          projectId: "project-1",
-          hostKind: "retained",
-          webContentsId: 101,
-          initialUrl: "about:blank",
-        },
-        7,
-      );
-      expect(late).toEqual({
-        ok: false,
-        message: "Browser webview does not belong to the requesting window",
-      });
-      assert.isNull(readTab(state).webContentsId);
+  it.effect("keeps a page that a new presentation claims while it is being put away", () =>
+    Effect.gen(function* () {
+      const { contents, events, state } = yield* makeFixture();
+      yield* registerTab(state);
+      yield* attachGuest(state);
+      yield* state.handleCommand({ type: "navigate", ...identity, url: "about:blank" });
+      const request = events.findLast((event) => event.kind === "destroyWebview");
+      if (request?.kind !== "destroyWebview") throw new Error("Missing teardown request");
 
-      expect(
-        yield* state.handleWebviewHostCreated(
-          {
-            ...identity,
-            browserStorageId: "browser:durable",
-            rendererInstanceId: "renderer-1",
-            hostGeneration: 1,
-            mountGeneration: 2,
-            projectId: "project-1",
-            hostKind: "panel",
-            webContentsId: 101,
-            initialUrl: "about:blank",
-          },
-          7,
-        ),
-      ).toMatchObject({ ok: true, snapshot: { mountGeneration: 2, webContentsId: 101 } });
+      yield* claimHost(state, { ...hostRoute, mountGeneration: 3 });
+      expect(readTab(state)).toMatchObject({ mountGeneration: 3, webContentsId: contents.id });
+      yield* state.handleWebviewDestroyed({ ...request.value, disposition: "rejected" });
+      assert.strictEqual(readTab(state).webContentsId, contents.id);
+    }),
+  );
+
+  it.effect("lets a page the renderer declined to destroy be put away again", () =>
+    Effect.gen(function* () {
+      const { events, runtimeRegistry, state } = yield* makeFixture();
+      yield* registerTab(state);
+      yield* attachGuest(state);
+      yield* state.handleCommand({ type: "navigate", ...identity, url: "about:blank" });
+      const request = events.findLast((event) => event.kind === "destroyWebview");
+      if (request?.kind !== "destroyWebview") throw new Error("Missing teardown request");
+      assert.isFalse(runtimeRegistry.authorizeAttachment(7, hostRoute).ok);
+      yield* state.handleWebviewDestroyed({ ...request.value, disposition: "rejected" });
+      assert.isTrue(runtimeRegistry.authorizeAttachment(7, hostRoute).ok);
     }),
   );
 
@@ -622,7 +659,7 @@ describe("BrowserState semantic capability", () => {
       const { contents, events, state } = yield* makeFixture();
       contents.url = "https://example.com";
       yield* registerTab(state);
-      yield* hostCreated(state);
+      yield* attachGuest(state);
       yield* state.handleCommand({ type: "navigate", ...identity, url: "about:blank" });
       const request = events.findLast(
         (event): event is Extract<BrowserSidebarEvent, { kind: "destroyWebview" }> =>
@@ -636,14 +673,12 @@ describe("BrowserState semantic capability", () => {
         reason: "reset",
         teardownId: "stale",
         disposition: "destroyed",
-        webContentsId: contents.id,
       });
       assert.strictEqual(readTab(state).webContentsId, contents.id);
 
       yield* state.handleWebviewDestroyed({
         ...(request satisfies BrowserSidebarDestroyWebviewRequest),
         disposition: "destroyed",
-        webContentsId: contents.id,
       });
       assert.isNull(readTab(state).webContentsId);
       assert.strictEqual(contents.listenerCount("did-start-navigation"), 0);
@@ -660,7 +695,7 @@ describe("BrowserState semantic capability", () => {
       });
       const { state } = yield* makeFixture({ contents });
       yield* registerTab(state);
-      yield* hostCreated(state);
+      yield* attachGuest(state);
 
       yield* state.handleCommand({ type: "navigate", ...identity, url: "https://example.com" });
       expect(readTab(state)).toMatchObject({ isLoading: true, isWaitingForResponse: true });
@@ -795,8 +830,7 @@ describe("BrowserState semantic capability", () => {
     Effect.gen(function* () {
       const { state } = yield* makeFixture();
       yield* registerTab(state);
-      state.registerAttachedWebviewOwnership(7, 101, identity, "browser:durable");
-      yield* hostCreated(state, 7);
+      yield* attachGuest(state);
       yield* state.handleCommand({
         type: "browser-use-upsert-tab",
         tab: {
@@ -825,7 +859,7 @@ describe("BrowserState semantic capability", () => {
       const scope = yield* Scope.fork(parent);
       const fixture = yield* makeFixture().pipe(Scope.provide(scope));
       yield* registerTab(fixture.state);
-      yield* hostCreated(fixture.state);
+      yield* attachGuest(fixture.state);
       assert.isAbove(fixture.contents.listenerCount("destroyed"), 0);
 
       yield* Scope.close(scope, Exit.void);
@@ -837,29 +871,18 @@ describe("BrowserState semantic capability", () => {
 });
 
 describe("Browser initial-load downloads", () => {
-  const attach = (initialUrl = "https://example.com/download", acknowledge = true) =>
+  const attach = (initialUrl = "https://example.com/download") =>
     Effect.gen(function* () {
       const fixture = yield* makeFixture();
       const { state, contents } = fixture;
-      yield* registerTab(state);
-      // Electron attaches before the renderer acknowledges the host and initial URL.
-      state.registerAttachedWebviewOwnership(7, contents.id, identity, "browser:durable");
-      const acknowledgeHost = state.handleWebviewHostCreated({
-        ...identity,
-        browserStorageId: "browser:durable",
-        projectId: "project-1",
-        hostKind: "panel",
-        mountGeneration: 2,
-        webContentsId: contents.id,
-        initialUrl,
-      });
-      if (acknowledge) yield* acknowledgeHost;
+      yield* registerTab(state, "browser:durable", initialUrl);
+      yield* attachGuest(state);
       contents.emit("did-start-navigation", {
         url: "https://example.com/download",
         isMainFrame: true,
         isSameDocument: false,
       });
-      return { ...fixture, acknowledgeHost };
+      return fixture;
     });
 
   for (const controlled of [false, true]) {
@@ -927,24 +950,16 @@ describe("Browser initial-load downloads", () => {
     );
   }
 
-  for (const acknowledgeBeforeCommit of [false, true]) {
-    it.effect(
-      `keeps a tab that committed a document ${acknowledgeBeforeCommit ? "after" : "before"} host acknowledgement`,
-      () =>
-        Effect.gen(function* () {
-          const { acknowledgeHost, contents, state } = yield* attach(
-            undefined,
-            acknowledgeBeforeCommit,
-          );
-          contents.url = "https://example.com/page";
-          contents.emit("did-navigate", {}, contents.url);
-          if (!acknowledgeBeforeCommit) yield* acknowledgeHost;
-          state.handleDownloadFinished(contents.id, "completed");
-          yield* Effect.yieldNow;
-          assert.isNotNull(state.getTabSnapshot(identity));
-        }),
-    );
-  }
+  it.effect("keeps a tab that committed a document", () =>
+    Effect.gen(function* () {
+      const { contents, state } = yield* attach();
+      contents.url = "https://example.com/page";
+      contents.emit("did-navigate", {}, contents.url);
+      state.handleDownloadFinished(contents.id, "completed");
+      yield* Effect.yieldNow;
+      assert.isNotNull(state.getTabSnapshot(identity));
+    }),
+  );
 
   for (const modern of [false, true]) {
     it.effect(
@@ -995,21 +1010,6 @@ describe("Browser initial-load downloads", () => {
     }),
   );
 
-  for (const initialUrl of ["https://example.com/download", "about:blank"]) {
-    it.effect(
-      `waits for the host's initial URL (${initialUrl}) before closing a completed download`,
-      () =>
-        Effect.gen(function* () {
-          const { acknowledgeHost, contents, state } = yield* attach(initialUrl, false);
-          state.handleDownloadFinished(contents.id, "completed");
-          assert.isNotNull(state.getTabSnapshot(identity));
-          yield* acknowledgeHost;
-          yield* Effect.yieldNow;
-          assert.strictEqual(state.getTabSnapshot(identity) === null, initialUrl !== "about:blank");
-        }),
-    );
-  }
-
   it.effect("discards the initial-load observation when its guest is destroyed", () =>
     Effect.gen(function* () {
       const { contents, events, state } = yield* attach();
@@ -1028,7 +1028,7 @@ describe("Browser entry-point navigation policies", () => {
     Effect.gen(function* () {
       const { state, contents } = yield* makeFixture();
       yield* registerTab(state);
-      yield* hostCreated(state);
+      yield* attachGuest(state);
       for (const url of [
         "file:///tmp/index.html",
         "data:text/html,Hello",
@@ -1058,7 +1058,7 @@ describe("Browser entry-point navigation policies", () => {
     Effect.gen(function* () {
       const { state, contents } = yield* makeFixture();
       yield* registerTab(state);
-      yield* hostCreated(state);
+      yield* attachGuest(state);
       const blocked: Array<{ url: string; resourceType: string }> = [];
       const unsubscribe = state.subscribeNavigationBlocked((event) => blocked.push(event));
       state.upsertBrowserUseTab({
@@ -1116,7 +1116,7 @@ describe("Browser entry-point navigation policies", () => {
     }),
   );
 
-  it.effect("enforces Agent policy during guest attachment before renderer acknowledgement", () =>
+  it.effect("enforces Agent policy from the moment the guest attaches", () =>
     Effect.gen(function* () {
       const { state, contents } = yield* makeFixture();
       yield* registerTab(state);
@@ -1126,7 +1126,8 @@ describe("Browser entry-point navigation policies", () => {
         captureActive: false,
         released: false,
       });
-      state.registerAttachedWebviewOwnership(42, contents.id, identity, "browser:durable");
+      yield* claimHost(state);
+      assert.isTrue(state.attachGuest(admitGuest(state), 7, contents.id));
       assert.isTrue(
         state.isRestrictedBrowserNavigation(contents.id, "file:///tmp/private", "subFrame"),
       );
@@ -1165,8 +1166,7 @@ describe("Browser entry-point navigation policies", () => {
       };
       const { state, contents, pages } = yield* makeFixture({ page });
       yield* registerTab(state);
-      state.registerAttachedWebviewOwnership(7, contents.id, identity, "browser:durable");
-      yield* hostCreated(state, 7);
+      yield* attachGuest(state);
       expect(contents.restoredHistory).toEqual(page.navigation);
       expect(pages.get("browser:durable")?.navigation.entries).toEqual(entries);
     }),
@@ -1177,8 +1177,7 @@ describe("Browser entry-point navigation policies", () => {
       const replacement = new FakeWebContents(102);
       const { state, contents } = yield* makeFixture({ replacement });
       yield* registerTab(state);
-      state.registerAttachedWebviewOwnership(7, contents.id, identity, "browser:durable");
-      yield* hostCreated(state, 7);
+      yield* attachGuest(state);
       const history = [
         { url: "https://example.com/first", title: "First" },
         { url: "https://example.com/second", title: "Second" },
@@ -1191,39 +1190,11 @@ describe("Browser entry-point navigation policies", () => {
       contents.destroyed = true;
       contents.emit("destroyed");
 
-      const context = { ownerWebContentsId: 7 };
-      yield* state.handleCommand(
-        {
-          type: "register-renderer-session",
-          browserViewScopeId: hostRoute.browserViewScopeId,
-          rendererInstanceId: hostRoute.rendererInstanceId,
-        },
-        context,
-      );
-      const route = { ...hostRoute, hostGeneration: 2, mountGeneration: 3 };
-      expect(
-        yield* state.handleCommand(
-          {
-            ...route,
-            type: "register-host",
-            hostKind: "panel",
-            pagePersistence: "durable",
-            themeVariant: "light",
-          },
-          context,
-        ),
-      ).toEqual({ ok: true });
-      state.registerAttachedWebviewOwnership(7, replacement.id, route, route.browserStorageId);
-      yield* state.handleWebviewHostCreated(
-        {
-          ...route,
-          projectId: "project-1",
-          hostKind: "panel",
-          initialUrl: history[0]!.url,
-          webContentsId: replacement.id,
-        },
-        7,
-      );
+      yield* attachGuest(state, replacement.id, {
+        ...hostRoute,
+        hostGeneration: 2,
+        mountGeneration: 3,
+      });
       expect(replacement.restoredHistory).toEqual({ currentIndex: 0, entries: history });
     }),
   );
@@ -1232,7 +1203,7 @@ describe("Browser entry-point navigation policies", () => {
     Effect.gen(function* () {
       const { state, contents } = yield* makeFixture();
       yield* registerTab(state);
-      yield* hostCreated(state);
+      yield* attachGuest(state);
       contents.url = "file:///tmp/index.html";
       expect(() =>
         state.upsertBrowserUseTab({
@@ -1246,55 +1217,11 @@ describe("Browser entry-point navigation policies", () => {
     }),
   );
 
-  it.effect("shows a page that finished loading before its tab attached", () =>
-    Effect.gen(function* () {
-      const { state, contents } = yield* makeFixture();
-      // A tab opened for an address: the guest can commit before the tab is registered.
-      state.registerAttachedWebviewOwnership(42, contents.id, identity, "browser:durable");
-      contents.url = "https://example.com/article";
-      contents.title = "Article";
-      yield* registerTab(state);
-      yield* hostCreated(state);
-      expect(readTab(state)).toMatchObject({
-        url: "https://example.com/article",
-        title: "Article",
-        isLoading: false,
-        isWaitingForResponse: false,
-      });
-    }),
-  );
-
-  it.effect("keeps a committed page and its history when the renderer acknowledges it", () =>
-    Effect.gen(function* () {
-      const { state, contents, pages } = yield* makeFixture();
-      yield* registerTab(state);
-      state.registerAttachedWebviewOwnership(7, contents.id, identity, "browser:durable");
-      contents.url = "https://example.com/article";
-      contents.title = "Article";
-      contents.historyEntries = [{ url: contents.url, title: contents.title }];
-      contents.navigationHistory.restore = async () => {
-        throw new Error("Electron cannot restore history after the first page commits");
-      };
-      contents.emit("did-navigate", { url: contents.url });
-      yield* hostCreated(state, 7);
-      expect(contents.loadUrls).toEqual([]);
-      expect(readTab(state)).toMatchObject({
-        url: contents.url,
-        title: contents.title,
-        presented: true,
-        isLoading: false,
-      });
-      expect(readTab(state).failure).toBeUndefined();
-      expect(pages.get("browser:durable")?.navigation.entries).toEqual(contents.historyEntries);
-    }),
-  );
-
   it.effect("opens popup dispositions through the opener's Browser tab request", () =>
     Effect.gen(function* () {
       const { state, contents, events, externalUrls } = yield* makeFixture();
       yield* registerTab(state);
-      state.registerAttachedWebviewOwnership(42, contents.id, identity, "browser:durable");
-      yield* hostCreated(state);
+      yield* attachGuest(state);
       for (const disposition of [
         "other",
         "background-tab",
@@ -1350,7 +1277,7 @@ describe("Browser entry-point navigation policies", () => {
     Effect.gen(function* () {
       const { state, contents, events } = yield* makeFixture();
       yield* registerTab(state);
-      yield* hostCreated(state);
+      yield* attachGuest(state);
       for (const surface of ["downloads", "history"] as const) {
         const result = yield* state.handleCommand({
           type: "navigate",
@@ -1371,7 +1298,7 @@ describe("Browser entry-point navigation policies", () => {
     Effect.gen(function* () {
       const { state, contents } = yield* makeFixture();
       yield* registerTab(state);
-      yield* hostCreated(state);
+      yield* attachGuest(state);
       yield* state.handleCommand({ type: "navigate", ...identity, url: "https://example.com/" });
       state.upsertBrowserUseTab({
         ...readTab(state),
@@ -1393,7 +1320,7 @@ describe("Browser entry-point navigation policies", () => {
       Effect.gen(function* () {
         const { state, contents, externalUrls } = yield* makeFixture();
         yield* registerTab(state);
-        yield* hostCreated(state);
+        yield* attachGuest(state);
         for (const [url, allowed] of [
           ["https://example.com/failure", true],
           ["http://localhost:3000/failure", true],
@@ -1428,43 +1355,12 @@ describe("Browser entry-point navigation policies", () => {
 const attachedBrowserFixture = (options?: Parameters<typeof makeFixture>[0]) =>
   Effect.gen(function* () {
     const fixture = yield* makeFixture(options);
-    const { state, runtimeRegistry, contents } = fixture;
-    yield* registerTab(state);
-    const route = {
-      ...identity,
-      browserStorageId: "browser:durable",
-      rendererInstanceId: "permission-renderer",
-      hostGeneration: 1,
-      mountGeneration: 2,
-    };
-    runtimeRegistry.registerRendererSession({
-      browserViewScopeId: identity.browserViewScopeId,
-      ownerWebContentsId: 7,
-      rendererInstanceId: route.rendererInstanceId,
-    });
-    const registered = runtimeRegistry.registerHost(7, {
-      ...route,
-      hostKind: "panel",
-      pagePersistence: "durable",
-    });
-    assert.isTrue(registered.ok);
-    const admission = state.authorizeWebviewAttachment(7, route);
-    if (!admission.ok) throw new Error("Permission guest admission failed");
-    state.consumeAuthorizedWebviewAttachment(admission.authorization.attachToken, 7, contents.id);
-    state.registerAttachedWebviewOwnership(7, contents.id, route, route.browserStorageId);
-    yield* state.handleWebviewHostCreated(
-      {
-        ...route,
-        projectId: "project-1",
-        hostKind: "panel",
-        webContentsId: contents.id,
-        initialUrl: "https://example.com/page",
-      },
-      7,
-    );
+    const { state, contents } = fixture;
+    yield* registerTab(state, "browser:durable", "https://example.com/page");
+    yield* attachGuest(state);
     contents.url = "https://example.com/page";
     contents.emit("did-navigate", {}, contents.url);
-    return { ...fixture, route };
+    return { ...fixture, route: hostRoute };
   });
 
 const permissionFixture = Effect.gen(function* () {
@@ -2017,7 +1913,7 @@ describe("Browser beforeunload policy", () => {
 
 it.effect("dismisses a pending dialog when its exact webview detaches", () =>
   Effect.gen(function* () {
-    const { state, contents, events, open } = yield* pageDialogFixture;
+    const { state, events, open } = yield* pageDialogFixture;
     yield* state.handleCommand({ ...identity, type: "navigate", url: "about:blank" });
     const request = events.findLast((event) => event.kind === "destroyWebview");
     if (request?.kind !== "destroyWebview") throw new Error("Missing teardown request");
@@ -2025,7 +1921,6 @@ it.effect("dismisses a pending dialog when its exact webview detaches", () =>
     yield* state.handleWebviewDestroyed({
       ...request.value,
       disposition: "destroyed",
-      webContentsId: contents.id,
     });
     assert.deepEqual(answers, [[false, ""]]);
     assert.isUndefined(readTab(state).pageDialog);

@@ -553,9 +553,7 @@ import type {
   BrowserSidebarTabIdentity,
   BrowserUsePageClosedEvent,
   BrowserUsePresentationRequest,
-  BrowserSidebarWebviewAttached,
   BrowserSidebarWebviewDestroyed,
-  BrowserSidebarWebviewHostCreated,
   BrowserUseCursorState,
 } from "./browser-sidebar";
 import type {
@@ -2042,10 +2040,6 @@ export interface IpcApi
     args: [kind: BrowserBrowsingDataKind];
     result: BrowserBrowsingDataClearResult;
   };
-  "browser-sidebar-webview-host-created": {
-    args: [event: BrowserSidebarWebviewHostCreated];
-    result: BrowserSidebarCommandResult;
-  };
   "browser-sidebar-webview-destroyed": {
     args: [event: BrowserSidebarWebviewDestroyed];
     result: BrowserSidebarCommandResult;
@@ -3407,7 +3401,6 @@ export interface IpcEvents extends DeepLinkOpenEvents {
   "browser-sidebar-open-surface": BrowserSidebarOpenSurfaceRequest;
   "browser-sidebar-context-menu-action": BrowserSidebarContextMenuActionEvent;
   "browser-sidebar-image-drag-state": BrowserSidebarImageDragStateEvent;
-  "browser-sidebar-webview-attached": BrowserSidebarWebviewAttached;
   "browser-sidebar-destroy-webview": BrowserSidebarDestroyWebviewRequest;
   "browser-downloads-state": BrowserDownloadsSnapshot;
   "browser-credential-save-candidate": BrowserCredentialSaveCandidate;

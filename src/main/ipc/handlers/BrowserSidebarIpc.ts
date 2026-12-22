@@ -14,7 +14,6 @@ import type {
   BrowserSidebarCommand,
   BrowserSidebarCommandResult,
   BrowserSidebarWebviewDestroyed,
-  BrowserSidebarWebviewHostCreated,
 } from "../../../shared/browser-sidebar";
 import type { BrowserSavedAnnotation } from "../../../shared/browser-annotation";
 import * as FiberSet from "effect/FiberSet";
@@ -24,7 +23,6 @@ import {
   BrowserSidebarLocalServerThumbnailRequestSchema,
   parseBrowserSidebarCommand,
   parseBrowserSidebarWebviewDestroyed,
-  parseBrowserSidebarWebviewHostCreated,
 } from "../../../shared/browser/browser-schemas";
 import {
   BrowserHistoryDeleteInputSchema,
@@ -345,28 +343,6 @@ export const live: Layer.Layer<
         ),
     );
     yield* ipc.handleControl(
-      "browser-sidebar-webview-host-created",
-      (event, rawEvent: BrowserSidebarWebviewHostCreated) =>
-        trusted(event, "Browser webview registration").pipe(
-          Effect.andThen(
-            parse("parse-browser-webview-registration", () =>
-              parseBrowserSidebarWebviewHostCreated(rawEvent),
-            ),
-          ),
-          Effect.tap((input) => requireViewScope(event.sender.id, input.browserViewScopeId)),
-          Effect.flatMap((input) =>
-            browser
-              .webviewHostCreated(input, event.sender.id)
-              .pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new BrowserSidebarIpcError({ operation: "register-browser-webview", cause }),
-                ),
-              ),
-          ),
-        ),
-    );
-    yield* ipc.handleControl(
       "browser-sidebar-webview-destroyed",
       (event, rawEvent: BrowserSidebarWebviewDestroyed) =>
         trusted(event, "Browser webview teardown").pipe(
@@ -609,13 +585,6 @@ export const live: Layer.Layer<
         if (event.kind === "imageDragState") {
           return sendToScope(
             "browser-sidebar-image-drag-state",
-            event.value.browserViewScopeId,
-            event.value,
-          );
-        }
-        if (event.kind === "webviewAttached") {
-          return sendToScope(
-            "browser-sidebar-webview-attached",
             event.value.browserViewScopeId,
             event.value,
           );

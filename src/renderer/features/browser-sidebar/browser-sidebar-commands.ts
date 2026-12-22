@@ -113,10 +113,6 @@ export const readBrowserLocalServerThumbnail = (
   ...args: IpcArgs<"browser-local-server-thumbnail">
 ) => invokeRendererQuery("browser-local-server-thumbnail", ...args);
 
-export const notifyBrowserWebviewHostCreated = (
-  ...args: IpcArgs<"browser-sidebar-webview-host-created">
-) => invokeRendererControl("browser-sidebar-webview-host-created", ...args);
-
 export const notifyBrowserWebviewDestroyed = (
   ...args: IpcArgs<"browser-sidebar-webview-destroyed">
 ) => invokeRendererControl("browser-sidebar-webview-destroyed", ...args);

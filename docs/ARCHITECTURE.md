@@ -600,10 +600,14 @@ causality but exposes no `dispose()` or independent lifecycle. Its Scope fences 
 commands, wakes cursor waiters, detaches CDP listeners, and releases every controlled tab;
 the state machine contains no EventEmitter, timer, or detached Promise waiter.
 
-Main owns the first navigation of each Browser guest. The renderer creates a host, and
-Main suppresses Electron’s automatic source navigation at attachment. This keeps the guest
-fresh until its authorized host registers, when the Sidebar can restore Chromium history
-or open the destination. Native main-frame commits own page state. Asynchronous failures
+Main owns each Browser guest from the moment Electron attaches it, and owns its first
+navigation. The renderer registers a host and creates its webview element. Main admits the
+attachment against that registration, suppresses Electron’s automatic source navigation, and,
+when the guest attaches, gives it to the host registration that is current then and restores
+Chromium history or opens the destination. Nothing waits for the renderer to report the
+guest: a webview element cannot name its guest before a page loads. A guest whose tab or host
+is gone by then is closed. The host’s presentation alone decides whether the page counts as
+shown. Native main-frame commits own page state. Asynchronous failures
 must still belong to the attached guest and its current navigation before they can trigger
 a fallback or surface an error. Only committed history replaces the durable page.
 

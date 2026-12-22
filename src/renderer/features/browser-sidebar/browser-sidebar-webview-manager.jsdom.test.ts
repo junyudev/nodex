@@ -3,10 +3,7 @@ import {
   BrowserSidebarRendererWebviewManager,
   type BrowserSidebarWebviewElement,
 } from "./browser-sidebar-webview-manager";
-import type {
-  BrowserSidebarWebviewDestroyed,
-  BrowserSidebarWebviewHostCreated,
-} from "../../../shared/browser-sidebar";
+import type { BrowserSidebarWebviewDestroyed } from "../../../shared/browser-sidebar";
 import { parseBrowserSidebarHostRoutePartition } from "../../../shared/browser-sidebar";
 import {
   APP_SHELL_BROWSER_PAINT_SURFACE_LAYER_INDEX,
@@ -197,19 +194,15 @@ describe("BrowserSidebarRendererWebviewManager", () => {
       ...firstIdentity,
       projectId: "alpha",
       hostKind: "background",
-      initialUrl: "https://one.example",
       bounds: null,
       mountGeneration: firstGeneration,
-      onHostCreated: () => undefined,
     });
     manager.syncWebview({
       ...secondIdentity,
       projectId: null,
       hostKind: "background",
-      initialUrl: "https://two.example",
       bounds: null,
       mountGeneration: secondGeneration,
-      onHostCreated: () => undefined,
     });
 
     const firstRoot = getManagerRoot(
@@ -247,12 +240,10 @@ describe("BrowserSidebarRendererWebviewManager", () => {
       ...identity,
       projectId: "alpha",
       hostKind: "retained",
-      initialUrl: "https://example.com",
       bounds: { height: 720, width: 1_280, x: -10_000, y: 0 },
       mountGeneration: retainedGeneration,
       isVisible: false,
       shouldPaint: true,
-      onHostCreated: () => undefined,
     });
 
     const retainedRoot = getManagerRoot(identity.browserTabId);
@@ -267,12 +258,10 @@ describe("BrowserSidebarRendererWebviewManager", () => {
       ...identity,
       projectId: "alpha",
       hostKind: "panel",
-      initialUrl: "https://example.com",
       bounds: visibleBounds,
       mountGeneration: panelGeneration,
       isVisible: true,
       shouldPaint: true,
-      onHostCreated: () => undefined,
     });
 
     const panelRoot = getManagerRoot(identity.browserTabId);
@@ -300,10 +289,8 @@ describe("BrowserSidebarRendererWebviewManager", () => {
       ...identity,
       projectId: null,
       hostKind: "panel",
-      initialUrl: "https://example.com",
       bounds: visibleBounds,
       mountGeneration,
-      onHostCreated: () => undefined,
     });
     const root = getManagerRoot();
     const webview = root?.querySelector("webview");
@@ -360,10 +347,8 @@ describe("BrowserSidebarRendererWebviewManager", () => {
       projectId: "alpha",
       browserTabId: "tab-browser",
       hostKind: "panel",
-      initialUrl: "https://example.com",
       bounds: visibleBounds,
       mountGeneration: firstGeneration,
-      onHostCreated: () => undefined,
     });
     const secondGeneration = manager.claimMountGeneration();
     manager.syncWebview({
@@ -372,10 +357,8 @@ describe("BrowserSidebarRendererWebviewManager", () => {
       projectId: "alpha",
       browserTabId: "tab-browser",
       hostKind: "panel",
-      initialUrl: "https://example.com",
       bounds: visibleBounds,
       mountGeneration: secondGeneration,
-      onHostCreated: () => undefined,
     });
 
     manager.destroyWebviewAtHostRequest(
@@ -405,12 +388,10 @@ describe("BrowserSidebarRendererWebviewManager", () => {
       projectId: "alpha",
       browserTabId: "tab-browser",
       hostKind: "panel",
-      initialUrl: "https://example.com/first",
       bounds: visibleBounds,
       mountGeneration: firstGeneration,
       isVisible: true,
       shouldPaint: true,
-      onHostCreated: () => undefined,
     });
     const root = getManagerRoot();
     const webview = root?.querySelector("webview");
@@ -425,12 +406,10 @@ describe("BrowserSidebarRendererWebviewManager", () => {
       projectId: "alpha",
       browserTabId: "tab-browser",
       hostKind: "background",
-      initialUrl: "https://example.com/second",
       bounds: null,
       mountGeneration: secondGeneration,
       isVisible: false,
       shouldPaint: false,
-      onHostCreated: () => undefined,
     });
 
     expect(getManagerRoot() === root).toBe(true);
@@ -443,12 +422,10 @@ describe("BrowserSidebarRendererWebviewManager", () => {
       projectId: "alpha",
       browserTabId: "tab-browser",
       hostKind: "panel",
-      initialUrl: "https://example.com/stale-durable-url",
       bounds: visibleBounds,
       mountGeneration: thirdGeneration,
       isVisible: true,
       shouldPaint: true,
-      onHostCreated: () => undefined,
     });
 
     expect(getManagerRoot() === root).toBe(true);
@@ -456,38 +433,6 @@ describe("BrowserSidebarRendererWebviewManager", () => {
     expect((webview as BrowserSidebarWebviewElement).getURL?.()).toBe(
       "https://example.com/navigated",
     );
-  });
-
-  test("does not call through readiness-sensitive webview methods before attach is available", () => {
-    const manager = createManager();
-    const created: BrowserSidebarWebviewHostCreated[] = [];
-
-    const mountGeneration = manager.claimMountGeneration();
-    manager.syncWebview({
-      browserConversationId: "session-1",
-      browserViewScopeId: "window-session-1",
-      projectId: "alpha",
-      browserTabId: "tab-browser",
-      hostKind: "panel",
-      initialUrl: "https://example.com",
-      bounds: visibleBounds,
-      mountGeneration,
-      onHostCreated: (event) => created.push(event),
-    });
-    const webview = getManagerRoot()?.querySelector(
-      "webview",
-    ) as BrowserSidebarWebviewElement | null;
-    if (!webview) throw new Error("Expected managed webview");
-    webview.getWebContentsId = () => {
-      throw new Error(
-        "The WebView must be attached to the DOM and the dom-ready event emitted before this method can be called.",
-      );
-    };
-
-    webview.dispatchEvent(new Event("did-attach"));
-    webview.dispatchEvent(new Event("dom-ready"));
-
-    expect(created.length).toBe(0);
   });
 
   test("destroys an explicitly closed runtime host at most once", () => {
@@ -502,10 +447,8 @@ describe("BrowserSidebarRendererWebviewManager", () => {
       ...identity,
       projectId: "alpha",
       hostKind: "panel",
-      initialUrl: "https://example.com",
       bounds: visibleBounds,
       mountGeneration,
-      onHostCreated: () => undefined,
     });
     const root = getManagerRoot();
     if (!root) throw new Error("Expected managed Browser host");
