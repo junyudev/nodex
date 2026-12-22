@@ -176,47 +176,61 @@ export function useReviewAccepted(turn: ReviewTurn | null | undefined): boolean 
   return turn ? decided.has(reviewKey(turn)) : false;
 }
 
+interface AcceptWithUndoOptions extends Pick<ScheduleAcceptOptions, "queryClient" | "fenced"> {
+  /** What the toast says was done, when the move was not named Accept. */
+  readonly confirmation?: string;
+}
+
 /**
  * Accepts a review and confirms it with an Undo that lasts the whole window, so a decision made
  * from a list or a chat can be taken back before it finishes the Page.
  */
 export function acceptReviewWithUndo(
   turn: ReviewTurn,
-  {
-    queryClient,
-    fenced = true,
-    adviceId = null,
-    confirmation,
-  }: Pick<ScheduleAcceptOptions, "queryClient" | "fenced" | "adviceId"> & {
-    /** What the toast says was done, when the move was not named Accept. */
-    readonly confirmation?: string;
-  },
+  { adviceId = null, ...options }: AcceptWithUndoOptions & Pick<ScheduleAcceptOptions, "adviceId">,
 ): void {
+  acceptReviewsWithUndo([{ turn, adviceId }], options);
+}
+
+/** Accepts reviews decided together, with one confirmation and one Undo for all of them. */
+export function acceptReviewsWithUndo(
+  reviews: readonly { readonly turn: ReviewTurn; readonly adviceId: string | null }[],
+  { queryClient, fenced = true, confirmation }: AcceptWithUndoOptions,
+): void {
+  if (reviews.length === 0) return;
   const intl = getIntl();
-  const accept = scheduleAccept(turn, {
-    queryClient,
-    fenced,
-    adviceId,
-    onSent: (result) => {
-      if (result.ok) return;
-      toast.danger(
-        intl.formatMessage({
-          id: "lib.pageAcceptUndo.acceptFailed",
-          defaultMessage: "Couldn’t accept the work",
-        }),
-      );
-    },
-  });
+  const accepts = reviews.map(({ turn, adviceId }) =>
+    scheduleAccept(turn, {
+      queryClient,
+      fenced,
+      adviceId,
+      onSent: (result) => {
+        if (result.ok) return;
+        toast.danger(
+          intl.formatMessage({
+            id: "lib.pageAcceptUndo.acceptFailed",
+            defaultMessage: "Couldn’t accept the work",
+          }),
+        );
+      },
+    }),
+  );
   const toastHandle = toast.success(
     confirmation ??
-      intl.formatMessage({ id: "lib.pageAcceptUndo.accepted", defaultMessage: "Accepted" }),
+      intl.formatMessage(
+        {
+          id: "lib.pageAcceptUndo.acceptedCount",
+          defaultMessage: "{count, plural, one {Accepted} other {Accepted #}}",
+        },
+        { count: reviews.length },
+      ),
     {
-      id: `accept-review-${reviewKey(turn)}`,
+      id: `accept-review-${reviews.map(({ turn }) => reviewKey(turn)).join(" ")}`,
       duration: ACCEPT_UNDO_WINDOW_MS,
       action: {
         label: intl.formatMessage({ id: "lib.pageAcceptUndo.undo", defaultMessage: "Undo" }),
         onClick: () => {
-          accept.undo();
+          for (const accept of accepts) accept.undo();
         },
       },
     },

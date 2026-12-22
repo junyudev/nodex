@@ -245,7 +245,7 @@ export function InboxSettingsPage() {
         footnote={intl.formatMessage({
           id: "inbox.inboxSettingsPage.withoutAskingFootnote",
           defaultMessage:
-            "Everything else waits for you; accepting and starting work always do. Activity shows each decision Nodex makes, with Undo where it can be taken back.",
+            "Everything else waits for you, and accepting work always does. Activity shows each decision Nodex makes, with Undo where it can be taken back.",
         })}
       >
         {INBOX_AUTO_HANDLES.map((kind) => (

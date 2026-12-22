@@ -10,7 +10,11 @@ all Projects and messages without a Project; each Project Inbox filters the same
 set. Captured messages remain ordinary Pages and keep today's routing, suggestion
 and dispatch rules.
 
-Rust Core owns intake provenance, Page Status, Turn episodes and versioned dispatch proposals. The Desktop Host owns
+The Inbox holds what the person asked for or has to answer. What Agents noticed while they
+worked on something else waits beside it, in [Follow-ups](#follow-ups), and never counts
+toward the Inbox.
+
+Rust Core owns intake provenance, which place a message waits in, follow-up batches, Page Status, Turn episodes and versioned dispatch proposals. The Desktop Host owns
 routing admission and validated settlement, handoff of confirmed chat work, and the Profile's Inbox
 preferences. Agent Runtime owns accepted messages, execution queues and Runs.
 The renderer owns route presentation, durable authored drafts and pending capture
@@ -41,8 +45,8 @@ intents, and selection.
   the Project's own Inbox when the scope shows that one Project alone, and the
   Library Inbox otherwise. It counts actionable intake, Turns and Problems in
   that Inbox, and shows the waiting glyph when that Inbox has a question or
-  approval Turn for the reader outside Snoozed. Each Project row shows its own
-  count, muted at zero.
+  approval Turn for the reader outside Snoozed. Follow-ups are never part of it.
+  Each Project row shows its own count, muted at zero.
 - The Library Inbox names the Project of every row that has one, since rows
   from every Project share its stream: the Project's marker and name on the
   line above a message or Turn, ahead of who sent it, and beside a Problem's
@@ -77,7 +81,7 @@ opens and closes.
 
 ## Activity
 
-Activity, the header's second tab beside Inbox, is the one timeline of everything handled or
+Activity, the last of the header's views, is the one timeline of everything handled or
 done in its scope, newest first and grouped by local calendar day. Its filters read the same
 Core projection, each with one cursor bound to the scope and filter:
 
@@ -324,8 +328,10 @@ A Page can also wait for its Owner to recover a failed or unconfirmed delivery.
 Both appear as a message. When a different eligible reason needs a Member, the
 Page appears as a Turn row.
 
-- **Inbox:** the Member's eligible rows, excluding their current deferrals.
-- **Snoozed:** the Member's deferred rows, soonest first.
+- **Inbox:** the Member's eligible rows, excluding their current deferrals and follow-ups.
+- **Follow-ups:** what Agents noticed, by [batch](#follow-ups), excluding current deferrals.
+- **Snoozed:** the Member's deferred rows from both, soonest first. Each returns to where it
+  waited.
 - **Handled on the phone:** intake Pages whose messages are no longer waiting.
   [Activity](#activity) records each routing decision.
 
@@ -397,8 +403,107 @@ where the note landed, its section or the Notes Page, with the note first. A mes
 folds away. Clearing the last message shows an `All clear` state, and beneath
 it [how the Inbox plans](#how-the-inbox-plans).
 
-Every badge counts actionable intake plus current eligible Turns in that scope.
-Answers do not inflate it. It is never an unread count.
+Every badge counts the decisions waiting in that scope: each actionable message, each Problem,
+and each chat with Turns for the reader, once however many Pages it reports on. Answers and
+follow-ups do not count. It is never an unread count.
+
+## Follow-ups
+
+Agents leave messages about things they noticed while doing other work: a flaky test, a stale
+comment, a small bug beside the one they fixed. Nobody asked for them, each is small, and
+together they would bury what the person did ask for. Follow-ups holds them apart from the
+Inbox and lays them out by what one change can finish, so the person decides a few batches
+instead of many messages.
+
+### What waits here
+
+Core decides from a message's verified source; no Agent chooses where its message lands.
+
+- A message an Agent leaves with `send_to_inbox`, or that `nodex inbox send` leaves, waits in
+  Follow-ups while it is in Triage.
+- Everything else waits in the Inbox: the person's own messages, Turns, answers, Problems,
+  Automation decisions, GitHub requests, and messages from a chat an Automation started, since
+  the person set that work up.
+- Once a decision about a follow-up needs the person again, it waits in the Inbox: a start that
+  failed or could not be confirmed, and a message a chat handed back.
+- The person can move a follow-up to the Inbox, which is remembered; marking it important moves
+  it too. Moving it back clears both. Their own messages can't be filed as follow-ups.
+
+Follow-ups send no notification and count toward no badge. The view's pill shows how many wait,
+in a quieter tone than the Inbox's. The Library's Follow-ups includes every Project; a
+Project's shows its own.
+
+### Batches
+
+A batch is a set of follow-ups that one change can finish and one review can accept. It has a
+name, a sentence saying why its messages belong together, and one advised start: a new chat, or
+a send to an existing one. It holds at most 16 messages, as many as one start delivers, and they
+may come from different Projects and chats. Each message stays its own Page that can be read,
+decided or taken out by itself. A batch lasts while it has members; undoing the decision that
+emptied it brings it back as it was.
+
+Nodex groups follow-ups in one routing decision run that crosses Projects:
+
+- It starts once five follow-ups wait to be grouped, or the oldest of them has waited a day, while
+  `Suggestions` is **Automatically** and has not stepped back; otherwise they keep waiting for
+  when it is. Messages in the Inbox that wait for their own advice never hold it back. `Group`
+  asks for it at any time while suggestions are not Off.
+- Follow-ups an earlier run left alone take part again, since a newcomer can belong with one of
+  them. A run already on its way takes no newcomers; they wait for the next.
+- It adds to batches that have room or creates new ones. It never moves, renames or removes what is
+  already in a batch, and leaves alone what the person took out of one.
+- It groups by the change, not by where a message came from, so the same kind of problem noticed by
+  different chats, at different times or in different Projects, ends up in one batch.
+- Follow-ups go stale, so it takes a quick look at whether each problem still exists. One that is
+  already fixed, or that repeats another, in a batch or not, is advised `Mark done` with the
+  evidence, such as the commit that fixed it or the message that stays.
+- What fits no batch gets advice of its own, as any message from an Agent does.
+
+The person arranges the same batches. They can move a follow-up into a batch, start a new batch,
+take one out, or ungroup a whole batch; rename a batch; and send a follow-up to the Inbox. Placing
+a follow-up in a batch, or taking it out, withdraws the advice Nodex had for it. A move to the Inbox
+keeps advice for that message alone and withdraws advice it shared with messages that stay, such as
+its batch's start. It offers `Undo`, which puts the message back in its batch; a move between
+batches is taken back by moving it again. Like every decision, an arrangement shows with the
+gesture and is taken back when Nodex refuses it.
+
+### The view
+
+Follow-ups is a list that reads from the top, without a composer: nothing is written here. It
+shows, in order:
+
+- **Each batch** in one outline: its name and size, why it belongs together, and its members, one
+  line each. Its advised start sits at the end of the name's line and says what the chat will be
+  asked on hover. `Snooze` and `Mark all done` show under the pointer, and its menu holds `Handle
+  manually`, `Add to Todo`, `Rename` and `Ungroup`. In a Project's Follow-ups, a batch that also
+  holds messages of other Projects says how many; its start includes them.
+- **Nothing left to do:** what Nodex found fixed already or reported twice, with its evidence beneath
+  each title and one button that marks all of them done.
+- **Not in a batch:** the rest, with `Group`. While Nodex groups on its own, a line says when.
+
+A row is a title, its Project, the chat that left it and when. It names no Project where that
+adds nothing: when every row shares one, or when the batch's own destination says it. Under the
+pointer the same place offers `Move to…`, `Snooze`, `Mark done` and the Page. Choosing the row
+opens the message in place with every decision its Inbox card offers.
+
+Dragging a row onto a batch adds it, onto `Not in a batch` takes it out, and onto the `New batch`
+target that appears during a drag starts one with its name ready to be written. Dragging a
+selected row takes the whole selection. A batch that cannot take all of them does not light up.
+`Move to…` offers the same places from a row or for a selection.
+
+### Starting a batch
+
+Starting a batch is one decision that starts one chat with every member, titled with the batch's
+name. It takes the messages the reader saw, as they read then: one that joined since stays in the
+batch, and one that changed since refuses the start. The chat gets the batch's prompt, each message
+as it was written, and an instruction to check that each problem still exists before changing
+anything and to report each Page by itself. Each Page keeps its Project. The start is otherwise an
+ordinary [dispatch](#dispatch).
+
+The results come back to the Inbox as [one card](#results-of-one-chat).
+
+The person can let Nodex start batches without asking, one at a time; see
+[What Nodex decides without asking](#what-nodex-decides-without-asking).
 
 ## Notes
 
@@ -592,6 +697,21 @@ asked it to handle. Execution approvals stay with the person's chosen permission
 When the reader asks, Nodex advises a Turn as it advises a message; see
 [Advice on Turns](#advice-on-turns).
 
+### Results of one chat
+
+A chat that works on several Pages, such as one started from a batch, reports them in one card
+that stands where its latest Turn does and counts once in every badge. The card names the chat
+and how many Pages are `ready` and how many `need you`. Each Page is one line:
+
+- One ready for review reads `Ready` and stays closed; choosing it shows its report and its own
+  `Accept`, `Reply` and Snooze.
+- One that needs words, such as a question or a blocked report, is open and says whose move it
+  is. A question or approval the chat asks once is shown once, whichever Pages it covers.
+
+`Accept <count>` accepts every ready Page behind one Undo, and `Open chat` opens the chat. A Page
+accepted by itself leaves the card, and the last one left reads as an ordinary Turn. The card's
+checkbox selects all of its Turns.
+
 Reply sends the person's unchanged words to the Page's active chat through the
 durable person-dispatch outbox. Its single pending question is answered directly
 when the reply is a valid choice or custom answer. No active chat, ambiguity,
@@ -649,7 +769,8 @@ Each suggestion spends the usage of the Agent Nodex runs on, so only a send asks
 one on its own. The `Suggestions` preference chooses when they run:
 
 - **Automatically**, the default: each message gets advice once, when it is
-  sent or its rewrite in the stream is saved.
+  sent or its rewrite in the stream is saved. [Follow-ups](#batches) wait to be
+  grouped instead.
 - **When I ask:** a message gets advice only when the user asks with `Suggest`,
   `Suggest again`, `Retry`, or `Suggest together`.
 - **Off:** nothing suggests, and the Inbox offers no way to ask.
@@ -677,10 +798,10 @@ from Activity, or removing another member of its group leaves it with no
 advice until the user asks. Undoing a decision restores the suggestion it
 decided.
 
-Main gathers messages waiting for automatic advice in batches of up to eight,
+Main gathers messages waiting for automatic advice into requests of up to eight,
 waiting briefly so a burst of messages can be considered together. One request
 never mixes Inboxes. Explicit grouped requests retain all selected members, up
-to sixteen, rather than being split by the automatic batch size. Each request
+to sixteen, rather than being split by that size. Each request
 and response is fenced by its identity; an old success or failure cannot
 replace a newer request.
 
@@ -710,7 +831,7 @@ Nodex reads each message whole: its body as Nodex Markdown, as the
 user wrote it, with its Library images attached as images in the order they
 appear, each marked in the text where it sits. An image that cannot be read is
 marked as unavailable rather than dropped silently. One request reads at most
-20 images: automatic batches stop short of that, a single message with more
+20 images: automatic requests stop short of that, a single message with more
 fails with that reason, and a selection with more is refused. It also receives
 eligible routing candidates: Projects with their source directories, and
 relevant chat previews.
@@ -1077,6 +1198,12 @@ Each kind of decision waits for the reader unless they let Nodex make it, under
   whoever sent the message.
 - **Answer chats waiting on me:** the reply or answer Nodex advised for a chat waiting on
   the reader, as [Advice on Turns](#advice-on-turns) describes.
+- **Start batches of follow-ups:** the start advised for a batch Nodex grouped, oldest first and
+  one at a time. The next waits until the person has accepted or otherwise settled everything the
+  last one delivered. It starts only while the Agent it runs on has usage to spare, meaning every
+  usage window it reports is well ahead of its time; an Agent that reports none never qualifies.
+  A batch the person made is not started this way. When a batch's members change first, its start is
+  offered again for the members it has then. The batch says that Nodex will start it.
 
 Accepting work, starting ready work, settling a chat, Snooze, plans and scheduled runs
 always wait for the reader. Core checks the kind, its conditions and the reader's current choice when it
@@ -1263,14 +1390,17 @@ gutters stay reserved. The bar's actions are icon buttons:
   can confirm as it reads, as described in [Tidying up](#tidying-up).
 - **Clear selection**
 
+In Follow-ups the bar leads with `Move to…`, which puts the selection in a batch, a new batch or
+the Inbox, and offers no `Suggest together` or `Tell Nodex`.
+
 A selection with Turns offers only what applies to every row in it: Suggest, Tell Nodex,
 Snooze and Confirm, and `Settle chats` when every row is a reply or failed Turn. Grouped
 suggestions and dispatches accept at most 16 messages.
 
 ## Tidying up
 
-Nodex's mark sits in every Inbox composer, beside `Add photos`, while suggestions are not
-Off. It reads `<count> ready` when the Inbox's advice holds moves the reader can confirm as
+Tidying up covers the Inbox alone; [Follow-ups](#follow-ups) are grouped instead. Nodex's mark
+sits in every Inbox composer, beside `Add photos`, while suggestions are not Off. It reads `<count> ready` when the Inbox's advice holds moves the reader can confirm as
 they stand, and is the mark alone otherwise. It never floats over the stream, and it does not
 count rows Nodex has not advised: a Turn waits there with its own `Suggest`.
 
@@ -1314,7 +1444,8 @@ their six seconds last. Chats already started and replies already sent stay wher
 
 ## Agent and command-line drop-in
 
-The Agent and command-line Inbox interfaces append messages for triage. Only
+The Agent and command-line Inbox interfaces append messages for triage. They
+wait in [Follow-ups](#follow-ups), except those from a chat an Automation started. Only
 the person can request a start when sending from an Inbox composer. Inbox
 messages are ordinary Pages and retain the Profile's full content access,
 including for parent, child and background Agents and planning interactions.
@@ -1341,9 +1472,10 @@ creates a second message, and does not count against the Agent budget again.
 
 An Agent acting for the reader can also go through their Inbox when asked, with the
 `inbox_read` and `inbox_decide` application tools or `nodex inbox list` and
-`nodex inbox decide`. They read the rows the reader sees, with each row's advice and the
-fence a decision needs, and take the same decisions the Inbox offers, through the same
-checks, Activity facts and Undo; Activity names the chat that decided. An Agent decides
+`nodex inbox decide`. They read the rows the reader sees, Follow-ups with their batches
+included, with each row's advice and the fence a decision needs, and take the same decisions
+the Inbox offers, arranging and starting batches among them, through the same checks, Activity
+facts and Undo; Activity names the chat that decided. An Agent decides
 only what the person asked it to, never accepts work unless told to, and cannot change
 what Nodex may decide without asking. [Agent Interface Behavior](agent-interface-behavior.md)
 and the [CLI](../CLI.md) describe both.
@@ -1351,7 +1483,7 @@ and the [CLI](../CLI.md) describe both.
 ## Follow-ups in the chat that raised them
 
 A message an Agent sends is that chat's follow-up. Its source chat stays a
-first-class destination: the chat can see what it left in the Inbox and what
+first-class destination: the chat can see what it left for the person and what
 became of it, and the person can hand it back without leaving the chat.
 
 - Core reads a chat's follow-ups from the messages whose verified source is that
@@ -1373,7 +1505,7 @@ became of it, and the person can hand it back without leaving the chat.
   handle the follow-up it left. Forking confirms with a notice that opens the new
   chat, and the fork starts with the follow-up's Page in its right panel, as a
   chat the Inbox starts does, unless `Settings → Inbox` turned that off.
-- In the Inbox, a waiting message from an Agent keeps its source chat at hand.
+- In Follow-ups and the Inbox, a waiting message from an Agent keeps its source chat at hand.
   Its menu offers `Send back to “<chat>”` and `Fork “<chat>”`, less whichever
   its open suggestion already proposes for that chat, and the dispatch editor
   starts `Send to chat` at that chat and offers `Fork chat`. Nodex's advice
@@ -1415,8 +1547,8 @@ became of it, and the person can hand it back without leaving the chat.
   message with a request to start its work now, in the Inbox's Project, or,
   from the Library Inbox, wherever Nodex chooses. A reply is always just sent.
 - The Inbox header offers:
-  - the `Inbox`, `Snoozed` and `Activity` views, as pills with their glyphs like a
-    Database's views, the Inbox showing its count;
+  - the `Inbox`, `Follow-ups`, `Snoozed` and `Activity` views, as pills with their glyphs
+    like a Database's views, the first two showing their counts;
   - `Open Inbox as a Database` in the Library Inbox, or `Open Database` in a
     Project's Inbox, then `Open Notes` beside it: the two places a decided
     message goes, todos to the Database and notes to Notes. `Open Notes` is always

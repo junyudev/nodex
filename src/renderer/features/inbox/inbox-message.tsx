@@ -6,6 +6,7 @@ import {
   type InboxEntryKind,
   type InboxItem,
   type InboxPageStatus,
+  type InboxPlace,
 } from "../../../shared/inbox";
 import {
   AutomationMoreIcon,
@@ -17,8 +18,10 @@ import {
   ForkIcon,
   ImportantFilledIcon,
   ImportantIcon,
+  InboxIcon,
   NoteIcon,
   PageIcon,
+  QueuedFollowUpIcon,
   RefreshIcon,
   SendToChatIcon,
   TagsIcon,
@@ -70,6 +73,8 @@ export interface InboxMessageMenuHandlers {
   readonly onHold: (hold: InboxHold) => void;
   readonly onSetKind: (kind: InboxEntryKind) => void;
   readonly onSetImportant: (important: boolean) => void;
+  /** Moves what an Agent noticed into the Inbox, or back to Follow-ups. */
+  readonly onPlace: (place: InboxPlace) => void;
   readonly onDelete: () => void;
 }
 
@@ -97,6 +102,9 @@ export function InboxMessageMenu({
   const canMarkDone = item.waiting && !rowOffers.done;
   const sourceChatOffers =
     sourceChat && handlers.onReturnToSource ? inboxSourceChatOffers(item) : [];
+  // Only what an Agent noticed has two places to wait in.
+  const otherPlace: InboxPlace | null =
+    item.place === "follow_ups" ? "inbox" : item.movedToInbox ? "follow_ups" : null;
   const hasHandlingActions =
     !rowOffers.handleManually ||
     sourceChatOffers.length > 0 ||
@@ -206,6 +214,28 @@ export function InboxMessageMenu({
               })}
         </NodexDropdownItem>
       ) : null}
+      {otherPlace ? (
+        <NodexDropdownItem
+          leftSlot={
+            otherPlace === "inbox" ? (
+              <InboxIcon className="icon-xs" />
+            ) : (
+              <QueuedFollowUpIcon className="icon-xs" />
+            )
+          }
+          onSelect={() => handlers.onPlace(otherPlace)}
+        >
+          {otherPlace === "inbox"
+            ? intl.formatMessage({
+                id: "inbox.inboxMessage.moveToInbox",
+                defaultMessage: "Move to Inbox",
+              })
+            : intl.formatMessage({
+                id: "inbox.inboxMessage.returnToFollowUps",
+                defaultMessage: "Return to Follow-ups",
+              })}
+        </NodexDropdownItem>
+      ) : null}
       {/* What kind of thought it is only steers suggestions, so it is corrected here, not shown. */}
       <NodexDropdownSummarySubmenuItem
         label={intl.formatMessage({ id: "inbox.inboxMessage.kind", defaultMessage: "Kind" })}
@@ -259,6 +289,76 @@ function InboxPageStatusMark({ status }: { readonly status: InboxPageStatus }) {
       </span>
     </NodexTooltip>
   );
+}
+
+/** Whether a message names its sender: the reader's own needs no introduction. */
+const namesSender = (item: InboxItem) => item.source.kind !== "user";
+
+/** Who sent a message, when that is not the reader, and the way to where it came from. */
+export function InboxMessageSender({
+  item,
+  onOpenChat,
+  onOpenAutomation,
+}: {
+  readonly item: InboxItem;
+  readonly onOpenChat: (sessionId: string) => void;
+  /** Opens the automation a waiting run came from. */
+  readonly onOpenAutomation?: (automationId: string) => void;
+}) {
+  const intl = useIntl();
+  const routeLink = useRoutedWebLink();
+  return item.source.kind === "nodex" ? (
+    <NodexAuthor />
+  ) : item.source.kind === "github" ? (
+    <a
+      href={item.source.url}
+      {...routeLink({ url: item.source.url, initiator: "inbox_github_sender" })}
+      className="inline-flex min-w-0 items-center gap-1 hover:text-token-foreground"
+    >
+      <WebsiteGitHubIcon className="icon-2xs shrink-0" />
+      <span className="truncate">
+        {item.source.repository} #{item.source.number} · @{item.source.actorLogin}
+      </span>
+    </a>
+  ) : item.source.kind === "agent" ? (
+    <button
+      type="button"
+      disabled={!item.source.sessionId}
+      onClick={() =>
+        item.source.kind === "agent" && item.source.sessionId && onOpenChat(item.source.sessionId)
+      }
+      className="cursor-interaction min-w-0 truncate hover:text-token-foreground disabled:cursor-default disabled:hover:text-token-description-foreground"
+    >
+      {intl.formatMessage(
+        { id: "inbox.inboxMessage.fromSource", defaultMessage: "From {source}" },
+        { source: item.source.label },
+      )}
+    </button>
+  ) : item.source.kind === "automation" ? (
+    <button
+      type="button"
+      disabled={!onOpenAutomation}
+      onClick={() =>
+        item.source.kind === "automation" && onOpenAutomation?.(item.source.automationId)
+      }
+      className="cursor-interaction flex min-w-0 items-center gap-1 hover:text-token-foreground disabled:cursor-default disabled:hover:text-token-description-foreground"
+    >
+      <AutomationsIcon className="icon-2xs shrink-0" />
+      <span className="min-w-0 truncate">
+        {intl.formatMessage(
+          { id: "inbox.inboxMessage.fromSource", defaultMessage: "From {source}" },
+          { source: item.source.label },
+        )}
+      </span>
+    </button>
+  ) : item.source.kind === "command_line" ? (
+    <span className="min-w-0 truncate">
+      {intl.formatMessage(
+        { id: "inbox.inboxMessage.fromSource", defaultMessage: "From {source}" },
+        { source: item.source.label },
+      )}
+    </span>
+  ) : null;
 }
 
 /**
@@ -321,8 +421,8 @@ export function InboxMessage({
   readonly actions: React.ReactNode;
 }) {
   const intl = useIntl();
-  const routeLink = useRoutedWebLink();
   const fromUser = item.source.kind === "user";
+  const sender = namesSender(item);
   // A message that was set aside says so while it waits again, so its age is no surprise.
   const now = new Date(useInboxClock());
   const backFromSnooze = item.waiting
@@ -412,61 +512,6 @@ export function InboxMessage({
     </span>
   );
 
-  // Who sent it, when that is not the reader.
-  const sender =
-    item.source.kind === "nodex" ? (
-      <NodexAuthor />
-    ) : item.source.kind === "github" ? (
-      <a
-        href={item.source.url}
-        {...routeLink({ url: item.source.url, initiator: "inbox_github_sender" })}
-        className="inline-flex min-w-0 items-center gap-1 hover:text-token-foreground"
-      >
-        <WebsiteGitHubIcon className="icon-2xs shrink-0" />
-        <span className="truncate">
-          {item.source.repository} #{item.source.number} · @{item.source.actorLogin}
-        </span>
-      </a>
-    ) : item.source.kind === "agent" ? (
-      <button
-        type="button"
-        disabled={!item.source.sessionId}
-        onClick={() =>
-          item.source.kind === "agent" && item.source.sessionId && onOpenChat(item.source.sessionId)
-        }
-        className="cursor-interaction min-w-0 truncate hover:text-token-foreground disabled:cursor-default disabled:hover:text-token-description-foreground"
-      >
-        {intl.formatMessage(
-          { id: "inbox.inboxMessage.fromSource", defaultMessage: "From {source}" },
-          { source: item.source.label },
-        )}
-      </button>
-    ) : item.source.kind === "automation" ? (
-      <button
-        type="button"
-        disabled={!onOpenAutomation}
-        onClick={() =>
-          item.source.kind === "automation" && onOpenAutomation?.(item.source.automationId)
-        }
-        className="cursor-interaction flex min-w-0 items-center gap-1 hover:text-token-foreground disabled:cursor-default disabled:hover:text-token-description-foreground"
-      >
-        <AutomationsIcon className="icon-2xs shrink-0" />
-        <span className="min-w-0 truncate">
-          {intl.formatMessage(
-            { id: "inbox.inboxMessage.fromSource", defaultMessage: "From {source}" },
-            { source: item.source.label },
-          )}
-        </span>
-      </button>
-    ) : item.source.kind === "command_line" ? (
-      <span className="min-w-0 truncate">
-        {intl.formatMessage(
-          { id: "inbox.inboxMessage.fromSource", defaultMessage: "From {source}" },
-          { source: item.source.label },
-        )}
-      </span>
-    ) : null;
-
   return (
     <article
       data-testid="inbox-message"
@@ -517,7 +562,13 @@ export function InboxMessage({
         >
           {project}
           {project && sender ? <span aria-hidden="true">·</span> : null}
-          {sender}
+          {sender ? (
+            <InboxMessageSender
+              item={item}
+              onOpenChat={onOpenChat}
+              onOpenAutomation={onOpenAutomation}
+            />
+          ) : null}
         </div>
       ) : null}
       <div

@@ -21,15 +21,19 @@ import {
   readInboxSettings,
   readInboxSummary,
   readInboxWindow,
-  readInboxSnoozeWindow,
   readInboxActivity,
   updateInboxSettings,
 } from "@/lib/inbox-runtime";
 import { useShowPagesInChat, type ShowPagesInChatInput } from "@/lib/page-chat-actions";
 import { queryKeys } from "@/lib/query-keys";
-import { presentInboxItems, useInboxIntents } from "./inbox-intents";
+import { presentInboxItems, useInboxIntents, type InboxWaitingFilter } from "./inbox-intents";
 
-const INBOX_WINDOW_SIZE = 50;
+/** A follow-up is one line, and batches read best with all of them in view. */
+const WINDOW_SIZE: Readonly<Record<InboxWaitingFilter, number>> = {
+  inbox: 50,
+  follow_ups: 100,
+  snoozed: 50,
+};
 const ACTIVITY_WINDOW_SIZE = 50;
 
 export const invalidateInbox = (queryClient: QueryClient) =>
@@ -117,23 +121,21 @@ export function useUpdateInboxSettings() {
   });
 }
 
-/**
- * Newest-first Core windows of what still needs the user, as their own gestures leave it; each
- * further page reaches older.
- */
-export function useInboxStream(scope: InboxScope) {
+/** Core windows of one place messages wait in; each further page reaches the ones after it. */
+function useInboxWindow(scope: InboxScope, filter: InboxWaitingFilter, enabled: boolean) {
   const query = useInfiniteQuery({
-    queryKey: queryKeys.inbox.window(inboxScopeKey(scope)),
+    queryKey: queryKeys.inbox.window(inboxScopeKey(scope), filter),
     queryFn: ({ pageParam }) =>
-      readInboxWindow({ scope, after: pageParam, first: INBOX_WINDOW_SIZE }),
+      readInboxWindow({ scope, filter, after: pageParam, first: WINDOW_SIZE[filter] }),
     initialPageParam: null as string | null,
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
     staleTime: 2_000,
+    enabled,
   });
   const intents = useInboxIntents();
   const items = useMemo<readonly InboxItem[]>(
-    () => presentInboxItems(query.data, intents, { scope, snoozed: false }),
-    [intents, query.data, scope],
+    () => presentInboxItems(query.data, intents, { scope, filter }),
+    [filter, intents, query.data, scope],
   );
   return {
     items,
@@ -148,35 +150,16 @@ export function useInboxStream(scope: InboxScope) {
   };
 }
 
-/**
- * What was set aside, read while Snoozed shows: timed messages soonest first, then someday. Each
- * further page reaches messages that come back later.
- */
-export function useInboxSnooze(scope: InboxScope, enabled: boolean) {
-  const query = useInfiniteQuery({
-    queryKey: queryKeys.inbox.snoozed(inboxScopeKey(scope)),
-    queryFn: ({ pageParam }) =>
-      readInboxSnoozeWindow({ scope, after: pageParam, first: INBOX_WINDOW_SIZE }),
-    initialPageParam: null as string | null,
-    getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
-    staleTime: 2_000,
-    enabled,
-  });
-  const intents = useInboxIntents();
-  const items = useMemo<readonly InboxItem[]>(
-    () => presentInboxItems(query.data, intents, { scope, snoozed: true }),
-    [intents, query.data, scope],
-  );
-  return {
-    items,
-    error: query.error,
-    retry: query.refetch,
-    isPending: query.isPending,
-    hasNextPage: query.hasNextPage,
-    isFetchingNextPage: query.isFetchingNextPage,
-    fetchNextPage: query.fetchNextPage,
-  };
-}
+/** What still needs the user, newest first. */
+export const useInboxStream = (scope: InboxScope) => useInboxWindow(scope, "inbox", true);
+
+/** What Agents noticed, read while Follow-ups shows. Core never splits a batch between pages. */
+export const useInboxFollowUps = (scope: InboxScope, enabled: boolean) =>
+  useInboxWindow(scope, "follow_ups", enabled);
+
+/** What was set aside, read while Snoozed shows, soonest first. */
+export const useInboxSnooze = (scope: InboxScope, enabled: boolean) =>
+  useInboxWindow(scope, "snoozed", enabled);
 
 /**
  * Newest-first Core windows of one Activity filter, read while Activity shows. Each further page

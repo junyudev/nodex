@@ -197,7 +197,7 @@ source has been projected.
 
 ## Follow-ups
 
-Follow-ups lists the Inbox messages the chat's Agents left with `send_to_inbox`,
+Follow-ups lists the messages the chat's Agents left with `send_to_inbox`,
 from Core's read of messages whose source is this chat: those still waiting for
 a decision first, then the rest, newest first within each, five at a time with
 Show more. It is omitted until the chat has sent one. The count beside the title

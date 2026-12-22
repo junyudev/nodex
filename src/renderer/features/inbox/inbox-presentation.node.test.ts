@@ -1,5 +1,5 @@
 import { describe, expect, it, test } from "vite-plus/test";
-import type { InboxItem, InboxProposal } from "../../../shared/inbox";
+import type { InboxBatch, InboxItem, InboxProposal } from "../../../shared/inbox";
 import type { InboxSuggestionPolicy } from "../../../shared/inbox-suggestion-policy";
 import {
   activityDecisionSessionId,
@@ -28,6 +28,8 @@ import {
   inboxConfirmableMoves,
   inboxUnadvisedRows,
 } from "./inbox-tidy";
+import { followUpSections, groupableFollowUps } from "./follow-ups-model";
+import { inboxStreamRows } from "./inbox-turn-groups";
 import { getIntl } from "@/lib/i18n";
 import {
   describeBackFromSnooze,
@@ -57,6 +59,9 @@ describe("inbox presentation", () => {
     replyToPageId: null,
     kind: null,
     important: false,
+    place: "inbox",
+    movedToInbox: false,
+    batch: null,
     waiting: true,
     suggestionState: "settled",
     suggestionError: null,
@@ -1090,6 +1095,9 @@ describe("tidy moves", () => {
     replyToPageId: null,
     kind: null,
     important: false,
+    place: "inbox",
+    movedToInbox: false,
+    batch: null,
     waiting: true,
     suggestionState: "settled",
     suggestionError: null,
@@ -1271,5 +1279,82 @@ describe("tidy moves", () => {
         turn("advisedTurn", "reply", { type: "accept" }),
       ]).map((item) => item.pageId),
     ).toEqual(["fresh", "outdated", "turn"]);
+  });
+
+  test("one chat's Turns read as one row, and a question it repeats is one line", () => {
+    const own = { ...base, pageId: "own" };
+    const review = turn("review", "review", null);
+    const reply = turn("elsewhere", "reply", null).turn!;
+    const elsewhere: InboxItem = {
+      ...turn("elsewhere", "reply", null),
+      turn: { ...reply, active_chat: { ...reply.active_chat!, session_id: "other" } },
+    };
+    const asked = (pageId: string) => ({ ...turn(pageId, "question", null), body: "Which one?" });
+    const rows = inboxStreamRows([review, asked("first"), own, elsewhere, asked("second")]);
+    expect(rows.map(({ kind, item }) => [kind, item.pageId])).toEqual([
+      ["row", "own"],
+      ["row", "elsewhere"],
+      ["group", "second"],
+    ]);
+    const group = rows.flatMap((row) => (row.kind === "group" ? [row.group] : []))[0]!;
+    expect(group.lines.map((line) => line.items.map((item) => item.pageId))).toEqual([
+      ["review"],
+      ["first", "second"],
+    ]);
+    expect(group.reviews.map((item) => item.pageId)).toEqual(["review"]);
+  });
+
+  test("follow-ups lay out as batches, what needs nothing more, and the rest", () => {
+    const batch: InboxBatch = {
+      batchId: "batch",
+      name: "Editor keymap",
+      origin: "agent",
+      action: { type: "new_chat", projectId: null, prompt: "Fix them", agent: null, additions: [] },
+      rationale: null,
+      producedBy: null,
+      targetProjectName: null,
+      chat: null,
+      members: ["a", "b", "away"].map((pageId) => ({ pageId, contentHash: "hash" })),
+    };
+    const start = (pageId: string) => {
+      const item = suggested(pageId, batch.action, {
+        pageIds: ["a", "b", "away"],
+        batchId: "batch",
+      });
+      return { ...item, place: "follow_ups" as const, batch };
+    };
+    const waiting = (pageId: string, minute: number): InboxItem => ({
+      ...base,
+      pageId,
+      place: "follow_ups",
+      basis: { pageId, contentHash: "hash" },
+      submittedAt: `2026-12-10T10:0${minute}:00.000Z`,
+      suggestionState: "waiting",
+    });
+    const sections = followUpSections([
+      start("a"),
+      suggested("fixed", { type: "mark_done" }),
+      waiting("late", 2),
+      start("b"),
+      waiting("early", 1),
+      { ...waiting("asking", 3), suggestionState: "pending" },
+    ]);
+    // The batch speaks for its members: a start offered for all of them is not each row's own.
+    expect(sections.batches).toMatchObject([
+      {
+        items: [
+          { pageId: "a", proposal: null },
+          { pageId: "b", proposal: null },
+        ],
+        elsewhere: 1,
+        startsItself: true,
+      },
+    ]);
+    expect(sections.finished.map((item) => item.pageId)).toEqual(["fixed"]);
+    expect(sections.loose.map((item) => item.pageId)).toEqual(["late", "early", "asking"]);
+    expect(groupableFollowUps(sections).map(({ pageId }) => pageId)).toEqual(["early", "late"]);
+    const lone = { batches: [], loose: [waiting("only", 1)] };
+    expect(groupableFollowUps(lone)).toEqual([]);
+    expect(groupableFollowUps({ ...lone, batches: sections.batches })).toHaveLength(1);
   });
 });

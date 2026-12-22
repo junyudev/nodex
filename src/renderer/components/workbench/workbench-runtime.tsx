@@ -4639,7 +4639,7 @@ export function WorkbenchRuntime({
       requestInboxEntryOpen({
         pageId: entry.pageId,
         scope: inboxScope,
-        view: entry.rowKind === "turn" || entry.waiting ? "inbox" : "activity",
+        view: entry.rowKind === "turn" || entry.waiting ? entry.place : "activity",
       });
       await openInboxScope(inboxScope, false);
       workbenchWindow.focusLanding.request(inboxEntryFocusTarget(inboxScope, entry.pageId), focus);

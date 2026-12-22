@@ -707,6 +707,16 @@ suggestion grouping two related messages, a suggestion that failed, and a messag
 that opens with a Library image before its text. It uses Core operations without starting
 an Agent: `vp run dev --home "$HOME/repo/nodex/runs.local/inbox-suggestion-spend" --seed inbox/suggestion-spend`.
 
+`inbox/follow-ups` seeds Follow-ups with two batches that several chats' messages share, one
+message that is fixed already, one that repeats another and some in no batch. Its Inbox holds one
+message of the person's own and the results of a chat that finished a batch: three Pages ready
+for review and one that is blocked.
+`tests/e2e` does not drive it; use it to review the view, the results card and dragging:
+
+```bash
+vp run dev --home "$HOME/repo/nodex/runs.local/inbox-follow-ups" --seed inbox/follow-ups
+```
+
 `agents/fleet` starts a live fleet for [Aerial view](product-specs/aerial-view-behavior.md).
 Use a fresh development home.
 

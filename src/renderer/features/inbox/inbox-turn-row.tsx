@@ -55,6 +55,7 @@ export function InboxTurnRow({
   selected = false,
   highlighted = false,
   selectionActive = false,
+  embedded = false,
   suggestionsOffered = false,
   onToggleSelected,
   onOpenPage,
@@ -72,6 +73,8 @@ export function InboxTurnRow({
   readonly highlighted?: boolean;
   /** While any row is selected, every row shows its checkbox. */
   readonly selectionActive?: boolean;
+  /** Inside a chat's results, whose card already names the work, frames it and opens the chat. */
+  readonly embedded?: boolean;
   /** Whether Nodex can be asked for advice here. */
   readonly suggestionsOffered?: boolean;
   readonly onToggleSelected?: () => void;
@@ -237,6 +240,296 @@ export function InboxTurnRow({
   );
   const otherOptions = data.options.filter((option) => option !== advisedOption);
 
+  const content = (
+    <>
+      <div
+        className={cn(
+          "flex flex-col gap-1 px-3",
+          embedded ? "pb-1" : "border-b border-token-border py-2",
+        )}
+      >
+        {/* A narrow card moves its state below the title rather than cutting the title short. */}
+        {embedded ? null : (
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5">
+            <button
+              type="button"
+              className="cursor-interaction min-w-0 flex-[1_1_10rem] truncate text-left text-sm font-medium decoration-token-description-foreground underline-offset-2 hover:underline"
+              onClick={onOpenPage}
+            >
+              {item.title}
+            </button>
+            <PageTurnChip
+              turn={data.turn}
+              holder={{ you: true, name: intl.formatMessage(READER) }}
+            />
+          </div>
+        )}
+        <div className="min-w-0 text-sm">
+          <TurnBody body={item.body} markdown={!exactQuestion} />
+        </div>
+      </div>
+      {strip ? (
+        <div
+          className={cn(
+            "px-3 py-2.5",
+            embedded ? "border-t border-token-border/60" : "border-b border-token-border",
+          )}
+        >
+          {strip}
+        </div>
+      ) : null}
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2">
+        {problem ? (
+          <p role="status" className="min-w-0 flex-[1_1_12rem] text-xs text-danger">
+            {problem}
+          </p>
+        ) : null}
+        <div className="ml-auto flex min-h-6 flex-wrap items-center justify-end gap-1.5">
+          <InboxIconActions>
+            {suggestIcon}
+            {snoozeIcon}
+            {settleIcon}
+            {reason === "review" && data.pull_request_url ? (
+              <InboxIconAction
+                label={intl.formatMessage({
+                  id: "inbox.inboxTurnRow.openPR",
+                  defaultMessage: "Open PR",
+                })}
+                icon={OpenExternalIcon}
+                {...routeLink({
+                  url: data.pull_request_url,
+                  initiator: "inbox_review_pull_request",
+                })}
+              />
+            ) : null}
+            {openChatAsIcon && !embedded ? (
+              <InboxIconAction
+                label={intl.formatMessage({
+                  id: "inbox.inboxTurnRow.openChat",
+                  defaultMessage: "Open chat",
+                })}
+                icon={ChatIcon}
+                onClick={onOpenChat}
+              />
+            ) : null}
+          </InboxIconActions>
+          {replyable && data.active_chat ? (
+            <NodexButton
+              size="xs"
+              variant="outline"
+              className="gap-1.5"
+              onClick={() =>
+                onReply(advisedOption === null ? (advisedReply ?? undefined) : undefined)
+              }
+            >
+              <Reply className="icon-xs shrink-0" />
+              <FormattedMessage id="inbox.inboxTurnRow.reply" defaultMessage="Reply" />
+            </NodexButton>
+          ) : null}
+          {/* A chat that finished without reporting can still be the end of the work. */}
+          {reason === "reply" && decision?.type !== "accept" ? (
+            <NodexButton
+              size="xs"
+              variant="outline"
+              disabled={pending}
+              onClick={() => decide({ type: "accept" }, false)}
+            >
+              <FormattedMessage id="inbox.inboxTurnRow.markDone" defaultMessage="Mark done" />
+            </NodexButton>
+          ) : null}
+          {reason !== "ready_to_start" && !openChatAsIcon && !embedded ? (
+            <NodexButton
+              size="xs"
+              variant={reason === "review" ? "outline" : "primary"}
+              className="gap-1.5"
+              onClick={onOpenChat}
+            >
+              {reason === "review" ? <ChatIcon className="icon-xs shrink-0" /> : null}
+              <FormattedMessage id="inbox.inboxTurnRow.openChat" defaultMessage="Open chat" />
+            </NodexButton>
+          ) : null}
+          {reason === "question" ? (
+            <>
+              {otherOptions
+                .slice(0, advisedOption ? 3 : 4)
+                .map((label) => optionButton(label, false))}
+              {otherOptions.length > (advisedOption ? 3 : 4) ? (
+                <NodexDropdownMenu
+                  align="end"
+                  triggerButton={
+                    <NodexButton size="xs" variant="ghost" disabled={pending}>
+                      <FormattedMessage id="inbox.inboxTurnRow.more" defaultMessage="More…" />
+                    </NodexButton>
+                  }
+                >
+                  {otherOptions.slice(advisedOption ? 3 : 4).map((label) => (
+                    <NodexDropdownItem
+                      key={label}
+                      onSelect={() => decide({ type: "reply", body: label }, false)}
+                    >
+                      {label}
+                    </NodexDropdownItem>
+                  ))}
+                </NodexDropdownMenu>
+              ) : null}
+            </>
+          ) : null}
+          {reason === "review" && decision?.type !== "accept" ? (
+            <NodexButton
+              size="xs"
+              variant={hasDecision ? "outline" : "primary"}
+              disabled={pending}
+              onClick={() => decide({ type: "accept" }, false)}
+            >
+              <FormattedMessage id="inbox.inboxTurnRow.accept" defaultMessage="Accept" />
+            </NodexButton>
+          ) : null}
+          {reason === "ready_to_start" && (decision?.type !== "start" || !hostAvailable) ? (
+            <NodexButton
+              size="xs"
+              variant={hasDecision ? "outline" : "primary"}
+              disabled={pending || !hostAvailable}
+              onClick={() => decide({ type: "start" }, false)}
+            >
+              {hostAvailable
+                ? intl.formatMessage({
+                    id: "inbox.inboxTurnRow.start",
+                    defaultMessage: "Start",
+                  })
+                : intl.formatMessage(SPACE_ACTION_REASON_MESSAGES.remoteAgent)}
+            </NodexButton>
+          ) : null}
+          {/* The advised move ends the row, where every row keeps its recommended step. */}
+          {advisedOption !== null ? optionButton(advisedOption, true) : null}
+          {decision?.type === "reply" && advisedOption === null ? (
+            <Decision
+              label={
+                reason === "question"
+                  ? intl.formatMessage({
+                      id: "inbox.inboxTurnRow.sendAnswer",
+                      defaultMessage: "Send answer",
+                    })
+                  : intl.formatMessage({
+                      id: "inbox.inboxTurnRow.sendReply",
+                      defaultMessage: "Send reply",
+                    })
+              }
+              target={null}
+              icon={SendIcon}
+              why={why}
+              disabledReason={
+                !data.active_chat
+                  ? intl.formatMessage({
+                      id: "inbox.inboxTurnRow.noActiveChatCanReceive",
+                      defaultMessage: "No active chat can receive a reply.",
+                    })
+                  : undefined
+              }
+              onClick={() => decide(decision, true)}
+            />
+          ) : null}
+          {decision?.type === "start" && reason === "ready_to_start" && hostAvailable ? (
+            <Decision
+              label={intl.formatMessage({
+                id: "inbox.inboxTurnRow.start",
+                defaultMessage: "Start",
+              })}
+              target={null}
+              icon={NewChatIcon}
+              why={why}
+              onClick={() => decide(decision, true)}
+            />
+          ) : null}
+          {decision?.type === "accept" ? (
+            <Decision
+              label={
+                reason === "review"
+                  ? intl.formatMessage({
+                      id: "inbox.inboxTurnRow.accept",
+                      defaultMessage: "Accept",
+                    })
+                  : intl.formatMessage({
+                      id: "inbox.inboxTurnRow.markDone",
+                      defaultMessage: "Mark done",
+                    })
+              }
+              target={null}
+              icon={CheckmarkIcon}
+              why={why}
+              onClick={() => decide(decision, true)}
+            />
+          ) : null}
+          {decision?.type === "settle" && settleable ? (
+            <Decision
+              label={settleChat}
+              target={null}
+              icon={CheckmarkIcon}
+              why={why}
+              onClick={() => decide(decision, true)}
+            />
+          ) : null}
+          {decision?.type === "snooze" ? (
+            <Decision
+              label={intl.formatMessage({
+                id: "inbox.inboxPresentation.snooze",
+                defaultMessage: "Snooze",
+              })}
+              target={intl.formatMessage(
+                { id: "inbox.inboxPresentation.snoozeAt", defaultMessage: "Snooze · {time}" },
+                { time: formatInboxSnoozeTime(decision.until, new Date(nowMs)) },
+              )}
+              icon={ClockIcon}
+              why={why}
+              disabledReason={
+                snoozeTimePassed
+                  ? intl.formatMessage({
+                      id: "inbox.inboxTriage.thatTimeHasPassedChoose",
+                      defaultMessage: "That time has passed. Choose another.",
+                    })
+                  : undefined
+              }
+              menu={
+                <SnoozeMenu
+                  label={intl.formatMessage({
+                    id: "inbox.inboxTriage.chooseAnotherTime",
+                    defaultMessage: "Choose another time",
+                  })}
+                  current={snoozeTimePassed ? undefined : decision.until}
+                  onChoose={(until) => decide({ type: "snooze", until }, false)}
+                  trigger={
+                    <NodexButton
+                      size="xs"
+                      variant="primary"
+                      aria-label={intl.formatMessage({
+                        id: "inbox.inboxTriage.chooseAnotherTime",
+                        defaultMessage: "Choose another time",
+                      })}
+                      className="rounded-s-none px-1.5"
+                    >
+                      <CompactChevronDownIcon className="icon-2xs shrink-0" />
+                    </NodexButton>
+                  }
+                />
+              }
+              onClick={() => decide(decision, true)}
+            />
+          ) : null}
+          {adviceFailed && onSuggest ? (
+            <SolidIconAction
+              label={intl.formatMessage({
+                id: "inbox.inboxTriage.retry",
+                defaultMessage: "Retry",
+              })}
+              icon={RefreshIcon}
+              onClick={onSuggest}
+            />
+          ) : null}
+        </div>
+      </div>
+    </>
+  );
+  if (embedded) return <div data-inbox-turn={reason}>{content}</div>;
+
   return (
     <div className="group/message flex flex-col items-start gap-1">
       {backFromSnooze ? (
@@ -289,274 +582,7 @@ export function InboxTurnRow({
               : highlighted && "outline-2 -outline-offset-1 outline-token-focus-border/40",
           )}
         >
-          <div className="flex flex-col gap-1 border-b border-token-border px-3 py-2">
-            {/* A narrow card moves its state below the title rather than cutting the title short. */}
-            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5">
-              <button
-                type="button"
-                className="cursor-interaction min-w-0 flex-[1_1_10rem] truncate text-left text-sm font-medium decoration-token-description-foreground underline-offset-2 hover:underline"
-                onClick={onOpenPage}
-              >
-                {item.title}
-              </button>
-              <PageTurnChip
-                turn={data.turn}
-                holder={{ you: true, name: intl.formatMessage(READER) }}
-              />
-            </div>
-            <div className="min-w-0 text-sm">
-              <TurnBody body={item.body} markdown={!exactQuestion} />
-            </div>
-          </div>
-          {strip ? <div className="border-b border-token-border px-3 py-2.5">{strip}</div> : null}
-          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2">
-            {problem ? (
-              <p role="status" className="min-w-0 flex-[1_1_12rem] text-xs text-danger">
-                {problem}
-              </p>
-            ) : null}
-            <div className="ml-auto flex min-h-6 flex-wrap items-center justify-end gap-1.5">
-              <InboxIconActions>
-                {suggestIcon}
-                {snoozeIcon}
-                {settleIcon}
-                {reason === "review" && data.pull_request_url ? (
-                  <InboxIconAction
-                    label={intl.formatMessage({
-                      id: "inbox.inboxTurnRow.openPR",
-                      defaultMessage: "Open PR",
-                    })}
-                    icon={OpenExternalIcon}
-                    {...routeLink({
-                      url: data.pull_request_url,
-                      initiator: "inbox_review_pull_request",
-                    })}
-                  />
-                ) : null}
-                {openChatAsIcon ? (
-                  <InboxIconAction
-                    label={intl.formatMessage({
-                      id: "inbox.inboxTurnRow.openChat",
-                      defaultMessage: "Open chat",
-                    })}
-                    icon={ChatIcon}
-                    onClick={onOpenChat}
-                  />
-                ) : null}
-              </InboxIconActions>
-              {replyable && data.active_chat ? (
-                <NodexButton
-                  size="xs"
-                  variant="outline"
-                  className="gap-1.5"
-                  onClick={() =>
-                    onReply(advisedOption === null ? (advisedReply ?? undefined) : undefined)
-                  }
-                >
-                  <Reply className="icon-xs shrink-0" />
-                  <FormattedMessage id="inbox.inboxTurnRow.reply" defaultMessage="Reply" />
-                </NodexButton>
-              ) : null}
-              {/* A chat that finished without reporting can still be the end of the work. */}
-              {reason === "reply" && decision?.type !== "accept" ? (
-                <NodexButton
-                  size="xs"
-                  variant="outline"
-                  disabled={pending}
-                  onClick={() => decide({ type: "accept" }, false)}
-                >
-                  <FormattedMessage id="inbox.inboxTurnRow.markDone" defaultMessage="Mark done" />
-                </NodexButton>
-              ) : null}
-              {reason !== "ready_to_start" && !openChatAsIcon ? (
-                <NodexButton
-                  size="xs"
-                  variant={reason === "review" ? "outline" : "primary"}
-                  className="gap-1.5"
-                  onClick={onOpenChat}
-                >
-                  {reason === "review" ? <ChatIcon className="icon-xs shrink-0" /> : null}
-                  <FormattedMessage id="inbox.inboxTurnRow.openChat" defaultMessage="Open chat" />
-                </NodexButton>
-              ) : null}
-              {reason === "question" ? (
-                <>
-                  {otherOptions
-                    .slice(0, advisedOption ? 3 : 4)
-                    .map((label) => optionButton(label, false))}
-                  {otherOptions.length > (advisedOption ? 3 : 4) ? (
-                    <NodexDropdownMenu
-                      align="end"
-                      triggerButton={
-                        <NodexButton size="xs" variant="ghost" disabled={pending}>
-                          <FormattedMessage id="inbox.inboxTurnRow.more" defaultMessage="More…" />
-                        </NodexButton>
-                      }
-                    >
-                      {otherOptions.slice(advisedOption ? 3 : 4).map((label) => (
-                        <NodexDropdownItem
-                          key={label}
-                          onSelect={() => decide({ type: "reply", body: label }, false)}
-                        >
-                          {label}
-                        </NodexDropdownItem>
-                      ))}
-                    </NodexDropdownMenu>
-                  ) : null}
-                </>
-              ) : null}
-              {reason === "review" && decision?.type !== "accept" ? (
-                <NodexButton
-                  size="xs"
-                  variant={hasDecision ? "outline" : "primary"}
-                  disabled={pending}
-                  onClick={() => decide({ type: "accept" }, false)}
-                >
-                  <FormattedMessage id="inbox.inboxTurnRow.accept" defaultMessage="Accept" />
-                </NodexButton>
-              ) : null}
-              {reason === "ready_to_start" && (decision?.type !== "start" || !hostAvailable) ? (
-                <NodexButton
-                  size="xs"
-                  variant={hasDecision ? "outline" : "primary"}
-                  disabled={pending || !hostAvailable}
-                  onClick={() => decide({ type: "start" }, false)}
-                >
-                  {hostAvailable
-                    ? intl.formatMessage({
-                        id: "inbox.inboxTurnRow.start",
-                        defaultMessage: "Start",
-                      })
-                    : intl.formatMessage(SPACE_ACTION_REASON_MESSAGES.remoteAgent)}
-                </NodexButton>
-              ) : null}
-              {/* The advised move ends the row, where every row keeps its recommended step. */}
-              {advisedOption !== null ? optionButton(advisedOption, true) : null}
-              {decision?.type === "reply" && advisedOption === null ? (
-                <Decision
-                  label={
-                    reason === "question"
-                      ? intl.formatMessage({
-                          id: "inbox.inboxTurnRow.sendAnswer",
-                          defaultMessage: "Send answer",
-                        })
-                      : intl.formatMessage({
-                          id: "inbox.inboxTurnRow.sendReply",
-                          defaultMessage: "Send reply",
-                        })
-                  }
-                  target={null}
-                  icon={SendIcon}
-                  why={why}
-                  disabledReason={
-                    !data.active_chat
-                      ? intl.formatMessage({
-                          id: "inbox.inboxTurnRow.noActiveChatCanReceive",
-                          defaultMessage: "No active chat can receive a reply.",
-                        })
-                      : undefined
-                  }
-                  onClick={() => decide(decision, true)}
-                />
-              ) : null}
-              {decision?.type === "start" && reason === "ready_to_start" && hostAvailable ? (
-                <Decision
-                  label={intl.formatMessage({
-                    id: "inbox.inboxTurnRow.start",
-                    defaultMessage: "Start",
-                  })}
-                  target={null}
-                  icon={NewChatIcon}
-                  why={why}
-                  onClick={() => decide(decision, true)}
-                />
-              ) : null}
-              {decision?.type === "accept" ? (
-                <Decision
-                  label={
-                    reason === "review"
-                      ? intl.formatMessage({
-                          id: "inbox.inboxTurnRow.accept",
-                          defaultMessage: "Accept",
-                        })
-                      : intl.formatMessage({
-                          id: "inbox.inboxTurnRow.markDone",
-                          defaultMessage: "Mark done",
-                        })
-                  }
-                  target={null}
-                  icon={CheckmarkIcon}
-                  why={why}
-                  onClick={() => decide(decision, true)}
-                />
-              ) : null}
-              {decision?.type === "settle" && settleable ? (
-                <Decision
-                  label={settleChat}
-                  target={null}
-                  icon={CheckmarkIcon}
-                  why={why}
-                  onClick={() => decide(decision, true)}
-                />
-              ) : null}
-              {decision?.type === "snooze" ? (
-                <Decision
-                  label={intl.formatMessage({
-                    id: "inbox.inboxPresentation.snooze",
-                    defaultMessage: "Snooze",
-                  })}
-                  target={intl.formatMessage(
-                    { id: "inbox.inboxPresentation.snoozeAt", defaultMessage: "Snooze · {time}" },
-                    { time: formatInboxSnoozeTime(decision.until, new Date(nowMs)) },
-                  )}
-                  icon={ClockIcon}
-                  why={why}
-                  disabledReason={
-                    snoozeTimePassed
-                      ? intl.formatMessage({
-                          id: "inbox.inboxTriage.thatTimeHasPassedChoose",
-                          defaultMessage: "That time has passed. Choose another.",
-                        })
-                      : undefined
-                  }
-                  menu={
-                    <SnoozeMenu
-                      label={intl.formatMessage({
-                        id: "inbox.inboxTriage.chooseAnotherTime",
-                        defaultMessage: "Choose another time",
-                      })}
-                      current={snoozeTimePassed ? undefined : decision.until}
-                      onChoose={(until) => decide({ type: "snooze", until }, false)}
-                      trigger={
-                        <NodexButton
-                          size="xs"
-                          variant="primary"
-                          aria-label={intl.formatMessage({
-                            id: "inbox.inboxTriage.chooseAnotherTime",
-                            defaultMessage: "Choose another time",
-                          })}
-                          className="rounded-s-none px-1.5"
-                        >
-                          <CompactChevronDownIcon className="icon-2xs shrink-0" />
-                        </NodexButton>
-                      }
-                    />
-                  }
-                  onClick={() => decide(decision, true)}
-                />
-              ) : null}
-              {adviceFailed && onSuggest ? (
-                <SolidIconAction
-                  label={intl.formatMessage({
-                    id: "inbox.inboxTriage.retry",
-                    defaultMessage: "Retry",
-                  })}
-                  icon={RefreshIcon}
-                  onClick={onSuggest}
-                />
-              ) : null}
-            </div>
-          </div>
+          {content}
         </article>
       </div>
     </div>

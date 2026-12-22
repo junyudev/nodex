@@ -13,6 +13,8 @@ import type {
   InboxEditInput,
   InboxEnsureNotesInput,
   InboxEnsureNotesResult,
+  InboxArrangeFollowUpsInput,
+  InboxRenameBatchInput,
   InboxPageIdsInput,
   InboxProposalInput,
   InboxSendInput,
@@ -60,6 +62,8 @@ type InboxCommandChannel =
   | "inbox:return"
   | "inbox:set-kind"
   | "inbox:set-important"
+  | "inbox:arrange-follow-ups"
+  | "inbox:rename-batch"
   | "inbox:request-tidy"
   | "inbox:decide-turn"
   | "inbox:request-suggestion"
@@ -81,6 +85,11 @@ const markDoneCommand = inboxCommand("inbox.mark-done", "inbox:mark-done");
 const returnMessagesCommand = inboxCommand("inbox.return", "inbox:return");
 const setKindCommand = inboxCommand("inbox.set-kind", "inbox:set-kind");
 const setImportantCommand = inboxCommand("inbox.set-important", "inbox:set-important");
+const arrangeFollowUpsCommand = inboxCommand(
+  "inbox.arrange-follow-ups",
+  "inbox:arrange-follow-ups",
+);
+const renameBatchCommand = inboxCommand("inbox.rename-batch", "inbox:rename-batch");
 const requestTidyCommand = inboxCommand("inbox.request-tidy", "inbox:request-tidy");
 const decideTurnCommand = inboxCommand("inbox.decide-turn", "inbox:decide-turn");
 const requestSuggestionCommand = inboxCommand(
@@ -113,8 +122,6 @@ export const readInboxWindow = (input: InboxStreamInput) =>
   invokeRendererQuery("inbox:window", input);
 export const readSessionFollowUps = (input: SessionFollowUpsInput) =>
   invokeRendererQuery("inbox:session-follow-ups", input);
-export const readInboxSnoozeWindow = (input: Omit<InboxStreamInput, "filter">) =>
-  readInboxWindow({ ...input, filter: "snoozed" });
 export const sendInboxMessage = (input: InboxSendInput) =>
   invokeLocalCommitCommand(sendCommand, input);
 export const editInboxMessage = (input: InboxEditInput) =>
@@ -139,6 +146,10 @@ export const setInboxEntryKind = (input: InboxSetKindInput) =>
   invokeLocalCommitCommand(setKindCommand, input);
 export const setInboxEntryImportant = (input: InboxSetImportantInput) =>
   invokeLocalCommitCommand(setImportantCommand, input);
+export const arrangeInboxFollowUps = (input: InboxArrangeFollowUpsInput) =>
+  invokeLocalCommitCommand(arrangeFollowUpsCommand, input);
+export const renameInboxBatch = (input: InboxRenameBatchInput) =>
+  invokeLocalCommitCommand(renameBatchCommand, input);
 export async function requestInboxTidy(input: InboxTidyInput): Promise<InboxTidyResult> {
   const { value } = await invokeLocalCommitCommand(requestTidyCommand, input);
   return value;
