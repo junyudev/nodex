@@ -183,12 +183,18 @@ Space's computer works with stays at its foot.
   refused decision needs a new one, and a delivery that may have arrived is opened to check, never
   sent again from the phone. A chat opened before its host starts it says so and follows the Run
   once it starts.
-- The history control switches between the Inbox, `Snoozed` and handled messages. It shows how many
-  of the Member's message and Turn rows are set aside in the chosen Inbox. Handled
+- The history control switches between the Inbox, `Follow-ups`, `Snoozed` and handled messages. It
+  shows how many follow-ups wait and how many of the Member's message and Turn rows are set aside
+  in the chosen Inbox. Handled
   shows intake Pages whose messages no longer wait for routing or recovery. `Snoozed` shows each return time,
   soonest first. Open a message there to return it, change the time, keep it, mark it done
   or dispatch it. A message that returns shows when it was set aside. A Later suggestion
   includes a time. When that time has passed, the Member can confirm with a new one.
+- `Follow-ups` shows [what Agents noticed](./inbox-behavior.md#follow-ups) by batch. A batch's
+  heading names it, says why its messages belong together and starts all of them in one chat. When
+  its messages changed since the phone read them, the start is refused and the phone shows the batch
+  as it stands. A message there opens and is decided like any other. Arranging batches stays on the
+  desktop.
 
 The stream contains four distinct row kinds: intake, Turn, answer and Problem.
 Only intake offers Keep, Later, Delete, Important, advice and reviewed routing.

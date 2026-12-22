@@ -45,7 +45,13 @@ export const mobileAgentChoice = (
 });
 
 const projectAction = (
-  { action, assignedAgent, targetProjectName, chat }: InboxProposal,
+  {
+    action,
+    assignedAgent,
+    targetProjectName,
+    chat,
+  }: Pick<InboxProposal, "action" | "targetProjectName" | "chat"> &
+    Partial<Pick<InboxProposal, "assignedAgent">>,
   item: InboxItem,
 ): InboxProposalAction | null => {
   switch (action.type) {
@@ -195,7 +201,10 @@ export const projectInboxEntry = (item: InboxItem): InboxEntry => {
       rowKind: "answer",
       chatSessionId: item.source.kind === "nodex" ? item.source.subjectSessionId : null,
     };
-  const proposalAction = item.proposal ? projectAction(item.proposal, item) : null;
+  // A batch is started from the batch, so its members carry none of its advice.
+  const own = item.batch ? null : item.proposal;
+  const proposalAction = own ? projectAction(own, item) : null;
+  const batchAction = item.batch ? projectAction(item.batch, item) : null;
   return {
     ...base,
     rowKind: "intake",
@@ -204,22 +213,39 @@ export const projectInboxEntry = (item: InboxItem): InboxEntry => {
     waiting: item.waiting,
     kind: item.kind ?? item.proposal?.kind ?? null,
     status: item.pageStatus?.id ?? null,
-    suggestion: { state: item.suggestionState, error: item.suggestionError },
+    suggestion: {
+      // A follow-up waits for enough others to group with; nothing is looking at it yet.
+      state:
+        item.place === "follow_ups" && item.suggestionState === "waiting"
+          ? "none"
+          : item.suggestionState,
+      error: item.suggestionError,
+    },
     proposal:
-      item.proposal && proposalAction
+      own && proposalAction
         ? {
-            proposalId: item.proposal.proposalId,
-            revision: item.proposal.revision,
-            state: item.proposal.state,
-            outdated: item.proposal.outdated,
-            summary: item.proposal.summary,
-            rationale: item.proposal.rationale,
-            origin: item.proposal.origin,
-            producedBy: item.proposal.producedBy,
+            proposalId: own.proposalId,
+            revision: own.revision,
+            state: own.state,
+            outdated: own.outdated,
+            summary: own.summary,
+            rationale: own.rationale,
+            origin: own.origin,
+            producedBy: own.producedBy,
             action: proposalAction,
-            failureMessage: item.proposal.failureMessage,
-            failureKind: item.proposal.failureKind,
-            retryable: item.proposal.state === "failed" && inboxDispatchRetryable(item.proposal),
+            failureMessage: own.failureMessage,
+            failureKind: own.failureKind,
+            retryable: own.state === "failed" && inboxDispatchRetryable(own),
+          }
+        : null,
+    batch:
+      item.batch && batchAction
+        ? {
+            id: item.batch.batchId,
+            name: item.batch.name,
+            rationale: item.batch.rationale,
+            pageIds: item.batch.members.map((member) => member.pageId),
+            action: batchAction,
           }
         : null,
     chatSessionId: item.proposal?.chat?.sessionId ?? null,
@@ -337,7 +363,11 @@ export const makeMobileInbox = Effect.fn("MobileInbox.make")(function* (
     lane.withPermits(1)(
       Effect.gen(function* () {
         const decision = input.decision;
-        if (decision.type !== "accept" && decision.type !== "start_chat")
+        if (
+          decision.type !== "accept" &&
+          decision.type !== "start_chat" &&
+          decision.type !== "start_batch"
+        )
           return yield* Effect.fail(invalid("This decision cannot start a dispatch."));
         const fingerprint = platform.contentFingerprint(
           Buffer.from(
@@ -350,13 +380,15 @@ export const makeMobileInbox = Effect.fn("MobileInbox.make")(function* (
                     decision.keptSkillNames?.toSorted(),
                     decision.snoozedUntil,
                   ]
-                : [
-                    decision.projectId,
-                    decision.prompt,
-                    decision.agent?.providerInstanceId,
-                    decision.agent?.model,
-                    decision.agent?.reasoningEffort ?? null,
-                  ],
+                : decision.type === "start_batch"
+                  ? [decision.batchId, decision.pageIds.toSorted()]
+                  : [
+                      decision.projectId,
+                      decision.prompt,
+                      decision.agent?.providerInstanceId,
+                      decision.agent?.model,
+                      decision.agent?.reasoningEffort ?? null,
+                    ],
             ]),
           ),
         );
@@ -420,16 +452,32 @@ export const makeMobileInbox = Effect.fn("MobileInbox.make")(function* (
               .pipe(refused);
             frozen = { ...draft, operationId, sessionId };
           } else {
-            const action = {
-              ...inboxNewChatAction(decision.projectId, decision.prompt ?? item.body),
-              agent: decision.agent ? mobileAgentChoice(decision.agent) : null,
-            };
+            const batch = decision.type === "start_batch" ? item.batch : null;
+            if (
+              decision.type === "start_batch" &&
+              (batch?.batchId !== decision.batchId ||
+                batch.members.length !== decision.pageIds.length ||
+                batch.members.some(({ pageId }) => !decision.pageIds.includes(pageId)))
+            )
+              return yield* Effect.fail(
+                rpcError("rejected", "This batch changed. Look at it again before starting it."),
+              );
+            const basis = batch ? batch.members : [item.basis];
+            const action =
+              decision.type === "start_batch"
+                ? batch?.action
+                : {
+                    ...inboxNewChatAction(decision.projectId, decision.prompt ?? item.body),
+                    agent: decision.agent ? mobileAgentChoice(decision.agent) : null,
+                  };
+            if (!action)
+              return yield* Effect.fail(unavailable("The decision could not be prepared."));
             const draft = yield* inbox
               .prepareConfirmation({
                 kind: "direct",
                 storeEpoch,
-                pageIds: [item.pageId],
-                basis: [item.basis],
+                pageIds: basis.map(({ pageId }) => pageId),
+                basis,
                 action,
               })
               .pipe(refused);
@@ -534,6 +582,7 @@ export const makeMobileInbox = Effect.fn("MobileInbox.make")(function* (
       switch (decision.type) {
         case "accept":
         case "start_chat":
+        case "start_batch":
           return yield* confirm(input, operationId);
         case "snooze":
           if (row?.rowKind === "turn" && row.turn) {
@@ -617,6 +666,7 @@ export const makeMobileInbox = Effect.fn("MobileInbox.make")(function* (
           items: result.items.map(projectInboxEntry),
           nextCursor: result.nextCursor,
           snoozedCount: summary.snoozedCount,
+          followUpCount: summary.followUpsCount,
         })),
       ),
     "inbox.message": ({ entryId: pageId }) =>

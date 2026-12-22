@@ -35,7 +35,9 @@ export const useDecide = () => {
           action: {
             label: "Open",
             run: () =>
-              decision.type === "accept" || decision.type === "start_chat"
+              decision.type === "accept" ||
+              decision.type === "start_chat" ||
+              decision.type === "start_batch"
                 ? navigation.navigate("Message", { pageId: entryId, openChat: sessionId })
                 : navigation.navigate("Chat", { sessionId }),
           },

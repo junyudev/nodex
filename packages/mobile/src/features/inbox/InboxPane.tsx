@@ -1,5 +1,10 @@
 import { LegendList } from "@legendapp/list/react-native";
-import { inboxEntryKey, inboxScopeKey, type InboxEntry } from "@nodex/mobile-protocol";
+import {
+  inboxEntryKey,
+  inboxScopeKey,
+  type InboxBatch,
+  type InboxEntry,
+} from "@nodex/mobile-protocol";
 import { useMemo } from "react";
 import { View } from "react-native";
 
@@ -34,6 +39,7 @@ import {
   snoozeLabel,
   outcomeLabel,
   proposalAction,
+  proposalDestination,
   proposalSkills,
   sourceLabel,
   suggestionView,
@@ -187,6 +193,60 @@ const PendingRow = ({ capture }: { readonly capture: PendingCapture }) => (
   </View>
 );
 
+/** The batch whose first shown member is this row. The Space lists a batch's members together. */
+const batchStartingAt = (rows: readonly InboxRow[], index: number): InboxBatch | null => {
+  const batch = rowBatch(rows[index]);
+  return batch && rowBatch(rows[index - 1])?.id !== batch.id ? batch : null;
+};
+
+const rowBatch = (row: InboxRow | undefined): InboxBatch | null =>
+  row?.type === "message" && row.message.rowKind === "intake" ? row.message.batch : null;
+
+/** Follow-ups one change can finish: why they belong together, and the one chat that takes all. */
+const BatchHeading = ({
+  batch,
+  entryId,
+}: {
+  readonly batch: InboxBatch;
+  readonly entryId: string;
+}) => {
+  const decide = useDecide();
+  const action = proposalAction(batch.action);
+  const destination = proposalDestination(batch.action);
+  return (
+    <View className="gap-1.5 bg-surface-2 px-4 py-3">
+      <View className="flex-row items-center gap-3">
+        <View className="flex-1">
+          <Txt accessibilityRole="header" className="font-semibold" numberOfLines={2}>
+            {batch.name}
+          </Txt>
+          <Txt className="text-xs text-ink-3" numberOfLines={1}>
+            {[
+              batch.pageIds.length === 1 ? "1 follow-up" : `${batch.pageIds.length} follow-ups`,
+              destination,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </Txt>
+        </View>
+        <Button
+          compact
+          icon={action.icon}
+          label={action.label}
+          onPress={() =>
+            void decide(
+              entryId,
+              { type: "start_batch", batchId: batch.id, pageIds: batch.pageIds },
+              "Started",
+            )
+          }
+        />
+      </View>
+      {batch.rationale ? <Txt className="text-sm text-ink-2">{batch.rationale}</Txt> : null}
+    </View>
+  );
+};
+
 const Divider = () => <View className="mx-4 h-[0.5px] bg-line" />;
 
 const rowKey = (row: InboxRow): string =>
@@ -201,12 +261,19 @@ export const InboxPane = ({ insets }: { readonly insets: ContentInsets }) => {
   const now = useNow();
   const connection = useConnection();
   const { hosts, activeHostId } = useHosts();
-  const renderItem = ({ item }: { item: InboxRow }) =>
-    item.type === "message" ? (
-      <MessageRow message={item.message} now={now} />
+  const renderItem = ({ item, index }: { item: InboxRow; index: number }) => {
+    if (item.type === "pending") return <PendingRow capture={item.capture} />;
+    const batch = filter === "follow_ups" ? batchStartingAt(inbox.rows, index) : null;
+    const row = <MessageRow message={item.message} now={now} />;
+    return batch ? (
+      <>
+        <BatchHeading batch={batch} entryId={item.message.id} />
+        {row}
+      </>
     ) : (
-      <PendingRow capture={item.capture} />
+      row
     );
+  };
 
   if (inbox.rows.length === 0) {
     if (inbox.loading) return <View className="flex-1" />;
@@ -226,6 +293,12 @@ export const InboxPane = ({ insets }: { readonly insets: ContentInsets }) => {
       <View className="flex-1" style={insetPadding(insets)}>
         {filter === "inbox" ? (
           <EmptyState icon="inbox" title="Nothing waiting" detail="Drop a thought here." />
+        ) : filter === "follow_ups" ? (
+          <EmptyState
+            icon="queue"
+            title="No follow-ups waiting"
+            detail="What Agents notice while they work on something else waits here."
+          />
         ) : filter === "snoozed" ? (
           <EmptyState icon="clock" title="Nothing set aside" />
         ) : (
@@ -234,10 +307,10 @@ export const InboxPane = ({ insets }: { readonly insets: ContentInsets }) => {
       </View>
     );
   }
-  if (filter === "snoozed") {
+  if (filter === "snoozed" || filter === "follow_ups") {
     return (
       <LegendList
-        key={`${inboxScopeKey(scope)}:snoozed`}
+        key={`${inboxScopeKey(scope)}:${filter}`}
         contentContainerStyle={{ paddingTop: insets.top + 4, paddingBottom: insets.bottom + 8 }}
         contentInsetAdjustmentBehavior="never"
         data={inbox.rows}

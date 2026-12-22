@@ -13,6 +13,7 @@ import {
   useHosts,
   useNewChatPreferences,
   useProjects,
+  type InboxFilter,
   type LocalImage,
 } from "../../runtime";
 import { showActions } from "../../ui/action-sheet";
@@ -20,7 +21,7 @@ import { BarControl } from "../../ui/BarControl";
 import { cn } from "../../ui/cn";
 import { ComposerLayout } from "../../ui/ComposerLayout";
 import { Glass } from "../../ui/glass";
-import { Icon, NodexMark } from "../../ui/icons";
+import { Icon, NodexMark, type IconName } from "../../ui/icons";
 import { Chip, Field, IconButton, StatusDot, Tap, Txt } from "../../ui/primitives";
 import { useSideMenu, useSideMenuScreen } from "../../ui/SideMenu";
 import { showFailure } from "../../ui/snackbar";
@@ -36,6 +37,14 @@ import { agentChipLabel } from "../pickers/agent-choice";
 import { linkedSpace } from "../settings/space-presentation";
 import { spaceUnreachable, ConnectionNotice } from "./ConnectionNotice";
 import { useHomeState, type HomeMode } from "./home-state";
+
+/** Views beside the Inbox, which the pane and its control name while they show. */
+const ASIDE_VIEWS: Partial<
+  Record<InboxFilter, { readonly label: string; readonly icon: IconName }>
+> = {
+  follow_ups: { label: "Follow-ups", icon: "queue" },
+  snoozed: { label: "Snoozed", icon: "clock" },
+};
 
 const Segment = ({
   mode,
@@ -142,8 +151,8 @@ const HomeTitle = () => {
       <View accessibilityRole="tablist" className="flex-row p-1">
         <Segment
           mode="inbox"
-          label={filter === "snoozed" ? "Snoozed" : "Inbox"}
-          count={filter === "snoozed" ? 0 : (shown?.count ?? 0)}
+          label={ASIDE_VIEWS[filter]?.label ?? "Inbox"}
+          count={ASIDE_VIEWS[filter] ? 0 : (shown?.count ?? 0)}
           countTone="muted"
         />
         <Segment
@@ -173,7 +182,7 @@ const HomeTrailing = () => {
     <IconButton
       color={filter === "inbox" ? "ink" : "accent"}
       label="Inbox views"
-      name={filter === "snoozed" ? "clock" : "history"}
+      name={ASIDE_VIEWS[filter]?.icon ?? "history"}
       onPress={() => navigation.navigate("InboxViewPicker")}
     />
   ) : (

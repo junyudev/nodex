@@ -537,6 +537,7 @@ function inboxMessage(pageId: string): InboxEntry {
     kind: null,
     suggestion: { state: "none", error: null },
     proposal: null,
+    batch: null,
     chatSessionId: null,
     scope: LIBRARY_INBOX,
     revision: 1,
@@ -1771,14 +1772,22 @@ it("shows the scoped Snoozed count and preserves the Host's order across pages",
   host.onRequest = (request, reply) => {
     const { filter, after } = request.p as MobileParams<"inbox.window">;
     const items = filter === "inbox" ? [] : after ? [last] : [soon, next];
-    reply({ items, nextCursor: filter === "snoozed" && !after ? "last" : null, snoozedCount: 3 });
+    reply({
+      items,
+      nextCursor: filter === "snoozed" && !after ? "last" : null,
+      snoozedCount: 3,
+      followUpCount: 7,
+    });
   };
   const inbox = runtime.lists.inbox(saved.hostId, scope, "inbox");
   const snoozed = runtime.lists.inbox(saved.hostId, scope, "snoozed");
   const detachInbox = inbox.attach();
   const detachSnoozed = snoozed.attach();
   await tick();
-  expect(inbox.store.getState()).toMatchObject({ items: [], summary: 3 });
+  expect(inbox.store.getState()).toMatchObject({
+    items: [],
+    summary: { snoozed: 3, followUps: 7 },
+  });
   expect(snoozed.store.getState()).toMatchObject({ items: [soon, next], hasMore: true });
   snoozed.loadMore();
   await tick();

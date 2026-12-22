@@ -243,6 +243,16 @@ const inboxEntry = {
   revision: z.number().int(),
 };
 const inboxSnooze = z.looseObject({ setAt: isoTime, until: isoTime }).nullable();
+/** Follow-ups one change can finish. Its members carry it, side by side in the window. */
+export const InboxBatchSchema = z.looseObject({
+  id: z.string(),
+  name: z.string(),
+  rationale: z.string().nullable(),
+  /** Everything a start hands to one chat, including members another Project's Inbox shows. */
+  pageIds: z.array(z.string()),
+  action: InboxProposalActionSchema,
+});
+export type InboxBatch = z.infer<typeof InboxBatchSchema>;
 export const IntakeEntrySchema = z.looseObject({
   ...inboxEntry,
   rowKind: z.literal("intake"),
@@ -257,6 +267,7 @@ export const IntakeEntrySchema = z.looseObject({
     error: z.string().nullable(),
   }),
   proposal: InboxProposalSchema.nullable(),
+  batch: InboxBatchSchema.nullable().default(null),
   chatSessionId: z.string().nullable(),
 });
 export const TurnEntrySchema = z.looseObject({
@@ -335,6 +346,7 @@ export const InboxWindowSchema = z.looseObject({
   items: z.array(InboxEntrySchema),
   nextCursor: z.string().nullable(),
   snoozedCount: z.number().int().nonnegative().optional(),
+  followUpCount: z.number().int().nonnegative().optional(),
 });
 export type InboxWindow = z.infer<typeof InboxWindowSchema>;
 
@@ -365,6 +377,12 @@ export const InboxDecisionSchema = z.discriminatedUnion("type", [
     projectId: z.string().nullable(),
     prompt: z.string().nullable(),
     agent: AgentChoiceSchema.nullable(),
+  }),
+  /** Hand a batch to one chat, with the members the phone showed. */
+  z.looseObject({
+    type: z.literal("start_batch"),
+    batchId: z.string(),
+    pageIds: z.array(z.string()).min(1).max(16),
   }),
   z.looseObject({ type: z.literal("keep") }),
   z.looseObject({

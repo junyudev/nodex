@@ -35,6 +35,12 @@ export type InboxRow =
   | { type: "pending"; capture: PendingCapture };
 
 export type InboxFilter = MobileParams<"inbox.window">["filter"];
+
+/** What waits beside the chosen Inbox, outside its count. */
+export interface InboxAsideCounts {
+  readonly snoozed: number;
+  readonly followUps: number;
+}
 export type ChatListInput = Pick<MobileParams<"chats.list">, "query" | "projectId" | "shelf">;
 type Page<Item> = { items: Item[]; nextCursor: string | null };
 type ListState<Item> = { items: Item[]; loading: boolean; hasMore: boolean; error: string | null };
@@ -204,7 +210,7 @@ export const makeLists = Effect.gen(function* () {
   type Paged<Item, Window extends Page<Item>, Summary> = Effect.Success<
     ReturnType<typeof makePagedList<Item, Window, Summary>>
   >;
-  const inboxLists = new Map<string, Paged<InboxEntry, InboxWindow, number>>();
+  const inboxLists = new Map<string, Paged<InboxEntry, InboxWindow, InboxAsideCounts>>();
   const chatLists = new Map<string, Paged<ChatSummary, ChatList, null>>();
   const activity = new Map<string, ChatActivity>();
   const cacheKeys = new Map<string, Set<string>>();
@@ -380,14 +386,18 @@ export const makeLists = Effect.gen(function* () {
       const key = JSON.stringify(["inbox", hostId, inboxScopeKey(scope), filter]);
       const existing = inboxLists.get(key);
       if (existing) return existing;
-      const list = yield* makePagedList<InboxEntry, InboxWindow, number>({
+      const list = yield* makePagedList<InboxEntry, InboxWindow, InboxAsideCounts>({
         connection,
         hostId,
         ...cache(hostId, key, InboxWindowSchema),
-        summarize: (page) => page?.snoozedCount ?? 0,
+        summarize: (page) => ({
+          snoozed: page?.snoozedCount ?? 0,
+          followUps: page?.followUpCount ?? 0,
+        }),
         read: (after) => connection.rpc.request("inbox.window", { scope, filter, after }),
         id: inboxEntryKey,
-        project: (items) => (filter === "snoozed" ? items : [...items].reverse()),
+        project: (items) =>
+          filter === "snoozed" || filter === "follow_ups" ? items : [...items].reverse(),
         observe: (items) =>
           hostId
             ? outbox.observeWindow(

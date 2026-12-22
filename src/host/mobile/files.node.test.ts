@@ -47,7 +47,13 @@ import {
 } from "./inbox";
 import { HostInvocation } from "../HostInvocation";
 import { invokeMobileRpc, type MobileHandlers } from "./rpc";
-import type { InboxItem, InboxProposal, InboxScope, InboxDispatchInput } from "../../shared/inbox";
+import type {
+  InboxBatch,
+  InboxItem,
+  InboxProposal,
+  InboxScope,
+  InboxDispatchInput,
+} from "../../shared/inbox";
 import { isBoundedOperationId } from "../../shared/operation-identity";
 import { WorkApplication } from "../work-application/WorkApplication";
 import { InboxApplication } from "../inbox-application/InboxApplication";
@@ -782,6 +788,9 @@ describe("inbox-files", () => {
     source: { kind: "user" },
     kind: "question",
     important: true,
+    place: "inbox",
+    movedToInbox: false,
+    batch: null,
     waiting: true,
     suggestionState: "settled",
     suggestionError: null,
@@ -806,6 +815,43 @@ describe("inbox-files", () => {
       },
     });
     expect(message).toMatchObject({ kind: "question" });
+  });
+
+  test("a batch is decided as one: its members carry it and repeat none of its advice", () => {
+    const batch: InboxBatch = {
+      batchId: "batch",
+      name: "Editor keymap",
+      origin: "agent",
+      action: {
+        type: "new_chat",
+        projectId: "project",
+        prompt: "Fix them together",
+        agent: null,
+        additions: [],
+      },
+      rationale: "One keymap owns them",
+      producedBy: null,
+      targetProjectName: "Project",
+      chat: null,
+      members: ["page", "other"].map((pageId) => ({ pageId, contentHash: "hash" })),
+    };
+    const entry = projectInboxEntry({
+      ...inboxItem({ kind: "library" }),
+      place: "follow_ups",
+      suggestionState: "waiting",
+      batch,
+      proposal: { ...suggestion, action: batch.action, pageIds: ["page", "other"] },
+    });
+    expect(entry).toMatchObject({
+      rowKind: "intake",
+      proposal: null,
+      suggestion: { state: "none" },
+      batch: {
+        id: "batch",
+        pageIds: ["page", "other"],
+        action: { type: "new_chat", projectName: "Project" },
+      },
+    });
   });
 
   test.each(["high", null])(
@@ -1023,5 +1069,73 @@ describe("inbox-over-core", () => {
           ).toMatchObject({ _tag: "Failure", failure: { code: "conflict" } });
         }
       }),
+  );
+
+  it.effect("starts a batch only as the phone showed it", () =>
+    Effect.gen(function* () {
+      const { inbox, client } = yield* inboxOverRealCore();
+      const { pageId } = yield* captureInbox(inbox, "Noticed on the phone");
+      const other = { pageId: createUuidV7(), contentHash: "hash" };
+      const dispatched: InboxDispatchInput[] = [];
+      const batched = (item: InboxItem): InboxItem => ({
+        ...item,
+        batch: {
+          batchId: "batch",
+          name: "Editor keymap",
+          origin: "agent",
+          action: {
+            type: "new_chat",
+            projectId: null,
+            prompt: "Fix them together",
+            agent: null,
+            additions: [],
+          },
+          rationale: null,
+          producedBy: null,
+          targetProjectName: null,
+          chat: null,
+          members: [item.basis, other],
+        },
+      });
+      const handlers = yield* makeMobileInbox({ captureImages: () => Effect.succeed([]) }).pipe(
+        Effect.provide(profileFiles),
+        Effect.provideService(WorkApplication, {
+          startWork: () => Effect.die("This starts a chat"),
+          acceptWork: () => Effect.die("This starts a chat"),
+        }),
+        Effect.provideService(InboxApplication, {
+          ...inbox,
+          message: (id) =>
+            inbox.message(id).pipe(Effect.map((read) => ({ ...read, item: batched(read.item) }))),
+          prepareConfirmation: (draft) =>
+            Effect.succeed({ ...draft, executionSelection: null } as never),
+          dispatch: (input) =>
+            Effect.sync(() => {
+              dispatched.push(input);
+              return { value: { undoToken: null } } as never;
+            }),
+        }),
+        Effect.provideService(CoreAuthority, {
+          identity: {
+            profileId: client.handshake.generation.profile_id,
+            libraryId: client.handshake.library_id,
+            storeEpoch: client.handshake.store_epoch,
+          },
+        } as CoreAuthority["Service"]),
+      );
+      const start = (pageIds: string[]) =>
+        handlers["inbox.decide"]({
+          operationId: createUuidV7(),
+          entryId: pageId,
+          decision: { type: "start_batch", batchId: "batch", pageIds },
+        });
+      expect(yield* Effect.result(start([pageId]))).toMatchObject({
+        _tag: "Failure",
+        failure: { code: "rejected" },
+      });
+      expect(dispatched).toEqual([]);
+      expect((yield* start([other.pageId, pageId])).sessionId).toBeTruthy();
+      expect(dispatched[0]?.pageIds).toEqual([pageId, other.pageId]);
+    }),
   );
 });
