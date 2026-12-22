@@ -14,7 +14,6 @@ import type {
 import {
   projectCoreDatabaseRowSummary,
   projectCoreDatabaseRowSummaries,
-  projectCoreDatabaseViewBoard,
   projectDatabaseViewReference,
 } from "../../shared/database-page-projection";
 import { projectCoreDatabaseQueryRow } from "../../shared/core-database-row-projection";
@@ -207,13 +206,8 @@ describe("database-page-projection", () => {
   });
 
   describe("native Database Page projections", () => {
-    test("keeps canonical option identities in the shared Board projection", () => {
+    test("projects a Core row with its option identities", () => {
       const row = coreRow("page:defaults");
-
-      const board = projectCoreDatabaseViewBoard([row], [{ id: "triage", name: "Incoming" }]);
-      expect(board.columns[0]).toMatchObject({ id: "triage", name: "Incoming" });
-      expect(board.columns[0]?.cards.map((card) => card.id)).toEqual(["page:defaults"]);
-      expect(board.columns.find((column) => column.id === "doing")?.name).toBe("In Progress");
 
       expect(projectCoreDatabaseRowSummary(row)).toMatchObject({
         id: "page:defaults",
@@ -283,7 +277,6 @@ describe("database-page-projection", () => {
           subgroupKey: null,
           rankKey: rows[index]!.rank_key,
         })),
-        board: projectCoreDatabaseViewBoard(rows, []),
         view: {
           id: viewId,
           databaseBlockId: databaseId,

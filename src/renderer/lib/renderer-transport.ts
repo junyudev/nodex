@@ -3,7 +3,7 @@ import {
   type ElectronRendererBridge,
 } from "./electron-renderer-transport";
 import type { CommandKeymapState } from "../../shared/command-keybindings";
-import type { BoardChangeEvent, MiniSettingsSnapshot } from "../../shared/ipc-api";
+import type { MiniSettingsSnapshot } from "../../shared/ipc-api";
 import type { DatabaseChangeEvent } from "../../shared/database-events";
 import type { ProjectionScope, ProjectionStreamMessage } from "../../shared/projection-stream";
 import type { ContentRoutingIdentity } from "../../shared/content-routing-context";
@@ -153,10 +153,6 @@ export interface RendererTransport {
   createCanvasSceneSyncAdapter?: (
     identity: ContentRoutingIdentity,
   ) => import("./canvas-scene-provider").CanvasSceneSyncAdapter;
-  subscribeBoardChanges: (
-    projectId: string,
-    callback: (event: BoardChangeEvent) => void,
-  ) => () => void;
   subscribeProjectionStream: (
     scope: ProjectionScope,
     listener: (message: ProjectionStreamMessage) => void,

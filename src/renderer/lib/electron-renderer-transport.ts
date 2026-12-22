@@ -13,7 +13,6 @@ import {
   type CommandKeymapState,
 } from "../../shared/command-keybindings";
 import type {
-  BoardChangeEvent,
   PersistedAtomEvent,
   ProjectSessionsChangeEvent,
   ProjectsChangeEvent,
@@ -335,13 +334,6 @@ export function createElectronRendererTransport(bridge: ElectronRendererBridge):
         documentId,
         request,
       ) as Promise<DocumentOperationCommandResult>;
-    },
-    subscribeBoardChanges(projectId: string, callback: (event: BoardChangeEvent) => void) {
-      return bridge.on("board-changed", (...args: unknown[]) => {
-        const payload = args[0] as BoardChangeEvent | undefined;
-        if (!payload || payload.projectId !== projectId) return;
-        callback(payload);
-      });
     },
     subscribeProjectionStream(
       scope: ProjectionScope,

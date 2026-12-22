@@ -884,13 +884,6 @@ export function readLibraryPageDetail(
   return invokeRendererQuery("library-pages:detail:get", pageId, minimumCommitSeq);
 }
 
-export function subscribeBoardChanges(
-  projectId: string,
-  callback: (event: import("../../shared/ipc-api").BoardChangeEvent) => void,
-): () => void {
-  return resolveRendererTransport().subscribeBoardChanges(projectId, callback);
-}
-
 export function subscribeDatabaseChanges(
   projectId: string,
   callback: (event: import("../../shared/database-events").DatabaseChangeEvent) => void,

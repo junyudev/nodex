@@ -85,9 +85,8 @@ local commit immediately instead of waiting for the projection stream. The
 floor is a read-order guarantee, not a second renderer-owned projection cache:
 Core's committed SQLite/Yjs transaction remains the only authority.
 
-`board-changed` remains a cursor-fenced provisional summary patch. Library
-navigation, ownership/access, Database, Workspace, and Automation events retain
-their domain side effects. Yjs and Canvas streams retain collaborative deltas.
+Library navigation, ownership/access, Database, Workspace, and Automation events
+retain their domain side effects. Yjs and Canvas streams retain collaborative deltas.
 Removing any of those optional paths must not prevent canonical projection
 convergence.
 
@@ -117,8 +116,8 @@ response fences; the event stream is not a second projection cache.
   versioned projection authority and complicates authorization and ordering.
 - Use one Project-wide sequence high-water mark. Different consumers satisfy
   different snapshots, so a global mark can discard a still-needed repair.
-- Treat `board-changed`, focus refresh, or reconnect alone as correctness.
-  Those signals do not cover every Page placement or the initial-read race.
+- Treat focus refresh or reconnect alone as correctness. Those signals do not
+  cover every Page placement or the initial-read race.
 - Infer impact for pre-v88 rows from current tables. Current ownership may no
   longer match the committed transaction, so replay must request resync.
 

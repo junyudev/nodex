@@ -10,6 +10,7 @@ import { listAvailableFileLinkOpeners } from "./file-system-operations";
 import { invokeRendererQuery as invoke } from "./renderer-command";
 import { isHostedChat } from "./hosted-chat";
 import { queryKeys } from "./query-keys";
+import { summarizeProjectBoard } from "./project-board-summary";
 import {
   normalizeProjectSessionSummaryQuery,
   readProjectSessionSummaryWindowThrough,
@@ -125,7 +126,8 @@ export function pageChatWindowQueryOptions(input: Omit<PageChatWindowInput, "aft
 export function boardByProjectQueryOptions(projectId: string) {
   return queryOptions({
     queryKey: queryKeys.boards.byProject(projectId),
-    queryFn: async () => await readDatabaseViewWindow(projectId, { first: 50 }),
+    queryFn: async () =>
+      summarizeProjectBoard(await readDatabaseViewWindow(projectId, { first: 50 })),
   });
 }
 

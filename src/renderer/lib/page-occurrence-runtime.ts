@@ -1,11 +1,5 @@
-import type { IpcArgs } from "../../shared/ipc-api";
-import type {
-  PageOccurrenceActionInput,
-  PageOccurrenceCompleteInput,
-  PageOccurrenceUpdateInput,
-} from "../../shared/types";
-import type { DatabasePage } from "./types";
-import { defineRendererCommand, invokePlainCommand, invokeRendererQuery } from "./renderer-command";
+import type { PageOccurrenceActionInput, PageOccurrenceCompleteInput } from "../../shared/types";
+import { defineRendererCommand, invokePlainCommand } from "./renderer-command";
 
 const occurrenceCommandDefinitions = {
   complete: defineRendererCommand({
@@ -22,39 +16,10 @@ const occurrenceCommandDefinitions = {
     owner: "PageOccurrences",
     protocol: { kind: "pending_operation" },
   }),
-  update: defineRendererCommand({
-    key: "page.occurrence.update",
-    channel: "page:occurrence:update",
-    authority: "core",
-    owner: "PageOccurrences",
-    protocol: { kind: "pending_operation" },
-  }),
 } as const;
 
-const {
-  complete: completeOccurrenceCommand,
-  skip: skipOccurrenceCommand,
-  update: updateOccurrenceCommand,
-} = occurrenceCommandDefinitions;
-
-export async function readBoardPage(
-  projectId: string,
-  pageId: string,
-  status?: DatabasePage["status"],
-  minimumCommitCursor?: IpcArgs<"database-row:get">[3],
-) {
-  return await invokeRendererQuery(
-    "database-row:get",
-    projectId,
-    pageId,
-    status,
-    minimumCommitCursor,
-  );
-}
-
-export async function readCalendarOccurrenceWindow(...args: IpcArgs<"calendar:occurrences">) {
-  return await invokeRendererQuery("calendar:occurrences", ...args);
-}
+const { complete: completeOccurrenceCommand, skip: skipOccurrenceCommand } =
+  occurrenceCommandDefinitions;
 
 export async function completePageOccurrence(
   projectId: string | null,
@@ -70,12 +35,4 @@ export async function skipPageOccurrence(
   sessionId?: string,
 ) {
   return await invokePlainCommand(skipOccurrenceCommand, projectId, input, sessionId);
-}
-
-export async function updatePageOccurrence(
-  projectId: string,
-  input: PageOccurrenceUpdateInput,
-  sessionId?: string,
-) {
-  return await invokePlainCommand(updateOccurrenceCommand, projectId, input, sessionId);
 }

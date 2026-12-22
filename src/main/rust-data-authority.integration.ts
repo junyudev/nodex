@@ -1020,7 +1020,7 @@ describe("Electron native data authority", () => {
         },
       });
       const { nativeWindow, scopedWindow, nativeGroups } = finalApplications;
-      expect(nativeWindow.board.columns.find((column) => column.id === "done")?.cards).toEqual(
+      expect(nativeWindow.rows.map((row) => row.page)).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
             id: copiedDataSourcePageId,

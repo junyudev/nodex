@@ -7,17 +7,9 @@ import {
   readPageChatWindow,
   unlinkPageChat,
 } from "./page-chat-runtime";
-import {
-  completePageOccurrence,
-  readBoardPage,
-  readCalendarOccurrenceWindow,
-  skipPageOccurrence,
-  updatePageOccurrence,
-} from "./page-occurrence-runtime";
+import { completePageOccurrence, skipPageOccurrence } from "./page-occurrence-runtime";
 
 const invoke = vi.fn(async (channel: string) => {
-  if (channel === "database-row:get") return null;
-  if (channel === "calendar:occurrences") return { occurrences: [], nextCursor: null };
   if (channel === "page-chats:activity-summaries") {
     return { summaries: [], projectionRevision: 3 };
   }
@@ -36,15 +28,7 @@ beforeEach(() => {
 });
 
 describe("Page coordination runtimes", () => {
-  test("routes Board and calendar reads through typed query endpoints", async () => {
-    const start = new Date("2026-08-31T00:00:00.000Z");
-    const end = new Date("2026-09-01T00:00:00.000Z");
-
-    await readBoardPage("project-1", "page-1", "plan", {
-      storeEpoch: "epoch-page",
-      commitSeq: 8,
-    });
-    await readCalendarOccurrenceWindow("project-1", start, end, "launch", null);
+  test("routes Page-chat reads through typed query endpoints", async () => {
     await readPageChatActivitySummaries({
       pageIds: ["page-1"],
     });
@@ -54,14 +38,6 @@ describe("Page coordination runtimes", () => {
     });
 
     expect(invoke.mock.calls).toEqual([
-      [
-        "database-row:get",
-        "project-1",
-        "page-1",
-        "plan",
-        { storeEpoch: "epoch-page", commitSeq: 8 },
-      ],
-      ["calendar:occurrences", "project-1", start, end, "launch", null],
       ["page-chats:activity-summaries", { pageIds: ["page-1"] }],
       ["page-chats:list", { pageId: "page-1", first: 20 }],
     ]);
@@ -81,11 +57,6 @@ describe("Page coordination runtimes", () => {
       createdPageId: "page-created",
     });
     await skipPageOccurrence("project-1", base);
-    await updatePageOccurrence("project-1", {
-      ...base,
-      scope: "all",
-      updates: { isAllDay: true },
-    });
 
     expect(completed).toEqual({
       success: true,
@@ -94,7 +65,6 @@ describe("Page coordination runtimes", () => {
     expect(invoke.mock.calls.map(([channel]) => channel)).toEqual([
       "page:occurrence:complete",
       "page:occurrence:skip",
-      "page:occurrence:update",
     ]);
   });
 

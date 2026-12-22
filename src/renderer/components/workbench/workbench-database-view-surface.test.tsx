@@ -20,8 +20,8 @@ import {
 } from "@/lib/database-view-render-model";
 import { useDatabaseViewPresentation } from "@/lib/database-view-presentation";
 import { localDatabaseEdits, type LocalDatabaseEdit } from "@/lib/local-database-edits";
-import { useBoard } from "@/lib/use-board";
-import { createBoardStoreRegistry } from "@/lib/board-store";
+import { useDatabaseViewWindow } from "@/lib/use-database-view-window";
+import { createDatabaseViewWindowStoreRegistry } from "@/lib/database-view-window-store";
 import {
   createDatabaseViewMutationHistory,
   databaseViewHistoryScopeKey,
@@ -48,7 +48,9 @@ const lifecycle = vi.hoisted(() => ({ commitPageLifecycleIntent: vi.fn() }));
 
 const presenter = vi.hoisted(() => ({
   props: null as Record<string, unknown> | null,
-  store: null as ReturnType<ReturnType<typeof createBoardStoreRegistry>["getStore"]> | null,
+  store: null as ReturnType<
+    ReturnType<typeof createDatabaseViewWindowStoreRegistry>["getStore"]
+  > | null,
 }));
 
 vi.mock("../../lib/api", async (importOriginal) => ({
@@ -56,12 +58,12 @@ vi.mock("../../lib/api", async (importOriginal) => ({
   ...api,
 }));
 vi.mock("../../lib/page-lifecycle-runtime", () => lifecycle);
-vi.mock("../../lib/board-store", async (importOriginal) => {
-  const original = await importOriginal<typeof import("../../lib/board-store")>();
+vi.mock("../../lib/database-view-window-store", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../../lib/database-view-window-store")>();
   return {
     ...original,
-    getBoardProjectStore: (...args: Parameters<typeof original.getBoardProjectStore>) =>
-      presenter.store ?? original.getBoardProjectStore(...args),
+    getDatabaseViewWindowStore: (...args: Parameters<typeof original.getDatabaseViewWindowStore>) =>
+      presenter.store ?? original.getDatabaseViewWindowStore(...args),
   };
 });
 vi.mock("./workbench-db-view-panel", () => ({
@@ -114,7 +116,6 @@ const makeWindow = <ProjectScope extends string | null>(
   },
   nextCursor: null,
   rows: [],
-  board: { columns: [] },
   view: {
     id: viewId,
     databaseBlockId: databaseId,
@@ -288,7 +289,7 @@ describe("WorkbenchDatabaseViewSurface", () => {
   test("the retained View presentation carries each receipt and inverse through the content owner", async () => {
     let commitSeq = 1;
     const window = makeWindow("project-alpha");
-    const registry = createBoardStoreRegistry({
+    const registry = createDatabaseViewWindowStoreRegistry({
       readViewWindow: async () => ({
         ...window,
         commitSeq,
@@ -299,14 +300,19 @@ describe("WorkbenchDatabaseViewSurface", () => {
         commitSeq,
         projection: { ...window.projection, coveredCommitSeq: commitSeq },
       }),
-      subscribeBoardChanges: () => () => {},
       getProjectionInvalidationRegistry: () => null,
     });
     presenter.store = registry.getStore("project-alpha", viewId);
-    await presenter.store.fetchBoard();
+    await presenter.store.fetch();
     const initialModel = buildDatabaseViewWindowRenderModel(window);
     const hook = renderHook(() => {
-      const board = useBoard({ projectId: "project-alpha", databaseViewId: viewId });
+      const board = useDatabaseViewWindow({
+        projectId: "project-alpha",
+        databaseViewId: viewId,
+        enabled: true,
+        presentationOverride: null,
+        rulesOverride: null,
+      });
       const presentation = useDatabaseViewPresentation(
         board.databaseView ?? initialModel,
         board.refresh,

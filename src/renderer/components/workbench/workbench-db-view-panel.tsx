@@ -16,7 +16,7 @@ import {
 } from "react";
 import { NodexIconButton } from "@/components/ui/button";
 import type { WorkbenchTabProjection } from "@/lib/types";
-import { useBoard } from "@/lib/use-board";
+import { useDatabaseViewWindow } from "@/lib/use-database-view-window";
 import type { DatabaseViewRenderModel } from "@/lib/database-view-render-model";
 import type {
   DatabaseViewConditionalColorRule,
@@ -35,7 +35,7 @@ import {
   type DatabaseViewRuleScope,
 } from "../../../shared/database-view-rules";
 import { useDatabaseViewRulesController } from "@/lib/use-database-view-rules-controller";
-import type { ColumnPaginationState } from "@/lib/board-store";
+import type { ColumnPaginationState } from "@/lib/database-view-window-store";
 import type {
   DatabaseViewDisclosureTargetV2,
   DatabaseViewRecordV2,
@@ -344,13 +344,12 @@ export function DbViewSessionTab({
   const presentationOverride = personalPreference.presentationOverride;
   const rulesOverride = personalPreference.rulesOverride;
   const synchronizePreferenceStoreEpoch = personalPreference.synchronizeStoreEpoch;
-  const runtime = useBoard({
+  const runtime = useDatabaseViewWindow({
     projectId,
     databaseViewId,
-    presentationOverride,
-    rulesOverride,
-    presentationOverrideReady: !personalPreference.loading,
     enabled: !personalPreference.loading,
+    presentationOverride: presentationOverride ?? null,
+    rulesOverride: rulesOverride ?? null,
   });
   const databaseView = runtime.databaseView;
   const settings = useDatabaseSettingsRuntime({

@@ -72,14 +72,14 @@ Fast successful updates are visually quiet. `BlockDocumentSyncStatus` surfaces o
 
 ## Page and Board Read Models
 
-High-frequency Board state uses `BoardSummary`. Each Page summary contains bounded title/preview/property data assembled from:
+A Database View window lists Page summaries, and Page pickers arrange the same summaries by Status. Each Page summary contains bounded title/preview/property data assembled from:
 
 - the exact current Document materialization for title/body preview;
 - Block lifecycle and revisions;
 - Database membership, typed property values, and View position;
 - intrinsic Block properties.
 
-Full bodies never enter the shared Board snapshot. Page detail, reference summaries, notification summaries, Calendar, and search are separate read projections and must reject stale Document/property coordinates. A committed Document event can patch summary caches, but no summary or detail payload may seed or refresh an already mounted editor.
+Full bodies never enter a View window. Page detail, reference summaries, notification summaries, Calendar, and search are separate read projections and must reject stale Document/property coordinates. A committed Document event can patch summary caches, but no summary or detail payload may seed or refresh an already mounted editor.
 
 When a Document effect has no complete projection patch, each affected renderer
 consumer collapses the burst into one latest canonical repair after 300 ms of

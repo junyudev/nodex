@@ -15,7 +15,6 @@ const invoke = vi.fn(async (channel: string, ..._args: unknown[]) => {
 });
 vi.mock("@/lib/api", () => ({
   invoke: (channel: string, ...args: unknown[]) => invoke(channel, ...args),
-  subscribeBoardChanges: () => () => undefined,
   subscribeProjectSessionChanges: () => () => undefined,
   subscribeProjectChanges: () => () => undefined,
   subscribeCodexHostMessages: () => () => undefined,

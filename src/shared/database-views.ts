@@ -5,7 +5,7 @@ import type {
   DatabasePropertyOption,
 } from "./database-kernel";
 import type { DatabaseViewQueryResultV2, DataSourcePageRowV2 } from "./database-module-v2";
-import type { BoardSummary, DatabasePageSummary } from "./types";
+import type { DatabasePageSummary } from "./types";
 import type { ContentRoutingContext } from "./content-routing-context";
 import type { ProjectionCoordinate, ProjectionCursor } from "./projection-stream";
 
@@ -209,7 +209,6 @@ export interface DatabaseViewWindowSnapshot<ProjectScope extends string | null =
   readonly projection: Omit<ProjectionCoordinate, "storeEpoch">;
   readonly nextCursor: string | null;
   readonly rows: readonly DatabaseViewPageRow[];
-  readonly board: BoardSummary;
   readonly view: DatabaseViewDefinition<ProjectScope>;
   /**
    * Bounded compatibility evidence for existing Database View renderers. It

@@ -1,4 +1,3 @@
-import { useBoard } from "@/lib/use-board";
 import { useTheme } from "@/lib/use-theme";
 import { RegisteredOwnedBlockDocumentBoundary } from "@/components/block-documents/owned-block-document-boundary";
 import {
@@ -11,7 +10,6 @@ import { createDefaultCanvasSceneOutbox } from "@/lib/canvas-scene-outbox";
 
 export {
   RegisteredOwnedBlockDocumentBoundary,
-  useBoard,
   useTheme,
   createCanvasSceneSyncAdapter,
   readCanvasSceneCompaction,

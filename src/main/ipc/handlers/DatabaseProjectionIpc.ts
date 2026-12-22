@@ -5,7 +5,6 @@ import type { IpcMainInvokeEvent } from "electron";
 import type { CoreResult } from "../../../shared/core-result";
 import type { IpcApi } from "../../../shared/ipc-api";
 import type { IpcQueryChannel } from "../../../shared/ipc-endpoint-policy";
-import type { DatabasePage } from "../../../shared/types";
 import { MainConfig } from "../../app/MainConfig";
 import { CoreModuleResponseError } from "../../core-client/core-client";
 import {
@@ -166,20 +165,6 @@ export const live: Layer.Layer<
     });
     yield* core("library-database:view-groups:get", (_, input) =>
       database.viewGroups({ kind: "library" }, input),
-    );
-    yield* handleQuery(
-      "database-row:get",
-      (event, projectId, pageId, status, minimumCommitCursor) =>
-        authorize(event).pipe(
-          Effect.andThen(
-            database.readRowPage({
-              projectId,
-              pageId,
-              status: status as DatabasePage["status"] | undefined,
-              minimumCommitCursor,
-            }),
-          ),
-        ),
     );
   }),
 );
