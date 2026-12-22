@@ -4,6 +4,7 @@ import { useResolvedCommandKeymapState } from "@/lib/use-command-keymap-state";
 import { getNfmBlockSelectionIds } from "./nfm-block-selection";
 import { resolveNfmChatSendShortcut } from "./nfm-chat-send-shortcuts";
 import { reportNfmChatSendFailure } from "./nfm-chat-send-feedback";
+import { ownsNfmEditorRootEvent } from "./nfm-editor-event-owner";
 import { resolveNfmSendToThreadPreferredDestination } from "./nfm-send-to-thread-menu-model";
 import { useNfmSideMenuOpenController } from "./nfm-side-menu";
 import { useNfmTextActionMenuRuntime } from "./nfm-text-action-menu-runtime";
@@ -46,8 +47,7 @@ export function NfmChatSendShortcutController() {
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       const editorRoot = editor.domElement;
-      if (!editorRoot || !(event.target instanceof Node) || !editorRoot.contains(event.target))
-        return;
+      if (!editorRoot || !ownsNfmEditorRootEvent(editorRoot, event.target)) return;
       const shortcut = resolveNfmChatSendShortcut(event, latestRef.current.keymap);
       if (!shortcut) return;
       const {

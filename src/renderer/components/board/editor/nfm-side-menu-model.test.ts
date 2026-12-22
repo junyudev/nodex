@@ -22,6 +22,7 @@ function buildDefaultSections() {
     isEditable: true,
     canUseColor: true,
     canSendBlocks: true,
+    duplicateShortcut: "⌘D",
     isTableBlock: false,
     canUseTableHeaders: false,
   });

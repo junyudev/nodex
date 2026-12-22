@@ -54,6 +54,10 @@ The chat actions belong to the same action group as `Duplicate`, `Move to`, and
 
 `Duplicate`, `Move to`, and `Delete` operate on top-level selected roots. `Turn into` and `Color` operate on the expanded selection, including descendants. `Color` is enabled only when every selected target supports at least one color prop; text and background color submenu groups are hidden independently when unsupported.
 
+Only an action whose key works shows one. `⌘/Ctrl+D` duplicates in the menu and in the text, where it
+copies the selected Blocks or the one holding the caret. `Delete` deletes from the menu while its
+search is empty; with a typed search it edits that text.
+
 `Send to chat` follows the [text selection menu](nfm-editor-text-action-menu-behavior.md#chat-submission).
 Beside a chat, activating the row sends the retained top-level Block roots,
 including their descendants, to that chat; the row shows the current `Send to chat` binding, and its submenu

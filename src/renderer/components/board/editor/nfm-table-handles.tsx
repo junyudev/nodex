@@ -1,6 +1,4 @@
 import { useIntl, defineMessages, type IntlShape } from "@/lib/i18n";
-import { resolveCodexRendererCommandPlatform } from "../../../lib/codex-window-runtime";
-import { formatAcceleratorLabel } from "../../../../shared/command-keybindings";
 import {
   AddButton,
   ExtendButton,
@@ -157,14 +155,12 @@ function NfmTableActionMenuItem({
   disabled = false,
   icon,
   onClick,
-  shortcut,
   tone = "default",
 }: {
   children: ReactNode;
   disabled?: boolean;
   icon: ReactNode;
   onClick?: () => void;
-  shortcut?: string;
   tone?: "default" | "danger";
 }) {
   const Components = useComponentsContext()!;
@@ -180,12 +176,7 @@ function NfmTableActionMenuItem({
           {children}
         </NodexMenuRowContent>
       ) : (
-        <NfmTableMenuRowContent
-          icon={icon}
-          rightSlot={shortcut ? <span>{shortcut}</span> : undefined}
-        >
-          {children}
-        </NfmTableMenuRowContent>
+        <NfmTableMenuRowContent icon={icon}>{children}</NfmTableMenuRowContent>
       )}
     </Components.Generic.Menu.Item>
   );
@@ -521,13 +512,11 @@ function NfmTableHandleMutationButton({
   children,
   icon,
   orientation,
-  shortcut,
 }: {
   action: "clear" | "duplicate";
   children: ReactNode;
   icon: ReactNode;
   orientation: "row" | "column";
-  shortcut?: string;
 }) {
   const editor = useBlockNoteEditor<NfmTableBlockSchema>();
   const { block, index } = useExtensionState(TableHandlesExtension, {
@@ -562,7 +551,6 @@ function NfmTableHandleMutationButton({
     <NfmTableActionMenuItem
       icon={icon}
       onClick={mutateTable}
-      shortcut={shortcut}
       tone={action === "clear" ? "danger" : "default"}
     >
       {children}
@@ -649,7 +637,6 @@ function NfmTableHandleMenu(props: TableHandleMenuProps) {
         action="duplicate"
         icon={<NfmSideMenuDuplicateIcon />}
         orientation={props.orientation}
-        shortcut={formatAcceleratorLabel("CmdOrCtrl+D", resolveCodexRendererCommandPlatform())}
       >
         {intl.formatMessage({
           id: "editor.nfmTableHandles.duplicate",

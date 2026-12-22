@@ -11,3 +11,12 @@ export function ownsNfmEditorEvent(container: HTMLElement, target: EventTarget |
   // A wrapper outside this editor belongs to its parent, not to its own body.
   return !boundary || !container.contains(boundary);
 }
+
+/** The same boundary for shortcuts heard on the whole document, from the editor's root element. */
+export function ownsNfmEditorRootEvent(
+  editorRoot: HTMLElement | null | undefined,
+  target: EventTarget | null,
+): boolean {
+  if (!editorRoot) return false;
+  return ownsNfmEditorEvent(editorRoot.closest<HTMLElement>(".nfm-editor") ?? editorRoot, target);
+}

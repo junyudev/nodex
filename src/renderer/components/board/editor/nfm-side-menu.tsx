@@ -1,6 +1,9 @@
 import { useIntl, defineMessages, getIntl } from "@/lib/i18n";
 import { resolveCodexRendererCommandPlatform } from "@/lib/codex-window-runtime";
-import { formatAcceleratorLabel } from "../../../../shared/command-keybindings";
+import {
+  formatAcceleratorLabel,
+  matchesKeyboardEventToAccelerator,
+} from "../../../../shared/command-keybindings";
 import { blockHasType, editorHasBlockWithType, getNodeById } from "@blocknote/core";
 import { FormattingToolbarExtension, SideMenuExtension } from "@blocknote/core/extensions";
 import {
@@ -110,7 +113,8 @@ import {
   NFM_SIDE_MENU_WIDTH,
   type NfmSideMenuRect,
 } from "./nfm-side-menu-anchor";
-import { useNfmSideMenuRuntime } from "./nfm-side-menu-runtime";
+import { ownsNfmEditorRootEvent } from "./nfm-editor-event-owner";
+import { useNfmSideMenuRuntime, type NfmSideMenuRuntimeSnapshot } from "./nfm-side-menu-runtime";
 import {
   openNfmInsertMenuAt,
   type NfmCommandBlock,
@@ -308,6 +312,7 @@ const SIDE_MENU_GUTTER_BUTTON_CLASS =
   "bn-button h-6 rounded-xs p-0 text-token-text-tertiary transition-none hover:bg-token-foreground/5 hover:text-token-description-foreground dark:hover:bg-token-foreground/5 aria-expanded:bg-token-foreground/5 aria-expanded:text-token-description-foreground active:not-aria-[haspopup]:translate-y-0";
 const SIDE_MENU_CLICK_TOLERANCE = 4;
 const SIDE_MENU_SHORTCUT_KEY = "/";
+const DUPLICATE_ACCELERATOR = "CmdOrCtrl+D";
 const SIDE_MENU_SUBMENU_SELECTOR = "[data-nfm-side-menu-submenu='true']";
 const SIDE_MENU_MOTION_DURATION_MS = 200;
 const SIDE_MENU_MOTION_DELAY_MS = 30;
@@ -519,6 +524,26 @@ function cloneBlockForInsert(block: SideMenuBlock): Record<string, unknown> {
     ...(block.children ? { children: block.children.map(cloneBlockForInsert) } : {}),
   };
 }
+
+/** Copies the Blocks right after the last of them, leaving the caret or selection where it was. */
+function duplicateSideMenuBlocks(
+  editor: SideMenuEditorRuntime,
+  runtime: NfmSideMenuRuntimeSnapshot,
+  blocks: SideMenuBlock[],
+) {
+  const roots = getTopLevelSideMenuActionBlocks(blocks);
+  const last = roots.at(-1);
+  if (!last) return;
+  if (runtime.onDuplicateBlocks(roots.flatMap((block) => getCurrentBlockId(block) ?? []))) return;
+  editor.insertBlocks?.(roots.map(cloneBlockForInsert), last, "after");
+}
+
+const isDuplicateShortcut = (event: globalThis.KeyboardEvent) =>
+  matchesKeyboardEventToAccelerator(
+    event,
+    DUPLICATE_ACCELERATOR,
+    resolveCodexRendererCommandPlatform(),
+  );
 
 function getCurrentBlockId(block: SideMenuBlock) {
   return typeof block.id === "string" && block.id.length > 0 ? block.id : null;
@@ -757,23 +782,12 @@ function NfmAddBlockButton() {
 }
 
 function presentNfmSideMenuSections(sections: readonly NfmSideMenuSection[]) {
-  const platform = resolveCodexRendererCommandPlatform();
   const deleteAction = sections
     .flatMap((section) => section.rows)
     .find((row) => row.key === "delete");
   return sections
     .map((section, index) => {
-      const rows = section.rows
-        .filter((row) => row.key !== "delete")
-        .map((row) => {
-          if (row.key === "duplicate") {
-            return { ...row, shortcut: formatAcceleratorLabel("CmdOrCtrl+D", platform) };
-          }
-          if (row.key === "move-to") {
-            return { ...row, shortcut: formatAcceleratorLabel("CmdOrCtrl+Shift+P", platform) };
-          }
-          return row;
-        });
+      const rows = section.rows.filter((row) => row.key !== "delete");
       if (deleteAction && index === sections.length - 1) rows.push(deleteAction);
       return { ...section, rows };
     })
@@ -1359,7 +1373,20 @@ export function NfmSideMenuSurface({
     if (event.key === "Escape") {
       event.preventDefault();
       onClose();
+      return;
     }
+    // The menu's own rows name these keys, so they work here too. Delete edits a typed search first.
+    const shortcutKey = isDuplicateShortcut(event.nativeEvent)
+      ? "duplicate"
+      : event.key === "Delete" && query === ""
+        ? "delete"
+        : null;
+    if (!shortcutKey) return;
+    event.preventDefault();
+    const row = sections
+      .flatMap((section) => section.rows)
+      .find((candidate) => candidate.key === shortcutKey);
+    if (row?.enabled && !event.repeat) onAction(row);
   };
   const handleInputClipboardCommand = (
     command: NfmClipboardCommand,
@@ -1645,6 +1672,10 @@ function NfmSideMenuPopup({
           canSendToThread: runtimeSnapshot.canSendToThread,
           hasContextualSendTarget: Boolean(runtimeSnapshot.sendToThreadPreferredTarget),
           canAddToComposer: Boolean(runtimeSnapshot.onAddBlocksToComposer),
+          duplicateShortcut: formatAcceleratorLabel(
+            DUPLICATE_ACCELERATOR,
+            resolveCodexRendererCommandPlatform(),
+          ),
           sendToChatShortcut,
           addToComposerShortcut,
           isTableBlock: selectedTopLevelBlock?.type === "table",
@@ -1808,22 +1839,7 @@ function NfmSideMenuPopup({
       if (!isEditable) return;
 
       if (key === "duplicate") {
-        if (
-          runtimeSnapshot.onDuplicateBlocks(
-            topLevelSelectedBlocks.flatMap((candidate) =>
-              typeof candidate.id === "string" ? [candidate.id] : [],
-            ),
-          )
-        ) {
-          close("action");
-          return;
-        }
-        const referenceBlock = topLevelSelectedBlocks[topLevelSelectedBlocks.length - 1] ?? block;
-        editor.insertBlocks?.(
-          topLevelSelectedBlocks.map(cloneBlockForInsert),
-          referenceBlock,
-          "after",
-        );
+        duplicateSideMenuBlocks(editor, runtimeSnapshot, selectedBlocks);
         close("action");
         return;
       }
@@ -2472,17 +2488,33 @@ export function NfmSideMenuOpenProvider({ children }: { children: ReactNode }) {
 export function NfmSideMenuShortcutController() {
   const editor = useBlockNoteEditor() as unknown as SideMenuEditorRuntime;
   const sideMenuOpenController = useNfmSideMenuOpenController();
+  const runtime = useNfmSideMenuRuntime();
 
   useEffect(() => {
     const handleKeyDown = (event: globalThis.KeyboardEvent) => {
+      const editorRoot = editor.domElement;
+      if (event.isComposing || !ownsNfmEditorRootEvent(editorRoot, event.target)) return;
+
+      if (isDuplicateShortcut(event)) {
+        if (!getEditorEditable(editor)) return;
+        if (event.target instanceof Element && event.target.closest("input, textarea")) return;
+        const block =
+          editor.getSelection?.()?.blocks?.[0] ?? editor.getTextCursorPosition?.().block;
+        if (!block) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.repeat) return;
+        duplicateSideMenuBlocks(
+          editor,
+          runtime.getSnapshot(),
+          createSideMenuSelectionIntent(editor, block).blocks as SideMenuBlock[],
+        );
+        return;
+      }
+
       if (event.key !== SIDE_MENU_SHORTCUT_KEY) return;
       if (!event.metaKey && !event.ctrlKey) return;
       if (event.shiftKey || event.altKey) return;
-
-      const editorRoot = editor.domElement;
-      if (editorRoot && document.activeElement && !editorRoot.contains(document.activeElement)) {
-        return;
-      }
 
       const opened = sideMenuOpenController.openForCurrentSelection({
         returnFocusElement: editorRoot ?? null,
@@ -2496,7 +2528,7 @@ export function NfmSideMenuShortcutController() {
     return () => {
       document.removeEventListener("keydown", handleKeyDown, true);
     };
-  }, [editor, sideMenuOpenController]);
+  }, [editor, runtime, sideMenuOpenController]);
 
   return null;
 }

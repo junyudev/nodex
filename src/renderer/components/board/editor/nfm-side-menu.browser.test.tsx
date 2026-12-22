@@ -8,7 +8,11 @@ import { renderWithQuery as render } from "@/test/query";
 import { installCommandKeymapFixture } from "@/test/command-keymap";
 import { NodexTooltipProvider } from "@/components/ui/tooltip";
 import { ACTIVE_EDITOR_SELECTION_SURFACE_ATTRIBUTE } from "@/lib/editor-selection-presentation";
-import { NfmSideMenuOpenProvider, useNfmSideMenuOpenController } from "./nfm-side-menu";
+import {
+  NfmSideMenuOpenProvider,
+  NfmSideMenuShortcutController,
+  useNfmSideMenuOpenController,
+} from "./nfm-side-menu";
 import { NfmSideMenuRuntimeProvider } from "./nfm-side-menu-runtime";
 import {
   BLOCK_ACTION_SELECTION_PRESENTATION_ATTRIBUTE,
@@ -100,6 +104,7 @@ async function openSideMenu({
           tableHandles={false}
         >
           <NfmSideMenuOpenProvider>
+            <NfmSideMenuShortcutController />
             <SideMenuTrigger editor={editor} left={left} top={top} />
           </NfmSideMenuOpenProvider>
         </BlockNoteViewRaw>
@@ -218,6 +223,45 @@ test("fits a table to its block width and restores content sizing", async () => 
       await settleFloatingSurface();
     });
     expect(getColumnWidths()).toEqual([undefined, undefined]);
+  } finally {
+    fixture.close();
+  }
+});
+
+test("the shortcuts beside Duplicate and Delete work in the menu, and Duplicate in the text too", async () => {
+  const duplicateChord = "{ControlOrMeta>}d{/ControlOrMeta}";
+  const fixture = await openSideMenu({ left: 300 });
+  const texts = () => fixture.editor.document.map((block) => JSON.stringify(block.content));
+  const press = (keys: string) =>
+    act(async () => {
+      await userEvent.keyboard(keys);
+      await settleFloatingSurface();
+    });
+  try {
+    const [original] = texts();
+    await waitFor(() => expect(document.activeElement).toBe(fixture.view.getByRole("combobox")));
+    await press(duplicateChord);
+    expect(texts().slice(0, 2)).toEqual([original, original]);
+    await waitFor(() => expect(fixture.dialog.isConnected).toBe(false));
+
+    await act(async () => {
+      fixture.editor.setTextCursorPosition("block-1", "end");
+      fixture.editor.focus();
+      await settleFloatingSurface();
+    });
+    await press(duplicateChord);
+    expect(texts().slice(0, 3)).toEqual([original, original, original]);
+    expect(fixture.editor.getTextCursorPosition().block.id).toBe("block-1");
+
+    await act(async () => {
+      await userEvent.click(fixture.trigger);
+      await settleFloatingSurface();
+    });
+    await waitFor(() => expect(document.activeElement).toBe(fixture.view.getByRole("combobox")));
+    await press("dup{Delete}");
+    expect(fixture.deleteBlocks).not.toHaveBeenCalled();
+    await press("{Backspace}{Backspace}{Backspace}{Delete}");
+    expect(fixture.deleteBlocks).toHaveBeenCalledExactlyOnceWith(["block-1"]);
   } finally {
     fixture.close();
   }

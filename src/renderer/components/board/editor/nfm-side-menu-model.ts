@@ -67,6 +67,7 @@ export interface NfmSideMenuModelInput {
   /** The Page is shown beside a chat, so Send needs no picker. */
   hasContextualSendTarget?: boolean;
   canAddToComposer?: boolean;
+  duplicateShortcut?: string;
   sendToChatShortcut?: string;
   addToComposerShortcut?: string;
   isTableBlock: boolean;
@@ -113,7 +114,6 @@ const REFERENCE_ACTIONS: readonly (Omit<NfmSideMenuAction, "section" | "enabled"
     label: { id: "editor.nfmSideMenuModel.duplicate", defaultMessage: "Duplicate" },
     kind: "action",
     visualGroup: "block-move",
-    shortcut: "⌘D",
     keywords: ["copy"],
   },
   {
@@ -137,7 +137,6 @@ const REFERENCE_ACTIONS: readonly (Omit<NfmSideMenuAction, "section" | "enabled"
     kind: "submenu",
     visualGroup: "block-move",
     submenu: "move-to",
-    shortcut: "⌘⇧P",
     keywords: ["relocate", "page", "page", "database", "db", "nodex"],
   },
   {
@@ -378,6 +377,7 @@ export function buildNfmSideMenuSections(
         ...localizeAction(intl, action.label, action.keywords),
         section: "selection" as const,
         enabled: enabledForReferenceAction(action, input),
+        ...(action.key === "duplicate" ? { shortcut: input.duplicateShortcut } : {}),
         ...(action.key === "send-to-thread" ? { shortcut: input.sendToChatShortcut } : {}),
         ...(action.key === "add-to-composer" ? { shortcut: input.addToComposerShortcut } : {}),
         ...(contextualSend ? { submenuIsSecondary: true } : {}),
