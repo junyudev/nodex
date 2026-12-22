@@ -1,72 +1,18 @@
 import { FormattedMessage, useIntl } from "@/lib/i18n";
-import { useEffect, useMemo } from "react";
 import { ChevronRightIcon, NodexLogoMarkIcon } from "@/components/shared/icons";
 import { NODEX_BUTTON_COLOR_CLASS } from "@/components/ui/button";
 import { NodexHoverCard } from "@/components/ui/hover-card";
 import { UsageRingGlyph } from "@/components/workbench/workbench-rail-usage-meter";
 import type { UsageSeverity } from "@/lib/usage-meter";
 import { cn } from "@/lib/utils";
-import { balanceGaugePercent, nextBalanceGauge, type BalanceGauge } from "@/lib/balance-gauge";
 import { resolveNodexAccountView } from "./nodex-account-identity";
-import { nodexCreditBalance } from "../../../shared/nodex-account";
+import type { BalanceGauge } from "../../../shared/balance-gauge";
+import { describeCreditGauge, nodexCreditGauge } from "../../../shared/nodex-account";
 import { formatNodexCredits } from "../../../shared/nodex-models";
 import { approximateBalance } from "./nodex-estimates";
 import { useNodexAccount, useNodexCreditRefreshOnFocus } from "./use-nodex-account";
 
 type Account = ReturnType<typeof useNodexAccount>;
-
-/** Credits as of the last top-up and now; a top-up refills the gauge. */
-export type CreditGauge = BalanceGauge;
-export const nextCreditGauge = nextBalanceGauge;
-
-/** Remaining share since the last top-up, and how loudly the rail should say so. */
-export function describeCreditGauge(gauge: CreditGauge) {
-  const percent = balanceGaugePercent(gauge);
-  const severity: UsageSeverity =
-    gauge.balance < 1
-      ? "exhausted"
-      : gauge.balance < 12 || percent <= 10
-        ? "critical"
-        : gauge.balance < 50 || percent <= 25
-          ? "low"
-          : "normal";
-  return { percent, severity };
-}
-
-const GAUGE_KEY_PREFIX = "nodex.credit-gauge:";
-
-function readGauge(key: string): CreditGauge | null {
-  try {
-    return JSON.parse(window.localStorage.getItem(key) ?? "null") as CreditGauge | null;
-  } catch {
-    return null;
-  }
-}
-
-/** Keeps the gauge per account across windows and restarts; it is presentation, not a ledger. */
-function useCreditGaugeState(accountKey: string | null, balance: number | null) {
-  const key = accountKey === null ? null : GAUGE_KEY_PREFIX + accountKey;
-  // Each new balance continues from the last persisted gauge, written below after render.
-  const gauge = useMemo(
-    () => (key === null || balance === null ? null : nextCreditGauge(readGauge(key), balance)),
-    [key, balance],
-  );
-  useEffect(() => {
-    if (key !== null && gauge) window.localStorage.setItem(key, JSON.stringify(gauge));
-  }, [key, gauge]);
-  // Credit this account has held, now or before; a never-funded account has nothing to meter.
-  const funded = ((gauge ?? (key === null ? null : readGauge(key)))?.baseline ?? 0) > 0;
-  return { gauge, funded };
-}
-
-/** The signed-in account's credits gauge, shared by the rail meter and Account settings. */
-export function useNodexCreditGauge(account: Account) {
-  const identity = account.snapshot?.account;
-  return useCreditGaugeState(
-    identity ? `${identity.issuer}|${identity.subject}` : null,
-    nodexCreditBalance(account.snapshot),
-  );
-}
 
 export const CREDIT_SEVERITY_TEXT: Readonly<Record<UsageSeverity, string | undefined>> = {
   normal: undefined,
@@ -76,7 +22,7 @@ export const CREDIT_SEVERITY_TEXT: Readonly<Record<UsageSeverity, string | undef
 };
 
 /** Credits remaining since the last top-up, drawn like the rail's usage windows. */
-export function NodexCreditBar({ gauge }: { readonly gauge: CreditGauge | null }) {
+export function NodexCreditBar({ gauge }: { readonly gauge: BalanceGauge | null }) {
   const intl = useIntl();
   const level = gauge ? describeCreditGauge(gauge) : null;
   return (
@@ -119,7 +65,7 @@ function NodexCreditCard({
   onOpenAccountSettings,
 }: {
   readonly account: Account;
-  readonly gauge: CreditGauge | null;
+  readonly gauge: BalanceGauge | null;
   readonly onOpenAccountSettings: () => void;
 }) {
   const intl = useIntl();
@@ -208,8 +154,10 @@ export function NodexCreditMeter({
   const intl = useIntl();
   const account = useNodexAccount(true);
   const view = resolveNodexAccountView(account, intl);
-  const { gauge, funded } = useNodexCreditGauge(account);
-  const visible = view.signedIn && Boolean(funded || account.snapshot?.checkoutPending);
+  const gauge = nodexCreditGauge(account.snapshot);
+  // An account never seen with credit has nothing to meter.
+  const visible =
+    view.signedIn && Boolean(account.snapshot?.creditBaseline || account.snapshot?.checkoutPending);
   useNodexCreditRefreshOnFocus(visible, account.refreshModels);
   if (!visible) return null;
   const level = gauge ? describeCreditGauge(gauge) : null;

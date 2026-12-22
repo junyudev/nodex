@@ -14,6 +14,7 @@ import { useUsageMeterSettings } from "@/features/usage-meters/usage-meter-setti
 import { useRef, useState } from "react";
 import { subscriptionMeter, subscriptionMeters } from "../../../shared/subscription-usage";
 import { providerKeyMeterPreference } from "../../../shared/provider-key-usage";
+import { shownSubscriptionAccounts } from "../../../shared/usage-readings";
 import { useProviderKeyUsageAccounts } from "@/features/provider-keys/use-provider-key-usage-accounts";
 import { NodexAccountMenu } from "@/features/nodex-account/nodex-account-menu";
 import { NodexCreditMeter } from "@/features/nodex-account/nodex-credit-meter";
@@ -558,23 +559,18 @@ export function WorkbenchRailAccountControls({
       <div data-workbench-rail-account="" className="contents">
         {subscriptionUsage ? <ProviderKeyUsageMeters meters={meters} /> : null}
         {subscriptionUsage
-          ? subscriptionAccounts
-              .filter(({ reading }) => meters[reading.provider] !== false)
-              .toSorted((left, right) =>
-                left.reading.provider.localeCompare(right.reading.provider),
-              )
-              .map((account) => (
-                <span
-                  key={account.reading.key}
-                  className="inline-flex animate-in duration-200 fade-in-0 zoom-in-90 motion-reduce:animate-none"
-                >
-                  <SubscriptionUsageMeter
-                    account={account}
-                    usage={subscriptionUsage}
-                    onErrorMessage={onErrorMessage}
-                  />
-                </span>
-              ))
+          ? shownSubscriptionAccounts(subscriptionAccounts, meters).map((account) => (
+              <span
+                key={account.reading.key}
+                className="inline-flex animate-in duration-200 fade-in-0 zoom-in-90 motion-reduce:animate-none"
+              >
+                <SubscriptionUsageMeter
+                  account={account}
+                  usage={subscriptionUsage}
+                  onErrorMessage={onErrorMessage}
+                />
+              </span>
+            ))
           : null}
         {subscriptionUsage && placeholder
           ? subscriptionMeters

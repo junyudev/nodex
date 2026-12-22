@@ -7,6 +7,7 @@ import { NodexHoverCard } from "@/components/ui/hover-card";
 import {
   describeUsageMeter,
   describeUsageMeterLabel,
+  describeUsageRing,
   describeUsageProvenance,
   formatRateLimitResetLabel,
   formatUsageCountdown,
@@ -19,6 +20,8 @@ import {
   type UsageMeterView,
   type UsageProvider,
   type UsageReading,
+  type UsageRing as UsageRingView,
+  type UsageRingTrack,
   type UsageSeverity,
   type UsageWindowView,
 } from "@/lib/usage-meter";
@@ -65,7 +68,8 @@ const SEVERITY_TEXT: Readonly<Record<UsageSeverity, string | undefined>> = {
   exhausted: "text-(--red-text)",
 };
 
-type UsageRingTrack = "solid" | "dotted" | "spent" | "credits" | "open";
+/** `open` is this desktop's own: an account not signed in yet. */
+type RailRingTrack = UsageRingTrack | "open";
 
 const clampPercent = (percent: number) => Math.max(0, Math.min(100, percent));
 
@@ -81,9 +85,7 @@ function ringSegment(from: number, to: number) {
   };
 }
 
-const RING_TRACK_PAINT: Readonly<
-  Record<Exclude<UsageRingTrack, "open">, { stroke: string; opacity: number }>
-> = {
+const RING_TRACK_PAINT: Readonly<Record<UsageRingTrack, { stroke: string; opacity: number }>> = {
   solid: { stroke: "currentColor", opacity: 0.16 },
   dotted: { stroke: "currentColor", opacity: 0.4 },
   spent: { stroke: "var(--red-text)", opacity: 0.45 },
@@ -146,24 +148,22 @@ export function UsageRingGlyph({
   readonly instanceId?: string;
   /** Replaces the provider mark, as for Nodex's own credit ring. */
   readonly mark?: ReactNode;
-  readonly track: UsageRingTrack;
-  readonly arc?: {
-    readonly percent: number;
-    readonly severity: UsageSeverity;
-    readonly faded: boolean;
-  } | null;
-  /** The longer window's level, which the arc's window holds back beyond its own. */
-  readonly heldBack?: { readonly percent: number; readonly severity: UsageSeverity } | null;
+  readonly track: RailRingTrack;
+  readonly arc?: UsageRingView["arc"];
+  readonly heldBack?: UsageRingView["heldBack"];
   readonly alert?: boolean;
   readonly pulse?: boolean;
 }) {
   const percent = arc ? clampPercent(arc.percent) : 0;
   const heldBackPercent = heldBack ? clampPercent(heldBack.percent) : 0;
-  const heldBackSpan = heldBackPercent - percent;
-  // A used-up window's tone covers what it blocks: the headroom it holds back, else the whole ring.
-  const blockedPaint =
-    heldBackSpan > 0 && (track === "spent" || track === "credits") ? RING_TRACK_PAINT[track] : null;
-  const trackPaint = RING_TRACK_PAINT[track === "open" || blockedPaint ? "solid" : track];
+  const heldBackPaint =
+    heldBack?.tone === "spent" || heldBack?.tone === "credits"
+      ? RING_TRACK_PAINT[heldBack.tone]
+      : heldBack && {
+          stroke: SEVERITY_TONE[heldBack.tone],
+          opacity: arc?.faded ? HELD_BACK_OPACITY * 0.6 : HELD_BACK_OPACITY,
+        };
+  const trackPaint = RING_TRACK_PAINT[track === "open" ? "solid" : track];
   return (
     <span
       className={cn(
@@ -191,7 +191,7 @@ export function UsageRingGlyph({
           </>
         ) : (
           <circle
-            data-usage-ring-track={blockedPaint ? "solid" : track}
+            data-usage-ring-track={track}
             cx="14"
             cy="14"
             r={RING_RADIUS}
@@ -202,18 +202,16 @@ export function UsageRingGlyph({
             strokeDasharray={track === "dotted" ? "0.01 3.75" : undefined}
           />
         )}
-        {heldBack && heldBackSpan > 0 ? (
+        {heldBack && heldBackPaint && heldBackPercent > percent ? (
           <circle
-            data-usage-ring-held-back={blockedPaint ? track : heldBack.severity}
+            data-usage-ring-held-back={heldBack.tone}
             cx="14"
             cy="14"
             r={RING_RADIUS}
             strokeWidth="2.25"
             strokeLinecap="round"
-            stroke={blockedPaint?.stroke ?? SEVERITY_TONE[heldBack.severity]}
-            strokeOpacity={
-              blockedPaint?.opacity ?? (arc?.faded ? HELD_BACK_OPACITY * 0.6 : HELD_BACK_OPACITY)
-            }
+            stroke={heldBackPaint.stroke}
+            strokeOpacity={heldBackPaint.opacity}
             {...ringSegment(percent, heldBackPercent)}
             className="transition-[stroke-dasharray,stroke-dashoffset,stroke,stroke-opacity] duration-500 ease-out motion-reduce:transition-none"
           />
@@ -254,31 +252,11 @@ export function UsageRingGlyph({
 }
 
 function UsageRing({ view }: { readonly view: UsageMeterView }) {
-  const { level } = view;
   return (
     <UsageRingGlyph
       provider={view.reading.provider}
       instanceId={view.reading.instanceId}
-      track={
-        view.status === "unread"
-          ? "dotted"
-          : view.creditsInUse
-            ? "credits"
-            : level?.severity === "exhausted"
-              ? "spent"
-              : "solid"
-      }
-      arc={
-        level
-          ? { percent: level.remainingPercent, severity: level.severity, faded: view.stale }
-          : null
-      }
-      heldBack={
-        view.heldBack
-          ? { percent: view.heldBack.remainingPercent, severity: view.heldBack.severity }
-          : null
-      }
-      alert={view.reading.readFailed}
+      {...describeUsageRing(view)}
     />
   );
 }

@@ -1,4 +1,6 @@
+import type { UsageSeverity } from "@nodex/mobile-protocol";
 import { z } from "zod";
+import { balanceGaugePercent, type BalanceGauge } from "./balance-gauge";
 
 /** Public identity only; Clerk credentials remain in the Profile's Main process. */
 export const NodexAccountIdentitySchema = z
@@ -146,6 +148,11 @@ export const NodexAccountSnapshotSchema = z
       .object({ balance: z.number().finite(), unit: z.literal("USD") })
       .nullable()
       .optional(),
+    /**
+     * What the wallet held at the last top-up this Profile saw, in USD; null for an account never
+     * seen with credit. It outlives a balance that cannot be read right now.
+     */
+    creditBaseline: z.number().finite().positive().nullable().optional(),
     modelAccessError: z
       .enum(["unauthenticated", "forbidden_client", "email_unverified", "unavailable"])
       .nullable()
@@ -168,3 +175,30 @@ export const nodexCreditBalance = (
   snapshot?.credit && snapshot.creditsPerUsd
     ? snapshot.credit.balance * snapshot.creditsPerUsd
     : null;
+
+/** The account's credits against their last top-up, or null until both have been observed. */
+export function nodexCreditGauge(
+  snapshot: Pick<NodexAccountSnapshot, "credit" | "creditBaseline" | "creditsPerUsd"> | undefined,
+): BalanceGauge | null {
+  const balance = nodexCreditBalance(snapshot);
+  return balance === null
+    ? null
+    : { baseline: (snapshot?.creditBaseline ?? 0) * (snapshot?.creditsPerUsd ?? 0), balance };
+}
+
+/** Remaining share since the last top-up, and how loudly a meter should say so. */
+export function describeCreditGauge(gauge: BalanceGauge): {
+  readonly percent: number;
+  readonly severity: UsageSeverity;
+} {
+  const percent = balanceGaugePercent(gauge);
+  const severity =
+    gauge.balance < 1
+      ? "exhausted"
+      : gauge.balance < 12 || percent <= 10
+        ? "critical"
+        : gauge.balance < 50 || percent <= 25
+          ? "low"
+          : "normal";
+  return { percent, severity };
+}

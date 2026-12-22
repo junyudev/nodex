@@ -11,9 +11,12 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import type {
-  ProviderKeyUsage as Usage,
-  ProviderKeyUsageSnapshot,
+import { balanceGaugePercent } from "../../shared/balance-gauge";
+import {
+  providerKeyMeterPreference,
+  type ProviderKeyBalance,
+  type ProviderKeyUsage as Usage,
+  type ProviderKeyUsageSnapshot,
 } from "../../shared/provider-key-usage";
 import {
   providerKeyConnectionIdOfInstanceId,
@@ -21,6 +24,7 @@ import {
   type ProviderKeyConnection,
 } from "../../shared/provider-keys";
 import { AgentRuntimeSessionActivity } from "../agent-runtime/AgentRuntimeSessionActivity";
+import { BalanceGauges } from "../usage/BalanceGauges";
 import {
   ApplicationSettings,
   type ProviderKeySettingsChange,
@@ -30,7 +34,9 @@ const REFRESH_INTERVAL_MS = 60_000;
 const POLL_INTERVAL_MS = 15 * 60_000;
 const SETTLE_DELAY = "3 seconds";
 
-export type ProviderKeyReading = Pick<Usage, "balance" | "windows">;
+export interface ProviderKeyReading extends Pick<Usage, "windows"> {
+  readonly balance: ProviderKeyBalance | null;
+}
 type ReadUsage = (
   key: Redacted.Redacted,
 ) => Effect.Effect<ProviderKeyReading | null, "read-failed">;
@@ -60,6 +66,7 @@ interface ConnectionUsage {
 export const make = Effect.fn("ProviderKeyUsage.make")(function* (reader: ProviderKeyUsageReader) {
   const settings = yield* ApplicationSettings;
   const activity = yield* AgentRuntimeSessionActivity;
+  const gauges = yield* BalanceGauges;
   const scope = yield* Scope.Scope;
   const snapshot = yield* SubscriptionRef.make<ProviderKeyUsageSnapshot>({ connections: [] });
   const lock = yield* Semaphore.make(1);
@@ -74,6 +81,12 @@ export const make = Effect.fn("ProviderKeyUsage.make")(function* (reader: Provid
       return Option.none();
     return Option.some({ connections });
   });
+
+  /** A balance has no full mark of its own, so it is measured against its last top-up. */
+  const measured = (connectionId: string, balance: ProviderKeyBalance) =>
+    gauges
+      .measure(providerKeyMeterPreference(connectionId), balance.amount)
+      .pipe(Effect.map((gauge) => ({ ...balance, remainingPercent: balanceGaugePercent(gauge) })));
 
   const readUsage = (entry: ConnectionUsage) =>
     Effect.gen(function* () {
@@ -100,7 +113,8 @@ export const make = Effect.fn("ProviderKeyUsage.make")(function* (reader: Provid
             };
           } else {
             entry.reading = reading && {
-              ...reading,
+              windows: reading.windows,
+              balance: reading.balance && (yield* measured(connectionId, reading.balance)),
               connectionId,
               observedAt: now,
               readFailed: false,

@@ -16,7 +16,8 @@ const modelStatusFixture = {
   },
 };
 import type { ChangelogFeed } from "../../../shared/changelog-feed";
-import type { NodexAccountSnapshot } from "../../../shared/nodex-account";
+import { nextBalanceGauge } from "../../../shared/balance-gauge";
+import { describeCreditGauge, type NodexAccountSnapshot } from "../../../shared/nodex-account";
 import {
   DEFAULT_USAGE_METER_SETTINGS,
   USAGE_METER_SETTINGS_CHANGED_CHANNEL,
@@ -30,7 +31,6 @@ import { installWindowApi } from "@/test/browser-globals";
 import { hoverWithMouse, openNodexMenu } from "@/test/dom";
 import type { SpaceConnectionSummary } from "../../../shared/space-connection";
 import { AccountSettingsPage } from "./account-settings-page";
-import { describeCreditGauge, nextCreditGauge } from "./nodex-credit-meter";
 import { toast } from "@/components/ui/toast";
 
 const spaces = vi.hoisted(() => {
@@ -456,6 +456,7 @@ test("shows credit in the rail meter and buys tiers from Account settings", asyn
     creditsPerUsd: 25,
     modelStatus: modelStatusFixture,
     credit: { balance: 7.25, unit: "USD" },
+    creditBaseline: 14.5,
   });
   const meter = await screen.findByRole("button", { name: "Nodex credits, 181 left" });
   await act(async () => {
@@ -492,6 +493,7 @@ test("meters only accounts that have held credit", async () => {
     creditsPerUsd: 25,
     modelStatus: modelStatusFixture,
     credit: { balance: 14, unit: "USD" },
+    creditBaseline: 14,
   });
   await screen.findByRole("button", { name: "Nodex credits, 350 left" });
   // Spent down to zero, the meter stays to explain why Nodex models stopped.
@@ -501,21 +503,22 @@ test("meters only accounts that have held credit", async () => {
     creditsPerUsd: 25,
     modelStatus: modelStatusFixture,
     credit: { balance: 0, unit: "USD" },
+    creditBaseline: 14,
   });
   await screen.findByRole("button", { name: "Nodex credits, 0 left" });
 });
 
 it("refills the credit gauge on top-up and drains it with spending", () => {
-  const topUp = nextCreditGauge(null, 750);
-  expect(describeCreditGauge(nextCreditGauge(topUp, 600))).toEqual({
+  const topUp = nextBalanceGauge(null, 750);
+  expect(describeCreditGauge(nextBalanceGauge(topUp, 600))).toEqual({
     percent: 80,
     severity: "normal",
   });
-  expect(describeCreditGauge(nextCreditGauge(topUp, 150)).severity).toBe("low");
-  expect(describeCreditGauge(nextCreditGauge(topUp, 8)).severity).toBe("critical");
+  expect(describeCreditGauge(nextBalanceGauge(topUp, 150)).severity).toBe("low");
+  expect(describeCreditGauge(nextBalanceGauge(topUp, 8)).severity).toBe("critical");
   // A balance that reads as 0 is exhausted, even with a fraction of a credit left.
-  expect(describeCreditGauge(nextCreditGauge(topUp, 0.4)).severity).toBe("exhausted");
-  const refilled = nextCreditGauge(nextCreditGauge(topUp, 150), 425);
+  expect(describeCreditGauge(nextBalanceGauge(topUp, 0.4)).severity).toBe("exhausted");
+  const refilled = nextBalanceGauge(nextBalanceGauge(topUp, 150), 425);
   expect(describeCreditGauge(refilled)).toEqual({ percent: 100, severity: "normal" });
 });
 

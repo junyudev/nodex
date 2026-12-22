@@ -33,8 +33,6 @@ import * as ProductAnalyticsIpc from "../ipc/handlers/ProductAnalyticsIpc";
 import * as OpenAtLoginIpc from "../ipc/handlers/OpenAtLoginIpc";
 import * as ProviderKeysIpc from "../ipc/handlers/ProviderKeysIpc";
 import * as ProviderKeyUsageIpc from "../ipc/handlers/ProviderKeyUsageIpc";
-import * as ProviderKeyUsage from "../provider-keys/ProviderKeyUsage";
-import { providerKeyUsageReader } from "../platform/node/ProviderKeyUsageReader";
 import * as AntigravityRuntimeIpc from "../ipc/handlers/AntigravityRuntimeIpc";
 import * as AntigravityInstallation from "../agent-runtime/AgentRuntimeAntigravityInstallation";
 import * as OpenCodeSetupIpc from "../ipc/handlers/OpenCodeSetupIpc";
@@ -127,7 +125,7 @@ export const live = Layer.mergeAll(
   OpenAtLoginIpc.live,
   NodexAccountIpc.live,
   ProviderKeysIpc.live,
-  ProviderKeyUsageIpc.live.pipe(Layer.provide(ProviderKeyUsage.live(providerKeyUsageReader()))),
+  ProviderKeyUsageIpc.live,
   AntigravityRuntimeIpc.live.pipe(Layer.provide(AntigravityInstallation.live)),
   OpenCodeSetupIpc.live.pipe(
     Layer.provide(OpenCodeSetup.live.pipe(Layer.provide(OpenCodeInstallPlatform.nodeLive))),

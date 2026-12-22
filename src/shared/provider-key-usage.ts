@@ -10,7 +10,7 @@ export interface ProviderKeyUsage {
   /** The latest read failed; `balance` and `windows` are the previous reading, if there was one. */
   readonly readFailed: boolean;
   /** A prepaid balance; null when the provider reports none for this key. */
-  readonly balance: ProviderKeyBalance | null;
+  readonly balance: MeasuredProviderKeyBalance | null;
   /** A plan's usage windows, such as five hours and a week; empty without a plan. */
   readonly windows: readonly ProviderKeyUsageWindow[];
 }
@@ -20,6 +20,11 @@ export interface ProviderKeyBalance {
   readonly amount: number;
   /** An ISO 4217 code, such as `CNY` or `USD`. */
   readonly currency: string;
+}
+
+export interface MeasuredProviderKeyBalance extends ProviderKeyBalance {
+  /** What is left of the last top-up this Profile saw; full until it has seen one. */
+  readonly remainingPercent: number;
 }
 
 export interface ProviderKeyUsageWindow {

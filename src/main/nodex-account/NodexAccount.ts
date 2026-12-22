@@ -9,6 +9,7 @@ import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import { BalanceGauges } from "../usage/BalanceGauges";
 import {
   NodexModelAccessPlatform,
   type NodexModelAccess,
@@ -59,6 +60,7 @@ export interface NodexAccountOptions {
 
 export const make = Effect.fn("NodexAccount.make")(function* (options: NodexAccountOptions = {}) {
   const platform = yield* NodexAccountPlatform;
+  const gauges = yield* BalanceGauges;
   const scope = yield* Effect.scope;
   const meterEnabled = yield* Ref.make(options.meterEnabled ?? true);
   const models = yield* NodexModelAccessPlatform;
@@ -94,12 +96,16 @@ export const make = Effect.fn("NodexAccount.make")(function* (options: NodexAcco
   const lastStatusAt = yield* Ref.make<number | null>(null);
   const lastCreditAt = yield* Ref.make<number | null>(null);
   const current = SubscriptionRef.get(snapshot);
-  const publish = (patch: Partial<Omit<NodexAccountSnapshot, "revision">>) =>
-    SubscriptionRef.updateAndGet(snapshot, (value) => ({
-      ...value,
-      ...patch,
-      revision: value.revision + 1,
-    }));
+  /** The last top-up follows the account and its balance, so it is derived, never patched. */
+  const publish = (patch: Partial<Omit<NodexAccountSnapshot, "revision" | "creditBaseline">>) =>
+    SubscriptionRef.updateAndGetEffect(snapshot, (value) => {
+      const next = { ...value, ...patch, revision: value.revision + 1 };
+      if (!next.account) return Effect.succeed({ ...next, creditBaseline: null });
+      const key = `nodex:${next.account.issuer}|${next.account.subject}`;
+      return (next.credit ? gauges.measure(key, next.credit.balance) : gauges.read(key)).pipe(
+        Effect.map((gauge) => ({ ...next, creditBaseline: gauge?.baseline || null })),
+      );
+    });
   const refreshStatus = (force = false, minimumAge = 30_000) =>
     statusLane.withPermit(
       Effect.gen(function* () {
