@@ -1,6 +1,7 @@
 import { describe, vi, expect, test, afterEach } from "vite-plus/test";
 import { it as effectIt } from "@effect/vitest";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { TestClock } from "effect/testing";
@@ -383,45 +384,44 @@ describe("TerminalEnvironment", () => {
       }),
   );
 
-  effectIt.effect("cancels a slow login probe and reuses the cleaned fallback", () =>
-    Effect.gen(function* () {
-      let interrupted = false;
-      const probe = vi.fn(() =>
-        Effect.never.pipe(
-          Effect.ensuring(
-            Effect.sync(() => {
-              interrupted = true;
-            }),
-          ),
-        ),
-      );
-      const context = yield* Layer.build(
-        live({
-          login: probe,
-          worktree: () => Effect.succeed(null),
-        }).pipe(
-          Layer.provide(
-            Layer.mergeAll(
-              testLayer({ platform: "darwin", environment: { ...toolShell, ...userEnvironment } }),
-              Layer.succeed(ApplicationSettings, {} as ApplicationSettings["Service"]),
+  effectIt.effect(
+    "opens terminals before a slow login shell and gives its settings to later ones",
+    () =>
+      Effect.gen(function* () {
+        const answer = yield* Deferred.make<NodeJS.ProcessEnv>();
+        const probe = vi.fn(() => Deferred.await(answer));
+        const context = yield* Layer.build(
+          live({
+            login: probe,
+            worktree: () => Effect.succeed(null),
+          }).pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                testLayer({
+                  platform: "darwin",
+                  environment: { ...toolShell, ...userEnvironment },
+                }),
+                Layer.succeed(ApplicationSettings, {} as ApplicationSettings["Service"]),
+              ),
             ),
           ),
-        ),
-      );
-      const terminal = Context.get(context, TerminalEnvironment);
-      const pending = yield* terminal.resolve({ sessionId: "first" }).pipe(Effect.forkScoped);
-      yield* TestClock.adjust("5 seconds");
-      expect((yield* Fiber.join(pending)).env).toEqual({
-        ...userEnvironment,
-        TERM: "xterm-256color",
-      });
-      expect(interrupted).toBe(true);
-      expect((yield* terminal.resolve({ sessionId: "second" })).env).toEqual({
-        ...userEnvironment,
-        TERM: "xterm-256color",
-      });
-      expect(probe).toHaveBeenCalledOnce();
-    }),
+        );
+        const terminal = Context.get(context, TerminalEnvironment);
+        const withoutLogin = { ...userEnvironment, TERM: "xterm-256color" };
+        const pending = yield* terminal.resolve({ sessionId: "first" }).pipe(Effect.forkScoped);
+        yield* TestClock.adjust("5 seconds");
+        expect((yield* Fiber.join(pending)).env).toEqual(withoutLogin);
+        // The wait is counted once, so a second terminal does not wait for the shell again.
+        expect((yield* terminal.resolve({ sessionId: "second" })).env).toEqual(withoutLogin);
+
+        yield* Deferred.succeed(answer, { ...userEnvironment, FROM_LOGIN: "1" });
+        yield* TestClock.adjust("1 millis");
+        expect((yield* terminal.resolve({ sessionId: "third" })).env).toEqual({
+          ...withoutLogin,
+          FROM_LOGIN: "1",
+        });
+        expect(probe).toHaveBeenCalledOnce();
+      }),
   );
 });
 

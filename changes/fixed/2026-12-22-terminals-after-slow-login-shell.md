@@ -1,0 +1,1 @@
+Terminals find your commands again after a slow start. When your login shell took more than five seconds to answer as Nodex launched, every terminal you opened until the next launch missed the `PATH` and other settings it provides; now only terminals opened before it answers do.

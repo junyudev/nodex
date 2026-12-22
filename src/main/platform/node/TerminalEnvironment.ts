@@ -1,6 +1,6 @@
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import fs from "node:fs";
 import os from "node:os";
@@ -208,23 +208,35 @@ export const live = <R>(discovery: TerminalEnvironmentDiscovery<R>) =>
       const base = terminalLaunchEnvironment(config.environment, platform);
       const windowsEnvironment = buildTerminalEnvironment(base, platform);
       const posixShell = platform === "win32" ? null : terminalShellCandidates(platform, base)[0]!;
-      const login =
-        platform === "win32"
-          ? null
-          : yield* discovery.login(base, platform).pipe(
-              Effect.timeout("5 seconds"),
-              // Settings injected for the probe itself should never become PTY defaults.
-              Effect.map((environment) =>
-                mergeProcessEnvironments(platform, environment, shellProbeVariables),
-              ),
-              Effect.catch((error) =>
-                Effect.logWarning(
-                  "Could not load the terminal login shell environment",
-                  error,
-                ).pipe(Effect.as(base)),
-              ),
-              Effect.forkScoped,
-            );
+      // Until the login shell answers, terminals start from the environment Nodex was given.
+      let loginEnvironment: Readonly<NodeJS.ProcessEnv> = base;
+      const ready = yield* Deferred.make<void>();
+      if (platform !== "win32") {
+        yield* discovery.login(base, platform).pipe(
+          Effect.map((environment) => {
+            // Settings injected for the probe itself should never become PTY defaults.
+            loginEnvironment = mergeProcessEnvironments(platform, environment, shellProbeVariables);
+          }),
+          Effect.catch((error) =>
+            Effect.logWarning("Could not load the terminal login shell environment", error),
+          ),
+          Effect.andThen(Deferred.succeed(ready, undefined)),
+          Effect.forkScoped,
+        );
+        // A person waits this long for a terminal, counted once from launch. A login shell that
+        // takes longer keeps running, so the terminals opened after it answers still get its PATH.
+        yield* Effect.sleep("5 seconds").pipe(
+          Effect.andThen(Deferred.succeed(ready, undefined)),
+          Effect.tap((late) =>
+            late
+              ? Effect.logWarning(
+                  "The login shell is slow to start; terminals open without its environment until it answers",
+                )
+              : Effect.void,
+          ),
+          Effect.forkScoped,
+        );
+      }
       return TerminalEnvironment.of({
         availableShells: Effect.sync(() =>
           platform === "win32"
@@ -255,19 +267,21 @@ export const live = <R>(discovery: TerminalEnvironmentDiscovery<R>) =>
               );
             const [command, ...args] = resolveTerminalCommand(shell, platform);
             const cwd = resolveCwd(input.cwd, config.homeDirectory);
-            const loginEnvironment = login ? yield* Fiber.join(login) : undefined;
-            const worktree = loginEnvironment
-              ? yield* discovery
-                  .worktree(cwd, loginEnvironment)
-                  .pipe(
-                    Effect.catch((error) =>
-                      Effect.logWarning(
-                        "Could not load the terminal worktree environment",
-                        error,
-                      ).pipe(Effect.as(null)),
-                    ),
-                  )
-              : null;
+            if (platform !== "win32") yield* Deferred.await(ready);
+            const login = loginEnvironment;
+            const worktree =
+              platform === "win32"
+                ? null
+                : yield* discovery
+                    .worktree(cwd, login)
+                    .pipe(
+                      Effect.catch((error) =>
+                        Effect.logWarning(
+                          "Could not load the terminal worktree environment",
+                          error,
+                        ).pipe(Effect.as(null)),
+                      ),
+                    );
             const size = input.size ?? { cols: 80, rows: 24 };
             return {
               sessionId: input.sessionId,
@@ -277,10 +291,7 @@ export const live = <R>(discovery: TerminalEnvironmentDiscovery<R>) =>
               command,
               args,
               cwd,
-              env: buildTerminalEnvironment(base, platform, shell, {
-                login: loginEnvironment,
-                worktree,
-              }),
+              env: buildTerminalEnvironment(base, platform, shell, { login, worktree }),
               cols: Math.max(1, Math.floor(size.cols)),
               rows: Math.max(1, Math.floor(size.rows)),
             } satisfies TerminalRuntimeConfig;
