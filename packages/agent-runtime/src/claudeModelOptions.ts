@@ -118,7 +118,7 @@ export function compileClaudeModelSelection(
 
 function knownThinkingTraits(model: string): NonNullable<ClaudeSettings["modelTraits"]>[string] {
   const base = model.replace(/\[\d+[km]\]$/i, "");
-  if (base === "claude-sonnet-5-5" || base === "claude-opus-5-5") return { disableThinking: false };
+  if (/^claude-(?:opus|sonnet)-5-[56]$/.test(base)) return { disableThinking: false };
   if (base === "claude-opus-5")
     return { disableThinking: true, disabledThinkingEfforts: ["low", "medium", "high"] };
   if (

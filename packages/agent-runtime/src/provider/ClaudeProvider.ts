@@ -280,6 +280,8 @@ export function buildClaudeCapabilitiesProbeQueryOptions(input: {
     // but must not run the user's hooks: it fires every few minutes, so
     // SessionStart hooks would run on every health check.
     settings: { disableAllHooks: true },
+    // The probe also reads Claude Code versions that cannot take settings over stdin.
+    settingsDelivery: "argv",
     allowedTools: [],
     // Ignore MCP definitions from every filesystem setting source above.
     strictMcpConfig: true,

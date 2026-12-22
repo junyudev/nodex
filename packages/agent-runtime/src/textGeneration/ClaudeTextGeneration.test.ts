@@ -90,7 +90,10 @@ process.exitCode = ${cli?.exitCode ?? 0};
     return yield* generation.generateStructured({
       cwd,
       prompt,
-      modelSelection: { instanceId: ProviderInstanceId.make("claude"), model: "sonnet" },
+      modelSelection: {
+        instanceId: ProviderInstanceId.make("claude"),
+        model: "claude-sonnet-5-5",
+      },
       images: transport === "SDK" ? [{ mediaType: "image/png", data: "AQID" }] : [],
       outputSchema: {
         type: "object",

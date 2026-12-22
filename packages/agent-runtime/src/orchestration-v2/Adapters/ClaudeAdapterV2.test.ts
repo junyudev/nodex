@@ -13369,8 +13369,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
   );
 
   it.effect.each([
-    { agentModel: "opus", slug: "claude-opus-5-5", requested: undefined, expected: "max" },
-    { agentModel: "opus", slug: "claude-opus-5-5", requested: "low", expected: "low" },
+    { agentModel: "opus", slug: "claude-opus-5-6", requested: undefined, expected: "max" },
+    { agentModel: "opus", slug: "claude-opus-5-6", requested: "low", expected: "low" },
     // claude-haiku-4-5 offers no effort, so none is sent or shown for it.
     { agentModel: "haiku-4.5", slug: "claude-haiku-4-5", requested: undefined, expected: null },
   ])(

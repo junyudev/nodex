@@ -64,8 +64,7 @@ const DATED_THINKING_IDENTITIES: Readonly<Record<string, string>> = {
 export function claudeKnownThinkingTraits(modelId: string): ClaudeModelTraits {
   const base = modelId.replace(/\[(?:\d+[km])\]$/iu, "");
   const identity = DATED_THINKING_IDENTITIES[base] ?? base;
-  if (identity === "claude-sonnet-5-5" || identity === "claude-opus-5-5")
-    return { disableThinking: false };
+  if (/^claude-(?:opus|sonnet)-5-[56]$/u.test(identity)) return { disableThinking: false };
   if (!THINKING_OFF_MODELS.has(identity)) return {};
   return {
     disableThinking: true,
