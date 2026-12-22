@@ -1,0 +1,24 @@
+{
+  "candidatePair": {
+    "appServer": {
+      "entrypointSha256": "a6820f2e507da17ca63f7d27b0ab1dae8481895f99f8f3192924c6c0fddd2213",
+      "protocolSchemaFingerprint": "718c532fea5b63b823bd29f315e20fa2349c8687877f30b41abde64983237e45",
+      "runtimeVersion": "0.179.0",
+      "sourceCommit": "def35dcf1e9d26e96d542cbe87d9db15d088cb6b",
+      "targetArch": "x64",
+      "targetPlatform": "win32"
+    },
+    "browser": {
+      "browserPluginVersion": "26.1215.22330",
+      "manifestSha256": "589817a34a432f5fd1e83600358c01b5868d8b873fcfd417c2679b19d4cc0117",
+      "peerCliVersion": "0.179.0-alpha.5.1",
+      "targetArch": "x64",
+      "targetPlatform": "win32"
+    }
+  },
+  "report": {
+    "status": "passed",
+    "trustedPeImages": 20,
+    "evidence": "https://github.com/junyudev/nodex/actions/runs/51050591179 (app integration x64: staged vendor Windows REPL over MCP stdio from the staged runtime and the Profile store; staged REPL and Authenticode passed)"
+  }
+}

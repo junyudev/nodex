@@ -1,14 +1,14 @@
 {
-  "appServerRuntimeVersion": "0.177.3",
-  "browserPluginVersion": "26.1209.21633",
+  "appServerRuntimeVersion": "0.179.0",
+  "browserPluginVersion": "26.1215.22330",
   "browserRuntimeVersions": {
-    "codexCli": "0.177.0-alpha.2.1",
+    "codexCli": "0.179.0-alpha.5.1",
     "cuaRuntime": "local",
-    "node": "24.22.3",
-    "peerAuthorization": "sha256:749aede6988abfebcdd1763ac282c008f3e9f917ab95c09593b7caeb10828b4c"
+    "node": "24.24.0",
+    "peerAuthorization": "sha256:351b4ba1b59ad5c5a8d4b2375627ab2fdd826a8433d2c270c51555c535c61b81"
   },
   "computerUse": {
-    "appCount": 14,
+    "appCount": 12,
     "status": "available"
   },
   "foreignAccessHostConnections": 0,
