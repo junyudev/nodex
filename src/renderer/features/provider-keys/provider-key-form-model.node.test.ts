@@ -8,10 +8,11 @@ import {
   providerKeyFailureField,
 } from "./provider-key-form-model";
 import { providerKeyDetail, providerKeysSummary } from "./provider-keys-model";
-import { describeUsageMeter, describeUsageMeterLabel } from "@/lib/usage-meter";
+import { describeUsageMeter, describeUsageMeterLabel, usageWords } from "@/lib/usage-meter";
 import type { ProviderKeyConnection } from "../../../shared/provider-keys";
 import type { ProviderKeyUsage } from "../../../shared/provider-key-usage";
-import { providerKeyBalanceLabel, providerKeyUsageReading } from "./provider-key-usage-model";
+import { providerKeyUsageReading } from "../../../shared/usage-readings";
+import { providerKeyBalanceLabel } from "./provider-key-usage-model";
 
 describe("API key form", () => {
   it("starts a two-region provider on the region matching the app's language", () => {
@@ -136,14 +137,14 @@ describe("provider key usage model", () => {
     connectionId: "c1",
     observedAt: NOW - 60_000,
     readFailed: false,
-    balance: { amount: 2.9, currency: "CNY" },
+    balance: { amount: 2.9, currency: "CNY", remainingPercent: 29 },
     windows: [],
     ...overrides,
   });
 
   describe("an API key connection's usage meter", () => {
     test("is the connection's own account, measured against its last top-up", () => {
-      const reading = providerKeyUsageReading(connection, usage(), { baseline: 10, balance: 2.9 });
+      const reading = providerKeyUsageReading(connection, usage(), usageWords);
       expect(reading).toMatchObject({
         provider: "codex",
         instanceId: "key_deepseek_c1",
@@ -157,11 +158,6 @@ describe("provider key usage model", () => {
       expect(describeUsageMeterLabel(view, NOW)).toBe("DeepSeek: ¥2.90 left");
     });
 
-    test("shows a balance whose top-up it never saw at full", () => {
-      const view = describeUsageMeter(providerKeyUsageReading(connection, usage(), null), NOW);
-      expect(view.level).toEqual({ remainingPercent: 100, severity: "normal" });
-    });
-
     test("reads a plan's windows like a subscription's", () => {
       const reading = providerKeyUsageReading(
         connection,
@@ -172,7 +168,7 @@ describe("provider key usage model", () => {
             { id: "weekly", usedPercent: 80, durationMins: 10_080, resetsAt: NOW + 86_400_000 },
           ],
         }),
-        null,
+        usageWords,
       );
       expect(reading.windows.map(({ label }) => label)).toEqual(["5-hour", "Weekly"]);
       expect(describeUsageMeter(reading, NOW).level).toEqual({
@@ -183,9 +179,11 @@ describe("provider key usage model", () => {
 
     test("names the balance in Settings, and when it is used up", () => {
       expect(providerKeyBalanceLabel(usage())).toBe("¥2.90 left");
-      expect(providerKeyBalanceLabel(usage({ balance: { amount: -0.4, currency: "USD" } }))).toBe(
-        "Balance used up",
-      );
+      expect(
+        providerKeyBalanceLabel(
+          usage({ balance: { amount: -0.4, currency: "USD", remainingPercent: 0 } }),
+        ),
+      ).toBe("Balance used up");
       expect(providerKeyBalanceLabel(usage({ balance: null }))).toBeNull();
       expect(providerKeyBalanceLabel(undefined)).toBeNull();
     });

@@ -25,6 +25,8 @@ import {
   NodexAccountPlatformError,
   type NodexAccountCredentials,
 } from "../platform/NodexAccountPlatform";
+import { BalanceGauges } from "../usage/BalanceGauges";
+import { memoryBalanceGauges } from "../usage/balance-gauges-fixture";
 import { make, type NodexAccount } from "./NodexAccount";
 
 const alice: NodexAccountCredentials = {
@@ -43,6 +45,7 @@ const harness = (
   overrides: Partial<NodexAccountPlatform["Service"]> = {},
   modelOverrides: Partial<NodexModelAccessPlatform["Service"]> = {},
   options: NodexAccountOptions = {},
+  gauges = memoryBalanceGauges(),
 ) =>
   Effect.gen(function* () {
     const login = yield* Deferred.make<NodexAccountCredentials, NodexAccountPlatformError>();
@@ -52,6 +55,7 @@ const harness = (
     let released = 0;
     let revocations = 0;
     const owner = yield* make(options).pipe(
+      Effect.provideService(BalanceGauges, gauges),
       Effect.provideService(NodexModelAccessPlatform, {
         ...unavailableModelAccessFixture,
         ...modelOverrides,
@@ -344,6 +348,7 @@ it.effect(
       yield* value.finish();
       const snapshot = yield* Fiber.join(ready);
       expect(snapshot.credit).toEqual({ balance: 12.5, unit: "USD" });
+      expect(snapshot.creditBaseline).toBe(12.5);
       expect(JSON.stringify(snapshot)).not.toContain("synthetic-gateway-key");
       expect((persisted as NodexAccountCredentials | null)?.modelAccess).toEqual(
         modelAccessFixture,
@@ -862,4 +867,37 @@ it.effect("rechecks unchanged IDs for new labels and retires cached access on de
     expect(yield* value.owner.managed).toBeNull();
     expect((yield* value.owner.read).modelAccessError).toBe("forbidden_client");
   }).pipe(Effect.scoped),
+);
+
+it.effect("remembers the last top-up across restarts and while the balance cannot be read", () =>
+  Effect.gen(function* () {
+    const saved = {};
+    const launch = (
+      balance: Effect.Effect<number, NodexModelAccessError>,
+      settled: (snapshot: NodexAccountSnapshot) => boolean,
+    ) =>
+      Effect.gen(function* () {
+        const { owner } = yield* harness(
+          { load: Effect.succeed(alice) },
+          { exchange: () => Effect.succeed(modelAccessFixture), balance: () => balance },
+          {},
+          memoryBalanceGauges(saved),
+        );
+        const ready = yield* watch(owner, settled);
+        const { creditBaseline } = yield* Fiber.join(ready);
+        return { creditBaseline, signedOut: (yield* owner.signOut).creditBaseline };
+      }).pipe(Effect.scoped);
+
+    const reads = (value: number) =>
+      launch(Effect.succeed(value), (state) => state.credit?.balance === value);
+    expect(yield* reads(20)).toEqual({ creditBaseline: 20, signedOut: null });
+    expect((yield* reads(5)).creditBaseline).toBe(20);
+    // An outage hides the balance, not that this account has credit to meter.
+    const outage = yield* launch(
+      Effect.fail(new NodexModelAccessError({ code: "unavailable" })),
+      (state) => state.connection === "available" && state.credit === null,
+    );
+    expect(outage.creditBaseline).toBe(20);
+    expect((yield* reads(25)).creditBaseline).toBe(25);
+  }),
 );

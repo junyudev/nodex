@@ -113,7 +113,10 @@ import { ApplicationSettings } from "../settings/ApplicationSettings";
 import { TemporaryAssets } from "../local-store/TemporaryAssets";
 import * as CodexConversationPeerRuntime from "../platform/node/CodexConversationPeerRuntime";
 import { live as hostShellEnvironmentLive } from "../host-runtime/HostShellEnvironment";
+import { live as balanceGaugesLive } from "../usage/BalanceGauges";
 import { live as profilePersistedAtomsLive } from "../local-store/ProfilePersistedAtoms";
+import { providerKeyUsageReader } from "../platform/node/ProviderKeyUsageReader";
+import * as ProviderKeyUsage from "../provider-keys/ProviderKeyUsage";
 import { live as codexVisualizationStateLive } from "../codex-application/CodexVisualizationState";
 import { WindowsTrayRuntime } from "../host-runtime/WindowsTrayRuntime";
 import {
@@ -222,14 +225,19 @@ const sourcesGraph = HostKernel.live.pipe(Layer.provideMerge(hostTools));
 const phone = MobileApplication.live.pipe(
   Layer.provide(Layer.merge(PhoneFiles.live, MobilePushRelay.live)),
 );
+/** Every window shows one reading of each API key, so its provider is asked once. */
+const providerKeyUsage = ProviderKeyUsage.live(providerKeyUsageReader());
 /** A Space serves only channels the process routes, so routing starts once every route exists. */
 const spaces = SpacesApplicationLive.live.pipe(Layer.provideMerge(RendererIngressLive.live));
 const applicationGraph = Layer.mergeAll(windowsTrayIntegrationLive, spaces).pipe(
   Layer.provideMerge(phone),
+  Layer.provideMerge(providerKeyUsage),
   Layer.provideMerge(sourcesGraph),
   Layer.provide(CodexConversationPeerRuntime.live),
   Layer.provideMerge(
-    codexVisualizationStateLive.pipe(Layer.provideMerge(profilePersistedAtomsLive)),
+    Layer.merge(codexVisualizationStateLive, balanceGaugesLive).pipe(
+      Layer.provideMerge(profilePersistedAtomsLive),
+    ),
   ),
 );
 

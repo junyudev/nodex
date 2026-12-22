@@ -26,7 +26,9 @@ where money changes hands, on a Top up tile and on Stripe's page.
 
 The rail shows a Nodex credits meter below the provider usage meters and above
 the account avatar: the Nodex mark inside a ring that empties as credits since the
-last top-up are spent, quiet until they run low. Its card shows the balance and
+last top-up are spent, quiet until they run low. Main keeps what the balance was
+last topped up to with the Profile, so every window and the owner's
+[phone](mobile-companion-behavior.md#usage) measure against the same mark. Its card shows the balance and
 one Top up action; the meter and that action open Settings → Account. There the
 balance sits above every server-defined tier, laid out without a menu: the section
 states the rate (`25 credits = $1`), each tile reads dollars first and credits second

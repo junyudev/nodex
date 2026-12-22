@@ -17,8 +17,15 @@ import {
   AgentRuntimeSessionActivity,
   inactive,
 } from "../agent-runtime/AgentRuntimeSessionActivity";
+import { BalanceGauges } from "../usage/BalanceGauges";
+import { memoryBalanceGauges } from "../usage/balance-gauges-fixture";
 import { ApplicationSettings, make as makeSettings } from "../settings/ApplicationSettings";
-import { make, type ProviderKeyReading, type ProviderKeyUsageReader } from "./ProviderKeyUsage";
+import {
+  make,
+  type ProviderKeyReading,
+  type ProviderKeyUsage,
+  type ProviderKeyUsageReader,
+} from "./ProviderKeyUsage";
 
 const deepseek: ProviderKeyConnection = {
   id: "deep",
@@ -42,6 +49,7 @@ const balance = (amount: number): ProviderKeyReading => ({
 const harness = (
   initial: readonly ProviderKeyConnection[],
   read: (id: string, key: string) => Effect.Effect<ProviderKeyReading | null, "read-failed">,
+  gauges = memoryBalanceGauges(),
 ) =>
   Effect.gen(function* () {
     const root = yield* Effect.acquireRelease(
@@ -85,6 +93,7 @@ const harness = (
             });
     const usage = yield* make(reader).pipe(
       Effect.provideService(ApplicationSettings, settings),
+      Effect.provideService(BalanceGauges, gauges),
       Effect.provideService(AgentRuntimeSessionActivity, {
         ...inactive,
         activityChanges: Stream.fromPubSub(changes),
@@ -137,7 +146,8 @@ it.effect(
             connectionId: deepseek.id,
             observedAt: 0,
             readFailed: false,
-            ...balance(2.9),
+            windows: [],
+            balance: { amount: 2.9, currency: "CNY", remainingPercent: 100 },
           },
         ]);
         yield* save(kimi, "new-same");
@@ -240,7 +250,42 @@ it.effect("replaces an in-flight credential even when the replacement has the sa
       assert.deepEqual((yield* usage.read).connections[0]?.balance, {
         amount: 29,
         currency: "CNY",
+        remainingPercent: 100,
       });
     }),
   ).pipe(Effect.provide(TestClock.layer())),
+);
+
+it.effect("measures a balance against its last top-up, which a restart remembers", () =>
+  Effect.gen(function* () {
+    const saved = {};
+    let amount = 10;
+    const launch = (use: (usage: ProviderKeyUsage["Service"]) => Effect.Effect<void>) =>
+      harness(
+        [deepseek],
+        () => Effect.sync(() => balance(amount)),
+        memoryBalanceGauges(saved),
+      ).pipe(
+        Effect.flatMap(({ usage }) => use(usage)),
+        Effect.scoped,
+      );
+    const left = (usage: ProviderKeyUsage["Service"]) =>
+      Effect.map(usage.read, ({ connections }) => connections[0]?.balance?.remainingPercent);
+
+    yield* launch((usage) =>
+      Effect.gen(function* () {
+        assert.equal(yield* left(usage), 100);
+      }),
+    );
+    amount = 4;
+    yield* launch((usage) =>
+      Effect.gen(function* () {
+        assert.equal(yield* left(usage), 40);
+        amount = 8;
+        yield* TestClock.adjust("1 minute");
+        yield* usage.refresh();
+        assert.equal(yield* left(usage), 100);
+      }),
+    );
+  }).pipe(Effect.provide(TestClock.layer())),
 );

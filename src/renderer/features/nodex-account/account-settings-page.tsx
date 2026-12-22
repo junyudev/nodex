@@ -1,5 +1,6 @@
 import { FormattedMessage, useIntl } from "@/lib/i18n";
 import { settingsMessages } from "@/components/workbench/workbench-settings-search-catalog";
+import { describeCreditGauge, nodexCreditGauge } from "../../../shared/nodex-account";
 import { formatNodexCredits } from "../../../shared/nodex-models";
 import { useEffect, useState } from "react";
 import { NODEX_ACCOUNT_ERROR_MESSAGES } from "../../../shared/nodex-account-copy";
@@ -16,12 +17,7 @@ import { NODEX_MODELS_ANCHOR } from "@/lib/agent-settings-navigation";
 import { nodexLocalCurrency } from "@/lib/nodex-money";
 import { cn } from "@/lib/utils";
 import { NodexAccountAvatar, resolveNodexAccountView } from "./nodex-account-identity";
-import {
-  CREDIT_SEVERITY_TEXT,
-  NodexCreditBar,
-  describeCreditGauge,
-  useNodexCreditGauge,
-} from "./nodex-credit-meter";
+import { CREDIT_SEVERITY_TEXT, NodexCreditBar } from "./nodex-credit-meter";
 import { NodexModelPrices } from "./nodex-model-prices";
 import { approximateBalance } from "./nodex-estimates";
 import { NodexCreditRate, NodexTopUpTiers } from "./nodex-top-up";
@@ -298,7 +294,7 @@ function AccountCredit({
   readonly onPathChange: ((path: string) => void) | undefined;
 }) {
   const intl = useIntl();
-  const { gauge } = useNodexCreditGauge(account);
+  const gauge = nodexCreditGauge(account.snapshot);
   const level = gauge ? describeCreditGauge(gauge) : null;
   const status = account.snapshot?.modelStatus;
   const local = nodexLocalCurrency(status, intl.locale);

@@ -1,9 +1,9 @@
 import { describe, expect, test } from "vite-plus/test";
+import { USAGE_READING_STALE_AFTER_MS } from "@nodex/mobile-protocol";
 import type { AgentRuntimeOperations } from "@nodex/agent-runtime/contracts";
 import type { SubscriptionUsageSnapshot } from "../../shared/agent-runtime-api";
 import type { CodexAccountSnapshot } from "./types";
 import {
-  USAGE_READING_STALE_AFTER_MS,
   subscriptionUsageAccounts,
   subscriptionUsagePlaceholder,
   codexUsageReading,

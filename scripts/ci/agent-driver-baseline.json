@@ -764,12 +764,6 @@
       "codex": 1
     }
   },
-  "src/renderer/lib/usage-meter.ts": {
-    "reason": "Existing usage or analytics integration owns its published family values.",
-    "literals": {
-      "codex": 2
-    }
-  },
   "src/renderer/lib/use-workbench-session-commands.ts": {
     "reason": "Existing host or renderer contract exposes a provider-specific action or integration.",
     "literals": {

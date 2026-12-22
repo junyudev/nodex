@@ -14,6 +14,8 @@ import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { expect } from "vite-plus/test";
+import { BalanceGauges } from "../../usage/BalanceGauges";
+import { memoryBalanceGauges } from "../../usage/balance-gauges-fixture";
 import { make as makeAccount } from "../../nodex-account/NodexAccount";
 import { resolveNodexAccountConfiguration } from "../../nodex-account/configuration";
 import { NodexAccountPlatform } from "../NodexAccountPlatform";
@@ -246,6 +248,8 @@ it.live(
       yield* Effect.scoped(
         Effect.gen(function* () {
           const owner = yield* makeAccount().pipe(
+            Effect.provideService(BalanceGauges, memoryBalanceGauges()),
+            Effect.provideService(BalanceGauges, memoryBalanceGauges()),
             Effect.provideService(NodexModelAccessPlatform, unavailableModelAccessFixture),
             Effect.provideService(NodexAccountPlatform, value.platform),
           );
@@ -265,6 +269,7 @@ it.live(
       );
       value.setUserinfoFailure(false);
       const restarted = yield* makeAccount().pipe(
+        Effect.provideService(BalanceGauges, memoryBalanceGauges()),
         Effect.provideService(NodexModelAccessPlatform, unavailableModelAccessFixture),
         Effect.provideService(NodexAccountPlatform, value.platform),
       );
