@@ -26,6 +26,7 @@ import {
 import { chooseComposerModel, refreshComposerModels } from "./support/composer-model-picker";
 import { startBrowserHttpFixture } from "./support/browser-http-fixture";
 import { desktopResetNotice, monitorRuntimeLease } from "./support/desktop-tools-smoke";
+import { readProcessTable } from "./support/process-table";
 
 const evidenceRoot = process.env.NODEX_CDT_EVIDENCE_DIR;
 const saveEvidence = (name: string, value: unknown) => {
@@ -1029,9 +1030,9 @@ test("Claude and Runtime grants survive Stop and restart and end on a permission
       ?.nativeId;
     expect(nativeId).toBeTruthy();
     // Select only the CLI belonging to this disposable conversation, never another Nodex window.
-    const processes = execFileSync("ps", ["-axo", "pid=,command="], { encoding: "utf8" })
-      .split("\n")
-      .filter((line) => line.includes(nativeId!) && /\/claude(?:\s|$)/u.test(line));
+    const processes = readProcessTable("pid=,command=").filter(
+      (line) => line.includes(nativeId!) && /\/claude(?:\s|$)/u.test(line),
+    );
     expect(processes).toHaveLength(1);
     const pid = Number(processes[0]!.trim().split(/\s+/u)[0]);
     expect(alive(pid)).toBe(true);
