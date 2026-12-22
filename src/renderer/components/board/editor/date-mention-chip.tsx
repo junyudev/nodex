@@ -12,14 +12,7 @@ import {
   NodexPopoverContent,
   NodexPopoverTitle,
 } from "@/components/ui/popover";
-import { NodexTooltip } from "@/components/ui/tooltip";
-import {
-  BellIcon,
-  CalendarIcon,
-  CheckmarkIcon,
-  ClockIcon,
-  SmallChevronDownIcon,
-} from "@/components/shared/icons";
+import { BellIcon, CalendarIcon, ClockIcon, SmallChevronDownIcon } from "@/components/shared/icons";
 import { NodexDateCalendarHeader } from "@/components/ui/date-calendar-header";
 import {
   addIsoDateDays,
@@ -108,23 +101,18 @@ function DateMentionControlRow({
   label,
   value,
   action,
-  disabled,
   onClick,
 }: {
   icon?: ReactNode;
   label: string;
   value?: ReactNode;
   action?: ReactNode;
-  disabled?: boolean;
   onClick?: () => void;
 }) {
   const className = cn(
     "flex min-h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-sm outline-hidden",
-    "focus-visible:ring-token-focus-border focus-visible:ring-2",
-    disabled
-      ? "cursor-default text-token-description-foreground opacity-55"
-      : "text-token-foreground",
-    !disabled && !action && "cursor-interaction hover:bg-token-list-hover-background",
+    "text-token-foreground focus-visible:ring-token-focus-border focus-visible:ring-2",
+    !action && "cursor-interaction hover:bg-token-list-hover-background",
   );
   const children = (
     <>
@@ -142,32 +130,12 @@ function DateMentionControlRow({
       {action}
     </>
   );
-  const content = action ? (
+  return action ? (
     <div className={className}>{children}</div>
   ) : (
-    <button type="button" disabled={disabled} className={className} onClick={onClick}>
+    <button type="button" className={className} onClick={onClick}>
       {children}
     </button>
-  );
-
-  if (!disabled) return content;
-
-  return (
-    <NodexTooltip
-      tooltipContent={
-        <span>
-          <FormattedMessage
-            id="editor.dateMentionChip.schedulingUnavailable"
-            defaultMessage="Not wired to card scheduling yet."
-          />
-        </span>
-      }
-      side="right"
-      align="center"
-      sideOffset={6}
-    >
-      {content}
-    </NodexTooltip>
   );
 }
 
@@ -567,35 +535,6 @@ function DateMentionPopoverBody({
               value={intl.formatMessage(getReminderLabelMessage(payload.reminder))}
             />
           }
-        />
-      </div>
-
-      <NodexDropdownSeparator paddingClassName="py-1" />
-
-      <div className="px-1 pb-1">
-        <DateMentionControlRow
-          icon={<CheckmarkIcon className="icon-2xs" />}
-          label={intl.formatMessage({
-            id: "editor.dateMentionChip.useAsDueDate",
-            defaultMessage: "Use as card due date",
-          })}
-          disabled
-        />
-        <DateMentionControlRow
-          icon={<CalendarIcon className="icon-2xs" />}
-          label={intl.formatMessage({
-            id: "editor.dateMentionChip.createScheduledCard",
-            defaultMessage: "Create scheduled card",
-          })}
-          disabled
-        />
-        <DateMentionControlRow
-          icon={<CalendarIcon className="icon-2xs" />}
-          label={intl.formatMessage({
-            id: "editor.dateMentionChip.openProjectCalendar",
-            defaultMessage: "Open project calendar",
-          })}
-          disabled
         />
       </div>
     </div>

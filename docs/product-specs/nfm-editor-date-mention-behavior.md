@@ -30,7 +30,7 @@ Date mentions are inline rich-editor tokens for planning text. They are stored i
 
 ## Rendering
 
-- Editable Card Stage, Toggle List, projected inline editors, read-only Page editor previews, and static Page editor renderers all understand `dateMention` inline content.
+- Editable Card Stage, projected inline editors, read-only Page editor previews, and static Page editor renderers all understand `dateMention` inline content.
 - The inline token is atomic and `contentEditable=false`.
 - The chip is text-level, not a filled pill: it inherits body text color, renders a muted `@` prefix, the formatted label, and an optional reminder icon.
 - Relative datetime labels omit `Today` when their date is the current local date, displaying `@4:53 PM` or `@16:53` according to the time format. Date-only labels keep `@Today`; other dates and explicit date formats retain their date labels. The same rule applies to each endpoint of a datetime range.
@@ -45,7 +45,6 @@ Date mentions are inline rich-editor tokens for planning text. They are stored i
 - End date toggles between single-date and range payload types while preserving date/time settings when possible.
 - Include time toggles between date-only and datetime payload types and writes the current local timezone when time is enabled.
 - Date format, time format, timezone, and reminder controls update only the date mention data.
-- Nodex-specific rows `Use as card due date`, `Create scheduled card`, and `Open project calendar` are visible but disabled until inline date mentions are intentionally wired to card scheduling.
 
 ## Insertion
 
