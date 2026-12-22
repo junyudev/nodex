@@ -15,6 +15,7 @@ export interface AgentRuntimeBootstrap {
   readonly pausedThreadIds?: ReadonlyArray<string>;
   readonly modelPolicy?: ModelPolicy;
   readonly subagentsMayDelegate?: boolean;
+  readonly continueAfterUsageLimits?: boolean;
   readonly providers: AgentRuntimeConfiguration["providers"];
   readonly hostSessionPlugins?: true;
   readonly hostTools?: NonNullable<AgentRuntimeConfiguration["host"]>["tools"];
@@ -35,6 +36,7 @@ export async function readAgentRuntimeBootstrap(
     | "pausedThreadIds"
     | "modelPolicy"
     | "subagentsMayDelegate"
+    | "continueAfterUsageLimits"
   >
 > {
   const first = await lines.next();
@@ -50,6 +52,11 @@ export async function readAgentRuntimeBootstrap(
     throw new Error("Agent Runtime bootstrap host tools must be a list.");
   if (frame.subagentsMayDelegate !== undefined && typeof frame.subagentsMayDelegate !== "boolean")
     throw new Error("Agent Runtime bootstrap delegation setting must be a boolean.");
+  if (
+    frame.continueAfterUsageLimits !== undefined &&
+    typeof frame.continueAfterUsageLimits !== "boolean"
+  )
+    throw new Error("Agent Runtime bootstrap usage-limit setting must be a boolean.");
   if (
     frame.hostSessionPlugins !== undefined &&
     (frame.hostSessionPlugins !== true || frame.hostTools === undefined)
@@ -69,6 +76,9 @@ export async function readAgentRuntimeBootstrap(
     ...(bootstrap.subagentsMayDelegate === undefined
       ? {}
       : { subagentsMayDelegate: bootstrap.subagentsMayDelegate }),
+    ...(bootstrap.continueAfterUsageLimits === undefined
+      ? {}
+      : { continueAfterUsageLimits: bootstrap.continueAfterUsageLimits }),
     ...(bootstrap.hostTools === undefined
       ? {}
       : {

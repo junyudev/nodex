@@ -1,10 +1,15 @@
-import type { AgentExecutionAgentSelection, AgentRunReadback } from "../nodex/Interface.ts";
+import type {
+  AgentExecutionAgentSelection,
+  AgentRunReadback,
+  AgentUsageLimitWait,
+} from "../nodex/Interface.ts";
 import type { ThreadActiveFlag } from "@nodex/codex-app-server-protocol/v2";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import {
+  usageLimitWaitRunSql,
   LIVE_PROVIDER_THREAD_PREDICATE,
   LIVE_SUBAGENT_TASK_PREDICATE,
   OPEN_DELIVERY_RUN_PREDICATE,
@@ -65,10 +70,10 @@ export interface RootActivity {
   /** Work can continue elsewhere in a tree that also has pending attention. */
   readonly hasWork: boolean;
   /**
-   * A command or Monitor is running, and no live Run owes the next step outside a tool call.
-   * Nodex cannot see a command's progress, so quiet time should not count toward an Agent stall.
+   * A command or Monitor is running, or a reply is waiting out a usage limit, and no live Run owes
+   * the next step. Nothing would show progress, so quiet time must not count toward an Agent stall.
    */
-  readonly awaitingCommands: boolean;
+  readonly quietExpected: boolean;
   readonly activeRunId: string | null;
   readonly readback?: AgentRunReadback | null;
   readonly pendingRequestCount: number;
@@ -83,6 +88,8 @@ export interface RootActivity {
   readonly backgroundTasks: ReadonlyArray<RootActivityBackgroundTask>;
   readonly providerInstanceId: string;
   readonly model: string;
+  /** The active Run is waiting for its account's usage limit to reset. */
+  readonly usageLimitWait?: AgentUsageLimitWait;
   /** Latest progress anywhere in the live execution tree. */
   readonly updatedAt: string;
 }
@@ -100,6 +107,22 @@ export interface RootActivityPage {
 const WAKING_LIVE_TASK_PREDICATE = `${LIVE_SUBAGENT_TASK_PREDICATE} AND subagent.origin = 'app_owned'
       AND CASE WHEN json_valid(subagent.payload_json)
         THEN json_extract(subagent.payload_json, '$.completionWake') = 'always' ELSE 0 END`;
+
+/** Seeks by both keys so stale in-flight items from earlier Runs never enter the lookup. */
+const inFlightToolsSql = (run: string) => `FROM orchestration_v2_projection_turn_items AS tool_item
+        INDEXED BY orchestration_v2_execution_live_items_idx
+        WHERE tool_item.thread_id = ${run}.thread_id AND tool_item.run_id = ${run}.run_id
+          AND tool_item.type IN ('command_execution', 'dynamic_tool', 'subagent')
+          AND tool_item.status IN ('pending','running','waiting')`;
+
+/** A live Run nobody should expect progress from: a command runs, or it waits out a usage limit. */
+const quietRunSql = (run: string) => `(EXISTS (SELECT 1 ${inFlightToolsSql(run)}
+            AND tool_item.type = 'command_execution') OR COALESCE(${usageLimitWaitRunSql(run)}, 0))`;
+
+/** A live Run that owes the next step itself, outside a tool call or a usage-limit wait. */
+export const actingRunSql = (run: string) => `CASE WHEN ${WORKING_RUN_PREDICATE}
+            THEN NOT EXISTS (SELECT 1 ${inFlightToolsSql(run)})
+              AND NOT COALESCE(${usageLimitWaitRunSql(run)}, 0) ELSE 0 END`;
 
 /** Route changes through execution roots and side-chat sources, or through direct delegation ancestry. */
 export const readActivityRootIds = Effect.fn("ExecutionActivity.readActivityRootIds")(function* (
@@ -164,12 +187,6 @@ export const readRootActivity = Effect.fn("ExecutionActivity.readRootActivity")(
       const snapshotSequence = sequence[0]?.sequence ?? 0;
       if (roots?.length === 0)
         return { snapshotSequence, items: [], nextCursor: null } satisfies RootActivityPage;
-      // Seek by both keys so stale in-flight items from earlier Runs never enter the lookup.
-      const inFlightToolsForRun = sql`FROM orchestration_v2_projection_turn_items AS tool_item
-        INDEXED BY orchestration_v2_execution_live_items_idx
-        WHERE tool_item.thread_id = live_run.thread_id AND tool_item.run_id = live_run.run_id
-          AND tool_item.type IN ('command_execution', 'dynamic_tool', 'subagent')
-          AND tool_item.status IN ('pending','running','waiting')`;
       const rows = yield* sql<{
         readonly root_thread_id: string;
         readonly active_runs: number;
@@ -180,7 +197,7 @@ export const readRootActivity = Effect.fn("ExecutionActivity.readRootActivity")(
         readonly has_input: number;
         readonly approval_prompt: string | null;
         readonly active_tasks: number;
-        readonly awaiting_commands: number;
+        readonly quiet_expected: number;
         readonly queue_position: number | null;
         readonly started_at: string | null;
         readonly question_prompt: string | null;
@@ -188,11 +205,9 @@ export const readRootActivity = Effect.fn("ExecutionActivity.readRootActivity")(
         readonly progress_at: string | null;
         readonly background_tasks_json: string;
       }>`
-        WITH RECURSIVE facts(thread_id, kind, at, amount, background_task, request_id, has_command, acting_run) AS MATERIALIZED (
+        WITH RECURSIVE facts(thread_id, kind, at, amount, background_task, request_id, quiet, acting_run) AS MATERIALIZED (
           SELECT live_run.thread_id, 'run', live_run.requested_at, 1, NULL, NULL,
-            EXISTS (SELECT 1 ${inFlightToolsForRun} AND tool_item.type = 'command_execution'),
-            CASE WHEN ${sql.literal(WORKING_RUN_PREDICATE)}
-              THEN NOT EXISTS (SELECT 1 ${inFlightToolsForRun}) ELSE 0 END
+            ${sql.literal(quietRunSql("live_run"))}, ${sql.literal(actingRunSql("live_run"))}
           FROM orchestration_v2_projection_runs AS live_run
           WHERE ${sql.literal(LIVE_RUN_PREDICATE)}
             AND NOT EXISTS (SELECT 1 FROM orchestration_v2_run_activations AS admission
@@ -234,7 +249,7 @@ export const readRootActivity = Effect.fn("ExecutionActivity.readRootActivity")(
         ), rooted AS MATERIALIZED (
           SELECT json_extract(thread.payload_json, '$.lineage.rootThreadId') AS root_thread_id,
             facts.thread_id, facts.kind, facts.at, facts.amount, facts.background_task, facts.request_id,
-            facts.has_command, facts.acting_run,
+            facts.quiet, facts.acting_run,
             MAX(thread.updated_at, COALESCE(facts.at, thread.updated_at)) AS progress_at,
             json_extract(thread.payload_json, '$.title') AS thread_title
           FROM facts
@@ -258,7 +273,7 @@ export const readRootActivity = Effect.fn("ExecutionActivity.readRootActivity")(
           WHERE json_extract(owner.payload_json, '$.sideChat.sourceThreadId') IS NOT NULL
         ), activity_facts AS MATERIALIZED (
           SELECT root_thread_id, thread_id, kind, progress_at, amount, NULL AS request_at,
-            has_command, acting_run, at FROM rooted
+            quiet, acting_run, at FROM rooted
           WHERE kind NOT IN (${sql.literal(ATTENTION_KIND_SQL_LIST)})
           UNION ALL
           SELECT root_thread_id, thread_id, kind, progress_at, amount, at AS request_at,
@@ -271,7 +286,7 @@ export const readRootActivity = Effect.fn("ExecutionActivity.readRootActivity")(
           MAX(kind = ${ATTENTION_KINDS.approval}) AS has_approval,
           MAX(kind IN (${ATTENTION_KINDS.input}, ${ATTENTION_KINDS.question})) AS has_input,
           SUM(CASE WHEN kind = 'task' THEN amount ELSE 0 END) AS active_tasks,
-          MAX(has_command) = 1 AND MAX(acting_run) = 0 AS awaiting_commands,
+          MAX(quiet) = 1 AND MAX(acting_run) = 0 AS quiet_expected,
           MIN(CASE WHEN kind = 'admission' THEN amount END) AS queue_position,
           MIN(at) AS started_at,
           MAX(kind = 'wake' AND thread_id = root_thread_id) AS resumes,
@@ -299,7 +314,7 @@ export const readRootActivity = Effect.fn("ExecutionActivity.readRootActivity")(
               ORDER BY json_extract(background_task, '$.startedAt'), rooted.at DESC, background_task) AS duplicate_position
           FROM rooted
           INNER JOIN activity ON activity.root_thread_id = rooted.root_thread_id
-          WHERE background_task IS NOT NULL AND has_command
+          WHERE background_task IS NOT NULL AND quiet
         ), ranked_tasks AS MATERIALIZED (
           SELECT *, ROW_NUMBER() OVER (PARTITION BY root_thread_id
             ORDER BY started_at, task_id, thread_id) AS position
@@ -387,11 +402,16 @@ export const readRootActivity = Effect.fn("ExecutionActivity.readRootActivity")(
               readonly text: string | null;
               readonly started_by_person: number;
               readonly started_at: string;
+              readonly provider_instance_id: string;
+              readonly usage_limit_wait_until: string | null;
             }>`SELECT run_id, json_extract(payload_json, '$.readback.itemId') AS item_id,
+          provider_instance_id,
+          CASE WHEN ${sql.literal(usageLimitWaitRunSql("run"))}
+            THEN json_extract(payload_json, '$.recovery.nextAttemptAt') END AS usage_limit_wait_until,
           COALESCE(json_extract(payload_json, '$.startedAt'), requested_at) AS started_at,
           json_extract(payload_json, '$.readback.text') AS text,
           COALESCE(json_extract(payload_json, '$.startedByPerson'), 0) AS started_by_person
-        FROM orchestration_v2_projection_runs WHERE run_id IN ${sql.in(readbacks)}`;
+        FROM orchestration_v2_projection_runs AS run WHERE run_id IN ${sql.in(readbacks)}`;
       const runOf = new Map(readbackRows.map((row) => [row.run_id, row]));
       const headOf = new Map(heads.map((head) => [head.thread_id, head]));
       const items: Array<RootActivity> = [];
@@ -414,7 +434,7 @@ export const readRootActivity = Effect.fn("ExecutionActivity.readRootActivity")(
                   ? "background"
                   : "queued",
           hasWork: row.active_runs > 0 || row.active_tasks > 0 || row.resumes > 0,
-          awaitingCommands: row.awaiting_commands === 1,
+          quietExpected: row.quiet_expected === 1,
           activeRunId: head.active_run_id,
           readback:
             run?.item_id != null && run.text != null
@@ -450,6 +470,14 @@ export const readRootActivity = Effect.fn("ExecutionActivity.readRootActivity")(
           },
           providerInstanceId: head.provider_instance_id ?? "",
           model: head.model ?? "",
+          ...(run?.usage_limit_wait_until == null
+            ? {}
+            : {
+                usageLimitWait: {
+                  until: run.usage_limit_wait_until,
+                  providerInstanceId: run.provider_instance_id,
+                },
+              }),
           updatedAt:
             row.progress_at !== null && row.progress_at > head.updated_at
               ? row.progress_at

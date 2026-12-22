@@ -1001,6 +1001,7 @@ describe("CodexToolRuntime", () => {
         refresh: unsupported(),
         readUsageLimits: unsupported(),
         consumeRateLimitResetCredit: unsupported,
+        resets: Stream.empty,
         startLogin: unsupported,
         cancelLogin: unsupported,
         logout: unsupported(),

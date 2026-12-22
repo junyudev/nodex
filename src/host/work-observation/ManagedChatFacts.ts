@@ -97,8 +97,9 @@ const runtimeFacts = (
     pendingRequests,
     ...(lastReply ? { lastReplyExcerpt: lastReply } : {}),
     ...(run?.failureMessage ? { failureReason: run.failureMessage } : {}),
+    // Quiet time while a command runs or a usage limit is waited out is not an Agent stall.
     progressFingerprint:
-      (activity?.awaitingCommands ?? details.scopedActivity?.awaitingCommands)
+      (activity?.quietExpected ?? details.scopedActivity?.quietExpected)
         ? null
         : managedChatFingerprint([
             binding,

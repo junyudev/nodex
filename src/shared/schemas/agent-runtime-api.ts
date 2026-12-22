@@ -181,6 +181,7 @@ export const AgentRuntimeStopSchema = z.union([
   AgentRuntimeTargetSchema.extend({ runId: id }),
   AgentRuntimeTargetSchema.extend({ openingMessageId: id }),
 ]);
+export const AgentRuntimeContinueNowSchema = AgentRuntimeTargetSchema.extend({ runId: id });
 export const AgentRuntimeMergeBackSchema = AgentRuntimeTargetSchema.extend({ requestId: id });
 export const AgentRuntimeResponseSchema = AgentRuntimeTargetSchema.extend({
   runId: id.nullable(),

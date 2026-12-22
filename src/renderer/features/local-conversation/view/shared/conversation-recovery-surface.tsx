@@ -26,6 +26,8 @@ export interface ConversationRecoverySurfaceProps {
   isStreamingTurn: boolean;
   onCompactAndRetry?: () => void | Promise<void>;
   onContinue?: () => void | Promise<void>;
+  /** Tries a reply waiting out a usage limit now instead of at the reset. */
+  onContinueNow?: () => void | Promise<void>;
   onManageProvider?: () => void | Promise<void>;
   continuationState?: { readonly pending: boolean; readonly error: string | null };
 }
@@ -119,6 +121,7 @@ export function ConversationRecoverySurface({
   isLatestTurn,
   isStreamingTurn,
   onContinue,
+  onContinueNow,
   onCompactAndRetry,
   onManageProvider,
   continuationState,
@@ -183,14 +186,16 @@ export function ConversationRecoverySurface({
   const details = recoveryDiagnosticText(entry);
   // The status row already says the state, cause and attempt; copying keeps all of them.
   const summary = recoveryDiagnosticSummary(entry) || details;
-  const action = recoveryAction(recovery, true, false);
-  const eligible = recoveryAction(recovery, isLatestTurn, isStreamingTurn) !== null;
+  const action = recoveryAction(recovery, true, false, now);
+  const eligible = recoveryAction(recovery, isLatestTurn, isStreamingTurn, now) !== null;
   const actionCallback =
     action === "manage-provider"
       ? onManageProvider
       : action === "compact-and-retry"
         ? onCompactAndRetry
-        : onContinue;
+        : action === "continue-now"
+          ? onContinueNow
+          : onContinue;
   const actionLabel =
     action === "manage-provider"
       ? intl.formatMessage({
@@ -202,10 +207,15 @@ export function ConversationRecoverySurface({
             id: "conversation.conversationRecoverySurface.compactAndRetry",
             defaultMessage: "Compact and retry",
           })
-        : intl.formatMessage({
-            id: "conversation.conversationRecoverySurface.continue",
-            defaultMessage: "Continue",
-          });
+        : action === "continue-now"
+          ? intl.formatMessage({
+              id: "conversation.conversationRecoverySurface.continueNow",
+              defaultMessage: "Continue now",
+            })
+          : intl.formatMessage({
+              id: "conversation.conversationRecoverySurface.continue",
+              defaultMessage: "Continue",
+            });
 
   return (
     <ThreadActivityShell
@@ -237,7 +247,11 @@ export function ConversationRecoverySurface({
             <RecoveryActionButton
               key={`${identity}:${action}`}
               eligible={eligible}
-              actionState={action !== "manage-provider" ? continuationState : undefined}
+              actionState={
+                action === "continue" || action === "compact-and-retry"
+                  ? continuationState
+                  : undefined
+              }
               label={actionLabel}
               onAction={actionCallback}
             />

@@ -9,6 +9,7 @@ import {
   NodeId,
   type OrchestrationV2AppThread,
   type OrchestrationV2Run,
+  type OrchestrationV2RunAttempt,
   type OrchestrationV2PendingBackgroundTask,
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2Subagent,
@@ -18,6 +19,7 @@ import {
   ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
+  RunAttemptId,
   RunId,
   RuntimeRequestId,
   ThreadId,
@@ -187,6 +189,25 @@ const fixture = Effect.gen(function* () {
     });
     return payload;
   });
+  const attempt = (owner: OrchestrationV2Run, status: OrchestrationV2RunAttempt["status"]) =>
+    apply({
+      type: "run-attempt.updated",
+      threadId: owner.threadId,
+      runId: owner.id,
+      payload: {
+        id: owner.activeAttemptId!,
+        runId: owner.id,
+        attemptOrdinal: 1,
+        rootNodeId: owner.rootNodeId!,
+        providerInstanceId,
+        providerThreadId: ProviderThreadId.make(`provider-thread:${owner.threadId}`),
+        providerTurnId: null,
+        reason: "initial",
+        status,
+        startedAt: now,
+        completedAt: status === "running" ? null : now,
+      } satisfies OrchestrationV2RunAttempt,
+    });
   const request = (
     threadId: ThreadId,
     id: string,
@@ -312,7 +333,19 @@ const fixture = Effect.gen(function* () {
       } satisfies OrchestrationV2TurnItem,
     });
   };
-  return { thread, run, task, request, roster, secret, toolItem, now, apply, advanceThread };
+  return {
+    thread,
+    run,
+    attempt,
+    task,
+    request,
+    roster,
+    secret,
+    toolItem,
+    now,
+    apply,
+    advanceThread,
+  };
 });
 
 const activity = (rootThreadIds?: ReadonlyArray<string>) =>
@@ -386,16 +419,63 @@ it.effect("reports running, waiting and background roots and rolls descendants u
     const read = readRootActivity({ rootThreadIds: [running] });
     assert.equal((yield* read).items[0]?.updatedAt, DateTime.formatIso(now));
     yield* toolItem(worker, workerRun);
-    assert.isFalse((yield* read).items[0]?.awaitingCommands);
+    assert.isFalse((yield* read).items[0]?.quietExpected);
     yield* toolItem(running, runningRun, "dynamic_tool", "waiting");
-    assert.isTrue((yield* read).items[0]?.awaitingCommands);
+    assert.isTrue((yield* read).items[0]?.quietExpected);
     const progressAt = yield* advanceThread(worker, workerRun);
     assert.equal((yield* read).items[0]?.updatedAt, progressAt);
     yield* toolItem(running, runningRun, "dynamic_tool", "completed");
-    assert.isFalse((yield* read).items[0]?.awaitingCommands);
+    assert.isFalse((yield* read).items[0]?.quietExpected);
     yield* toolItem(running, runningRun, "subagent", "pending");
-    assert.isTrue((yield* read).items[0]?.awaitingCommands);
+    assert.isTrue((yield* read).items[0]?.quietExpected);
   }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "expects quiet while a delegated task waits out a usage limit and nothing else acts",
+  () =>
+    Effect.gen(function* () {
+      const { thread, run, task, toolItem, attempt, now } = yield* fixture;
+      const root = yield* thread("root:limited");
+      const rootRun = yield* run(root, "running");
+      const child = yield* thread("child:limited", root);
+      const delegated = yield* task(rootRun, "task:limited", { childThreadId: child });
+      const waiting = {
+        delegatedTaskId: delegated.id,
+        activeAttemptId: RunAttemptId.make("attempt:limited"),
+        recovery: {
+          kind: "usage_limit" as const,
+          failure: {
+            class: "usage_limit" as const,
+            message: "Codex usage limit reached.",
+            code: "usageLimitExceeded",
+            retryable: false,
+          },
+          streakStartedAt: now,
+          attempt: 1,
+          maxAttempts: 3,
+          nextAttemptAt: DateTime.add(now, { hours: 3 }),
+        },
+      };
+      const childRun = yield* run(child, "running", waiting);
+      yield* attempt(childRun, "failed");
+      const quiet = Effect.gen(function* () {
+        const activity = (yield* readRootActivity({ rootThreadIds: [root] })).items[0];
+        const details = yield* readSessionDetails(root, 1, undefined, rootRun.id, true);
+        assert.equal(details.scopedActivity?.quietExpected, activity?.quietExpected);
+        return activity?.quietExpected;
+      });
+      // The parent still owes its own next step, so its silence can be a stall.
+      assert.isFalse(yield* quiet);
+      yield* toolItem(root, rootRun, "dynamic_tool", "waiting");
+      assert.isTrue(yield* quiet);
+      yield* toolItem(root, rootRun, "dynamic_tool", "completed");
+      yield* run(root, "completed");
+      assert.isTrue(yield* quiet);
+      // The continued attempt keeps its recovery until the first output, but it owes progress again.
+      yield* attempt(childRun, "running");
+      assert.isFalse(yield* quiet);
+    }).pipe(Effect.provide(layer)),
 );
 
 it.effect("only counts in-flight commands that belong to a live Run", () =>
@@ -404,16 +484,19 @@ it.effect("only counts in-flight commands that belong to a live Run", () =>
     const root = yield* thread("root:foreground-command");
     const retired = yield* run(root, "completed");
     yield* toolItem(root, retired);
+    // Seen on its own, the finished Run still has its background command to wait for.
+    const own = yield* readSessionDetails(root, 1, undefined, retired.id, true);
+    assert.isTrue(own.scopedActivity?.quietExpected);
     const current = yield* run(root, "running", { ordinal: 2 });
     const read = readRootActivity({ rootThreadIds: [root] });
-    assert.isFalse((yield* read).items[0]?.awaitingCommands);
+    assert.isFalse((yield* read).items[0]?.quietExpected);
     yield* toolItem(root, current, "command_execution", "pending");
-    assert.isTrue((yield* read).items[0]?.awaitingCommands);
+    assert.isTrue((yield* read).items[0]?.quietExpected);
     yield* run(root, "waiting", { ordinal: current.ordinal });
     yield* toolItem(root, current, "command_execution", "waiting");
-    assert.isTrue((yield* read).items[0]?.awaitingCommands);
+    assert.isTrue((yield* read).items[0]?.quietExpected);
     yield* toolItem(root, current, "command_execution", "completed");
-    assert.isFalse((yield* read).items[0]?.awaitingCommands);
+    assert.isFalse((yield* read).items[0]?.quietExpected);
   }).pipe(Effect.provide(layer)),
 );
 
@@ -448,7 +531,7 @@ it.effect(
       ]);
       const result = yield* readRootActivity({ rootThreadIds: [root] });
       assert.equal(result.items[0]?.status, "running");
-      assert.isFalse(result.items[0]?.awaitingCommands);
+      assert.isFalse(result.items[0]?.quietExpected);
       assert.deepEqual(result.items[0]?.backgroundTasks, [
         {
           threadId: root,
@@ -522,7 +605,7 @@ it.effect("bounds each root to its oldest 25 tasks with a stable native-id tie b
     assert.deepEqual(point.items[0]?.backgroundTasks, listed);
     const otherActivity = page.items.find((item) => item.rootThreadId === other);
     assert.equal(otherActivity?.backgroundTasks.length, 2);
-    assert.isTrue(otherActivity?.awaitingCommands);
+    assert.isTrue(otherActivity?.quietExpected);
   }).pipe(Effect.provide(layer)),
 );
 
@@ -871,13 +954,13 @@ it.effect("includes progress from a provider-native subagent with no Runtime Run
 
     const read = readRootActivity({ rootThreadIds: [parent] });
     assert.equal((yield* read).items[0]?.updatedAt, DateTime.formatIso(now));
-    assert.isFalse((yield* read).items[0]?.awaitingCommands);
+    assert.isFalse((yield* read).items[0]?.quietExpected);
     const progressAt = yield* advanceThread(child);
     assert.equal((yield* read).items[0]?.updatedAt, progressAt);
     yield* roster(child, [{ taskId: "monitor", kind: "monitor" }]);
-    assert.isTrue((yield* read).items[0]?.awaitingCommands);
+    assert.isTrue((yield* read).items[0]?.quietExpected);
     yield* roster(child, [{ taskId: "background", kind: "background_task" }]);
-    assert.isTrue((yield* read).items[0]?.awaitingCommands);
+    assert.isTrue((yield* read).items[0]?.quietExpected);
   }).pipe(Effect.provide(layer)),
 );
 
@@ -1066,7 +1149,7 @@ it.effect("lists a settled Codex terminal as Session background activity using i
     ]);
     const result = yield* readRootActivity({ rootThreadIds: [root] });
     assert.equal(result.items[0]?.status, "background");
-    assert.isTrue(result.items[0]?.awaitingCommands);
+    assert.isTrue(result.items[0]?.quietExpected);
     assert.deepEqual(result.items[0]?.backgroundTasks, [
       {
         threadId: root,
@@ -1126,9 +1209,9 @@ it.effect("rolls approval flags and action prompts through delegated tasks and s
     const read = () =>
       readRootActivity({ rootThreadIds: [root] }).pipe(Effect.map((page) => page.items[0]));
     const combined = yield* read();
-    assert.isFalse(combined?.awaitingCommands);
+    assert.isFalse(combined?.quietExpected);
     const sideActivity = yield* readRootActivity({ rootThreadIds: [side] });
-    assert.isTrue(sideActivity.items[0]?.awaitingCommands);
+    assert.isTrue(sideActivity.items[0]?.quietExpected);
     assert.deepEqual(combined?.activeFlags, ["waitingOnApproval"]);
     assert.equal(combined?.pendingRequestCount, 2);
     assert.equal(combined?.approvalPrompt, "git push origin main");

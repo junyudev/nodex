@@ -16,6 +16,11 @@ import * as SessionPrewarm from "./SessionPrewarm.ts";
 import type { AgentRuntimeOperations } from "./Interface.ts";
 import { RuntimeModelPolicy, executionProviders } from "./ModelPolicy.ts";
 import * as Delegation from "./Delegation.ts";
+import {
+  continueUsageLimitWaits,
+  endUsageLimitWaits,
+  RuntimeUsageLimitContinuation,
+} from "./UsageLimitContinuation.ts";
 import * as ProviderDeclarations from "./ProviderDeclarations.ts";
 import {
   isModelOn,
@@ -473,6 +478,10 @@ const AgentRequest = Schema.Union([
   ),
   request("models.running-credit", Schema.Struct({})),
   request(
+    "usage-waits.continue",
+    Schema.Struct({ providerInstanceIds: Schema.Array(Schema.NonEmptyString) }),
+  ),
+  request(
     "providers.configure",
     Schema.Struct({
       providers: ProviderDeclarations.ProviderDeclarationsInput,
@@ -482,6 +491,7 @@ const AgentRequest = Schema.Union([
       ),
       modelPolicy: Schema.optional(Schema.Unknown),
       subagentsMayDelegate: Schema.optional(Schema.Boolean),
+      continueAfterUsageLimits: Schema.optional(Schema.Boolean),
     }),
   ),
   request("attachments.import", ImportChatAttachmentsInput),
@@ -1094,6 +1104,13 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
   const instances = yield* ProviderInstanceRegistry;
   const modelPolicy = yield* RuntimeModelPolicy;
   const delegation = yield* Delegation.RuntimeDelegation;
+  const usageLimitContinuation = yield* RuntimeUsageLimitContinuation;
+  const endWaitsUnlessContinuing = Effect.gen(function* () {
+    if (yield* usageLimitContinuation.continueAfterUsageLimits) return;
+    yield* endUsageLimitWaits({ sql, dispatch: threads.dispatch });
+  });
+  // The person may have turned the setting off while the Runtime was not running.
+  yield* endWaitsUnlessContinuing;
   const providerPolicy = yield* ProviderConfiguration.ProviderPolicy;
   const providerConfiguration = yield* ProviderConfiguration.make(yield* providerPolicy.current);
   const processScope = yield* Scope.make("parallel");
@@ -1652,6 +1669,14 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
         yield* modelPolicy.assert(input.input.modelSelection, origin);
         return null;
       }
+      case "usage-waits.continue": {
+        yield* continueUsageLimitWaits({
+          sql,
+          dispatch: threads.dispatch,
+          providerInstanceIds: input.input.providerInstanceIds,
+        });
+        return null;
+      }
       case "models.running-credit": {
         const rows = yield* sql<{
           readonly thread_id: string;
@@ -1702,6 +1727,10 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
         const declarations = yield* ProviderDeclarations.admit(input.input.providers);
         if (input.input.subagentsMayDelegate !== undefined)
           yield* delegation.replace(input.input.subagentsMayDelegate);
+        if (input.input.continueAfterUsageLimits !== undefined) {
+          yield* usageLimitContinuation.replace(input.input.continueAfterUsageLimits);
+          yield* endWaitsUnlessContinuing;
+        }
 
         if (input.input.automaticWorkAtOnce !== undefined) {
           yield* RunAdmission.configure(input.input.automaticWorkAtOnce).pipe(

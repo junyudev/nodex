@@ -297,6 +297,11 @@ export interface EffectOutboxV2Shape {
     readonly error: string;
     readonly delayMs: number;
   }) => Effect.Effect<boolean, EffectOutboxError>;
+  /**
+   * Make pending effects available now. Persist rows only: callers notify workers after the
+   * surrounding transaction commits. Returns how many moved.
+   */
+  readonly advance: (effectIds: ReadonlyArray<string>) => Effect.Effect<number, EffectOutboxError>;
   /** Explicit retry of one terminal replay-safe effect; successful receipts stay immutable. */
   readonly retryReplaySafe: (input: {
     readonly effectId: string;
@@ -504,6 +509,9 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                   : undefined,
             ).pipe(Effect.provideService(SqlClient.SqlClient, sql));
           }
+          // Enqueuing activates the tree; a usage wait's timer must leave its capacity free.
+          if (effects.some((effect) => effect.request.type === "run.recover"))
+            yield* RunAdmission.reconcile().pipe(Effect.provideService(SqlClient.SqlClient, sql));
           // Do not signal here: callers enqueue inside a larger transaction,
           // and workers must only observe availability after that transaction
           // commits. EventSink owns the corresponding post-commit notification.
@@ -815,6 +823,19 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             (cause) => new EffectOutboxError({ operation: "retry", effectId, cause }),
           ),
         ),
+      advance: (effectIds) =>
+        Effect.gen(function* () {
+          if (effectIds.length === 0) return 0;
+          const now = DateTime.formatIso(yield* DateTime.now);
+          const rows = yield* sql<{ readonly effect_id: string }>`
+            UPDATE orchestration_v2_effect_outbox
+            SET available_at = ${now}, updated_at = ${now}
+            WHERE effect_id IN ${sql.in(effectIds)} AND status = 'pending'
+              AND available_at > ${now}
+            RETURNING effect_id
+          `;
+          return rows.length;
+        }).pipe(Effect.mapError((cause) => new EffectOutboxError({ operation: "advance", cause }))),
       retryReplaySafe: ({ effectId, effectType, expectedStatus }) =>
         Effect.gen(function* () {
           const now = DateTime.formatIso(yield* DateTime.now);

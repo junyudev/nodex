@@ -224,7 +224,7 @@ describe("codexUsageLimitMessage", () => {
         at,
       ),
     ).toBe(
-      "Codex usage limit reached. The weekly limit resets in 5d 5h. The workspace has no credits to continue sooner: ask your workspace owner to add credits, or send the message again once the limit resets.",
+      "Codex usage limit reached. The weekly limit resets in 5d 5h. The workspace has no credits to continue sooner: ask your workspace owner to add credits.",
     );
   });
 
@@ -243,7 +243,7 @@ describe("codexUsageLimitMessage", () => {
         at,
       ),
     ).toBe(
-      "Codex usage limit reached. The session limit resets in 3h 20m. The workspace spend limit is reached: ask your workspace owner to raise it, or send the message again once the limit resets.",
+      "Codex usage limit reached. The session limit resets in 3h 20m. The workspace spend limit is reached: ask your workspace owner to raise it.",
     );
   });
 
@@ -254,14 +254,12 @@ describe("codexUsageLimitMessage", () => {
         at,
       ),
     ).toBe(
-      "Codex usage limit reached. The workspace has no credits to continue sooner: ask your workspace owner to add credits, or send the message again once the limit resets.",
+      "Codex usage limit reached. The workspace has no credits to continue sooner: ask your workspace owner to add credits.",
     );
   });
 
   it("says only what it knows without a snapshot", () => {
-    expect(codexUsageLimitMessage(undefined, at)).toBe(
-      "Codex usage limit reached. Send the message again once the limit resets.",
-    );
+    expect(codexUsageLimitMessage(undefined, at)).toBe("Codex usage limit reached.");
   });
 });
 

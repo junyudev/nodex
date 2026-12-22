@@ -67,7 +67,10 @@ import {
   makeProviderFailureTurnItem,
 } from "@nodex/provider-core/server/failure";
 import {
+  openRetryRow,
   settleFailedRunAttempt,
+  takeOverRetryRow,
+  type RunFailureItem,
   withoutRunRecovery,
   type RunRecoveryContext,
 } from "./RunRecovery.ts";
@@ -1398,9 +1401,10 @@ export const layer: Layer.Layer<
                 const failureEvent = normalized.find(
                   (event) => event.type === "turn-item.updated" && event.payload.type === "error",
                 );
-                const finalize = Effect.gen(function* () {
+                const finalize = Effect.fnUntraced(function* (failureItem?: RunFailureItem) {
                   const retryRows = context.turnItems.filter(
                     (item) =>
+                      item.id !== failureItem?.id &&
                       item.runId === current.id &&
                       item.type === "error" &&
                       item.retry !== undefined &&
@@ -1435,14 +1439,20 @@ export const layer: Layer.Layer<
                     runId: current.id,
                     activeAttemptId: input.attempt.id,
                     expectedStatus: "running",
-                    events: [...normalized, ...retryEvents],
+                    events: [
+                      ...normalized.filter((event) => event !== failureEvent),
+                      ...(failureEvent?.type === "turn-item.updated" && failureItem !== undefined
+                        ? [{ ...failureEvent, payload: failureItem }]
+                        : []),
+                      ...retryEvents,
+                    ],
                   });
                   failureItemPersisted = failureEvent !== undefined;
                   runSnapshot = withoutRunRecovery(current);
                   yield* finishRun;
                 });
                 if (terminal.status !== "failed") {
-                  yield* finalize;
+                  yield* finalize();
                   return;
                 }
                 const failure =
@@ -1451,7 +1461,7 @@ export const layer: Layer.Layer<
                     ? failureEvent.payload.failure
                     : terminal.failure;
                 terminal = { ...terminal, failure };
-                const item =
+                const attemptItem =
                   failureEvent?.type === "turn-item.updated" &&
                   failureEvent.payload.type === "error"
                     ? failureEvent.payload
@@ -1466,6 +1476,9 @@ export const layer: Layer.Layer<
                         failure,
                         occurredAt: now,
                       });
+                const item = continuedRetryRow
+                  ? takeOverRetryRow(continuedRetryRow, attemptItem)
+                  : attemptItem;
                 const turn = context.providerTurns.find(
                   (turn) => turn.id === terminal.providerTurnId,
                 );
@@ -1501,6 +1514,35 @@ export const layer: Layer.Layer<
             }).pipe(
               (effect) => input.recoveryControls?.withLock(input.run.threadId, effect) ?? effect,
             );
+          // Undefined until this attempt first reports trouble of its own; null when no earlier
+          // failure was still open then.
+          let continuedRetryRow: RunFailureItem | null | undefined;
+          // The row this attempt's output resolved, until the Agent reports new trouble.
+          let resolvedRetryRow: RunFailureItem | undefined;
+          /** The Agent's own retries report in the row an earlier attempt left open. */
+          const continueRetryRow = Effect.fnUntraced(function* (
+            event: ProviderAdapter.ProviderAdapterV2Event,
+          ) {
+            if (
+              input.recoveryControls === undefined ||
+              input.attempt.reason !== "provider_recovery" ||
+              event.type !== "turn_item.updated" ||
+              event.turnItem.type !== "error" ||
+              event.turnItem.runId !== input.run.id ||
+              event.turnItem.nodeId !== input.rootNode.id
+            )
+              return event;
+            if (continuedRetryRow === undefined) {
+              const { turnItems } = yield* input.recoveryControls.read();
+              continuedRetryRow = openRetryRow(turnItems, input.run.id) ?? null;
+            }
+            // The Agent may settle its own retry only after the output that resolved the row.
+            if (event.turnItem.status === "running") resolvedRetryRow = undefined;
+            const row = continuedRetryRow ?? resolvedRetryRow;
+            return row === undefined
+              ? event
+              : { ...event, turnItem: takeOverRetryRow(row, event.turnItem) };
+          });
           const clearRecoveryAfterOutput = (event: ProviderAdapter.ProviderAdapterV2Event) =>
             Effect.gen(function* () {
               if (
@@ -1570,6 +1612,9 @@ export const layer: Layer.Layer<
               });
               // Keep the local streak until its durable clear succeeds so SQL retries can replay it.
               runSnapshot = clearedRun;
+              // Trouble after this output is a new interruption, with a row of its own.
+              resolvedRetryRow = continuedRetryRow ?? undefined;
+              continuedRetryRow = null;
             }).pipe(
               (effect) => input.recoveryControls?.withLock(input.run.threadId, effect) ?? effect,
             );
@@ -1827,7 +1872,9 @@ export const layer: Layer.Layer<
               yield* Ref.set(eventRouting, next);
               boundProviderTurnId = next.rootProviderTurnId;
               if (!accepted) return;
-              const event = nodexProviderEvent(input.run.providerInstanceId, rawEvent);
+              const event = yield* retryObservation(
+                continueRetryRow(nodexProviderEvent(input.run.providerInstanceId, rawEvent)),
+              );
               yield* ingestion.withPermits(1)(
                 Effect.gen(function* () {
                   let storedEventCount = 0;

@@ -78,13 +78,23 @@ export function isTerminalTaskStatus(status: string): status is TerminalTaskStat
   );
 }
 
+/**
+ * A blocking wait returns when the delegating Agent has something to decide: a question, an
+ * approval, a result, or a usage-limit wait that would otherwise hold it for hours.
+ */
 export function endsTaskWait(
-  result: Pick<OrchestratorMcpDelegateTaskResult, "status" | "questions" | "pendingApproval">,
+  result: Pick<
+    OrchestratorMcpDelegateTaskResult,
+    "status" | "questions" | "pendingApproval" | "recovery"
+  >,
+  now: DateTime.Utc,
 ): boolean {
   return (
     result.questions.length > 0 ||
     result.pendingApproval !== null ||
-    isTerminalTaskStatus(result.status)
+    isTerminalTaskStatus(result.status) ||
+    (result.recovery?.kind === "usage_limit" &&
+      Date.parse(result.recovery.nextAttemptAt) > DateTime.toEpochMillis(now))
   );
 }
 

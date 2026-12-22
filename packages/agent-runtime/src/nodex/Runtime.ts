@@ -1,4 +1,5 @@
 import * as Delegation from "./Delegation.ts";
+import * as UsageLimitContinuation from "./UsageLimitContinuation.ts";
 import * as ModelPolicy from "./ModelPolicy.ts";
 import { DEFAULT_MODEL_POLICY } from "../../../../src/shared/model-policy.ts";
 import * as NodeServices from "../platform/node/NodeServices.ts";
@@ -244,6 +245,12 @@ const layerAdmittedEngine = (
         Layer.effect(
           Delegation.RuntimeDelegation,
           Delegation.make(configuration.subagentsMayDelegate ?? true),
+        ),
+      ),
+      Layer.provideMerge(
+        Layer.effect(
+          UsageLimitContinuation.RuntimeUsageLimitContinuation,
+          UsageLimitContinuation.make(configuration.continueAfterUsageLimits ?? true),
         ),
       ),
       Layer.provideMerge(

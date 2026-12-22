@@ -104,6 +104,8 @@ export const executeHostCommand = (
         return yield* sessions.goal(Inputs.AgentRuntimeGoalSchema.parse(input));
       case "session_stop":
         return yield* sessions.stop(Inputs.AgentRuntimeStopSchema.parse(input));
+      case "session_continue_now":
+        return yield* sessions.continueNow(Inputs.AgentRuntimeContinueNowSchema.parse(input));
       case "session_stop_task":
         return yield* sessions.stopTask(Inputs.AgentRuntimeTaskStopSchema.parse(input));
       case "session_cancel_task":

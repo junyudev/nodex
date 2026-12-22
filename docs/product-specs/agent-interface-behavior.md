@@ -655,7 +655,8 @@ source, model and modes, latest Run, lineage, branch, pull requests and visible 
 Every row has an `attention` block for the Member the calling Turn represents. It reports `lane`,
 `waitingOn` (`approval` or `input` for requests that Member can answer), `working` (`foreground`
 or `background`), `waitingFor` (`{ label, until }` while nothing runs but the chat holds a
-[Wait](chat-waits-behavior.md), which puts it in the Working lane), `unread`, and `pinned`. `attentionAt`, `snoozedAt`, and `wokeAt` are in Unix
+[Wait](chat-waits-behavior.md), or `{ condition: "usage_limit", until }` while its reply waits
+for a usage limit to reset; either puts it in the Working lane), `unread`, and `pinned`. `attentionAt`, `snoozedAt`, and `wokeAt` are in Unix
 milliseconds. `snoozedUntil` and `settledAt` are ISO timestamps. An archived chat has a null lane.
 A Runtime child inherits the root chat's attention. Read and unread marks do not move a chat between lanes.
 

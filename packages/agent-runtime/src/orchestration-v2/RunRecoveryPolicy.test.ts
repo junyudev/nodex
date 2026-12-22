@@ -18,6 +18,7 @@ import {
 import {
   classifyRunRecovery,
   isRunRecoveryEligible,
+  isUsageLimitWaitOverdue,
   nextRunRecovery,
   recoveryStreakAfterItem,
   type RunRecoveryEligibility,
@@ -117,8 +118,14 @@ describe("classifyRunRecovery", () => {
     [
       "usage-limit reset",
       { class: "usage_limit", code: "rateLimitExceeded", resetAt: "2026-11-01T01:00:00Z" },
-      "none",
+      "usage_limit",
     ],
+    [
+      "non-retryable usage limit with a reset",
+      { class: "usage_limit", retryable: false, resetAt: "2026-11-01T01:00:00Z" },
+      "usage_limit",
+    ],
+    ["usage limit with an unreadable reset", { class: "usage_limit", resetAt: "soon" }, "none"],
     ["permission class", { class: "permission_error", code: "serverOverloaded" }, "none"],
     ["validation class", { class: "validation_error", httpStatusCode: 503 }, "none"],
     ["HTTP usage limit", { code: "usageLimitExceeded", httpStatusCode: 429 }, "none"],
@@ -191,7 +198,7 @@ describe("nextRunRecovery", () => {
     const result = nextRunRecovery({
       failure: failure({ code: "observation_lost" }),
       now: DateTime.add(now, { milliseconds: elapsedMs }),
-      streak: { streakStartedAt: now, attempt: 100 },
+      streak: { kind: "connection", streakStartedAt: now, attempt: 100 },
     });
     assert.ok("status" in result && result.status === "scheduled");
     assert.equal(result.delayMs, delayMs);
@@ -226,13 +233,13 @@ describe("nextRunRecovery", () => {
     const result = nextRunRecovery({
       failure: failure({ code: "rateLimitExceeded", retryAfterMs: 1 }),
       now,
-      streak: { streakStartedAt: now, attempt: 4 },
+      streak: { kind: "rate_limit", streakStartedAt: now, attempt: 4 },
     });
     assert.ok("status" in result && result.status === "exhausted");
   });
 
   it("retains a streak across failure-kind changes, and resets after model progress", () => {
-    const streak = { streakStartedAt: now, attempt: 3 };
+    const streak = { kind: "rate_limit" as const, streakStartedAt: now, attempt: 3 };
     const failed = failure({ code: "serverOverloaded" });
     const fourth = nextRunRecovery({
       failure: failed,
@@ -274,7 +281,10 @@ describe("nextRunRecovery", () => {
     "subagent",
     "user_input_request",
   ] as const)("%s ends the streak", (type) => {
-    assert.equal(recoveryStreakAfterItem({ streakStartedAt: now, attempt: 4 }, { type }), null);
+    assert.equal(
+      recoveryStreakAfterItem({ kind: "overloaded", streakStartedAt: now, attempt: 4 }, { type }),
+      null,
+    );
   });
   it.each([
     "error",
@@ -287,10 +297,109 @@ describe("nextRunRecovery", () => {
   ] satisfies Array<OrchestrationV2TurnItem["type"]>)(
     "%s does not replenish the retry budget",
     (type) => {
-      const streak = { streakStartedAt: now, attempt: 4 };
+      const streak = { kind: "overloaded" as const, streakStartedAt: now, attempt: 4 };
       assert.equal(recoveryStreakAfterItem(streak, { type }), streak);
     },
   );
+});
+
+describe("usage-limit waits", () => {
+  const limited = (resetAt?: string) =>
+    failure({
+      class: "usage_limit",
+      code: "usageLimitExceeded",
+      message: "Claude usage limit reached.",
+      retryable: false,
+      ...(resetAt === undefined ? {} : { resetAt }),
+    });
+  const inTwoHours = "2026-11-01T02:00:00.000Z";
+
+  it("waits for the reported reset plus a minute, and counts waits on the reply", () => {
+    for (const waits of [0, 1, 2]) {
+      const result = nextRunRecovery({
+        failure: limited(inTwoHours),
+        // A wait is its own incident; an earlier streak neither spends nor shortens it.
+        streak: {
+          kind: "overloaded",
+          streakStartedAt: DateTime.subtract(now, { hours: 3 }),
+          attempt: 6,
+        },
+        now,
+        usageLimitWaits: waits,
+      });
+      assert.ok("status" in result && result.status === "scheduled");
+      assert.equal(result.kind, "usage_limit");
+      assert.equal(result.delayMs, 2 * 3_600_000 + 60_000);
+      assert.equal(DateTime.formatIso(result.nextAttemptAt), "2026-11-01T02:01:00.000Z");
+      assert.equal(result.attempt, waits + 1);
+      assert.equal(result.maxAttempts, 3);
+      assert.equal(result.streakStartedAt, now);
+    }
+    const fourth = nextRunRecovery({
+      failure: limited(inTwoHours),
+      streak: null,
+      now,
+      usageLimitWaits: 3,
+    });
+    assert.ok("status" in fourth && fourth.status === "exhausted");
+    assert.equal(fourth.maxAttempts, 3);
+  });
+
+  it("starts a fresh streak for a failure after a wait", () => {
+    const result = nextRunRecovery({
+      failure: failure({ code: "rateLimitExceeded" }),
+      // The third wait leaves a count that would spend most of a short retry schedule.
+      streak: { kind: "usage_limit", streakStartedAt: now, attempt: 3 },
+      now: DateTime.add(now, { hours: 2 }),
+      usageLimitWaits: 3,
+    });
+    assert.ok("status" in result && result.status === "scheduled");
+    assert.equal(result.attempt, 1);
+    assert.equal(result.delayMs, 60_000);
+    assert.deepEqual(result.streakStartedAt, DateTime.add(now, { hours: 2 }));
+  });
+
+  it("ends the reply when the reset is unknown, more than a day away, or waiting is off", () => {
+    for (const input of [
+      { failure: limited() },
+      { failure: limited("2026-11-02T00:00:00.001Z") },
+      { failure: limited(inTwoHours), continueAfterUsageLimits: false },
+    ])
+      assert.deepEqual(nextRunRecovery({ ...input, streak: null, now }), { kind: "none" });
+    const atHorizon = nextRunRecovery({
+      failure: limited("2026-11-02T00:00:00.000Z"),
+      streak: null,
+      now,
+    });
+    assert.ok("status" in atHorizon && atHorizon.status === "scheduled");
+  });
+
+  it("gives a reset that already passed a moment to take effect, longer each time", () => {
+    const delays = [0, 1, 2, 2].map((waits) => {
+      const result = nextRunRecovery({
+        failure: limited("2026-10-31T23:00:00.000Z"),
+        streak: null,
+        now,
+        usageLimitWaits: Math.min(waits, 2),
+      });
+      return "delayMs" in result ? result.delayMs : null;
+    });
+    assert.deepEqual(delays, [60_000, 300_000, 900_000, 900_000]);
+  });
+
+  it("ends a wait that comes due more than a day late", () => {
+    const recovery = { kind: "usage_limit" as const, nextAttemptAt: now };
+    assert.isFalse(isUsageLimitWaitOverdue(recovery, DateTime.add(now, { hours: 24 })));
+    assert.isTrue(
+      isUsageLimitWaitOverdue(recovery, DateTime.add(now, { hours: 24, milliseconds: 1 })),
+    );
+    assert.isFalse(
+      isUsageLimitWaitOverdue(
+        { kind: "connection", nextAttemptAt: now },
+        DateTime.add(now, { days: 3 }),
+      ),
+    );
+  });
 });
 
 describe("recovery eligibility", () => {

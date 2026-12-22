@@ -422,6 +422,10 @@ const runtimeMessages = defineMessages({
     id: "conversation.runtimeNotice.question",
     defaultMessage: "Delegated task has a question",
   },
+  usageLimit: {
+    id: "conversation.runtimeNotice.usageLimit",
+    defaultMessage: "Delegated task is waiting for its usage limit",
+  },
 });
 function runtimeNoticeMessage(
   message: string,

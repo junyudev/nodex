@@ -48,7 +48,7 @@ describe("AgentRuntimeSessionActivity", () => {
     rootThreadId,
     status,
     hasWork: status !== "waiting",
-    awaitingCommands: false,
+    quietExpected: false,
     activeRunId: status === "background" ? null : `run:${rootThreadId}`,
     pendingRequestCount: status === "waiting" ? 1 : 0,
     backgroundTasks: [],

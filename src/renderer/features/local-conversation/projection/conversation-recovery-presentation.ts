@@ -1,4 +1,5 @@
 import { formatCompactDurationUnit } from "../thread-worked-for-time";
+import { formatWaitTime } from "@/lib/chat-wait";
 import { defineMessage, getIntl, type IntlShape } from "@/lib/i18n";
 import type { ConversationRecovery } from "../../../../shared/conversation-recovery";
 import type { CodexTranscriptEntry } from "../../../../shared/types";
@@ -114,6 +115,11 @@ export function recoveryStatusMessage(recovery: ConversationRecovery) {
     }
   }
   switch (recovery.reason) {
+    case "usage_limit":
+      return defineMessage({
+        id: "conversation.conversationRecoveryPresentation.usageLimit",
+        defaultMessage: "Usage limit reached",
+      });
     case "connection":
       return recovery.waitingForNetwork
         ? defineMessage({
@@ -173,6 +179,20 @@ export function recoveryProgressLabel(
   intl: IntlShape = getIntl(),
 ): string | null {
   if (recovery.state !== "retrying") return null;
+  // A usage wait can last hours, so it names its moment and leaves out the wait count.
+  if (recovery.reason === "usage_limit")
+    return recovery.retryAt !== null && recovery.retryAt > now
+      ? intl.formatMessage(
+          {
+            id: "conversation.conversationRecoveryPresentation.continuesAt",
+            defaultMessage: "Continues {time}",
+          },
+          { time: formatWaitTime(recovery.retryAt) },
+        )
+      : intl.formatMessage({
+          id: "conversation.conversationRecoveryPresentation.continuing",
+          defaultMessage: "Continuing",
+        });
   const seconds = recoveryRetrySeconds(recovery, now);
   const wait =
     seconds !== null && seconds > 0
@@ -194,11 +214,20 @@ export function recoveryProgressLabel(
   return [wait ?? activeAttempt, attemptLabel(recovery, intl)].filter(Boolean).join(" · ") || null;
 }
 
+/**
+ * What the person can do about a recovery. A reply waiting out a usage limit can try again
+ * before the reset, such as after the account gains room some other way.
+ */
 export function recoveryAction(
   recovery: ConversationRecovery | undefined,
   isLatestTurn: boolean,
   isStreamingTurn: boolean,
-): "continue" | "compact-and-retry" | "manage-provider" | null {
+  now: number = Number.NEGATIVE_INFINITY,
+): "continue" | "continue-now" | "compact-and-retry" | "manage-provider" | null {
+  if (recovery?.state === "retrying" && recovery.reason === "usage_limit")
+    return isLatestTurn && recovery.retryAt !== null && recovery.retryAt > now
+      ? "continue-now"
+      : null;
   if (!recovery || recovery.state !== "failed" || !isLatestTurn || isStreamingTurn) return null;
   // Continuing would ask the provider to reopen the same conversation again.
   if (recovery.reason === "unrecoverable") return null;

@@ -88,6 +88,8 @@ pub enum HostOperation {
     /// Space Owner.
     SessionGoal,
     SessionStop,
+    /// Trying a reply that waits out a usage limit now; admitted like stopping it.
+    SessionContinueNow,
     SessionStopTask,
     SessionCancelTask,
     SessionStopBackground,

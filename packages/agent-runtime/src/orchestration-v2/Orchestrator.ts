@@ -1,12 +1,15 @@
 import { MessageDeliveryTiming } from "./MessageDeliveryTiming.ts";
+import { isUsageLimitWaitOverdue } from "./RunRecoveryPolicy.ts";
 import { stopUnfinishedWorkflowSummary } from "@nodex/provider-core/server/workflowRunState";
 import { NODEX_FAILURE_CODES } from "@nodex/provider-core/failureCause";
 import { questionNoticeId, pendingTaskQuestions } from "./DelegatedTaskQuestions.ts";
 import * as ExecutionHost from "@nodex/provider-core/server/ExecutionHost";
 import { RetainedModelPolicyOrigin, RuntimeModelPolicy } from "../nodex/ModelPolicy.ts";
+import { RuntimeUsageLimitContinuation } from "../nodex/UsageLimitContinuation.ts";
 import {
   eligibleRunRecovery,
   hasPendingRunRecovery,
+  recoveryEffectId,
   withoutRunRecovery,
   runRecoverySummary,
 } from "./RunRecovery.ts";
@@ -571,6 +574,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "message.steer-dispatch.begin":
     case "message.delivery.update":
     case "run.recover":
+    case "run.recover-now":
     case "run.context-recover":
     case "run.workspace-missing.retry":
     case "notification.delivery.accept":
@@ -969,6 +973,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const projects = yield* ProjectStore.ProjectStoreV2;
   const modelPolicy = yield* RuntimeModelPolicy;
+  const { continueAfterUsageLimits } = yield* RuntimeUsageLimitContinuation;
   const projectionStore = yield* ProjectionStoreV2;
   const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
   const nextTurnItemOrdinal = (
@@ -4909,7 +4914,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     command: OrchestrationV2ServerCommand,
     run: OrchestrationV2Run,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
-    status: "cancelled" | "completed",
+    status: "cancelled" | "completed" | "failed",
   ) {
     const now = yield* DateTime.now;
     const records = yield* projectionStore
@@ -4934,6 +4939,67 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: { ...item, status, completedAt: now, updatedAt: now },
       });
     }
+  });
+
+  /** Bring a recovering reply's scheduled attempt forward; a settled or changed reply is left alone. */
+  const dispatchRunRecoverNow = Effect.fn("orchestrationV2.dispatch.runRecoverNow")(function* (
+    command: Extract<OrchestrationV2Command, { type: "run.recover-now" }>,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ) {
+    const projection = yield* loadProjectionForCommand(
+      command,
+      ["runs", "attempts", "messages", "providerTurns", "turnItems"],
+      {
+        messageRoles: ["user"],
+        turnItemRunId: command.runId,
+        turnItemTypes: ["error", "run_interrupt_request"],
+      },
+    );
+    const run = projection.runs.find((candidate) => candidate.id === command.runId);
+    const attempt = projection.attempts.find((candidate) => candidate.id === run?.activeAttemptId);
+    if (
+      run?.recovery === undefined ||
+      attempt === undefined ||
+      !eligibleRunRecovery(projection, run) ||
+      !(yield* hasPendingRunRecovery(run, projection.attempts, effectOutbox).pipe(
+        mapDispatchError(command),
+      ))
+    )
+      return undefined;
+    const now = yield* DateTime.now;
+    if (DateTime.toEpochMillis(run.recovery.nextAttemptAt) <= DateTime.toEpochMillis(now))
+      return undefined;
+    const emitEvent = emit(events, command);
+    // A usage wait cut short is not one Nodex sat through for the person: if the limit still
+    // holds, the wait that follows takes its place in the reply's count.
+    const { usageLimitWaits, ...unwaited } = run;
+    const waits = (usageLimitWaits ?? 0) - (run.recovery.kind === "usage_limit" ? 1 : 0);
+    yield* emitEvent({
+      type: "run.updated",
+      threadId: run.threadId,
+      runId: run.id,
+      ...(run.rootNodeId === null ? {} : { nodeId: run.rootNodeId }),
+      providerInstanceId: run.providerInstanceId,
+      occurredAt: now,
+      payload: {
+        ...unwaited,
+        ...(waits > 0 ? { usageLimitWaits: waits } : {}),
+        recovery: { ...run.recovery, nextAttemptAt: now },
+      },
+    });
+    for (const item of projection.turnItems) {
+      if (item.type !== "error" || item.status !== "running" || item.retry === undefined) continue;
+      yield* emitEvent({
+        type: "turn-item.updated",
+        threadId: run.threadId,
+        runId: run.id,
+        ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+        providerInstanceId: run.providerInstanceId,
+        occurredAt: now,
+        payload: { ...item, updatedAt: now, retry: { ...item.retry, retryDelayMs: 0 } },
+      });
+    }
+    return [recoveryEffectId(run.id, attempt.attemptOrdinal + 1)];
   });
 
   const dispatchRunRecovery = Effect.fn("orchestrationV2.dispatch.runRecovery")(function* (
@@ -4985,7 +5051,31 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     )
       return;
     const now = yield* DateTime.now;
-    if (DateTime.toEpochMillis(now) < DateTime.toEpochMillis(run.recovery.nextAttemptAt)) return;
+    const early = DateTime.toEpochMillis(now) < DateTime.toEpochMillis(run.recovery.nextAttemptAt);
+    // A usage wait serves the person: it ends at once when they turn continuing off, and when it
+    // comes due so late that resuming the work would surprise them.
+    const ends =
+      run.recovery.kind === "usage_limit" &&
+      (!(yield* continueAfterUsageLimits) || isUsageLimitWaitOverdue(run.recovery, now));
+    if (early && !ends) return;
+    if (ends) {
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "run.updated",
+        threadId: run.threadId,
+        runId: run.id,
+        ...(run.rootNodeId === null ? {} : { nodeId: run.rootNodeId }),
+        providerInstanceId: run.providerInstanceId,
+        occurredAt: now,
+        payload: { ...withoutRunRecovery(run), status: "failed", completedAt: now },
+      });
+      yield* settleRecoveryRows(command, run, events, "failed");
+      return early
+        ? { effectTypes: ["run.recover" as const], reason: "Usage waits were turned off." }
+        : undefined;
+    }
     const adapter = yield* providerAdapters
       .get(run.providerInstanceId)
       .pipe(mapDispatchError(command));
@@ -5089,7 +5179,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         id: `effect:provider-turn.start:${run.id}:${command.attemptOrdinal}`,
         commandId: command.commandId,
         threadId: command.threadId,
-        request: { type: "provider-turn.start" as const, runId: run.id },
+        // A usage wait released its tree's capacity; continuing accepted work takes it back.
+        request: {
+          type: "provider-turn.start" as const,
+          runId: run.id,
+          activationClass: "continuation" as const,
+        },
       },
     ]);
   });
@@ -14259,6 +14354,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         readonly effectTypes: ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
         readonly reason: string;
       };
+      readonly advanceEffectIds?: ReadonlyArray<string>;
     },
     OrchestratorV2Error
   > {
@@ -14277,6 +14373,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
       | undefined;
     let updateDelegatedCompletionOnlyRunId: RunId | undefined;
+    let advanceEffectIds: ReadonlyArray<string> | undefined;
     switch (command.type) {
       case "thread.create":
         yield* dispatchThreadCreate(command, events);
@@ -14406,7 +14503,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       }
       case "run.recover":
-        yield* dispatchRunRecovery(command, events, effects);
+        cancelUnsettledEffects = yield* dispatchRunRecovery(command, events, effects);
+        break;
+      case "run.recover-now":
+        advanceEffectIds = yield* dispatchRunRecoverNow(command, events);
         break;
       case "run.context-recover":
         yield* dispatchContextRecovery(command, events, effects);
@@ -14946,6 +15046,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(updateDelegatedCompletionOnlyRunId === undefined
         ? {}
         : { updateDelegatedCompletionOnlyRunId }),
+      ...(advanceEffectIds === undefined ? {} : { advanceEffectIds }),
     };
   });
 
@@ -15150,6 +15251,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.type === "background.stop" ||
         command.type === "background-task.settle" ||
         command.type === "run.recover" ||
+        command.type === "run.recover-now" ||
         command.type === "run.workspace-missing.retry"
           ? Effect.succeed(planned)
           : Effect.fail(
@@ -15227,6 +15329,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(plan.cancelUnsettledEffects === undefined
           ? {}
           : { cancelUnsettledEffects: plan.cancelUnsettledEffects }),
+        ...(plan.advanceEffectIds === undefined ? {} : { advanceEffectIds: plan.advanceEffectIds }),
       })
       .pipe(
         Effect.mapError(

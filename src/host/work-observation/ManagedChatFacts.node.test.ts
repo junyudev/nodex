@@ -163,7 +163,7 @@ it.effect.each(["running", "background"] as const)(
 );
 it.effect("never stalls while the chat only waits on commands, then restarts the stall clock", () =>
   Effect.gen(function* () {
-    let awaitingCommands = true;
+    let quietExpected = true;
     const source = yield* owner(
       {
         workspace: {
@@ -179,7 +179,7 @@ it.effect("never stalls while the chat only waits on commands, then restarts the
               recentRuns: [{ runId: "root", startedAt: "2026-11-03T00:00:00Z" }],
               pendingRequests: [],
             },
-            activity: { status: "background", hasWork: true, awaitingCommands, updatedAt: "t" },
+            activity: { status: "background", hasWork: true, quietExpected, updatedAt: "t" },
           })),
       },
     );
@@ -193,7 +193,7 @@ it.effect("never stalls while the chat only waits on commands, then restarts the
       assert.isFalse(step.stalled);
     }
     // Once the command ends, quiet time counts again from that moment.
-    awaitingCommands = false;
+    quietExpected = false;
     step = yield* observe(step, STALL * 3 + 1);
     assert.equal(step.progressSince, STALL * 3 + 1);
     step = yield* observe(step, STALL * 4);

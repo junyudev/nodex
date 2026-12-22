@@ -5,6 +5,7 @@ import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -79,6 +80,8 @@ export class CodexAccount extends Context.Service<
     readonly consumeRateLimitResetCredit: (
       input: CodexRateLimitResetInput,
     ) => Effect.Effect<CodexRateLimitResetResult, CodexAccountError>;
+    /** Each time the account's usage windows were just reset, as by redeeming a reset credit. */
+    readonly resets: Stream.Stream<void>;
     readonly startLogin: (
       input: CodexAccountLoginInput,
     ) => Effect.Effect<CodexAccountLoginResult, CodexRuntimeError>;
@@ -100,6 +103,7 @@ export const live = (
       const authState = yield* CodexExecutionHostAuthState;
       const component = options.componentRequirement;
       const snapshot = yield* SubscriptionRef.make(loadingAccountSnapshot());
+      const resets = yield* PubSub.sliding<void>(1);
       const componentChecked = yield* Ref.make(component === undefined);
       const meterEnabled = yield* Ref.make(options.meterEnabled ?? true);
       const refreshLock = yield* Semaphore.make(1);
@@ -346,6 +350,7 @@ export const live = (
           response.outcome === "noCredit"
             ? yield* refreshRateLimits
             : yield* SubscriptionRef.get(snapshot);
+        if (response.outcome === "reset") yield* PubSub.publish(resets, undefined);
         return { outcome: response.outcome, account };
       });
 
@@ -422,6 +427,7 @@ export const live = (
           };
         }),
         consumeRateLimitResetCredit,
+        resets: Stream.fromPubSub(resets),
         startLogin,
         cancelLogin,
         logout,

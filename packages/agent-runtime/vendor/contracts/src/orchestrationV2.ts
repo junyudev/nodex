@@ -661,6 +661,8 @@ export const OrchestrationV2Run = Schema.Struct({
   modelPolicyOrigin: Schema.optional(Schema.Literals(["person", "nodex-agent", "agent", "automatic"])),
   /** Durable recovery keeps the reply running between failed provider attempts. */
   recovery: Schema.optional(Schema.suspend(() => OrchestrationV2RunRecovery)),
+  /** Usage-limit waits this reply has begun; unlike a recovery streak, model work never resets it. */
+  usageLimitWaits: Schema.optional(PositiveInt),
   /** Maintenance and retry remain bound to the failed request and native conversation. */
   contextRecovery: Schema.optional(Schema.Struct({
     failedRunId: RunId,
@@ -1579,7 +1581,7 @@ export type OrchestrationV2NotificationSource = typeof OrchestrationV2Notificati
 // A notification records an observed event, not whether its payload has reached the agent.
 // Provider delivery, wake policy, and agent-facing instructions belong to the backend.
 export const OrchestrationV2Notification = Schema.Struct({
-  noticeCode: Schema.optional(Schema.Literal("question")),
+  noticeCode: Schema.optional(Schema.Literals(["question", "usageLimit"])),
   source: OrchestrationV2NotificationSource,
   // Item status describes this timeline record; outcome describes the reported work.
   outcome: Schema.Literals(["completed", "failed", "cancelled", "updated", "unknown"]),
@@ -1842,6 +1844,8 @@ export const OrchestrationV2RunRecoveryKind = Schema.Literals([
   "overloaded",
   "rate_limit",
   "process_lost",
+  /** A subscription usage window ran out; the reply continues once it resets. */
+  "usage_limit",
 ]);
 export type OrchestrationV2RunRecoveryKind = typeof OrchestrationV2RunRecoveryKind.Type;
 
@@ -3771,6 +3775,13 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     runId: RunId,
     attemptOrdinal: PositiveInt,
+  }),
+  /** Start a recovering reply's scheduled attempt now, as when its account has room again. */
+  Schema.Struct({
+    type: Schema.Literal("run.recover-now"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    runId: RunId,
   }),
   Schema.Struct({
     type: Schema.Literal("run.context-recover"),

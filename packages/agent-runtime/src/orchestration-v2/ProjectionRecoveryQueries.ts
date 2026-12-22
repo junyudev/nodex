@@ -27,6 +27,17 @@ export const HELD_SUBAGENT_TASK_PREDICATE = `subagent.status = 'pending' AND sub
 export const LIVE_SUBAGENT_TASK_PREDICATE = `subagent.status IN ('pending', 'running', 'waiting')
   AND NOT (${HELD_SUBAGENT_TASK_PREDICATE})`;
 
+/**
+ * A reply waiting out a usage limit: its attempt failed and its durable timer owns what happens
+ * next. A continued attempt keeps the recovery streak, so the failed attempt is what tells them apart.
+ */
+export const usageLimitWaitRunSql = (
+  run: string,
+) => `json_extract(${run}.payload_json, '$.recovery.kind') = 'usage_limit'
+      AND EXISTS (SELECT 1 FROM orchestration_v2_projection_run_attempts AS waited_attempt
+        WHERE waited_attempt.attempt_id = json_extract(${run}.payload_json, '$.activeAttemptId')
+          AND waited_attempt.status = 'failed')`;
+
 export const LIVE_PROVIDER_THREAD_PREDICATE = `status = 'active' OR CASE WHEN json_valid(payload_json)
       THEN json_array_length(payload_json, '$.pendingBackgroundTasks') > 0 ELSE 0 END`;
 
@@ -104,6 +115,12 @@ export const recoveryCandidateThreadIds = (
         UNION SELECT thread_id FROM orchestration_v2_projection_runs
         WHERE status IN ('queued','preparing','starting','running','waiting')
           AND json_array_length(payload_json, '$.taskQuestionWaits') > 0`;
+    case "delegated-usage-waits":
+      return sql`SELECT run.thread_id FROM orchestration_v2_projection_runs AS run
+        WHERE run.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+          AND run.status = 'running'
+          AND json_extract(run.payload_json, '$.delegatedTaskId') IS NOT NULL
+          AND ${sql.literal(usageLimitWaitRunSql("run"))}`;
     case "delegated-completions":
       return sql`
           SELECT thread_id FROM orchestration_v2_projection_runs

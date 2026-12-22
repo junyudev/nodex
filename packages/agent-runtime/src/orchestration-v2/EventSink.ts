@@ -201,6 +201,8 @@ export interface EventSinkV2Shape {
       readonly effectTypes: ReadonlyArray<EffectOutbox.OrchestrationEffectRequestV2["type"]>;
       readonly reason: string;
     };
+    /** Pending effects this command makes available now. */
+    readonly advanceEffectIds?: ReadonlyArray<string>;
   }) => Effect.Effect<
     {
       readonly receipt: CommandReceiptStore.CommandReceiptV2;
@@ -1099,7 +1101,12 @@ const layerBase: Layer.Layer<
           });
           if (!reserved) {
             const existing = yield* existingCommandResult(input.commandId);
-            return { ...existing, committed: false as const, cancelledEffectIds: [] };
+            return {
+              ...existing,
+              committed: false as const,
+              cancelledEffectIds: [],
+              availableEffectCount: 0,
+            };
           }
 
           // Provider events may retire the attempt while a thread command is planning.
@@ -1154,6 +1161,7 @@ const layerBase: Layer.Layer<
               Effect.provideService(SqlClient.SqlClient, sql),
             );
           yield* effectOutbox.enqueue(input.effects);
+          const advancedEffectCount = yield* effectOutbox.advance(input.advanceEffectIds ?? []);
           const receipt: CommandReceiptStore.CommandReceiptV2 = {
             commandId: input.commandId,
             threadId: input.threadId,
@@ -1171,13 +1179,19 @@ const layerBase: Layer.Layer<
                   threadId: input.threadId,
                   ...input.cancelUnsettledEffects,
                 });
-          return { receipt, storedEvents, committed: true as const, cancelledEffectIds };
+          return {
+            receipt,
+            storedEvents,
+            committed: true as const,
+            cancelledEffectIds,
+            availableEffectCount: input.effects.length + advancedEffectCount,
+          };
         }),
         (result) =>
           Effect.gen(function* () {
             yield* effectOutbox.signalCancellations(result.cancelledEffectIds);
-            if (result.committed && input.effects.length > 0) {
-              yield* effectOutbox.notifyAvailable(input.effects.length);
+            if (result.committed && result.availableEffectCount > 0) {
+              yield* effectOutbox.notifyAvailable(result.availableEffectCount);
             }
             if (result.committed) yield* publishStoredEvents(result.storedEvents);
           }),

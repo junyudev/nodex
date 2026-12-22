@@ -6,15 +6,25 @@ import type { AgentWire } from "../nodex/Interface.ts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { readWaiting, type WaitingAdmission } from "./RunAdmission.ts";
-import { readSessionAttention, readTreeSessionAttention, runScope } from "./SessionAttention.ts";
+import {
+  LIVE_RUN_PREDICATE,
+  readSessionAttention,
+  readTreeSessionAttention,
+  runScope,
+} from "./SessionAttention.ts";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as NodeSqliteClient from "@nodex/runtime-shared/nodeSqliteClient";
-import { LIVE_SUBAGENT_TASK_PREDICATE } from "./ProjectionRecoveryQueries.ts";
+import { actingRunSql } from "./ExecutionActivity.ts";
+import { LIVE_SUBAGENT_TASK_PREDICATE, usageLimitWaitRunSql } from "./ProjectionRecoveryQueries.ts";
 import * as PlanLiterals from "../persistence/PlanLiterals.ts";
 
 const readScopedActivity = Effect.fnUntraced(function* (threadId: string, runId: string) {
   const sql = yield* SqlClient.SqlClient;
-  const [row] = yield* sql<{ tasks: number; commands: number; updatedAt: string | null }>`
+  const [row] = yield* sql<{
+    hasWork: number;
+    quietExpected: number;
+    updatedAt: string | null;
+  }>`
     WITH RECURSIVE ${runScope(sql, threadId, runId)}, work(kind, updated_at) AS (
       SELECT 'task', max(subagent.updated_at,coalesce(child.updated_at,subagent.updated_at))
       FROM scoped_runs scope
@@ -28,14 +38,20 @@ const readScopedActivity = Effect.fnUntraced(function* (threadId: string, runId:
       JOIN orchestration_v2_projection_turn_items tool
         ON tool.thread_id=scope.thread_id AND tool.run_id=scope.run_id
       WHERE tool.type='command_execution' AND tool.status IN ('pending','running','waiting')
+    ), live(waiting, acting) AS (
+      SELECT ${sql.literal(usageLimitWaitRunSql("live_run"))}, ${sql.literal(actingRunSql("live_run"))}
+      FROM scoped_runs scope CROSS JOIN orchestration_v2_projection_runs AS live_run
+        ON live_run.run_id=scope.run_id
+      WHERE ${sql.literal(LIVE_RUN_PREDICATE)}
     )
-    SELECT count(CASE WHEN kind='task' THEN 1 END) AS tasks,
-           count(CASE WHEN kind='command' THEN 1 END) AS commands,
-           max(updated_at) AS updatedAt
+    SELECT count(*) > 0 AS hasWork, max(updated_at) AS updatedAt,
+      -- A command can outlive the Run that started it, so it counts with or without a live Run.
+      (count(CASE WHEN kind='command' THEN 1 END) > 0 OR EXISTS (SELECT 1 FROM live WHERE waiting))
+        AND NOT EXISTS (SELECT 1 FROM live WHERE acting) AS quietExpected
     FROM work`;
   return {
-    hasWork: (row?.tasks ?? 0) + (row?.commands ?? 0) > 0,
-    awaitingCommands: (row?.commands ?? 0) > 0 && !row?.tasks,
+    hasWork: row?.hasWork === 1,
+    quietExpected: row?.quietExpected === 1,
     progressAt: row?.updatedAt ?? null,
   };
 });
@@ -54,7 +70,7 @@ export type SessionRunSummary = Pick<
 export interface SessionReadDetails {
   readonly scopedActivity?: {
     readonly hasWork: boolean;
-    readonly awaitingCommands: boolean;
+    readonly quietExpected: boolean;
     readonly progressAt: string | null;
   };
   readonly waitingAdmissions: readonly WaitingAdmission[];

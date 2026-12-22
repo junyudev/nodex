@@ -226,6 +226,8 @@ export interface AgentRuntimeConfiguration {
   readonly modelPolicy?: ModelPolicy;
   /** Whether subagents may delegate where a conversation has not chosen; defaults to true. */
   readonly subagentsMayDelegate?: boolean;
+  /** Whether a reply stopped by a usage limit continues once it resets; defaults to true. */
+  readonly continueAfterUsageLimits?: boolean;
   readonly providers: Readonly<Record<string, AgentWire<ProviderInstanceConfig>>>;
   readonly host?: {
     readonly tools: ReadonlyArray<AgentHostTool>;
@@ -354,10 +356,10 @@ export interface AgentRootActivity {
   readonly status: "running" | "waiting" | "background" | "queued";
   readonly hasWork: boolean;
   /**
-   * A command or Monitor is running, and no live Run owes the next step outside a tool call.
-   * Nodex cannot see a command's progress, so quiet time should not count toward an Agent stall.
+   * A command or Monitor is running, or a reply is waiting out a usage limit, and no live Run owes
+   * the next step. Nothing would show progress, so quiet time must not count toward an Agent stall.
    */
-  readonly awaitingCommands: boolean;
+  readonly quietExpected: boolean;
   readonly activeRunId: string | null;
   readonly pendingRequestCount: number;
   readonly pendingRequestIds?: readonly string[];
@@ -374,7 +376,17 @@ export interface AgentRootActivity {
   readonly readback?: AgentRunReadback | null;
   readonly providerInstanceId: string;
   readonly model: string;
+  /** The active Run is waiting for its account's usage limit to reset; absent otherwise. */
+  readonly usageLimitWait?: AgentUsageLimitWait;
   readonly updatedAt: string;
+}
+
+/** A reply paused by a subscription usage limit, continuing on its own once the limit resets. */
+export interface AgentUsageLimitWait {
+  /** When the reply continues: the reported reset plus a short margin. */
+  readonly until: string;
+  /** The account whose limit the reply waits for. */
+  readonly providerInstanceId: string;
 }
 
 export interface AgentRuntimeOperations
@@ -841,6 +853,14 @@ export interface AgentRuntimeOperations
       readonly model: string;
     }[];
   };
+  /**
+   * Start every reply waiting on these accounts' usage limits now, as when a limit resets early
+   * or the person resets it. A reply that settled or moved on meanwhile is left alone.
+   */
+  readonly "usage-waits.continue": {
+    readonly input: { readonly providerInstanceIds: ReadonlyArray<string> };
+    readonly output: null;
+  };
   readonly "providers.configure": {
     readonly input: {
       readonly providers: AgentRuntimeConfiguration["providers"];
@@ -848,6 +868,7 @@ export interface AgentRuntimeOperations
       readonly automaticWorkAtOnce?: number;
       readonly modelPolicy?: ModelPolicy;
       readonly subagentsMayDelegate?: boolean;
+      readonly continueAfterUsageLimits?: boolean;
     };
     readonly output: {
       readonly applied: boolean;

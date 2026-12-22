@@ -183,7 +183,7 @@ ended. Its queued follow-ups and any newer Run continue normally.
 
 A notice is an event Nodex reports into a chat because its Agent could not see it for itself:
 
-- a delegated task's result or question;
+- a delegated task's result, its question, or its wait for a usage limit;
 - a [Chat Wait](chat-waits-behavior.md#how-a-wait-ends) ending, whether met, overdue or broken;
 - people's comments and reviews on a thread the chat [follows](sources-behavior.md);
 - a background command finishing after a Codex turn ended.
@@ -209,11 +209,11 @@ Every notice follows one policy:
   new notice from starting a reply, until the person resumes it; a reply the person starts
   meanwhile still takes the notices that arrive while it runs.
 
-A notice that arrives while a reply is still starting, or between the automatic turns of a goal
-reply, waits in the queue until that reply's native turn is live and then enters it, oldest
-first. A notice the running turn declined waits for the reply's next turn, or for its own reply
-once the current one settles; it is not offered to the same turn again. Person messages never
-move automatically, and person steering and question answers keep prompt delivery.
+A notice that arrives while a reply is still starting or waiting to recover, or between the
+automatic turns of a goal reply, waits in the queue until that reply's native turn is live and then
+enters it, oldest first. A notice the running turn declined waits for the reply's next turn, or for
+its own reply once the current one settles; it is not offered to the same turn again. Person
+messages never move automatically, and person steering and question answers keep prompt delivery.
 
 Where the Agent supports it, a notice reaches the Agent as Nodex's input rather than as the
 person's words. The chat shows it as a compact event with a one-line summary, such as
@@ -301,22 +301,45 @@ including a model at capacity, retries after 10 and 30 seconds and then 2, 5, 10
 30 minutes, outlasting an hour-long incident. A request rate limit waits for the reset
 time the Agent reports, up to an hour, or retries after 1, 5, 15 and 30 minutes. An Agent
 process that stopped mid-reply, or whose event stream closed, resumes after 5 seconds,
-30 seconds, 2 minutes and 10 minutes. Sign-in, usage limits, context allowance, policy
+30 seconds, 2 minutes and 10 minutes. Sign-in, context allowance, policy
 refusals, invalid requests, configured turn or budget limits and a conversation the Agent
-cannot reopen never retry automatically. Each recovery streak has its own budget and ends
+cannot reopen never retry automatically; usage limits wait for their reset as described below. Each recovery streak has its own budget and ends
 when the Agent produces output again; a reply that runs out of budget fails with the last
 cause. A failure no evidence explains ends the reply at once with its cause instead of
 retrying blindly, so the user or the delegating Agent decides what to do next. One
 classification of each failure's cause decides whether it retries and how the
 transcript, task cards and `task_status` name it. The schedule survives restarting Nodex.
 
+A subscription usage limit leaves the account no room until a reset the Agent reports. With
+Settings → Chats → **Continue after usage limits reset** on, as it is by default, a reply
+stopped by a usage limit whose reset time Nodex can read waits for that reset plus a minute
+and then continues the same way, from where it stopped. A reply waits at most three times
+and only for a reset within a day; a reset Nodex cannot read, one more than a day away, a
+fourth limit, or the setting turned off ends the reply with the usage limit, as a failure the
+person resolves. Turning the setting off also ends the replies already waiting. While a reply waits, its recovery row reads **Usage limit reached ·
+Continues** at the reset time with **Continue now**, its chat waits in the sidebar's Working
+lane, it holds none of the automatic chats' capacity, and neither it nor a chat that only
+waits for it counts as stalled. Continue now tries at once, as after switching to an account
+with room; a limit that is still in force simply waits again in the same row, without
+counting against the three. The row is the only thing in the chat that reports the limit:
+the Agent's own wording of it is not shown as a reply. Redeeming a Codex reset credit
+continues every reply waiting on the person's Codex account. A wait that comes due more
+than a day late, after Nodex stayed closed through its reset, ends the reply instead of
+continuing stale work. An Automation run that reaches a usage limit stops as usage limited
+rather than holding its run for hours.
+
 Stop ends a recovering reply immediately. A new message, a steer or a change of model or
 Agent while a reply is recovering starts the next attempt at once with that input,
 replacing the scheduled continuation. Archiving or deleting the chat ends recovery. A
 delegated task that is recovering stays running for its delegating Agent: its card and
 `task_status` say it is retrying, and the delegating Agent is woken only once the task
-finally succeeds or fails. Nodex delivers the task's reply when it ends and names the
-background work the subagent leaves running, with start times when available. It retries
+finally succeeds or fails. A task waiting for a usage limit is the exception, because the
+wait can last hours: a blocking delegation or `task_wait` returns with the task still
+running and its recovery naming the reset. A task delegated with completion wakes sends its
+delegating chat one message per wait that names the time it continues, even when Nodex
+restarts in between, so that Agent can wait, cancel it, or delegate to a model on another
+account. Nodex delivers the task's reply when it ends and names the background work the
+subagent leaves running, with start times when available. It retries
 the handoff when a local read or write fails and rechecks unsettled tasks every minute and
 whenever an Agent process stops.
 
@@ -1546,7 +1569,8 @@ short preview, including questions left open after a task finishes. `pendingAppr
 the oldest live approval on an active task Run (requestId, kind and runId), or null.
 
 A blocking delegation or `task_wait` returns on a result, a live or message question from
-**any task owned by the waiting Agent's Run**, the awaited task's approval, or timeout.
+**any task owned by the waiting Agent's Run**, the awaited task's approval, the awaited task
+starting to wait for a usage limit, or timeout.
 Only a timeout sets `waitTimedOut`. Newly received questions are returned inline in `questions`,
 with taskId, requestId and bounded question detail. The awaited task keeps running and later
 completion delivery remains armed. Approvals remain the person's decision.

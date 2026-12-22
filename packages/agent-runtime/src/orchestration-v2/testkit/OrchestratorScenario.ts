@@ -165,6 +165,7 @@ function commandThreadIds(command: OrchestrationV2Command): ReadonlyArray<Thread
     case "provider-session.detach":
     case "message.dispatch":
     case "run.recover":
+    case "run.recover-now":
     case "run.workspace-missing.retry":
     case "run.context-recover":
     case "notification.delivery.accept":

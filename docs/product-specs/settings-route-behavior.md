@@ -98,7 +98,8 @@ Agents owns every Agent and model Nodex can run: how each starts and signs in, a
 of its models are on, as described in [Model policy](model-policy-behavior.md).
 
 Chats owns what chats may do without asking and how they work with the person:
-Permissions (Default permissions, Let subagents delegate, Automatic chats at once),
+Permissions (Default permissions, Let subagents delegate, Automatic chats at once, Continue
+after usage limits reset),
 Instructions (one row that opens Customize → Instructions, described in
 [Agent Instructions](agent-instructions-behavior.md)) and In a chat
 (Command output, Show predictions, the long-prompt send key, Queue follow-ups and

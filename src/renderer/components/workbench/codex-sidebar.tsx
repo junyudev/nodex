@@ -99,7 +99,7 @@ import { useRuntimeSessionLiveState } from "@/lib/use-session-execution";
 import { ReadbackText } from "@/features/readback/readback-text";
 import { useChatReplyPreview } from "@/lib/chat-reply-previews";
 import { resolveSidebarChatPreview } from "@/lib/sidebar-chat-lifecycle";
-import { chatWaitPhrase, chatWaitWakesBy } from "@/lib/chat-wait";
+import { chatWaitPhrase, chatWaitWakesBy, usageLimitWaitPhrase } from "@/lib/chat-wait";
 import {
   firstMessageAwaitsRun,
   projectSidebarThreadRowLiveView,
@@ -2070,6 +2070,7 @@ function CodexSidebarThreadHoverCard({
   waiting,
   readback,
   wait,
+  usageLimitWait,
   draftExcerpt,
   linkedPage,
   linkedPageResolved,
@@ -2092,6 +2093,8 @@ function CodexSidebarThreadHoverCard({
   readback?: string | null;
   /** The Wait the chat rests on while nothing runs. */
   wait?: CodexSidebarThreadItem["wait"];
+  /** The usage limit the chat's reply waits out while nothing runs. */
+  usageLimitWait?: { readonly until: string } | null;
   /** The first line of the chat's unsent prompt. */
   draftExcerpt: string | null;
   linkedPage: SessionLinkedPage | null;
@@ -2193,11 +2196,15 @@ function CodexSidebarThreadHoverCard({
           <ReadbackText text={readback} mode="scroll" />
         </div>
       ) : null}
-      {wait ? (
+      {wait || usageLimitWait ? (
         <div data-app-action-sidebar-thread-hover-card-wait="">
           <CodexSidebarThreadHoverCardMetadataRow
             icon={<WaitsForIcon className="icon-xs" />}
-            label={chatWaitWakesBy(chatWaitPhrase(wait), wait)}
+            label={
+              wait
+                ? chatWaitWakesBy(chatWaitPhrase(wait), wait)
+                : usageLimitWaitPhrase(usageLimitWait!.until)
+            }
           />
         </div>
       ) : null}
@@ -2541,6 +2548,7 @@ function RuntimeCodexSidebarThreadRow(
     location: state.location,
     readback: activeRunReadback(state.activity),
     approvalPrompt: state.activity?.approvalPrompt ?? null,
+    usageLimitWait: state.activity?.usageLimitWait ?? null,
   });
   return props.previewLines ? (
     <ReplyPreviewCodexSidebarThreadRow {...props} live={live} />
@@ -2606,16 +2614,20 @@ function CodexSidebarThreadRowView({
   const linkedPage = useSessionLinkedPage(item.sessionId, linkedPageStore);
   const linkedPageResolved = useSessionLinkedPageResolved(item.sessionId, linkedPageStore);
   const canOpenContextMenu = !item.disabled && Boolean(onOpenContextMenu);
-  const waitPreview =
-    live.waiting && item.wait
-      ? { phrase: chatWaitPhrase(item.wait), summary: item.wait.summary }
-      : null;
+  // A usage wait keeps its Run: the row leads with the wait and keeps what the Run is about.
+  const waitPreview = !live.waiting
+    ? null
+    : live.usageLimitWait
+      ? { phrase: usageLimitWaitPhrase(live.usageLimitWait.until), summary: live.readback }
+      : item.wait
+        ? { phrase: chatWaitPhrase(item.wait), summary: item.wait.summary }
+        : null;
   const previewText = previewLines
     ? resolveSidebarChatPreview({
         turn: turnLead?.text ?? null,
         needsApproval: live.needsApproval === true,
         approvalPrompt: live.approvalPrompt,
-        readback: live.readback,
+        readback: live.usageLimitWait ? null : live.readback,
         wait: waitPreview,
         reply,
       })
@@ -3110,7 +3122,8 @@ function CodexSidebarThreadRowView({
             item={item}
             waiting={needsAttention}
             readback={live.readback}
-            wait={live.waiting ? item.wait : null}
+            wait={live.waiting && !live.usageLimitWait ? item.wait : null}
+            usageLimitWait={live.waiting ? live.usageLimitWait : null}
             draftExcerpt={draftExcerpt}
             linkedPage={linkedPage}
             linkedPageResolved={linkedPageResolved}

@@ -1548,6 +1548,15 @@ export const settingsMessages = defineMessages({
     defaultMessage:
       "Automations and Pages that start on their own wait once this many are running. Chats you start, and the tasks they delegate, always run.",
   },
+  chatsContinueAfterUsageLimits: {
+    id: "settings.chats.continueAfterUsageLimits",
+    defaultMessage: "Continue after usage limits reset",
+  },
+  chatsContinueAfterUsageLimitsDescription: {
+    id: "settings.chats.continueAfterUsageLimitsDescription",
+    defaultMessage:
+      "A reply stopped by a subscription usage limit picks up where it left off once the limit resets, up to three times. Off, it ends and waits for you.",
+  },
   chatsCommandOutput: { id: "settings.chats.commandOutput", defaultMessage: "Command output" },
   chatsCommandOutputDescription: {
     id: "settings.chats.commandOutputDescription",
@@ -2253,6 +2262,11 @@ export const SETTINGS_SEARCH_PANELS = {
             settingsMessages.chatsAutomaticChatsAtOnce,
             settingsMessages.chatsAutomaticChatsAtOnceDescription,
             ["automations", "concurrency", "queue", "limit", "capacity"],
+          ),
+          entry(
+            settingsMessages.chatsContinueAfterUsageLimits,
+            settingsMessages.chatsContinueAfterUsageLimitsDescription,
+            ["usage", "limit", "quota", "5-hour", "reset", "resume", "continue", "subscription"],
           ),
         ],
       },

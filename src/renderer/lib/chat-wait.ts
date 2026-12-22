@@ -34,6 +34,24 @@ const STOP = {
   }),
 };
 
+/** A reply waiting out its usage limit, in the words of a time Wait: when it continues. */
+export function usageLimitWaitPhrase(until: string): string {
+  const at = Date.parse(until);
+  const intl = getIntl();
+  return Number.isFinite(at)
+    ? intl.formatMessage(
+        {
+          id: "lib.chatWait.usageLimitUntil",
+          defaultMessage: "Waiting for the usage limit · continues {time}",
+        },
+        { time: formatWaitTime(at) },
+      )
+    : intl.formatMessage({
+        id: "lib.chatWait.usageLimit",
+        defaultMessage: "Waiting for the usage limit",
+      });
+}
+
 /**
  * What a chat waits for, in the words every surface uses: its sidebar row, its Page's Turn and
  * Aerial view. A time Wait's label is its moment, shown in the reader's own clock.
@@ -83,7 +101,7 @@ function wordWait(
 }
 
 /** Today's times read as a time; later ones carry their day. */
-function formatWaitTime(at: number): string {
+export function formatWaitTime(at: number): string {
   const intl = getIntl();
   const sameDay = new Date(at).toDateString() === new Date().toDateString();
   return sameDay
