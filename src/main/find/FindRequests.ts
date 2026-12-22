@@ -42,11 +42,10 @@ export const registerFindRequests = (
           parsedPhase,
           parsedPhase === "complete" && previous?.input === inputKey ? previous.ids : undefined,
         ).pipe(
-          Effect.raceFirst(
-            Deferred.await(cancel).pipe(Effect.andThen(Effect.fail(new Error("Find cancelled")))),
-          ),
+          Effect.raceFirst(Deferred.await(cancel).pipe(Effect.as(null))),
           Effect.ensuring(Effect.sync(() => pending.delete(key))),
         );
+        if (!response) return null;
         if (parsedPhase === "instant") {
           if (instantOrder.size >= 256) {
             const oldest = instantOrder.keys().next();

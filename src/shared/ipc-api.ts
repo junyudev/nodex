@@ -1459,7 +1459,8 @@ export interface IpcApi
   };
   "find:search": {
     args: [request: FindRequest, phase: FindPhase, requestId?: string];
-    result: FindResponse;
+    /** Null when `find:cancel` ended the search first. */
+    result: FindResponse | null;
   };
   "find:cancel": {
     args: [requestId: string];
