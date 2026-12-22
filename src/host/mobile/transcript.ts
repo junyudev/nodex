@@ -403,7 +403,6 @@ export const makeMobileTranscript = Effect.fn("MobileTranscript.make")(function*
       const observation = yield* HostInvocation;
       const member = yield* PhoneMember;
       const owner = yield* Scope.Scope;
-      const lane = yield* Semaphore.make(1);
       type Watched = { scope: Scope.Closeable; current: Read };
       const watching = new Map<string, Watched>();
       // A chat opened again must supersede any events still queued from its previous watch.
@@ -451,28 +450,26 @@ export const makeMobileTranscript = Effect.fn("MobileTranscript.make")(function*
                   hostId: row.thread?.executionHostId,
                 })
                 .pipe(Scope.provide(scope));
-            const applyRefresh = (next: Read, reset: boolean) =>
-              lane.withPermit(
-                Effect.gen(function* () {
-                  if (watching.get(sessionId) !== watched) return;
-                  const previous = watched.current;
-                  const replace =
-                    reset ||
-                    previous.historyRevision !== next.historyRevision ||
-                    (previous.sequence !== null &&
-                      next.sequence !== null &&
-                      previous.sequence > next.sequence);
-                  const ops = replace ? [] : chatPatch(previous.value, next.value);
-                  const revision = previous.value.revision + (ops.length > 0 ? 1 : 0);
-                  watched.current = { ...next, value: { ...next.value, revision } };
-                  if (replace) yield* push("chat.snapshot", watched.current.value);
-                  else if (ops.length > 0) {
-                    highestRevision = Math.max(highestRevision, revision);
-                    yield* push("chat.patch", { sessionId, revision, ops });
-                  }
-                }),
-              );
-            // A chat serializes its reads; only applying and publishing joins channel recovery.
+            const apply = (next: Read, reset: boolean) =>
+              Effect.suspend(() => {
+                if (watching.get(sessionId) !== watched) return Effect.void;
+                const previous = watched.current;
+                const replace =
+                  reset ||
+                  previous.historyRevision !== next.historyRevision ||
+                  (previous.sequence !== null &&
+                    next.sequence !== null &&
+                    previous.sequence > next.sequence);
+                const ops = replace ? [] : chatPatch(previous.value, next.value);
+                const revision = previous.value.revision + (ops.length > 0 ? 1 : 0);
+                watched.current = { ...next, value: { ...next.value, revision } };
+                if (replace) return push("chat.snapshot", watched.current.value);
+                if (ops.length === 0) return Effect.void;
+                highestRevision = Math.max(highestRevision, revision);
+                return push("chat.patch", { sessionId, revision, ops });
+              });
+            // One read at a time for each chat, so its updates leave in order. Chats never wait for
+            // each other.
             const refresh = (reset: boolean) =>
               reads
                 .withPermit(
@@ -480,7 +477,7 @@ export const makeMobileTranscript = Effect.fn("MobileTranscript.make")(function*
                     if (watching.get(sessionId) !== watched) return;
                     const session = yield* chats.session(sessionId);
                     const next = yield* snapshot(session, projectName);
-                    yield* applyRefresh(next, reset);
+                    yield* apply(next, reset);
                   }),
                 )
                 .pipe(Effect.ignore);
@@ -563,18 +560,6 @@ export const makeMobileTranscript = Effect.fn("MobileTranscript.make")(function*
           "chat.history": history,
           "chat.item": item,
         } satisfies Pick<MobileHandlers, "chat.open" | "chat.close" | "chat.history" | "chat.item">,
-        recover: (push: PushMobileEvent, discard: Effect.Effect<void>) =>
-          lane.withPermits(1)(
-            discard.pipe(
-              Effect.andThen(
-                Effect.forEach(
-                  watching.values(),
-                  ({ current }) => push("chat.snapshot", current.value),
-                  { discard: true },
-                ),
-              ),
-            ),
-          ),
       };
     });
 });

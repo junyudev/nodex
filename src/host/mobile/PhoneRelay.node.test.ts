@@ -45,7 +45,7 @@ it.effect("sends Hello before an observer can publish its first event", () =>
           Effect.gen(function* () {
             yield* push("changed", { topics: ["inbox"] });
             yield* Deferred.succeed(opened, undefined);
-            return { handlers: {} as Omit<MobileHandlers, PushMethod>, recover: () => Effect.void };
+            return { handlers: {} as Omit<MobileHandlers, PushMethod> };
           }),
       },
     });
@@ -113,10 +113,7 @@ it.effect(
           notify: (received) => Deferred.succeed(targets, received).pipe(Effect.asVoid),
           open: () =>
             Deferred.succeed(opened, undefined).pipe(
-              Effect.as({
-                handlers: {} as Omit<MobileHandlers, PushMethod>,
-                recover: () => Effect.void,
-              }),
+              Effect.as({ handlers: {} as Omit<MobileHandlers, PushMethod> }),
             ),
         },
       });
