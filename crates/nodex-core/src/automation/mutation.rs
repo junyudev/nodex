@@ -7911,6 +7911,88 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_run_opens_and_announces_the_problem_a_flaky_check_began() {
+        use nodex_core_contracts::automation::{
+            AutomationFailure, AutomationFailureCode, AutomationFailureStage, AutomationScriptCheck,
+        };
+        let harness = harness();
+        apply(
+            &harness,
+            "create-script",
+            AutomationIntent::CreateAutomation {
+                automation_id: "issues".to_owned(),
+                automation: script_definition(AutomationMode::Run),
+            },
+        )
+        .expect("create script Automation");
+        let revision = script_work(&harness)[0].trigger_revision;
+        let fail_check = |operation: &str| {
+            check_script(
+                &harness,
+                operation,
+                "issues",
+                revision,
+                AutomationScriptCheck::Failed {
+                    error: "exited with status 2".to_owned(),
+                },
+            )
+            .committed
+            .value
+            .problem_opened
+        };
+        check_script(
+            &harness,
+            "new-record",
+            "issues",
+            revision,
+            script_records(&["1"]),
+        );
+        assert!(fail_check("flaky-check").is_none());
+        let lease = apply(
+            &harness,
+            "claim",
+            AutomationIntent::ClaimDue {
+                work_token: definition_work_token(&harness),
+                limit: 1,
+                lease_duration_ms: 60_000,
+            },
+        )
+        .expect("claim the run")
+        .committed
+        .value
+        .claimed_leases
+        .remove(0);
+        let opened = apply(
+            &harness,
+            "fail-run",
+            AutomationIntent::FailLease {
+                lease_id: lease.lease_id,
+                retry_delay_ms: None,
+                failure: AutomationFailure {
+                    stage: AutomationFailureStage::Admission,
+                    code: AutomationFailureCode::ModelOff,
+                    params: Default::default(),
+                    detail: None,
+                },
+            },
+        )
+        .expect("fail the run")
+        .committed
+        .value
+        .problem_opened;
+        assert_eq!(
+            opened
+                .expect("the failed run opens the Problem")
+                .automation_id,
+            "issues"
+        );
+        assert!(
+            fail_check("later-check").is_none(),
+            "an open Problem notifies once"
+        );
+    }
+
+    #[test]
     fn a_script_trigger_runs_in_its_projects_folder() {
         let harness = harness();
         let mut outside = script_definition(AutomationMode::DryRun);
