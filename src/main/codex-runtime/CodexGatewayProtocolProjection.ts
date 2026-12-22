@@ -1,4 +1,8 @@
-import type { ThreadItemsReadResponse } from "@nodex/codex-app-server-protocol/v2/ThreadItemsReadResponse";
+import type {
+  InlineThreadItemsListResponse,
+  InlineThreadItemsReadResponse,
+  InlineThreadTurnsListResponse,
+} from "@nodex/codex-app-server-protocol/inline-history";
 import type {
   ClientRequestParamsByMethod,
   ClientRequestResponsesByMethod,
@@ -6,7 +10,6 @@ import type {
 import type { ThreadResumeParams } from "@nodex/codex-app-server-protocol/v2/ThreadResumeParams";
 import type { Thread } from "@nodex/codex-app-server-protocol/v2/Thread";
 import type { ThreadResumeResponse } from "@nodex/codex-app-server-protocol/v2/ThreadResumeResponse";
-import type { ThreadItemsListResponse } from "@nodex/codex-app-server-protocol/v2/ThreadItemsListResponse";
 import type { ThreadSettingsUpdateParams } from "@nodex/codex-app-server-protocol/v2/ThreadSettingsUpdateParams";
 
 export type CodexGatewayThreadReadThread = ClientRequestResponsesByMethod["thread/read"]["thread"];
@@ -23,12 +26,17 @@ export const projectCodexGatewayThreadReadThread = (thread: CodexGatewayThreadRe
 /** The item-page projection has the same generated JSON grammar and does not decode twice. */
 export const projectCodexGatewayThreadItemsList = (
   page: ClientRequestResponsesByMethod["thread/items/list"],
-): ThreadItemsListResponse => page as unknown as ThreadItemsListResponse;
+): InlineThreadItemsListResponse => page as unknown as InlineThreadItemsListResponse;
+
+/** Turn pages share the projection above for Threads that keep whole-Turn history. */
+export const projectCodexGatewayThreadTurnsList = (
+  page: ClientRequestResponsesByMethod["thread/turns/list"],
+): InlineThreadTurnsListResponse => page as unknown as InlineThreadTurnsListResponse;
 
 /** Bounded item lookup uses the same generated JSON grammar as persisted item pages. */
 export const projectCodexGatewayThreadItemsRead = (
   response: ClientRequestResponsesByMethod["thread/items/read"],
-): ThreadItemsReadResponse => response as unknown as ThreadItemsReadResponse;
+): InlineThreadItemsReadResponse => response as unknown as InlineThreadItemsReadResponse;
 
 export type CodexGatewayThreadResumeResponse = ClientRequestResponsesByMethod["thread/resume"];
 

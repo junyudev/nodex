@@ -1,8 +1,10 @@
 import { nativeHistoryItems } from "@nodex/agent-runtime/native-history-items";
-import type { ThreadTurnsListResponse } from "@nodex/codex-app-server-protocol/v2";
 import * as Effect from "effect/Effect";
 import type { CodexGateway, CodexGatewayRequestOptions } from "../codex-runtime/CodexGateway";
-import { projectCodexGatewayThreadItemsList } from "../codex-runtime/CodexGatewayProtocolProjection";
+import {
+  projectCodexGatewayThreadItemsList,
+  projectCodexGatewayThreadTurnsList,
+} from "../codex-runtime/CodexGatewayProtocolProjection";
 
 /** The canonical paginated item read, shared by Session history reads and background search ingestion. */
 export const readCodexHistoryItems = (
@@ -42,7 +44,7 @@ export const readCodexHistoryItems = (
         },
       );
       yield* Effect.try(target.assertCurrent);
-      const page = response as unknown as ThreadTurnsListResponse;
+      const page = projectCodexGatewayThreadTurnsList(response);
       return {
         data: nativeHistoryItems(page, "legacy"),
         settledTurnIds: page.data

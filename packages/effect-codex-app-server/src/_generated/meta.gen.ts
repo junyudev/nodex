@@ -77,6 +77,7 @@ export const CLIENT_REQUEST_METHODS = {
   "thread/metadata/list": "thread/metadata/list",
   "thread/items/list": "thread/items/list",
   "thread/items/read": "thread/items/read",
+  "thread/images/read": "thread/images/read",
   "thread/guardianReview": "thread/guardianReview",
   "thread/inject_items": "thread/inject_items",
   "thread/prepareApprovedPlan": "thread/prepareApprovedPlan",
@@ -164,6 +165,7 @@ export const CLIENT_REQUEST_METHODS = {
   "account/gcp/setup": "account/gcp/setup",
   "account/bedrock/checkGovCloudRequirements": "account/bedrock/checkGovCloudRequirements",
   "account/login/cancel": "account/login/cancel",
+  "accountSession/add": "accountSession/add",
   "accountSession/list": "accountSession/list",
   "accountSession/switch": "accountSession/switch",
   "account/logout": "account/logout",
@@ -392,6 +394,7 @@ export interface ClientRequestParamsByMethod {
   readonly "thread/metadata/list": CodexSchema.V2ThreadMetadataListParams;
   readonly "thread/items/list": CodexSchema.V2ThreadItemsListParams;
   readonly "thread/items/read": CodexSchema.V2ThreadItemsReadParams;
+  readonly "thread/images/read": CodexSchema.V2ThreadImageReadParams;
   readonly "thread/guardianReview": CodexSchema.V2ThreadGuardianReviewParams;
   readonly "thread/inject_items": CodexSchema.V2ThreadInjectItemsParams;
   readonly "thread/prepareApprovedPlan": CodexSchema.V2ThreadPrepareApprovedPlanParams;
@@ -485,6 +488,7 @@ export interface ClientRequestParamsByMethod {
   readonly "account/gcp/setup": CodexSchema.V2GcpSetupParams;
   readonly "account/bedrock/checkGovCloudRequirements": CodexSchema.V2BedrockCheckGovCloudRequirementsParams;
   readonly "account/login/cancel": CodexSchema.V2CancelLoginAccountParams;
+  readonly "accountSession/add": CodexSchema.V2AccountSessionsAddParams;
   readonly "accountSession/list": CodexSchema.V2AccountSessionsListParams;
   readonly "accountSession/switch": CodexSchema.V2AccountSessionsSwitchParams;
   readonly "account/logout": undefined;
@@ -602,6 +606,7 @@ export interface ClientRequestResponsesByMethod {
   readonly "thread/metadata/list": CodexSchema.V2ThreadMetadataListResponse;
   readonly "thread/items/list": CodexSchema.V2ThreadItemsListResponse;
   readonly "thread/items/read": CodexSchema.V2ThreadItemsReadResponse;
+  readonly "thread/images/read": CodexSchema.V2ThreadImageReadResponse;
   readonly "thread/guardianReview": CodexSchema.V2ThreadGuardianReviewResponse;
   readonly "thread/inject_items": CodexSchema.V2ThreadInjectItemsResponse;
   readonly "thread/prepareApprovedPlan": CodexSchema.V2ThreadPrepareApprovedPlanResponse;
@@ -689,6 +694,7 @@ export interface ClientRequestResponsesByMethod {
   readonly "account/gcp/setup": CodexSchema.V2GcpSetupResponse;
   readonly "account/bedrock/checkGovCloudRequirements": CodexSchema.V2BedrockCheckGovCloudRequirementsResponse;
   readonly "account/login/cancel": CodexSchema.V2CancelLoginAccountResponse;
+  readonly "accountSession/add": CodexSchema.V2AccountSessionsAddResponse;
   readonly "accountSession/list": CodexSchema.V2AccountSessionsResponse;
   readonly "accountSession/switch": CodexSchema.V2AccountSessionsSwitchResponse;
   readonly "account/logout": CodexSchema.V2LogoutAccountResponse;
@@ -925,6 +931,7 @@ export const CLIENT_REQUEST_PARAMS = {
   "thread/metadata/list": CodexSchema.V2ThreadMetadataListParams,
   "thread/items/list": CodexSchema.V2ThreadItemsListParams,
   "thread/items/read": CodexSchema.V2ThreadItemsReadParams,
+  "thread/images/read": CodexSchema.V2ThreadImageReadParams,
   "thread/guardianReview": CodexSchema.V2ThreadGuardianReviewParams,
   "thread/inject_items": CodexSchema.V2ThreadInjectItemsParams,
   "thread/prepareApprovedPlan": CodexSchema.V2ThreadPrepareApprovedPlanParams,
@@ -1020,6 +1027,7 @@ export const CLIENT_REQUEST_PARAMS = {
   "account/gcp/setup": CodexSchema.V2GcpSetupParams,
   "account/bedrock/checkGovCloudRequirements": CodexSchema.V2BedrockCheckGovCloudRequirementsParams,
   "account/login/cancel": CodexSchema.V2CancelLoginAccountParams,
+  "accountSession/add": CodexSchema.V2AccountSessionsAddParams,
   "accountSession/list": CodexSchema.V2AccountSessionsListParams,
   "accountSession/switch": CodexSchema.V2AccountSessionsSwitchParams,
   "account/logout": undefined,
@@ -1139,6 +1147,7 @@ export const CLIENT_REQUEST_RESPONSES = {
   "thread/metadata/list": CodexSchema.V2ThreadMetadataListResponse,
   "thread/items/list": CodexSchema.V2ThreadItemsListResponse,
   "thread/items/read": CodexSchema.V2ThreadItemsReadResponse,
+  "thread/images/read": CodexSchema.V2ThreadImageReadResponse,
   "thread/guardianReview": CodexSchema.V2ThreadGuardianReviewResponse,
   "thread/inject_items": CodexSchema.V2ThreadInjectItemsResponse,
   "thread/prepareApprovedPlan": CodexSchema.V2ThreadPrepareApprovedPlanResponse,
@@ -1227,6 +1236,7 @@ export const CLIENT_REQUEST_RESPONSES = {
   "account/bedrock/checkGovCloudRequirements":
     CodexSchema.V2BedrockCheckGovCloudRequirementsResponse,
   "account/login/cancel": CodexSchema.V2CancelLoginAccountResponse,
+  "accountSession/add": CodexSchema.V2AccountSessionsAddResponse,
   "accountSession/list": CodexSchema.V2AccountSessionsResponse,
   "accountSession/switch": CodexSchema.V2AccountSessionsSwitchResponse,
   "account/logout": CodexSchema.V2LogoutAccountResponse,

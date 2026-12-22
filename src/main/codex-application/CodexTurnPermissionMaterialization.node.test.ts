@@ -69,6 +69,7 @@ const disabledFastMode: ConfigRequirementsReadResponse = {
     cliAuthCredentialsStore: null,
     chatgptBaseUrl: null,
     additionalDeveloperInstructions: null,
+    workspaceAnnouncements: null,
     allowedApprovalPolicies: null,
     allowedApprovalsReviewers: null,
     allowedSandboxModes: null,

@@ -10,6 +10,8 @@ export const v1 = {
 export const v2 = {
   AccountLoginCompletedNotification: CodexSchema.V2AccountLoginCompletedNotification,
   AccountRateLimitsUpdatedNotification: CodexSchema.V2AccountRateLimitsUpdatedNotification,
+  AccountSessionsAddParams: CodexSchema.V2AccountSessionsAddParams,
+  AccountSessionsAddResponse: CodexSchema.V2AccountSessionsAddResponse,
   AccountSessionsListParams: CodexSchema.V2AccountSessionsListParams,
   AccountSessionsResponse: CodexSchema.V2AccountSessionsResponse,
   AccountSessionsSwitchParams: CodexSchema.V2AccountSessionsSwitchParams,
@@ -319,6 +321,8 @@ export const v2 = {
   ThreadGoalUpdatedNotification: CodexSchema.V2ThreadGoalUpdatedNotification,
   ThreadGuardianReviewParams: CodexSchema.V2ThreadGuardianReviewParams,
   ThreadGuardianReviewResponse: CodexSchema.V2ThreadGuardianReviewResponse,
+  ThreadImageReadParams: CodexSchema.V2ThreadImageReadParams,
+  ThreadImageReadResponse: CodexSchema.V2ThreadImageReadResponse,
   ThreadIncrementElicitationParams: CodexSchema.V2ThreadIncrementElicitationParams,
   ThreadIncrementElicitationResponse: CodexSchema.V2ThreadIncrementElicitationResponse,
   ThreadInjectItemsParams: CodexSchema.V2ThreadInjectItemsParams,
