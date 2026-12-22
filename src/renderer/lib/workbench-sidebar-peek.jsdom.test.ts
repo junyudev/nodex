@@ -3,8 +3,6 @@ import type { WorkbenchPrimaryDestination } from "../../shared/workbench-layout"
 import {
   WORKBENCH_SIDEBAR_PEEK_AIM_TIMEOUT_MS,
   WORKBENCH_SIDEBAR_PEEK_CLOSE_DELAY_MS,
-  WORKBENCH_SIDEBAR_PEEK_OPEN_DELAY_MS,
-  WORKBENCH_SIDEBAR_PEEK_SETTLE_RADIUS_PX,
   buildSafeTriangle,
   createWorkbenchSidebarPeekController,
   isPointInSafeTriangle,
@@ -41,14 +39,16 @@ function mountShell() {
   const home = document.querySelector<HTMLElement>('[data-workbench-destination="home"]')!;
   const space = document.querySelector<HTMLElement>('[data-workbench-destination="space"]')!;
   const surface = document.querySelector<HTMLElement>("[data-workbench-sidebar-peek-surface]")!;
+  const rail = document.querySelector<HTMLElement>("[data-app-navigation-rail]")!;
   home.getBoundingClientRect = () => rect(8, 52, 36, 36);
   space.getBoundingClientRect = () => rect(8, 96, 36, 36);
+  rail.getBoundingClientRect = () => rect(0, 46, 52, 774);
   surface.getBoundingClientRect = () => rect(56, 48, 284, 764);
   return {
     home,
     space,
     surface,
-    rail: document.querySelector<HTMLElement>("[data-app-navigation-rail]")!,
+    rail,
     railFoot: document.querySelector<HTMLElement>('[data-testid="rail-foot"]')!,
     customize: document.querySelector<HTMLElement>('[data-workbench-destination="customize"]')!,
     row: document.querySelector<HTMLElement>('[data-testid="row"]')!,
@@ -97,22 +97,26 @@ describe("sidebar peek controller", () => {
 
   const openHome = () => {
     pointer("pointerover", shell.home, 26, 70);
-    vi.advanceTimersByTime(WORKBENCH_SIDEBAR_PEEK_OPEN_DELAY_MS);
     expect(peek).toBe("home");
   };
 
-  test("opens a destination after a short dwell and only while collapsed", () => {
-    pointer("pointerover", shell.home, 26, 70);
-    vi.advanceTimersByTime(WORKBENCH_SIDEBAR_PEEK_OPEN_DELAY_MS - 1);
-    expect(peek).toBe(null);
-    vi.advanceTimersByTime(1);
-    expect(peek).toBe("home");
+  const leaveWindow = (x: number, y: number) => {
+    pointer("pointerleave", document.documentElement, x, y);
+  };
+
+  test("opens the moment the pointer arrives and only while collapsed", () => {
+    openHome();
 
     enabled = false;
     controller.reconcile();
     expect(peek).toBe(null);
     pointer("pointermove", shell.home, 26, 72);
-    vi.advanceTimersByTime(WORKBENCH_SIDEBAR_PEEK_OPEN_DELAY_MS);
+    expect(peek).toBe(null);
+  });
+
+  test("a held button on its way across the rail does not open", () => {
+    pointer("pointermove", shell.rail, 4, 400, { buttons: 1 });
+    pointer("pointerover", shell.home, 26, 70, { buttons: 1 });
     expect(peek).toBe(null);
   });
 
@@ -186,41 +190,73 @@ describe("sidebar peek controller", () => {
     expect(peek).toBe("customize");
   });
 
-  test("resting on empty rail peeks the routed destination; travel along it does not", () => {
-    // Moving on along the rail keeps restarting the dwell.
-    for (let y = 300; y <= 700; y += WORKBENCH_SIDEBAR_PEEK_SETTLE_RADIUS_PX * 2) {
-      pointer("pointermove", shell.rail, 26, y);
-      vi.advanceTimersByTime(WORKBENCH_SIDEBAR_PEEK_OPEN_DELAY_MS / 2);
-    }
-    expect(peek).toBe(null);
-
-    // A pointer that settles within the radius opens after the dwell.
-    pointer("pointermove", shell.rail, 20, 500);
-    vi.advanceTimersByTime(WORKBENCH_SIDEBAR_PEEK_OPEN_DELAY_MS / 2);
-    pointer("pointermove", shell.railFoot, 23, 503);
-    vi.advanceTimersByTime(WORKBENCH_SIDEBAR_PEEK_OPEN_DELAY_MS / 2);
+  test("empty rail peeks the routed destination and keeps an open peek without switching it", () => {
+    pointer("pointermove", shell.rail, 50, 500);
     expect(peek).toBe("home");
-
-    // The rail keeps it as long as the pointer rests there.
     vi.advanceTimersByTime(WORKBENCH_SIDEBAR_PEEK_AIM_TIMEOUT_MS * 2);
     expect(peek).toBe("home");
-    pointer("pointermove", shell.content, 600, 500);
-    vi.advanceTimersByTime(WORKBENCH_SIDEBAR_PEEK_CLOSE_DELAY_MS);
-    expect(peek).toBe(null);
-  });
 
-  test("empty rail keeps an open peek without switching it", () => {
     pointer("pointerover", shell.space, 26, 114);
-    vi.advanceTimersByTime(WORKBENCH_SIDEBAR_PEEK_OPEN_DELAY_MS);
-    expect(peek).toBe("space");
     pointer("pointermove", shell.rail, 4, 114);
     pointer("pointermove", shell.rail, 4, 500);
     vi.advanceTimersByTime(WORKBENCH_SIDEBAR_PEEK_AIM_TIMEOUT_MS * 2);
     expect(peek).toBe("space");
 
-    // A rail control that is not a destination closes it at once.
+    pointer("pointermove", shell.content, 600, 500);
+    vi.advanceTimersByTime(WORKBENCH_SIDEBAR_PEEK_CLOSE_DELAY_MS);
+    expect(peek).toBe(null);
+  });
+
+  test("other rail controls neither open nor close a peek until one is pressed", () => {
     pointer("pointerover", shell.otherRailAction, 26, 700);
     expect(peek).toBe(null);
+
+    pointer("pointermove", shell.railFoot, 4, 690);
+    expect(peek).toBe("home");
+    pointer("pointerover", shell.otherRailAction, 26, 700);
+    vi.advanceTimersByTime(WORKBENCH_SIDEBAR_PEEK_AIM_TIMEOUT_MS * 2);
+    expect(peek).toBe("home");
+
+    pointer("pointerdown", shell.otherRailAction, 26, 700, { buttons: 1 });
+    expect(peek).toBe(null);
+    // What the control opened keeps the room until the pointer comes back to the rail.
+    pointer("pointermove", shell.railFoot, 4, 690);
+    expect(peek).toBe(null);
+    pointer("pointermove", shell.content, 600, 500);
+    pointer("pointermove", shell.rail, 4, 500);
+    expect(peek).toBe("home");
+  });
+
+  test("overshooting the rail through the window's edge peeks until the pointer returns or focus leaves", () => {
+    const focused = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const settle = () => vi.advanceTimersByTime(WORKBENCH_SIDEBAR_PEEK_AIM_TIMEOUT_MS * 2);
+
+    // The last move inside the window was still over content.
+    pointer("pointermove", shell.content, 240, 400);
+    leaveWindow(-60, 410);
+    settle();
+    expect(peek).toBe("home");
+    pointer("pointermove", shell.content, 600, 400);
+    vi.advanceTimersByTime(WORKBENCH_SIDEBAR_PEEK_CLOSE_DELAY_MS);
+    expect(peek).toBe(null);
+
+    // An open peek stays what it is, and the window losing focus lets it go.
+    pointer("pointerover", shell.space, 26, 114);
+    leaveWindow(-10, 114);
+    settle();
+    expect(peek).toBe("space");
+    window.dispatchEvent(new Event("blur"));
+    vi.advanceTimersByTime(WORKBENCH_SIDEBAR_PEEK_CLOSE_DELAY_MS);
+    expect(peek).toBe(null);
+
+    // Leaving through another edge, or from a window in the background, is just leaving.
+    pointer("pointermove", shell.content, 600, 400);
+    leaveWindow(30, 900);
+    expect(peek).toBe(null);
+    focused.mockReturnValue(false);
+    leaveWindow(-60, 410);
+    expect(peek).toBe(null);
+    focused.mockRestore();
   });
 
   test("Escape and explicit closes hold until the pointer leaves the rail or reaches a destination", () => {
@@ -229,20 +265,16 @@ describe("sidebar peek controller", () => {
     expect(peek).toBe(null);
     pointer("pointermove", shell.home, 26, 72);
     pointer("pointermove", shell.rail, 26, 400);
-    vi.advanceTimersByTime(WORKBENCH_SIDEBAR_PEEK_OPEN_DELAY_MS * 2);
     expect(peek).toBe(null);
     pointer("pointermove", shell.content, 600, 400);
     pointer("pointermove", shell.rail, 26, 400);
-    vi.advanceTimersByTime(WORKBENCH_SIDEBAR_PEEK_OPEN_DELAY_MS);
     expect(peek).toBe("home");
 
     // Hiding the sidebar with the pointer on the rail leaves the peek closed until Space.
     controller.close();
     pointer("pointermove", shell.rail, 30, 404);
-    vi.advanceTimersByTime(WORKBENCH_SIDEBAR_PEEK_OPEN_DELAY_MS * 2);
     expect(peek).toBe(null);
     pointer("pointerover", shell.space, 26, 114);
-    vi.advanceTimersByTime(WORKBENCH_SIDEBAR_PEEK_OPEN_DELAY_MS);
     expect(peek).toBe("space");
   });
 

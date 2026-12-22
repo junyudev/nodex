@@ -8,11 +8,12 @@ export const CODEX_SIDEBAR_COLLAPSE_THRESHOLD_RATIO = 0.5;
 export const CODEX_SIDEBAR_COLLAPSE_THRESHOLD_PX =
   CODEX_SIDEBAR_WIDTH_MIN_PX * CODEX_SIDEBAR_COLLAPSE_THRESHOLD_RATIO;
 
-/** Peek presence: a short spring in, a quicker settle out. */
+/** Peek presence: readable almost at once while a short spring settles it, and a quicker way out. */
 export const CODEX_SIDEBAR_FLOATING_PANEL_TRANSITION = {
   type: "spring",
   duration: 0.3,
   bounce: 0.1,
+  opacity: { duration: 0.1, ease: "easeOut" },
 } as const;
 
 export const CODEX_SIDEBAR_FLOATING_PANEL_EXIT_TRANSITION = {

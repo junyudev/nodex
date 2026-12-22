@@ -536,7 +536,7 @@ test("keeps Home and Space navigation, tabs and chrome across Settings and resta
           );
           await page.mouse.move(900, 700);
           await expect(peek).toHaveCount(0);
-          // Resting on empty rail, between the destinations and the rail foot, peeks the routed sidebar.
+          // Reaching empty rail, between the destinations and the rail foot, peeks the routed sidebar.
           const emptyRailY = await page.evaluate(() => {
             const destinations = document.querySelectorAll("[data-workbench-destination]");
             const foot = document.querySelector("[data-workbench-rail-foot]");
@@ -552,7 +552,7 @@ test("keeps Home and Space navigation, tabs and chrome across Settings and resta
             .getAttribute("data-workbench-sidebar-peek-surface");
           await page.mouse.move(900, 700);
           await expect(peek).toHaveCount(0);
-          claim("Resting on empty rail peeks the routed destination's sidebar", "home", railPeek);
+          claim("Reaching empty rail peeks the routed destination's sidebar", "home", railPeek);
           if (process.platform === "darwin") {
             const standby = page.locator('webview[data-inline-visualization-standby="ready"]');
             await expect(standby).toHaveCount(1);
