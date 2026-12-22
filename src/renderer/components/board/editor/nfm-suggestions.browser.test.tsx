@@ -606,6 +606,65 @@ describe("nfm suggestion session", () => {
     });
   });
 
+  test("shows the rest of a mention section in place, for the query it was opened on", async () => {
+    const editor = BlockNoteEditor.create({
+      schema: nfmSchema,
+      initialContent: [{ id: "paragraph-0", type: "paragraph", content: "" }],
+    });
+    const names = Array.from({ length: 9 }, (_, index) => `review-${index + 1}`);
+    const view = render(
+      <TestQueryProvider>
+        <SkillMentionPresentationProvider
+          value={{
+            context: libraryContentRoute,
+            candidates: names.map((name) => ({ name, displayName: name, locations: [] })),
+            openSkill: () => undefined,
+          }}
+        >
+          <BlockNoteView editor={editor} slashMenu={false} sideMenu={false} emojiPicker={false}>
+            <NfmSlashMenu executionProjectId={null} allowPageReferences={false} />
+          </BlockNoteView>
+        </SkillMentionPresentationProvider>
+      </TestQueryProvider>,
+    );
+    const type = async (keys: string) => {
+      await act(async () => {
+        await userEvent.keyboard(keys);
+        await settleEditor();
+      });
+    };
+    const shownSkills = () =>
+      names.filter(
+        (name) => view.queryByRole("option", { name: new RegExp(`^${name}\\b`, "u") }) !== null,
+      );
+    try {
+      await act(async () => {
+        editor.setTextCursorPosition("paragraph-0", "start");
+        editor.focus();
+        await settleEditor();
+      });
+      await type("@rev");
+      const more = await view.findByRole("option", { name: /more results?$/u });
+      const hidden = Number.parseInt(more.textContent ?? "", 10);
+      expect(hidden).toBeGreaterThan(0);
+      expect(shownSkills()).toHaveLength(names.length - hidden);
+
+      await act(async () => {
+        await userEvent.click(more);
+        await settleEditor();
+      });
+      await waitFor(() => expect(shownSkills()).toEqual(names));
+      expect(view.queryByRole("option", { name: /more results?$/u })).toBeNull();
+      expect(editor.prosemirrorState.doc.textContent).toBe("@rev");
+
+      await type("i");
+      expect(await view.findByRole("option", { name: /more results?$/u })).toBeTruthy();
+    } finally {
+      view.unmount();
+      editor._tiptapEditor.destroy();
+    }
+  });
+
   test("inserts and opens a skill atom with the keyboard while keeping money as text", async () => {
     const editor = BlockNoteEditor.create({
       schema: nfmSchema,

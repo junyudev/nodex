@@ -603,7 +603,7 @@ control is hidden; inspect the intended composition before recording.
 
 The catalog is shared by Core integration and Electron E2E tests. Deterministic
 UI behavior belongs in a dedicated Playwright spec such as
-`tests/e2e/board-dense.spec.ts`; `vp run dev --seed ...` never starts
+`tests/e2e/page-search-reveal.spec.ts`; `vp run dev --seed ...` never starts
 Playwright, focuses a Page, or performs assertions.
 
 `library-import` seeds a personal Library with field notes and a completed Evernote import.
@@ -1628,9 +1628,11 @@ and both undo steps. Run it when updating the patch.
 
 ### Block drag-and-drop smoke
 
-The Electron test named `moves a Block into a Board with native DnD
-@dnd-smoke` exercises the real BlockNote handle and browser drag pipeline. Run
-it after building the development Core and Electron bundle:
+The Electron tests tagged `@dnd-smoke` exercise real drag handles and the browser
+drag pipeline in every direction: a Block into a Board or List, a Board card or
+List row into a Page, a Subpage back onto a Board, and a card within and between
+the groups of a Board. Run them after building the development Core and Electron
+bundle:
 
 ```bash
 vp run core:build:dev
@@ -1638,12 +1640,11 @@ vp run build
 vp exec playwright test --config config/playwright.e2e.config.ts --grep "@dnd-smoke"
 ```
 
-Its `dragBlockToBoardWithMouse` helper remains in
-`tests/e2e/electron-smoke.spec.ts` while it has one caller; move it to
-`tests/e2e/support/nodex-block-dnd.ts` only when a second test reuses it. The
-helper hovers the source Block, waits for the dynamic handle, presses the mouse,
-moves about 12 pixels to activate native dragging, travels to the Board in many
-steps, moves twice more inside the target, and releases. The final extra move is
+The gestures live in `tests/e2e/support/drag-block-with-mouse.ts`,
+`drag-database-page-with-mouse.ts` and `drag-list-row-with-mouse.ts`. Each presses
+the real handle, moves about 12 pixels to activate native dragging, travels to the
+target in many steps, moves twice more inside it, and releases; a Block's handle
+appears on hover, so that helper first waits for it. The final extra move is
 required because the first target move may emit only `dragenter`; pages that
 accept a drop in `dragover` need a subsequent move.
 

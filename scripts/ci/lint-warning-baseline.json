@@ -434,10 +434,6 @@
   "tests/e2e/automation-project-target.spec.ts": {
     "nodex(no-explicit-test-timeout)": 1
   },
-  "tests/e2e/board-dense.spec.ts": {
-    "nodex(no-explicit-test-timeout)": 2,
-    "nodex(no-real-time-wait-in-tests)": 1
-  },
   "tests/e2e/chat-message-images.spec.ts": {
     "nodex(no-explicit-test-timeout)": 2
   },
@@ -496,9 +492,6 @@
   "tests/e2e/codex-visualization-retention.spec.ts": {
     "nodex(no-explicit-test-timeout)": 3,
     "nodex(no-real-time-wait-in-tests)": 1
-  },
-  "tests/e2e/command-palette-text.spec.ts": {
-    "nodex(no-real-time-wait-in-tests)": 3
   },
   "tests/e2e/composer-portal-radius.spec.ts": {
     "nodex(no-explicit-test-timeout)": 1,

@@ -1,16 +1,8 @@
 import type { Locator, Page } from "playwright";
 import { openProjectBoard } from "../harness/project-board-ui";
 
-import { WORKFLOW_STATUS_ORDER } from "../../../src/shared/workflow-status";
 import type { ScenarioManifest } from "../contracts";
 import { BOARD_DENSE_PRIMARY_PAGE_KEY } from "./board-dense";
-
-export interface BoardDenseUiObservation {
-  readonly totalCards: number;
-  readonly cardsByStatus: Readonly<Record<string, number>>;
-  readonly pageStageVisible: boolean;
-  readonly editorVisible: boolean;
-}
 
 /** A Page Stage's body can contain independently editable Page references. */
 export const pageStageBodyEditor = (stage: Locator): Locator =>
@@ -52,28 +44,4 @@ export const focusBoardDenseUi = async (
   }
   await pageStageBodyEditor(stage).waitFor();
   return stage;
-};
-
-export const observeBoardDenseUi = async (page: Page): Promise<BoardDenseUiObservation> => {
-  const entries = await Promise.all(
-    WORKFLOW_STATUS_ORDER.map(
-      async (status) =>
-        [
-          status,
-          await page
-            .locator(
-              `[data-board-column-root][data-board-column-id="${status}"] [data-board-uuid-v7]`,
-            )
-            .count(),
-        ] as const,
-    ),
-  );
-  const cardsByStatus = Object.fromEntries(entries);
-  const stage = page.locator('[data-page-stage-surface="true"]:visible');
-  return {
-    totalCards: Object.values(cardsByStatus).reduce((total, count) => total + count, 0),
-    cardsByStatus,
-    pageStageVisible: await stage.isVisible(),
-    editorVisible: await pageStageBodyEditor(stage).isVisible(),
-  };
 };

@@ -32,7 +32,21 @@ import {
   ElectronScenarioHarness,
   stopNodexElectronApplication as stopApplication,
   openNodexWindow,
+  withElectronScenario,
 } from "../../scripts/scenarios/harness/electron-e2e-harness";
+import {
+  BOARD_DENSE_PRIMARY_PAGE_KEY,
+  BOARD_DENSE_SCENARIO_ID,
+} from "../../scripts/scenarios/scenarios/board-dense";
+import {
+  focusBoardDenseProjectHome,
+  focusBoardDenseUi,
+} from "../../scripts/scenarios/scenarios/board-dense-ui";
+import {
+  dragBoardCardAfterWithMouse,
+  dragDatabasePageToEditorWithMouse,
+} from "./support/drag-database-page-with-mouse";
+import { watchBoardCards } from "./support/watch-board-cards";
 import { openBoardPageFromCard } from "./support/open-board-page";
 
 const repositoryRoot = process.cwd();
@@ -3551,6 +3565,168 @@ test.describe("parallel functional Electron smoke", () => {
     } finally {
       await harness.close();
     }
+  });
+
+  test("moves Board cards and List rows into a Page, and back, with native DnD @dnd-smoke", async () => {
+    await withElectronScenario(
+      { label: "database-page-dnd", scenarioId: BOARD_DENSE_SCENARIO_ID },
+      async ({ application, page, manifest }) => {
+        const cardPageId = manifest?.pageIdsByKey.offlineRecovery;
+        const rowPageId = manifest?.pageIdsByKey.sceneOwnership;
+        if (!manifest || !cardPageId || !rowPageId) throw new Error("board/dense is incomplete");
+        await application.evaluate(({ BrowserWindow }) => {
+          BrowserWindow.getAllWindows()[0]?.setBounds({ x: 0, y: 0, width: 1440, height: 960 });
+        });
+        const stage = await focusBoardDenseUi(page, manifest);
+        const editor = stage.locator(".nfm-editor").first();
+        const subpage = (pageId: string) =>
+          editor.locator(`[data-page-outliner-target="${pageId}"]`);
+        await openProjectBoard(page);
+
+        const card = page.locator(`[data-board-uuid-v7="${cardPageId}"]:visible`);
+        const title = requireString(
+          await card.locator('[data-database-view-page-open="true"]').first().textContent(),
+          "Board card title",
+        ).trim();
+        await dragDatabasePageToEditorWithMouse({ page, source: card, editor });
+        await expect(subpage(cardPageId)).toBeVisible();
+        await expect(card).toHaveCount(0);
+
+        const readFrames = await watchBoardCards(page, [cardPageId]);
+        await dragBlockFromEditorWithMouse({
+          page,
+          sourceBlock: editor.locator(`.bn-block[data-id="${cardPageId}"]`),
+          sourceEditor: editor,
+          target: page.locator('[data-board-column-root][data-board-column-id="triage"]:visible'),
+        });
+        await expect(card).toContainText(title);
+        await expect(subpage(cardPageId)).toHaveCount(0);
+        await expect(page.locator("[data-predicted-page]")).toHaveCount(0);
+        // The card returns under its own title and never dimmed, from the first frame it shows.
+        const returned = (await readFrames()).filter((frame) => frame.dropped);
+        const predictedTitles = returned.flatMap((frame) => frame.predictedTitles);
+        expect(predictedTitles.filter((predicted) => !predicted.includes(title))).toEqual([]);
+        const opacities = returned.flatMap((frame) => frame.cards.map((shown) => shown.opacity));
+        expect(new Set(opacities)).toEqual(new Set(["1"]));
+
+        await page
+          .getByRole("tablist", { name: "Database views" })
+          .getByRole("tab", { name: "List", exact: true })
+          .click();
+        const row = page.locator(
+          `[data-list-row="true"][data-database-view-page-id="${rowPageId}"]:visible`,
+        );
+        await dragDatabasePageToEditorWithMouse({
+          page,
+          source: row.locator('[data-database-view-page-drag-handle="true"]'),
+          editor,
+        });
+        await expect(subpage(rowPageId)).toBeVisible();
+        await expect(row).toHaveCount(0);
+      },
+    );
+  });
+
+  test("reorders and regroups the cards of a sorted Board with native DnD @dnd-smoke", async () => {
+    await withElectronScenario(
+      { label: "board-card-dnd", scenarioId: BOARD_DENSE_SCENARIO_ID },
+      async ({ application, page, manifest }) => {
+        const pageIds = [
+          manifest?.pageIdsByKey[BOARD_DENSE_PRIMARY_PAGE_KEY],
+          manifest?.pageIdsByKey.boundedProjection,
+        ].filter((pageId) => pageId !== undefined);
+        if (!manifest || pageIds.length !== 2) throw new Error("board/dense is incomplete");
+        await application.evaluate(({ BrowserWindow }) => {
+          BrowserWindow.getAllWindows()[0]?.setBounds({ x: 0, y: 0, width: 1440, height: 960 });
+        });
+        await focusBoardDenseProjectHome(page, manifest);
+        const cardIn = (columnId: string, pageId: string) =>
+          page.locator(
+            `[data-board-column-root][data-board-column-id="${columnId}"] [data-board-uuid-v7="${pageId}"]`,
+          );
+        const setPriority = async (pageId: string, optionName: string) => {
+          await page
+            .locator(`[data-board-uuid-v7="${pageId}"] [data-card-context-menu-trigger="true"]`)
+            .click({ button: "right" });
+          await page.getByRole("menuitem", { name: /Priority/u }).click();
+          await page.getByRole("option", { name: optionName, exact: true }).click();
+        };
+        for (const pageId of pageIds) await setPriority(pageId, "P1 - High");
+
+        // Equal sort values leave the order within a group to the person.
+        await page.getByRole("button", { name: "Sort View", exact: true }).click();
+        await page.getByRole("button", { name: "Priority", exact: true }).click();
+        await expect(page.getByTestId("database-view-rules-bar")).toBeVisible();
+        await page.keyboard.press("Escape");
+        await page.getByRole("button", { name: "Database settings", exact: true }).click();
+        const settings = page.getByRole("complementary", { name: "Database settings" });
+        await settings.getByRole("button", { name: /^Group\b/u }).click();
+        const groupBy = settings.getByRole("button", { name: "Group by", exact: true });
+        await groupBy.click();
+        await page.getByRole("option", { name: "Priority", exact: true }).click();
+        await expect(groupBy).toContainText("Priority");
+        await settings.getByRole("button", { name: "Close settings", exact: true }).click();
+
+        for (const pageId of pageIds) await expect(cardIn("p1-high", pageId)).toBeVisible();
+        const readFrames = await watchBoardCards(page, pageIds);
+        const [first, second] = await page
+          .locator('[data-board-column-id="p1-high"] [data-board-uuid-v7]')
+          .evaluateAll(
+            (cards, watched) =>
+              cards.flatMap((card) => {
+                const pageId = card.getAttribute("data-board-uuid-v7");
+                return pageId && watched.includes(pageId) ? [pageId] : [];
+              }),
+            pageIds,
+          );
+        if (!first || !second) throw new Error("The two cards do not share a group");
+        await dragBoardCardAfterWithMouse({
+          page,
+          source: cardIn("p1-high", first),
+          target: cardIn("p1-high", second),
+          changesGroup: false,
+        });
+        await setPriority(second, "P3 - Low");
+        await expect(cardIn("p3-low", second)).toBeVisible();
+        // Core answers in order, so by now it has also answered the reorder.
+        await expect
+          .poll(async () => await invokeIpc(page, "pages:detail:get", manifest.projectId, second))
+          .toMatchObject({
+            ok: true,
+            value: { dataSourceContext: { values: { priority: { value: "p3-low" } } } },
+          });
+
+        // Each arrangement shows once: no answer from Core puts an earlier one back.
+        const frames = await readFrames();
+        const arrangements = frames.map((frame) =>
+          frame.cards.map((card) => `${card.columnId}:${card.pageId}`),
+        );
+        expect(
+          arrangements.filter((cards, index) => String(cards) !== String(arrangements[index - 1])),
+        ).toEqual([
+          [`p1-high:${first}`, `p1-high:${second}`],
+          [`p1-high:${second}`, `p1-high:${first}`],
+          [`p1-high:${first}`, `p3-low:${second}`],
+        ]);
+        // Reordering moves the cards a person was looking at instead of drawing new ones.
+        expect(
+          frames.filter(
+            (frame) =>
+              !frame.sameBoard ||
+              frame.cards.some((card) => card.columnId === "p1-high" && !card.sameElement),
+          ),
+        ).toEqual([]);
+
+        await dragBoardCardAfterWithMouse({
+          page,
+          source: cardIn("p1-high", first),
+          target: cardIn("p3-low", second),
+          changesGroup: true,
+        });
+        await expect(cardIn("p3-low", first)).toBeVisible();
+        await expect(cardIn("p1-high", first)).toHaveCount(0);
+      },
+    );
   });
 
   test("promotes an image-bearing Block into Board without cloning its File @page-file-placement", async () => {

@@ -245,7 +245,7 @@ For UI iteration and visual review, `vp run dev --home <absolute-task-home> --se
 
 ### Electron HTML5 DnD E2E
 
-- The internal Block → Board native smoke must use the shared realistic `page.mouse` helper in `tests/e2e/electron-smoke.spec.ts` and a real `button[draggable="true"]` handle.
+- The internal Block → Board native smoke must use the shared realistic `page.mouse` helper in `tests/e2e/support/drag-block-with-mouse.ts` and a real `button[draggable="true"]` handle.
 - Do not replace it with `locator.drop`, synthetic `dragstart`, direct `blocks:transfer`, or CDP `Input.dispatchDragEvent`; those exercise different boundaries.
 - Do not use one-jump `dragTo` or invent another mouse path. Reuse the helper, which waits for the hover-only handle, crosses the activation threshold, moves in steps, and moves again inside the target to produce `dragover`.
 - If `dragstart` is missing, inspect the Playwright trace for handle remount, hit target, draggable state, activation distance, and overlays before changing frameworks or adding `Input.setInterceptDrags`.
