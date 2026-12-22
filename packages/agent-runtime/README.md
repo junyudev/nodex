@@ -117,6 +117,13 @@ Their operation envelope contains `runtimeGeneration`, increasing `revision`, `c
 `phase`, bounded progress and a safe result/error. Poll `providers.install.operation.read` and
 cancel with `providers.install.operation.cancel`, passing that operation ID.
 
+`providers.read` compares an installed CLI with its latest release in `versionAdvisory`, whose
+`canUpdate` says whether the Runtime knows the tool that installed it. `providers.update` runs that
+tool for `instanceId` and answers the `version` the Agent then reports. One update runs at a time;
+`updateState` marks every instance on that installation meanwhile, and all of them are checked
+again afterwards. It fails with the updater's own reason when the version did not move. The Host
+offers it for installations people own, never for a pinned executable.
+
 Poll auth reads while setup is visible; setup operations add no notification stream. Deferred
 configuration refuses new setup work; reads, callbacks and cancellation continue against the
 retained controller. Active sign-in keeps its instance alive until it settles. Installations and

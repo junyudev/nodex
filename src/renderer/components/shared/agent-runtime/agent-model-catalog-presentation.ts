@@ -22,21 +22,27 @@ export interface AgentModelPickerEntry {
   readonly unavailableLabel?: string;
 }
 
-/** A runtime whose models become available after setup, offered beside the model list. */
+/** A step that makes more models available, such as setting up an Agent or updating it. */
 export interface AgentModelSetupPresentation {
   readonly instanceId?: string;
   readonly key?: string;
   readonly kind: AgentBackendBinding["driver"];
   readonly label: string;
+  /** What the step installs, such as `Claude Code 2.1.354`, when the label does not name it. */
+  readonly detail?: string;
   /** The next step or live state, such as `Install` or `42%`. */
   readonly hint?: string;
   readonly tone: "default" | "danger";
-  /** `open` runs after the menu closes; `settings` routes through `manage`. */
+  /**
+   * `open` runs after the menu closes and `settings` routes through `manage`. `run` keeps the menu
+   * open, so its progress and the models it brings appear in place.
+   */
   readonly action?:
     | {
         readonly kind: "open";
         readonly open: (port: { readonly showModels: () => void }) => void;
       }
+    | { readonly kind: "run"; readonly run: () => void }
     | { readonly kind: "settings" };
 }
 
@@ -77,7 +83,7 @@ export interface AgentModelCatalogPresentation {
   readonly changeConfig?: (id: string, value: string | boolean) => Promise<void>;
   readonly modes?: AgentSessionModeState | null;
   readonly changeMode?: (modeId: string) => Promise<void>;
-  /** Runtimes whose models become available after setup; each keeps its own entry. */
+  /** Steps that make more models available; each keeps its own entry. */
   readonly setups?: readonly AgentModelSetupPresentation[];
   /** Settings that belong to the choice itself, switched in place without closing the menu. */
   readonly toggles?: readonly {

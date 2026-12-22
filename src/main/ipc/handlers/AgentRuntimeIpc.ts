@@ -395,6 +395,9 @@ export const live = Layer.effectDiscard(
         application.cancelWindowsSandbox,
       ),
     );
+    yield* ipc.handlePlainCommand("agent-runtime:providers:update", (event, value) =>
+      handle(event, Inputs.AgentRuntimeProviderUpdateSchema, value, application.updateProvider),
+    );
     yield* ipc.handleQuery("agent-runtime:providers:known", (event) =>
       authorize(event).pipe(Effect.andThen(application.knownCatalog())),
     );

@@ -29,6 +29,7 @@ const hints = defineMessages({
     defaultMessage: "Unavailable",
   },
   "needs-update": { id: "opencodeSetup.opencodeSetupModel.update", defaultMessage: "Update" },
+  updating: { id: "agentUpdate.updating", defaultMessage: "Updating…" },
   "no-models": { id: "conversation.agentReadinessNotice.setUp", defaultMessage: "Set up" },
   "choose-model": { id: "agentReadiness.chooseModelAction", defaultMessage: "Choose model" },
   "model-missing": { id: "agentReadiness.chooseModelAction", defaultMessage: "Choose model" },
@@ -47,6 +48,7 @@ const actions = defineMessages({
     id: "conversation.agentReadinessNotice.checkAgain",
     defaultMessage: "Check again",
   },
+  update: { id: "opencodeSetup.opencodeSetupModel.update", defaultMessage: "Update" },
   install: { id: "conversation.agentReadinessNotice.install", defaultMessage: "Install" },
   "retry-installation": { id: "appComponents.tryAgain", defaultMessage: "Try again" },
   connect: { id: "conversation.agentReadinessNotice.connect", defaultMessage: "Connect" },
@@ -69,6 +71,7 @@ export function agentReadinessView(
     problem.kind === "checking" ||
     problem.kind === "connecting" ||
     problem.kind === "installing" ||
+    problem.kind === "updating" ||
     retrying
       ? "progress"
       : problem.kind === "installation-failed" ||

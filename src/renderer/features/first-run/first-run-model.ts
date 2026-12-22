@@ -211,6 +211,7 @@ export type FirstRunAgentAction =
   | "component-settings"
   | "component-retry"
   | "installer"
+  | "agent-update"
   | "check-again";
 
 export type FirstRunAgentMark =
@@ -310,6 +311,10 @@ function rowAction(
       return { ...base, kind: "component-settings" };
     case "check-again":
       return { ...base, kind: "check-again" };
+    case "update":
+      return binding.instanceId
+        ? { ...base, kind: "agent-update", target: binding.instanceId }
+        : { ...base, kind: "agent-settings" };
     case "retry-installation":
     case "install":
       if (isAppComponentId(action.sourceId))

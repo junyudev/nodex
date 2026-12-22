@@ -158,6 +158,7 @@ import {
 } from "../viewedImageCopy.ts";
 import {
   checkClaudeCodeExecutable,
+  readClaudeExecutableRevision,
   resolveClaudeSdkExecutablePath,
 } from "../../provider/Drivers/ClaudeExecutable.ts";
 import { planClaudeSkillDispatch } from "../../provider/Drivers/ClaudeSkillDispatch.ts";
@@ -3592,6 +3593,8 @@ interface ClaudeLiveQueryContext {
   // Choices the process was launched with; a change needs a new process.
   readonly predictions: ReturnType<ClaudePredictions["Service"]["open"]> | undefined;
   readonly launchKey: string;
+  // The Claude Code installation the process started from.
+  readonly executableRevision: string | null;
   // Null after an unconfirmed native change; the next prompt must resynchronize every choice.
   confirmedLiveSelection: ClaudeLiveSelection | null;
   // A failed acknowledgement may have changed native state; retry the complete set.
@@ -10903,6 +10906,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             predictions?.enabled === true &&
             !turnInput.appThread.sideChat &&
             turnInput.appThread.lineage.parentThreadId === null;
+          const executableRevision = yield* readClaudeExecutableRevision(
+            adapterOptions.settings,
+            adapterOptions.environment,
+          ).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+          );
           const { pluginProjectId } = turnInput;
           const pluginDecision = claudePluginQueryDecision(
             existing && { key: existing.pluginKey },
@@ -10923,6 +10933,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 (yield* liveProcessRunsBackgroundWork(existing)))) &&
             existing.cliShellKey === cliShellKey &&
             existing.launchKey === compiledSelection.launchIdentity &&
+            // An update reaches a chat at its next message, once its background work is done.
+            (executableRevision === null ||
+              existing.executableRevision === executableRevision ||
+              (yield* liveProcessRunsBackgroundWork(existing))) &&
             (yield* applyLiveSelection(existing, compiledSelection.live))
           ) {
             // Claude can switch its own mode mid-session (EnterPlanMode), and
@@ -11150,6 +11164,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             releasePlugins,
             cliShellKey,
             launchKey: compiledSelection.launchIdentity,
+            executableRevision,
             confirmedLiveSelection: compiledSelection.live,
             confirmedHostPermissions: null,
             verifyUltracode: compiledSelection.live.ultracode,

@@ -28,7 +28,9 @@ export function agentReadinessGuidance(
       ? "Open Settings → General → Add-ons."
       : readiness.action?.kind === "check-again"
         ? "Check the Agent again or choose another Agent."
-        : "Check the Agent in Settings or choose another Agent.";
+        : readiness.action?.kind === "update"
+          ? "Update it in Settings or choose another Agent."
+          : "Check the Agent in Settings or choose another Agent.";
   const detail =
     readiness.detail && !title.includes(readiness.detail) ? ` ${readiness.detail}` : "";
   return `${title}${/[.!?…]$/u.test(title) ? "" : "."}${detail} ${next}`;

@@ -271,10 +271,21 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
                 });
           const workspaceId =
             usageLimits === probedSnapshot.usageLimits ? undefined : state.snapshot.auth.workspaceId;
+          // What is known about a version outlives the check that read it again, so an offered
+          // update stays put until enrichment answers anew.
+          const versionAdvisory =
+            probedSnapshot.versionAdvisory ??
+            (probedSnapshot.version !== null && probedSnapshot.version === state.snapshot.version
+              ? state.snapshot.versionAdvisory
+              : undefined);
           const snapshot = withUsageLimits(
-            workspaceId && !probedSnapshot.auth.workspaceId
-              ? { ...probedSnapshot, auth: { ...probedSnapshot.auth, workspaceId } }
-              : probedSnapshot,
+            {
+              ...probedSnapshot,
+              ...(versionAdvisory ? { versionAdvisory } : {}),
+              ...(workspaceId && !probedSnapshot.auth.workspaceId
+                ? { auth: { ...probedSnapshot.auth, workspaceId } }
+                : {}),
+            },
             usageLimits,
           );
           return [

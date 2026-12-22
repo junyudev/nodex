@@ -180,6 +180,7 @@ export const claudeAgent = {
   },
   setup: {
     signIn: { via: "terminal", owner: "claude-code" },
+    updates: true,
     firstRun: { order: 1, terminalInstall: true },
   },
   instructionFiles: {

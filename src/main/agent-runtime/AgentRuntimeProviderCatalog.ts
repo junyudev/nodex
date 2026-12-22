@@ -15,9 +15,12 @@ const Snapshot = Schema.Struct({
   identity: Schema.String,
   providers: Schema.Array(Schema.Unknown),
 });
-/** Keep model choices across restarts without turning a transient failure into a saved fact. */
+/**
+ * Keep model choices across restarts without turning a transient failure, or an update that ends
+ * with its process, into a saved fact.
+ */
 const cacheableProviders = (providers: Providers): Providers =>
-  providers.map((provider) => {
+  providers.map(({ updateState: _updateState, ...provider }) => {
     if (!provider.issue) return provider;
     const { issue: _issue, message: _message, usageLimits: _usage, ...catalog } = provider;
     return {

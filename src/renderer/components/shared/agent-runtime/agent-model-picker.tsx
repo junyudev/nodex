@@ -28,6 +28,7 @@ import {
 } from "@/components/ui/dropdown";
 import { cn } from "@/lib/utils";
 import { toast } from "@/components/ui/toast";
+import { NodexTooltip } from "@/components/ui/tooltip";
 import {
   IntelligenceSelectorTrigger,
   INTELLIGENCE_SELECTOR_SIDE_OFFSET_PX,
@@ -492,7 +493,9 @@ export function AgentModelPickerView({
       // room from the list. A search that names an Agent still finds its setup.
       listEnd={({ query, matches }) => {
         const searching = query.trim() !== "";
-        const shown = searching ? setups.filter((setup) => matches(setup.label)) : setups;
+        const shown = searching
+          ? setups.filter(({ label, detail = "" }) => matches(`${label} ${detail}`))
+          : setups;
         // A search already lists the off models it matches, so the count answers nothing more.
         const off = !searching && offCount > 0 && catalog.manageModels !== undefined;
         if (!off && shown.length === 0) return null;
@@ -518,40 +521,52 @@ export function AgentModelPickerView({
               </NodexDropdownActionRow>
             ) : null}
             {shown.map((setup) => (
-              <NodexDropdownActionRow
+              <NodexTooltip
                 key={setup.key ?? setup.instanceId ?? `${setup.kind}:${setup.label}`}
-                className="items-center gap-1.5"
-                disabled={pending || !setup.action}
-                onClick={() => {
-                  const { action } = setup;
-                  if (!action) return;
-                  afterClose.current =
-                    action.kind === "settings"
-                      ? (catalog.manage ?? null)
-                      : () =>
-                          action.open({
-                            // Setup returns to the model list; the choice is unchanged.
-                            showModels: () => changeOpen(true),
-                          });
-                  changeOpen(false);
-                }}
+                tooltipContent={setup.detail}
+                disabled={!setup.detail}
+                side="left"
               >
-                <AgentInstanceIcon
-                  binding={{ driver: setup.kind, instanceId: setup.instanceId ?? undefined }}
-                  className="size-3.5 text-token-text-secondary"
-                />
-                <span className="min-w-0 truncate">{setup.label}</span>{" "}
-                {setup.hint ? (
-                  <span
-                    className={cn(
-                      "ms-auto shrink-0 ps-2 text-xs tabular-nums",
-                      setup.tone === "danger" ? "text-danger" : "text-token-description-foreground",
-                    )}
-                  >
-                    {setup.hint}
-                  </span>
-                ) : null}
-              </NodexDropdownActionRow>
+                <NodexDropdownActionRow
+                  className="items-center gap-1.5"
+                  disabled={pending || !setup.action}
+                  onClick={() => {
+                    const { action } = setup;
+                    if (!action) return;
+                    if (action.kind === "run") {
+                      action.run();
+                      return;
+                    }
+                    afterClose.current =
+                      action.kind === "settings"
+                        ? (catalog.manage ?? null)
+                        : () =>
+                            action.open({
+                              // Setup returns to the model list; the choice is unchanged.
+                              showModels: () => changeOpen(true),
+                            });
+                    changeOpen(false);
+                  }}
+                >
+                  <AgentInstanceIcon
+                    binding={{ driver: setup.kind, instanceId: setup.instanceId ?? undefined }}
+                    className="size-3.5 text-token-text-secondary"
+                  />
+                  <span className="min-w-0 truncate">{setup.label}</span>{" "}
+                  {setup.hint ? (
+                    <span
+                      className={cn(
+                        "ms-auto shrink-0 ps-2 text-xs tabular-nums",
+                        setup.tone === "danger"
+                          ? "text-danger"
+                          : "text-token-description-foreground",
+                      )}
+                    >
+                      {setup.hint}
+                    </span>
+                  ) : null}
+                </NodexDropdownActionRow>
+              </NodexTooltip>
             ))}
           </>
         );

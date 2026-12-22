@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toastFailure } from "@/lib/failure-toast";
 import { useFirstRunBrowserSignIn } from "../agent-readiness/use-browser-agent-sign-in";
+import { useAgentUpdate } from "../agent-readiness/agent-update";
 import { useAppComponents } from "@/features/app-components/use-app-components";
 import { useModelPolicy } from "@/features/model-policy/model-policy";
 import { resolveNodexAccountView } from "@/features/nodex-account/nodex-account-identity";
@@ -19,7 +20,7 @@ import {
 import { openCodeSetupOwner, useOpenCodeSetup } from "@/features/opencode-setup/use-opencode-setup";
 import { antigravityAgent } from "../../../shared/agents/antigravity";
 import { openCodeAgent } from "../../../shared/agents/opencode";
-import { sameAgentDriver } from "../../../shared/agents/registry";
+import { agentDefinition, sameAgentDriver } from "../../../shared/agents/registry";
 import { antigravityInstallationReadiness } from "../antigravity-runtime/antigravity-runtime-model";
 import { agentRuntimeNewChatChoiceAtom } from "@/features/local-conversation/agent-runtime-composer-choices";
 import { publishAgentCatalogRefresh } from "@/lib/agent-catalog-refresh";
@@ -93,6 +94,7 @@ export function useFirstRunAgents(openWorkBuddySettings: (instanceId: string) =>
   const acp = useAcpAgents(acpAgentsOwner);
   const antigravity = useAntigravityRuntime();
   const providerKeys = useProviderKeys();
+  const agentUpdate = useAgentUpdate();
   const installView = openCodeInstallView(openCodeSetup);
 
   const refresh = useCallback(async () => {
@@ -252,6 +254,13 @@ export function useFirstRunAgents(openWorkBuddySettings: (instanceId: string) =>
         return;
       case "check-again":
         await checkAgain();
+        return;
+      case "agent-update":
+        if (action.target && action.binding)
+          await agentUpdate.start({
+            instanceId: action.target,
+            label: agentDefinition(action.binding.driver).label,
+          });
         return;
       case "component-retry":
         if (action.componentId) await components.retry(action.componentId);

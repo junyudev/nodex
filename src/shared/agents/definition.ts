@@ -54,6 +54,8 @@ export interface AgentSetup {
     readonly kind: "component" | "managed";
     readonly id: string;
   };
+  /** People install it themselves, so Nodex offers its newer releases. */
+  readonly updates?: true;
   readonly firstRun?: {
     readonly order: number;
     readonly showWhenOff?: true;

@@ -3016,6 +3016,57 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       ),
   );
 
+  it.effect("moves a chat to an updated Claude Code at its next message", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const directory = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "nodex-claude-v2-updated-",
+        });
+        const binaryPath = path.join(directory, "claude");
+        yield* fileSystem.writeFileString(binaryPath, "old", { mode: 0o755 });
+        const harness = yield* makeWakeHarnessWithOptions({
+          settings: { ...DEFAULT_CLAUDE_SETTINGS, binaryPath },
+          freshQueueOnReopen: true,
+        });
+        const processesAfterTurn = Effect.fnUntraced(function* (ordinal: number) {
+          yield* harness.runtime.startTurn(
+            makeClaudeTestTurnInput({
+              threadId: harness.threadId,
+              providerThread: harness.providerThread,
+              now: yield* DateTime.now,
+              attemptId: RunAttemptId.make(`updated-claude-${ordinal}`),
+              text: "Continue.",
+              attachments: [],
+              providerTurnOrdinal: ordinal,
+            }),
+          );
+          yield* Queue.offer(
+            harness.processQueues.at(-1)!,
+            makeResultFrame({
+              uuid: `00000000-0000-4000-8000-00000000032${ordinal}`,
+              result: "Done.",
+            }),
+          );
+          yield* Queue.take(harness.terminalReceipts);
+          return harness.processQueues.length;
+        });
+        assert.equal(yield* processesAfterTurn(1), 1);
+        assert.equal(yield* processesAfterTurn(2), 1);
+        yield* fileSystem.writeFileString(binaryPath, "updated", { mode: 0o755 });
+        assert.equal(yield* processesAfterTurn(3), 2);
+        // An updater replacing the file right now is no reason to stop a working process.
+        yield* fileSystem.remove(binaryPath);
+        assert.equal(yield* processesAfterTurn(4), 2);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer, NodeServices.layer),
+        ),
+      ),
+    ),
+  );
+
   it.effect("records the actual model once when Claude changes models after sending", () =>
     Effect.scoped(
       Effect.gen(function* () {

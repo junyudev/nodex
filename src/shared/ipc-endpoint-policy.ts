@@ -720,6 +720,7 @@ type PlainResultCommandEndpointPolicy =
   | "codex:account:login:cancel"
   | "codex:account:login:start"
   | "codex:account:logout"
+  | "agent-runtime:providers:update"
   | "agent-runtime:subscription-usage:logout-claude"
   | "codex:account:rate-limit-reset:consume"
   | "codex:visualization:open-external"

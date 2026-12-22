@@ -14,6 +14,7 @@ import * as ProviderHost from "@nodex/provider-core/server/ProviderHost";
 import * as ProviderLatestVersions from "@nodex/provider-core/server/ProviderLatestVersions";
 import { writeFakeCli } from "@nodex/provider-testing/fakeCli";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
@@ -143,4 +144,43 @@ it.effect(
       assert.equal(yield* contextWindow("claude-fable-5-4"), 1_000_000);
       assert.isUndefined(yield* contextWindow("claude-fable-5-3"));
     }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("offers updates from the channel the person's own Claude Code follows", () =>
+  Effect.gen(function* () {
+    const config = yield* ServerConfig.ServerConfig;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = path.join(config.stateDir, ".local", "bin");
+    const homePath = path.join(config.stateDir, "claude-home");
+    yield* fs.makeDirectory(directory, { recursive: true });
+    yield* fs.makeDirectory(homePath, { recursive: true });
+    const binaryPath = writeFakeCli({
+      directory,
+      name: "claude",
+      source: 'console.log("2.1.341 (Claude Code)");',
+    });
+    const maintenance = Effect.fnUntraced(function* (patch: { readonly isolated?: true }) {
+      const instance = yield* ClaudeDriver.create({
+        instanceId: ProviderInstanceId.make("claude-updates"),
+        displayName: "Claude updates",
+        enabled: false,
+        environment: [],
+        config: { ...ClaudeDriver.defaultConfig(), homePath, binaryPath, ...patch },
+      });
+      return yield* instance.snapshot.resolveMaintenance();
+    }, Effect.scoped);
+    const latest = yield* maintenance({});
+    assert.deepEqual(latest.update?.args, ["update"]);
+    assert.isUndefined(latest.distTag);
+    yield* fs.writeFileString(
+      path.join(homePath, "settings.json"),
+      JSON.stringify({ autoUpdatesChannel: "stable" }),
+    );
+    assert.equal((yield* maintenance({})).distTag, "stable");
+    // Nodex's own Claude Code is not the person's installation, so neither is offered for it.
+    const managed = yield* maintenance({ isolated: true });
+    assert.isNull(managed.update);
+    assert.isNull(managed.packageName);
+  }).pipe(Effect.scoped, Effect.provide(layer)),
 );
