@@ -2,7 +2,7 @@ import { buildCodexUserAttachmentsFromContent } from "../../../../../shared/code
 import { buildAgentHistoryImageSource } from "../../../../../shared/agent-history-images";
 import { buildAgentRuntimeAttachmentSource } from "../../../../../shared/agent-runtime-attachments";
 import { act } from "react";
-import { fireEvent, waitFor } from "@testing-library/react";
+import { fireEvent, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import { render, settleAsyncRender } from "../../../../test/dom";
 import { installWindowApi } from "../../../../test/browser-globals";
@@ -532,7 +532,7 @@ describe("UserAttachmentStrip", () => {
     expect(Boolean(view.container.querySelector('[aria-label="Open image preview"]'))).toBe(true);
   });
 
-  test("keeps an unreadable local image out of preview navigation", async () => {
+  test("keeps an unreadable local image's place in the message's viewer", async () => {
     const invoke = vi.fn(async (_channel: string, input: unknown) => {
       const path = (input as { path: string }).path;
       if (path === "/images/missing.png") throw new Error("ENOENT");
@@ -566,18 +566,30 @@ describe("UserAttachmentStrip", () => {
     });
     const dialog = await view.findByRole("dialog", { name: "Image preview" });
     expect(dialog.querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,Zmlyc3Q=");
-    await act(async () => {
-      fireEvent.click(view.getByRole("button", { name: "Next image" }));
-      await Promise.resolve();
-    });
+    const next = () =>
+      act(async () => {
+        fireEvent.click(within(dialog).getByRole("button", { name: "Next image" }));
+        await Promise.resolve();
+      });
+    // The message was sent with three images, so its viewer counts three.
+    await next();
+    expect(within(dialog).getByText("Image 2 of 3")).toBeDefined();
+    expect(await within(dialog).findByText("Image unavailable")).toBeDefined();
+    expect(within(dialog).queryByRole("button", { name: "Edit image" })).toBeNull();
+    await next();
     await waitFor(() => {
-      expect(dialog.querySelector("img")?.getAttribute("src")).toBe(
+      expect(within(dialog).getByRole("img", { name: "User attachment" }).getAttribute("src")).toBe(
         "data:image/png;base64,bGFzdA==",
       );
     });
-    expect(view.queryByRole("button", { name: "Next image" })).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: "Next image" })).toBeNull();
     expect(view.queryByRole("button", { name: "Retry image" })).toBeNull();
-    expect(imageReads(invoke)).toHaveLength(3);
+    // Each picture was read once; only the missing one is asked for again.
+    expect(
+      imageReads(invoke).filter(
+        ([, input]) => (input as { path: string }).path !== "/images/missing.png",
+      ),
+    ).toHaveLength(2);
   });
 
   test("opens a loaded local image from the same bytes after its source disappears", async () => {

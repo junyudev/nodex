@@ -80,6 +80,7 @@ import { cn } from "@/lib/utils";
 import { getFileManagerRevealMessage } from "../../../shared/file-link-openers";
 import { workspaceFileBinaryQueryOptions } from "@/lib/query-options";
 
+import { ImageSequenceThumbnail } from "@/features/user-attachment-image-editor/view/image-filmstrip";
 import { ImagePreviewDialog } from "@/features/user-attachment-image-editor/view/image-preview-dialog";
 
 interface PreviewEntry {
@@ -171,6 +172,7 @@ export function ConversationMediaProvider({
   readonly source: ContentImageScope | null;
   readonly children: ReactNode;
 }) {
+  const intl = useIntl();
   const [collection] = useState(createImageCollection);
   const entries = useSyncExternalStore(collection.subscribe, collection.read);
   const [preview, setPreview] = useState<ImagePreview | null>(null);
@@ -189,10 +191,15 @@ export function ConversationMediaProvider({
   const index = preview ? images.findIndex((image) => image.id === preview.id) : -1;
   const active = index < 0 ? null : images[index];
   const selected = preview ? entries.find((entry) => entry.image.id === preview.id) : null;
+  const unnamed = intl.formatMessage({
+    id: "components.conversationMedia.image",
+    defaultMessage: "Image",
+  });
   const isPreviewCurrent = () =>
     Boolean(preview?.isCurrent() && selected?.element.isConnected && selected.isCurrent());
-  const navigate = (image: EditableImageDescriptor) => {
-    if (preview?.isCurrent()) setPreview({ ...preview, id: image.id });
+  const navigate = (to: number) => {
+    const image = images[to];
+    if (image && preview?.isCurrent()) setPreview({ ...preview, id: image.id });
   };
   return (
     <MediaContext value={context}>
@@ -232,9 +239,14 @@ export function ConversationMediaProvider({
           downloadSrc={active.downloadSrc ?? active.src}
           downloadFileName={conversationMediaFilename(active.attachmentSrc)}
           alt={active.alt}
+          title={active.alt || undefined}
           isCurrent={isPreviewCurrent}
-          onPreviousImage={index > 0 ? () => navigate(images[index - 1]!) : undefined}
-          onNextImage={index < images.length - 1 ? () => navigate(images[index + 1]!) : undefined}
+          sequence={{
+            images: images.map(({ id, alt }) => ({ id, name: alt || unnamed })),
+            index,
+            onSelect: navigate,
+            renderThumbnail: (at) => <ImageSequenceThumbnail src={images[at]!.src} />,
+          }}
           finalFocus={() => {
             if (preview.isCurrent() && preview.trigger.isConnected) preview.trigger.focus();
             return false;

@@ -19,6 +19,11 @@ export interface ComposerImageAttachmentThumbnailProps {
   readonly onRemove: (id: string) => void;
 }
 
+/** What an attachment's thumbnail shows, wherever its bytes are. */
+export function composerImageDisplaySource({ src }: Pick<ComposerImageAttachment, "src">): string {
+  return resolveImageDisplaySource(src, { allowLocalPath: true }) ?? src;
+}
+
 function stopRemoveEvent(
   event: MouseEvent<HTMLButtonElement> | PointerEvent<HTMLButtonElement>,
 ): void {
@@ -49,10 +54,7 @@ export function ComposerImageAttachmentThumbnail({
     attachment.uploadProgress === undefined
       ? undefined
       : Math.min(100, Math.max(0, attachment.uploadProgress));
-  const displaySrc =
-    resolveImageDisplaySource(attachment.src, {
-      allowLocalPath: true,
-    }) ?? attachment.src;
+  const displaySrc = composerImageDisplaySource(attachment);
 
   return (
     <div

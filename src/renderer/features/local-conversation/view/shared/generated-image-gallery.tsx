@@ -14,6 +14,7 @@ import {
   GeneratedImagePlaceholder,
   getGeneratedImageLiveCollectionSnapshot,
   ImagePreviewDialog,
+  type ImageSequence,
   replaceGeneratedImageCanonicalGroups,
   replaceGeneratedImageLiveGroup,
   subscribeGeneratedImageLiveCollections,
@@ -35,8 +36,8 @@ import { cn } from "../../../../lib/utils";
 import type { ThreadGeneratedImageGalleryItemModel } from "../../thread-stage-types";
 import { CodexTranscriptReadOwnerContext } from "../../normalized-transcript-hooks";
 import { calculateGeneratedImageGalleryLayout } from "../../projection/generated-image-gallery-layout";
+import { ContentImageThumbnail } from "./content-image-viewer";
 
-const EMPTY_IMAGE_SRC = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
 const MAX_IMAGE_REFETCHES = 2;
 
 function GalleryControls({
@@ -225,19 +226,17 @@ function GeneratedImagePreview({
   availableImageCount,
   image,
   imageNumber,
-  onNextImage,
   onOpenChange,
   finalFocus,
-  onPreviousImage,
+  sequence,
   onEditImage,
 }: {
   availableImageCount: number;
   image: ThreadGeneratedImageGalleryItemModel;
   imageNumber: number;
-  onNextImage?: () => void;
   onOpenChange: (open: boolean) => void;
   finalFocus?: ComponentProps<typeof ImagePreviewDialog>["finalFocus"];
-  onPreviousImage?: () => void;
+  sequence: ImageSequence;
   onEditImage?: () => void;
 }) {
   const intl = useIntl();
@@ -254,8 +253,10 @@ function GeneratedImagePreview({
     <ImagePreviewDialog
       open
       onOpenChange={onOpenChange}
-      src={fullAsset.previewSrc ?? EMPTY_IMAGE_SRC}
-      downloadSrc={fullAsset.downloadSrc ?? EMPTY_IMAGE_SRC}
+      src={fullAsset.previewSrc ?? ""}
+      downloadSrc={fullAsset.downloadSrc ?? undefined}
+      loading={fullAsset.isLoading}
+      unavailable={fullAsset.isError}
       alt={alt}
       analytics={{
         availableImageCount,
@@ -263,8 +264,7 @@ function GeneratedImagePreview({
         imageSource: "generated",
       }}
       finalFocus={finalFocus}
-      onPreviousImage={onPreviousImage}
-      onNextImage={onNextImage}
+      sequence={sequence}
       onEditImage={onEditImage}
     />
   );
@@ -577,16 +577,14 @@ export function GeneratedImageGallery({
             return false;
           }}
           onOpenChange={handlePreviewOpenChange}
-          onPreviousImage={
-            previewIndex !== null && previewIndex > 0
-              ? () => setPreviewIndex(previewIndex - 1)
-              : undefined
-          }
-          onNextImage={
-            previewIndex !== null && previewIndex < images.length - 1
-              ? () => setPreviewIndex(previewIndex + 1)
-              : undefined
-          }
+          sequence={{
+            images: localEditorImages.map(({ id, alt }) => ({ id, name: alt })),
+            index: previewIndex ?? 0,
+            onSelect: setPreviewIndex,
+            renderThumbnail: (at) => (
+              <ContentImageThumbnail source={images[at]!.previewSrc ?? images[at]!.src ?? ""} />
+            ),
+          }}
           onEditImage={() => openEditor(previewIndex ?? 0, "lightbox_edit_button")}
         />
       ) : null}

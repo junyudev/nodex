@@ -6,7 +6,10 @@ import { PropertyEmptyValue } from "@/components/database/property-empty-value";
 import { DATABASE_PAGE_PROPERTY_BORDERLESS_VALUE_CLASS_NAME } from "@/components/database/property-value-chip";
 import { toast } from "@/components/ui/toast";
 import { FileReadBoundary } from "@/components/board/editor/file-runtime";
-import { PageFileImagePreview } from "@/features/page-files/page-file-image-preview";
+import {
+  PageFileImagePreview,
+  PageFileImageThumbnail,
+} from "@/features/page-files/page-file-image-preview";
 import { pageFilePreviewsInPlace, resolvePageFileViewKind } from "@/lib/page-file-view-kind";
 import type { LibraryPageFileItem } from "../../../../shared/library-files";
 import { createUuidV7 } from "../../../../shared/uuid-v7";
@@ -257,15 +260,6 @@ export function PageFilesRow({ baseFiles, controller, hidden = false }: PageFile
       ? images.findIndex((item) => item.file.file_id === imagePreview.fileId)
       : -1;
   const previewed = images[previewedIndex];
-  const previewNeighbor = (step: 1 | -1): (() => void) | undefined => {
-    const neighbor = images[previewedIndex + step];
-    return neighbor
-      ? () => {
-          markOpened(neighbor.file.file_id);
-          setImagePreview({ pageId, fileId: neighbor.file.file_id });
-        }
-      : undefined;
-  };
 
   const hasFiles = inventory.total > 0;
   // Attachments are news the body does not show, so they open the tree; Files already in the
@@ -510,8 +504,16 @@ export function PageFilesRow({ baseFiles, controller, hidden = false }: PageFile
             fileId={previewed.file.file_id}
             name={fileTitle(previewed)}
             onClose={() => setImagePreview(null)}
-            onPrevious={previewNeighbor(-1)}
-            onNext={previewNeighbor(1)}
+            sequence={{
+              images: images.map((item) => ({ id: item.file.file_id, name: fileTitle(item) })),
+              index: previewedIndex,
+              onSelect: (at) => {
+                const fileId = images[at]!.file.file_id;
+                markOpened(fileId);
+                setImagePreview({ pageId, fileId });
+              },
+              renderThumbnail: (at) => <PageFileImageThumbnail fileId={images[at]!.file.file_id} />,
+            }}
             onOpenInTab={controller.openPageFile ? () => openFile(previewed, "durable") : undefined}
           />
         </FileReadBoundary>

@@ -39,6 +39,7 @@ import {
   ConversationImageScopeProvider,
   ConversationMarkdownSourceProvider,
 } from "./conversation-markdown-source";
+import { ContentImageViewerProvider } from "./shared/content-image-viewer";
 import { ComposerAppModelContextProvider } from "./composer/composer-app-model-context";
 import {
   InlineVisualizationFollowUpProvider,
@@ -280,34 +281,36 @@ function LocalConversationThreadBodyScopedRoot(props: LocalConversationThreadBod
               resolveHistoryImage={props.resolveHistoryImage}
               resolveRuntimeAttachment={props.resolveRuntimeAttachment}
             >
-              <ConversationToolOutputProvider threadId={props.nativeToolOutputThreadId ?? null}>
-                <ConversationRecoveryActionsProvider
-                  onContinueAfterFailure={props.actions.onContinueAfterFailure}
-                  onCompactAndRetry={props.actions.onCompactAndRetry}
-                  onManageFailedProvider={props.actions.onManageFailedProvider}
-                >
-                  <LocalConversationThreadBodyPresentation
-                    presentation={props.presentation}
-                    model={model}
+              <ContentImageViewerProvider>
+                <ConversationToolOutputProvider threadId={props.nativeToolOutputThreadId ?? null}>
+                  <ConversationRecoveryActionsProvider
+                    onContinueAfterFailure={props.actions.onContinueAfterFailure}
+                    onCompactAndRetry={props.actions.onCompactAndRetry}
+                    onManageFailedProvider={props.actions.onManageFailedProvider}
                   >
-                    {props.presentation !== "floating" && model.threadId ? (
-                      <AttachedLocalConversationThreadBody
-                        key={model.threadId}
-                        {...props}
-                        conversationId={model.threadId}
-                        resolveHistoryImage={props.resolveHistoryImage}
-                      />
-                    ) : (
-                      <LocalConversationThreadBodyLayout
-                        {...props}
-                        initialRestoreSnapshot={EMPTY_LOCAL_CONVERSATION_THREAD_RESTORE_SNAPSHOT}
-                        readRestoreSnapshot={readEmptyRestoreSnapshot}
-                        onRestoreSnapshotChange={ignoreRestoreSnapshotUpdate}
-                      />
-                    )}
-                  </LocalConversationThreadBodyPresentation>
-                </ConversationRecoveryActionsProvider>
-              </ConversationToolOutputProvider>
+                    <LocalConversationThreadBodyPresentation
+                      presentation={props.presentation}
+                      model={model}
+                    >
+                      {props.presentation !== "floating" && model.threadId ? (
+                        <AttachedLocalConversationThreadBody
+                          key={model.threadId}
+                          {...props}
+                          conversationId={model.threadId}
+                          resolveHistoryImage={props.resolveHistoryImage}
+                        />
+                      ) : (
+                        <LocalConversationThreadBodyLayout
+                          {...props}
+                          initialRestoreSnapshot={EMPTY_LOCAL_CONVERSATION_THREAD_RESTORE_SNAPSHOT}
+                          readRestoreSnapshot={readEmptyRestoreSnapshot}
+                          onRestoreSnapshotChange={ignoreRestoreSnapshotUpdate}
+                        />
+                      )}
+                    </LocalConversationThreadBodyPresentation>
+                  </ConversationRecoveryActionsProvider>
+                </ConversationToolOutputProvider>
+              </ContentImageViewerProvider>
             </ConversationImageScopeProvider>
           </HookFeedbackSettingsNavigationProvider>
         </ConversationMarkdownSourceProvider>

@@ -1,9 +1,9 @@
+import { useIntl } from "@/lib/i18n";
 import {
   createContext,
   useContext,
   useEffect,
-  useId,
-  useLayoutEffect,
+  useEffectEvent,
   useMemo,
   useRef,
   useState,
@@ -12,7 +12,10 @@ import {
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { showConversationImageMenu } from "@/components/conversation-media/conversation-image-menu";
-import { ImagePreviewDialog } from "@/features/user-attachment-image-editor";
+import {
+  ImagePreviewDialog,
+  ImageSequenceThumbnail,
+} from "@/features/user-attachment-image-editor";
 import {
   conversationMediaFilename,
   createImageDownloadFilename,
@@ -22,7 +25,6 @@ import {
   useContentImage,
   readOriginalImageOrCopy,
   useContentImageScope,
-  type ContentImage,
 } from "@/lib/content-image";
 import { classifyImageSource } from "../../../../../shared/image-source";
 
@@ -91,160 +93,164 @@ export function useContentImageMenu(
   };
 }
 
-/** One shown image as its viewer knows it, for as long as it shows these bytes. */
-interface ViewerImage {
-  readonly trigger: HTMLButtonElement;
-  readonly src: string;
-  readonly downloadSrc?: string;
-  readonly alt: string;
-  readonly isCurrent: () => boolean;
-  /** Where focus returns for an image its surface keeps out of sight. */
-  readonly returnFocusTo?: () => HTMLElement | null;
+/** An image of a sequence, small, read where its content lives. */
+export function ContentImageThumbnail({
+  source,
+  onRead,
+}: {
+  readonly source: string;
+  /** Lends the image's bytes out for as long as the thumbnail has them. */
+  readonly onRead?: (dataUrl: string | null) => void;
+}) {
+  const { dataUrl, previewSrc, isError } = useContentImage(source);
+  const report = useEffectEvent((read: string | null) => onRead?.(read));
+  useEffect(() => {
+    if (!dataUrl) return;
+    report(dataUrl);
+    return () => report(null);
+  }, [dataUrl]);
+  return <ImageSequenceThumbnail src={previewSrc} failed={isError} />;
 }
 
-interface ViewerGroup {
-  readonly register: (key: string, image: ViewerImage) => () => void;
-  readonly open: (key: string) => void;
+/** One image of a batch, as the surface that shows the batch has it. */
+export interface ViewerImage {
+  readonly source: string;
+  /** What the image is, such as its file's name. */
+  readonly name?: string;
+  /** The image's bytes, when the surface has read them; the viewer shows exactly those. */
+  readonly dataUrl?: string;
 }
 
-const ViewerGroupContext = createContext<ViewerGroup | null>(null);
+/** Where a surface shows an image, or what stands for it there; null when it does not. */
+type ElementForImage = (source: string) => HTMLElement | null;
 
-function inDocumentOrder(left: ViewerImage, right: ViewerImage): number {
-  return left.trigger.compareDocumentPosition(right.trigger) & Node.DOCUMENT_POSITION_FOLLOWING
-    ? -1
-    : 1;
+interface ContentImageViewer {
+  readonly open: (images: readonly ViewerImage[], index: number, surfaceId: string) => void;
+  readonly register: (surfaceId: string, elementFor: ElementForImage) => () => void;
 }
+
+interface ViewerSession {
+  /** The batch as it was when it opened: work that follows neither grows nor reorders it. */
+  readonly images: readonly ViewerImage[];
+  readonly index: number;
+  readonly surfaceId: string;
+  readonly conversationId: string | null;
+}
+
+const ContentImageViewerContext = createContext<ContentImageViewer | null>(null);
+
+/** The viewer of the chat around a surface; null where nothing provides one. */
+export const useContentImageViewer = () => useContext(ContentImageViewerContext);
 
 /**
- * One viewer for the images a surface shows together, such as one tool call's output: any of them
- * opens full size, and the viewer moves between the surface's loaded images in the order they
- * appear. Closing it returns focus to the image it last showed; an image that leaves or changes
- * while shown closes it.
+ * One image viewer for the batches a chat shows, such as the pictures of a step. It belongs to
+ * the chat rather than to the row an image was opened from, so it stays open when that row folds
+ * away, as when the Agent's turn settles. Closing it returns focus to the image it last showed,
+ * wherever the chat shows that image by then.
  */
-export function ContentImageViewer({ children }: { readonly children: ReactNode }) {
-  const [images, setImages] = useState<ReadonlyMap<string, ViewerImage>>(() => new Map());
-  const [openKey, setOpenKey] = useState<string | null>(null);
-  const group = useMemo<ViewerGroup>(
+export function ContentImageViewerProvider({ children }: { readonly children: ReactNode }) {
+  const { conversationId } = useContentImageScope();
+  const [session, setSession] = useState<ViewerSession | null>(null);
+  const surfaces = useRef(new Map<string, ElementForImage>());
+  const viewer = useMemo<ContentImageViewer>(
     () => ({
-      register: (key, image) => {
-        setImages((current) => new Map(current).set(key, image));
+      open: (images, index, surfaceId) => setSession({ images, index, surfaceId, conversationId }),
+      register: (surfaceId, elementFor) => {
+        const registered = surfaces.current;
+        registered.set(surfaceId, elementFor);
         return () => {
-          setOpenKey((current) => (current === key ? null : current));
-          setImages((current) => {
-            if (current.get(key) !== image) return current;
-            const next = new Map(current);
-            next.delete(key);
-            return next;
-          });
+          if (registered.get(surfaceId) === elementFor) registered.delete(surfaceId);
         };
       },
-      open: setOpenKey,
     }),
-    [],
+    [conversationId],
   );
-  const sequence =
-    openKey === null
-      ? []
-      : [...images]
-          .filter(([, image]) => image.trigger.isConnected)
-          .toSorted(([, left], [, right]) => inDocumentOrder(left, right));
-  const index = sequence.findIndex(([key]) => key === openKey);
-  const active = sequence[index]?.[1];
-  const previousKey = sequence[index - 1]?.[0];
-  const nextKey = sequence[index + 1]?.[0];
+  // A viewer never outlives the chat whose images it reads.
+  const shown = session?.conversationId === conversationId ? session : null;
 
   return (
-    <ViewerGroupContext value={group}>
+    <ContentImageViewerContext value={viewer}>
       {children}
-      {active ? (
-        <ImagePreviewDialog
-          open
-          onOpenChange={(open) => {
-            if (!open) setOpenKey(null);
+      {shown ? (
+        <ContentImageViewerDialog
+          images={shown.images}
+          index={shown.index}
+          onSelect={(index) => setSession({ ...shown, index })}
+          onClose={() => setSession(null)}
+          finalFocus={() => {
+            const { source } = shown.images[shown.index]!;
+            const opener = surfaces.current.get(shown.surfaceId);
+            for (const elementFor of [...(opener ? [opener] : []), ...surfaces.current.values()]) {
+              const element = elementFor(source);
+              if (element?.isConnected) return element;
+            }
+            return false;
           }}
-          src={active.src}
-          downloadSrc={active.downloadSrc}
-          alt={active.alt}
-          isCurrent={active.isCurrent}
-          onPreviousImage={previousKey ? () => setOpenKey(previousKey) : undefined}
-          onNextImage={nextKey ? () => setOpenKey(nextKey) : undefined}
-          finalFocus={() =>
-            active.returnFocusTo?.() ?? (active.trigger.isConnected ? active.trigger : false)
-          }
         />
       ) : null}
-    </ViewerGroupContext>
+    </ContentImageViewerContext>
   );
 }
 
-export interface ViewableContentImage {
-  /** The image's bytes, until they turn out not to be a picture. */
-  readonly src: string | null;
-  readonly isLoading: boolean;
-  /** The image could not be read, or read as something no picture decodes from. */
-  readonly isError: boolean;
-  /** Binds the image's button, which the viewer returns focus to. */
-  readonly bindTrigger: (element: HTMLButtonElement | null) => void;
-  /** Opens the image in its surface's viewer; absent until its bytes are read. */
-  readonly open: (() => void) | undefined;
-  readonly onContextMenu: (event: ReactMouseEvent<HTMLElement>) => void;
-  /** Reports that the shown bytes did not decode, which retires the image from its viewer. */
-  readonly onImageError: () => void;
-}
-
-function shownImage(asset: ContentImage, undecodable: string | null): string | null {
-  return asset.isError || asset.previewSrc === undecodable ? null : asset.previewSrc;
-}
-
-/**
- * An image read where its content lives, viewable in the `ContentImageViewer` around it, with the
- * image actions every chat image has. The viewer shows the same bytes the image already read.
- */
-export function useViewableContentImage(
-  source: string,
-  alt: string,
-  options: { readonly returnFocusTo?: () => HTMLElement | null } = {},
-): ViewableContentImage {
-  const group = useContext(ViewerGroupContext);
+function ContentImageViewerDialog({
+  images,
+  index,
+  onSelect,
+  onClose,
+  finalFocus,
+}: {
+  readonly images: readonly ViewerImage[];
+  readonly index: number;
+  readonly onSelect: (index: number) => void;
+  readonly onClose: () => void;
+  readonly finalFocus: () => HTMLElement | false;
+}) {
+  const intl = useIntl();
   const scope = useContentImageScope();
-  // A chat replaces its scope object on ordinary renders, as while its Agent works. The image
-  // stays in the viewer for as long as its button shows these bytes, and asks the scope it is in
-  // now whether its actions may still act.
-  const currentScope = useRef(scope);
-  useLayoutEffect(() => {
-    currentScope.current = scope;
-  }, [scope]);
-  const key = useId();
-  const asset = useContentImage(source);
-  const [undecodable, setUndecodable] = useState<string | null>(null);
-  const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
-  const src = shownImage(asset, undecodable);
-  const downloadSrc = asset.downloadSrc ?? undefined;
-  const { returnFocusTo } = options;
-  useEffect(() => {
-    if (!group || !trigger || !src) return;
-    let shown = true;
-    const release = group.register(key, {
-      trigger,
-      src,
-      downloadSrc,
-      alt,
-      isCurrent: () => shown && trigger.isConnected && currentScope.current.isCurrent(),
-      ...(returnFocusTo ? { returnFocusTo } : {}),
-    });
-    return () => {
-      shown = false;
-      release();
-    };
-  }, [alt, downloadSrc, group, key, returnFocusTo, src, trigger]);
-  const onContextMenu = useContentImageMenu(source, src, alt);
-  return {
-    src,
-    isLoading: asset.isLoading,
-    isError: asset.isError || (asset.previewSrc !== null && src === null),
-    bindTrigger: setTrigger,
-    open: group && src ? () => group.open(key) : undefined,
-    onContextMenu,
-    onImageError: () => setUndecodable(asset.previewSrc),
-  };
+  // Bytes the filmstrip has read, so moving to a thumbnail on screen shows its image at once.
+  const [reads, setReads] = useState<ReadonlyMap<number, string>>(() => new Map());
+  const sourceOf = (at: number) => images[at]!.dataUrl ?? images[at]!.source;
+  const image = images[index]!;
+  const asset = useContentImage(image.dataUrl ?? reads.get(index) ?? image.source);
+  // A tool's result picture has no file name; it is named for where it came from.
+  const unnamed = intl.formatMessage({
+    id: "conversation.stepImages.toolOutput",
+    defaultMessage: "Tool output",
+  });
+  return (
+    <ImagePreviewDialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+      src={asset.previewSrc ?? ""}
+      downloadSrc={asset.downloadSrc ?? undefined}
+      downloadFileName={image.name}
+      loading={asset.isLoading}
+      unavailable={asset.isError}
+      title={image.name}
+      alt={image.name ?? unnamed}
+      isCurrent={scope.isCurrent}
+      sequence={{
+        images: images.map(({ name }, at) => ({ id: String(at), name: name ?? unnamed })),
+        index,
+        onSelect,
+        renderThumbnail: (at) => (
+          <ContentImageThumbnail
+            source={sourceOf(at)}
+            onRead={(dataUrl) =>
+              setReads((current) => {
+                if ((current.get(at) ?? null) === dataUrl) return current;
+                const next = new Map(current);
+                if (dataUrl) next.set(at, dataUrl);
+                else next.delete(at);
+                return next;
+              })
+            }
+          />
+        ),
+      }}
+      finalFocus={finalFocus}
+    />
+  );
 }

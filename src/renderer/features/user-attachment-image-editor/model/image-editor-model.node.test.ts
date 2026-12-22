@@ -17,6 +17,7 @@ import {
   formatGeneratedImageGroupTime,
   isGeneratedImageTileEmphasized,
 } from "./generated-image-canvas-presentation";
+import { filmstripRange, filmstripScrollLeft, initialFilmstripRange } from "./image-filmstrip";
 import {
   IMAGE_ASPECT_RATIO_OPTIONS,
   IMAGE_REMOVE_BACKGROUND_PROMPT,
@@ -373,6 +374,29 @@ describe("image geometry", () => {
         windowZoom: 1.5,
       }),
     ).toEqual({ x: 474, y: 240 });
+  });
+});
+
+describe("image filmstrip", () => {
+  test("rests an image in the middle, except where the strip ends", () => {
+    // 40 images span 24 + 40 * 72 - 8 + 24 = 2920px, so a 720px strip stops at 2200px.
+    expect(filmstripScrollLeft(0, 40, 720)).toBe(0);
+    expect(filmstripScrollLeft(20, 40, 720)).toBe(24 + 20 * 72 + 32 - 360);
+    expect(filmstripScrollLeft(39, 40, 720)).toBe(2_200);
+    // A strip that fits never scrolls.
+    expect(filmstripScrollLeft(2, 3, 720)).toBe(0);
+  });
+
+  test("reads the images on screen and a few past each end, never the whole batch", () => {
+    expect(filmstripRange({ scrollLeft: 0, width: 720 }, 40)).toEqual({ start: 0, end: 16 });
+    expect(filmstripRange({ scrollLeft: 1_128, width: 720 }, 40)).toEqual({ start: 9, end: 32 });
+    expect(filmstripRange({ scrollLeft: 2_200, width: 720 }, 40)).toEqual({ start: 24, end: 40 });
+    expect(filmstripRange({ scrollLeft: 0, width: 720 }, 3)).toEqual({ start: 0, end: 3 });
+    // The opening image is among those read before the strip is measured.
+    const opening = initialFilmstripRange(150, 200);
+    expect(opening.start).toBeLessThan(150);
+    expect(opening.end).toBeGreaterThan(150);
+    expect(opening.end - opening.start).toBeLessThan(40);
   });
 });
 

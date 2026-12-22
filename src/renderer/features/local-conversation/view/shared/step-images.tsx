@@ -1,9 +1,14 @@
 import { useIntl } from "@/lib/i18n";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { ImageIcon } from "@/components/shared/icons";
 import { NodexTooltip } from "@/components/ui/tooltip";
+import { useContentImage } from "@/lib/content-image";
 import type { CodexStepImage, CodexUnavailableImage } from "@/lib/types";
-import { ContentImageViewer, useViewableContentImage } from "./content-image-viewer";
+import {
+  ContentImageViewerProvider,
+  useContentImageMenu,
+  useContentImageViewer,
+} from "./content-image-viewer";
 import { NO_UNAVAILABLE_IMAGES, UnavailableImageGlyph } from "./unavailable-image";
 
 /** Thumbnails a strip shows before the rest collapse into a count. */
@@ -18,85 +23,92 @@ const THUMBNAIL_FRAME_CLASS_NAME =
  * The pictures a step brought back for its Agent, small, right after the step's summary: whatever
  * the tool, a picture the Agent saw shows without opening the step. Hovering one gives a closer
  * look; any of them opens full size, and the viewer moves between all of the strip's pictures.
- * Past the first few, a count stands for the rest; they load once the strip is pointed at or
- * focused, and the count opens the first of them that reads.
+ * Past the first few, a count stands for the rest and opens the first of them; they are read only
+ * once the viewer reaches them.
  */
-export function StepImageStrip({
-  images,
-  unavailableImages = NO_UNAVAILABLE_IMAGES,
-}: {
+export function StepImageStrip(props: {
   readonly images: readonly CodexStepImage[];
   readonly unavailableImages?: readonly CodexUnavailableImage[];
 }) {
+  const viewer = useContentImageViewer();
+  if (props.images.length === 0 && !props.unavailableImages?.length) return null;
+  if (viewer) return <StepImages {...props} viewer={viewer} />;
+  // A step shown outside a chat brings its own viewer.
+  return (
+    <ContentImageViewerProvider>
+      <StepImageStrip {...props} />
+    </ContentImageViewerProvider>
+  );
+}
+
+function StepImages({
+  images,
+  unavailableImages = NO_UNAVAILABLE_IMAGES,
+  viewer,
+}: {
+  readonly images: readonly CodexStepImage[];
+  readonly unavailableImages?: readonly CodexUnavailableImage[];
+  readonly viewer: NonNullable<ReturnType<typeof useContentImageViewer>>;
+}) {
   const intl = useIntl();
-  const [engaged, setEngaged] = useState(false);
-  const countRef = useRef<HTMLButtonElement | null>(null);
-  // The overflow pictures that can open, by position, and whether the count waits for one.
-  const openers = useRef(new Map<number, () => void>());
-  const waitingToOpen = useRef(false);
-  if (images.length === 0 && unavailableImages.length === 0) return null;
+  const stripId = useId();
+  const stripRef = useRef<HTMLSpanElement | null>(null);
+  // Bytes the shown thumbnails read, by position, which the viewer then shows as they are.
+  const reads = useRef(new Map<number, string>());
   // A count stands for two or more pictures; one more picture simply shows.
   const counted = images.length > SHOWN_STEP_IMAGES + 1;
   const shown = counted ? images.slice(0, SHOWN_STEP_IMAGES) : images;
-  const overflow = counted ? images.slice(SHOWN_STEP_IMAGES) : NO_STEP_IMAGES;
-  const openFirstOverflow = () => {
-    const first = [...openers.current].toSorted(([left], [right]) => left - right)[0];
-    first?.[1]();
-    return first !== undefined;
-  };
-  const reportOpener = (index: number, open: (() => void) | undefined) => {
-    if (!open) {
-      openers.current.delete(index);
-      return;
-    }
-    openers.current.set(index, open);
-    if (waitingToOpen.current) {
-      waitingToOpen.current = false;
-      openFirstOverflow();
-    }
-  };
-  const returnFocusToCount = () => countRef.current;
+  const hiddenCount = images.length - shown.length;
+
+  const elementFor = useEffectEvent((source: string) => {
+    const at = images.findIndex((image) => image.source === source);
+    if (at < 0) return null;
+    // The picture's own button, else what stands for it, else the strip's nearest way back in.
+    const strip = stripRef.current;
+    return (
+      strip?.querySelector<HTMLElement>(`[data-step-image="${at}"]`) ??
+      strip?.querySelector<HTMLElement>("[data-step-image-count]") ??
+      strip?.querySelector<HTMLElement>("[data-step-image]") ??
+      null
+    );
+  });
+  useEffect(() => viewer.register(stripId, (source) => elementFor(source)), [viewer, stripId]);
+  const openAt = (index: number) =>
+    viewer.open(
+      images.map((image, at) => ({ ...image, dataUrl: reads.current.get(at) })),
+      index,
+      stripId,
+    );
+
   return (
-    <span
-      className="flex items-center gap-1"
-      data-step-images=""
-      onPointerEnter={() => setEngaged(true)}
-      onFocus={() => setEngaged(true)}
-    >
-      <ContentImageViewer>
-        {shown.map((image, index) => (
-          <StepImageThumbnail key={`${image.source}:${index}`} image={image} />
-        ))}
-        {engaged
-          ? overflow.map((image, index) => (
-              <OverflowStepImage
-                key={`${image.source}:${index}`}
-                image={image}
-                index={index}
-                returnFocusTo={returnFocusToCount}
-                onOpenable={reportOpener}
-              />
-            ))
-          : null}
-      </ContentImageViewer>
-      {overflow.length > 0 ? (
+    <span ref={stripRef} className="flex items-center gap-1" data-step-images="">
+      {shown.map((image, index) => (
+        <StepImageThumbnail
+          key={`${image.source}:${index}`}
+          image={image}
+          index={index}
+          onOpen={() => openAt(index)}
+          onRead={(dataUrl) => {
+            if (dataUrl) reads.current.set(index, dataUrl);
+            else reads.current.delete(index);
+          }}
+        />
+      ))}
+      {hiddenCount > 0 ? (
         <button
-          ref={countRef}
           type="button"
+          data-step-image-count=""
           className={`${THUMBNAIL_FRAME_CLASS_NAME} cursor-interaction px-1 text-[11px] leading-none text-token-description-foreground tabular-nums ring-[0.5px] ring-token-border ring-inset hover:text-token-foreground hover:ring-token-border-heavy focus-visible:ring-1 focus-visible:ring-token-focus-border focus-visible:outline-none`}
           aria-label={intl.formatMessage(
             {
               id: "conversation.stepImages.more",
               defaultMessage: "{count, plural, one {# more image} other {# more images}}",
             },
-            { count: overflow.length },
+            { count: hiddenCount },
           )}
-          onClick={() => {
-            setEngaged(true);
-            waitingToOpen.current = !openFirstOverflow();
-          }}
+          onClick={() => openAt(SHOWN_STEP_IMAGES)}
         >
-          +{overflow.length}
+          +{hiddenCount}
         </button>
       ) : null}
       {unavailableImages.map((image, index) => (
@@ -106,42 +118,32 @@ export function StepImageStrip({
   );
 }
 
-function useStepImageAlt(image: CodexStepImage): string {
-  const intl = useIntl();
-  // A tool's result picture has no file name; it is named for where it came from.
-  return (
-    image.name ??
-    intl.formatMessage({ id: "conversation.stepImages.toolOutput", defaultMessage: "Tool output" })
-  );
-}
-
-/** A picture past the shown ones, reached through the viewer or the count that stands for it. */
-function OverflowStepImage({
+function StepImageThumbnail({
   image,
   index,
-  returnFocusTo,
-  onOpenable,
+  onOpen,
+  onRead,
 }: {
   readonly image: CodexStepImage;
   readonly index: number;
-  readonly returnFocusTo: () => HTMLElement | null;
-  readonly onOpenable: (index: number, open: (() => void) | undefined) => void;
+  readonly onOpen: () => void;
+  readonly onRead: (dataUrl: string | null) => void;
 }) {
-  const { bindTrigger, open } = useViewableContentImage(image.source, useStepImageAlt(image), {
-    returnFocusTo,
-  });
-  useEffect(() => {
-    onOpenable(index, open);
-    return () => onOpenable(index, undefined);
-  }, [index, onOpenable, open]);
-  return <button ref={bindTrigger} type="button" hidden tabIndex={-1} aria-hidden="true" />;
-}
-
-function StepImageThumbnail({ image }: { readonly image: CodexStepImage }) {
   const intl = useIntl();
-  const alt = useStepImageAlt(image);
-  const { src, isLoading, isError, bindTrigger, open, onContextMenu, onImageError } =
-    useViewableContentImage(image.source, alt);
+  // A tool's result picture has no file name; it is named for where it came from.
+  const alt =
+    image.name ??
+    intl.formatMessage({ id: "conversation.stepImages.toolOutput", defaultMessage: "Tool output" });
+  const { dataUrl, previewSrc, isLoading, isError } = useContentImage(image.source);
+  const [undecodable, setUndecodable] = useState<string | null>(null);
+  const src = isError || previewSrc === undecodable ? null : previewSrc;
+  const onContextMenu = useContentImageMenu(image.source, src, alt);
+  const report = useEffectEvent(onRead);
+  useEffect(() => {
+    if (!dataUrl) return;
+    report(dataUrl);
+    return () => report(null);
+  }, [dataUrl]);
 
   if (isLoading)
     return (
@@ -154,7 +156,7 @@ function StepImageThumbnail({ image }: { readonly image: CodexStepImage }) {
         className={`${THUMBNAIL_FRAME_CLASS_NAME} w-7 bg-token-foreground/5`}
       />
     );
-  if (isError || !src)
+  if (!src)
     return (
       <span
         role="img"
@@ -183,8 +185,8 @@ function StepImageThumbnail({ image }: { readonly image: CodexStepImage }) {
       }
     >
       <button
-        ref={bindTrigger}
         type="button"
+        data-step-image={index}
         aria-label={
           image.name
             ? intl.formatMessage(
@@ -197,7 +199,7 @@ function StepImageThumbnail({ image }: { readonly image: CodexStepImage }) {
               })
         }
         className="group/step-image relative block h-5 shrink-0 cursor-zoom-in overflow-hidden rounded-[3px] focus-visible:ring-1 focus-visible:ring-token-focus-border focus-visible:outline-none"
-        onClick={open}
+        onClick={onOpen}
         onContextMenu={onContextMenu}
       >
         <img
@@ -205,7 +207,7 @@ function StepImageThumbnail({ image }: { readonly image: CodexStepImage }) {
           alt={alt}
           className="block h-full w-auto max-w-9 min-w-5 object-cover"
           draggable={false}
-          onError={onImageError}
+          onError={() => setUndecodable(previewSrc)}
         />
         <span className="pointer-events-none absolute inset-0 rounded-[3px] ring-[0.5px] ring-token-border ring-inset group-hover/step-image:ring-token-border-heavy" />
       </button>

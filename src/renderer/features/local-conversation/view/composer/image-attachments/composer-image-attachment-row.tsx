@@ -1,7 +1,10 @@
 import { getIntl } from "@/lib/i18n";
 import { useState, type ReactNode } from "react";
 import { ComposerAttachmentStrip } from "@/components/composer/composer-attachments";
-import { ImagePreviewDialog } from "@/features/user-attachment-image-editor";
+import {
+  ImagePreviewDialog,
+  ImageSequenceThumbnail,
+} from "@/features/user-attachment-image-editor";
 import {
   openUserAttachmentImagePreview,
   type ImageEditComposerTarget,
@@ -12,7 +15,10 @@ import {
   resolveComposerImageAttachmentSize,
   type ComposerImageAttachment,
 } from "./composer-image-attachment-model";
-import { ComposerImageAttachmentThumbnail } from "./composer-image-attachment-thumbnail";
+import {
+  ComposerImageAttachmentThumbnail,
+  composerImageDisplaySource,
+} from "./composer-image-attachment-thumbnail";
 
 export interface ComposerImageAttachmentRowProps {
   readonly attachments: readonly ComposerImageAttachment[];
@@ -95,10 +101,6 @@ export function ComposerImageAttachmentRow({
   } | null>(null);
   const index = preview ? attachments.findIndex((attachment) => attachment.id === preview.id) : -1;
   const previewed = attachments[index];
-  const showAt = (next: number) => {
-    const attachment = attachments[next];
-    return preview && attachment ? () => setPreview({ ...preview, id: attachment.id }) : undefined;
-  };
 
   return (
     <>
@@ -140,8 +142,15 @@ export function ComposerImageAttachmentRow({
             entrypoint: "image_click",
             imageSource: "uploaded",
           }}
-          onPreviousImage={showAt(index - 1)}
-          onNextImage={showAt(index + 1)}
+          title={previewed.filename}
+          sequence={{
+            images: attachments.map(({ id, filename }) => ({ id, name: filename })),
+            index,
+            onSelect: (at) => setPreview({ ...preview, id: attachments[at]!.id }),
+            renderThumbnail: (at) => (
+              <ImageSequenceThumbnail src={composerImageDisplaySource(attachments[at]!)} />
+            ),
+          }}
           onEditImage={onEdit ? () => onEdit(previewed) : undefined}
         />
       ) : null}

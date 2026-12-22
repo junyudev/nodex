@@ -7,6 +7,7 @@ import { installMotionPreferenceForTest, installWindowApi } from "@/test/browser
 import { createTestQueryClient, TestQueryProvider } from "@/test/query";
 import { applyRendererThemeForTest, installRendererThemeFixture } from "@/test/renderer-theme";
 import { ContentImageScopeProvider, THIS_COMPUTER_IMAGE_SCOPE } from "@/lib/content-image";
+import { ContentImageViewerProvider } from "./content-image-viewer";
 import { ImageViewSurface } from "./image-view-surface";
 import type { ReactNode } from "react";
 import { ActivitySpinnerIcon } from "@/components/shared/icons";
@@ -151,35 +152,33 @@ describe("image view surface", () => {
             expect(more.textContent).toBe("+2");
             expect(more.getBoundingClientRect().height).toBe(20);
             expect(view.queryByRole("button", { name: /retry/i })).toBeNull();
-            // Pictures behind the count wait until the strip is pointed at.
-            expect(readFile.mock.calls.map(([input]) => input.path)).toEqual(
-              imagePaths.slice(0, 3),
-            );
-            await act(async () => {
-              await userEvent.hover(more);
-            });
-            await waitFor(() => expect(readFile).toHaveBeenCalledTimes(imagePaths.length));
-            expect(readFile.mock.calls.map(([input]) => input)).toEqual(
-              imagePaths.map((path) => ({ hostId: "local", path })),
-            );
+            // Pictures behind the count wait until the viewer reaches them.
+            const readPaths = () => readFile.mock.calls.map(([input]) => input.path);
+            expect(readPaths()).toEqual(imagePaths.slice(0, 3));
 
-            // The viewer shows the bytes its thumbnails already read, through every picture.
-            await act(async () => {
-              await userEvent.unhover(more);
-            });
-            sourceExists = false;
-            const sources: string[] = [];
             await click(first!);
             const dialog = await view.findByRole("dialog", { name: "Image preview" });
             const shown = () => within(dialog).getByRole<HTMLImageElement>("img").src;
-            sources.push(shown());
-            for (let step = 0; step < 3; step += 1) {
+            const thumbnails = within(within(dialog).getByRole("group", { name: "Images" }));
+            expect(thumbnails.getAllByRole("button")).toHaveLength(imagePaths.length);
+            expect(shown()).toBe(firstImage.src);
+            await waitFor(() => expect(new Set(readPaths()).size).toBe(imagePaths.length));
+            await waitFor(() =>
+              expect(dialog.querySelectorAll("[data-image-filmstrip] img")).toHaveLength(4),
+            );
+
+            // The viewer shows the bytes the thumbnails already read, once the files are gone too;
+            // the one that could not be read keeps its place.
+            sourceExists = false;
+            await press("{ArrowRight}");
+            expect(await within(dialog).findByText("Image unavailable")).toBeTruthy();
+            expect(within(dialog).getByText("2 / 5")).toBeTruthy();
+            for (const index of [2, 3, 4]) {
               await press("{ArrowRight}");
-              await waitFor(() => expect(shown()).not.toBe(sources.at(-1)));
-              sources.push(shown());
+              await waitFor(() =>
+                expect(shown()).toBe(`data:image/svg+xml;base64,${solidPicture(index, 160, 90)}`),
+              );
             }
-            expect(sources[0]).toBe(firstImage.src);
-            expect(new Set(sources).size).toBe(4);
             expect(within(dialog).queryByRole("button", { name: "Next image" })).toBeNull();
             // Closing on a picture past the shown ones returns to the count that stands for it.
             await press("{Escape}");
@@ -187,7 +186,6 @@ describe("image view surface", () => {
               expect(view.queryByRole("dialog", { name: "Image preview" })).toBeNull();
               expect(document.activeElement).toBe(more);
             });
-            expect(readFile).toHaveBeenCalledTimes(imagePaths.length);
           } finally {
             releaseRead();
             view.unmount();
@@ -200,39 +198,125 @@ describe("image view surface", () => {
       }
     });
 
-    test("opens the first readable picture behind the count when the next one cannot be read", async () => {
-      const paths = ["/a.svg", "/b.svg", "/c.svg", "/gone.png", "/d.svg"];
-      const picture = (index: number) => solidPicture(index, 40, 30);
+    /** A chat whose steps show `batches` of pictures, one strip each, around its one viewer. */
+    function renderChat(readFile: (path: string) => Promise<WorkspaceFileBinaryReadResult>) {
       installWindowApi({
         invoke: async (channel: string, input: WorkspaceFileRequest) => {
           if (channel !== "read-file-binary") throw new Error(`Unexpected query: ${channel}`);
-          if (input.path === "/gone.png") throw new Error("ENOENT");
-          return { contentsBase64: picture(paths.indexOf(input.path)) };
+          return await readFile(input.path);
         },
         on: () => () => {},
       });
       const client = createTestQueryClient();
-      const view = render(
+      const scope = { ...THIS_COMPUTER_IMAGE_SCOPE, conversationId: "chat", hostId: "local" };
+      const chat = (batches: Readonly<Record<string, readonly string[]>>) => (
         <TestQueryProvider client={client}>
-          <ContentImageScopeProvider
-            scope={{ ...THIS_COMPUTER_IMAGE_SCOPE, conversationId: "count", hostId: "local" }}
-          >
-            <ImageViewSurface images={paths.map((source) => ({ source }))} />
+          <ContentImageScopeProvider scope={scope}>
+            <ContentImageViewerProvider>
+              {Object.entries(batches).map(([step, sources]) => (
+                <ImageViewSurface key={step} images={sources.map((source) => ({ source }))} />
+              ))}
+            </ContentImageViewerProvider>
           </ContentImageScopeProvider>
-        </TestQueryProvider>,
+        </TestQueryProvider>
       );
+      return { chat, client };
+    }
+
+    test("stays open while the step it was opened from folds away, then returns to where the picture shows", async () => {
+      const paths = ["/a.svg", "/b.svg", "/c.svg"];
+      const { chat, client } = renderChat(async (path) => ({
+        contentsBase64: solidPicture(paths.indexOf(path), 40, 30),
+      }));
+      const view = render(chat({ step: paths }));
       try {
-        // Activated before the pictures behind it have read, the count opens the first that does.
-        await click(view.getByRole("button", { name: "2 more images" }));
+        const buttons = await waitFor(() => {
+          const found = view.getAllByRole("button", { name: "Open tool output" });
+          expect(found).toHaveLength(3);
+          return found;
+        });
+        await click(buttons[0]!);
         const dialog = await view.findByRole("dialog", { name: "Image preview" });
+        await press("{ArrowRight}");
+        expect(within(dialog).getByText("2 / 3")).toBeTruthy();
+
+        // The turn settles: its steps fold into one row that shows all of their pictures.
+        await act(async () => {
+          view.rerender(chat({ folded: ["/earlier.svg", ...paths.slice(1)] }));
+          await Promise.resolve();
+        });
+        expect(view.getByRole("dialog", { name: "Image preview" })).toBe(dialog);
+        expect(within(dialog).getByText("2 / 3")).toBeTruthy();
         await waitFor(() =>
-          expect(within(dialog).getByRole<HTMLImageElement>("img").src).toBe(
-            `data:image/svg+xml;base64,${picture(4)}`,
-          ),
+          expect(document.querySelectorAll("[data-step-images] button")).toHaveLength(3),
         );
+        await press("{Escape}");
+        await waitFor(() => {
+          expect(view.queryByRole("dialog")).toBeNull();
+          expect(document.activeElement).toBe(
+            document.querySelectorAll("[data-step-images] button")[1],
+          );
+        });
       } finally {
         view.unmount();
         client.clear();
+      }
+    });
+
+    test("browses a large batch without reading all of it or leaving the picture on screen", async () => {
+      await page.viewport(900, 600);
+      const restoreMotion = installMotionPreferenceForTest(true);
+      const paths = Array.from({ length: 60 }, (_, index) => `/shot-${index}.svg`);
+      const reads = new Set<string>();
+      const deleted = new Set<string>();
+      const { chat, client } = renderChat(async (path) => {
+        if (deleted.has(path)) throw new Error("No such file");
+        reads.add(path);
+        return { contentsBase64: solidPicture(paths.indexOf(path), 320, 200) };
+      });
+      const view = render(chat({ step: paths }));
+      try {
+        // The count opens the first picture it stands for.
+        await click(await view.findByRole("button", { name: "57 more images" }));
+        const dialog = await view.findByRole("dialog", { name: "Image preview" });
+        expect(within(dialog).getByText("4 / 60")).toBeTruthy();
+        const strip = within(dialog).getByRole("group", { name: "Images" });
+        const centerOf = (element: Element) => {
+          const bounds = element.getBoundingClientRect();
+          return bounds.left + bounds.width / 2;
+        };
+        await waitFor(() => expect(strip.querySelectorAll("img").length).toBeGreaterThan(8));
+        expect(reads.size).toBeLessThan(30);
+        const picture = () =>
+          within(dialog).getByRole<HTMLImageElement>("img", { name: "Tool output" }).src;
+        const opened = picture();
+
+        // A wheel looks along the strip; the picture stays until another is chosen, though its
+        // file is gone and nothing else remembers it.
+        deleted.add("/shot-3.svg");
+        client.clear();
+        await act(async () => {
+          strip.dispatchEvent(
+            new WheelEvent("wheel", { deltaY: 1_440, bubbles: true, cancelable: true }),
+          );
+          await new Promise((resolve) => requestAnimationFrame(resolve));
+        });
+        expect(strip.scrollLeft).toBeGreaterThan(1_000);
+        expect(within(dialog).getByText("4 / 60")).toBeTruthy();
+        const chosen = within(strip).getByRole("button", { name: "Tool output, 25 of 60" });
+        await waitFor(() => expect(chosen.querySelector("img")).not.toBeNull());
+        expect(reads.has("/shot-59.svg")).toBe(false);
+        expect(picture()).toBe(opened);
+
+        await click(chosen);
+        expect(within(dialog).getByText("25 / 60")).toBeTruthy();
+        await waitFor(() => expect(Math.abs(centerOf(chosen) - centerOf(strip))).toBeLessThan(2));
+        // Thumbnails far behind give their bytes back.
+        await waitFor(() => expect(strip.querySelector("button:first-child img")).toBeNull());
+      } finally {
+        view.unmount();
+        client.clear();
+        restoreMotion();
       }
     });
   });

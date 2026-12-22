@@ -301,18 +301,48 @@ describe("image preview dialog", () => {
       expect(onOpenChange).toHaveBeenCalledWith(false);
     });
 
-    test("supports adjacent-image keyboard navigation", async () => {
-      const onPreviousImage = vi.fn();
-      const onNextImage = vi.fn();
-      renderPreview({ onPreviousImage, onNextImage });
+    test("moves through a sequence from the keyboard and stops at its ends", async () => {
+      const names = ["first.png", "second.png", "third.png"];
+      function SequencePreview() {
+        const [index, setIndex] = useState(1);
+        return (
+          <TestQueryProvider>
+            <ImagePreviewDialog
+              open
+              onOpenChange={() => undefined}
+              src={`data:image/png;base64,${btoa(names[index]!)}`}
+              title={names[index]}
+              sequence={{
+                images: names.map((name) => ({ id: name, name })),
+                index,
+                onSelect: setIndex,
+                renderThumbnail: () => null,
+              }}
+            />
+          </TestQueryProvider>
+        );
+      }
+      const view = render(<SequencePreview />);
+      const press = (key: string) =>
+        act(async () => {
+          fireEvent.keyDown(document, { key });
+        });
+      const position = () => view.getByText(/^Image \d of 3$/u).textContent;
+      const shown = () => view.container.ownerDocument.querySelector("[aria-current='true']");
 
-      await act(async () => {
-        fireEvent.keyDown(document, { key: "ArrowLeft" });
-        fireEvent.keyDown(document, { key: "ArrowRight" });
-      });
-
-      expect(onPreviousImage).toHaveBeenCalledOnce();
-      expect(onNextImage).toHaveBeenCalledOnce();
+      expect(position()).toBe("Image 2 of 3");
+      for (const [key, at] of [
+        ["ArrowRight", 3],
+        ["ArrowRight", 3],
+        ["Home", 1],
+        ["ArrowLeft", 1],
+        ["End", 3],
+        ["ArrowLeft", 2],
+      ] as const) {
+        await press(key);
+        expect(position()).toBe(`Image ${at} of 3`);
+        expect(shown()?.getAttribute("aria-label")).toBe(`${names[at - 1]}, ${at} of 3`);
+      }
     });
 
     test("downloads data URLs through an object URL", async () => {

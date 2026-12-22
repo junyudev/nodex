@@ -1,4 +1,4 @@
-import { getIntl, useIntl } from "@/lib/i18n";
+import { getIntl, useIntl, type IntlShape } from "@/lib/i18n";
 import {
   createContext,
   useCallback,
@@ -33,13 +33,13 @@ import type {
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-import { ImagePreviewDialog } from "@/features/user-attachment-image-editor";
+import { ImagePreviewDialog, type ImageSequence } from "@/features/user-attachment-image-editor";
 import { ComposerAttachmentStrip } from "@/components/composer/composer-attachments";
 
 import { ComposerImageAttachmentThumbnail } from "../composer/image-attachments/composer-image-attachment-thumbnail";
 import { resolveComposerImageAttachmentSize } from "../composer/image-attachments/composer-image-attachment-model";
 import { NO_UNAVAILABLE_IMAGES, UnavailableImageChip } from "./unavailable-image";
-import { useContentImageMenu } from "./content-image-viewer";
+import { ContentImageThumbnail, useContentImageMenu } from "./content-image-viewer";
 
 export function ImageLoadingTile({ label, inline }: { label: string; inline?: boolean }) {
   const Tile = inline ? "span" : "div";
@@ -231,22 +231,20 @@ export function ConversationImageThumbnail({
   );
 }
 
-interface ResolvedUserImagePreview {
-  attachmentId: string;
-  attachmentSource: string;
-  originalSource?: string;
-  downloadSrc?: string;
-  src: string;
+/** A message image's bytes as its thumbnail read them, which the viewer shows as they are. */
+interface UserImageRead {
+  readonly src: string;
+  readonly downloadSrc?: string;
 }
 
-type RegisterResolvedImagePreview = (preview: ResolvedUserImagePreview) => () => void;
+type RegisterUserImageRead = (attachmentId: string, read: UserImageRead) => () => void;
 
 interface UserMessageImages {
   /** The message's images in the order the Agent numbered them. */
   readonly images: readonly CodexUserImageAttachment[];
   /** Whether the placeholders in the message's text number exactly these images. */
   readonly numbersImages: boolean;
-  readonly register: RegisterResolvedImagePreview;
+  readonly register: RegisterUserImageRead;
   readonly open: (attachmentId: string, trigger: HTMLElement) => void;
 }
 
@@ -266,20 +264,21 @@ function useUserImageMenu(attachment: CodexUserImageAttachment, url: string | nu
 
 /** Opens the message image for editing, using its original when available. */
 async function editUserImage(input: {
-  readonly image: ResolvedUserImagePreview;
+  readonly attachment: CodexUserImageAttachment;
+  readonly image: UserImageRead;
   readonly alt: string;
   readonly readOriginal: (() => Promise<string>) | undefined;
   readonly scope: ReturnType<typeof useContentImageScope>;
   readonly unavailable: () => string;
 }): Promise<void> {
-  const { image, alt, readOriginal, scope } = input;
+  const { attachment, image, alt, readOriginal, scope } = input;
   try {
     const source = readOriginal ? await readOriginal() : image.src;
     if (!scope.isCurrent()) return;
     await openUserAttachmentImagePreview({
       alt,
-      attachmentId: image.attachmentId,
-      attachmentSrc: image.attachmentSource,
+      attachmentId: attachment.id,
+      attachmentSrc: attachment.source,
       composerTarget: scope.composerTarget ?? undefined,
       downloadSrc: readOriginal ? source : (image.downloadSrc ?? source),
       entrypoint: "lightbox_edit_button",
@@ -304,23 +303,8 @@ function useUserMessageImage(attachment: CodexUserImageAttachment) {
 
   useEffect(() => {
     if (isError || isLoading || !src) return;
-    return register({
-      attachmentId: attachment.id,
-      attachmentSource: attachment.source,
-      originalSource: attachment.originalSource,
-      downloadSrc: downloadSrc ?? undefined,
-      src,
-    });
-  }, [
-    attachment.id,
-    attachment.originalSource,
-    attachment.source,
-    downloadSrc,
-    isError,
-    isLoading,
-    register,
-    src,
-  ]);
+    return register(attachment.id, { src, downloadSrc: downloadSrc ?? undefined });
+  }, [attachment.id, downloadSrc, isError, isLoading, register, src]);
 
   return { gallery, src, isLoading, isError };
 }
@@ -421,6 +405,20 @@ function UserFileAttachmentChip({
   );
 }
 
+/** What a message image is called: its caption, or its place among the message's images. */
+function userImageName(image: CodexUserImageAttachment, index: number, intl: IntlShape): string {
+  return (
+    image.caption ||
+    intl.formatMessage(
+      {
+        id: "conversation.userMessageAttachments.numberedImage",
+        defaultMessage: "Image #{number}",
+      },
+      { number: index + 1 },
+    )
+  );
+}
+
 function EditableUserImage({
   attachment,
   name,
@@ -467,16 +465,7 @@ export function UserMessageEditImageRow({
         <EditableUserImage
           key={image.id}
           attachment={image}
-          name={
-            image.caption ||
-            intl.formatMessage(
-              {
-                id: "conversation.userMessageAttachments.numberedImage",
-                defaultMessage: "Image #{number}",
-              },
-              { number: index + 1 },
-            )
-          }
+          name={userImageName(image, index, intl)}
           onRemove={onRemove}
         />
       ))}
@@ -485,48 +474,58 @@ export function UserMessageEditImageRow({
 }
 
 function UserMessageImagePreview({
-  image,
-  imageCount,
+  attachment,
+  read,
   trigger,
   onClose,
-  onPreviousImage,
-  onNextImage,
+  sequence,
   rewriting,
 }: {
-  image: ResolvedUserImagePreview;
-  imageCount: number;
+  attachment: CodexUserImageAttachment;
+  /** The image as the message has read it, unless it is still loading or cannot be read. */
+  read: UserImageRead | undefined;
   trigger: HTMLElement;
   onClose: () => void;
-  onPreviousImage?: () => void;
-  onNextImage?: () => void;
+  sequence: ImageSequence;
   rewriting: boolean;
 }) {
   const intl = useIntl();
   const scope = useContentImageScope();
   const client = useQueryClient();
-  const { originalSource } = image;
+  const asset = useContentImage(read?.src ?? attachment.source);
+  const image: UserImageRead | null =
+    read ??
+    (asset.previewSrc
+      ? { src: asset.previewSrc, downloadSrc: asset.downloadSrc ?? undefined }
+      : null);
+  const { originalSource } = attachment;
   const original = useContentImage(originalSource ?? "");
-  const readOriginal = originalSource
-    ? async () =>
-        original.dataUrl ??
-        readOriginalImageOrCopy(client, originalSource, scope, image.downloadSrc ?? image.src)
-    : undefined;
+  const readOriginal =
+    originalSource && image
+      ? async () =>
+          original.dataUrl ??
+          readOriginalImageOrCopy(client, originalSource, scope, image.downloadSrc ?? image.src)
+      : undefined;
   const alt = intl.formatMessage({
     id: "conversation.userMessageAttachments.userAttachment",
     defaultMessage: "User attachment",
   });
-  const edit = () =>
-    editUserImage({
-      image,
-      alt,
-      readOriginal,
-      scope,
-      unavailable: () =>
-        intl.formatMessage({
-          id: "imageEditor.imagePreviewDialog.unavailable",
-          defaultMessage: "Image unavailable",
-        }),
-    });
+  const edit =
+    rewriting || !image
+      ? undefined
+      : () =>
+          editUserImage({
+            attachment,
+            image,
+            alt,
+            readOriginal,
+            scope,
+            unavailable: () =>
+              intl.formatMessage({
+                id: "imageEditor.imagePreviewDialog.unavailable",
+                defaultMessage: "Image unavailable",
+              }),
+          });
   return (
     <ImagePreviewDialog
       open
@@ -537,20 +536,22 @@ function UserMessageImagePreview({
         trigger.focus();
         return false;
       }}
-      src={image.src}
-      originalSrc={original.previewSrc ?? undefined}
-      downloadSrc={originalSource ? undefined : image.downloadSrc}
+      src={image?.src ?? ""}
+      loading={!image && asset.isLoading}
+      unavailable={!image && asset.isError}
+      originalSrc={image ? (original.previewSrc ?? undefined) : undefined}
+      downloadSrc={originalSource ? undefined : image?.downloadSrc}
       materializeDownload={readOriginal}
       isCurrent={scope.isCurrent}
       alt={alt}
+      title={attachment.caption || undefined}
       analytics={{
-        availableImageCount: imageCount,
+        availableImageCount: sequence.images.length,
         entrypoint: "image_click",
         imageSource: "uploaded",
       }}
-      onPreviousImage={onPreviousImage}
-      onNextImage={onNextImage}
-      onEditImage={rewriting ? undefined : edit}
+      sequence={sequence}
+      onEditImage={edit}
     />
   );
 }
@@ -572,26 +573,20 @@ export function UserMessageImageGallery({
   rewriting?: boolean;
   children: ReactNode;
 }) {
-  const [resolvedImages, setResolvedImages] = useState<
-    ReadonlyMap<string, ResolvedUserImagePreview>
-  >(() => new Map());
+  const intl = useIntl();
+  const [reads, setReads] = useState<ReadonlyMap<string, UserImageRead>>(() => new Map());
   const [activePreview, setActivePreview] = useState<{
     attachmentId: string;
     trigger: HTMLElement;
   } | null>(null);
 
-  const register = useCallback<RegisterResolvedImagePreview>((preview) => {
-    setResolvedImages((current) => {
-      const next = new Map(current);
-      next.set(preview.attachmentId, preview);
-      return next;
-    });
-
+  const register = useCallback<RegisterUserImageRead>((attachmentId, read) => {
+    setReads((current) => new Map(current).set(attachmentId, read));
     return () => {
-      setResolvedImages((current) => {
-        if (current.get(preview.attachmentId) !== preview) return current;
+      setReads((current) => {
+        if (current.get(attachmentId) !== read) return current;
         const next = new Map(current);
-        next.delete(preview.attachmentId);
+        next.delete(attachmentId);
         return next;
       });
     };
@@ -615,37 +610,34 @@ export function UserMessageImageGallery({
     }),
     [images, numbersImages, register],
   );
-  const orderedImages = images.flatMap((attachment) => {
-    const image = resolvedImages.get(attachment.id);
-    return image ? [image] : [];
-  });
-  const activeImageIndex =
-    activePreview === null
-      ? -1
-      : orderedImages.findIndex((image) => image.attachmentId === activePreview.attachmentId);
-  const activeImage = activeImageIndex < 0 ? null : (orderedImages[activeImageIndex] ?? null);
-  const showImage = (index: number) => {
-    const next = orderedImages[index];
-    if (next)
-      setActivePreview((current) => current && { ...current, attachmentId: next.attachmentId });
-  };
+  const activeIndex = activePreview
+    ? images.findIndex((image) => image.id === activePreview.attachmentId)
+    : -1;
+  const active = images[activeIndex];
 
   return (
     <UserMessageImagesContext value={context}>
       {children}
-      {activeImage && activePreview ? (
+      {active && activePreview ? (
         <UserMessageImagePreview
-          image={activeImage}
-          imageCount={images.length}
+          attachment={active}
+          read={reads.get(active.id)}
           trigger={activePreview.trigger}
           rewriting={rewriting}
           onClose={() => setActivePreview(null)}
-          onPreviousImage={activeImageIndex > 0 ? () => showImage(activeImageIndex - 1) : undefined}
-          onNextImage={
-            activeImageIndex < orderedImages.length - 1
-              ? () => showImage(activeImageIndex + 1)
-              : undefined
-          }
+          sequence={{
+            images: images.map((image, at) => ({
+              id: image.id,
+              name: userImageName(image, at, intl),
+            })),
+            index: activeIndex,
+            onSelect: (at) => setActivePreview({ ...activePreview, attachmentId: images[at]!.id }),
+            renderThumbnail: (at) => (
+              <ContentImageThumbnail
+                source={reads.get(images[at]!.id)?.src ?? images[at]!.source}
+              />
+            ),
+          }}
         />
       ) : null}
     </UserMessageImagesContext>

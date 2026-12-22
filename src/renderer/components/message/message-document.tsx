@@ -12,7 +12,10 @@ import {
 } from "@/features/local-conversation/view/shared/user-message-attachments";
 import { UserMessageCollapse } from "@/features/local-conversation/view/shared/user-message-collapse";
 import { BriefText } from "./brief-text";
-import { ImagePreviewDialog } from "@/features/user-attachment-image-editor";
+import {
+  ImagePreviewDialog,
+  ImageSequenceThumbnail,
+} from "@/features/user-attachment-image-editor";
 import type { FileReadAuthority } from "@/lib/library-file-resources";
 import { useLibraryFileReadAuthority } from "@/lib/use-library-navigation";
 import { parseMessageText, splitMessageContent } from "../../../shared/message-content";
@@ -199,8 +202,7 @@ export function MessageImagePreview({
 }) {
   const intl = useIntl();
   const image = images[index]!;
-  const { url } = useMarkdownImage(String(image.props?.url ?? ""));
-  if (!url) return null;
+  const { url, failed } = useMarkdownImage(String(image.props?.url ?? ""));
   return (
     <ImagePreviewDialog
       open
@@ -211,10 +213,25 @@ export function MessageImagePreview({
         finalFocus?.focus();
         return false;
       }}
-      src={url}
+      src={url ?? ""}
+      loading={!url && !failed}
+      unavailable={failed}
       alt={getMessageImageAlt(image, intl)}
-      onPreviousImage={index > 0 ? () => onIndexChange(index - 1) : undefined}
-      onNextImage={index < images.length - 1 ? () => onIndexChange(index + 1) : undefined}
+      title={String(image.props?.caption || image.props?.name || "") || undefined}
+      sequence={{
+        images: images.map((each, at) => ({
+          id: String(at),
+          name: getMessageImageAlt(each, intl),
+        })),
+        index,
+        onSelect: onIndexChange,
+        renderThumbnail: (at) => <MessageImageThumbnail image={images[at]!} />,
+      }}
     />
   );
+}
+
+function MessageImageThumbnail({ image }: { readonly image: MarkdownBlock }) {
+  const { url, failed } = useMarkdownImage(String(image.props?.url ?? ""));
+  return <ImageSequenceThumbnail src={url} failed={failed} />;
 }

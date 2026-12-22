@@ -2,6 +2,7 @@ import { getIntl, useIntl } from "@/lib/i18n";
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useRef,
   useState,
   type MouseEvent,
@@ -34,7 +35,9 @@ import {
 } from "@/lib/content-image";
 
 import { computeFitZoomPercent, computeManualImageSize } from "../model/image-geometry";
+import { FILMSTRIP_MINIMUM_IMAGES } from "../model/image-filmstrip";
 import type { ImageSize } from "../model/types";
+import { ImageFilmstrip, type ImageSequence } from "./image-filmstrip";
 
 const ZOOM_RAMP = [
   25, 33, 50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300, 400, 500,
@@ -53,15 +56,15 @@ export interface ImagePreviewDialogProps {
   /** Saves the image the way its owner does, instead of downloading what is displayed. */
   onDownload?: () => void | Promise<void>;
   alt?: string;
-  /** Names the image above it, for a preview that moves between several. */
+  /** Names the image above it. */
   title?: string;
   /** The owner is still reading the image; `src` is not shown yet. */
   loading?: boolean;
   /** The owner could not read the image. */
   unavailable?: boolean;
   referrerPolicy?: React.ImgHTMLAttributes<HTMLImageElement>["referrerPolicy"];
-  onPreviousImage?: () => void;
-  onNextImage?: () => void;
+  /** The images shown together with this one, which the preview moves between. */
+  sequence?: ImageSequence;
   onEditImage?: () => void;
   /** Leaves the preview for a lasting view of the same image, such as its File tab. */
   openIn?: { readonly label: string; readonly open: () => void };
@@ -78,6 +81,15 @@ function nextZoom(currentZoom: number, direction: "in" | "out"): number {
     return ZOOM_RAMP.find((value) => value > currentZoom) ?? ZOOM_RAMP.at(-1) ?? currentZoom;
   }
   return [...ZOOM_RAMP].reverse().find((value) => value < currentZoom) ?? ZOOM_RAMP[0];
+}
+
+/** Where a key moves within a sequence, which ends at its ends; null for any other key. */
+function sequenceKeyTarget(key: string, index: number, count: number): number | null {
+  if (key === "ArrowLeft") return Math.max(index - 1, 0);
+  if (key === "ArrowRight") return Math.min(index + 1, count - 1);
+  if (key === "Home") return 0;
+  if (key === "End") return count - 1;
+  return null;
 }
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -136,8 +148,7 @@ export function ImagePreviewDialog({
   loading = false,
   unavailable = false,
   referrerPolicy = "no-referrer",
-  onPreviousImage,
-  onNextImage,
+  sequence,
   onEditImage,
   openIn,
   allowLocalPath = false,
@@ -180,7 +191,17 @@ export function ImagePreviewDialog({
   const showingOriginal =
     decodedOriginal?.preview === src && decodedOriginal.original === originalSrc;
   const displaySrc = showingOriginal ? originalSrc : (previewAsset.previewSrc ?? src);
-  const hasNavigation = onPreviousImage !== undefined || onNextImage !== undefined;
+  const imageCount = sequence?.images.length ?? 1;
+  const imageIndex = sequence?.index ?? 0;
+  const imageId = sequence?.images[imageIndex]?.id;
+  const hasNavigation = imageCount > 1;
+  const showImage = (index: number) => {
+    if (index !== imageIndex && index >= 0 && index < imageCount) sequence?.onSelect(index);
+  };
+  // Once the strip has made room for itself, a sequence that shrinks does not move the image.
+  const [hasFilmstrip, setHasFilmstrip] = useState(false);
+  if (!hasFilmstrip && imageCount >= FILMSTRIP_MINIMUM_IMAGES) setHasFilmstrip(true);
+  const canDownload = Boolean(onDownload || materializeDownload || downloadSrc);
   const fitLayoutZoom = computeFitZoomPercent({ naturalImageSize, viewportSize });
   const layoutZoom = manualLayoutZoom ?? fitLayoutZoom ?? 100;
   const imageSize = computeManualImageSize({ naturalImageSize, zoomPercent: layoutZoom });
@@ -210,9 +231,13 @@ export function ImagePreviewDialog({
     viewportSize !== null &&
     (imageSize.width > viewportSize.width || imageSize.height > viewportSize.height);
 
-  const [previousTarget, setPreviousTarget] = useState({ open, src });
-  if (previousTarget.open !== open || previousTarget.src !== src) {
-    setPreviousTarget({ open, src });
+  const [previousTarget, setPreviousTarget] = useState({ open, src, imageId });
+  if (
+    previousTarget.open !== open ||
+    previousTarget.src !== src ||
+    previousTarget.imageId !== imageId
+  ) {
+    setPreviousTarget({ open, src, imageId });
     if (open) {
       setManualLayoutZoom(null);
       setNaturalImageSize(null);
@@ -274,21 +299,22 @@ export function ImagePreviewDialog({
     return () => observer.disconnect();
   }, [viewportNode]);
 
+  const handleSequenceKey = useEffectEvent((event: KeyboardEvent): boolean => {
+    if (!hasNavigation) return false;
+    const target = sequenceKeyTarget(event.key, imageIndex, imageCount);
+    if (target === null) return false;
+    showImage(target);
+    return true;
+  });
+
   useEffect(() => {
     if (!open) return;
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || isEditableTarget(event.target)) return;
-      if (event.key === "ArrowLeft" && onPreviousImage) {
+      if (handleSequenceKey(event)) {
         event.preventDefault();
         event.stopPropagation();
-        onPreviousImage();
-        return;
-      }
-      if (event.key === "ArrowRight" && onNextImage) {
-        event.preventDefault();
-        event.stopPropagation();
-        onNextImage();
         return;
       }
       if (
@@ -322,15 +348,7 @@ export function ImagePreviewDialog({
 
     document.addEventListener("keydown", handleKeyDown, true);
     return () => document.removeEventListener("keydown", handleKeyDown, true);
-  }, [
-    closeOnSpace,
-    onNextImage,
-    onOpenChange,
-    onPreviousImage,
-    open,
-    showZoomControls,
-    changeZoom,
-  ]);
+  }, [closeOnSpace, onOpenChange, open, showZoomControls, changeZoom]);
 
   const handleDownload = () => {
     if (isDownloading || isCurrent?.() === false) return;
@@ -341,6 +359,18 @@ export function ImagePreviewDialog({
       downloadFileName,
       isCurrent,
       setIsDownloading,
+    );
+  };
+
+  const measureImage = (image: HTMLImageElement | null) => {
+    if (!image) return;
+    const { naturalHeight: height, naturalWidth: width } = image;
+    if (height <= 0 || width <= 0) return;
+    setNaturalImageSize((current) =>
+      // Keep the same fitted box, scroll position and zoom when its pixels are upgraded.
+      current && (showingOriginal || (current.height === height && current.width === width))
+        ? current
+        : { height, width },
     );
   };
 
@@ -426,9 +456,31 @@ export function ImagePreviewDialog({
           )}
           onClick={handleDismiss}
         >
-          {title ? (
-            <div className="pointer-events-none absolute top-(--window-content-actions-top,12px) left-1/2 z-10 flex h-10 max-w-[45%] -translate-x-1/2 items-center text-sm text-white/80">
-              <span className="truncate">{title}</span>
+          {title || hasNavigation ? (
+            <div
+              aria-live="polite"
+              className="pointer-events-none absolute top-(--window-content-actions-top,12px) left-1/2 z-10 flex h-10 max-w-[45%] -translate-x-1/2 items-center gap-2 text-sm text-white/80"
+            >
+              {title ? <span className="truncate">{title}</span> : null}
+              {hasNavigation ? (
+                <>
+                  <span
+                    aria-hidden="true"
+                    className={cn("shrink-0 tabular-nums", title && "text-white/50")}
+                  >
+                    {`${imageIndex + 1} / ${imageCount}`}
+                  </span>
+                  <span className="sr-only">
+                    {intl.formatMessage(
+                      {
+                        id: "imageEditor.imagePreviewDialog.position",
+                        defaultMessage: "Image {position} of {count}",
+                      },
+                      { position: imageIndex + 1, count: imageCount },
+                    )}
+                  </span>
+                </>
+              ) : null}
             </div>
           ) : null}
           <div className="absolute top-(--window-content-actions-top,12px) right-[60px] z-10 flex items-center gap-2">
@@ -470,7 +522,7 @@ export function ImagePreviewDialog({
                 id: "imageEditor.imagePreviewDialog.download",
                 defaultMessage: "Download image",
               })}
-              disabled={isDownloading}
+              disabled={isDownloading || !canDownload}
               onClick={() => void handleDownload()}
             >
               {isDownloading ? (
@@ -481,7 +533,7 @@ export function ImagePreviewDialog({
             </button>
           </div>
 
-          {onPreviousImage ? (
+          {imageIndex > 0 ? (
             <button
               type="button"
               className={cn(controlClassName, "absolute top-1/2 left-3 z-10 -translate-y-1/2")}
@@ -489,12 +541,12 @@ export function ImagePreviewDialog({
                 id: "imageEditor.imagePreviewDialog.previous",
                 defaultMessage: "Previous image",
               })}
-              onClick={onPreviousImage}
+              onClick={() => showImage(imageIndex - 1)}
             >
               <BrowserBackIcon className="icon-sm" />
             </button>
           ) : null}
-          {onNextImage ? (
+          {imageIndex < imageCount - 1 ? (
             <button
               type="button"
               className={cn(controlClassName, "absolute top-1/2 right-3 z-10 -translate-y-1/2")}
@@ -502,14 +554,14 @@ export function ImagePreviewDialog({
                 id: "imageEditor.imagePreviewDialog.next",
                 defaultMessage: "Next image",
               })}
-              onClick={onNextImage}
+              onClick={() => showImage(imageIndex + 1)}
             >
               <BrowserBackIcon className="icon-sm rotate-180" />
             </button>
           ) : null}
 
           <div
-            key={src}
+            key={`${imageId ?? ""}:${src}`}
             ref={setViewportNode}
             data-testid="image-preview-dismiss-area"
             className="flex min-h-0 w-full flex-1 items-start justify-start overflow-auto"
@@ -569,16 +621,9 @@ export function ImagePreviewDialog({
                       }
                 }
                 onError={() => setLoadFailed(true)}
-                onLoad={(event) => {
-                  const { naturalHeight, naturalWidth } = event.currentTarget;
-                  if (naturalHeight <= 0 || naturalWidth <= 0) return;
-                  // Keep the same fitted box, scroll position and zoom when its pixels are upgraded.
-                  setNaturalImageSize((current) =>
-                    showingOriginal && current
-                      ? current
-                      : { height: naturalHeight, width: naturalWidth },
-                  );
-                }}
+                // An image its thumbnail already decoded is complete before it first paints.
+                ref={measureImage}
+                onLoad={(event) => measureImage(event.currentTarget)}
                 onPointerDown={handlePanStart}
                 onPointerMove={handlePanMove}
                 onPointerUp={handlePanEnd}
@@ -588,8 +633,15 @@ export function ImagePreviewDialog({
             )}
           </div>
 
+          {/* Zoom keeps its place at the bottom edge, with or without a filmstrip above it. */}
+          {hasFilmstrip && sequence ? <ImageFilmstrip {...sequence} /> : null}
           {showZoomControls ? (
-            <div className="pointer-events-auto z-10 mt-5 flex items-center gap-1 rounded-full bg-token-editor-background/95 p-1 text-token-foreground shadow-md ring-1 ring-black/5 backdrop-blur-sm">
+            <div
+              className={cn(
+                "pointer-events-auto z-10 flex items-center gap-1 rounded-full bg-token-editor-background/95 p-1 text-token-foreground shadow-md ring-1 ring-black/5 backdrop-blur-sm",
+                hasFilmstrip ? "mt-3" : "mt-5",
+              )}
+            >
               <button
                 type="button"
                 className="flex size-9 cursor-interaction items-center justify-center rounded-full bg-token-foreground/10 focus:outline-none focus-visible:ring-1 focus-visible:ring-token-focus-border disabled:cursor-not-allowed disabled:opacity-50"
@@ -603,7 +655,7 @@ export function ImagePreviewDialog({
                 <ImageZoomMinusIcon />
               </button>
               <div className="flex min-w-16 items-center justify-center px-2 text-center text-sm tabular-nums no-drag">
-                <span>{`${Math.round(zoomPercent)}%`}</span>
+                {naturalImageSize ? <span>{`${Math.round(zoomPercent)}%`}</span> : null}
               </div>
               <button
                 type="button"

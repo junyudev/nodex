@@ -131,14 +131,14 @@ describe("mcp tool call", () => {
     },
   );
 
-  test("returned images open full size in one viewer that moves between those that decode", async () => {
+  test("returned images open full size in one viewer that keeps every image's place", async () => {
     await page.viewport(900, 700);
     const second =
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
     const content = [
       { type: "image" as const, mimeType: "image/svg+xml", data: preview },
       { type: "text" as const, text: "Two previews captured." },
-      // Bytes no picture decodes from take no place in the sequence.
+      // Bytes no picture decodes from still hold their place, and say they are unavailable.
       { type: "image" as const, mimeType: "image/png", data: btoa("not a picture") },
       { type: "image" as const, mimeType: "image/png", data: second },
     ];
@@ -192,6 +192,11 @@ describe("mcp tool call", () => {
       expect(view.getByRole("dialog", { name: "Image preview" })).toBe(dialog);
       expect(shown(dialog)).toBe(`data:image/svg+xml;base64,${preview}`);
 
+      await act(async () => {
+        await userEvent.keyboard("{ArrowRight}");
+      });
+      expect(await within(dialog).findByText("Image unavailable")).toBeVisible();
+      expect(within(dialog).getByText("2 / 3")).toBeVisible();
       await act(async () => {
         await userEvent.keyboard("{ArrowRight}");
       });

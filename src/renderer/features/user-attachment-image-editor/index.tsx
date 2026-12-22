@@ -21,6 +21,7 @@ export {
 } from "./model/generated-image-canvas-presentation";
 export type { ImageAspectRatio, ImageComment, SingleImageTool } from "./model/types";
 export type { UserAttachmentImageEditorSurfaceProps } from "./view/user-attachment-image-editor-surface";
+export { ImageSequenceThumbnail, type ImageSequence } from "./view/image-filmstrip";
 export { ImagePreviewDialog, type ImagePreviewDialogProps } from "./view/image-preview-dialog";
 export {
   GeneratedImageDotField,

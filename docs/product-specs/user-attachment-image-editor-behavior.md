@@ -7,13 +7,25 @@ Nodex gives uploaded and generated images one shared preview and editing system.
 ## Opening images
 
 - Clicking a Composer thumbnail or an image in the transcript opens the preview dialog; its explicit `Edit image` action then opens the editor. Generated galleries keep separate open, Edit, and Canvas actions.
-- The preview dialog supports download, adjacent-image keyboard navigation, zoom, pan, Escape dismissal, and focus restoration. While open, its modal backdrop and content fully occlude background editor chrome, including Block toolbars; preview-owned menus and tooltips remain above the preview.
+- The preview dialog supports download, [moving between images](#moving-between-images), zoom, pan, Escape dismissal, and focus restoration. Its zoom control sits at the bottom edge, in the same place however many images there are. While open, its modal backdrop and content fully occlude background editor chrome, including Block toolbars; preview-owned menus and tooltips remain above the preview.
 - An explicit edit opens a right-panel preview tab. Opening another image in the same panel leaf replaces only the prior unpinned image preview.
 - Double-clicking the tab label or interacting with its non-exempt body pins it as a durable `image_editor` Scene surface. Pinned image tabs can be reordered, moved, split, closed, cloned into a new window, and restored with the Window Session. Close, local Open, and download controls are pin-exempt.
 - A durable tab persists only bounded image metadata, stable managed/local/pointer/remote locators, its active image, view, and tool. It never persists bitmap masks, comments in progress, object/data URLs, callbacks, DOM geometry, or undo history. A locator that cannot be made durable leaves the preview open and reports a recoverable failure.
 - The right panel expands on the first image edit only. The Profile-local key is `image-side-panel-auto-expanded-v1`.
 - Uploaded images use `User attachment`. Generated images use `{conversation title} - Generated image N` when a conversation title exists, otherwise `Generated image N`; the tab title follows the active image.
 - Generated gallery images expose `Edit`; multi-image galleries expose `Canvas`. A single generated image still exposes Focused/Canvas switching once opened in the editor; the multi-image threshold controls the gallery shortcut and Focused rail, not Canvas capability.
+
+## Moving between images
+
+An image shown with others opens as part of their sequence, wherever it is opened from: the pictures of an Agent's steps, a message's or a draft's images, generated images, or the images of a Page's Files property. Every surface offers the same viewer.
+
+- From two images, the header shows the position beside the name, such as `overview.png 3 / 17`, and Previous and Next sit at the sides. `←` and `→` move by one, and `Home` and `End` go to the first and last. The sequence stops at its ends rather than wrapping.
+- From three images, a filmstrip between the image and the zoom control shows every one. Three counts the whole sequence, not what has loaded, and a filmstrip that has opened stays if the sequence shrinks, so the image does not jump.
+- Each thumbnail is a 64×48 slot filled from the image's top, so slots keep their place while images load. The image on screen is outlined and the rest are dimmed; whichever way the image changes, the filmstrip brings it to the middle.
+- Scrolling the filmstrip, sideways or with an ordinary wheel, only looks around. Clicking a thumbnail shows its image. The filmstrip is one tab stop: focus rests on the image on screen and follows it.
+- An image that is loading or cannot be read keeps its slot and its position. Moving to one that cannot be read says `Image unavailable`.
+- Thumbnails load only near the part of the filmstrip on screen and let their images go once far behind; the image on screen keeps its own.
+- A window shorter than 480px gives the filmstrip's space to the image. Keys, buttons and the position still work.
 
 ## Focused image tools
 
@@ -63,4 +75,4 @@ Markdown image menus for animated images and GIFs retain image navigation, addre
 
 Loading, failed, retrying, downloading, pinning, and submitting states belong to the nearest surface. Failed resolution offers Retry where reversible. Submission errors preserve comments, mask history, and selection. Capability rejection leaves tools inactive and reports the failure without creating partial draft state. Editor Send actions use the selected accent with its contrast-aware foreground in both themes and stable disabled/loading geometry. Image comment markers retain their dedicated blue treatment.
 
-Interactive images, toolbars, view toggles, markers, menus, downloads, and retry controls have accessible names. `aria-pressed` communicates selection. Arrow keys navigate lightboxes and the rail. Escape first cancels the innermost comment editor, then exits the active Comment/Erase/Multi-select tool, and finally closes dialogs at the outer layer. Reduced-motion users receive immediate view switching and static loading affordances.
+Interactive images, toolbars, view toggles, markers, menus, downloads, and retry controls have accessible names. `aria-pressed` communicates selection. Arrow keys, Home and End navigate the preview dialog, which announces each position; arrow keys navigate the rail. Escape first cancels the innermost comment editor, then exits the active Comment/Erase/Multi-select tool, and finally closes dialogs at the outer layer. Reduced-motion users receive immediate view switching and static loading affordances.
