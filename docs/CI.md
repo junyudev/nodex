@@ -68,7 +68,8 @@ Reliability CI, Nightly Release, Release, or Distribution Rehearsal run on
 failures came from downstream aggregate checks. The retry preserves completed
 work and retained artifacts. It leaves a Nightly Release to a later run of that
 workflow, which resolves the newest verified candidate. The decision is recorded
-in the retry job summary, and automatic retries stop at three total attempts.
+in the retry job summary, and automatic retries stop at eight total
+attempts, enough for a macOS shortage of about two hours.
 
 ## Main CI verdict
 

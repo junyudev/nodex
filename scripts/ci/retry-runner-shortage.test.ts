@@ -97,8 +97,8 @@ test("requires hosted capacity evidence for a job that never ran", () => {
   expect(decideRunnerShortageRetry(1, [shortage, gate], new Set()).retry).toBe(false);
 });
 
-test("keeps the failure when the third attempt has already completed", () => {
-  expect(decideRunnerShortageRetry(3, [shortage, gate], hostedShortages)).toMatchObject({
+test("keeps the failure when the last allowed attempt has completed", () => {
+  expect(decideRunnerShortageRetry(8, [shortage, gate], hostedShortages)).toMatchObject({
     retry: false,
     reason: "attempt limit reached",
     unacquired: [shortage],

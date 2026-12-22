@@ -2,7 +2,8 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-const MAX_RUN_ATTEMPTS = 3;
+// GitHub drops an unassigned job after 15 minutes, so this waits out about two hours of shortage.
+const MAX_RUN_ATTEMPTS = 8;
 // Each Nightly Release resolves the newest verified candidate, so a later run makes a retry moot.
 const NIGHTLY_RELEASE_WORKFLOW = ".github/workflows/nightly-release.yml";
 const HOSTED_RUNNER_NOT_ACQUIRED =
