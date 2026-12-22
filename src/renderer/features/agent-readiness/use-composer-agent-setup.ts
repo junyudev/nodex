@@ -24,6 +24,7 @@ import { agentDefinition } from "../../../shared/agents/registry";
 import {
   agentReadiness,
   agentSignInOffer,
+  type AgentReadiness,
   type AgentReadinessAction,
   type AgentReadinessProvider,
 } from "../../../shared/agents/readiness";
@@ -47,6 +48,7 @@ import {
 } from "../antigravity-runtime/antigravity-runtime-owner";
 import { OPENCODE_FREE_MODELS_LABEL } from "../opencode-setup/opencode-setup-model";
 import { useHostOpenCodeInstallation } from "../opencode-setup/use-opencode-setup";
+import { agentUpdates, useAgentUpdate } from "./agent-update";
 
 interface SetupInstance {
   readonly binding: AgentBackendBinding;
@@ -54,6 +56,10 @@ interface SetupInstance {
   readonly enabled: boolean;
   readonly usesHostExecutable?: boolean;
 }
+
+/** The installation's own update row covers it. */
+const isUpdate = ({ problem, action }: AgentReadiness) =>
+  problem.kind === "updating" || action?.kind === "update";
 
 export function useComposerAgentSetup({
   hosted,
@@ -73,6 +79,7 @@ export function useComposerAgentSetup({
   const workbench = useWorkbenchWindowOwner();
   const openAgentSettings = useAgentSettingsNavigation();
   const browserSignIn = useBrowserAgentSignIn(refreshCatalog, !hosted);
+  const agentUpdate = useAgentUpdate();
   const components = useAppComponents();
   const hostInstallation = useHostOpenCodeInstallation({
     instances: hosted ? [] : instances,
@@ -188,6 +195,12 @@ export function useComposerAgentSetup({
           });
         }
         return;
+      case "update":
+        if (!binding.instanceId) break;
+        return agentUpdate.start({
+          instanceId: binding.instanceId,
+          label: agentDefinition(binding.driver).label,
+        });
       case "settings":
         break;
     }
@@ -201,92 +214,136 @@ export function useComposerAgentSetup({
     openSettings(binding);
   };
 
+  /** Newer releases of Agents that otherwise work, named by the models they bring. */
+  const updateRows = (providers: readonly AgentReadinessProvider[]) =>
+    agentUpdates(
+      providers.filter((provider) => {
+        const readiness = read(
+          { driver: provider.driver, instanceId: provider.instanceId },
+          provider,
+        );
+        return !readiness || isUpdate(readiness);
+      }),
+    ).flatMap((update): AgentModelSetupPresentation[] => {
+      const { offer, label, providers: agents } = update;
+      const brings = offer.models.length > 0;
+      // An update Nodex can't make is worth a word here only when a model waits for it.
+      if (!offer.canUpdate && !brings) return [];
+      const [{ driver, instanceId }] = agents;
+      const release = `${label} ${offer.version}`;
+      const running = agentUpdate.running(update);
+      return [
+        {
+          key: `update:${driver}:${offer.installation}`,
+          kind: driver,
+          instanceId,
+          label: brings ? intl.formatList(offer.models, { type: "conjunction" }) : release,
+          tone: "default",
+          ...(brings ? { detail: release } : {}),
+          hint: running
+            ? intl.formatMessage({ id: "agentUpdate.updating", defaultMessage: "Updating…" })
+            : agentReadinessActionLabel({ kind: "update" }, intl),
+          ...(running
+            ? {}
+            : {
+                action: offer.canUpdate
+                  ? { kind: "run", run: () => void agentUpdate.start({ instanceId, label }) }
+                  : // Settings says how to make an update that Nodex can't.
+                    { kind: "open", open: () => openSettings({ driver }) },
+              }),
+        },
+      ];
+    });
+
   const setupRows = (
     providers: readonly AgentReadinessProvider[],
   ): readonly AgentModelSetupPresentation[] => {
     if (hosted) return [];
     const seen = new Set<string>();
-    const rows = providers.flatMap((provider): AgentModelSetupPresentation[] => {
-      if (
-        isManagedRuntimeInstanceId(provider.instanceId) &&
-        (provider.installed || provider.installationSource?.kind !== "component")
-      )
-        return [];
-      const binding = { driver: provider.driver, instanceId: provider.instanceId };
-      const problem = read(binding, provider);
-      if (!problem) {
-        const offer = agentSignInOffer(agentDefinition(provider.driver), provider);
-        if (!offer || seen.has(provider.instanceId)) return [];
-        seen.add(provider.instanceId);
+    const rows = updateRows(providers);
+    rows.push(
+      ...providers.flatMap((provider): AgentModelSetupPresentation[] => {
+        if (
+          isManagedRuntimeInstanceId(provider.instanceId) &&
+          (provider.installed || provider.installationSource?.kind !== "component")
+        )
+          return [];
+        const binding = { driver: provider.driver, instanceId: provider.instanceId };
+        const problem = read(binding, provider);
+        if (!problem) {
+          const offer = agentSignInOffer(agentDefinition(provider.driver), provider);
+          if (!offer || seen.has(provider.instanceId)) return [];
+          seen.add(provider.instanceId);
+          return [
+            {
+              key: provider.instanceId,
+              kind: binding.driver,
+              instanceId: provider.instanceId,
+              label: agentRuntimeProviderLabel(provider, instances),
+              hint: agentReadinessActionLabel(offer, intl),
+              tone: "default",
+              action: {
+                kind: "open",
+                open: ({ showModels }) => void run(binding, offer, showModels),
+              },
+            },
+          ];
+        }
+        if (problem.problem.kind === "checking" || isUpdate(problem)) return [];
+        if (problem.problem.kind === "not-installed" && problem.problem.onDemand) return [];
+        if (problem.problem.kind === "turned-off" && !problem.problem.supplier) return [];
+        const source = provider.installationSource;
+        const sharedComponent = source?.kind === "component" && !provider.installed;
+        const key = sharedComponent ? source.id : provider.instanceId;
+        if (seen.has(key)) return [];
+        seen.add(key);
+        const label = componentReadinessLabel(
+          provider,
+          agentRuntimeProviderLabel(provider, instances),
+          intl,
+        );
+        const view = agentReadinessView(label, problem, intl);
+        const action = problem.action;
         return [
           {
-            key: provider.instanceId,
+            key,
             kind: binding.driver,
             instanceId: provider.instanceId,
-            label: agentRuntimeProviderLabel(provider, instances),
-            hint: agentReadinessActionLabel(offer, intl),
-            tone: "default",
-            action: {
-              kind: "open",
-              open: ({ showModels }) => void run(binding, offer, showModels),
-            },
+            label: sharedComponent ? view.title : label,
+            ...(sharedComponent
+              ? action
+                ? { hint: agentReadinessActionLabel(action, intl) }
+                : {}
+              : { hint: view.hint }),
+            tone: view.tone === "danger" ? "danger" : "default",
+            ...(action
+              ? {
+                  action: {
+                    kind: "open",
+                    open: ({ showModels }) => {
+                      void Promise.resolve(run(binding, action, showModels)).catch(
+                        (cause: unknown) => {
+                          const title =
+                            action.kind === "sign-in"
+                              ? intl.formatMessage(
+                                  {
+                                    id: "agentReadiness.couldNotSignIn",
+                                    defaultMessage: "Couldn’t start signing in to {label}",
+                                  },
+                                  { label },
+                                )
+                              : view.title;
+                          toastFailure(title, cause);
+                        },
+                      );
+                    },
+                  },
+                }
+              : {}),
           },
         ];
-      }
-      if (problem.problem.kind === "checking") return [];
-      if (problem.problem.kind === "not-installed" && problem.problem.onDemand) return [];
-      if (problem.problem.kind === "turned-off" && !problem.problem.supplier) return [];
-      const source = provider.installationSource;
-      const sharedComponent = source?.kind === "component" && !provider.installed;
-      const key = sharedComponent ? source.id : provider.instanceId;
-      if (seen.has(key)) return [];
-      seen.add(key);
-      const label = componentReadinessLabel(
-        provider,
-        agentRuntimeProviderLabel(provider, instances),
-        intl,
-      );
-      const view = agentReadinessView(label, problem, intl);
-      const action = problem.action;
-      return [
-        {
-          key,
-          kind: binding.driver,
-          instanceId: provider.instanceId,
-          label: sharedComponent ? view.title : label,
-          ...(sharedComponent
-            ? action
-              ? { hint: agentReadinessActionLabel(action, intl) }
-              : {}
-            : { hint: view.hint }),
-          tone: view.tone === "danger" ? "danger" : "default",
-          ...(action
-            ? {
-                action: {
-                  kind: "open",
-                  open: ({ showModels }) => {
-                    void Promise.resolve(run(binding, action, showModels)).catch(
-                      (cause: unknown) => {
-                        const title =
-                          action.kind === "sign-in"
-                            ? intl.formatMessage(
-                                {
-                                  id: "agentReadiness.couldNotSignIn",
-                                  defaultMessage: "Couldn’t start signing in to {label}",
-                                },
-                                { label },
-                              )
-                            : view.title;
-                        toastFailure(title, cause);
-                      },
-                    );
-                  },
-                },
-              }
-            : {}),
-        },
-      ];
-    });
+      }),
+    );
     if (
       !instances.some(({ binding }) => workBuddySiteFor(binding.instanceId)) &&
       !providers.some(({ instanceId }) => workBuddySiteFor(instanceId))

@@ -1,5 +1,7 @@
 import type { AgentRuntimeOperations } from "@nodex/agent-runtime/contracts";
+import { compareSemverVersions } from "../../../packages/agent-runtime/vendor/shared/src/semver";
 import type { AgentDefinition, AgentSignIn } from "./definition";
+import { agentUpdateOffer } from "./updates";
 
 export type AgentReadinessProvider = AgentRuntimeOperations["providers.read"]["output"][number];
 
@@ -13,12 +15,18 @@ export type AgentReadinessProblem =
   | { readonly kind: "not-installed"; readonly onDemand?: true; readonly manual?: true }
   | { readonly kind: "installing"; readonly progress?: number }
   | { readonly kind: "installation-failed"; readonly retry: "automatic" | "manual" | "settings" }
-  | { readonly kind: "needs-update"; readonly version: string }
+  | {
+      readonly kind: "needs-update";
+      readonly version: string;
+      /** The model that asks for it while the Agent itself works, and the product it runs on. */
+      readonly model?: { readonly name: string; readonly product: string };
+    }
+  | { readonly kind: "updating" }
   | { readonly kind: "no-models" | "choose-model" | "model-missing" }
   | { readonly kind: "not-connected" | "connection-failed" | "could-not-start" };
 
 export type AgentReadinessAction =
-  | { readonly kind: "settings" | "components" | "check-again" }
+  | { readonly kind: "settings" | "components" | "check-again" | "update" }
   | ({ readonly kind: "sign-in" } & AgentSignIn)
   | { readonly kind: "install" | "retry-installation"; readonly sourceId: string }
   | { readonly kind: "connect" };
@@ -46,6 +54,14 @@ type ReadinessInput = {
   /** Undefined when no particular model is being evaluated. */
   readonly model?: string;
 };
+
+const needsUpdate = (
+  provider: AgentReadinessProvider,
+  need: Omit<Extract<AgentReadinessProblem, { kind: "needs-update" }>, "kind">,
+): AgentReadinessProblem =>
+  provider.updateState?.status === "running"
+    ? { kind: "updating" }
+    : { kind: "needs-update", ...need };
 
 function providerProblem({
   definition,
@@ -78,13 +94,17 @@ function providerProblem({
   // A version this Nodex release cannot run asks for the version its policy names.
   const compatibility = provider.compatibilityAdvisory;
   if (compatibility?.status === "broken" && compatibility.recommendedVersion)
-    return { kind: "needs-update", version: compatibility.recommendedVersion };
+    return needsUpdate(provider, { version: compatibility.recommendedVersion });
   if (definition.setup?.models === "discover" && provider.discovery?.status !== "ready")
     return {
       kind: provider.discovery?.status === "failed" ? "connection-failed" : "not-connected",
     };
   const update = model && provider.updateRequiredModels?.find((entry) => entry.slug === model);
-  if (update) return { kind: "needs-update", version: update.minVersion };
+  if (update)
+    return needsUpdate(provider, {
+      version: update.minVersion,
+      model: { name: update.name, product: definition.label },
+    });
   if (definition.setup?.models !== "choose") return null;
   // Until the account has answered, a snapshot may have no model inventory to check.
   if (authStatus === "unknown" && !provider.models.length) return null;
@@ -96,13 +116,14 @@ function providerProblem({
 }
 
 function nextStep(
-  definition: AgentDefinition,
+  { definition, provider }: ReadinessInput,
   problem: AgentReadinessProblem,
   source: ReadinessInput["source"],
 ): AgentReadinessAction | null {
   switch (problem.kind) {
     case "checking":
     case "connecting":
+    case "updating":
       return null;
     case "installing":
       return source?.kind === "managed" ? { kind: "install", sourceId: source.id } : null;
@@ -121,8 +142,13 @@ function nextStep(
       return { kind: "settings" };
     case "signed-out":
       return { kind: "sign-in", ...(definition.setup?.signIn ?? { via: "settings" }) };
+    case "needs-update": {
+      const offer = provider && agentUpdateOffer(definition, provider);
+      return offer?.canUpdate && compareSemverVersions(offer.version, problem.version) >= 0
+        ? { kind: "update" }
+        : { kind: "settings" };
+    }
     case "no-models":
-    case "needs-update":
     case "choose-model":
     case "model-missing":
       return { kind: "settings" };
@@ -165,7 +191,7 @@ export function agentReadiness(input: ReadinessInput): AgentReadiness | null {
   const component = source?.kind === "component" && !provider?.installed;
   return {
     problem,
-    action: nextStep(definition, problem, source),
+    action: nextStep(input, problem, source),
     detail: installation?.detail ?? provider?.unavailableReason ?? provider?.message ?? null,
     found: installation?.found ?? provider?.installed ?? false,
     blocksSend:

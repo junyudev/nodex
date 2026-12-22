@@ -11,6 +11,8 @@ export interface ProviderMaintenanceCapabilities {
    * installer was asked and did not know.
    */
   readonly latestVersion?: string | null;
+  /** The npm dist-tag the installer follows; `latest` unless its own channel setting differs. */
+  readonly distTag?: string;
   /** Compare native release revisions when the provider does not use plain semver. */
   readonly compareVersions?: (current: string, latest: string) => number;
 }

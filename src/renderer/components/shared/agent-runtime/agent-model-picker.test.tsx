@@ -286,6 +286,29 @@ test("returns from OpenCode setup to a fresh free-model view without changing th
   expect(choose).not.toHaveBeenCalled();
 });
 
+test("updates an Agent without leaving the model list", async () => {
+  const run = vi.fn();
+  const view = renderWithMaitai(
+    <MenuPicker
+      catalog={presentation({
+        setups: [
+          {
+            kind: "claudeAgent",
+            label: "Opus 5.6",
+            detail: "Claude Code 2.1.354",
+            hint: "Update",
+            tone: "default",
+            action: { kind: "run", run },
+          },
+        ],
+      })}
+    />,
+  );
+  await click(await view.findByRole("button", { name: "Opus 5.6 Update" }));
+  expect(run).toHaveBeenCalledOnce();
+  expect(view.getByRole("listbox")).toBeTruthy();
+});
+
 test("keeps an unavailable Ultracode visible, explains it, and never turns it on", async () => {
   const opus = {
     ...catalogModel("claude-opus-5-5", "Claude Opus 5.5"),

@@ -749,10 +749,13 @@ export function createProviderVersionAdvisory(input: {
   };
 }
 
-const fetchNpmLatestVersion = Effect.fn("fetchNpmLatestVersion")(function* (packageName: string) {
+const fetchNpmLatestVersion = Effect.fn("fetchNpmLatestVersion")(function* (
+  packageName: string,
+  distTag: string,
+) {
   const client = yield* HttpClient.HttpClient;
   const request = HttpClientRequest.get(
-    `https://registry.npmjs.org/${encodeURIComponent(packageName)}/latest`,
+    `https://registry.npmjs.org/${encodeURIComponent(packageName)}/${encodeURIComponent(distTag)}`,
   ).pipe(HttpClientRequest.setHeader("accept", "application/json"));
   const response = yield* client.execute(request).pipe(
     Effect.timeoutOption(LATEST_VERSION_TIMEOUT_MS),
@@ -784,7 +787,11 @@ export const resolveLatestProviderVersion = Effect.fn("resolveLatestProviderVers
   }
 
   const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;
-  return yield* latestVersions.cached(packageName, fetchNpmLatestVersion(packageName));
+  const distTag = maintenanceCapabilities.distTag ?? "latest";
+  return yield* latestVersions.cached(
+    distTag === "latest" ? packageName : `${packageName}@${distTag}`,
+    fetchNpmLatestVersion(packageName, distTag),
+  );
 });
 
 export const enrichProviderSnapshotWithVersionAdvisory = Effect.fn(

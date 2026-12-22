@@ -721,6 +721,10 @@ export interface AgentRuntimeIpcApi {
     args: [];
     result: AgentRuntimeOperations["providers.read"]["output"] | null;
   };
+  "agent-runtime:providers:update": {
+    args: [input: AgentRuntimeOperations["providers.update"]["input"]];
+    result: AgentRuntimeOperations["providers.update"]["output"];
+  };
   "agent-runtime:subscription-usage:read": { args: []; result: SubscriptionUsageSnapshot };
   /** Reads subscription usage again now, unless it was read moments ago. */
   "agent-runtime:subscription-usage:refresh": { args: []; result: SubscriptionUsageSnapshot };

@@ -44,6 +44,11 @@ const titles = {
     id: "agentReadiness.needsUpdate",
     defaultMessage: "{label} needs {version} or newer",
   },
+  "model-needs-update": {
+    id: "agentReadiness.modelNeedsUpdate",
+    defaultMessage: "{model} needs {product} {version} or newer",
+  },
+  updating: { id: "agentReadiness.updating", defaultMessage: "Updating {label}…" },
   "no-models": {
     id: "agentReadiness.noModels",
     defaultMessage: "{label} hasn’t offered any models yet",
@@ -72,6 +77,15 @@ export function agentReadinessTitle(label: string, problem: AgentReadinessProble
     return { message: titles.retrying, values: { label } };
   if (problem.kind === "installing" && problem.progress !== undefined)
     return { message: titles.downloading, values: { name: label, percent: problem.progress } };
+  if (problem.kind === "needs-update" && problem.model !== undefined)
+    return {
+      message: titles["model-needs-update"],
+      values: {
+        model: problem.model.name,
+        product: problem.model.product,
+        version: problem.version,
+      },
+    };
   switch (problem.kind) {
     case "installing":
     case "installation-failed":

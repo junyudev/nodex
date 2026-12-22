@@ -158,6 +158,7 @@ import * as StoreCoordinate from "./StoreCoordinate.ts";
 import * as AntigravityHistory from "./AntigravityHistory.ts";
 import * as AcpManagement from "./AcpManagement.ts";
 import * as ProviderManagement from "./ProviderManagement.ts";
+import * as ProviderUpdate from "./ProviderUpdate.ts";
 import { NativeChildWorkQuery } from "../orchestration-v2/NativeChildWorkQuery.ts";
 import {
   ClaudeSettings,
@@ -235,6 +236,7 @@ const AgentRequest = Schema.Union([
   ...AcpManagement.Request.members,
   ...ProviderManagement.Request.members,
   ...ProviderInstallationManagement.Request.members,
+  ProviderUpdate.Request,
   request("native-child-work.read", Schema.Struct({ threadId: ThreadId })),
   request("workflow-run.read", OrchestrationV2GetWorkflowRunInput),
   request("execution.roots", ExecutionRoots.Input),
@@ -1102,6 +1104,7 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
   }).pipe(Effect.provide(FetchHttpClient.layer));
   const acp = yield* AcpManagement.make(identity.runtimeGeneration);
   const providerManagement = yield* ProviderManagement.make();
+  const providerUpdate = yield* ProviderUpdate.make();
   const providerInstallationManagement = yield* ProviderInstallationManagement.make(
     identity.runtimeGeneration,
   );
@@ -1423,6 +1426,8 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
       case "providers.install.operation.cancel":
       case "providers.install.remove":
         return yield* providerInstallationManagement.execute(input);
+      case "providers.update":
+        return yield* providerUpdate.execute(input);
       case "providers.usage.scan":
       case "providers.models.refresh":
         return yield* providerManagement.execute(input);

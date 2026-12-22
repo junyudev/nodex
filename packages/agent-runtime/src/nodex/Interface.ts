@@ -815,6 +815,15 @@ export interface AgentRuntimeOperations
     readonly input: { readonly instanceIds: ReadonlyArray<string> };
     readonly output: ReadonlyArray<AgentWire<ServerProvider>>;
   };
+  readonly "providers.update": {
+    /**
+     * Updates the installation the Agent runs on with the tool that installed it, and answers the
+     * version it reports afterwards. Every Agent on that installation is checked again, and
+     * `updateState` marks them meanwhile. Fails when the version did not move.
+     */
+    readonly input: { readonly instanceId: string };
+    readonly output: { readonly version: string };
+  };
   readonly "models.assert": {
     readonly input: {
       readonly modelSelection: AgentWire<ModelSelection>;

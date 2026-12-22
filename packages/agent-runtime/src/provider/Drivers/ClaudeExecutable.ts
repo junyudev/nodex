@@ -3,10 +3,11 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import * as HostProcess from "@nodex/runtime-shared/HostProcess";
-import { SpawnExecutableResolution } from "@nodex/runtime-shared/shell";
+import { resolveCommandPath, SpawnExecutableResolution } from "@nodex/runtime-shared/shell";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { ClaudeSettings } from "@nodex/runtime-contracts";
 
@@ -98,6 +99,28 @@ export const resolveClaudeSdkExecutablePath = Effect.fn("resolveClaudeSdkExecuta
     return binaryPath;
   },
 );
+
+/**
+ * Which installed Claude Code a launch would start now: the file the command leads to and when it
+ * was written. Updating changes it, whichever tool installed the update. Null when nothing is
+ * known, such as for the Claude Code Nodex pins itself, which never changes in place.
+ */
+export const readClaudeExecutableRevision = Effect.fnUntraced(function* (
+  settings: ClaudeSettings,
+  environment: NodeJS.ProcessEnv,
+) {
+  if (settings.isolated || !settings.binaryPath) return null;
+  const fs = yield* FileSystem.FileSystem;
+  return yield* resolveCommandPath(settings.binaryPath, { env: environment }).pipe(
+    Effect.flatMap((command) => fs.realPath(command)),
+    Effect.flatMap((file) =>
+      Effect.map(fs.stat(file), (info) =>
+        JSON.stringify([file, Option.getOrNull(info.mtime)?.getTime() ?? null, String(info.size)]),
+      ),
+    ),
+    Effect.orElseSucceed(() => null),
+  );
+});
 
 export class ClaudeCodeUnavailableError extends Schema.TaggedError<ClaudeCodeUnavailableError>()(
   "ClaudeCodeUnavailableError",

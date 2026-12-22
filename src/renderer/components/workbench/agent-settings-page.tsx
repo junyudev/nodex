@@ -44,9 +44,8 @@ export function AgentSettingsPage({
   const intl = useIntl();
   const [query, setQuery] = useState("");
   const filterId = useId();
-  const codex = useAgentRuntimeProviders().data?.find(
-    ({ instanceId }) => instanceId === CODEX_BINDING.instanceId,
-  );
+  const agents = useAgentRuntimeProviders().data ?? [];
+  const codex = agents.find(({ instanceId }) => instanceId === CODEX_BINDING.instanceId);
   const components = useAppComponents();
   const workbench = useWorkbenchWindowOwner();
   const component = components.state?.components.find(({ id }) => id === CODEX_BINDING.driver);
@@ -96,6 +95,7 @@ export function AgentSettingsPage({
                 <AgentProfileSettingsSection
                   key={anchor}
                   definition={section}
+                  agents={agents.filter(({ driver }) => driver === section.driver)}
                   disclosure={state}
                   anchor={location}
                   open={open}

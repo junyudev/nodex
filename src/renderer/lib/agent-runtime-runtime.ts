@@ -265,6 +265,14 @@ const moveSession = defineRendererCommand({
   trace: { scopeKind: "session" },
 });
 
+const updateProvider = defineRendererCommand({
+  key: "agent_runtime.providers.update",
+  channel: "agent-runtime:providers:update",
+  authority: "external",
+  owner: "AgentUpdate",
+  protocol: { kind: "returned_value" },
+});
+
 const logoutClaude = defineRendererCommand({
   key: "agent_runtime.subscription_usage.logout_claude",
   channel: "agent-runtime:subscription-usage:logout-claude",
@@ -391,6 +399,10 @@ export interface AgentRuntimeRendererTransport {
   readonly cancelWindowsSandbox: (
     input: AgentRuntimeOperations["providers.windows-sandbox.cancel"]["input"],
   ) => Promise<AgentRuntimeOperations["providers.windows-sandbox.cancel"]["output"]>;
+  /** Updates the installation this Agent runs on; answers the version it reports afterwards. */
+  readonly updateProvider: (
+    input: AgentRuntimeOperations["providers.update"]["input"],
+  ) => Promise<AgentRuntimeOperations["providers.update"]["output"]>;
   /** Main's one subscription usage snapshot, shared by every window. */
   readonly subscriptionUsage: () => Promise<SubscriptionUsageSnapshot>;
   /** Reads subscription usage again now, unless it was read moments ago. */
@@ -516,6 +528,7 @@ export const agentRuntimeRuntime: AgentRuntimeRendererTransport = {
   cancelWindowsSandbox: (input) =>
     invokeRendererControl("agent-runtime:windows-sandbox:cancel", input),
   knownCatalog: () => invokeRendererQuery("agent-runtime:providers:known"),
+  updateProvider: (input) => invokePlainCommand(updateProvider, input),
   subscriptionUsage: () => invokeRendererQuery("agent-runtime:subscription-usage:read"),
   refreshSubscriptionUsage: () => invokeRendererQuery("agent-runtime:subscription-usage:refresh"),
   logoutClaude: (instanceIds) => invokePlainCommand(logoutClaude, { instanceIds }),

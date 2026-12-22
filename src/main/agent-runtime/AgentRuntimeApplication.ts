@@ -671,7 +671,8 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
         if (
           Schema.is(AgentRuntimeProcessError)(cause) &&
           (cause.engineReason === "member_admission_unavailable" ||
-            cause.engineTag === "SessionGoalError")
+            cause.engineTag === "SessionGoalError" ||
+            cause.engineTag === "ProviderUpdateError")
         )
           return failure(operation, cause.message, cause);
         if (
@@ -6363,6 +6364,14 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
           const connection = yield* options.connect;
           return yield* connection.request("providers.logout", { instanceIds });
         }),
+      ),
+    /** Updates the installation this Agent runs on; answers the version it reports afterwards. */
+    updateProvider: (input: AgentRuntimeOperations["providers.update"]["input"]) =>
+      owned(
+        "update",
+        options.connect.pipe(
+          Effect.flatMap((connection) => connection.request("providers.update", input)),
+        ),
       ),
     /**
      * The catalog Nodex already knows, without starting execution: a running process answers

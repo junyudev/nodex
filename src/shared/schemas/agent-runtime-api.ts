@@ -474,6 +474,7 @@ export const AgentWindowsSandboxCancelSchema = z
     generation: z.string().min(1).max(128),
   })
   .strict();
+export const AgentRuntimeProviderUpdateSchema = z.object({ instanceId: id }).strict();
 export const SubscriptionUsageLogoutClaudeSchema = z
   .object({ instanceIds: z.array(z.string().trim().min(1).max(128)).min(1).max(32) })
   .strict();

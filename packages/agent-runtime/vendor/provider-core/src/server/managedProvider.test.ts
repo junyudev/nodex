@@ -652,6 +652,45 @@ describe("makeManagedServerProvider", () => {
     ).pipe(Effect.provide(layerAlwaysRunTest)),
   );
 
+  it.effect("keeps an offered update while the same version is checked again", () =>
+    Effect.gen(function* () {
+      const version = yield* Ref.make("1.0.0");
+      const versionAdvisory = {
+        status: "behind_latest",
+        currentVersion: "1.0.0",
+        latestVersion: "1.1.0",
+        updateCommand: "codex update",
+        canUpdate: true,
+        checkedAt: null,
+        message: null,
+      } as const;
+      const enriched = yield* Deferred.make<void>();
+      const provider = yield* makeManagedServerProvider<TestSettings>({
+        resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+        getSettings: Effect.succeed({ enabled: true }),
+        streamSettings: Stream.empty,
+        haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
+        initialSnapshot: () => Effect.succeed(initialSnapshot),
+        checkProvider: Effect.map(Ref.get(version), (version) => ({
+          ...refreshedSnapshot,
+          version,
+        })),
+        // The registry answers once; later checks are still waiting for it.
+        enrichSnapshot: ({ snapshot, publishSnapshot }) =>
+          Effect.gen(function* () {
+            if (yield* Deferred.isDone(enriched)) return;
+            yield* publishSnapshot({ ...snapshot, versionAdvisory });
+            yield* Deferred.succeed(enriched, undefined);
+          }),
+        refreshInterval: 0,
+      });
+      yield* Deferred.await(enriched);
+      assert.deepStrictEqual((yield* provider.refresh).versionAdvisory, versionAdvisory);
+      yield* Ref.set(version, "1.1.0");
+      assert.isUndefined((yield* provider.refresh).versionAdvisory);
+    }).pipe(Effect.scoped, Effect.provide(layerAlwaysRunTest)),
+  );
+
   it.effect("applies runtime usage updates onto the published snapshot", () =>
     Effect.scoped(
       Effect.gen(function* () {

@@ -95,6 +95,22 @@ and the selected Claude Code executable are updated independently. Claude Code r
 tools when it starts, which needs Claude Code 2.1.326 or newer; an older selected executable shows
 that it needs an update before a chat can start.
 
+A newer release of the person's own Claude Code is offered where they meet its models: at the end
+of the model menu, on the chat whose model needs it, and in the Agent's card in Settings → Agents.
+The offer needs no knowledge of what a release contains, so it appears as soon as the release is
+published; it names the described models the installed version is too old for. Nothing pops up, and
+an installation that is current shows nothing. The latest release is the one on the channel that
+installation follows, so one on the stable channel is never offered a release its updater would not
+install.
+
+**Update** runs the tool that installed Claude Code, in place, and every surface shows it running.
+Agents on the same installation share one offer and one update. It has succeeded once Claude Code
+reports a newer version; otherwise the updater's own reason is shown. When Nodex cannot tell what
+installed Claude Code, it names the release and leaves updating to the person. A chat that is
+running keeps its process and moves to the updated Claude Code at its next message, once its
+background work is done. The Claude Code that Nodex installs is never offered an update: Nodex pins
+its version and updates it with the app. Spaces do not offer updates for the Agents on their host.
+
 OpenCode discovery selects the native HTTP metadata protocol for OpenCode 1.x or 2.x. It offers
 models from connected providers and preserves exact provider/model identifiers,
 including model IDs containing slashes. Native model variants and primary agents

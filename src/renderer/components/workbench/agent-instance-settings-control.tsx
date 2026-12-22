@@ -30,6 +30,9 @@ import { useSettingsRead } from "../../lib/use-settings-read";
 import { AgentEnvironmentEditor } from "./agent-environment-editor";
 import { NodexButton, NodexSwitch } from "../ui/button";
 import { InstanceModels } from "@/features/model-policy/agent-models";
+import { agentUpdates } from "@/features/agent-readiness/agent-update";
+import { AgentUpdateRows } from "@/features/agent-readiness/agent-update-rows";
+import type { AgentReadinessProvider } from "../../../shared/agents/readiness";
 import { Input } from "../ui/input";
 import { toast } from "../ui/toast";
 import {
@@ -131,6 +134,8 @@ export function agentProfilesSummary(
 
 interface AgentProfileSettingsProps {
   readonly definition: ProfileAgentDefinition;
+  /** What each saved profile last reported, once it has run. */
+  readonly agents?: readonly AgentReadinessProvider[];
   readonly open: boolean;
   readonly disclosure: NodexSettingsDisclosureState;
   readonly anchor?: string | null;
@@ -143,8 +148,11 @@ export function AgentProfileSettingsSection(props: AgentProfileSettingsProps) {
   return <AgentProfiles key={runtimeKey(runtime)} {...props} runtime={runtime} />;
 }
 
+const NO_AGENTS: readonly AgentReadinessProvider[] = [];
+
 function AgentProfiles({
   definition,
+  agents = NO_AGENTS,
   open,
   disclosure,
   anchor = null,
@@ -154,6 +162,7 @@ function AgentProfiles({
   const { driver, label, settingsAnchor: id } = definition;
   const profileDefinition: AgentProfileDefinition = definition.profile;
   const slots = agentProfileSettingsSlots[driver];
+  const updates = agentUpdates(agents);
   const profileAnchorPrefix =
     "profileAnchorPrefix" in definition ? definition.profileAnchorPrefix : `${id}-profile-`;
   const executablePlaceholder = profileDefinition.executable.placeholder;
@@ -579,7 +588,17 @@ function AgentProfiles({
               id: "settings.agentProfiles.couldntLoad",
               defaultMessage: "Couldn't load",
             })
-          : agentProfilesSummary(saved, intl)
+          : [
+              agentProfilesSummary(saved, intl),
+              updates.length > 0
+                ? intl.formatMessage({
+                    id: "antigravityRuntime.updateAvailable",
+                    defaultMessage: "Update available",
+                  })
+                : null,
+            ]
+              .filter(Boolean)
+              .join(" · ") || null
       }
       disclosure={disclosure}
     >
@@ -626,6 +645,12 @@ function AgentProfiles({
       ) : (
         <>
           {slots?.sharedRuntime?.({ open: open && disclosure.open, profileCount: profiles.length })}
+          {updates.length > 0 ? (
+            <AgentUpdateRows
+              updates={updates}
+              agentCount={agents.filter(({ enabled }) => enabled).length}
+            />
+          ) : null}
           {profiles.map((profile) => {
             const shown = current(profile.id)?.instance ?? profile;
             const isSaved = savedEntry(profile.id) !== null;

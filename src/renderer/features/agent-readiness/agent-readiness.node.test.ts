@@ -8,6 +8,8 @@ import {
 import type { AppComponentInstallation, AppComponentState } from "../../../shared/app-components";
 import { componentInstallationReadiness } from "../app-components/provider-component-setup";
 import { agentReadinessView } from "@/lib/agent-readiness-view";
+import { claudeAgent } from "../../../shared/agents/claude";
+import { agentUpdates } from "./agent-update";
 
 const snapshot = (patch: Partial<AgentReadinessProvider> = {}): AgentReadinessProvider => ({
   driver: "future-agent",
@@ -149,6 +151,90 @@ describe("Agent readiness from a provider check", () => {
     expect(agentReadiness({ definition, provider, model: "new" })).toMatchObject({
       problem: { kind: "needs-update", version: "2.4.0" },
       action: { kind: "settings" },
+    });
+  });
+
+  describe("with a newer release of the Agent", () => {
+    const outdated = (patch: Partial<AgentReadinessProvider> = {}) =>
+      snapshot({
+        driver: claudeAgent.driver,
+        version: "2.1.353",
+        updateRequiredModels: [
+          { slug: "claude-opus-5-6", name: "Claude Opus 5.6", minVersion: "2.1.354" },
+          { slug: "claude-opus-6", name: "Claude Opus 6", minVersion: "2.2.0" },
+        ],
+        versionAdvisory: {
+          status: "behind_latest",
+          currentVersion: "2.1.353",
+          latestVersion: "2.1.354",
+          updateCommand: "/Users/ada/.local/bin/claude update",
+          canUpdate: true,
+          checkedAt: null,
+          message: null,
+        },
+        ...patch,
+      });
+    const running = {
+      status: "running",
+      startedAt: null,
+      finishedAt: null,
+      message: null,
+      output: null,
+    } as const;
+
+    it("updates in place only when that release runs the model", () => {
+      const read = (model: string, patch?: Partial<AgentReadinessProvider>) =>
+        agentReadiness({ definition: claudeAgent, provider: outdated(patch), model });
+      expect(read("claude-opus-5-6")).toMatchObject({
+        problem: { kind: "needs-update", version: "2.1.354" },
+        action: { kind: "update" },
+      });
+      expect(read("claude-opus-6")).toMatchObject({ action: { kind: "settings" } });
+      const { versionAdvisory } = outdated();
+      expect(
+        read("claude-opus-5-6", { versionAdvisory: { ...versionAdvisory!, canUpdate: false } }),
+      ).toMatchObject({ action: { kind: "settings" } });
+      expect(read("claude-opus-5-6", { updateState: running })).toMatchObject({
+        problem: { kind: "updating" },
+        action: null,
+      });
+    });
+
+    it("offers each installation once, with the models that release brings", () => {
+      const { versionAdvisory } = outdated();
+      const updates = agentUpdates([
+        outdated({ instanceId: "personal" }),
+        outdated({ instanceId: "work", updateState: running }),
+        outdated({
+          instanceId: "manual",
+          version: "2.1.300",
+          versionAdvisory: { ...versionAdvisory!, updateCommand: null, canUpdate: false },
+        }),
+        // A release is worth offering before Nodex knows which models it brings.
+        outdated({
+          instanceId: "npm",
+          updateRequiredModels: [],
+          versionAdvisory: { ...versionAdvisory!, updateCommand: "npm install -g" },
+        }),
+        outdated({ instanceId: "off", enabled: false }),
+        // Nodex updates the Claude Code it manages itself, so its check compares no versions.
+        outdated({
+          instanceId: "managed",
+          versionAdvisory: { ...versionAdvisory!, status: "unknown", latestVersion: null },
+        }),
+      ]);
+      expect(
+        updates.map(({ offer, providers }) => ({
+          agents: providers.map(({ instanceId }) => instanceId),
+          models: offer.models,
+          canUpdate: offer.canUpdate,
+          running: offer.running,
+        })),
+      ).toEqual([
+        { agents: ["personal", "work"], models: ["Opus 5.6"], canUpdate: true, running: true },
+        { agents: ["manual"], models: ["Opus 5.6"], canUpdate: false, running: false },
+        { agents: ["npm"], models: [], canUpdate: true, running: false },
+      ]);
     });
   });
 

@@ -64,6 +64,7 @@ import { mergeProviderInstanceEnvironment } from "@nodex/provider-core/server/in
 import {
   enrichProviderSnapshotWithVersionAdvisory,
   makeCachedProviderMaintenanceResolution,
+  makeManualOnlyProviderMaintenanceCapabilities,
   makePackageManagedProviderMaintenanceResolver,
   normalizeCommandPath,
   resolveProviderMaintenanceCapabilitiesEffect,
@@ -76,6 +77,7 @@ import {
 import {
   makeClaudeCapabilitiesCacheKey,
   makeClaudeContinuationGroupKey,
+  makeClaudeEnvironment,
   resolveClaudeHomePath,
 } from "./ClaudeHome.ts";
 import * as HostProcess from "@nodex/runtime-shared/HostProcess";
@@ -93,13 +95,51 @@ function isClaudeNativeCommandPath(commandPath: string): boolean {
   );
 }
 
-const UPDATE = makePackageManagedProviderMaintenanceResolver({
-  provider: DRIVER_KIND,
-  npmPackageName: "@anthropic-ai/claude-code",
-  nativeUpdate: {
-    args: ["update"],
-    isCommandPath: isClaudeNativeCommandPath,
-  },
+const NATIVE_UPDATE_ARGS = ["update"];
+
+const decodeUpdateChannel = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Struct({ autoUpdatesChannel: Schema.optional(Schema.String) })),
+);
+
+/**
+ * How this instance's Claude Code is updated. `claude update` follows the release channel in the
+ * person's own settings, so a stable-channel install is compared with the stable release and never
+ * told about one its updater would not install.
+ */
+const resolveClaudeMaintenance = Effect.fn("resolveClaudeMaintenance")(function* (input: {
+  readonly config: ClaudeSettings;
+  readonly configDir: string;
+  readonly environment: NodeJS.ProcessEnv;
+}) {
+  // Nodex pins and updates its own Claude Code; the person's installation is not this instance's.
+  if (input.config.isolated)
+    return makeManualOnlyProviderMaintenanceCapabilities({
+      provider: DRIVER_KIND,
+      packageName: null,
+    });
+  const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(
+    makePackageManagedProviderMaintenanceResolver({
+      provider: DRIVER_KIND,
+      npmPackageName: "@anthropic-ai/claude-code",
+      nativeUpdate: {
+        args: NATIVE_UPDATE_ARGS,
+        isCommandPath: isClaudeNativeCommandPath,
+        env: input.environment,
+      },
+    }),
+    { binaryPath: input.config.binaryPath, env: input.environment },
+  );
+  if (capabilities.update?.args !== NATIVE_UPDATE_ARGS) return capabilities;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const channel = yield* fileSystem
+    .readFileString(path.join(input.configDir, "settings.json"))
+    .pipe(
+      Effect.flatMap(decodeUpdateChannel),
+      Effect.map(({ autoUpdatesChannel }) => autoUpdatesChannel),
+      Effect.orElseSucceed(() => undefined),
+    );
+  return channel === "stable" ? { ...capabilities, distTag: "stable" } : capabilities;
 });
 
 export type ClaudeDriverEnv =
@@ -145,10 +185,12 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         enabled,
         binaryPath: expandHomePath(config.binaryPath, yield* HostProcess.HomeDirectory),
       } satisfies ClaudeSettings;
+      const configDir = yield* resolveClaudeHomePath(effectiveConfig, processEnv);
       const resolveMaintenance = yield* makeCachedProviderMaintenanceResolution(
-        resolveProviderMaintenanceCapabilitiesEffect(UPDATE, {
-          binaryPath: effectiveConfig.binaryPath,
-          env: processEnv,
+        resolveClaudeMaintenance({
+          config: effectiveConfig,
+          configDir,
+          environment: yield* makeClaudeEnvironment(effectiveConfig, processEnv),
         }).pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
           Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -159,7 +201,6 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         effectiveConfig,
         processEnv,
       );
-      const configDir = yield* resolveClaudeHomePath(effectiveConfig, processEnv);
       const accountConfigPath = yield* claudeAccountConfigPath(
         effectiveConfig.homePath.trim() || processEnv.CLAUDE_CONFIG_DIR?.trim()
           ? configDir

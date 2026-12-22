@@ -26,7 +26,9 @@ export function agentReadinessNotice(
             id: "conversation.agentReadinessNotice.opening",
             defaultMessage: "Opening…",
           })
-        : undefined;
+        : action?.kind === "update"
+          ? intl.formatMessage({ id: "agentUpdate.updating", defaultMessage: "Updating…" })
+          : undefined;
   return {
     key: `agent:${instanceId}:${readiness.problem.kind}`,
     title,
