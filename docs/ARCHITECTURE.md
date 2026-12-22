@@ -104,7 +104,9 @@ withdrawal and writer-time authority checks. Its invocation proof carries the
 requesting Member into the host phone façade; presentation payloads cannot assert
 identity. Main and `nodex serve` embed the same façade and semantic owners. Core
 retains Member attention and content truth; the execution owner retains Runs and
-history. The phone's bounded protocol, local caches and outbox do not create
+history. Account usage goes one way: Main's owners read it on their own schedule and the
+façade pushes their snapshots to the owner's phones, which have no way to ask for a reading.
+The phone's bounded protocol, local caches and outbox do not create
 another authority. See [Mobile behavior](product-specs/mobile-companion-behavior.md),
 [Security](SECURITY.md#phone-access), [ADR 0084](adr/0084-phones-as-member-devices.md)
 and the phone's [Effect boundary](adr/0076-mobile-runtime-effect-boundary.md).

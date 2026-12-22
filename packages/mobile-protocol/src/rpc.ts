@@ -19,6 +19,7 @@ import {
   RpcErrorSchema,
 } from "./models";
 import { PushRegistrationSchema } from "./push";
+import { UsageAccountSchema } from "./usage";
 
 /** Increment on any change an older peer cannot ignore. A mismatch asks the person to update. */
 export const MOBILE_PROTOCOL_REVISION = 6;
@@ -251,6 +252,12 @@ export const mobileEvents = {
   }),
   /** The Host lost track of what the phone holds; replace everything for this chat. */
   "chat.snapshot": ChatSnapshotSchema,
+  /**
+   * Every account's usage as this Member's own computer last read it, replacing what the phone
+   * holds. It is sent on connecting and whenever that computer reads again; there is no request for
+   * it, so a phone never adds a read of its own to a provider. A phone from before it ignores it.
+   */
+  usage: z.looseObject({ accounts: z.array(UsageAccountSchema) }),
 } as const;
 
 export type MobileEvent = keyof typeof mobileEvents;

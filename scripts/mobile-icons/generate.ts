@@ -3,7 +3,7 @@ import { basename } from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseTypeScriptSource } from "../lib/oxc-source";
-import { MOBILE_ICON_COMPONENTS, LOCAL_MOBILE_GLYPHS } from "./mapping";
+import { LOCAL_MOBILE_GLYPHS, MOBILE_BRAND_MARKS, MOBILE_ICON_COMPONENTS } from "./mapping";
 import { extractIcon } from "./extract";
 import type { IconGlyph } from "../../packages/mobile/src/ui/icon-glyphs";
 
@@ -25,7 +25,10 @@ export function generateMobileIcons() {
       ),
     ),
   );
-  for (const [name, entry] of Object.entries(MOBILE_ICON_COMPONENTS)) {
+  for (const [name, entry] of Object.entries({
+    ...MOBILE_ICON_COMPONENTS,
+    ...MOBILE_BRAND_MARKS,
+  })) {
     if (Object.keys(entry).length !== 1) throw new Error(`${name}: expected one desktop component`);
     const [source] = Object.keys(entry);
     const [component] = Object.values(entry);
@@ -33,7 +36,9 @@ export function generateMobileIcons() {
     const file = files.get(source);
     if (!file) throw new Error(`${name}: missing source import for ${source}`);
     try {
-      glyphs[name] = extractIcon(name, renderToStaticMarkup(createElement(component))).glyph;
+      glyphs[name] = extractIcon(name, renderToStaticMarkup(createElement(component)), {
+        brand: name in MOBILE_BRAND_MARKS,
+      }).glyph;
       sources[name] = `${source} · ${file}`;
     } catch (error) {
       throw new Error(

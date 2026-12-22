@@ -374,6 +374,11 @@ phone JSON or substitutes a local Host bearer. See
   attention, unread state and answer entitlement. Unsupported operations return
   typed unavailable capabilities. There is no fallback to a personal Runtime or
   another Space's filesystem or credentials.
+- **Account usage.** What a computer is signed in to concerns its owner. The host
+  sends usage readings, with the accounts' names and addresses, only to phones of the
+  Member that computer acts as, and to nobody when it cannot tell who that is. No
+  credential or provider response leaves the computer; an API key is named by its last
+  four characters. A phone can neither ask for a reading nor cause one.
 - **Files.** File references are opaque, never caller-selected host paths. Reads
   and uploads stay within the admitted Space and bounded channel lifetime. A chat's
   attachments use the same Member-invoked host owner as a team desktop.

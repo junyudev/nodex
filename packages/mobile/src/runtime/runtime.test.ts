@@ -412,6 +412,49 @@ describe("Device enrollment and connection", () => {
     expect(runtime.connection.state.getState().status).toBe("connected");
   });
 
+  it("keeps each Space's usage as its computer last sent it, and never asks for one", async () => {
+    const { platform, host, runtime, saved } = await setup();
+    const account = {
+      mark: "claude",
+      title: "Claude",
+      account: null,
+      plan: "Max",
+      windows: [
+        {
+          id: "five_hour",
+          label: "5-hour",
+          usedPercent: 38,
+          resetsAt: null,
+          durationMins: 300,
+          scope: "account",
+        },
+      ],
+      observedAt: platform.now(),
+      readFailed: false,
+      credits: null,
+      balance: null,
+    };
+    host.emit({ t: "evt", k: "usage", d: { accounts: [account] } });
+    await tick();
+    expect(runtime.usage(saved.hostId).getState()).toEqual([account]);
+    expect(host.requests.filter((request) => request.m.includes("usage"))).toEqual([]);
+
+    const other = new FakeHost("team", ["https://team:3000/"]);
+    platform.routes.set(other.routes[0]!, other);
+    const enrolled = runtime.connection.pairWithUri(pairingUri(platform, other));
+    await tick();
+    const team = await enrolled;
+    expect(runtime.usage(team.hostId).getState()).toEqual([]);
+
+    await runtime.dispose();
+    platform.setForeground(false);
+    const relaunched = start(platform);
+    expect(relaunched.usage(saved.hostId).getState()).toEqual([account]);
+    await relaunched.forgetHost(saved.hostId);
+    expect(relaunched.usage(saved.hostId).getState()).toEqual([]);
+    expect([...platform.data.values()].join()).not.toContain("five_hour");
+  });
+
   it("drops a silent channel after a 20 second ping and a 10 second pong deadline", async () => {
     const { host, runtime } = await setup();
     host.pong = false;

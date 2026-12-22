@@ -27,6 +27,7 @@ import {
 } from "../features/pickers/PickerScreens";
 import { SettingsScreen } from "../features/settings/SettingsScreen";
 import { useSharedContent } from "../features/share/use-shared-content";
+import { UsageScreen } from "../features/usage/UsageScreen";
 import { activateHost, useHosts } from "../runtime";
 import type { NotificationTarget } from "../runtime/notification-payload";
 import { useNotificationRouting } from "../features/notifications/notification-routing";
@@ -179,6 +180,11 @@ export const RootNavigator = () => {
             <Stack.Screen
               name="InboxSnoozePicker"
               component={InboxSnoozePicker}
+              options={{ ...SHEET, sheetAllowedDetents: "fitToContents" }}
+            />
+            <Stack.Screen
+              name="Usage"
+              component={UsageScreen}
               options={{ ...SHEET, sheetAllowedDetents: "fitToContents" }}
             />
             <Stack.Screen name="ScopePicker" component={ScopePickerScreen} options={SHEET} />

@@ -16,7 +16,8 @@ import { makeMobileInbox } from "./inbox";
 import { MobilePushRelay } from "../../main/platform/node/MobilePushRelay";
 import { makePushDelivery } from "./push-delivery";
 import { makeMobilePushEvents } from "./push-events";
-import { MobileRpc, requireCompanionInvocation, type PushMobileEvent } from "./rpc";
+import { PhoneUsage } from "./PhoneUsage";
+import { MobileRpc, PhoneMember, requireCompanionInvocation, type PushMobileEvent } from "./rpc";
 import { makeMobileTranscript } from "./transcript";
 import { nativeActivity } from "./transcript-projection";
 
@@ -29,6 +30,7 @@ export const live = Layer.effect(
     const database = yield* DatabaseNotifierRuntime;
     const runtime = yield* AgentRuntimeApplication;
     const settings = yield* ApplicationSettings;
+    const phoneUsage = yield* PhoneUsage;
     const files = yield* makeMobileFiles;
     const inboxContext = yield* Effect.context<
       Effect.Services<ReturnType<typeof makeMobileInbox>>
@@ -99,6 +101,12 @@ export const live = Layer.effect(
           yield* catalog
             .observeActivity((data) => push("chat.activity", data))
             .pipe(Effect.forkScoped({ startImmediately: true }));
+          const member = yield* PhoneMember;
+          if (member !== null)
+            yield* phoneUsage.accounts(member).pipe(
+              Stream.runForEach((accounts) => push("usage", { accounts: [...accounts] })),
+              Effect.forkScoped({ startImmediately: true }),
+            );
           // Native Thread status is projected into Core's Session invalidations.
           yield* database.projectSessionInvalidations.pipe(
             Stream.filter((change) => change.changeType === "thread"),

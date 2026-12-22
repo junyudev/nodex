@@ -46,6 +46,7 @@ export type RootStack = {
   AgentPicker: undefined;
   /** The model an open chat continues on. */
   ChatModelPicker: { readonly sessionId: string };
+  Usage: undefined;
   Settings: undefined;
 };
 

@@ -14,6 +14,7 @@ const PRESENTATION = [
   "stroke-linecap",
   "stroke-linejoin",
   "opacity",
+  "fill-opacity",
   "transform",
 ];
 const GEOMETRY: Record<string, readonly string[]> = {
@@ -25,7 +26,7 @@ const GEOMETRY: Record<string, readonly string[]> = {
   polyline: ["points"],
   polygon: ["points"],
   g: ["style"],
-  svg: ["viewBox", "width", "height", "xmlns", "focusable", "role"],
+  svg: ["viewBox", "width", "height", "xmlns", "focusable", "role", "preserveAspectRatio"],
 };
 const children = (element: Element): Element[] =>
   Array.from(element.childNodes).flatMap((node) => {
@@ -157,7 +158,10 @@ function paths(element: Element, inherited: Paint, outer: Transform): IconPathDe
   validateAttributes(element);
   const current = paint(element, inherited);
   const matrix = compose(outer, transform(element.getAttribute("transform") ?? ""));
-  const opacity = number(element, "opacity", 1);
+  const fillOpacity = number(element, "fill-opacity", 1);
+  if (fillOpacity !== 1 && (element.tagName === "g" || current.stroke !== "none"))
+    throw new Error("Only a filled shape's own opacity can be flattened faithfully");
+  const opacity = number(element, "opacity", 1) * fillOpacity;
   if (opacity < 0 || opacity > 1) throw new Error("Opacity outside 0–1");
   if (element.tagName === "svg")
     throw new Error("Nested SVG viewports cannot be flattened faithfully");
@@ -202,10 +206,23 @@ function paths(element: Element, inherited: Paint, outer: Transform): IconPathDe
   ];
 }
 
+/** Every color a brand gives its mark becomes the phone's one ink; what it leaves empty stays so. */
+function inkOnly(element: Element): void {
+  if (element.tagName === "defs") {
+    element.parentNode?.removeChild(element);
+    return;
+  }
+  for (const name of ["fill", "stroke"])
+    if (!["", "none", null].includes(element.getAttribute(name)))
+      element.setAttribute(name, "currentColor");
+  for (const child of children(element)) inkOnly(child);
+}
+
 /** Accept only the exact IconSilhouette wrapper; arbitrary or nested masks must be reviewed. */
 export function extractIcon(
   name: string,
   markup: string,
+  { brand = false }: { readonly brand?: boolean } = {},
 ): { glyph: IconGlyph; silhouette: boolean } {
   try {
     const document = new DOMParser({
@@ -215,7 +232,14 @@ export function extractIcon(
     }).parseFromString(markup, "image/svg+xml");
     const svg = document.documentElement;
     if (!svg || svg.tagName !== "svg") throw new Error("Expected one SVG root");
+    if (brand) {
+      if (!svg.hasAttribute("fill")) svg.setAttribute("fill", "currentColor");
+      inkOnly(svg);
+    }
     validateAttributes(svg);
+    // The phone draws every glyph centered in its box, which is also what SVG does unless told.
+    if (!["", "xMidYMid", "xMidYMid meet"].includes(svg.getAttribute("preserveAspectRatio") ?? ""))
+      throw new Error("Unsupported preserveAspectRatio on <svg>");
     const viewBox = svg.getAttribute("viewBox") ?? "";
     const dimensions = numbers(viewBox);
     if (dimensions.length !== 4 || dimensions[2]! <= 0 || dimensions[3]! <= 0)

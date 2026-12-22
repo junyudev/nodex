@@ -3,7 +3,7 @@ import { ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { navigationRef } from "../../navigation/types";
-import { activateHost, useConnection, useHosts } from "../../runtime";
+import { activateHost, useConnection, useHosts, useUsage } from "../../runtime";
 import { cn } from "../../ui/cn";
 import { Icon } from "../../ui/icons";
 import { IconButton, SectionLabel, Tap, Txt } from "../../ui/primitives";
@@ -12,6 +12,7 @@ import { SpaceAvatar } from "../../ui/SpaceAvatar";
 import type { InboxChoice } from "../inbox/inbox-choices";
 import { useInboxChoices } from "../inbox/use-inbox-choices";
 import { linkedSpace, spaceKindLabel, spaceStatusLine } from "../settings/space-presentation";
+import { UsageFoot } from "../usage/UsageFoot";
 import { useHomeState } from "./home-state";
 
 /** A place to go, set straight on the menu: its mark, its name, and a quiet note at the end. */
@@ -51,6 +52,8 @@ const MenuRow = ({
 /**
  * Where the phone is looking, beneath the app: the current Space, each Inbox it has to show, and
  * the other Spaces this phone is linked to. Choosing any of them goes there and returns to the app.
+ * What is left of the accounts the Space's computer works with stays at its foot, within a thumb's
+ * reach.
  */
 export const HomeMenu = () => {
   const insets = useSafeAreaInsets();
@@ -59,6 +62,7 @@ export const HomeMenu = () => {
   const { hosts, activeHostId } = useHosts();
   const { library, projects, choose } = useInboxChoices();
   const setMode = useHomeState((state) => state.setMode);
+  const usage = useUsage();
   const current = hosts.find((host) => host.hostId === activeHostId);
   if (!current) return null;
   const others = hosts.filter((host) => host !== current);
@@ -102,7 +106,8 @@ export const HomeMenu = () => {
         />
       </View>
       <ScrollView
-        contentContainerStyle={{ paddingBottom: insets.bottom + 16 }}
+        className="flex-1"
+        contentContainerStyle={{ paddingBottom: usage.length > 0 ? 16 : insets.bottom + 16 }}
         // Beneath the app, it must not compete with the app's lists for a tap on the status bar.
         scrollsToTop={menu.isOpen}
       >
@@ -127,6 +132,11 @@ export const HomeMenu = () => {
           </>
         ) : null}
       </ScrollView>
+      {usage.length > 0 ? (
+        <View style={{ paddingBottom: Math.max(insets.bottom, 8) }}>
+          <UsageFoot accounts={usage} />
+        </View>
+      ) : null}
     </View>
   );
 };
