@@ -5,6 +5,7 @@ import {
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2TurnItem,
   type OrchestrationV2Subagent,
+  type RunId,
   type ThreadId,
 } from "@nodex/runtime-contracts";
 import * as Context from "effect/Context";
@@ -17,7 +18,13 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as EventSink from "./EventSink.ts";
 import { readExecutionHandoff } from "./ExecutionHandoff.ts";
-import { questionNoticeId, questionNoticeText } from "./DelegatedTaskQuestions.ts";
+import {
+  questionNoticeId,
+  questionNoticeText,
+  usageLimitNoticeText,
+} from "./DelegatedTaskQuestions.ts";
+import * as IdAllocator from "@nodex/provider-core/server/IdAllocator";
+import * as DateTime from "effect/DateTime";
 
 export class DelegatedTaskQuestionReactor extends Context.Service<
   DelegatedTaskQuestionReactor,
@@ -146,6 +153,66 @@ export const make = Effect.gen(function* () {
         outcome: "updated",
         summary: "Delegated task has a question",
         noticeCode: "question",
+      },
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "agent",
+      creationSource: "server",
+    });
+  });
+
+  /**
+   * A task woken on completion may wait hours for a usage limit, so its delegating Agent hears
+   * once per wait and can move the work elsewhere. A blocking wait returns the same fact itself.
+   * Reads the current Run, so a wait that ended before this event was handled says nothing.
+   */
+  const noticeUsageLimitWait = Effect.fnUntraced(function* (childId: ThreadId, runId: RunId) {
+    const child = yield* projections.getThreadRecords(childId, ["runs"], { runIds: [runId] });
+    const run = child.runs[0];
+    const recovery = run?.recovery;
+    const now = yield* DateTime.now;
+    if (
+      run?.status !== "running" ||
+      recovery?.kind !== "usage_limit" ||
+      !DateTime.isGreaterThan(recovery.nextAttemptAt, now)
+    )
+      return;
+    const { activeAttemptId: attemptId, delegatedTaskId: taskId } = run;
+    const parentId = child.thread.lineage.parentThreadId;
+    if (taskId === undefined || attemptId === null || parentId === null) return;
+    // A continued attempt keeps the recovery until its first output; only a failed one waits.
+    const { attempts } = yield* projections.getThreadRecords(childId, ["attempts"], {
+      attemptIds: [attemptId],
+    });
+    if (attempts[0]?.status !== "failed") return;
+    const parent = yield* projections.getThreadRecords(parentId, ["subagents"], {
+      subagentIds: [taskId],
+    });
+    const task = parent.subagents.find(
+      (task) => task.id === taskId && task.origin === "app_owned" && task.childThreadId === childId,
+    );
+    if (
+      task?.completionWake !== "always" ||
+      task.result !== null ||
+      parent.thread.archivedAt !== null ||
+      parent.thread.deletedAt !== null
+    )
+      return;
+    yield* engine.dispatch({
+      type: "message.dispatch",
+      // The failed attempt identifies the wait: Continue now can give a later wait the same count.
+      commandId: CommandId.make(`server:delegated-task-usage-limit:${parentId}:${attemptId}`),
+      threadId: parentId,
+      messageId: IdAllocator.derive.delegatedUsageLimitNotice({
+        parentThreadId: parentId,
+        attemptId,
+      }),
+      text: usageLimitNoticeText(task, recovery, now),
+      notification: {
+        source: { kind: "delegated_task", taskIds: [task.id], childThreadId: childId },
+        outcome: "updated",
+        summary: "Delegated task is waiting for its usage limit",
+        noticeCode: "usageLimit",
       },
       attachments: [],
       dispatchMode: { type: "queue_after_active" },
@@ -290,6 +357,8 @@ export const make = Effect.gen(function* () {
         if (item !== null) yield* acceptNativeQuestions(item);
         return;
       }
+      if (event.type === "run.updated" && event.payload.recovery?.kind === "usage_limit")
+        yield* noticeUsageLimitWait(event.threadId, event.payload.id);
       if (
         event.type === "run.updated" ||
         event.type === "subagent.updated" ||
@@ -404,6 +473,14 @@ export const make = Effect.gen(function* () {
     }
   });
 
+  /** A wait that began just before Nodex closed may not have told its delegating Agent yet. */
+  const recoverUsageLimitNotices = Effect.fnUntraced(function* (childId: ThreadId) {
+    const child = yield* projections.getThreadRecords(childId, ["runs"], {
+      runStatuses: ["running"],
+    });
+    for (const run of child.runs) yield* noticeUsageLimitWait(childId, run.id);
+  });
+
   const recover = () =>
     Effect.gen(function* () {
       const children = yield* projections.getRecoveryThreadIds("delegated-questions");
@@ -439,6 +516,12 @@ export const make = Effect.gen(function* () {
         yield* catchUpChild(childId).pipe(
           Effect.catchCause((cause) =>
             Effect.logWarning("recovering a delegated task question failed", { childId, cause }),
+          ),
+        );
+      for (const childId of yield* projections.getRecoveryThreadIds("delegated-usage-waits"))
+        yield* recoverUsageLimitNotices(childId).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("recovering a usage limit notice failed", { childId, cause }),
           ),
         );
       yield* engine.resumeQueuedRuns;

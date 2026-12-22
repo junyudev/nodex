@@ -10,6 +10,7 @@ import type {
   AgentRuntimePrewarmInput,
   AgentRuntimeGoalInput,
   AgentRuntimeStopInput,
+  AgentRuntimeContinueNowInput,
   AgentRuntimeResponseInput,
   AgentRuntimeModeInput,
   AgentRuntimeSubagentDelegationInput,
@@ -160,6 +161,14 @@ const goal = defineRendererCommand({
 const stop = defineRendererCommand({
   key: "agent_runtime.session.stop",
   channel: "agent-runtime:session:stop",
+  authority: "external",
+  owner: "AgentRuntimeConversationOwner",
+  protocol: { kind: "returned_value" },
+  trace: { scopeKind: "session" },
+});
+const continueNow = defineRendererCommand({
+  key: "agent_runtime.session.continue_now",
+  channel: "agent-runtime:session:continue-now",
   authority: "external",
   owner: "AgentRuntimeConversationOwner",
   protocol: { kind: "returned_value" },
@@ -345,6 +354,10 @@ export interface AgentRuntimeRendererTransport {
   ) => Promise<{ readonly promoted: boolean }>;
   readonly goal: (input: AgentRuntimeGoalInput) => Promise<{ readonly changed: boolean }>;
   readonly stop: (input: AgentRuntimeStopInput) => Promise<{ readonly stopped: boolean }>;
+  /** Tries a reply waiting out a usage limit now instead of at the reset. */
+  readonly continueNow: (
+    input: AgentRuntimeContinueNowInput,
+  ) => Promise<{ readonly continued: boolean }>;
   readonly respond: (input: AgentRuntimeResponseInput) => Promise<{ readonly sequence: number }>;
   readonly setModes: (input: AgentRuntimeModeInput) => Promise<{ readonly changed: boolean }>;
   /** The conversation's choice for its subagents; null follows Settings. */
@@ -505,6 +518,7 @@ export const agentRuntimeRuntime: AgentRuntimeRendererTransport = {
   promoteSideChat: (input) => invokePlainCommand(promoteSideChat, input),
   goal: (input) => invokePlainCommand(goal, input),
   stop: (input) => invokePlainCommand(stop, input),
+  continueNow: (input) => invokePlainCommand(continueNow, input),
   respond: (input) => invokePlainCommand(respond, input),
   setModes: (input) => invokePlainCommand(setModes, input),
   delegation: (input) => invokeRendererQuery("agent-runtime:session:delegation", input),

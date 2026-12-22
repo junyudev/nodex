@@ -1,4 +1,5 @@
 import * as ExecutionPause from "./ExecutionPauseState.ts";
+import { usageLimitWaitRunSql } from "./ProjectionRecoveryQueries.ts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -107,6 +108,8 @@ const liveRunsSql = (sql: SqlClient.SqlClient) => sql`SELECT run_id, 0 AS native
 
 /** Native background turns keep the whole tree active after its foreground Run settles.
  * A fully retired execution hold releases capacity while retaining queued recovery intent.
+ * A reply waiting out a usage limit releases it too: the wait can last hours, and its
+ * continuation reactivates the tree when it starts.
  */
 export const reconcile = Effect.fn("RunAdmission.reconcile")(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -119,7 +122,8 @@ export const reconcile = Effect.fn("RunAdmission.reconcile")(function* () {
       CROSS JOIN orchestration_v2_run_activations activation ON activation.run_id = run.run_id
       WHERE run.status IN ('queued','preparing','starting','running','waiting')
         AND activation.root_thread_id = episode.root_thread_id AND activation.state = 'accepted'
-        AND NOT ${ExecutionPause.heldSql(sql, sql`run.thread_id`)})
+        AND NOT ${ExecutionPause.heldSql(sql, sql`run.thread_id`)}
+        AND NOT (${sql.literal(usageLimitWaitRunSql("run"))}))
     AND NOT EXISTS (
       SELECT 1 FROM orchestration_v2_projection_provider_turns turn INDEXED BY orchestration_v2_admission_live_turns_idx
       CROSS JOIN orchestration_v2_projection_threads thread ON thread.thread_id = turn.thread_id
@@ -131,7 +135,11 @@ export const reconcile = Effect.fn("RunAdmission.reconcile")(function* () {
         AND effect.effect_type IN ${sql.in(START_EFFECT_TYPES)}
         AND (effect.status = 'running' OR NOT ${ExecutionPause.heldSql(sql, sql`effect.thread_id`)})
         AND NOT EXISTS (SELECT 1 FROM orchestration_v2_run_activations waiting
-          WHERE waiting.run_id = json_extract(effect.payload_json, '$.runId') AND waiting.state = 'waiting'))`;
+          WHERE waiting.run_id = json_extract(effect.payload_json, '$.runId') AND waiting.state = 'waiting')
+        AND NOT (effect.status = 'pending' AND effect.effect_type = 'run.recover' AND EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_runs waited_run
+          WHERE waited_run.run_id = json_extract(effect.payload_json, '$.runId')
+            AND ${sql.literal(usageLimitWaitRunSql("waited_run"))})))`;
 });
 
 /** Thread lifecycle ordering, with controls able to pass a pending start. */

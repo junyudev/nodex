@@ -3,10 +3,10 @@ import type { ProviderAdapterV2NoticeSource } from "@nodex/provider-core/server/
 
 /**
  * A notice is an event Nodex reports because the Agent could not see it for itself: a delegated
- * task's result or question, a Chat Wait ending, people writing on a followed thread, or a
- * background command finishing after the Agent's turn ended. Every notice follows one delivery
- * policy: it enters a running turn at its next boundary, starts a turn when the chat is idle, and
- * never interrupts or restarts work.
+ * task's result, question or usage-limit wait, a Chat Wait ending, people writing on a followed
+ * thread, or a background command finishing after the Agent's turn ended. Every notice follows one
+ * delivery policy: it enters a running turn at its next boundary, starts a turn when the chat is
+ * idle, and never interrupts or restarts work.
  *
  * Provider-buffered wakes (the Agent's own CLI already produced output for its own background
  * work) and Nodex's own restart continuations are not notices: there is nothing to hand over.

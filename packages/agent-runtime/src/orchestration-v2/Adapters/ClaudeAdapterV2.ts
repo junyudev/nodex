@@ -3359,6 +3359,9 @@ const CLAUDE_USAGE_LIMIT_WINDOWS = {
 /** Beyond this the reset time is not credible, so the row ships without a wait. */
 const CLAUDE_USAGE_LIMIT_MAX_WAIT_MS = 30 * 24 * 60 * 60 * 1000;
 
+/** A turn still open this long after its limit was reached is paused rather than ending. */
+const CLAUDE_USAGE_PAUSE_NOTICE_DELAY = "5 seconds";
+
 /**
  * `resetsAt` is epoch seconds. The row states the remaining wait rather than a
  * wall-clock time: this renders on the server, while the row is read on clients
@@ -3386,6 +3389,17 @@ function describeClaudeUsageLimit(
   return `Claude usage limit reached. This turn is paused until the ${
     label ? `${label} ` : ""
   }limit resets${wait ? ` in ${wait}` : ""}.`;
+}
+
+/**
+ * States the limit and its remaining wait only. Whether the reply waits it out or ends is the
+ * Runtime's decision, so the provider's message never tells the person what to do next.
+ */
+function claudeUsageLimitFailureMessage(resetAt: string | null, nowMs: number): string {
+  const waitMs = resetAt === null ? undefined : Date.parse(resetAt) - nowMs;
+  return waitMs !== undefined && waitMs > 0 && waitMs <= CLAUDE_USAGE_LIMIT_MAX_WAIT_MS
+    ? `Claude usage limit reached. The limit resets in ${formatClaudeUsageLimitWait(waitMs)}.`
+    : "Claude usage limit reached.";
 }
 
 function formatClaudeUsageLimitWait(waitMs: number): string {
@@ -8708,6 +8722,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               continue;
             }
             if (block.type !== "text" || !block.text.length) continue;
+            // The CLI's own words for a refused request; the failure that ends the turn carries it.
+            if (subagent === undefined && message.error === "rate_limit") continue;
             // Native cursors stay on the SDK frame; text separated by work needs separate items.
             const nativeItemId =
               message.message.content.length === 1 ? message.uuid : `${message.uuid}:text:${index}`;
@@ -8849,48 +8865,30 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               context.rejectedRateLimitTypes.delete(limitType);
               context.rateLimitResetTimes.delete(limitType);
             }
-            // Rejected windows pause the SDK without ending its turn. Overage
+            // Rejected windows can pause the SDK without ending its turn. Overage
             // and warnings keep running; repeats of a window need only one notice.
-            if (blocked) {
-              const limitKey = `${limitType}:${rateLimitInfo.resetsAt ?? "unknown"}`;
-              if (!context.announcedUsageLimits.has(limitKey)) {
-                context.announcedUsageLimits.add(limitKey);
-                const nativeItemId = `usage-limit:${context.providerTurnId}:${limitKey}`;
-                const notice = describeClaudeUsageLimit(
-                  rateLimitInfo,
-                  DateTime.toEpochMillis(now),
-                  names,
+            const limitKey = `${limitType}:${rateLimitInfo.resetsAt ?? "unknown"}`;
+            if (blocked && !context.announcedUsageLimits.has(limitKey)) {
+              context.announcedUsageLimits.add(limitKey);
+              // Usually the limit ends the turn at once, and its failure says so.
+              yield* Effect.gen(function* () {
+                yield* Effect.sleep(CLAUDE_USAGE_PAUSE_NOTICE_DELAY);
+                const current = yield* Ref.get(activeTurn);
+                if (
+                  current?.providerTurnId !== context.providerTurnId ||
+                  !current.rejectedRateLimitTypes.has(limitType)
+                )
+                  return;
+                yield* emitSystemNotice(
+                  current,
+                  `usage-limit:${current.providerTurnId}:${limitKey}`,
+                  describeClaudeUsageLimit(
+                    rateLimitInfo,
+                    DateTime.toEpochMillis(yield* DateTime.now),
+                    names,
+                  ),
                 );
-                yield* emitProviderEvent({
-                  type: "turn_item.updated",
-                  driver: CLAUDE_PROVIDER,
-                  turnItem: {
-                    id: idAllocator.derive.turnItemFromProviderItem({
-                      driver: CLAUDE_PROVIDER,
-                      nativeItemId,
-                    }),
-                    threadId: context.input.threadId,
-                    runId: context.input.runId,
-                    nodeId: context.input.rootNodeId,
-                    providerThreadId: context.input.providerThread.id,
-                    providerTurnId: context.providerTurnId,
-                    nativeItemRef: {
-                      driver: CLAUDE_PROVIDER,
-                      nativeId: nativeItemId,
-                      strength: "weak",
-                    },
-                    parentItemId: null,
-                    ordinal: yield* resolveItemOrdinal(context, nativeItemId),
-                    type: "system_notice",
-                    status: "completed",
-                    title: notice,
-                    message: notice,
-                    startedAt: now,
-                    completedAt: now,
-                    updatedAt: now,
-                  },
-                });
-              }
+              }).pipe(Effect.forkIn(sessionScope));
             }
             return;
           }
@@ -9206,7 +9204,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
 
           if (message.type === "assistant" && input.replayed !== true) {
             const now = yield* DateTime.now;
-            yield* completeProviderRetry(context, now);
+            if (message.error !== "rate_limit") yield* completeProviderRetry(context, now);
             // `<synthetic>` frames (usage limits, sign-in errors, /goal status)
             // are generated by the CLI and report zero usage, not the context.
             if (
@@ -9758,16 +9756,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               (message.terminal_reason == null ||
                 message.terminal_reason === "api_error" ||
                 message.terminal_reason === "blocking_limit");
-            const failureHint =
-              context.authenticationFailureMessage ??
-              (usageLimited
-                ? "Claude usage limit reached. Send the message again once the limit resets."
-                : undefined);
             const resetTimes = Array.from(context.rateLimitResetTimes.values());
             const resetAt =
               resetTimes.length > 0 && resetTimes.every((time) => time !== null)
                 ? resetTimes.reduce((latest, time) => (time! > latest ? time! : latest), "")
                 : null;
+            const failureHint =
+              context.authenticationFailureMessage ??
+              (usageLimited
+                ? claudeUsageLimitFailureMessage(resetAt, DateTime.toEpochMillis(completedAt))
+                : undefined);
             const resultFailure = interrupted
               ? null
               : providerFailureFromResult(message, completedAt, failureHint, usageLimited);

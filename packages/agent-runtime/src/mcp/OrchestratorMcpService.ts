@@ -1438,7 +1438,7 @@ export const make = Effect.gen(function* () {
               .getThreadEventSequence(parentId)
               .pipe(Effect.mapError(threadManagementFailure));
             const initial = yield* readWait;
-            if (endsTaskWait(initial.result) || initial.hasQuestion)
+            if (endsTaskWait(initial.result, yield* DateTime.now) || initial.hasQuestion)
               return Option.some(initial.result);
             return yield* Stream.mergeAll(
               [
@@ -1472,9 +1472,11 @@ export const make = Effect.gen(function* () {
               { concurrency: "unbounded" },
             ).pipe(
               Stream.mapError(threadManagementFailure),
-              Stream.mapEffect(() => readWait),
-              Stream.filter(({ result, hasQuestion }) => endsTaskWait(result) || hasQuestion),
-              Stream.map(({ result }) => result),
+              Stream.mapEffect(() => Effect.zip(readWait, DateTime.now)),
+              Stream.filter(
+                ([{ result, hasQuestion }, now]) => endsTaskWait(result, now) || hasQuestion,
+              ),
+              Stream.map(([{ result }]) => result),
               Stream.runHead,
               Effect.timeoutOption(Duration.millis(timeoutMs)),
               Effect.map(Option.flatten),

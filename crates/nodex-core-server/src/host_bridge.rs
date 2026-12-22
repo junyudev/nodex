@@ -336,7 +336,9 @@ fn authorize_call(
             run: text(&call.input, &["runId"])
                 .ok_or_else(|| unauthorized("A message edit requires its Run"))?,
         }),
-        HostOperation::SessionStop | HostOperation::SessionStopTask => chat(HostChatAction::Stop {
+        HostOperation::SessionStop
+        | HostOperation::SessionStopTask
+        | HostOperation::SessionContinueNow => chat(HostChatAction::Stop {
             session: session(&["sessionId"])?,
             run: Some(
                 text(&call.input, &["runId"])

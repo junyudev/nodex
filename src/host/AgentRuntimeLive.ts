@@ -136,6 +136,7 @@ import {
 } from "../main/platform/node/AgentRuntimeProcess";
 import { HostDiagnostics } from "./HostDiagnostics";
 import { codexAccountHistoryEnvironment } from "../main/platform/node/CodexAccountHome";
+import { CodexAccount } from "../main/codex-application/CodexAccount";
 import { canonicalNativeSessionHome } from "../main/platform/node/NativeSessionCatalogPaths";
 import { shellQuote } from "../main/platform/node/NodexCliShell";
 import {
@@ -828,6 +829,7 @@ const supervisor = Layer.effectContext(
         pausedThreadIds: yield* heldThreadIds(modules),
         modelPolicy: snapshot.modelPolicy,
         subagentsMayDelegate: snapshot.agentRuntime.subagentsMayDelegate,
+        continueAfterUsageLimits: snapshot.agentRuntime.continueAfterUsageLimits,
         host: { tools: appToolCatalog, ...(plugins ? { sessionPlugins: true } : {}) },
       };
       for (const [id, provider] of Object.entries(providers)) drivers.set(id, provider.driver);
@@ -992,6 +994,7 @@ const supervisor = Layer.effectContext(
             automaticWorkAtOnce: configuration.automaticWorkAtOnce,
             modelPolicy: configuration.modelPolicy,
             subagentsMayDelegate: configuration.subagentsMayDelegate,
+            continueAfterUsageLimits: configuration.continueAfterUsageLimits,
           });
           prepared.set(connection.identity, configuration);
           return result;
@@ -1141,6 +1144,28 @@ const supervisor = Layer.effectContext(
       connectionChanges: runtime.connectionChanges,
       activityChanges: activity.activityChanges,
     });
+    // A reset credit gives the person's Codex account room now, so its replies stop waiting.
+    const codexAccount = Option.getOrUndefined(yield* Effect.serviceOption(CodexAccount));
+    if (codexAccount)
+      yield* codexAccount.resets.pipe(
+        Stream.runForEach(() =>
+          runtime.getUnlessQuiet.pipe(
+            Effect.flatMap((connection) =>
+              connection
+                ? connection.request("usage-waits.continue", {
+                    providerInstanceIds: [CODEX_BINDING.instanceId],
+                  })
+                : Effect.void,
+            ),
+            Effect.catchCause((cause) =>
+              Effect.logWarning(
+                "Replies waiting for the Codex usage limit could not continue",
+              ).pipe(Effect.annotateLogs({ cause })),
+            ),
+          ),
+        ),
+        Effect.forkScoped,
+      );
     // Managed worktree listing and retention learn about Agent chats from here on.
     yield* (yield* AgentChatWorktrees).register(product.worktreeChats);
     yield* Stream.mergeAll(

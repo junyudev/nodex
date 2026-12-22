@@ -20,6 +20,7 @@ import type { EffectOutboxV2Shape } from "./EffectOutbox.ts";
 import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
 import { isRunRecoveryEligible, nextRunRecovery } from "./RunRecoveryPolicy.ts";
 import { isNativeMaintenanceCommand } from "./nativeMaintenanceCommand.ts";
+import { RuntimeUsageLimitContinuation } from "../nodex/UsageLimitContinuation.ts";
 
 export const recoveryEffectId = (runId: OrchestrationV2Run["id"], attemptOrdinal: number) =>
   `effect:run.recover:${runId}:${attemptOrdinal}`;
@@ -104,6 +105,30 @@ export function eligibleRunRecovery(context: RunRecoveryContext, run: Orchestrat
 }
 
 /** Settle a root failure under its thread lock, regardless of whether native turn start succeeded. */
+export type RunFailureItem = Extract<OrchestrationV2TurnItem, { readonly type: "error" }>;
+
+/** A reply's retry row stays open until output resolves it. */
+export const openRetryRow = (
+  turnItems: ReadonlyArray<OrchestrationV2TurnItem>,
+  runId: OrchestrationV2Run["id"],
+): RunFailureItem | undefined =>
+  turnItems.find(
+    (item): item is RunFailureItem =>
+      item.type === "error" &&
+      item.runId === runId &&
+      item.status === "running" &&
+      item.retry !== undefined,
+  );
+
+/**
+ * A failure that finds a retry row open is the same occurrence, so it takes the row over. The row
+ * keeps its place and start; everything else is the latest.
+ */
+export function takeOverRetryRow(row: RunFailureItem, latest: RunFailureItem): RunFailureItem {
+  const { id, ordinal, startedAt, retry } = row;
+  return { ...(retry === undefined ? {} : { retry }), ...latest, id, ordinal, startedAt };
+}
+
 export const settleFailedRunAttempt = Effect.fn("orchestrationV2.settleFailedRunAttempt")(
   function* <E, R>(input: {
     readonly ids: IdAllocator.IdAllocatorV2["Service"];
@@ -112,28 +137,34 @@ export const settleFailedRunAttempt = Effect.fn("orchestrationV2.settleFailedRun
     readonly run: OrchestrationV2Run;
     readonly attempt: OrchestrationV2RunAttempt;
     readonly rootNode: OrchestrationV2ExecutionNode;
-    readonly failureItem: Extract<OrchestrationV2TurnItem, { type: "error" }>;
+    readonly failureItem: RunFailureItem;
     readonly now: DateTime.Utc;
     readonly events?: ReadonlyArray<OrchestrationV2DomainEvent>;
     readonly providerThread?: OrchestrationV2ProviderThread;
     readonly providerTurn?: OrchestrationV2ProviderTurn;
-    readonly finalize: Effect.Effect<void, E, R>;
+    readonly finalize: (failureItem: RunFailureItem) => Effect.Effect<void, E, R>;
   }) {
-    const { context, run, attempt, rootNode, failureItem, now } = input;
+    const { context, run, attempt, rootNode, now } = input;
+    const openRow = openRetryRow(context.turnItems, run.id);
+    const failureItem =
+      openRow === undefined ? input.failureItem : takeOverRetryRow(openRow, input.failureItem);
     // A failed attempt with a missing timer must settle, not consume another retry budget.
     const alreadyFailed = context.attempts.some(
       (candidate) => candidate.id === attempt.id && candidate.status === "failed",
     );
+    const { continueAfterUsageLimits } = yield* RuntimeUsageLimitContinuation;
     const decision =
       !alreadyFailed && eligibleRunRecovery(context, run)
         ? nextRunRecovery({
             failure: failureItem.failure,
             streak: run.recovery ?? null,
             now,
+            continueAfterUsageLimits: yield* continueAfterUsageLimits,
+            usageLimitWaits: run.usageLimitWaits ?? 0,
           })
         : { kind: "none" as const };
     if (decision.kind === "none" || decision.status !== "scheduled") {
-      yield* input.finalize;
+      yield* input.finalize(failureItem);
       return;
     }
     const { ids, sink } = input;
@@ -185,6 +216,7 @@ export const settleFailedRunAttempt = Effect.fn("orchestrationV2.settleFailedRun
           ...run,
           status: "running" as const,
           recovery,
+          ...(recovery.kind === "usage_limit" ? { usageLimitWaits: recovery.attempt } : {}),
           completedAt: null,
         },
       },

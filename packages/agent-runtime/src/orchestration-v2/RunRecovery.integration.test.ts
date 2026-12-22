@@ -1,5 +1,11 @@
 import { NODEX_FAILURE_CODES } from "@nodex/provider-core/failureCause";
 import * as SessionPause from "../nodex/SessionPause.ts";
+import {
+  continueUsageLimitWaits,
+  endUsageLimitWaits,
+  make as makeUsageLimitContinuation,
+  RuntimeUsageLimitContinuation,
+} from "../nodex/UsageLimitContinuation.ts";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as RuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import { RuntimeModelPolicy, make as makeModelPolicy } from "../nodex/ModelPolicy.ts";
@@ -21,6 +27,7 @@ import {
   ThreadId,
   TurnItemId,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2ProviderFailure,
 } from "@nodex/runtime-contracts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -43,6 +50,7 @@ import { SqlError, UnknownError } from "effect/sql/SqlError";
 import { checkpointWorkspace } from "@nodex/provider-testing/replayWorkspace";
 import * as ProviderAdapter from "@nodex/provider-core/server/ProviderAdapter";
 import * as IdAllocator from "@nodex/provider-core/server/IdAllocator";
+import { makeProviderRetryTurnItem } from "@nodex/provider-core/server/failure";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
@@ -227,7 +235,11 @@ const withRecovery = <A, E>(
           ),
         ),
       );
-      const layer = Layer.mergeAll(runtime, tasks, database);
+      const layer = Layer.mergeAll(runtime, tasks, database).pipe(
+        Layer.provideMerge(
+          Layer.effect(RuntimeUsageLimitContinuation, makeUsageLimitContinuation(true)),
+        ),
+      );
       const threadId = ThreadId.make("thread:recovery");
       const initialize = Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -399,7 +411,7 @@ const failTurn = (
   emit: (event: ProviderAdapter.ProviderAdapterV2Event) => Effect.Effect<boolean>,
   turn: Turn,
   code = "serverOverloaded",
-  retryable = true,
+  failure: Partial<OrchestrationV2ProviderFailure> = {},
 ) =>
   Effect.gen(function* () {
     yield* waitEvent(
@@ -427,10 +439,38 @@ const failTurn = (
       runOrdinal: turn.runOrdinal,
       failureItemOrdinal: turn.providerTurnOrdinal * 100 + 99,
       status: "failed",
-      failure: { class: "provider_error", message: "Service busy", code, retryable },
+      failure: {
+        class: "provider_error",
+        message: "Service busy",
+        code,
+        retryable: true,
+        ...failure,
+      },
       threadDisposition: "reusable",
     });
   });
+const failUsageLimit = (
+  emit: (event: ProviderAdapter.ProviderAdapterV2Event) => Effect.Effect<boolean>,
+  turn: Turn,
+  resetInMs: number,
+) =>
+  Effect.gen(function* () {
+    const resetAt = DateTime.formatIso(
+      DateTime.add(yield* DateTime.now, { milliseconds: resetInMs }),
+    );
+    yield* failTurn(emit, turn, "usageLimitExceeded", {
+      class: "usage_limit",
+      message: "Codex usage limit reached.",
+      code: "usageLimitExceeded",
+      retryable: false,
+      resetAt,
+    });
+  });
+const activeEpisodes = SqlClient.SqlClient.use(
+  (sql) =>
+    sql<{ readonly count: number }>`
+      SELECT COUNT(*) AS count FROM orchestration_v2_work_episodes WHERE active = 1`,
+).pipe(Effect.map((rows) => rows[0]?.count ?? 0));
 const waitRecovery = (turn: Turn) =>
   EventSink.EventSinkV2.use((sink) =>
     sink.stream({ afterSequence: 0, eventType: "run.updated" }).pipe(
@@ -598,6 +638,316 @@ it.effect("recovers an overloaded root inside one reply with an empty native con
       assert.equal(finished.turnItems.find((item) => item.id === retry.id)?.status, "completed");
       assert.equal(finished.turnItems.filter((item) => item.type === "user_message").length, 1);
       assert.equal(finished.messages.filter((message) => message.role === "assistant").length, 1);
+    }),
+  ),
+);
+
+it.effect("waits out a usage limit without holding automatic capacity, then continues", () =>
+  withRecovery(
+    ({ started, emit, threadId }) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const first = started[0]!;
+        const twoHours = 2 * 3_600_000;
+        assert.equal(yield* activeEpisodes, 1);
+        yield* failUsageLimit(emit, first, twoHours);
+        yield* waitRecovery(first);
+        const waiting = yield* orchestrator.getThreadProjection(threadId);
+        const run = waiting.runs[0]!;
+        assert.equal(run.status, "running");
+        assert.equal(run.recovery?.kind, "usage_limit");
+        assert.equal(run.usageLimitWaits, 1);
+        const row = waiting.turnItems.find((item) => item.type === "error");
+        assert.ok(row?.type === "error" && row.status === "running");
+        assert.deepEqual(row.retry, {
+          attempt: 1,
+          maxAttempts: 3,
+          retryDelayMs: twoHours + 60_000,
+        });
+        // Hours of waiting must not keep other automatic work out.
+        assert.equal(yield* activeEpisodes, 0);
+        yield* TestClock.adjust(twoHours);
+        yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+        assert.equal(started.length, 1, "the wait lasts past the reset by its margin");
+        yield* recover(first);
+        assert.equal(started.length, 2);
+        const next = started[1]!;
+        assert.equal(next.runId, first.runId);
+        assert.equal(next.continuation, "empty");
+        assert.equal(yield* activeEpisodes, 1);
+        yield* complete(emit, next);
+        const finished = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+        assert.equal(finished.status, "completed");
+        assert.equal(finished.recovery, undefined);
+        assert.equal(finished.usageLimitWaits, 1);
+      }),
+    { automatic: true },
+  ),
+);
+
+it.effect("Continue now starts a usage wait's attempt at once", () =>
+  withRecovery(({ started, emit, threadId }) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const first = started[0]!;
+      yield* failUsageLimit(emit, first, 3 * 3_600_000);
+      yield* waitRecovery(first);
+      const continueNow = (id: string) =>
+        orchestrator.dispatch({
+          type: "run.recover-now",
+          commandId: CommandId.make(id),
+          threadId,
+          runId: first.runId,
+        });
+      yield* continueNow("continue-now");
+      const now = yield* DateTime.now;
+      const advanced = yield* orchestrator.getThreadProjection(threadId);
+      assert.deepEqual(advanced.runs[0]!.recovery?.nextAttemptAt, now);
+      const row = advanced.turnItems.find((item) => item.type === "error");
+      assert.ok(row?.type === "error");
+      assert.equal(row.retry?.retryDelayMs, 0);
+      const timer = Option.getOrThrow(
+        yield* (yield* EffectOutbox.EffectOutboxV2).get(recoveryEffectId(first.runId, 2)),
+      );
+      assert.equal(timer.availableAt, DateTime.formatIso(now));
+      yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+      assert.equal(started.length, 2);
+      // A reply that already continued is left alone.
+      yield* continueNow("continue-now-again");
+      yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+      assert.equal(started.length, 2);
+      // Trying early spends none of the reply's waits: a limit still in force waits as the first.
+      const next = started[1]!;
+      yield* failUsageLimit(emit, next, 3_600_000);
+      yield* waitRecovery(next);
+      const again = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(again.runs[0]!.usageLimitWaits, 1);
+      // With no output in between it is the same interruption, so the chat keeps its one row.
+      const rows = again.turnItems.filter((item) => item.type === "error");
+      assert.deepEqual(
+        rows.map(({ id, ordinal, status }) => ({ id, ordinal, status })),
+        [{ id: row.id, ordinal: row.ordinal, status: "running" }],
+      );
+      assert.equal(rows[0]!.retry?.attempt, 1);
+      assert.equal(rows[0]!.retry?.retryDelayMs, 3_600_000 + 60_000);
+    }),
+  ),
+);
+
+it.effect.each(["recovers", "fails", "fails after output"] as const)(
+  "keeps one row while a continued attempt retries by itself and then %s",
+  (outcome) =>
+    withRecovery(({ started, emit, threadId }) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const errors = orchestrator
+          .getThreadProjection(threadId)
+          .pipe(Effect.map(({ turnItems }) => turnItems.filter((item) => item.type === "error")));
+        const first = started[0]!;
+        yield* failUsageLimit(emit, first, 3_600_000);
+        yield* waitRecovery(first);
+        const [row] = yield* errors;
+        yield* recover(first);
+        const next = started[1]!;
+        const now = yield* DateTime.now;
+        const ownRetry = (status: "running" | "completed") =>
+          emit({
+            type: "turn_item.updated",
+            driver,
+            turnItem: makeProviderRetryTurnItem({
+              driver,
+              threadId,
+              runId: next.runId,
+              nodeId: next.rootNodeId,
+              providerThreadId: next.providerThread.id,
+              providerTurnId: ProviderTurnId.make(`provider-turn:${next.attemptId}`),
+              itemOrdinal: next.providerTurnOrdinal * 100 + 2,
+              failure: {
+                class: "provider_error",
+                message: "Service busy",
+                code: "serverOverloaded",
+                retryable: true,
+              },
+              retry: { attempt: 2, maxAttempts: 10, retryDelayMs: 1_500 },
+              status,
+              startedAt: now,
+              updatedAt: now,
+            }),
+          });
+        yield* ownRetry("running");
+        yield* waitEvent(
+          (event) =>
+            event.type === "turn-item.updated" &&
+            event.payload.type === "error" &&
+            event.payload.retry?.maxAttempts === 10,
+        );
+        const [retrying, ...others] = yield* errors;
+        assert.lengthOf(others, 0);
+        assert.equal(retrying!.id, row!.id);
+        assert.equal(retrying!.ordinal, row!.ordinal);
+        assert.equal(retrying!.status, "running");
+        assert.equal(retrying!.failure.code, "serverOverloaded");
+        if (outcome === "recovers") {
+          yield* output(emit, next);
+          // The Agent settles its own retry after the output that already resolved the row.
+          yield* ownRetry("completed");
+          yield* complete(emit, next);
+        } else {
+          if (outcome === "fails after output") {
+            yield* output(emit, next);
+            yield* ownRetry("completed");
+          }
+          yield* failTurn(emit, next, "invalidRequest", {
+            class: "provider_error",
+            message: "Invalid request",
+            code: "invalidRequest",
+            retryable: false,
+          });
+          yield* waitEvent(
+            (event) =>
+              event.type === "run.updated" &&
+              event.payload.id === next.runId &&
+              event.payload.status === "failed",
+          );
+        }
+        const settled = yield* errors;
+        const resolved = settled.find((item) => item.id === row!.id)!;
+        if (outcome === "fails after output") {
+          // The output ended that interruption, so its row stands and the new failure has its own.
+          assert.equal(resolved.status, "completed");
+          assert.equal(resolved.failure.code, "serverOverloaded");
+          const failures = settled.filter((item) => item !== resolved);
+          assert.deepEqual(
+            failures.map(({ status, failure }) => ({ status, code: failure.code })),
+            [{ status: "failed", code: "invalidRequest" }],
+          );
+          assert.isAbove(failures[0]!.ordinal, resolved.ordinal);
+          return;
+        }
+        assert.lengthOf(settled, 1);
+        assert.equal(resolved.status, outcome === "recovers" ? "completed" : "failed");
+        if (outcome === "fails") assert.equal(resolved.failure.code, "invalidRequest");
+      }),
+    ),
+);
+
+it.effect("continues the waiting replies of an account that has room again", () =>
+  withRecovery(({ started, emit, threadId }) =>
+    Effect.gen(function* () {
+      const { dispatch } = yield* Orchestrator.OrchestratorV2;
+      const sql = yield* SqlClient.SqlClient;
+      const roomFor = (account: string) =>
+        continueUsageLimitWaits({ sql, dispatch, providerInstanceIds: [account] });
+      const drain = (yield* EffectWorker.OrchestrationEffectWorkerV2).drain;
+      const first = started[0]!;
+      yield* failUsageLimit(emit, first, 3 * 3_600_000);
+      yield* waitRecovery(first);
+      yield* roomFor("claudeAgent");
+      yield* drain();
+      assert.equal(started.length, 1);
+      yield* roomFor(instanceId);
+      yield* drain();
+      assert.equal(started.length, 2);
+      assert.equal(started[1]!.threadId, threadId);
+      // The attempt under way is no longer waiting.
+      yield* roomFor(instanceId);
+      yield* drain();
+      assert.equal(started.length, 2);
+    }),
+  ),
+);
+
+it.effect.each(["at once", "when it comes due"] as const)(
+  "ends a waiting reply %s after the person turns continuing off",
+  (when) =>
+    withRecovery(({ started, emit, threadId }) =>
+      Effect.gen(function* () {
+        const { dispatch, getThreadProjection } = yield* Orchestrator.OrchestratorV2;
+        const sql = yield* SqlClient.SqlClient;
+        const setting = yield* RuntimeUsageLimitContinuation;
+        const first = started[0]!;
+        yield* failUsageLimit(emit, first, 3 * 3_600_000);
+        yield* waitRecovery(first);
+        // While the setting is on, nothing ends and the wait keeps its timer.
+        yield* endUsageLimitWaits({ sql, dispatch });
+        assert.equal((yield* getThreadProjection(threadId)).runs[0]!.status, "running");
+        yield* setting.replace(false);
+        yield* TestClock.adjust("1 minute");
+        if (when === "at once") yield* endUsageLimitWaits({ sql, dispatch });
+        else yield* recover(first);
+        const ended = yield* getThreadProjection(threadId);
+        assert.equal(ended.runs[0]!.status, "failed");
+        assert.equal(ended.runs[0]!.recovery, undefined);
+        const row = ended.turnItems.find((item) => item.type === "error");
+        assert.ok(row?.type === "error");
+        assert.equal(row.status, "failed");
+        assert.equal(row.failure.class, "usage_limit");
+        const timer = Option.getOrThrow(
+          yield* (yield* EffectOutbox.EffectOutboxV2).get(recoveryEffectId(first.runId, 2)),
+        );
+        assert.equal(timer.status, when === "at once" ? "cancelled" : "succeeded");
+        // Turning it back on revives nothing.
+        yield* setting.replace(true);
+        yield* TestClock.adjust("4 hours");
+        yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+        assert.equal(started.length, 1);
+      }),
+    ),
+);
+
+it.effect("keeps a notice queued while the reply waits out a usage limit", () =>
+  withRecovery(({ started, emit, threadId }) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const first = started[0]!;
+      yield* failUsageLimit(emit, first, 3 * 3_600_000);
+      yield* waitRecovery(first);
+      const messageId = MessageId.make("message:wait-over");
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("wait-over"),
+        threadId,
+        messageId,
+        text: "Nodex · Wait over: CI on PR #7",
+        notification: {
+          source: { kind: "wait", condition: "checks" },
+          outcome: "completed",
+          summary: "Wait over: CI on PR #7",
+        },
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "system",
+        creationSource: "server",
+      });
+      yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+      assert.equal(started.length, 1);
+      const { runs } = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(runs.find((run) => run.userMessageId === messageId)?.status, "queued");
+      assert.equal(runs.find((run) => run.id === first.runId)?.recovery?.kind, "usage_limit");
+      // The limit's own reset still continues the reply, on time.
+      yield* recover(first);
+      assert.equal(started.length, 2);
+      assert.equal(started[1]!.runId, first.runId);
+      assert.equal(started[1]!.continuation, "empty");
+    }),
+  ),
+);
+
+it.effect("ends a usage wait that comes due more than a day late", () =>
+  withRecovery(({ started, emit, threadId }) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const first = started[0]!;
+      yield* failUsageLimit(emit, first, 3_600_000);
+      yield* waitRecovery(first);
+      // The computer slept through the reset and a day past it.
+      yield* TestClock.adjust(3_600_000 + 60_000 + 24 * 3_600_000 + 1);
+      yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+      assert.equal(started.length, 1);
+      const ended = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(ended.runs[0]!.status, "failed");
+      assert.equal(ended.runs[0]!.recovery, undefined);
+      assert.equal(ended.turnItems.find((item) => item.type === "error")?.status, "failed");
     }),
   ),
 );
@@ -957,7 +1307,7 @@ it.effect(
         assert.equal(status.workState, "recovering");
         assert.equal(status.recovery?.kind, "overloaded");
         assert.equal(status.recovery?.failureMessage, "Service busy");
-        assert.isFalse(endsTaskWait(status));
+        assert.isFalse(endsTaskWait(status, yield* DateTime.now));
         assert.equal(taskView(status).workState, "recovering");
         const before = yield* orchestrator.getThreadProjection(threadId);
         assert.equal(before.subagents[0]!.status, "running");
@@ -997,8 +1347,9 @@ it.effect(
         assert.equal(exhausted.runs[0]!.status, "failed");
         assert.equal(exhausted.attempts.length, maxAttempts + 1);
         assert.isTrue(exhausted.attempts.every((attempt) => attempt.status === "failed"));
-        assert.isFalse(
-          exhausted.turnItems.some((item) => item.type === "error" && item.status === "running"),
+        assert.deepEqual(
+          exhausted.turnItems.flatMap((item) => (item.type === "error" ? [item.status] : [])),
+          ["failed"],
         );
         const settled = yield* orchestrator.getThreadProjection(threadId);
         assert.equal(settled.subagents[0]!.status, "failed");
@@ -1323,7 +1674,7 @@ it.effect("a failed message holds the queue across restart until a chosen messag
           creationSource: "web",
         });
       const queued = (yield* writer.getThreadProjection(threadId)).runs.slice(1);
-      yield* failTurn(emit, first, "invalid_request", false);
+      yield* failTurn(emit, first, "invalid_request", { retryable: false });
       yield* waitEvent(
         (event) =>
           event.type === "run.updated" &&

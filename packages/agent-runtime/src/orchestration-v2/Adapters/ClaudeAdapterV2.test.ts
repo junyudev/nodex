@@ -6124,7 +6124,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           }),
         );
       yield* start(1);
-      yield* Queue.offer(harness.sdkMessages, limit());
+      yield* harness.offerAndWait(limit());
+      yield* TestClock.adjust("5 seconds");
       const pause = (yield* Queue.take(harness.systemNoticeReceipts)).turnItem;
       assert.equal(pause.type, "system_notice");
       if (pause.type !== "system_notice") return;
@@ -6133,15 +6134,17 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         "Claude usage limit reached. This turn is paused until the 5-hour limit resets in 2h.",
       );
       assert.lengthOf(harness.terminalEvents(), 0);
-      yield* Queue.offerAll(harness.sdkMessages, [
-        limit(),
-        limit("seven_day"),
-        limit(),
+      for (const frame of [limit(), limit("seven_day"), limit()])
+        yield* harness.offerAndWait(frame);
+      yield* TestClock.adjust("5 seconds");
+      yield* Queue.take(harness.systemNoticeReceipts);
+      yield* Queue.offer(
+        harness.sdkMessages,
         makeResultFrame({
           uuid: "00000000-0000-4000-8000-000000000602",
           result: "Recovered.",
         }),
-      ]);
+      );
       yield* Queue.take(harness.terminalReceipts);
       const notices = () =>
         harness.events.flatMap((event) =>
@@ -6151,13 +6154,16 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         );
       assert.lengthOf(notices(), 2);
       yield* start(2);
-      yield* Queue.offerAll(harness.sdkMessages, [
-        limit(),
+      yield* harness.offerAndWait(limit());
+      yield* TestClock.adjust("5 seconds");
+      yield* Queue.take(harness.systemNoticeReceipts);
+      yield* Queue.offer(
+        harness.sdkMessages,
         makeResultFrame({
           uuid: "00000000-0000-4000-8000-000000000603",
           result: "Done.",
         }),
-      ]);
+      );
       yield* Queue.take(harness.terminalReceipts);
       assert.lengthOf(notices(), 3);
       assert.notEqual(notices()[0]?.id, notices()[2]?.id);
@@ -6566,9 +6572,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       assert.equal(terminal.failure.class, expectedLimit ? "usage_limit" : "provider_error");
       assert.equal(
         terminal.failure.message,
-        expectedLimit
-          ? "Claude usage limit reached. Send the message again once the limit resets."
-          : "Claude gave up after repeated API errors.",
+        expectedLimit ? "Claude usage limit reached." : "Claude gave up after repeated API errors.",
       );
     }).pipe(
       Effect.provide(
@@ -6723,7 +6727,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       ),
   );
 
-  it.effect("keeps the measured context when a usage limit ends the turn", () =>
+  it.effect("leaves a usage limit that ends the turn to its failure", () =>
     Effect.gen(function* () {
       const harness = yield* makeWakeHarness;
       yield* harness.runtime.startTurn(
@@ -6739,6 +6743,14 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       yield* Queue.offer(
         harness.sdkMessages,
         makeAssistantTextFrame({ uuid: "00000000-0000-4000-8000-000000000660", text: "Working." }),
+      );
+      yield* harness.offerAndWait(
+        claudeSdkFrame({
+          type: "rate_limit_event",
+          rate_limit_info: { status: "rejected", rateLimitType: "five_hour" },
+          uuid: "00000000-0000-4000-8000-000000000663",
+          session_id: WAKE_NATIVE_SESSION,
+        }),
       );
       // The CLI answers a 429 with a locally generated frame that reports no usage.
       yield* Queue.offer(
@@ -6784,6 +6796,21 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           : [],
       );
       assert.deepEqual(reportedContext, [2]);
+      // Neither the CLI's own words nor a pause notice repeats what the failure says.
+      yield* TestClock.adjust("5 seconds");
+      assert.deepEqual(
+        harness.events.flatMap((event) =>
+          event.type === "turn_item.updated" &&
+          (event.turnItem.type === "assistant_message" || event.turnItem.type === "system_notice")
+            ? [
+                event.turnItem.type === "system_notice"
+                  ? event.turnItem.message
+                  : event.turnItem.text,
+              ]
+            : [],
+        ),
+        ["Working."],
+      );
     }).pipe(
       Effect.provide(
         Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer, NodeServices.layer),
@@ -10095,11 +10122,6 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         if (terminal === undefined || terminal.status !== "failed") return;
         assert.equal(terminal.failure.class, "usage_limit");
         assert.equal(terminal.failure.resetAt, "2026-09-25T01:10:00.000Z");
-        // The rejected window is announced once the replay has a turn to own it.
-        const pause = yield* Queue.take(harness.systemNoticeReceipts);
-        assert.equal(pause.turnItem.type, "system_notice");
-        if (pause.turnItem.type !== "system_notice") return;
-        assert.include(pause.turnItem.message, "This turn is paused until the 5-hour limit");
       }).pipe(
         Effect.provide(
           Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer, NodeServices.layer),

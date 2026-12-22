@@ -636,6 +636,8 @@ export interface ThreadStageActions {
   /** Continues only the exact latest failed Turn, without replaying its original request. */
   onCompactAndRetry?: (turnId: string) => Promise<void>;
   onContinueAfterFailure?: (turnId: string) => Promise<void>;
+  /** Tries the exact latest Turn, waiting out a usage limit, now instead of at the reset. */
+  onContinueRecoveryNow?: (turnId: string) => Promise<void>;
   /** Opens settings for the Agent that owns the exact latest failed Turn. */
   onManageFailedProvider?: (turnId: string) => void;
   onRespondUserInput: (

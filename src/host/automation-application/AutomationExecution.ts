@@ -148,6 +148,11 @@ export const live: Layer.Layer<
           Effect.gen(function* () {
             const outcome = yield* application.runOutcome({ sessionId, messageId });
             if (!outcome || terminal(outcome.status)) return outcome;
+            // An unattended Turn does not hold its lease for hours: it ends as the limit stopped it.
+            if (outcome.usageLimitWait)
+              return yield* yield* usageLimited(sessionId, outcome.usageLimitWait.resetAt, {
+                message: outcome.usageLimitWait.message,
+              });
             const current = yield* application.inspect({ sessionId });
             if (
               current.thread.activeRunId === outcome.runId &&
@@ -174,6 +179,23 @@ export const live: Layer.Layer<
         );
       return result.value;
     });
+    const usageLimited = Effect.fn("AutomationExecution.usageLimited")(function* (
+      sessionId: string,
+      resetAt: string | null,
+      detail: { readonly message: string },
+    ) {
+      const read = yield* application.read({ sessionId }).pipe(Effect.orElseSucceed(() => null));
+      const reset = Date.parse(resetAt ?? "");
+      const providerId = read?.snapshot.projection.thread.providerInstanceId;
+      const agent = (yield* application.catalog().pipe(Effect.orElseSucceed(() => []))).find(
+        (p) => p.instanceId === providerId,
+      )?.displayName;
+      return fail(
+        "usage_limited",
+        { ...(agent && { agent }), ...(Number.isFinite(reset) && { resetAt: String(reset) }) },
+        detail.message || undefined,
+      );
+    });
     // Run outcomes keep the message. The matching error item also carries structured
     // provider evidence, including the time a usage limit resets.
     const turnFailure = Effect.fn("AutomationExecution.turnFailure")(function* (
@@ -188,16 +210,7 @@ export const live: Layer.Layer<
       const detail = outcome.failureMessage ?? failure?.message;
       if (!failure || providerFailureCause(failure) !== "usage_limit")
         return fail("turn_failed", {}, detail);
-      const reset = Date.parse(failure.resetAt ?? "");
-      const providerId = read?.snapshot.projection.thread.providerInstanceId;
-      const agent = (yield* application.catalog().pipe(Effect.orElseSucceed(() => []))).find(
-        (p) => p.instanceId === providerId,
-      )?.displayName;
-      return fail(
-        "usage_limited",
-        { ...(agent && { agent }), ...(Number.isFinite(reset) && { resetAt: String(reset) }) },
-        detail,
-      );
+      return yield* usageLimited(sessionId, failure.resetAt ?? null, { message: detail ?? "" });
     });
     // A chat can hold several heartbeats, and their beats take turns. From the moment one beat
     // checks its chat until its Turn settles, a beat of another heartbeat finds the chat busy and

@@ -1874,8 +1874,13 @@ export function ThreadRecoveryBlock({
   isLatestTurn,
   isStreamingTurn,
 }: ThreadLeafBlockProps) {
-  const { onContinueAfterFailure, onCompactAndRetry, onManageFailedProvider, continuationState } =
-    useConversationRecoveryActions();
+  const {
+    onContinueAfterFailure,
+    onCompactAndRetry,
+    onContinueRecoveryNow,
+    onManageFailedProvider,
+    continuationState,
+  } = useConversationRecoveryActions();
   const turnId = block.turnId;
   return (
     <ConversationRecoverySurface
@@ -1890,6 +1895,9 @@ export function ThreadRecoveryBlock({
         onContinueAfterFailure && turnId ? () => onContinueAfterFailure(turnId) : undefined
       }
       onCompactAndRetry={onCompactAndRetry && turnId ? () => onCompactAndRetry(turnId) : undefined}
+      onContinueNow={
+        onContinueRecoveryNow && turnId ? () => onContinueRecoveryNow(turnId) : undefined
+      }
     />
   );
 }

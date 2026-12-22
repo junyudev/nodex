@@ -1189,6 +1189,7 @@ it.effect("persists the Profile's default native execution mode and rejects inva
       writingModel: null,
       instructions: DEFAULT_AGENT_INSTRUCTIONS_SETTINGS,
       subagentsMayDelegate: true,
+      continueAfterUsageLimits: true,
     });
     for (const defaultRuntimeMode of ["auto", "approval-required", "full-access"] as const) {
       yield* settings.update({ type: "update-agent-runtime", input: { defaultRuntimeMode } });
@@ -1210,7 +1211,7 @@ it.effect("persists the Profile's default native execution mode and rejects inva
   }),
 );
 
-it.effect("persists whether subagents may delegate, independent of the other Agent settings", () =>
+it.effect("persists the Agent behavior switches, independent of the other Agent settings", () =>
   Effect.gen(function* () {
     const { root, settingsPath } = fixture("");
     const source = { environment: {}, hostHomeDirectory: root, settingsPath };
@@ -1219,21 +1220,25 @@ it.effect("persists whether subagents may delegate, independent of the other Age
       type: "update-agent-runtime",
       input: { subagentsMayDelegate: false },
     });
+    yield* settings.update({
+      type: "update-agent-runtime",
+      input: { continueAfterUsageLimits: false },
+    });
     const reopened = yield* (yield* makeApplicationSettings(source)).snapshot();
     assert.isFalse(reopened.agentRuntime.subagentsMayDelegate);
+    assert.isFalse(reopened.agentRuntime.continueAfterUsageLimits);
     assert.equal(reopened.agentRuntime.defaultRuntimeMode, "full-access");
-    assert.propertyVal(
-      parseToml(readFileSync(settingsPath, "utf8")).server,
-      "subagents_may_delegate",
-      false,
-    );
+    const server = parseToml(readFileSync(settingsPath, "utf8")).server;
+    assert.propertyVal(server, "subagents_may_delegate", false);
+    assert.propertyVal(server, "continue_after_usage_limits", false);
     // A damaged value falls back to the default without resetting its neighbours.
     writeFileSync(
       settingsPath,
-      '[server]\ndefault_runtime_mode = "auto"\nsubagents_may_delegate = "no"\n',
+      '[server]\ndefault_runtime_mode = "auto"\nsubagents_may_delegate = "no"\ncontinue_after_usage_limits = 0\n',
     );
     const damaged = (yield* (yield* makeApplicationSettings(source)).snapshot()).agentRuntime;
     assert.isTrue(damaged.subagentsMayDelegate);
+    assert.isTrue(damaged.continueAfterUsageLimits);
     assert.equal(damaged.defaultRuntimeMode, "auto");
   }),
 );
@@ -1260,6 +1265,7 @@ it.effect("migrates the writing model and keeps it independent of permission mod
       writingModel,
       instructions: DEFAULT_AGENT_INSTRUCTIONS_SETTINGS,
       subagentsMayDelegate: true,
+      continueAfterUsageLimits: true,
     });
 
     yield* settings.update({ type: "update-agent-runtime", input: { writingModel: null } });
@@ -1269,6 +1275,7 @@ it.effect("migrates the writing model and keeps it independent of permission mod
       writingModel: null,
       instructions: DEFAULT_AGENT_INSTRUCTIONS_SETTINGS,
       subagentsMayDelegate: true,
+      continueAfterUsageLimits: true,
     });
     assert.deepEqual(parseToml(readFileSync(settingsPath, "utf8")).plugin, { name: "keep" });
 
@@ -1282,6 +1289,7 @@ it.effect("migrates the writing model and keeps it independent of permission mod
       writingModel: null,
       instructions: DEFAULT_AGENT_INSTRUCTIONS_SETTINGS,
       subagentsMayDelegate: true,
+      continueAfterUsageLimits: true,
     });
   }),
 );
@@ -1425,6 +1433,7 @@ it.effect(
           writingModel: null,
           instructions: DEFAULT_AGENT_INSTRUCTIONS_SETTINGS,
           subagentsMayDelegate: true,
+          continueAfterUsageLimits: true,
         });
       }
       const before = readFileSync(settingsPath, "utf8");

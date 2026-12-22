@@ -4,6 +4,7 @@ import { RuntimeModelPolicy } from "../nodex/ModelPolicy.ts";
 import {
   readRunRecoveryContext,
   settleFailedRunAttempt,
+  type RunFailureItem,
   withoutRunRecovery,
 } from "./RunRecovery.ts";
 import { modelSelectionsEqual } from "@nodex/runtime-shared/model";
@@ -426,10 +427,8 @@ export const layer: Layer.Layer<
           readonly providerInstanceId: OrchestrationV2Run["providerInstanceId"];
           readonly itemProviderThreadId: OrchestrationV2ProviderThread["id"];
           readonly item:
-            | Pick<
-                Extract<OrchestrationV2TurnItem, { type: "error" }>,
-                "type" | "title" | "failure"
-              >
+            | (Pick<RunFailureItem, "type" | "title" | "failure"> &
+                Partial<Pick<RunFailureItem, "id" | "ordinal" | "startedAt" | "retry">>)
             | Pick<
                 Extract<OrchestrationV2TurnItem, { type: "command_execution" }>,
                 "type" | "title" | "input" | "output" | "exitCode" | "noticeCode"
@@ -504,7 +503,8 @@ export const layer: Layer.Layer<
               },
             );
             for (const retry of retries.turnItems) {
-              if (retry.type !== "error" || retry.retry === undefined) continue;
+              if (retry.type !== "error" || retry.retry === undefined || retry.id === item.id)
+                continue;
               events.push({
                 id: yield* idAllocator.allocate.event({ threadId: projection.thread.id }),
                 type: "turn-item.updated",
@@ -785,14 +785,15 @@ export const layer: Layer.Layer<
                   completedAt: now,
                   updatedAt: now,
                 },
-                finalize: settleRunBeforeStart({
-                  signal,
-                  status: "failed",
-                  now,
-                  providerInstanceId: current.providerInstanceId,
-                  itemProviderThreadId: providerThread.id,
-                  item: { type: "error", title: failed.title, failure },
-                }),
+                finalize: (item) =>
+                  settleRunBeforeStart({
+                    signal,
+                    status: "failed",
+                    now,
+                    providerInstanceId: current.providerInstanceId,
+                    itemProviderThreadId: providerThread.id,
+                    item,
+                  }),
               });
             }),
           );

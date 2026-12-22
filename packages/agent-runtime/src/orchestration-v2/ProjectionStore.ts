@@ -159,6 +159,7 @@ import {
   orphanedRunningProviderTurnThreadIds,
   HELD_QUEUED_RUN_PREDICATE,
   HELD_SUBAGENT_TASK_PREDICATE,
+  usageLimitWaitRunSql,
 } from "./ProjectionRecoveryQueries.ts";
 import {
   isThreadHistoryUserTurn,
@@ -244,6 +245,7 @@ export type ProjectionRecoveryKind =
   | "runtime"
   | "subagent-results"
   | "delegated-questions"
+  | "delegated-usage-waits"
   | "delegated-completions"
   | "context-recoveries";
 
@@ -752,6 +754,12 @@ export interface ProjectionRunOutcome {
   readonly status: OrchestrationV2Run["status"];
   readonly completedAt: string | null;
   readonly finalAssistantItemId: TurnItemId | null;
+  /** The Run waits for its usage limit to reset, then continues; absent otherwise. */
+  readonly usageLimitWait?: {
+    readonly until: string;
+    readonly resetAt: string | null;
+    readonly message: string;
+  };
 }
 /** Leading characters of a reply a chat list keeps; the conversation keeps the whole reply. */
 export const LATEST_REPLY_TEXT_LIMIT = 2000;
@@ -1568,6 +1576,16 @@ function needsRecovery(
       return (
         projection.runtimeRequests.some((r) => r.kind === "user_input" && r.status === "pending") ||
         projection.runs.some((run) => (run.taskQuestionWaits?.length ?? 0) > 0)
+      );
+    case "delegated-usage-waits":
+      return projection.runs.some(
+        (run) =>
+          run.status === "running" &&
+          run.delegatedTaskId !== undefined &&
+          run.recovery?.kind === "usage_limit" &&
+          projection.attempts.some(
+            (attempt) => attempt.id === run.activeAttemptId && attempt.status === "failed",
+          ),
       );
     case "delegated-completions":
       return projection.runs.some((run) => run.delegatedCompletion?.delivery != null);
@@ -10464,8 +10482,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         started_at: string | null;
         final_assistant_item_id: string | null;
         failure_message: string | null;
+        usage_limit_wait_until: string | null;
+        usage_limit_reset_at: string | null;
+        usage_limit_message: string | null;
       }>`
         SELECT run.run_id, run.status, run.completed_at, json_extract(run.payload_json, '$.startedAt') AS started_at,
+          CASE WHEN ${sql.literal(usageLimitWaitRunSql("run"))}
+            THEN json_extract(run.payload_json, '$.recovery.nextAttemptAt') END AS usage_limit_wait_until,
+          json_extract(run.payload_json, '$.recovery.failure.resetAt') AS usage_limit_reset_at,
+          json_extract(run.payload_json, '$.recovery.failure.message') AS usage_limit_message,
           json_extract(run.payload_json, '$.userMessageId') AS user_message_id,
           CASE WHEN run.status = 'failed' THEN (
             SELECT json_extract(item.payload_json, '$.failure.message')
@@ -10514,6 +10539,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   rows[0].final_assistant_item_id === null
                     ? null
                     : TurnItemId.make(rows[0].final_assistant_item_id),
+                ...(rows[0].usage_limit_wait_until === null
+                  ? {}
+                  : {
+                      usageLimitWait: {
+                        until: rows[0].usage_limit_wait_until,
+                        resetAt: rows[0].usage_limit_reset_at,
+                        message: rows[0].usage_limit_message ?? "",
+                      },
+                    }),
               },
         ),
         Effect.mapError(

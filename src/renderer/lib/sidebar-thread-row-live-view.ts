@@ -18,6 +18,8 @@ export interface SidebarThreadRowRuntimeFacts {
   readonly readback?: string | null;
   /** What the active Run asks the person to approve. */
   readonly approvalPrompt?: string | null;
+  /** The active Run waits for its usage limit to reset; nothing runs until then. */
+  readonly usageLimitWait?: { readonly until: string } | null;
 }
 
 export interface SidebarThreadRowLiveView {
@@ -26,8 +28,10 @@ export interface SidebarThreadRowLiveView {
   readonly running: boolean;
   /** No foreground Run, but delegated or background work is live or will resume the chat. */
   readonly background: boolean;
-  /** Nothing runs, but the chat holds a Wait Nodex will wake it from. */
+  /** Nothing runs, but the chat holds a Wait Nodex will wake it from, or waits out a usage limit. */
   readonly waiting: boolean;
+  /** When a reply waiting for its usage limit continues; null when none waits. */
+  readonly usageLimitWait: { readonly until: string } | null;
   /** A side chat of the chat is at work, whether or not the row's glyph can show it. */
   readonly sideChatWorking: boolean;
   readonly needsAttention: boolean;
@@ -41,16 +45,25 @@ export interface SidebarThreadRowLiveView {
 }
 
 function withStatus(
-  view: Omit<SidebarThreadRowLiveView, "status" | "readback" | "approvalPrompt" | "waiting"> & {
+  view: Omit<
+    SidebarThreadRowLiveView,
+    "status" | "readback" | "approvalPrompt" | "waiting" | "usageLimitWait"
+  > & {
     readonly readback?: string | null;
     readonly approvalPrompt?: string | null;
+    readonly usageLimitWait?: { readonly until: string } | null;
   },
 ): SidebarThreadRowLiveView {
+  const usageLimitWait = view.needsAttention ? null : (view.usageLimitWait ?? null);
   const waiting =
-    view.item.wait != null && !view.needsAttention && !view.running && !view.background;
+    (view.item.wait != null || usageLimitWait !== null) &&
+    !view.needsAttention &&
+    !view.running &&
+    !view.background;
   return {
     ...view,
     waiting,
+    usageLimitWait,
     readback: view.readback ?? null,
     approvalPrompt: view.approvalPrompt ?? null,
     status: resolveSidebarRowStatus({ ...view, waiting, unread: view.item.unread }),
@@ -89,11 +102,14 @@ export function projectSidebarThreadRowLiveView(
           : ({ kind: "local-checkout" } as const),
       }
     : item;
+  // A reply waiting out a usage limit is live, but nothing runs: it reads as a Wait.
+  const usageLimitWait = runtime.indicator === "running" ? (runtime.usageLimitWait ?? null) : null;
   return withStatus({
     item: located,
     readback: runtime.readback,
     approvalPrompt: runtime.approvalPrompt,
-    running: runtime.indicator === "running",
+    usageLimitWait,
+    running: runtime.indicator === "running" && usageLimitWait === null,
     background: runtime.indicator === "background",
     sideChatWorking: runtime.sideChatWorking === true,
     ...(runtime.indicator === "approval" ? { needsApproval: true } : {}),

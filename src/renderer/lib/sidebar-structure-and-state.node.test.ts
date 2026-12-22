@@ -872,6 +872,7 @@ describe("sidebar thread row live view", () => {
         item: { ...item, statusType: "active" },
         running: true,
         waiting: false,
+        usageLimitWait: null,
         background: false,
         sideChatWorking: false,
         needsAttention: false,
@@ -879,6 +880,26 @@ describe("sidebar thread row live view", () => {
         approvalPrompt: null,
         status: "running",
       });
+    });
+
+    test("a reply waiting out a usage limit rests like a Wait, not as running work", () => {
+      const until = "2026-12-22T15:42:00.000Z";
+      const view = projectSidebarThreadRowLiveView(item, {
+        indicator: "running",
+        location: null,
+        readback: "Refactoring the parser",
+        usageLimitWait: { until },
+      });
+      expect([view.status, view.running, view.waiting, view.usageLimitWait]).toEqual([
+        "waiting",
+        false,
+        true,
+        { until },
+      ]);
+      // Once the next attempt runs, the Runtime no longer reports the wait.
+      expect(
+        projectSidebarThreadRowLiveView(item, { indicator: "running", location: null }).status,
+      ).toBe("running");
     });
 
     test("a Wait replaces unread news but yields to a question, approval or running work", () => {

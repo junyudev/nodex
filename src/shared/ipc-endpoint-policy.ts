@@ -658,6 +658,7 @@ type PlainResultCommandEndpointPolicy =
   | "agent-runtime:session:merge-back"
   | "agent-runtime:session:goal"
   | "agent-runtime:session:stop"
+  | "agent-runtime:session:continue-now"
   | "agent-runtime:session:respond"
   | "agent-runtime:session:set-modes"
   | "agent-runtime:session:set-subagent-delegation"

@@ -227,6 +227,8 @@ export type AgentRuntimeStopInput = AgentRuntimeSessionTarget &
     | { readonly runId: string; readonly openingMessageId?: never }
     | { readonly openingMessageId: string; readonly runId?: never }
   );
+/** The reply waiting out a usage limit that should try again now instead of at the reset. */
+export type AgentRuntimeContinueNowInput = AgentRuntimeSessionTarget & { readonly runId: string };
 /** The fork Session whose newest finished Run merges back into the chat it came from. */
 export type AgentRuntimeMergeBackInput = AgentRuntimeSessionTarget & { readonly requestId: string };
 export type AgentRuntimeResponseInput = AgentRuntimeSessionTarget &
@@ -448,6 +450,8 @@ export interface AgentRuntimeSessionActivity {
   readonly backgroundTasks: AgentRootActivity["backgroundTasks"];
   /** The active Run's opening statement once the agent has made one; see `AgentRunReadback`. */
   readonly readback?: AgentRootActivity["readback"];
+  /** The active Run waits for its account's usage limit to reset and then continues. */
+  readonly usageLimitWait?: AgentRootActivity["usageLimitWait"];
   readonly providerInstanceId: string;
   readonly model: string;
   readonly updatedAt: string;
@@ -592,6 +596,10 @@ export interface AgentRuntimeIpcApi {
   "agent-runtime:session:stop": {
     args: [input: AgentRuntimeStopInput];
     result: { readonly stopped: boolean };
+  };
+  "agent-runtime:session:continue-now": {
+    args: [input: AgentRuntimeContinueNowInput];
+    result: { readonly continued: boolean };
   };
   "agent-runtime:session:respond": {
     args: [input: AgentRuntimeResponseInput];

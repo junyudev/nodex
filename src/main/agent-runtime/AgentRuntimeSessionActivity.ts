@@ -149,6 +149,8 @@ const sameActivity = (left: SessionActivity | null, right: SessionActivity | nul
         task.stoppable === other.stoppable
       );
     }) &&
+    left.usageLimitWait?.until === right.usageLimitWait?.until &&
+    left.usageLimitWait?.providerInstanceId === right.usageLimitWait?.providerInstanceId &&
     left.providerInstanceId === right.providerInstanceId &&
     left.model === right.model &&
     left.updatedAt === right.updatedAt);
@@ -174,6 +176,7 @@ const toSessionActivity = (
   ...(root.queuePosition === undefined ? {} : { queuePosition: root.queuePosition }),
   ...(root.agentSelection === undefined ? {} : { agentSelection: root.agentSelection }),
   backgroundTasks: root.backgroundTasks,
+  ...(root.usageLimitWait === undefined ? {} : { usageLimitWait: root.usageLimitWait }),
   providerInstanceId: root.providerInstanceId,
   model: root.model,
   updatedAt: root.updatedAt,

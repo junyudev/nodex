@@ -195,6 +195,11 @@ export interface IdAllocatorV2Derive {
     readonly parentThreadId: ThreadId;
     readonly requestId: RuntimeRequestId;
   }) => MessageId;
+  /** The notice that tells a delegating Thread its task began one usage-limit wait. */
+  readonly delegatedUsageLimitNotice: (input: {
+    readonly parentThreadId: ThreadId;
+    readonly attemptId: RunAttemptId;
+  }) => MessageId;
 }
 
 export class IdAllocatorV2 extends Context.Service<
@@ -335,6 +340,10 @@ export const derive: IdAllocatorV2Derive = {
   delegatedQuestionNotice: (input) =>
     MessageId.make(
       `message:delegated-task-question:${digest(input.parentThreadId, input.requestId)}`,
+    ),
+  delegatedUsageLimitNotice: (input) =>
+    MessageId.make(
+      `message:delegated-task-usage-limit:${digest(input.parentThreadId, input.attemptId)}`,
     ),
 };
 

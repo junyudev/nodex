@@ -828,6 +828,7 @@ it.effect(
         "queued-runs",
         "runtime",
         "subagent-results",
+        "delegated-usage-waits",
         "delegated-completions",
         "context-recoveries",
       ] as const) {
@@ -865,6 +866,7 @@ it.effect(
       assert.deepEqual(yield* projections.getRecoveryThreadIds("runtime"), [live]);
       assert.deepEqual(yield* projections.getRecoveryThreadIds("queued-runs"), []);
       assert.deepEqual(yield* projections.getRecoveryThreadIds("subagent-results"), []);
+      assert.deepEqual(yield* projections.getRecoveryThreadIds("delegated-usage-waits"), []);
       assert.deepEqual(yield* projections.getRecoveryThreadIds("delegated-completions"), []);
       assert.deepEqual(yield* projections.getRecoveryThreadIds("context-recoveries"), []);
     }).pipe(Effect.provide(layerTest)),

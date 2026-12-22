@@ -22499,6 +22499,7 @@
           "session_respond",
           "session_goal",
           "session_stop",
+          "session_continue_now",
           "session_stop_task",
           "session_cancel_task",
           "session_stop_background",

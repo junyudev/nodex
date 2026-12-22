@@ -4159,6 +4159,29 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
     return { stopped: true };
   });
 
+  /**
+   * Tries a reply waiting out a usage limit now instead of at the reset. A reply that is no longer
+   * the chat's active one, or no longer waiting, is left as it is.
+   */
+  const continueNow = Effect.fn("AgentRuntimeApplication.continueNow")(function* (
+    input: import("../../shared/agent-runtime-api").AgentRuntimeContinueNowInput,
+  ) {
+    yield* assertWritableChat(input.sessionId, "continue-now");
+    if (!validId(input.runId)) return yield* failure("continue-now", "Run identity is required");
+    const connection = yield* options.connect;
+    yield* authorizeSession(input.sessionId);
+    const loaded = yield* targetInfo(connection, input);
+    if (loaded.thread.activeRunId !== input.runId) return { continued: false };
+    yield* dispatch(connection, {
+      type: "run.recover-now",
+      // Each press asks again: a reply can wait more than once.
+      commandId: createOperationId("agent-runtime.continue-now"),
+      threadId: loaded.threadId,
+      runId: input.runId,
+    });
+    return { continued: true };
+  });
+
   const respond = Effect.fn("AgentRuntimeApplication.respond")(function* (
     input: AgentRuntimeResponseInput & { readonly queueAnswer?: boolean },
   ) {
@@ -6133,6 +6156,8 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
       ),
     goal: (input: Parameters<typeof goal>[0]) => ownedWrite("goal", goal(input)),
     stop: (input: Parameters<typeof stop>[0]) => ownedWrite("stop", stop(input)),
+    continueNow: (input: Parameters<typeof continueNow>[0]) =>
+      ownedWrite("continue-now", continueNow(input)),
     stopHostInput: (input: Parameters<typeof stopHostInput>[0]) =>
       ownedWrite("stop-host-input", stopHostInput(input)),
     retryPreparation: (input: Parameters<typeof retryPreparation>[0]) =>

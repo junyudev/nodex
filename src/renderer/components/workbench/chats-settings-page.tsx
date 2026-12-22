@@ -14,6 +14,7 @@ import {
   NodexSettingsSection as SectionBlock,
 } from "../ui/settings";
 import { AgentCapacitySettingControl } from "./agent-capacity-setting-control";
+import { UsageLimitContinuationSettingControl } from "./usage-limit-continuation-setting-control";
 import { InstructionsIcon } from "@/components/shared/icons";
 import { SettingsNavigationRow } from "@/features/plugins/view/settings-navigation-row";
 import { buildInstructionsPath } from "@/features/plugins/plugins-routes";
@@ -70,6 +71,14 @@ export function ChatsSettingsPage({
             description={intl.formatMessage(settingsMessages.chatsAutomaticChatsAtOnceDescription)}
           >
             <AgentCapacitySettingControl />
+          </SettingRow>
+          <SettingRow
+            label={intl.formatMessage(settingsMessages.chatsContinueAfterUsageLimits)}
+            description={intl.formatMessage(
+              settingsMessages.chatsContinueAfterUsageLimitsDescription,
+            )}
+          >
+            <UsageLimitContinuationSettingControl />
           </SettingRow>
         </SectionBlock>
       ) : null}

@@ -1718,6 +1718,106 @@ it.effect("recovers undelivered questions after a restart once, excluding resolv
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect(
+  "tells the delegating Agent once about each usage-limit wait, including after a restart",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* setup();
+      const childId = f.task.childThreadId!;
+      const child = yield* f.projections.getThreadRecords(childId, ["runs"]);
+      const run = child.runs[0]!;
+      const now = yield* DateTime.now;
+      /** The task's Run fails into a wait, or advances one, exactly as recovery records it. */
+      const record = Effect.fn("TaskQuestions.usageWait")(function* (
+        ordinal: number,
+        nextAttemptAt: DateTime.Utc,
+        status: "failed" | "running" = "failed",
+      ) {
+        const attemptId = RunAttemptId.make(`attempt:limited:${ordinal}`);
+        const id = `limited:${ordinal}:${status}:${DateTime.toEpochMillis(nextAttemptAt)}`;
+        const event = {
+          id: EventId.make(`run:${id}`),
+          type: "run.updated",
+          threadId: childId,
+          runId: run.id,
+          occurredAt: now,
+          payload: {
+            ...run,
+            status: "running",
+            activeAttemptId: attemptId,
+            usageLimitWaits: 1,
+            recovery: {
+              kind: "usage_limit",
+              failure: {
+                class: "usage_limit",
+                message: "Limit reached.",
+                code: null,
+                retryable: false,
+              },
+              streakStartedAt: now,
+              attempt: 1,
+              maxAttempts: 3,
+              nextAttemptAt,
+            },
+          },
+        } satisfies OrchestrationV2DomainEvent;
+        yield* f.sink.write({
+          commandId: CommandId.make(`command:${id}`),
+          events: [
+            {
+              id: EventId.make(`attempt:${id}`),
+              type: "run-attempt.updated",
+              threadId: childId,
+              runId: run.id,
+              occurredAt: now,
+              payload: {
+                id: attemptId,
+                runId: run.id,
+                attemptOrdinal: ordinal,
+                rootNodeId: run.rootNodeId!,
+                providerInstanceId: instanceId,
+                providerThreadId: ProviderThreadId.make("provider-thread:child"),
+                providerTurnId: null,
+                reason: "provider_recovery",
+                status,
+                startedAt: now,
+                completedAt: status === "failed" ? now : null,
+              },
+            },
+            event,
+          ],
+        });
+        return event;
+      });
+      const notices = f.notifications().pipe(Effect.map((parent) => parent.messages));
+      const soon = DateTime.add(now, { hours: 3 });
+
+      // The wait began just before Nodex closed: only the startup sweep can tell the Agent.
+      const first = yield* record(2, soon);
+      const restarted = yield* Questions.make;
+      yield* restarted.recover();
+      yield* restarted.recover();
+      yield* restarted.handle(first);
+      expect((yield* notices).map((notice) => notice.notification?.noticeCode)).toEqual([
+        "usageLimit",
+      ]);
+
+      // Continue now brings the time forward, and the next attempt works before its first output.
+      yield* f.reactor.handle(yield* record(2, now));
+      const continued = yield* record(3, soon, "running");
+      yield* f.reactor.handle(continued);
+      // An event handled after its wait ended says nothing either.
+      yield* f.reactor.handle(first);
+      expect(yield* notices).toHaveLength(1);
+
+      // The refunded wait has the same count as the first, and is still its own wait.
+      const second = yield* record(3, soon);
+      yield* f.reactor.handle(second);
+      yield* f.reactor.handle(second);
+      expect(yield* notices).toHaveLength(2);
+    }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("dismisses an owned message question as the Agent and cancels its notice", () =>
   Effect.gen(function* () {
     const f = yield* setup();

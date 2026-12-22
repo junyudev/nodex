@@ -103,6 +103,27 @@ describe("conversation recovery presentation", () => {
     );
   });
 
+  test("a usage wait names when it continues and offers Continue now until then", () => {
+    const resetAt = new Date(2026, 11, 22, 15, 42).getTime();
+    const waiting: ConversationRecovery = {
+      state: "retrying",
+      reason: "usage_limit",
+      attempt: 1,
+      maxAttempts: 3,
+      retryAt: resetAt,
+      updatedAt: resetAt - 3 * 60 * 60 * 1000,
+    };
+    const before = resetAt - 60_000;
+    expect(recoveryStatusLabel(waiting)).toBe("Usage limit reached");
+    // Hours away, the moment reads better than a countdown, and the wait count is internal.
+    expect(recoveryProgressLabel(waiting, before)).toMatch(/^Continues .*3:42/u);
+    expect(recoveryProgressLabel(waiting, resetAt)).toBe("Continuing");
+    expect(recoveryAction(waiting, true, true, before)).toBe("continue-now");
+    expect(recoveryAction(waiting, false, false, before)).toBeNull();
+    // Once due, or after Continue now, the next attempt is already starting.
+    expect(recoveryAction(waiting, true, true, resetAt)).toBeNull();
+  });
+
   test("a conversation the provider can't reopen says so and offers no Continue", () => {
     const unrecoverable = {
       ...retrying,

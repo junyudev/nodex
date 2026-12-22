@@ -620,6 +620,7 @@ export const acquireAgentRuntimeProcess = Effect.fn("AgentRuntimeProcess.acquire
     providers: options.configuration.providers,
     modelPolicy: options.configuration.modelPolicy,
     subagentsMayDelegate: options.configuration.subagentsMayDelegate,
+    continueAfterUsageLimits: options.configuration.continueAfterUsageLimits,
     ...(options.configuration.host
       ? {
           hostTools: options.configuration.host.tools,

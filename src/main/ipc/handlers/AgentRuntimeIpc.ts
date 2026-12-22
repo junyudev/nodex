@@ -273,6 +273,9 @@ export const live = Layer.effectDiscard(
     yield* ipc.handlePlainCommand("agent-runtime:session:stop", (event, value) =>
       handle(event, Inputs.AgentRuntimeStopSchema, value, application.stop),
     );
+    yield* ipc.handlePlainCommand("agent-runtime:session:continue-now", (event, value) =>
+      handle(event, Inputs.AgentRuntimeContinueNowSchema, value, application.continueNow),
+    );
     yield* ipc.handlePlainCommand("agent-runtime:session:respond", (event, value) =>
       handle(
         event,

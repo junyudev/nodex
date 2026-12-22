@@ -14,9 +14,12 @@ export interface SessionAttention {
   readonly lane: ChatAttentionLane | null;
   readonly waitingOn: "approval" | "input" | null;
   readonly working: "foreground" | "background" | null;
-  /** A Wait Nodex will wake the chat from: it is in progress while nothing runs. */
+  /**
+   * A Wait Nodex will wake the chat from, or a usage limit its reply waits out and then
+   * continues after: it is in progress while nothing runs.
+   */
   readonly waitingFor: {
-    readonly condition: NonNullable<CoreSession["wait"]>["condition"];
+    readonly condition: NonNullable<CoreSession["wait"]>["condition"] | "usage_limit";
     readonly label: string;
     readonly until: string;
   } | null;
@@ -58,8 +61,9 @@ export function projectSessionAttention(
       : flags.includes("waitingOnUserInput") && mayAnswer("question")
         ? "input"
         : null;
+  const usageLimitWait = runtime?.status === "running" ? runtime.usageLimitWait : undefined;
   const working =
-    session.archived || waitingOn !== null
+    session.archived || waitingOn !== null || usageLimitWait !== undefined
       ? null
       : runtime?.status === "background"
         ? "background"
@@ -68,13 +72,21 @@ export function projectSessionAttention(
           ? "foreground"
           : null;
   const waitingFor =
-    session.archived || waitingOn !== null || working !== null || !session.wait
+    session.archived || waitingOn !== null || working !== null
       ? null
-      : {
-          condition: session.wait.condition,
-          label: session.wait.label,
-          until: new Date(session.wait.deadline_at_ms).toISOString(),
-        };
+      : usageLimitWait !== undefined
+        ? {
+            condition: "usage_limit" as const,
+            label: "usage limit reset",
+            until: usageLimitWait.until,
+          }
+        : session.wait
+          ? {
+              condition: session.wait.condition,
+              label: session.wait.label,
+              until: new Date(session.wait.deadline_at_ms).toISOString(),
+            }
+          : null;
   const attention = {
     waitingOn,
     working,

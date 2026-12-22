@@ -286,6 +286,7 @@ function LocalConversationThreadBodyScopedRoot(props: LocalConversationThreadBod
                   <ConversationRecoveryActionsProvider
                     onContinueAfterFailure={props.actions.onContinueAfterFailure}
                     onCompactAndRetry={props.actions.onCompactAndRetry}
+                    onContinueRecoveryNow={props.actions.onContinueRecoveryNow}
                     onManageFailedProvider={props.actions.onManageFailedProvider}
                   >
                     <LocalConversationThreadBodyPresentation

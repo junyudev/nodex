@@ -2301,6 +2301,7 @@ fn a_chats_owner_and_space_owners_change_it_and_stop_its_work_while_other_member
     let target = json!({"sessionId":"bob-chat","threadId":"thread","requestId":"request"});
     let stops = [
         ("session_stop", json!({"runId":"run"})),
+        ("session_continue_now", json!({"runId":"run"})),
         ("session_stop_task", json!({"runId":"run","taskId":"task"})),
         ("session_cancel_task", json!({"taskId":"task"})),
         ("session_stop_background", json!({"taskIds":["task"]})),

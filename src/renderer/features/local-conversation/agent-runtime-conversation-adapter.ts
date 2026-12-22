@@ -979,6 +979,9 @@ export function createAgentRuntimeStageActions(input: {
       ),
     onContinueAfterFailure: continueAfterFailure,
     onCompactAndRetry: (turnId) => continueAfterFailure(turnId, true),
+    onContinueRecoveryNow: async (turnId) => {
+      await transport.continueNow({ ...requireTarget(), runId: turnId });
+    },
     onManageFailedProvider: manageFailedProvider,
     onEditUserTurn: async (request) => {
       const target = exactTarget(request.threadId);

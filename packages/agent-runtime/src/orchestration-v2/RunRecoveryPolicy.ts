@@ -12,8 +12,14 @@ import * as Option from "effect/Option";
 
 export type RunRecoveryKind = OrchestrationV2RunRecoveryKind | "none";
 
-/** Retain across attempts (and failure-kind changes), until model output or Run settlement. */
-export type RunRecoveryStreak = Pick<OrchestrationV2RunRecovery, "streakStartedAt" | "attempt">;
+/**
+ * Retain across attempts (and failure-kind changes), until model output or Run settlement. A
+ * usage wait is its own incident, so a failure after one starts over instead of extending it.
+ */
+export type RunRecoveryStreak = Pick<
+  OrchestrationV2RunRecovery,
+  "kind" | "streakStartedAt" | "attempt"
+>;
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -29,13 +35,36 @@ const BOUNDED_DELAYS = {
 } as const;
 
 /**
+ * A usage wait begins only when the window resets within a day, and a wait that comes due
+ * more than a day late (the computer slept, Nodex was closed) ends the reply instead: work
+ * that resumes days later surprises the person it was meant to save a trip.
+ */
+export const USAGE_LIMIT_WAIT_HORIZON_MS = 24 * HOUR;
+/** Automatic continuations per reply. A reply that keeps outgrowing the plan stops for its person. */
+export const USAGE_LIMIT_MAX_WAITS = 3;
+/** Providers can refuse for a moment after a reset, and clocks drift. */
+const USAGE_LIMIT_RESET_MARGIN_MS = MINUTE;
+/** A refusal naming a reset that already passed waits for the provider to catch up. */
+const USAGE_LIMIT_STALE_DELAYS = [MINUTE, 5 * MINUTE, 15 * MINUTE] as const;
+
+/** The reported reset as epoch milliseconds, or null when the Agent names none. */
+export function usageLimitResetMs(failure: OrchestrationV2ProviderFailure): number | null {
+  if (failure.resetAt == null) return null;
+  const reset = DateTime.make(failure.resetAt);
+  return Option.isSome(reset) ? DateTime.toEpochMillis(reset.value) : null;
+}
+
+/**
  * Whether a failed reply may continue on its own: only a cause the evidence names as
- * transient. An unexplained failure ends the reply, so a delegating Agent or the user
- * decides with the cause in hand instead of waiting on blind retries.
+ * transient, or a usage limit whose reset the Agent reports. An unexplained failure ends the
+ * reply, so a delegating Agent or the user decides with the cause in hand instead of waiting
+ * on blind retries.
  */
 export function classifyRunRecovery(failure: OrchestrationV2ProviderFailure): RunRecoveryKind {
-  if (failure.retryable === false) return "none";
   const cause = providerFailureCause(failure);
+  // A usage limit is never retryable now, only waited out until its window resets.
+  if (cause === "usage_limit") return usageLimitResetMs(failure) === null ? "none" : cause;
+  if (failure.retryable === false) return "none";
   switch (cause) {
     case "connection":
     case "overloaded":
@@ -43,7 +72,6 @@ export function classifyRunRecovery(failure: OrchestrationV2ProviderFailure): Ru
     case "process_lost":
       return cause;
     case "unknown":
-    case "usage_limit":
     case "authentication":
     case "context_budget":
     case "model_not_applied":
@@ -73,11 +101,21 @@ export function nextRunRecovery(input: {
   readonly failure: OrchestrationV2ProviderFailure;
   readonly streak: RunRecoveryStreak | null;
   readonly now: DateTime.Utc;
+  /** The person's choice to wait out usage limits; off ends a limited reply as before. */
+  readonly continueAfterUsageLimits?: boolean;
+  /** Usage waits this reply has already begun. */
+  readonly usageLimitWaits?: number;
 }): RunRecoveryDecision {
-  const { failure, now, streak } = input;
+  const { failure, now } = input;
   const kind = classifyRunRecovery(failure);
   if (kind === "none") return { kind };
+  if (kind === "usage_limit") {
+    return input.continueAfterUsageLimits === false
+      ? { kind: "none" }
+      : nextUsageLimitWait(failure, now, input.usageLimitWaits ?? 0);
+  }
 
+  const streak = input.streak?.kind === "usage_limit" ? null : input.streak;
   const attempt = (streak?.attempt ?? 0) + 1;
   const streakStartedAt = streak?.streakStartedAt ?? now;
   const maxAttempts = kind === "connection" ? null : BOUNDED_DELAYS[kind].length;
@@ -98,8 +136,56 @@ export function nextRunRecovery(input: {
   };
 }
 
+/**
+ * A usage wait lasts until the window resets, plus a margin. Its count belongs to the reply
+ * rather than the streak, so a long task that works between limits still stops after three.
+ * Each wait starts a fresh streak: failures after hours of waiting are a new incident.
+ */
+function nextUsageLimitWait(
+  failure: OrchestrationV2ProviderFailure,
+  now: DateTime.Utc,
+  waits: number,
+): RunRecoveryDecision {
+  const streakStartedAt = now;
+  if (waits >= USAGE_LIMIT_MAX_WAITS)
+    return {
+      kind: "usage_limit",
+      status: "exhausted",
+      streakStartedAt,
+      maxAttempts: USAGE_LIMIT_MAX_WAITS,
+    };
+  const untilResetMs = usageLimitResetMs(failure)! - DateTime.toEpochMillis(now);
+  if (untilResetMs > USAGE_LIMIT_WAIT_HORIZON_MS) return { kind: "none" };
+  const delayMs =
+    untilResetMs > 0
+      ? untilResetMs + USAGE_LIMIT_RESET_MARGIN_MS
+      : USAGE_LIMIT_STALE_DELAYS[Math.min(waits, USAGE_LIMIT_STALE_DELAYS.length - 1)]!;
+  return {
+    kind: "usage_limit",
+    status: "scheduled",
+    failure,
+    streakStartedAt,
+    attempt: waits + 1,
+    maxAttempts: USAGE_LIMIT_MAX_WAITS,
+    delayMs,
+    nextAttemptAt: DateTime.add(now, { milliseconds: delayMs }),
+  };
+}
+
+/** A usage wait that came due more than a day ago ends its reply instead of continuing. */
+export function isUsageLimitWaitOverdue(
+  recovery: Pick<OrchestrationV2RunRecovery, "kind" | "nextAttemptAt">,
+  now: DateTime.Utc,
+): boolean {
+  return (
+    recovery.kind === "usage_limit" &&
+    DateTime.toEpochMillis(now) - DateTime.toEpochMillis(recovery.nextAttemptAt) >
+      USAGE_LIMIT_WAIT_HORIZON_MS
+  );
+}
+
 function recoveryDelayMs(
-  kind: OrchestrationV2RunRecoveryKind,
+  kind: Exclude<OrchestrationV2RunRecoveryKind, "usage_limit">,
   attempt: number,
   failure: OrchestrationV2ProviderFailure,
   streakStartedAt: DateTime.Utc,

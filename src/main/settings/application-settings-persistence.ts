@@ -230,6 +230,7 @@ interface ServerTomlConfig {
   inbox_suggestion_concurrency?: number;
   automatic_work_at_once?: number;
   subagents_may_delegate?: boolean;
+  continue_after_usage_limits?: boolean;
   inbox_instructions?: string;
   inbox_chat_agent?: string;
   inbox_chat_model?: string;
@@ -1795,6 +1796,10 @@ export function getAgentRuntimeSettings(
     subagentsMayDelegate:
       AgentRuntimeSettingsSchema.shape.subagentsMayDelegate.safeParse(config.subagents_may_delegate)
         .data ?? DEFAULT_AGENT_RUNTIME_SETTINGS.subagentsMayDelegate,
+    continueAfterUsageLimits:
+      AgentRuntimeSettingsSchema.shape.continueAfterUsageLimits.safeParse(
+        config.continue_after_usage_limits,
+      ).data ?? DEFAULT_AGENT_RUNTIME_SETTINGS.continueAfterUsageLimits,
   };
 }
 
@@ -1859,6 +1864,7 @@ export function updateAgentRuntimeSettings(
     default_runtime_mode: settings.defaultRuntimeMode,
     automatic_work_at_once: settings.automaticWorkAtOnce,
     subagents_may_delegate: settings.subagentsMayDelegate,
+    continue_after_usage_limits: settings.continueAfterUsageLimits,
   };
   delete server.title_model;
   if (settings.writingModel) server.writing_model = settings.writingModel;

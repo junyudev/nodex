@@ -200,12 +200,13 @@ function codexUsageLimitNextStep(rateLimitReachedType: string | null | undefined
   switch (rateLimitReachedType) {
     case "workspace_owner_credits_depleted":
     case "workspace_member_credits_depleted":
-      return " The workspace has no credits to continue sooner: ask your workspace owner to add credits, or send the message again once the limit resets.";
+      return " The workspace has no credits to continue sooner: ask your workspace owner to add credits.";
     case "workspace_owner_usage_limit_reached":
     case "workspace_member_usage_limit_reached":
-      return " The workspace spend limit is reached: ask your workspace owner to raise it, or send the message again once the limit resets.";
+      return " The workspace spend limit is reached: ask your workspace owner to raise it.";
     default:
-      return " Send the message again once the limit resets.";
+      // Whether the reply waits for the reset or ends is the Runtime's decision, not the message's.
+      return "";
   }
 }
 

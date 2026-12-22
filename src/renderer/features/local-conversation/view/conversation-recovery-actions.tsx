@@ -12,7 +12,10 @@ import type { ThreadStageActions } from "../thread-stage-types";
 
 type RecoveryCommands = Pick<
   ThreadStageActions,
-  "onContinueAfterFailure" | "onCompactAndRetry" | "onManageFailedProvider"
+  | "onContinueAfterFailure"
+  | "onCompactAndRetry"
+  | "onContinueRecoveryNow"
+  | "onManageFailedProvider"
 >;
 
 interface ContinuationState {
@@ -29,6 +32,7 @@ const ConversationRecoveryActionsContext = createContext<RecoveryActions>({});
 export function ConversationRecoveryActionsProvider({
   onContinueAfterFailure,
   onCompactAndRetry,
+  onContinueRecoveryNow,
   onManageFailedProvider,
   children,
 }: RecoveryCommands & { children: ReactNode }) {
@@ -71,6 +75,7 @@ export function ConversationRecoveryActionsProvider({
       onCompactAndRetry: onCompactAndRetry
         ? (turnId: string) => continueAfterFailure(turnId, true)
         : undefined,
+      onContinueRecoveryNow,
       onManageFailedProvider,
       continuationState,
     }),
@@ -78,6 +83,7 @@ export function ConversationRecoveryActionsProvider({
       onContinueAfterFailure,
       onCompactAndRetry,
       continueAfterFailure,
+      onContinueRecoveryNow,
       onManageFailedProvider,
       continuationState,
     ],

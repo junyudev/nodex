@@ -1,5 +1,6 @@
 import * as IdAllocator from "@nodex/provider-core/server/IdAllocator";
 import {
+  type OrchestrationV2RunRecovery,
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2TurnItem,
   type OrchestrationV2Subagent,
@@ -35,6 +36,27 @@ export function pendingTaskQuestions(
             : "Question details available through task_question read.",
       };
     });
+}
+
+function waitDuration(ms: number) {
+  const minutes = Math.max(1, Math.round(ms / 60_000));
+  const hours = Math.floor(minutes / 60);
+  return hours === 0 ? `${minutes}m` : `${hours}h ${minutes % 60}m`;
+}
+
+/** Tells a delegating Agent its task is waiting for a usage limit, and what it may do instead. */
+export function usageLimitNoticeText(
+  task: Pick<OrchestrationV2Subagent, "id" | "title">,
+  recovery: Pick<OrchestrationV2RunRecovery, "failure" | "nextAttemptAt">,
+  now: DateTime.Utc,
+) {
+  const remaining = DateTime.toEpochMillis(recovery.nextAttemptAt) - DateTime.toEpochMillis(now);
+  return [
+    `Delegated task "${task.title ?? "Untitled"}" (${task.id}) reached its account's usage limit and is waiting for it to reset.`,
+    `It continues on its own at ${DateTime.formatIso(recovery.nextAttemptAt)}, in about ${waitDuration(remaining)}.`,
+    `Agent's message: ${recovery.failure.message}`,
+    `Nothing is needed for it to continue. To finish sooner, cancel it with task_cancel, taskId ${task.id}, and delegate the rest to a model on another account.`,
+  ].join("\n");
 }
 
 /** Bound the payload without silently truncating question or option text. */
