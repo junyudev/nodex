@@ -64,7 +64,7 @@ from left to right and never returns through the same path as a write:
 | Domain              | Authority                                                       | Read model or projection                                   |
 | ------------------- | --------------------------------------------------------------- | ---------------------------------------------------------- |
 | Block content       | Yjs `block_tree` or normalized `canvas_scene` Document          | Markdown text, title, preview, search, assets, Card detail |
-| Database capability | relational Database membership, properties, and Views           | Board rows, Calendar occurrences, Database View results    |
+| Database capability | relational Database membership, properties, and Views           | Board rows, List rows, Database View results               |
 | Codex conversation  | generated protocol items/requests plus explicit app-local state | transcript entries, activity groups, summaries             |
 | Automation          | Core Automation configuration and frozen decisions              | Renderer Automation detail and decision history            |
 | Review changes      | Git/file metadata and validated content                         | file tree, patch rows, summary counts                      |
@@ -331,8 +331,10 @@ drag-region fold rather than with a page click.
 ### Trace reachability before trusting names
 
 A retained UI module, selector, fallback, test ID, or helper is not evidence
-that production reaches it. Trace the active feature gate, owner call site, and
-returned model before documenting or fixing behavior. When framework-owned DOM
+that production reaches it. `verify:module-reachability` rejects whole modules
+that only tests use, but not a stale branch or export inside a live one. Trace the
+active feature gate, owner call site, and returned model before documenting or
+fixing behavior. When framework-owned DOM
 or lifecycle state changes unexpectedly, identify who owns the mutation before
 changing how the local code responds.
 
