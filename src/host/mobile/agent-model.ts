@@ -6,12 +6,12 @@ import type {
 import { isAgentRuntimeEffortOption } from "../../shared/agent-runtime-provider";
 import { inboxModelEffort } from "../../shared/inbox";
 
-type Providers = AgentRuntimeOperations["providers.read"]["output"];
-type Model = Providers[number]["models"][number];
+export type MobileProviders = AgentRuntimeOperations["providers.read"]["output"];
+type Model = MobileProviders[number]["models"][number];
 
 /** Looks up the exact Agent instance's model, including models already used by older chats. */
 export const mobileAgentModel = (
-  providers: Providers,
+  providers: MobileProviders,
   instanceId: string | undefined,
   slug: string | undefined,
 ) =>

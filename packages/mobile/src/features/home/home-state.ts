@@ -2,6 +2,7 @@ import type { InboxScope } from "@nodex/mobile-protocol";
 
 import type { InboxFilter, LocalImage } from "../../runtime";
 import { createLocalStore } from "../../ui/local-store";
+import type { ChatAgentPick } from "../pickers/agent-choice";
 
 export type HomeMode = "inbox" | "chats";
 
@@ -31,8 +32,8 @@ interface HomeState {
   readonly filter: InboxFilter;
   /** Keyed by (Space, Member, Composer): `inbox`, `new-chat`, or a chat's Session. */
   readonly drafts: Readonly<Record<string, ComposerDraft>>;
-  /** The reasoning effort picked for a chat's next message, by its Composer's draft key. */
-  readonly efforts: Readonly<Record<string, string>>;
+  /** The model and effort picked for a chat's next messages, by its Composer's draft key. */
+  readonly chatAgents: Readonly<Record<string, ChatAgentPick>>;
   /** How many captures this phone has sent, so the stream can return to its end for each. */
   readonly capturesSent: number;
   readonly replyTo: ReplyTarget | null;
@@ -50,8 +51,8 @@ interface HomeState {
   readonly setSearch: (search: string | null) => void;
   readonly setDraft: (key: string, patch: Partial<ComposerDraft>) => void;
   readonly clearDraft: (key: string) => void;
-  /** Null returns the chat to the effort its host reports. */
-  readonly setEffort: (key: string, effort: string | null) => void;
+  /** Null returns the chat to what its host reports. */
+  readonly setChatAgent: (key: string, pick: ChatAgentPick | null) => void;
   readonly forgetSpace: (spaceKey: string) => void;
 }
 
@@ -76,7 +77,7 @@ export const useHomeState = createLocalStore<HomeState>({
   scopes: {},
   filter: "inbox",
   drafts: {},
-  efforts: {},
+  chatAgents: {},
   capturesSent: 0,
   replyTo: null,
   setReplyTo: (replyTo) => useHomeState.setState({ replyTo }),
@@ -103,10 +104,10 @@ export const useHomeState = createLocalStore<HomeState>({
     })),
   forgetSpace: (spaceKey) =>
     useHomeState.setState(
-      ({ drafts, efforts, replyTo, scopes: { [spaceKey]: _forgotten, ...scopes } }) => ({
+      ({ drafts, chatAgents, replyTo, scopes: { [spaceKey]: _forgotten, ...scopes } }) => ({
         scopes,
         drafts: withoutSpace(drafts, spaceKey),
-        efforts: withoutSpace(efforts, spaceKey),
+        chatAgents: withoutSpace(chatAgents, spaceKey),
         replyTo: replyTo?.spaceKey === spaceKey ? null : replyTo,
       }),
     ),
@@ -115,9 +116,9 @@ export const useHomeState = createLocalStore<HomeState>({
       const { [key]: _removed, ...rest } = drafts;
       return { drafts: rest };
     }),
-  setEffort: (key, effort) =>
-    useHomeState.setState(({ efforts: { [key]: _previous, ...efforts } }) => ({
-      efforts: effort === null ? efforts : { ...efforts, [key]: effort },
+  setChatAgent: (key, pick) =>
+    useHomeState.setState(({ chatAgents: { [key]: _previous, ...chatAgents } }) => ({
+      chatAgents: pick === null ? chatAgents : { ...chatAgents, [key]: pick },
     })),
 });
 

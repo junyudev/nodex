@@ -81,26 +81,34 @@ export function agentRuntimeAgentSwitchRefusalMessage(projection: Projection) {
     : messages.unsupported;
 }
 
+type ModelLockingProvider = Pick<
+  AgentRuntimeProvider,
+  "instanceId" | "requiresNewThreadForModelChange"
+>;
+
+/** Why a started chat cannot move to another model of its own Agent, or null when it can. */
+export const agentRuntimeModelSwitchRefusal = (
+  providers: readonly ModelLockingProvider[],
+  instanceId: string,
+): string | null =>
+  providers.some(
+    (provider) => provider.instanceId === instanceId && provider.requiresNewThreadForModelChange,
+  )
+    ? AGENT_RUNTIME_AGENT_SWITCH_MESSAGES.modelLocked.defaultMessage
+    : null;
+
 /** Why a started chat's next message cannot use this Agent and model, or null when it can. */
 export function agentRuntimeSelectionRefusal(input: {
   readonly current: Pick<Selection, "instanceId" | "model">;
   readonly next: Pick<Selection, "instanceId" | "model">;
   /** {@link agentRuntimeAgentSwitchRefusal} for the chat. */
   readonly agentSwitchRefusal: string | null;
-  readonly providers: readonly Pick<
-    AgentRuntimeProvider,
-    "instanceId" | "requiresNewThreadForModelChange"
-  >[];
+  readonly providers: readonly ModelLockingProvider[];
 }): string | null {
   const { current, next } = input;
   if (current.instanceId !== next.instanceId) return input.agentSwitchRefusal;
   if (current.model === next.model) return null;
-  return input.providers.some(
-    (provider) =>
-      provider.instanceId === current.instanceId && provider.requiresNewThreadForModelChange,
-  )
-    ? AGENT_RUNTIME_AGENT_SWITCH_MESSAGES.modelLocked.defaultMessage
-    : null;
+  return agentRuntimeModelSwitchRefusal(input.providers, current.instanceId);
 }
 
 /**

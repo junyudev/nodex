@@ -156,7 +156,8 @@ export const make = Effect.gen(function* () {
   });
   const send = Effect.fn("MemberMessages.send")(function* <E = never>(
     input: HostedChatMessageInput,
-    effort?: {
+    /** What the Device changed about the chat's Agent: what it asked for, and what that runs as. */
+    selection?: {
       readonly requested: string;
       readonly resolve: (target: {
         sessionId: string;
@@ -170,7 +171,7 @@ export const make = Effect.gen(function* () {
       sessionId,
       message,
       delivery,
-      effort?.requested,
+      selection?.requested,
     ]);
     const reply = ({ sequence, sideChatTitle }: { sequence: number; sideChatTitle?: string }) => ({
       sequence,
@@ -185,8 +186,8 @@ export const make = Effect.gen(function* () {
       .pipe(Effect.mapError(runtimeRefusal(resumeToSend)));
     if (replay) return reply(replay);
     const root = yield* sendable(sessionId);
-    const modelSelection = effort
-      ? yield* effort.resolve({ sessionId, threadId: threadId ?? root.threadId })
+    const modelSelection = selection
+      ? yield* selection.resolve({ sessionId, threadId: threadId ?? root.threadId })
       : undefined;
     const prepared = yield* runtimeMessage(message);
     return reply(

@@ -162,6 +162,7 @@ describe("transcript", () => {
           state: {
             agentLabel: "Model Name",
             agent: { providerInstanceId: "codex", model: "model", reasoningEffort: "medium" },
+            agentSwitch: { otherAgentReason: null, otherModelReason: null },
           },
         });
         yield* refresh("First update");

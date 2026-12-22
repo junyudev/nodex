@@ -4,8 +4,12 @@ import { describe, expect, it } from "vitest";
 import {
   agentChipLabel,
   atOfferedEffort,
+  chatAgentChange,
   effectiveAgentChoice,
+  nextChatAgent,
   offeredEfforts,
+  outstandingPick,
+  pickChatModel,
 } from "./agent-choice";
 
 const efforts = [
@@ -121,5 +125,82 @@ describe("agentChipLabel", () => {
     expect(
       agentChipLabel(null, { providerInstanceId: "claude", model: "m2", reasoningEffort: null }),
     ).toBe("m2");
+  });
+});
+
+describe("a chat's next Agent", () => {
+  const catalog: AgentCatalog = {
+    providers: ["codex", "claude"].map((instanceId) => ({
+      instanceId,
+      label: instanceId,
+      unavailableReason: null,
+      models: [
+        { id: "a", label: "A", efforts, defaultEffort: "low" },
+        { id: "b", label: "B", efforts, defaultEffort: "low" },
+        { id: "plain", label: "Plain", efforts: [], defaultEffort: null },
+      ],
+    })),
+    defaultChoice: null,
+  };
+  const reported = { providerInstanceId: "codex", model: "a", reasoningEffort: "high" };
+  const to = (providerInstanceId: string, model: string, reasoningEffort: string | null = null) => {
+    const pick = { model: { providerInstanceId, model }, reasoningEffort };
+    const next = nextChatAgent(catalog, reported, pick);
+    return {
+      next,
+      change: chatAgentChange(reported, next),
+      left: outstandingPick(catalog, reported, pick),
+    };
+  };
+
+  it("carries the effort in force to the Agent's other models, and not to another Agent", () => {
+    expect(to("codex", "b").next).toMatchObject({ model: "b", reasoningEffort: "high" });
+    expect(to("codex", "plain").next).toMatchObject({ model: "plain", reasoningEffort: null });
+    expect(to("claude", "a").next).toMatchObject({ model: "a", reasoningEffort: "low" });
+    expect(to("claude", "a", "high").change).toEqual({
+      agent: { providerInstanceId: "claude", model: "a", reasoningEffort: "high" },
+    });
+  });
+
+  it("names the model only to change it, so one chosen on a desktop meanwhile stays", () => {
+    const pick = { model: null, reasoningEffort: "low" };
+    expect(chatAgentChange(reported, nextChatAgent(catalog, reported, pick))).toEqual({
+      reasoningEffort: "low",
+    });
+    expect(chatAgentChange(reported, nextChatAgent(catalog, reported, null))).toEqual({});
+    expect(to("codex", "a").change).toEqual({});
+  });
+
+  it("keeps a picked model that is no longer offered, for its host to refuse", () => {
+    expect(to("codex", "gone").change).toMatchObject({ agent: { model: "gone" } });
+  });
+
+  it("lets go of each part of a pick once the chat runs at it", () => {
+    // The effort waits for its model, even when the last model ran at the same one.
+    expect(to("claude", "a", "high").left).toMatchObject({ reasoningEffort: "high" });
+    expect(to("codex", "a", "low").left).toEqual({ model: null, reasoningEffort: "low" });
+    expect(to("codex", "a", "high").left).toBeNull();
+    expect(to("codex", "a").left).toBeNull();
+  });
+
+  it("drops an effort the chat's model lacks, so it can't undo one chosen on a desktop later", () => {
+    const pick = { model: { providerInstanceId: "codex", model: "plain" }, reasoningEffort: "low" };
+    const plain = { ...reported, model: "plain", reasoningEffort: null };
+    expect(outstandingPick(catalog, reported, pick)).toBe(pick);
+    expect(outstandingPick(catalog, plain, pick)).toBeNull();
+    // Until the catalog names the model, nothing says the effort is wrong.
+    expect(outstandingPick(null, plain, pick)).toMatchObject({ reasoningEffort: "low" });
+  });
+
+  it("keeps a picked effort within its Agent, and leaves it behind for another", () => {
+    const effort = { model: null, reasoningEffort: "low" };
+    const model = (providerInstanceId: string, id: string) => ({ providerInstanceId, model: id });
+    const within = pickChatModel(reported, effort, model("codex", "b"));
+    expect(within.reasoningEffort).toBe("low");
+    const across = pickChatModel(reported, within, model("claude", "a"));
+    expect(across.reasoningEffort).toBeNull();
+    // Returning to the chat's own model before sending leaves nothing to change.
+    const back = pickChatModel(reported, { ...across, reasoningEffort: "low" }, reported);
+    expect(outstandingPick(catalog, reported, back)).toBeNull();
   });
 });

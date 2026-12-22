@@ -27,7 +27,7 @@ import { showFailure } from "../../ui/snackbar";
 import { Composer } from "../composer/Composer";
 import { ConnectionNotice, spaceUnreachable } from "../home/ConnectionNotice";
 import { EffortPills } from "../pickers/EffortPills";
-import { useChatEffort } from "../pickers/use-chat-effort";
+import { useChatAgent } from "../pickers/use-chat-agent";
 import { useChatSettlement } from "./chat-settlement";
 import { setArchived } from "./chat-archive";
 import { ChatGallery, ImageStrip, UnavailablePictures, useOpenPicture } from "./ChatImages";
@@ -265,7 +265,7 @@ export const ChatScreen = ({ route, navigation }: ScreenProps<"Chat">) => {
   const live = !spaceUnreachable(useConnection().status);
   const safeArea = useSafeAreaInsets();
   const [sentCount, setSentCount] = useState(0);
-  const effort = useChatEffort(sessionId, chat?.state.agent ?? null);
+  const agent = useChatAgent(sessionId, chat?.state ?? null);
   const [choosingEffort, setChoosingEffort] = useState(false);
   const title = chat?.title ?? route.params.title ?? "";
   const subtitle = [chat?.projectName, chat?.state.agentLabel].filter(Boolean).join(" · ");
@@ -345,10 +345,28 @@ export const ChatScreen = ({ route, navigation }: ScreenProps<"Chat">) => {
   }
 
   const deliver = (text: string, images: readonly LocalImage[], delivery: "queue" | "steer") => {
-    if (!send(text, images, delivery, effort.pending)) return false;
+    if (!send(text, images, delivery, agent.change)) return false;
     setSentCount((count) => count + 1);
     return true;
   };
+
+  const modelChip =
+    agent.switching && agent.modelLabel ? (
+      <Chip
+        icon="agent"
+        label={agent.modelLabel}
+        accessibilityLabel={`Model: ${agent.modelLabel}`}
+        onPress={() => navigation.navigate("ChatModelPicker", { sessionId })}
+      />
+    ) : null;
+  const effortChip = agent.effortLabel ? (
+    <Chip
+      icon="reasoning"
+      label={agent.effortLabel}
+      accessibilityLabel={`Reasoning effort: ${agent.effortLabel}`}
+      onPress={() => setChoosingEffort(true)}
+    />
+  ) : null;
 
   const activeRunId = chat?.state.activeRunId ?? null;
   const blocked = chat?.state.sendBlockedReason;
@@ -407,26 +425,25 @@ export const ChatScreen = ({ route, navigation }: ScreenProps<"Chat">) => {
               <Composer
                 draftKey={`chat:${sessionId}`}
                 placeholder={activeRunId ? "Steer, or hold send to queue" : "Reply"}
-                {...(effort.label
+                chipsPinned={agent.changed}
+                {...(modelChip || effortChip
                   ? {
                       chips: (
-                        <Chip
-                          icon="reasoning"
-                          label={effort.label}
-                          accessibilityLabel={`Reasoning effort: ${effort.label}`}
-                          onPress={() => setChoosingEffort(true)}
-                        />
+                        <>
+                          {modelChip}
+                          {effortChip}
+                        </>
                       ),
-                      // The chip opens into its choices in place, as Attach does, so choosing
+                      // The effort chip opens into its choices in place, as Attach does, so choosing
                       // one never leaves the words or drops the keyboard.
-                      ...(choosingEffort
+                      ...(choosingEffort && effortChip
                         ? {
                             choices: (
                               <EffortPills
-                                efforts={effort.efforts}
-                                selected={effort.selected}
+                                efforts={agent.efforts}
+                                selected={agent.next?.reasoningEffort ?? null}
                                 onChoose={(picked) => {
-                                  effort.pick(picked);
+                                  agent.pickEffort(picked);
                                   setChoosingEffort(false);
                                 }}
                               />
@@ -485,7 +502,7 @@ export const ChatScreen = ({ route, navigation }: ScreenProps<"Chat">) => {
                 row={item}
                 sessionId={sessionId}
                 canRetry={live}
-                retrySend={retrySend}
+                retrySend={(messageId) => retrySend(messageId, agent.change)}
                 deleteSend={deleteSend}
               />
             )}

@@ -1,13 +1,21 @@
+import type { AgentCatalog } from "@nodex/mobile-protocol";
 import { ScrollView, View } from "react-native";
 
 import { useRootNavigation, type ScreenProps } from "../../navigation/types";
-import { useAgentCatalog, useNewChatPreferences, useProjects } from "../../runtime";
+import { useAgentCatalog, useChat, useNewChatPreferences, useProjects } from "../../runtime";
+import { cn } from "../../ui/cn";
 import { Icon } from "../../ui/icons";
 import { Row, RowGroup, SectionLabel, Txt } from "../../ui/primitives";
 import type { InboxChoice } from "../inbox/inbox-choices";
 import { useInboxChoices } from "../inbox/use-inbox-choices";
-import { effectiveAgentChoice, offeredEfforts } from "./agent-choice";
+import {
+  effectiveAgentChoice,
+  offeredEfforts,
+  sameModel,
+  type AgentModelChoice,
+} from "./agent-choice";
 import { EffortPills } from "./EffortPills";
+import { useChatAgent } from "./use-chat-agent";
 
 const Selected = () => <Icon name="check" color="accent" />;
 
@@ -128,8 +136,71 @@ export const ProjectPickerScreen = ({ route }: ScreenProps<"ProjectPicker">) => 
 };
 
 /**
+ * Every Agent's models. One that can't run, or that this chat can't move to, says why rather than
+ * disappearing.
+ */
+const AgentModels = ({
+  catalog,
+  selected,
+  own = null,
+  refusal,
+  onChoose,
+}: {
+  readonly catalog: AgentCatalog;
+  readonly selected: AgentModelChoice | null;
+  /** What the chat runs on now. Going back to it asks nothing of its host, so it stays open. */
+  readonly own?: AgentModelChoice | null;
+  /** Why an Agent's models, other than those two, can't be chosen here. */
+  readonly refusal?: (providerInstanceId: string) => string | null;
+  readonly onChoose: (model: AgentModelChoice) => void;
+}) =>
+  catalog.providers.map((provider) => {
+    const refused = refusal?.(provider.instanceId) ?? null;
+    const reason = provider.unavailableReason ?? refused;
+    return (
+      <View key={provider.instanceId}>
+        <SectionLabel>{provider.label}</SectionLabel>
+        {reason ? (
+          <Txt className={cn("px-1 text-sm text-ink-3", !provider.unavailableReason && "pb-2")}>
+            {reason}
+          </Txt>
+        ) : null}
+        {provider.unavailableReason ? null : (
+          <RowGroup>
+            {provider.models.map((model) => {
+              const choice = { providerInstanceId: provider.instanceId, model: model.id };
+              const chosen = selected !== null && sameModel(choice, selected);
+              const disabled =
+                refused !== null && !chosen && !(own !== null && sameModel(choice, own));
+              return (
+                <Row
+                  key={model.id}
+                  label={model.label}
+                  accessibilityState={{ selected: chosen, disabled }}
+                  className={disabled ? "opacity-40" : undefined}
+                  disabled={disabled}
+                  trailing={chosen ? <Selected /> : null}
+                  onPress={() => onChoose(choice)}
+                />
+              );
+            })}
+          </RowGroup>
+        )}
+      </View>
+    );
+  });
+
+const AgentsPending = ({ loading }: { readonly loading: boolean }) => (
+  <PickerSurface>
+    <Txt className="px-1 text-sm text-ink-3">
+      {loading ? "Reading your Agents" : "Agents are shown once this Space is connected."}
+    </Txt>
+  </PickerSurface>
+);
+
+/**
  * What a new chat runs on: a model and, above the models, how hard the chosen one reasons where it
- * offers a choice. Agents that can't run say why rather than disappearing.
+ * offers a choice.
  */
 export const AgentPickerScreen = () => {
   const navigation = useRootNavigation();
@@ -137,15 +208,7 @@ export const AgentPickerScreen = () => {
   const preferences = useNewChatPreferences();
   const effective = effectiveAgentChoice(catalog, preferences.agent);
   const efforts = offeredEfforts(catalog, effective);
-  if (!catalog) {
-    return (
-      <PickerSurface>
-        <Txt className="px-1 text-sm text-ink-3">
-          {loading ? "Reading your Agents" : "Agents are shown once this Space is connected."}
-        </Txt>
-      </PickerSurface>
-    );
-  }
+  if (!catalog) return <AgentsPending loading={loading} />;
   return (
     <PickerSurface>
       {effective && efforts.length > 0 ? (
@@ -161,40 +224,48 @@ export const AgentPickerScreen = () => {
           />
         </View>
       ) : null}
-      {catalog.providers.map((provider) => (
-        <View key={provider.instanceId}>
-          <SectionLabel>{provider.label}</SectionLabel>
-          {provider.unavailableReason ? (
-            <Txt className="px-1 text-sm text-ink-3">{provider.unavailableReason}</Txt>
-          ) : (
-            <RowGroup>
-              {provider.models.map((model) => (
-                <Row
-                  key={model.id}
-                  label={model.label}
-                  trailing={
-                    effective?.providerInstanceId === provider.instanceId &&
-                    effective.model === model.id ? (
-                      <Selected />
-                    ) : null
-                  }
-                  onPress={() => {
-                    preferences.set({
-                      agent: {
-                        providerInstanceId: provider.instanceId,
-                        model: model.id,
-                        // An effort the person chose follows them to a model that offers it too.
-                        reasoningEffort: preferences.agent?.reasoningEffort ?? null,
-                      },
-                    });
-                    navigation.goBack();
-                  }}
-                />
-              ))}
-            </RowGroup>
-          )}
-        </View>
-      ))}
+      <AgentModels
+        catalog={catalog}
+        selected={effective}
+        onChoose={(model) => {
+          preferences.set({
+            // An effort the person chose follows them to a model that offers it too.
+            agent: { ...model, reasoningEffort: preferences.agent?.reasoningEffort ?? null },
+          });
+          navigation.goBack();
+        }}
+      />
+    </PickerSurface>
+  );
+};
+
+/** Which model an open chat continues on from its next message; its effort is beside it there. */
+export const ChatModelPickerScreen = ({ route }: ScreenProps<"ChatModelPicker">) => {
+  const { sessionId } = route.params;
+  const navigation = useRootNavigation();
+  const { chat } = useChat(sessionId);
+  const { catalog, loading, next, switching, pickModel } = useChatAgent(
+    sessionId,
+    chat?.state ?? null,
+  );
+  const own = chat?.state.agent ?? null;
+  if (!catalog) return <AgentsPending loading={loading} />;
+  return (
+    <PickerSurface>
+      <AgentModels
+        catalog={catalog}
+        selected={next}
+        own={own}
+        refusal={(instanceId) =>
+          (instanceId === own?.providerInstanceId
+            ? switching?.otherModelReason
+            : switching?.otherAgentReason) ?? null
+        }
+        onChoose={(model) => {
+          pickModel(model);
+          navigation.goBack();
+        }}
+      />
     </PickerSurface>
   );
 };

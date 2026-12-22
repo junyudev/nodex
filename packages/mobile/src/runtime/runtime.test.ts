@@ -895,6 +895,7 @@ function snapshot(
       requests: [],
       agentLabel: null,
       agent: null,
+      agentSwitch: null,
       sendBlockedReason: null,
       stopBlockedReason: null,
       archived: false,
@@ -1144,13 +1145,14 @@ describe("Chat stream", () => {
           size: 1,
         });
       else if (m === "chat.send" && params(host, m).length === 1)
-        fail("This chat is archived.", false, "rejected");
+        fail("The selected model is unavailable", false, "rejected");
       else reply({});
     };
     const chat = runtime.chats.get(saved.hostId, "chat");
     const detach = chat.attach();
     await tick();
-    chat.send("Queue this", [image], "queue", "high");
+    const agent = { providerInstanceId: "claude", model: "retired", reasoningEffort: "high" };
+    chat.send("Queue this", [image], "queue", { agent });
     expect(chat.store.getState().outbox[0]).toMatchObject({
       images: [image],
       status: { kind: "sending" },
@@ -1160,7 +1162,7 @@ describe("Chat stream", () => {
     expect(failed.status).toEqual({
       kind: "failed",
       unknown: false,
-      reason: "This chat is archived.",
+      reason: "The selected model is unavailable",
     });
 
     detach();
@@ -1178,16 +1180,18 @@ describe("Chat stream", () => {
     const detachReopened = reopened.attach();
     await tick();
     expect(reopened.store.getState().outbox).toEqual([failed]);
-    reopened.retrySend(failed.messageId);
-    reopened.retrySend(failed.messageId);
+    // Its host never took the message, so a retry carries the model chosen since the refusal.
+    const chosenSince = { ...agent, model: "current" };
+    reopened.retrySend(failed.messageId, { agent: chosenSince });
+    reopened.retrySend(failed.messageId, { agent: chosenSince });
     await tick();
     const sent = params(host, "chat.send");
-    expect(sent).toEqual([sent[0], sent[0]]);
+    expect(sent).toEqual([sent[0], { ...sent[0], agent: chosenSince }]);
     expect(sent[0]).toMatchObject({
       messageId: failed.messageId,
       text: "Queue this",
       delivery: "queue",
-      reasoningEffort: "high",
+      agent,
     });
     expect(uploads).toBe(1);
     expect(reopened.store.getState().outbox[0]?.status.kind).toBe("sent");
@@ -1236,7 +1240,8 @@ describe("Chat stream", () => {
       kind: "failed",
       unknown: true,
     });
-    chat.retrySend(failed!.messageId);
+    // It may have arrived, so it is only ever repeated as it was.
+    chat.retrySend(failed!.messageId, { reasoningEffort: "high" });
 
     ready = true;
     platform.setForeground(true);

@@ -15,17 +15,26 @@ import { makeSetSessionUnreadWithNative } from "../../main/project-application/S
 import { ProjectSessionCommands } from "../../main/project-application/ProjectSessionCommands";
 import { MemberMessageRefusal, MemberMessages } from "../MemberMessages";
 import { hostLocalCommit } from "../host-local-commit";
-import { mobileOperationId } from "./inbox";
+import { mobileAgentChoice, mobileOperationId } from "./inbox";
 import {
   ProjectWorkspace,
   type ProjectWorkspaceCommandResult,
 } from "../../main/project-application/ProjectWorkspace";
-import { applyAgentRuntimeOptionIntent } from "../../shared/agent-runtime-provider";
+import {
+  applyAgentRuntimeOptionIntent,
+  readAgentRuntimeServiceTier,
+} from "../../shared/agent-runtime-provider";
+import {
+  agentRuntimeAgentSwitchRefusal,
+  agentRuntimeSelectionRefusal,
+} from "../../shared/agent-runtime-agent-switch";
 import { mobileAgentModel, mobileModelEffort } from "./agent-model";
 import { isUuidV7 } from "../../shared/uuid-v7";
 import { approvalOptions, snapshotTurnItems } from "./transcript-projection";
 import type { makeMobileCatalog } from "./catalog";
 import { invalid, missing, rpcError, unavailable, type MobileHandlers } from "./rpc";
+
+type PhoneAgent = NonNullable<Parameters<MobileHandlers["chat.send"]>[0]["agent"]>;
 
 const refusal = (error: MemberMessageRefusal) =>
   error.reason === "missing" ? missing(error.message) : rpcError("rejected", error.message);
@@ -106,15 +115,17 @@ export const makeMobileChatCommands = Effect.fn("MobileChatCommands.make")(funct
         .pipe(Effect.catch(memberCommandError));
       return { sessionId: started.sessionId };
     });
+  const readSelection = (target: { sessionId: string; threadId: string }) =>
+    Effect.all([runtime.read(target), runtime.catalog()]).pipe(
+      Effect.map(([{ snapshot }, providers]) => ({ projection: snapshot.projection, providers })),
+      Effect.catch((error) => Effect.flatMap(runtimeError(error), Effect.fail)),
+    );
   const resolveEffort = Effect.fn("MobileChatCommands.resolveEffort")(function* (
     target: { sessionId: string; threadId: string },
     requested: string,
   ) {
-    const [{ snapshot }, providers] = yield* Effect.all([
-      runtime.read(target),
-      runtime.catalog(),
-    ]).pipe(Effect.catch((error) => Effect.flatMap(runtimeError(error), Effect.fail)));
-    const selection = snapshot.projection.thread.modelSelection;
+    const { projection, providers } = yield* readSelection(target);
+    const selection = projection.thread.modelSelection;
     const model = mobileAgentModel(providers, selection.instanceId, selection.model);
     const { efforts, reasoningEffort } = mobileModelEffort(model, selection.options);
     if (
@@ -135,12 +146,76 @@ export const makeMobileChatCommands = Effect.fn("MobileChatCommands.make")(funct
       options.set(option.id, option);
     return { ...selection, options: [...options.values()] };
   });
+  /** The model a message moves its chat to, by the rules a desktop's model menu follows. */
+  const resolveAgent = Effect.fn("MobileChatCommands.resolveAgent")(function* (
+    target: { sessionId: string; threadId: string },
+    requested: PhoneAgent,
+  ) {
+    const next = { instanceId: requested.providerInstanceId, model: requested.model };
+    const { projection, providers } = yield* readSelection(target);
+    const current = projection.thread.modelSelection;
+    const sameAgent = current.instanceId === next.instanceId;
+    // A desktop, or an earlier message, already moved the chat there.
+    if (sameAgent && current.model === next.model)
+      return requested.reasoningEffort
+        ? yield* resolveEffort(target, requested.reasoningEffort)
+        : undefined;
+    const refused = agentRuntimeSelectionRefusal({
+      current,
+      next,
+      agentSwitchRefusal: agentRuntimeAgentSwitchRefusal(projection),
+      providers,
+    });
+    if (refused) return yield* Effect.fail(rpcError("rejected", refused));
+    const selection = yield* resolveInboxModel(runtime, mobileAgentChoice(requested)).pipe(
+      Effect.mapError(({ message, retryable }) =>
+        retryable ? unavailable(message) : rpcError("rejected", message),
+      ),
+    );
+    // Resolving may have waited for the Agent to load what its model offers.
+    const { providers: loaded } = yield* readSelection(target);
+    const model = mobileAgentModel(loaded, selection.instanceId, selection.model);
+    // Another Agent starts from its own defaults. The same one keeps the options this model also
+    // offers, and a speed it lacks falls to the nearest one below, or an explicit Standard.
+    const serviceTier = readAgentRuntimeServiceTier(current.options);
+    const options = sameAgent
+      ? applyAgentRuntimeOptionIntent(
+          model?.capabilities?.optionDescriptors ?? [],
+          [...(current.options ?? []), ...(selection.options ?? [])],
+          serviceTier === undefined ? {} : { serviceTier },
+        )
+      : (selection.options ?? []);
+    return {
+      instanceId: selection.instanceId,
+      model: selection.model,
+      ...(options.length ? { options } : {}),
+      // Its rate is within what the person allowed when they turned the model on.
+      ...(model?.creditMultiplier ? { maxCreditMultiplier: model.creditMultiplier } : {}),
+    };
+  });
+  /** What a message asks to change about its chat's Agent; undefined leaves it as it is. */
+  const requestedSelection = ({
+    agent,
+    reasoningEffort,
+  }: Pick<Parameters<MobileHandlers["chat.send"]>[0], "agent" | "reasoningEffort">) => {
+    if (agent)
+      return {
+        requested: JSON.stringify([agent.providerInstanceId, agent.model, agent.reasoningEffort]),
+        resolve: (target: { sessionId: string; threadId: string }) => resolveAgent(target, agent),
+      };
+    if (typeof reasoningEffort === "string")
+      return {
+        requested: reasoningEffort,
+        resolve: (target: { sessionId: string; threadId: string }) =>
+          resolveEffort(target, reasoningEffort),
+      };
+    return undefined;
+  };
   const send: MobileHandlers["chat.send"] = (input) =>
     Effect.gen(function* () {
       const { sessionId, text, fileRefs, messageId, delivery } = input;
       if (!text.trim() && !fileRefs.length)
         return yield* Effect.fail(invalid("Write a message or attach a file."));
-      const requested = input.reasoningEffort;
       yield* messages
         .send(
           {
@@ -152,12 +227,7 @@ export const makeMobileChatCommands = Effect.fn("MobileChatCommands.make")(funct
             },
             delivery,
           },
-          typeof requested === "string"
-            ? {
-                requested,
-                resolve: (target) => resolveEffort(target, requested),
-              }
-            : undefined,
+          requestedSelection(input),
         )
         .pipe(Effect.catch(memberCommandError));
       return {};

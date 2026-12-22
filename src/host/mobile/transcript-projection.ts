@@ -25,6 +25,7 @@ import type {
   UnavailablePicture,
 } from "@nodex/mobile-protocol";
 import type { AgentRuntimeSessionActivity } from "../../shared/agent-runtime-api";
+import { mobileAgentModel, type MobileProviders } from "./agent-model";
 import { attachmentRef } from "./files";
 import {
   codexAnswerModerationNotice,
@@ -284,7 +285,11 @@ export const runtimeItemProjector =
     item: AgentTurnItem,
     sourceThreadId = item.threadId,
     sourceItemId = item.id,
-    { queued = false, activeRunId = null }: { queued?: boolean; activeRunId?: string | null } = {},
+    {
+      queued = false,
+      activeRunId = null,
+      providers = [],
+    }: { queued?: boolean; activeRunId?: string | null; providers?: MobileProviders } = {},
   ): ChatItem | null => {
     // The record can keep this flag on a message its interrupted run never finished.
     const arriving = (flag: boolean) => flag && item.runId === activeRunId;
@@ -493,6 +498,20 @@ export const runtimeItemProjector =
         return notice(item.summary);
       case "context_cleared":
         return notice("Context cleared");
+      case "handoff": {
+        const model = mobileAgentModel(providers, item.toProviderInstanceId, item.toModel);
+        const agent = model?.name ?? item.toModel ?? item.toProviderInstanceId;
+        if (item.status === "failed")
+          return notice(
+            `Context handoff to ${agent} failed. It may not have the earlier conversation.`,
+            "danger",
+          );
+        return notice(
+          item.strategy === "fork_delta_summary"
+            ? "Fork merged back"
+            : `Context handoff to ${agent}`,
+        );
+      }
       case "compaction":
         return notice(item.summary ?? "Context compacted");
       case "user_input_request":

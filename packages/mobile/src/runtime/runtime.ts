@@ -18,6 +18,7 @@ import * as ManagedRuntime from "effect/ManagedRuntime";
 import * as Scheduler from "effect/Scheduler";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import type { ChatAgentChange } from "./chat-outbox";
 import { makeChats } from "./chats";
 import { Connection, makeConnection } from "./connection";
 import { Files, imageUpload, makeFileCache } from "./files";
@@ -404,9 +405,10 @@ export function createMobileRuntime(
             text: string,
             images: readonly LocalImage[],
             delivery: "queue" | "steer",
-            reasoningEffort: string | null = null,
-          ) => sync(chat.send(text, images, delivery, reasoningEffort)),
-          retrySend: (messageId: string) => sync(chat.retrySend(messageId)),
+            agentChange?: ChatAgentChange,
+          ) => sync(chat.send(text, images, delivery, agentChange)),
+          retrySend: (messageId: string, agentChange?: ChatAgentChange) =>
+            sync(chat.retrySend(messageId, agentChange)),
           deleteSend: (messageId: string) => sync(chat.deleteSend(messageId)),
           stop: (runId: string) => promise(chat.stop(runId)),
           respond: (requestId: string, runId: string | null, response: ChatResponse) =>

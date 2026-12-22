@@ -77,7 +77,7 @@ describe("transcriptRows", () => {
         text: "hi",
         images: [],
         delivery: "steer",
-        reasoningEffort: null,
+        agentChange: {},
         status: { kind: "sending" },
       },
     ]);

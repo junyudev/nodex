@@ -151,10 +151,16 @@ export const mobileMethods = {
       /** While a Run is active: wait behind it, or redirect it now. */
       delivery: z.enum(["queue", "steer"]),
       /**
-       * The effort the chat reasons at from this message on, one its model offers. Absent or null
-       * keeps the chat's own.
+       * The effort alone the chat reasons at from this message on, one its model offers. Absent or
+       * null keeps the chat's own.
        */
       reasoningEffort: z.string().nullable().optional(),
+      /**
+       * The model the chat moves to from this message on, with its effort, as `ChatState.agentSwitch`
+       * allows. It is sent only to change the model, so a message that keeps it follows one chosen
+       * on a desktop meanwhile.
+       */
+      agent: AgentChoiceSchema.nullable().optional(),
     }),
     z.looseObject({}),
   ),

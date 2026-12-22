@@ -21,6 +21,10 @@ import * as Stream from "effect/Stream";
 import { PhoneRequests } from "./PhoneRequests";
 import { HostInvocation } from "../HostInvocation";
 import type { ProjectSession } from "../../shared/types";
+import {
+  agentRuntimeAgentSwitchRefusal,
+  agentRuntimeModelSwitchRefusal,
+} from "../../shared/agent-runtime-agent-switch";
 import { CHAT_STOP_RESERVED_REASON } from "../../shared/space-connection";
 import { AgentRuntimeApplication } from "../../main/agent-runtime/AgentRuntimeApplication";
 import { AgentRuntimeSessionActivity } from "../../main/agent-runtime/AgentRuntimeSessionActivity";
@@ -127,6 +131,9 @@ export const makeMobileTranscript = Effect.fn("MobileTranscript.make")(function*
   const projects = yield* ProjectWorkspace;
   const presence = yield* UserPresence;
 
+  /** Names Agents by their models; a chat still reads while the catalog is unavailable. */
+  const catalog = runtime.catalog().pipe(Effect.orElseSucceed(() => []));
+
   const nativeWindow = (row: ProjectSession, cursor?: string) =>
     Effect.gen(function* () {
       if (!row.thread || row.thread.backendBinding.driver !== "codex")
@@ -205,6 +212,7 @@ export const makeMobileTranscript = Effect.fn("MobileTranscript.make")(function*
             requests: [],
             agentLabel: thread ? "Codex" : null,
             agent: null,
+            agentSwitch: null,
             sendBlockedReason: thread ? nativeOnly : (start?.reason ?? notStarted),
             ...stewardship(row),
             start,
@@ -220,7 +228,7 @@ export const makeMobileTranscript = Effect.fn("MobileTranscript.make")(function*
       .pipe(Effect.mapError(transcriptUnavailable));
     const projection = snapshot.projection;
     const selection = projection.thread.modelSelection;
-    const providers = yield* runtime.catalog().pipe(Effect.orElseSucceed(() => []));
+    const providers = yield* catalog;
     const model = mobileAgentModel(providers, selection?.instanceId, selection?.model);
     const current = (yield* activity.read).items.find((entry) => entry.sessionId === sessionId);
     const entitlement = yield* PhoneRequests;
@@ -234,6 +242,7 @@ export const makeMobileTranscript = Effect.fn("MobileTranscript.make")(function*
         const projected = projectRuntimeItem(sessionId, item, sourceThreadId, sourceItemId, {
           queued: item.type === "user_message" && queued.has(item.messageId),
           activeRunId,
+          providers,
         });
         return projected
           ? [{ item: projected, cursor: chatItemId(sourceThreadId, sourceItemId) }]
@@ -265,6 +274,12 @@ export const makeMobileTranscript = Effect.fn("MobileTranscript.make")(function*
                 providerInstanceId: selection.instanceId,
                 model: selection.model,
                 reasoningEffort: mobileModelEffort(model, selection.options).reasoningEffort,
+              }
+            : null,
+          agentSwitch: selection
+            ? {
+                otherAgentReason: agentRuntimeAgentSwitchRefusal(projection),
+                otherModelReason: agentRuntimeModelSwitchRefusal(providers, selection.instanceId),
               }
             : null,
           sendBlockedReason: row.archived ? "Restore this chat to continue it." : null,
@@ -300,6 +315,7 @@ export const makeMobileTranscript = Effect.fn("MobileTranscript.make")(function*
         return yield* Effect.fail(
           rpcError("conflict", "Open the chat again to refresh its history."),
         );
+      const providers = yield* catalog;
       const rows = yield* Effect.forEach(
         page.items,
         (row) =>
@@ -314,7 +330,9 @@ export const makeMobileTranscript = Effect.fn("MobileTranscript.make")(function*
               Effect.map((found) => {
                 const item =
                   found &&
-                  projectRuntimeItem(sessionId, found, row.sourceThreadId, row.sourceItemId);
+                  projectRuntimeItem(sessionId, found, row.sourceThreadId, row.sourceItemId, {
+                    providers,
+                  });
                 return item
                   ? { item, cursor: chatItemId(row.sourceThreadId, row.sourceItemId) }
                   : null;
@@ -341,7 +359,9 @@ export const makeMobileTranscript = Effect.fn("MobileTranscript.make")(function*
             .item({ sessionId, sourceThreadId, itemId: sourceItemId, full: true })
             .pipe(Effect.mapError(itemMissing));
           if (!found) return yield* Effect.fail(itemMissing());
-          const projected = projectRuntimeItem(sessionId, found, sourceThreadId, sourceItemId);
+          const projected = projectRuntimeItem(sessionId, found, sourceThreadId, sourceItemId, {
+            providers: yield* catalog,
+          });
           if (!projected) return yield* Effect.fail(itemMissing());
           const taskId = liveOutputTask(found);
           if (taskId === null) return projected;
