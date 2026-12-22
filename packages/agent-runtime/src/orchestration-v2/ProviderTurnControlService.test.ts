@@ -233,7 +233,6 @@ it.effect(
           getOpeningRequest: () => Effect.die("unused opening request"),
           getLatestReplies: () => Effect.die("unused latest replies"),
           getProjectProviderSessionBindings: () => Effect.die("unused provider binding page"),
-          getLimitRecoveryCandidates: () => Effect.die("unused getLimitRecoveryCandidates"),
           getShellSnapshot: () => Effect.die("unused getShellSnapshot"),
           readShellSnapshot: () => Effect.die("unused readShellSnapshot"),
           getThreadShell: () => Effect.die("unused getThreadShell"),

@@ -95,11 +95,6 @@ const seed = Effect.fnUntraced(function* () {
     deletedAt: null,
     createdBy: "user",
     creationSource: "web",
-    limitRecovery: {
-      runId: RunId.make("run:running"),
-      resetAt: DateTime.formatIso(now),
-      autoResume: true,
-    },
     pullRequests: [
       {
         host: "github.com",
@@ -591,7 +586,6 @@ it.live(
             secretStatus: "cancelled",
           });
           expect(settled.thread.worktreePath).toBe("/external/repository");
-          expect(settled.thread.limitRecovery).toBeNull();
           expect(settled.thread.pullRequests?.[0]?.watch).toBeUndefined();
           expect((yield* projections.getThreadProjection(childId)).runs[0]?.status).toBe(
             "cancelled",
