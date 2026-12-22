@@ -135,13 +135,17 @@ export interface WorkbenchSessionCollection {
   readonly hasMore: boolean;
 }
 
-/** Once attached, stop observing the start entirely. A disabled query still exposes cached notices. */
+/**
+ * Why an unattached chat has not run yet. Once attached, stop observing the start entirely: a
+ * disabled query still exposes cached notices. A draft exists only in this window, so Core has no
+ * start for it.
+ */
 export function useSessionStart(
   session: ProjectSession,
-  hasSummary: boolean,
+  { hasSummary = false, draft = false } = {},
 ): ProjectSessionStart | null {
   const attached = hasSummary || session.executionRef != null || session.thread != null;
-  const queries = attached ? [] : [projectSessionStartQueryOptions(session.id)];
+  const queries = attached || draft ? [] : [projectSessionStartQueryOptions(session.id)];
   const [start] = useQueries({ queries });
   return start?.data ?? null;
 }

@@ -252,7 +252,7 @@ test.each(["attachment first", "start refresh first"])(
       retryable: false,
     });
     const open = (initialProps: ProjectSession) =>
-      renderHook((session: ProjectSession) => useSessionStart(session, false), {
+      renderHook((session: ProjectSession) => useSessionStart(session), {
         wrapper,
         initialProps,
       });
@@ -280,6 +280,28 @@ test.each(["attachment first", "start refresh first"])(
     client.clear();
   },
 );
+
+test("a draft that exists only in this window has no start to ask Core about", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  invokeMock.mockClear();
+  const session = {
+    ...makeAttachedSession(),
+    id: "project-draft:1",
+    thread: null,
+    executionRef: null,
+  };
+  const draft = renderHook(() => useSessionStart(session, { draft: true }), {
+    wrapper: ({ children }: PropsWithChildren) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
+  });
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(draft.result.current).toBeNull();
+  expect(invokeMock).not.toHaveBeenCalled();
+  client.clear();
+});
 
 describe("useWorkbenchSessionCatalog", () => {
   test("scopes Settled continuations and their retry state to the normalized search", async () => {

@@ -241,7 +241,10 @@ function SharedConnectedSessionThread({
       ? project
       : (projects.find((candidate) => candidate.id === projectChoice.projectId) ?? null);
   const summary = attachedSummary;
-  const sessionStart = useSessionStart(session, summary != null);
+  const sessionStart = useSessionStart(session, {
+    hasSummary: summary != null,
+    draft: projectDraftId != null,
+  });
   const threadStartProgress = null;
   const startInSelectorProject = summary ? project : selectedNewThreadProject;
   const newThreadEnvironmentWorkspaceRoot = projectWorkspaceRootOrNull(startInSelectorProject);
