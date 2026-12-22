@@ -40,6 +40,16 @@ export type DatabaseSettingsRoute =
   | { readonly kind: "deleted_properties"; readonly dataSourceId: DataSourceId }
   | { readonly kind: "page_layout"; readonly dataSourceId: DataSourceId };
 
+/** Whether a route shows settings that a person can change for themselves alone. */
+export const isPersonalViewRoute = ({ kind }: DatabaseSettingsRoute): boolean =>
+  kind === "root" ||
+  kind === "view" ||
+  kind === "view_layout" ||
+  kind === "view_properties" ||
+  kind === "view_group" ||
+  kind === "view_subgroup" ||
+  kind === "view_display";
+
 export type DatabaseSettingsRouteStack = readonly [
   DatabaseSettingsRoute,
   ...DatabaseSettingsRoute[],

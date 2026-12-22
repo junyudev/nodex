@@ -365,7 +365,10 @@ and Property rows.
 
 Layout, display, Source Properties, and Page layout are available in a settings
 rail beside the current Database content. The rail uses back/close navigation
-and keeps the Board or List visible while editing. Filter and Sort are not rail
+and keeps the Board or List visible while editing. Its home summarizes the View
+as this Member sees it, personal changes included. While there are any, the rail
+header offers `Reset my changes` and `Save for everyone` on every page whose
+settings can be personal, without moving the content. Filter and Sort are not rail
 routes; their toolbar actions and tokens share the inline rule-bar controller.
 Creating, renaming, duplicating, ordering, linking, or deleting a View happens
 inline; a centered Database manager is not part of this workflow. The rail is
