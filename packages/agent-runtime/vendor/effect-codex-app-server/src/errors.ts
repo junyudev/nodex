@@ -245,6 +245,19 @@ export class CodexAppServerTransportError extends Schema.TaggedError<CodexAppSer
   }
 }
 
+/** A reply larger than one frame may be. Only its request fails; the connection stays usable. */
+export class CodexAppServerResponseTooLargeError extends Schema.TaggedError<CodexAppServerResponseTooLargeError>()(
+  "CodexAppServerResponseTooLargeError",
+  {
+    method: Schema.String,
+    maxBytes: Schema.Int,
+  },
+) {
+  override get message() {
+    return `Codex App Server's reply to '${this.method}' exceeded ${this.maxBytes} bytes.`;
+  }
+}
+
 export class CodexAppServerIdentifierGenerationError extends Schema.TaggedError<CodexAppServerIdentifierGenerationError>()(
   "CodexAppServerIdentifierGenerationError",
   {
@@ -422,6 +435,7 @@ export const CodexAppServerError = Schema.Union([
   CodexAppServerProcessExitedError,
   CodexAppServerProtocolParseError,
   CodexAppServerTransportError,
+  CodexAppServerResponseTooLargeError,
   CodexAppServerIdentifierGenerationError,
   CodexAppServerInputStreamEndedError,
 ]);

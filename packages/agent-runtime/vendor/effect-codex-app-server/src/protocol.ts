@@ -147,6 +147,20 @@ const normalizeIncomingError = (
         cause: error,
       });
 
+const RESPONSE_HEAD = /^\s*\{(?:"jsonrpc":"2\.0",)?"id":(?:(\d+)|"([^"\\]*)"),"result":/u;
+const RESPONSE_HEAD_CHARS = 256;
+
+/** The request an undecodable frame answers, read from the start the App Server always writes. */
+const oversizedResponseId = (fragments: ReadonlyArray<string>): string | undefined => {
+  let head = "";
+  for (const fragment of fragments) {
+    head += fragment.slice(0, RESPONSE_HEAD_CHARS - head.length);
+    if (head.length >= RESPONSE_HEAD_CHARS) break;
+  }
+  const match = RESPONSE_HEAD.exec(head);
+  return match?.[1] ?? match?.[2];
+};
+
 const toProtocolMessage = (
   requestId: string | number,
   fields: {
@@ -195,6 +209,8 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
     const nextRequestId = yield* Ref.make(1);
     const remainder: Array<string> = [];
     let remainderBytes = 0;
+    /** The rest of a frame whose request already failed for its size. */
+    let discardingFrame = false;
     const terminationHandled = yield* Ref.make(false);
     const terminationFailure = yield* Ref.make(Option.none<CodexError.CodexAppServerError>());
     const terminationSignal = yield* Deferred.make<void>();
@@ -483,61 +499,64 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
       );
     };
 
+    /** Bounds a frame before it is joined or decoded. */
+    const retainFragment = Effect.fnUntraced(function* (fragment: string) {
+      if (discardingFrame) return;
+      remainderBytes += BoundedQueue.encodedBytes(fragment);
+      if (remainderBytes > BoundedQueue.MAX_PROMPT_BYTES) {
+        const requestId = oversizedResponseId([...remainder, fragment]);
+        // Losing a notification or request would silently corrupt the conversation, so the
+        // connection retires. A reply belongs to one caller, who can ask for less.
+        if (requestId === undefined)
+          return yield* overflowError(
+            new BoundedQueue.BufferOverflow({
+              label: "Codex wire frame",
+              maxItems: 1,
+              maxBytes: BoundedQueue.MAX_PROMPT_BYTES,
+            }),
+          );
+        remainder.length = 0;
+        remainderBytes = 0;
+        discardingFrame = true;
+        return yield* resolvePending(requestId, ({ deferred, method }) =>
+          Deferred.fail(
+            deferred,
+            new CodexError.CodexAppServerResponseTooLargeError({
+              method,
+              maxBytes: BoundedQueue.MAX_PROMPT_BYTES,
+            }),
+          ),
+        );
+      }
+      // Coalesce tiny chunks so partial-frame fragments also have a count bound.
+      if (remainder.length === BoundedQueue.DEFAULT_MAX_ITEMS)
+        remainder.splice(0, remainder.length, remainder.join(""));
+      remainder.push(fragment);
+    });
+
     yield* options.stdio.stdin.pipe(
       Stream.interruptWhen(Deferred.await(terminationSignal)),
       Stream.decodeText(),
       Stream.runForEach((chunk) =>
         Effect.gen(function* () {
-          yield* Effect.try({
-            try: () =>
-              BoundedQueue.assertFrameSize(
-                BoundedQueue.encodedBytes(chunk),
-                "Codex wire chunk",
-                BoundedQueue.MAX_PROMPT_BYTES,
-              ),
-            catch: (cause) => normalizeIncomingError(cause, "read-input-stream"),
-          });
           let start = 0;
           for (
             let newline = chunk.indexOf("\n");
             newline !== -1;
             newline = chunk.indexOf("\n", start)
           ) {
-            const fragment = chunk.slice(start, newline);
-            remainderBytes += BoundedQueue.encodedBytes(fragment);
-            yield* Effect.try({
-              try: () =>
-                BoundedQueue.assertFrameSize(
-                  remainderBytes,
-                  "Codex wire frame",
-                  BoundedQueue.MAX_PROMPT_BYTES,
-                ),
-              catch: (cause) => normalizeIncomingError(cause, "read-input-stream"),
-            });
-            remainder.push(fragment);
+            yield* retainFragment(chunk.slice(start, newline));
+            start = newline + 1;
+            if (discardingFrame) {
+              discardingFrame = false;
+              continue;
+            }
             const line = remainder.join("").replace(/\r$/, "");
             remainder.length = 0;
             remainderBytes = 0;
-            start = newline + 1;
             yield* handleLine(line);
           }
-          if (start < chunk.length) {
-            const fragment = chunk.slice(start);
-            remainderBytes += BoundedQueue.encodedBytes(fragment);
-            yield* Effect.try({
-              try: () =>
-                BoundedQueue.assertFrameSize(
-                  remainderBytes,
-                  "Codex unfinished frame",
-                  BoundedQueue.MAX_PROMPT_BYTES,
-                ),
-              catch: (cause) => normalizeIncomingError(cause, "read-input-stream"),
-            });
-            // Coalesce tiny chunks so partial-frame fragments also have a count bound.
-            if (remainder.length === BoundedQueue.DEFAULT_MAX_ITEMS)
-              remainder.splice(0, remainder.length, remainder.join(""));
-            remainder.push(fragment);
-          }
+          if (start < chunk.length) yield* retainFragment(chunk.slice(start));
         }),
       ),
       Effect.matchEffect({

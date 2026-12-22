@@ -40,6 +40,10 @@ export interface CodexNativeMethods {
   "turn/interrupt": [TurnInterruptParams, TurnInterruptResponse];
   "thread/unsubscribe": [ThreadUnsubscribeParams, ThreadUnsubscribeResponse];
 }
+/** A reply over the transport's frame limit fails only its request, so a paged read can ask for less. */
+export const CODEX_RESPONSE_TOO_LARGE = "codex_response_too_large";
+export const isCodexResponseTooLarge = (error: ProviderAdapterV2Error): boolean =>
+  error._tag === "ProviderAdapterProtocolError" && error.reason === CODEX_RESPONSE_TOO_LARGE;
 export interface CodexNativeNotification { readonly method: string; readonly params?: unknown }
 export interface CodexNativeInteraction {
   readonly initialize: Effect.Effect<{ readonly userAgent: string }, ProviderAdapterV2Error>;

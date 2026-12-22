@@ -88,6 +88,7 @@ import type {
   RuntimeRequestId,
   ThreadId,
 } from "@nodex/runtime-contracts";
+import { CODEX_RESPONSE_TOO_LARGE } from "@nodex/provider-core/server/nativeInteraction";
 import * as CodexClient from "effect-codex-app-server/client";
 import * as CodexErrors from "effect-codex-app-server/errors";
 import * as CodexSchema from "effect-codex-app-server/schema";
@@ -8568,6 +8569,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     new ProviderAdapter.ProviderAdapterProtocolError({
                       driver: CODEX_PROVIDER,
                       detail: `Native interaction ${method} failed`,
+                      ...(cause._tag === "CodexAppServerResponseTooLargeError"
+                        ? { reason: CODEX_RESPONSE_TOO_LARGE }
+                        : {}),
                       cause,
                     }),
                 ),

@@ -247,6 +247,34 @@ for (const limit of ["count", "bytes"] as const) {
   );
 }
 
+it.effect("fails only the request whose reply is oversized and keeps the connection", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { protocol, input, output, send } = yield* makeTransport();
+      const large = yield* protocol.request("thread/items/list").pipe(Effect.flip, Effect.forkScoped);
+      const largeId = JSON.parse(yield* Queue.take(output)).id;
+      const other = yield* protocol.request("thread/read").pipe(Effect.forkScoped);
+      const otherId = JSON.parse(yield* Queue.take(output)).id;
+      const encoder = new TextEncoder();
+      const pictures = encoder.encode("a".repeat(BoundedQueue.MAX_PROMPT_BYTES / 2));
+      // The caller learns before the frame ends, and the rest of the frame is dropped.
+      yield* Queue.offer(input, encoder.encode(`{"id":${largeId},"result":{"data":"`));
+      yield* Queue.offer(input, pictures);
+      yield* Queue.offer(input, pictures);
+      assert.equal((yield* Fiber.join(large))._tag, "CodexAppServerResponseTooLargeError");
+      yield* Queue.offer(input, pictures);
+      yield* Queue.offer(
+        input,
+        encoder.encode(`"}}\n${JSON.stringify({ id: otherId, result: "still connected" })}\n`),
+      );
+      assert.equal(yield* Fiber.join(other), "still connected");
+      const next = yield* protocol.request("thread/items/list").pipe(Effect.forkScoped);
+      yield* send({ id: JSON.parse(yield* Queue.take(output)).id, result: "fewer" });
+      assert.equal(yield* Fiber.join(next), "fewer");
+    }),
+  ),
+);
+
 for (const failure of ["read", "framing"] as const) {
   it.effect(`still terminates on genuine ${failure} failure and fails pending callers`, () =>
     Effect.scoped(

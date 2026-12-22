@@ -311,8 +311,9 @@ SDK user/replay envelopes allow 32 MiB to preserve the supported 20 MiB image at
 budget after base64 encoding.
 Owned NDJSON transports bound unfinished frames before JSON decoding; deferred wake
 and replay buffers use their corresponding message limits. Producers never accumulate
-waiting offers behind a slow consumer. Overflow fails outstanding work, discards the incomplete buffered stream and
-retires that native connection. Stop and connection teardown use independent control
+waiting offers behind a slow consumer. A Codex reply over its frame limit fails only the request it
+answers, so a paged read can ask for less, and its connection stays usable. Any other overflow
+fails outstanding work, discards the incomplete buffered stream and retires that native connection. Stop and connection teardown use independent control
 paths; a later prompt resumes through a fresh native incarnation. A normal connection
 end preserves its already admitted event prefix. Persisted conversation history is
 unaffected by these in-memory limits.
