@@ -1,37 +1,37 @@
 {
-  "version": "0.3.354",
+  "version": "0.3.355",
   "assets": {
     "darwin-arm64": {
-      "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-darwin-arm64/-/claude-agent-sdk-darwin-arm64-0.3.354.tgz",
-      "archiveSize": 160515755,
-      "archiveSha256": "f0b35f4290ec0800c1836b5c631883577dca3e770a2c0839650cd0681a23bf4f",
-      "unpackedSize": 339628984,
+      "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-darwin-arm64/-/claude-agent-sdk-darwin-arm64-0.3.355.tgz",
+      "archiveSize": 160521651,
+      "archiveSha256": "d36a6a68086b9ae8a279d21ee9e590bbceae4f0374a1fed6035ee718cf77fbed",
+      "unpackedSize": 339612568,
       "executable": {
         "path": "package/claude",
-        "size": 339628400,
-        "sha256": "249230c523fc20284f09e5f944511769cc4662a0e5799b37dbe545bd8d887618"
+        "size": 339611984,
+        "sha256": "6242fc4c883d615fa49ad051efe64b5879bc8d580252cf5e85ebb6860ee64853"
       }
     },
     "win32-arm64": {
-      "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-win32-arm64/-/claude-agent-sdk-win32-arm64-0.3.354.tgz",
-      "archiveSize": 169688945,
-      "archiveSha256": "2aec9e94685e9a2d7f34d4bd694ef616fbc94db3ec55a16c96c776b9ae3f92f7",
+      "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-win32-arm64/-/claude-agent-sdk-win32-arm64-0.3.355.tgz",
+      "archiveSize": 169688738,
+      "archiveSha256": "1571783526e60f66632f290f04a6f4376d283362c998aea197208134dc79c461",
       "unpackedSize": 348789480,
       "executable": {
         "path": "package/claude.exe",
         "size": 348788896,
-        "sha256": "1c114c837ef64aad71ed479f94650ae7779a4310d3d9a3386948507ed550e6e3"
+        "sha256": "a019a4e456f56e58cfc9472c1350e1c8f4dec053ec85e31b7de22ad2b1433ee7"
       }
     },
     "win32-x64": {
-      "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-win32-x64/-/claude-agent-sdk-win32-x64-0.3.354.tgz",
-      "archiveSize": 168594832,
-      "archiveSha256": "5936854245e9b62e637e934d96805091ce19e8a10618ba4f3afc340d6ba43d06",
-      "unpackedSize": 328442080,
+      "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-win32-x64/-/claude-agent-sdk-win32-x64-0.3.355.tgz",
+      "archiveSize": 168588640,
+      "archiveSha256": "79276ab85c1442dfbc32203acd7f8391fde2526b2b569a2305fda29cb07f9119",
+      "unpackedSize": 328425696,
       "executable": {
         "path": "package/claude.exe",
-        "size": 328441504,
-        "sha256": "93abcc68fac0d2ae8fd38ad83a4e87318b899e441faf9ab1403632f380bd874f"
+        "size": 328425120,
+        "sha256": "c00fd28083c4f6156959eab0e4fa419bd8d4a66604368fdec09aad74e8c653e0"
       }
     }
   }
