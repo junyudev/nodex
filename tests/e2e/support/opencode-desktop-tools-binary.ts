@@ -4,9 +4,9 @@ import { chmod, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 
-const version = "2.3.2";
-const tarballHash = "829f91179a6f4080f528d3a6756b87d2e9953debfb0a068a59bf473d2d7535a9";
-const binaryHash = "635c523002b6eaf897597facba703729794cb07bdb59044d5e173b07b77ff934";
+const version = "2.6.6";
+const tarballHash = "08a7c7af136ef19a66bae71e0353fa8dd07170d9c2a3692d0508f74a62040a24";
+const binaryHash = "6cf372013e95085a93ebfad70addd126c32fa7c4792d3c933021fb38f158756f";
 
 async function fileHash(file: string) {
   const hash = createHash("sha256");

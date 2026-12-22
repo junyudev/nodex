@@ -819,14 +819,19 @@ const bigPickle: OpenCode2Model = {
   variants: [],
 };
 
-it.effect("waits for a fresh OpenCode 2 server to list its models", () =>
+it.effect("waits for a fresh OpenCode 2 server to list every provider's models", () =>
   Effect.gen(function* () {
-    // A fresh server lists nothing until its catalog loads.
-    const replies: Array<ReadonlyArray<OpenCode2Model>> = [[], [], [bigPickle]];
-    const load = yield* makeOpenCode2ModelLoader(Effect.sync(() => replies.shift() ?? [bigPickle]));
+    // 2.6.6 answers before its catalog loads, then adds providers one at a time.
+    const local: OpenCode2Model = { ...bigPickle, providerID: "ollama", id: "local" };
+    const replies: Array<ReadonlyArray<OpenCode2Model>> = [[], [], [local], [local]];
+    const load = yield* makeOpenCode2ModelLoader(
+      Effect.sync(() => replies.shift() ?? [local, bigPickle]),
+    );
     const fiber = yield* load.pipe(Effect.forkChild);
-    yield* TestClock.adjust("1 second");
-    NodeAssert.deepEqual(yield* Fiber.join(fiber), [bigPickle]);
+    yield* TestClock.adjust("3 seconds");
+    NodeAssert.deepEqual(yield* Fiber.join(fiber), [local, bigPickle]);
+    // A list that already settled needs no second look.
+    NodeAssert.deepEqual(yield* load, [local, bigPickle]);
   }).pipe(Effect.provide(TestClock.layer())),
 );
 
@@ -834,7 +839,9 @@ it.effect("keeps the last OpenCode 2 model list while a fresh server's stays emp
   Effect.gen(function* () {
     let listed: ReadonlyArray<OpenCode2Model> = [bigPickle];
     const load = yield* makeOpenCode2ModelLoader(Effect.sync(() => listed));
-    NodeAssert.deepEqual(yield* load, [bigPickle]);
+    const first = yield* load.pipe(Effect.forkChild);
+    yield* TestClock.adjust("2 seconds");
+    NodeAssert.deepEqual(yield* Fiber.join(first), [bigPickle]);
     listed = [];
     const fiber = yield* load.pipe(Effect.forkChild);
     yield* TestClock.adjust("6 seconds");

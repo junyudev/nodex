@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+
 import {
   type ModelCapabilities,
   type ServerProviderModel,
@@ -421,28 +423,43 @@ function subProviderLabelFor(input: {
     : label;
 }
 
+const CATALOG_READ_INTERVAL = "250 millis";
+/** Reads in a row that must agree. OpenCode 2.6.6 paused for up to 0.4 seconds between providers. */
+const CATALOG_SETTLED_READS = 5;
+
 /**
- * A server loads its catalog lazily and lists nothing for its first few
- * hundred milliseconds, and a local instance starts a fresh server for each
- * status check. So an empty list is read again for a while, and the last
- * non-empty list stands in if the catalog still has not loaded.
+ * A local instance starts a fresh server for each status check, and nothing
+ * says when its catalog is complete: OpenCode 2.6 lists no models at first and
+ * then adds them provider by provider. So the list is read until it stops
+ * changing, or matches the last one that did. If it is still changing at the
+ * deadline, what it lists by then stands; if it is still empty, the last
+ * settled list does.
  */
 export const makeOpenCode2ModelLoader = <E>(
   list: Effect.Effect<ReadonlyArray<OpenCode2Model>, E>,
 ) =>
   Effect.sync(() => {
-    let lastLoaded: ReadonlyArray<OpenCode2Model> = [];
-    return list.pipe(
-      Effect.repeat({
-        until: (models) => models.length > 0,
-        schedule: Schedule.spaced("250 millis"),
-      }),
-      Effect.timeoutOption("5 seconds"),
-      Effect.map((loaded) => {
-        if (loaded._tag === "Some" && loaded.value.length > 0) lastLoaded = loaded.value;
-        return lastLoaded;
-      }),
-    );
+    let settled: ReadonlyArray<OpenCode2Model> = [];
+    return Effect.gen(function* () {
+      let latest: ReadonlyArray<OpenCode2Model> = [];
+      let agreeing = 0;
+      const read = Effect.map(list, (models) => {
+        agreeing = isDeepStrictEqual(models, latest) ? agreeing + 1 : 1;
+        latest = models;
+        if (models.length === 0) return false;
+        if (agreeing < CATALOG_SETTLED_READS && !isDeepStrictEqual(models, settled)) return false;
+        settled = models;
+        return true;
+      });
+      yield* read.pipe(
+        Effect.repeat({
+          until: (done) => done,
+          schedule: Schedule.spaced(CATALOG_READ_INTERVAL),
+        }),
+        Effect.timeoutOption("5 seconds"),
+      );
+      return latest.length > 0 ? latest : settled;
+    });
   });
 
 /** A workspace's skills and commands, as an OpenCode 2 server lists them for its directory. */

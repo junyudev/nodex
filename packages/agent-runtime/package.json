@@ -54,7 +54,7 @@
     "@effect/platform-node": "4.0.6",
     "@effect/vitest": "4.0.6",
     "@ff-labs/fff-node": "0.11.0",
-    "@modelcontextprotocol/sdk": "1.32.2",
+    "@modelcontextprotocol/sdk": "1.32.3",
     "@nodex/codex-app-server-protocol": "workspace:*",
     "@nodex/provider-acp": "workspace:*",
     "@nodex/provider-acp-registry": "workspace:*",

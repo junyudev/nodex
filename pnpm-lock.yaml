@@ -225,7 +225,7 @@ overrides:
   ws@^7: 7.5.14
   ws@^8: 8.23.0
   yaml: 2.9.1
-  '@modelcontextprotocol/sdk': 1.32.2
+  '@modelcontextprotocol/sdk': 1.32.3
   '@modelcontextprotocol/sdk>hono': 4.13.16
   '@modelcontextprotocol/sdk>@hono/node-server': 2.1.6
   js-yaml@<5: 4.3.2
@@ -287,7 +287,7 @@ importers:
         version: 2.15.0(zod@4.6.7)
       '@anthropic-ai/claude-agent-sdk':
         specifier: 0.3.355
-        version: 0.3.355(@anthropic-ai/sdk@0.128.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.2(supports-color@10.2.2)(zod@4.6.7))(zod@4.6.7)
+        version: 0.3.355(@anthropic-ai/sdk@0.128.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.3(supports-color@10.2.2)(zod@4.6.7))(zod@4.6.7)
       '@atlaskit/pragmatic-drag-and-drop':
         specifier: 4.0.0
         version: 4.0.0
@@ -355,8 +355,8 @@ importers:
         specifier: 3.5.23
         version: 3.5.23
       '@modelcontextprotocol/sdk':
-        specifier: 1.32.2
-        version: 1.32.2(supports-color@10.2.2)(zod@4.6.7)
+        specifier: 1.32.3
+        version: 1.32.3(supports-color@10.2.2)(zod@4.6.7)
       '@noble/hashes':
         specifier: 2.4.0
         version: 2.4.0
@@ -802,7 +802,7 @@ importers:
     dependencies:
       '@anthropic-ai/claude-agent-sdk':
         specifier: 0.3.355
-        version: 0.3.355(@anthropic-ai/sdk@0.128.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.2(supports-color@10.2.2)(zod@4.6.7))(zod@4.6.7)
+        version: 0.3.355(@anthropic-ai/sdk@0.128.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.3(supports-color@10.2.2)(zod@4.6.7))(zod@4.6.7)
       '@effect/platform-node':
         specifier: 4.0.6
         version: 4.0.6(effect@4.0.6)(redis@6.2.1(@opentelemetry/api@1.9.1))
@@ -813,8 +813,8 @@ importers:
         specifier: 0.11.0
         version: 0.11.0
       '@modelcontextprotocol/sdk':
-        specifier: 1.32.2
-        version: 1.32.2(supports-color@10.2.2)(zod@4.6.7)
+        specifier: 1.32.3
+        version: 1.32.3(supports-color@10.2.2)(zod@4.6.7)
       '@nodex/codex-app-server-protocol':
         specifier: workspace:*
         version: link:../codex-app-server-protocol
@@ -1087,14 +1087,14 @@ importers:
         specifier: 1.19.6
         version: 1.19.6
       '@opencode/client':
-        specifier: 2.3.2
-        version: 2.3.2(effect@4.0.6)(solid-js@1.9.17)
+        specifier: 2.6.6
+        version: 2.6.6(effect@4.0.6)(solid-js@1.9.17)
       '@opencode/protocol':
-        specifier: 2.3.2
-        version: 2.3.2
+        specifier: 2.6.6
+        version: 2.6.6
       '@opencode/schema':
-        specifier: 2.3.2
-        version: 2.3.2
+        specifier: 2.6.6
+        version: 2.6.6
       effect:
         specifier: 4.0.6
         version: 4.0.6
@@ -1472,8 +1472,8 @@ importers:
   packages/nodex-app-tools-mcp:
     dependencies:
       '@modelcontextprotocol/sdk':
-        specifier: 1.32.2
-        version: 1.32.2(supports-color@10.2.2)(zod@4.6.7)
+        specifier: 1.32.3
+        version: 1.32.3(supports-color@10.2.2)(zod@4.6.7)
       '@nodex/runtime-shared':
         specifier: workspace:*
         version: link:../agent-runtime/vendor/shared
@@ -1813,7 +1813,7 @@ packages:
     engines: {node: '>=18.14.0'}
     peerDependencies:
       '@anthropic-ai/sdk': '>=0.93.0'
-      '@modelcontextprotocol/sdk': 1.32.2
+      '@modelcontextprotocol/sdk': 1.32.3
       zod: ^4.0.0
 
   '@anthropic-ai/sdk@0.128.0':
@@ -3631,8 +3631,8 @@ packages:
     resolution: {integrity: sha512-j37dj/h6p6pots1L7pLPPNuABEEu9WP4OYg9pW1g+nYG331j0+3canE9OagtYdytYvdSAMG+2fKU5cxep6LgjA==}
     engines: {node: '>=22.12.0'}
 
-  '@modelcontextprotocol/sdk@1.32.2':
-    resolution: {integrity: sha512-SWsVtH/0vULSQStoZ6xxH2K09Li8fXYTMC64ZeogCdpZ3XSi1eCPOByV1OpuJxuI3OcmHhosDWYyii07tpPsLw==}
+  '@modelcontextprotocol/sdk@1.32.3':
+    resolution: {integrity: sha512-S6tReHTa9RR8WYYnofFPnLG4nqKWAQV6Oso4565HRMaPf0UwwMnfjM1SM+7wwVWhnleXTxuf0C1C6CAqUjE90w==}
     engines: {node: '>=18'}
     peerDependencies:
       '@cfworker/json-schema': ^4.1.1
@@ -3805,8 +3805,8 @@ packages:
   '@opencode-ai/sdk@1.19.6':
     resolution: {integrity: sha512-jYV7s+Tlc5jDILOyWFIgISkPlfk7z3ByqeC8/T9aESZBgSZosQR784U2UoM3ZrJ8S0LJ2cB+IA9xZN7Jj8tnhQ==}
 
-  '@opencode/client@2.3.2':
-    resolution: {integrity: sha512-zwlR1Q0MQxpLJU4tILaaNyHrexNQpTbquy4Lv4i5lwkSba5MMuhK0tsPmGhyLIrqAyY+sY1qI75dOzOpsCJK7Q==}
+  '@opencode/client@2.6.6':
+    resolution: {integrity: sha512-m8X7AxB2ec/REbpHGnpalZPgzWJSgZzraGOkcza9kOObZLYcn/4VOZTzqILIe7sXXnjvxsVxeWyp0EGpMYTNNA==}
     peerDependencies:
       effect: 4.1.0
       solid-js: '>=1.9.0'
@@ -3816,11 +3816,11 @@ packages:
       solid-js:
         optional: true
 
-  '@opencode/protocol@2.3.2':
-    resolution: {integrity: sha512-AEb1DZeWYrCVm+g2OUPWBLskCzGr4sXYj59Do8PzTHFb4a6jrDL0wN7kqYq65NrXGOW32alwxlnMHxJSjAfJ+w==}
+  '@opencode/protocol@2.6.6':
+    resolution: {integrity: sha512-v8oXcPVwGex6rbBZe8ds2imRK/1YS8ffPF7xH50AJ2LlfKQkPRB89WjAk8nxzw9qAEeL/0zVaVTxrx5ejE8TFA==}
 
-  '@opencode/schema@2.3.2':
-    resolution: {integrity: sha512-9PqnLzPNV0QTG3HrRHTVjVEQ2Hv+zcprM6QvwxNVdQ3RUTmtdpmUD6/0y0NQnHFzHwI3hpnkNCIstjw9TVsJcg==}
+  '@opencode/schema@2.6.6':
+    resolution: {integrity: sha512-WafLKvbQoS/3aaVeWvpr1OiJ4bExPzv8BNov4eb3UwLthEr6VYbV6CKi9DiY1YwKLmNCOdC2G0xET9dC7adUaQ==}
 
   '@opentelemetry/api@1.9.1':
     resolution: {integrity: sha512-gLyJlPHPZYdAk1JENA9LeHejZe1Ti77/pTeFm/nMXmQH/HFZlcS/O2XJB+L8fkbrNSqhdtlvjBVjxwUYanNH5Q==}
@@ -11749,6 +11749,7 @@ packages:
 
   tw-animate-css@1.4.0:
     resolution: {integrity: sha512-7bziOlRqH0hJx80h/3mbicLW7o8qLsH5+RaLR2t+OHM3D0JlWGODQKQ4cxbK7WlvmUxpcj6Kgu6EKqjrGFe3QQ==}
+    deprecated: Versions prior to 1.5.0 are no longer maintained. Please update to version 1.5.0+
 
   type-check@0.4.0:
     resolution: {integrity: sha512-XleUoc9uwGXqjWwXaUTZAmzMcFZ5858QA2vvx1Ur5xIcixXIP+8LnFDgRplU30us6teqdlskFfu+ae4K79Ooew==}
@@ -12451,10 +12452,10 @@ snapshots:
   '@anthropic-ai/claude-agent-sdk-win32-x64@0.3.355':
     optional: true
 
-  '@anthropic-ai/claude-agent-sdk@0.3.355(@anthropic-ai/sdk@0.128.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.2(supports-color@10.2.2)(zod@4.6.7))(zod@4.6.7)':
+  '@anthropic-ai/claude-agent-sdk@0.3.355(@anthropic-ai/sdk@0.128.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.3(supports-color@10.2.2)(zod@4.6.7))(zod@4.6.7)':
     dependencies:
       '@anthropic-ai/sdk': 0.128.0(zod@4.6.7)
-      '@modelcontextprotocol/sdk': 1.32.2(supports-color@10.2.2)(zod@4.6.7)
+      '@modelcontextprotocol/sdk': 1.32.3(supports-color@10.2.2)(zod@4.6.7)
       zod: 4.6.7
     optionalDependencies:
       '@anthropic-ai/claude-agent-sdk-darwin-arm64': 0.3.355
@@ -14532,7 +14533,7 @@ snapshots:
     dependencies:
       '@chevrotain/types': 13.2.0
 
-  '@modelcontextprotocol/sdk@1.32.2(supports-color@10.2.2)(zod@4.6.7)':
+  '@modelcontextprotocol/sdk@1.32.3(supports-color@10.2.2)(zod@4.6.7)':
     dependencies:
       '@hono/node-server': 2.1.6(hono@4.13.16)
       ajv: 8.20.0
@@ -14663,20 +14664,20 @@ snapshots:
     dependencies:
       cross-spawn: 7.1.2
 
-  '@opencode/client@2.3.2(effect@4.0.6)(solid-js@1.9.17)':
+  '@opencode/client@2.6.6(effect@4.0.6)(solid-js@1.9.17)':
     dependencies:
-      '@opencode/protocol': 2.3.2
-      '@opencode/schema': 2.3.2
+      '@opencode/protocol': 2.6.6
+      '@opencode/schema': 2.6.6
     optionalDependencies:
       effect: 4.0.6
       solid-js: 1.9.17
 
-  '@opencode/protocol@2.3.2':
+  '@opencode/protocol@2.6.6':
     dependencies:
-      '@opencode/schema': 2.3.2
+      '@opencode/schema': 2.6.6
       effect: 4.0.6
 
-  '@opencode/schema@2.3.2':
+  '@opencode/schema@2.6.6':
     dependencies:
       '@standard-schema/spec': 1.1.0
       effect: 4.0.6

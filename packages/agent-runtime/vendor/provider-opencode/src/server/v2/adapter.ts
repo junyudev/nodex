@@ -703,6 +703,7 @@ const CLEAR_PROMPT_REJECTIONS: ReadonlySet<string> = new Set([
   "ConflictError",
   "UnauthorizedError",
   "CommandNotFoundError",
+  "SkillLoadError",
   "SkillNotFoundError",
 ]);
 

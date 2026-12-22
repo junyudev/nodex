@@ -193,7 +193,7 @@ export function makeRepl(options: ReplOptions) {
         elicitations.delete(extra.requestId);
       }
     });
-    // MCP SDK 1.32.2 ignores requestId 0. The controller is installed before SDK
+    // MCP SDK 1.32.3 ignores requestId 0. The controller is installed before SDK
     // dispatch so a cancellation in the same read can also find it.
     client.setNotificationHandler(CancelledNotificationSchema, ({ params }) => {
       if (params.requestId !== undefined) elicitations.get(params.requestId)?.abort();

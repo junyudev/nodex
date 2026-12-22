@@ -109,7 +109,7 @@ overrides:
   "ws@^7": 7.5.14
   "ws@^8": 8.23.0
   yaml: 2.9.1
-  "@modelcontextprotocol/sdk": 1.32.2
+  "@modelcontextprotocol/sdk": 1.32.3
   "@modelcontextprotocol/sdk>hono": 4.13.16
   "@modelcontextprotocol/sdk>@hono/node-server": 2.1.6
   # Legacy tool APIs (including Redocly Schema.extend) still require YAML 4.
@@ -163,7 +163,7 @@ packageExtensions:
 peerDependencyRules:
   allowedVersions:
     # OpenCode shares the workspace Effect patch with its protocol/schema packages.
-    "@opencode/client@2.3.2>effect": 4.0.6
+    "@opencode/client@2.6.6>effect": 4.0.6
   allowAny:
     # The Vite+ alias supplies Vite to peers across supported Vite majors.
     - vite
