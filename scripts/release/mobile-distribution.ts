@@ -28,6 +28,7 @@ import {
   type MobilePlatform,
 } from "./mobile";
 import { parseBuildIdentity, sha256File, type BuildIdentity } from "./model";
+import { pauseBeforeRetry } from "./notarization";
 
 interface MobileBuildOptions {
   readonly cwd: string;
@@ -125,6 +126,39 @@ const androidBuildTools = (sdk: string): string => {
   return join(root, newest);
 };
 
+const GRADLE_ATTEMPTS = 3;
+/** Gradle words an unreachable repository as a missing plugin or an unresolved dependency. */
+const GRADLE_REPOSITORY_FAILURE =
+  /could not resolve |Could not (?:GET|HEAD|download) |was not found in any of the following sources/iu;
+
+/**
+ * Runs the project's Gradle wrapper. A plugin or dependency repository can drop for a moment,
+ * so those failures run again and reuse what already downloaded. Any other failure is final.
+ */
+export function runGradle(
+  args: readonly string[],
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+  pause: (attempt: number) => void = pauseBeforeRetry,
+): void {
+  for (let attempt = 1; ; attempt += 1) {
+    const result = spawnSync("./gradlew", [...args], {
+      cwd,
+      encoding: "utf8",
+      env,
+      maxBuffer: 64 * 1024 * 1024,
+      stdio: ["inherit", "inherit", "pipe"],
+    });
+    process.stderr.write(result.stderr ?? "");
+    if (result.error) throw result.error;
+    if (result.status === 0) return;
+    if (attempt >= GRADLE_ATTEMPTS || !GRADLE_REPOSITORY_FAILURE.test(result.stderr))
+      throw new Error(`Gradle failed with ${result.signal ?? `exit code ${result.status}`}.`);
+    console.log(`Gradle attempt ${attempt} could not reach a repository; building again.`);
+    pause(attempt);
+  }
+}
+
 /** Signer certificates and the package line, read back from the finished APK. */
 export function inspectAndroidApk(
   apkPath: string,
@@ -178,8 +212,7 @@ export function buildAndroidDistribution(options: MobileBuildOptions): MobileBui
     env: buildEnv,
   });
   // Phones that run Nodex Mobile are 64-bit Arm; one ABI keeps the download and the build small.
-  run(
-    "./gradlew",
+  runGradle(
     [":app:assembleRelease", "--no-daemon", "-PreactNativeArchitectures=arm64-v8a"],
     join(mobile, "android"),
     buildEnv,

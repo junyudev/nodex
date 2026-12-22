@@ -157,6 +157,8 @@ for Nightly and Rehearsal:
   build never enters a bundle. An installed APK accepts updates only from that
   key. A Google Play listing must enroll the same key in Play App Signing, so
   people who installed the APK can update through Play.
+  Gradle runs up to three times when a plugin or dependency repository cannot
+  be reached; any other build failure is final.
 - **iOS** builds on `macos-26`. Xcode archives with an ad hoc signature to
   preserve the target entitlements. The App Store Connect key authorizes
   cloud-managed App Store signing during export. The IPA must carry the
