@@ -72,6 +72,9 @@ fn create_as(
         ),
     )
 }
+/// Past the two hours these tests wait, by more than a clock tick: SQLite's clock, which the
+/// deadline is checked against, can read slightly behind `now_ms` on Windows.
+const PAST_DEADLINE_MS: i64 = 2 * 3_600_000 + 1_000;
 fn create(w: &TestWorkspace, op: &str, condition: WaitCondition) -> ChatWait {
     let deadline = match &condition {
         WaitCondition::Time { at_ms } => *at_ms,
@@ -362,7 +365,7 @@ fn deadlines_meet_time_waits_and_leave_others_overdue_with_one_wake_that_can_str
         },
     );
     assert_eq!(early.unwrap_err().code, CoreErrorCode::RevisionConflict);
-    elapse(&w, &time, 2 * 3_600_000);
+    elapse(&w, &time, PAST_DEADLINE_MS);
     let met = host(
         &w,
         "expire-time",
@@ -377,7 +380,7 @@ fn deadlines_meet_time_waits_and_leave_others_overdue_with_one_wake_that_can_str
     );
 
     let checks = create(&w, "checks", checks());
-    elapse(&w, &checks, 2 * 3_600_000);
+    elapse(&w, &checks, PAST_DEADLINE_MS);
     let overdue = host(
         &w,
         "expire-checks",
