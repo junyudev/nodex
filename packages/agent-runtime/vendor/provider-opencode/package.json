@@ -19,9 +19,9 @@
   },
   "dependencies": {
     "@opencode-ai/sdk": "1.19.6",
-    "@opencode/client": "2.3.2",
-    "@opencode/protocol": "2.3.2",
-    "@opencode/schema": "2.3.2",
+    "@opencode/client": "2.6.6",
+    "@opencode/protocol": "2.6.6",
+    "@opencode/schema": "2.6.6",
     "@nodex/runtime-contracts": "workspace:*",
     "@nodex/provider-core": "workspace:*",
     "@nodex/runtime-shared": "workspace:*",

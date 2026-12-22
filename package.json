@@ -273,7 +273,7 @@
     "@floating-ui/dom": "1.8.0",
     "@floating-ui/react": "0.27.20",
     "@formatjs/icu-messageformat-parser": "3.5.23",
-    "@modelcontextprotocol/sdk": "1.32.2",
+    "@modelcontextprotocol/sdk": "1.32.3",
     "@noble/hashes": "2.4.0",
     "@nodex/agent-runtime": "workspace:*",
     "@nodex/app-tools-mcp": "workspace:*",
