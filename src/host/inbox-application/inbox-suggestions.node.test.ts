@@ -1092,3 +1092,66 @@ describe("tidy routing", () => {
     });
   });
 });
+
+describe("grouping follow-ups", () => {
+  const grouping = { ...request, mode: "batch" as const };
+  const routing: CoreInboxDispatchContext = {
+    ...context(["1", "2", "3"].map((id) => entry(id, `Noticed ${id}`, false))),
+    batches: [{ batch_id: "batch:open", name: "Editor keymap", titles: [], room: 1 }],
+  };
+  const created = (overrides: Record<string, unknown> = {}) => ({
+    name: "Release checks",
+    page_ids: ["1", "2"],
+    action: "new_chat",
+    project_id: "project:nodex",
+    session_id: null,
+    prompt: "Fix both release checks",
+    chat_instance_id: null,
+    chat_model: null,
+    chat_effort: null,
+    rationale: "They share one harness",
+    ...overrides,
+  });
+  const alone = (id: string) => raw({ page_ids: [id], action: "mark_done", summary: "Fixed" });
+  const validate = (batches: unknown[], suggestions: unknown[], mode: "batch" | "auto" = "batch") =>
+    validateInboxSuggestions(
+      InboxSuggestionOutput.parse({ ...output(suggestions), batches }),
+      routing,
+      routing.entries,
+      { ...grouping, mode },
+    );
+
+  it("puts each follow-up in a new batch, one that has room, or a suggestion of its own", () => {
+    expect(validate([created()], [alone("3")])).toMatchObject({
+      batches: [
+        {
+          batchId: null,
+          pageIds: ["1", "2"],
+          create: {
+            name: "Release checks",
+            action: { type: "new_chat", projectId: "project:nodex", additions: [] },
+          },
+        },
+      ],
+      suggestions: [{ pageIds: ["3"], action: { type: "mark_done" } }],
+    });
+    expect(
+      validate([created(), { batch_id: "batch:open", page_ids: ["3"] }], []).batches[1],
+    ).toEqual({ batchId: "batch:open", pageIds: ["3"], create: null });
+  });
+
+  it("refuses batches that lose, repeat or overfill what is waiting", () => {
+    expect(() => validate([created()], [])).toThrow(/missing members/);
+    expect(() => validate([created()], [alone("2"), alone("3")])).toThrow();
+    expect(() =>
+      validate([{ batch_id: "batch:open", page_ids: ["2", "3"] }], [alone("1")]),
+    ).toThrow(/room for 1/);
+    expect(() => validate([{ batch_id: "batch:gone", page_ids: ["3"] }, created()], [])).toThrow(
+      /unknown batch/,
+    );
+    expect(() => validate([created({ project_id: "project:other" })], [alone("3")])).toThrow(
+      /destination/,
+    );
+    expect(() => validate([created()], [alone("3")], "auto")).toThrow(/only available/);
+  });
+});

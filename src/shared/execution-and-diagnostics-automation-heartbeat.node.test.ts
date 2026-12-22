@@ -18,6 +18,7 @@ import type { AgentRuntimeOperations } from "@nodex/agent-runtime/contracts";
 import { DEFAULT_INBOX_SETTINGS } from "./inbox";
 import {
   inboxBudgetPace,
+  inboxHasUsageToSpare,
   inboxUsageReading,
   inboxSuggestionPause,
   inboxSuggestionPolicy,
@@ -393,6 +394,23 @@ describe("inbox suggestion policy", () => {
         kind: "automatic",
       });
       expect(inboxSuggestionPolicy(DEFAULT_INBOX_SETTINGS, [], NOW)).toEqual({ kind: "automatic" });
+    });
+
+    it("finds usage to spare only where every window is well ahead of its time", () => {
+      const ample = window({ usedPercent: 0 });
+      expect(inboxHasUsageToSpare(withWindows(ample), NOW)).toBe(true);
+      expect(inboxHasUsageToSpare(withWindows(ample, window({ usedPercent: 30 })), NOW)).toBe(
+        false,
+      );
+      expect(
+        inboxHasUsageToSpare(
+          withWindows(ample, window({ usedPercent: 100, resetsAt: hoursFromNow(-1) })),
+          NOW,
+        ),
+      ).toBe(true);
+      // No reading is no evidence of room, unlike advice, which goes on until usage runs short.
+      expect(inboxHasUsageToSpare(provider, NOW)).toBe(false);
+      expect(inboxHasUsageToSpare(undefined, NOW)).toBe(false);
     });
 
     it.each(["on_request", "off"] as const)("keeps %s regardless of usage", (suggestions) => {

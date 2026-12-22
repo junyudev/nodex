@@ -6307,6 +6307,7 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
                 : session.thread?.statusType === "idle"
                   ? ("idle" as const)
                   : null,
+            instance_id: owned?.thread.modelSelection.instanceId ?? null,
             can_fork: live !== null && !session.decisionRun,
             workspace_exists: cwd ? folder !== null : null,
             has_git: cwd ? Boolean(folder?.repository) : null,

@@ -2,7 +2,12 @@ import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import type { AgentHostTool } from "@nodex/agent-runtime/contracts";
 import { z } from "zod";
 import { InboxSnoozedUntilSchema, InboxSuggestedSkillsSchema } from "../schemas/inbox";
-import { MAX_INBOX_ADDITION_CHARS, MAX_INBOX_ADDITIONS } from "../inbox";
+import {
+  MAX_INBOX_ADDITION_CHARS,
+  MAX_INBOX_ADDITIONS,
+  MAX_INBOX_BATCH_NAME_CHARS,
+  MAX_INBOX_BATCH_PAGES,
+} from "../inbox";
 import { toolInputSchema } from "./tool-input-schema";
 const MAX_PROMPT_CHARS = 2000;
 const MAX_SUMMARY_CHARS = 200;
@@ -84,6 +89,25 @@ const RawSuggestion = z.discriminatedUnion("action", [
   }),
   SuggestionFields.extend({ action: z.literal("snooze"), snoozed_until: InboxSnoozedUntilSchema }),
 ]);
+const batchPageIds = z.array(z.string().min(1)).min(1).max(MAX_INBOX_BATCH_PAGES);
+const RawBatch = z.union([
+  z.strictObject({
+    batch_id: z.string().min(1).max(512).describe("A batch from this request's batches."),
+    page_ids: batchPageIds,
+  }),
+  z.strictObject({
+    name: z.string().min(1).max(MAX_INBOX_BATCH_NAME_CHARS),
+    page_ids: batchPageIds.min(2),
+    action: z.enum(["new_chat", "send_to_chat"]),
+    project_id: z.string().nullable(),
+    session_id: z.string().nullable(),
+    prompt: z.string().min(1).max(MAX_PROMPT_CHARS),
+    chat_instance_id: z.string().nullable(),
+    chat_model: z.string().nullable(),
+    chat_effort: z.string().nullable(),
+    rationale: z.string().min(1).max(MAX_RATIONALE_CHARS),
+  }),
+]);
 export const InboxSuggestionOutput = z
   .object({
     request_id: z.string().min(1),
@@ -92,6 +116,7 @@ export const InboxSuggestionOutput = z
       .array(z.object({ page_id: z.string(), title: z.string().max(MAX_TITLE_CHARS) }).strict())
       .max(16),
     suggestions: z.array(RawSuggestion).max(16),
+    batches: z.array(RawBatch).max(8).optional(),
     turn_advice: z
       .array(
         z.strictObject({
@@ -173,7 +198,7 @@ export const decisionRunToolCatalog: readonly (Tool &
     name: "inbox_suggest",
     requiredCapability: "decision",
     description:
-      "Routing decision runs only. Submit the complete Routing request response, echoing request_id and generation. Cover every message exactly once with suggestions. For a tidy, include turn_advice and cover every Turn exactly once with its episode. Omit turn_advice for other modes. Grouped/refine requests need one action. explicit_request says the person clearly asked for work now. A chat prompt is a routing note of at most 30 words, since the chat receives the messages unchanged. Only new_chat or plan steps choose a model, and their model fields stay null if any member already has an Agent Assignee. Forks and plans require explicit_request false; plans have 2–8 acyclic steps; unused targets/model fields are null, non-chat additions and skills are empty. Validation errors leave the request pending: correct them and resubmit.",
+      "Routing decision runs only. Submit the complete Routing request response, echoing request_id and generation. Cover every message exactly once with suggestions. For a tidy, include turn_advice and cover every Turn exactly once with its episode. Omit turn_advice for other modes. For batch mode, include batches: every message is in exactly one batch or one suggestion of its own. Omit batches for other modes. Grouped/refine requests need one action. explicit_request says the person clearly asked for work now. A chat prompt is a routing note of at most 30 words, since the chat receives the messages unchanged. Only new_chat or plan steps choose a model, and their model fields stay null if any member already has an Agent Assignee. Forks and plans require explicit_request false; plans have 2–8 acyclic steps; unused targets/model fields are null, non-chat additions and skills are empty. Validation errors leave the request pending: correct them and resubmit.",
     inputSchema: toolInputSchema(InboxSuggestionOutput),
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   },

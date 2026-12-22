@@ -61,6 +61,7 @@ import {
   inboxScopeToCore,
   inboxSummaryFromCore,
   inboxPageBasisToCore,
+  inboxArrangeFollowUpsToCore,
 } from "../core-client/inbox-adapter";
 import {
   ActivityWindowInputSchema,
@@ -74,6 +75,8 @@ import {
   InboxSetImportantInputSchema,
   InboxUndoInputSchema,
   RetryProblemInputSchema,
+  InboxArrangeFollowUpsInputSchema,
+  InboxRenameBatchInputSchema,
 } from "../../shared/schemas/inbox";
 
 export class RemoteSpaceDesktop extends Context.Service<
@@ -213,6 +216,13 @@ const readModels = Layer.effectDiscard(
         page_id: parsed.pageId,
         important: parsed.important,
       });
+    });
+    yield* ipc.handleLocalCommitCommand("inbox:arrange-follow-ups", (_, input) =>
+      mutate(inboxArrangeFollowUpsToCore(InboxArrangeFollowUpsInputSchema.parse(input))),
+    );
+    yield* ipc.handleLocalCommitCommand("inbox:rename-batch", (_, input) => {
+      const { batchId, name } = InboxRenameBatchInputSchema.parse(input);
+      return mutate({ kind: "rename_inbox_batch", batch_id: batchId, name });
     });
     yield* ipc.handleLocalCommitCommand("inbox:retry-problem", (_, input) => {
       const parsed = RetryProblemInputSchema.parse(input);

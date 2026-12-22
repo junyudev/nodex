@@ -56,6 +56,8 @@ describe("automation-decision", () => {
     },
     kind: "todo",
     important: false,
+    place: "inbox",
+    moved_to_inbox: false,
     suggestion_state: "settled",
     suggestion_error: null,
     scope: { kind: "library" },
