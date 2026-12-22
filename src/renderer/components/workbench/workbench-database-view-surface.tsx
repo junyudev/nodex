@@ -24,7 +24,7 @@ import {
   groupScopeKeyForPath,
   UNGROUPED_SCOPE_KEY,
 } from "../../lib/database-view-render-model";
-import type { ColumnPaginationState } from "../../lib/board-store";
+import type { ColumnPaginationState } from "../../lib/database-view-window-store";
 import { invalidateExactQuery, projectionCursorForSnapshots } from "../../lib/query-invalidation";
 import { mapWithConcurrency } from "../../lib/map-with-concurrency";
 import { queryKeys } from "../../lib/query-keys";

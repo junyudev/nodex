@@ -96,7 +96,6 @@ async function invokeForTest(channel: string, ...args: unknown[]): Promise<unkno
 
 vi.mock("../../../../lib/api", () => ({
   invoke: invokeForTest,
-  subscribeBoardChanges: () => () => undefined,
   subscribeProjectSessionChanges: () => () => undefined,
   subscribeProjectChanges: () => () => undefined,
   subscribeCodexHostMessages: () => () => undefined,

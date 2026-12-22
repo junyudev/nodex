@@ -171,7 +171,6 @@ const invoke = async (channel: string, ...args: unknown[]) => {
 };
 
 vi.mock("@/lib/api", () => ({
-  subscribeBoardChanges: () => () => undefined,
   subscribeProjectSessionChanges: () => () => undefined,
   subscribeProjectChanges: () => () => undefined,
   subscribeCodexHostMessages: () => () => undefined,

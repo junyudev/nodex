@@ -1,11 +1,5 @@
 import { rendererSpaceId } from "./renderer-space";
-import {
-  CoreApiError,
-  readDatabaseViewGroups,
-  readDatabaseViewWindow,
-  subscribeBoardChanges,
-} from "./api";
-import type { BoardSummary, DatabasePage, PageInput, DatabasePageSummary } from "./types";
+import { CoreApiError, readDatabaseViewGroups, readDatabaseViewWindow } from "./api";
 import type {
   DatabaseViewGroupScopeInput,
   DatabaseViewGroupsInput,
@@ -19,22 +13,8 @@ import type {
   DatabaseViewRulesOverride,
 } from "../../shared/database-kernel";
 import {
-  buildPatchPageTransform,
-  conflictKeysForPatch,
-  type BoardTransform,
-} from "./board-optimistic-ops";
-import { toDatabasePageSummary } from "../../shared/page-summary";
-import {
-  applyBoardChangeEventToBoard,
-  boardSummariesEqual,
-  rebuildBoardFromRankedRows,
-  upsertCardSummaryInBoard,
-} from "./board-summary-events";
-import type { BoardChangeEvent } from "../../shared/ipc-api";
-import {
   UNGROUPED_SCOPE_KEY,
   buildDatabaseViewWindowRenderModel,
-  groupScopeKeyForColumn,
   groupScopeKeyForPath,
   type DatabaseViewRenderModel,
 } from "./database-view-render-model";
@@ -52,23 +32,12 @@ import { CausalProjectionRuntime, type ProjectionRepairRequest } from "./causal-
 import { projectCoreDatabaseQueryRow } from "../../shared/core-database-row-projection";
 import { mapWithConcurrency } from "./map-with-concurrency";
 import { databaseViewPrimaryManualOrderDirection } from "../../shared/database-view-presentation";
-import {
-  beginRendererOwnerTrace,
-  recordRendererOwnerTrace,
-  rendererCausalTrace,
-  type RendererCausalTrace,
-} from "./renderer-causal-trace";
 
-import {
-  ReceiptFencedOptimisticJournal,
-  type ReceiptOptimisticActivity,
-} from "./receipt-fenced-optimistic-journal";
-
-const DEFAULT_BOARD_FRESHNESS_MS = 30_000;
+const FRESHNESS_MS = 30_000;
 const GROUP_WINDOW_FIRST = 50;
 const GROUP_WINDOW_MAX_FIRST = 200;
 const CONSISTENT_WINDOW_READ_ATTEMPTS = 4;
-const MAX_RETAINED_BOARD_STORES = 32;
+const MAX_RETAINED_STORES = 32;
 const GROUP_WINDOW_READ_CONCURRENCY = 8;
 
 /** Whether a person's own settings change which Pages show, or in which group. */
@@ -88,19 +57,11 @@ const changesProjectionCoordinate = (override: DatabaseViewPreferencesOverride |
     override.presentationOverride.groupDirection !== undefined ||
     override.presentationOverride.display !== undefined);
 
-export interface IndexedPage extends DatabasePageSummary {
-  columnId: string;
-  columnName: string;
-  boardIndex: number;
-}
-
 /**
  * Stable key of one independently paged group window; see the definitions in
  * `database-view-render-model.ts`, which every render column also carries.
  */
 export type GroupWindowScopeKey = string;
-
-export { UNGROUPED_SCOPE_KEY, groupScopeKeyForColumn };
 
 export interface ColumnPaginationState {
   readonly scopeKey: GroupWindowScopeKey;
@@ -111,44 +72,30 @@ export interface ColumnPaginationState {
   readonly error: string | null;
 }
 
-export interface BoardStoreSnapshot {
-  board: BoardSummary | null;
-  databaseView: DatabaseViewRenderModel | null;
-  /** Canonical bounded read, before any local presentation journal. */
-  canonicalDatabaseView: DatabaseViewRenderModel | null;
-  canonicalReadGeneration: number;
+export interface DatabaseViewWindowState {
+  /** The rows read from Core, with the View they were read for. */
+  readonly databaseView: DatabaseViewRenderModel | null;
+  readonly canonicalReadGeneration: number;
   /** The personal settings the shown rows were read with. */
-  rowsPreferencesOverride: DatabaseViewPreferencesOverride | null;
-  pageIndex: ReadonlyMap<string, IndexedPage>;
-  loading: boolean;
-  loadingMore: boolean;
-  hasMore: boolean;
-  error: string | null;
-  pendingMutationCount: number;
-  mutationActivity: ReceiptOptimisticActivity;
-  lastMutationError: string | null;
-  /** Stable while the exact canonical materialization candidate is unchanged. */
-  materializationRenderToken: number | null;
-  groupPagination: ReadonlyMap<GroupWindowScopeKey, ColumnPaginationState>;
-  totalRows: number | null;
+  readonly rowsPreferencesOverride: DatabaseViewPreferencesOverride | null;
+  readonly loading: boolean;
+  readonly error: string | null;
+  readonly groupPagination: ReadonlyMap<GroupWindowScopeKey, ColumnPaginationState>;
 }
 
-/**
- * Cursor carried by a direct local projection delta. The delta may be applied
- * before the full Database View projection has caught up, so it must still
- * participate in the same store-epoch/commit-seq ordering rules as a read.
- */
+const EMPTY_STATE: DatabaseViewWindowState = {
+  databaseView: null,
+  canonicalReadGeneration: 0,
+  rowsPreferencesOverride: null,
+  loading: true,
+  error: null,
+  groupPagination: new Map(),
+};
+
+/** A local commit that a read must reach before its rows can replace what is shown. */
 export interface LocalProjectionCursor {
   readonly storeEpoch: string;
   readonly commitSeq: number;
-}
-
-export interface OptimisticMutationResult<T> {
-  ok: boolean;
-  result?: T;
-  error?: Error;
-  superseded: boolean;
-  opId: number;
 }
 
 type StoreListener = () => void;
@@ -161,98 +108,21 @@ type ReadViewGroupsFn = (
   projectId: string,
   input: DatabaseViewGroupsInput,
 ) => Promise<DatabaseViewGroupsSnapshot>;
-type SubscribeBoardChangesFn = (
-  projectId: string,
-  callback: (event: BoardChangeEvent) => void,
-) => () => void;
 type NowFn = () => number;
 
-export interface BoardStoreDependencies {
+export interface DatabaseViewWindowStoreDependencies {
   readViewWindow: ReadViewWindowFn;
   readViewGroups: ReadViewGroupsFn;
-  subscribeBoardChanges: SubscribeBoardChangesFn;
   getProjectionInvalidationRegistry: () => ProjectionInvalidationRegistry | null;
   now: NowFn;
-  causalTrace: RendererCausalTrace;
 }
 
-export interface EnsureFreshBoardOptions {
-  maxAgeMs?: number;
-  force?: boolean;
-}
-
-export interface LocalOverlayOptions {
-  kind: string;
-  conflictKeys: string[];
-  apply: BoardTransform;
-}
-
-export interface RunOptimisticMutationOptions<T> {
-  kind: string;
-  /** Durable command identity when the outer workflow already owns one. */
-  operationIdentity?: string;
-  conflictKeys: string[];
-  apply: BoardTransform;
-  runRemote: () => Promise<T>;
-  /** Serializes commands whose Core intent is compiled from shared authority. */
-  remoteLane?: string;
-  getCommitCursor?: (result: T) => LocalProjectionCursor | null | undefined;
-  /**
-   * Proves that a cursor-covered bounded View has materialized the resource
-   * needed to hand rendering back to canonical authority. A commit floor alone
-   * is insufficient because the affected row can sit outside the loaded span.
-   */
-  isCommitMaterialized?: (canonicalBoard: BoardSummary) => boolean;
-  refreshOnSuccess?: boolean;
-  refreshOnFailure?: boolean;
-  suppressErrorWhenSuperseded?: boolean;
-  classifyFailure?: (error: Error) => "rejected" | "unknown";
-}
-
-interface RunOptimisticPatchOptions<T> {
-  columnId: string;
-  pageId: string;
-  updates: Partial<PageInput>;
-  runRemote: () => Promise<T>;
-}
-
-interface BoardJournalModel {
-  readonly board: BoardSummary | null;
-  readonly databaseView: DatabaseViewRenderModel | null;
-}
-
-const defaultDependencies: BoardStoreDependencies = {
+const defaultDependencies: DatabaseViewWindowStoreDependencies = {
   readViewWindow: readDatabaseViewWindow,
   readViewGroups: readDatabaseViewGroups,
-  subscribeBoardChanges,
   getProjectionInvalidationRegistry: getRendererProjectionInvalidationRegistry,
   now: () => Date.now(),
-  causalTrace: rendererCausalTrace,
 };
-
-function buildPageIndex(board: BoardSummary | null): ReadonlyMap<string, IndexedPage> {
-  if (!board) return new Map();
-
-  const index = new Map<string, IndexedPage>();
-  for (let columnIndex = 0; columnIndex < board.columns.length; columnIndex += 1) {
-    const column = board.columns[columnIndex];
-    if (!column) continue;
-
-    for (let pageIndex = 0; pageIndex < column.cards.length; pageIndex += 1) {
-      const card = column.cards[pageIndex];
-      if (!card) continue;
-
-      index.set(card.id, {
-        ...card,
-        columnId: column.id,
-        columnName: column.name,
-        boardIndex: columnIndex * 100_000 + pageIndex,
-      });
-    }
-  }
-
-  return index;
-}
 
 function toError(value: unknown): Error {
   if (value instanceof Error) return value;
@@ -308,30 +178,10 @@ const scopesFromGroups = (groups: DatabaseViewGroupsSnapshot): GroupWindowScope[
   }));
 };
 
-const mergeBoards = (boards: readonly BoardSummary[]): BoardSummary => {
-  const first = boards[0];
-  if (!first) return { columns: [] };
-  const seenCards = new Set<string>();
-  return {
-    columns: first.columns.map((column) => ({
-      ...column,
-      cards: boards.flatMap((board) =>
-        (board.columns.find((candidate) => candidate.id === column.id)?.cards ?? []).filter(
-          (card) => {
-            if (seenCards.has(card.id)) return false;
-            seenCards.add(card.id);
-            return true;
-          },
-        ),
-      ),
-    })),
-  };
-};
-
 /**
- * Composes the loaded group windows into one snapshot for the existing render
- * pipeline (board summary, render model, optimistic transforms). Continuation
- * state stays per group; the merged snapshot never exposes a global cursor.
+ * Composes the loaded group windows into one snapshot for the render model.
+ * Continuation state stays per group; the merged snapshot never exposes a
+ * global cursor.
  * The invalidation cursor is the oldest window's, so no event is skipped.
  */
 const mergeGroupWindows = (
@@ -377,7 +227,6 @@ const mergeGroupWindows = (
     },
     nextCursor: null,
     rows,
-    board: mergeBoards(windows.map((window) => window.board)),
     query: { ...first.query, rows: queryRows },
   };
 };
@@ -415,7 +264,6 @@ const appendWindow = (
   return {
     ...next,
     rows: [...current.rows, ...next.rows.filter((row) => !existingIds.has(row.page.id))],
-    board: mergeBoards([current.board, next.board]),
     query: {
       ...next.query,
       rows: [
@@ -426,47 +274,21 @@ const appendWindow = (
   };
 };
 
-class BoardProjectStore {
+/** Reads one Database View from Core and keeps its loaded rows current. */
+class DatabaseViewWindowStore {
   private readonly listeners = new Set<StoreListener>();
 
-  private snapshot: BoardStoreSnapshot = {
-    board: null,
-    databaseView: null,
-    canonicalDatabaseView: null,
-    canonicalReadGeneration: 0,
-    rowsPreferencesOverride: null,
-    pageIndex: new Map(),
-    loading: true,
-    loadingMore: false,
-    hasMore: false,
-    error: null,
-    pendingMutationCount: 0,
-    mutationActivity: { pending: 0, unknown: 0, acknowledged: 0, awaitingView: 0 },
-    lastMutationError: null,
-    materializationRenderToken: null,
-    groupPagination: new Map(),
-    totalRows: null,
-  };
+  private state = EMPTY_STATE;
 
-  private baseBoard: BoardSummary | null = null;
+  private authority: DatabaseViewWindowSnapshot | null = null;
 
-  private baseBoardAuthority: DatabaseViewWindowSnapshot | null = null;
-
-  private baseDatabaseView: DatabaseViewRenderModel | null = null;
+  private databaseView: DatabaseViewRenderModel | null = null;
 
   private groupWindows = new Map<GroupWindowScopeKey, GroupWindowState>();
 
   private groupsSnapshot: DatabaseViewGroupsSnapshot | null = null;
 
-  private readonly journal = new ReceiptFencedOptimisticJournal<BoardJournalModel>({
-    onChange: () => this.recomputeSnapshot(),
-    equal: (left, right) =>
-      boardSummariesEqual(left.board, right.board) && left.databaseView === right.databaseView,
-  });
-
   private inFlightFetch: Promise<boolean> | null = null;
-
-  private unsubscribeBoardChanges: (() => void) | null = null;
 
   private releaseActiveProjectionInvalidation: (() => void) | null = null;
 
@@ -506,18 +328,15 @@ class BoardProjectStore {
 
   private projectionGeneration = 0;
 
-  /** Invalidates commands queued against authority from a replaced Store. */
-  private authorityGeneration = 0;
-
   constructor(
     private readonly projectId: string,
-    private readonly databaseViewId: string | null,
-    private readonly dependencies: BoardStoreDependencies,
+    private readonly databaseViewId: string,
+    private readonly dependencies: DatabaseViewWindowStoreDependencies,
     private readonly onAccess: () => void,
     private readonly onInactive: () => void,
   ) {}
 
-  setPreferencesOverride(preferencesOverride: DatabaseViewPreferencesOverride | null): void {
+  private setPreferencesOverride(preferencesOverride: DatabaseViewPreferencesOverride): void {
     if (JSON.stringify(this.preferencesOverride) === JSON.stringify(preferencesOverride)) return;
     this.preferencesOverride = preferencesOverride;
     this.replacePresentation();
@@ -537,50 +356,44 @@ class BoardProjectStore {
     // A presentation can select a different projection coordinate. Rebind the
     // complete registration/runtime pair so an existing registration can
     // never retain causal authority for the previous query.
-    this.releaseActiveProjectionInvalidation?.();
-    this.releaseRetainedProjectionInvalidation?.();
-    this.releaseActiveProjectionInvalidation = null;
-    this.releaseRetainedProjectionInvalidation = null;
-    this.disposeCausalProjectionRuntime();
+    this.releaseProjectionSubscriptions();
     // A personal presentation edit is a background replacement, not a
     // projection reset. Keep the last readable snapshot until all first windows for
     // the new presentation can replace it atomically.
-    this.recomputeSnapshot({ loading: false, error: null });
-    if (this.listeners.size > 0) void this.fetchBoard();
+    this.publish({ loading: false, error: null });
+    if (this.listeners.size > 0) void this.fetch();
   }
 
-  setPresentationOverride(presentationOverride: DatabaseViewPresentationOverride | null): void {
+  setPresentationOverride = (
+    presentationOverride: DatabaseViewPresentationOverride | null,
+  ): void => {
     this.setPreferencesOverride({
       rulesOverride: this.preferencesOverride?.rulesOverride ?? {},
       presentationOverride: presentationOverride ?? {},
     });
-  }
+  };
 
-  setRulesOverride(rulesOverride: DatabaseViewRulesOverride | null): void {
+  setRulesOverride = (rulesOverride: DatabaseViewRulesOverride | null): void => {
     this.setPreferencesOverride({
       rulesOverride: rulesOverride ?? {},
       presentationOverride: this.preferencesOverride?.presentationOverride ?? {},
     });
-  }
+  };
 
-  getSnapshot = (): BoardStoreSnapshot => this.snapshot;
-
-  /** Settles only the acknowledged entries represented by the current React commit. */
-  markRendered = (renderToken: number): void => this.journal.markRendered(renderToken);
+  getSnapshot = (): DatabaseViewWindowState => this.state;
 
   subscribe = (listener: StoreListener): (() => void) => {
     this.onAccess();
     this.listeners.add(listener);
     if (this.listeners.size === 1) {
-      this.ensureRealtimeSubscription();
-      void this.ensureFreshBoard();
+      this.ensureProjectionSubscription("active");
+      void this.ensureFresh();
     }
 
     return () => {
       this.listeners.delete(listener);
       if (this.listeners.size > 0) return;
 
-      this.teardownBoardChangesSubscription();
       this.ensureProjectionSubscription("retained");
       this.onInactive();
     };
@@ -591,8 +404,8 @@ class BoardProjectStore {
   }
 
   disposeIfInactive(): boolean {
-    if (this.listeners.size > 0 || this.journal.hasWork()) return false;
-    this.teardownRealtimeSubscription();
+    if (this.listeners.size > 0) return false;
+    this.releaseProjectionSubscriptions();
     this.clearInactiveAuthority();
     return true;
   }
@@ -603,16 +416,12 @@ class BoardProjectStore {
   }
 
   private clearInactiveAuthority(): void {
-    this.authorityGeneration += 1;
     this.projectionGeneration += 1;
-    this.baseBoard = null;
-    this.baseBoardAuthority = null;
-    this.baseDatabaseView = null;
+    this.authority = null;
+    this.databaseView = null;
     this.groupWindows.clear();
     this.groupsSnapshot = null;
     this.inFlightFetch = null;
-    this.revokeEntries("store_reset");
-    this.disposeCausalProjectionRuntime();
     this.requiredMinimumCommitSeq = 0;
     this.requiredMinimumStoreEpoch = null;
     this.canonicalReadGeneration = 0;
@@ -623,36 +432,13 @@ class BoardProjectStore {
     this.completedRefreshGeneration = 0;
     this.lastFetchedAt = 0;
     this.stale = true;
-    this.setSnapshot({
-      board: null,
-      databaseView: null,
-      canonicalDatabaseView: null,
-      canonicalReadGeneration: 0,
-      rowsPreferencesOverride: null,
-      pageIndex: new Map(),
-      loading: true,
-      loadingMore: false,
-      hasMore: false,
-      error: null,
-      pendingMutationCount: 0,
-      mutationActivity: { pending: 0, unknown: 0, acknowledged: 0, awaitingView: 0 },
-      lastMutationError: null,
-      materializationRenderToken: null,
-      groupPagination: new Map(),
-      totalRows: null,
-    });
+    this.setState(EMPTY_STATE);
   }
 
   private fenceStoreEpochReplacement(): void {
-    this.authorityGeneration += 1;
-    this.revokeEntries("store_reset");
-    this.disposeCausalProjectionRuntime();
     this.requiredMinimumCommitSeq = 0;
     this.requiredMinimumStoreEpoch = null;
-    this.releaseActiveProjectionInvalidation?.();
-    this.releaseRetainedProjectionInvalidation?.();
-    this.releaseActiveProjectionInvalidation = null;
-    this.releaseRetainedProjectionInvalidation = null;
+    this.releaseProjectionSubscriptions();
   }
 
   private requireMinimumCursor(minimum: number | LocalProjectionCursor): void {
@@ -660,8 +446,7 @@ class BoardProjectStore {
       typeof minimum === "number"
         ? minimum > 0
           ? {
-              storeEpoch:
-                this.requiredMinimumStoreEpoch ?? this.baseBoardAuthority?.storeEpoch ?? null,
+              storeEpoch: this.requiredMinimumStoreEpoch ?? this.authority?.storeEpoch ?? null,
               commitSeq: minimum,
             }
           : null
@@ -679,54 +464,22 @@ class BoardProjectStore {
     this.requiredMinimumCommitSeq = Math.max(this.requiredMinimumCommitSeq, cursor.commitSeq);
   }
 
-  private windowInputBase(
-    minimumCommitSeq = 0,
-    minimumStoreEpoch: string | null = null,
-  ): DatabaseViewWindowInput {
-    const minimum =
-      minimumStoreEpoch && minimumCommitSeq > 0
-        ? {
-            minimumCommitCursor: {
-              storeEpoch: minimumStoreEpoch,
-              commitSeq: minimumCommitSeq,
-            },
-          }
-        : minimumCommitSeq > 0
-          ? { minimumCommitSeq }
-          : {};
-    return this.databaseViewId
-      ? {
-          databaseViewId: this.databaseViewId,
-          ...(this.preferencesOverride ? { preferencesOverride: this.preferencesOverride } : {}),
-          ...(this.searchQuery ? { searchQuery: this.searchQuery } : {}),
-          ...minimum,
-        }
-      : minimum;
-  }
-
-  private groupsInput(
+  private readInput(
     minimumCommitSeq = 0,
     minimumStoreEpoch: string | null = null,
   ): DatabaseViewGroupsInput {
-    const minimum =
-      minimumStoreEpoch && minimumCommitSeq > 0
-        ? {
-            minimumCommitCursor: {
-              storeEpoch: minimumStoreEpoch,
-              commitSeq: minimumCommitSeq,
-            },
-          }
-        : minimumCommitSeq > 0
-          ? { minimumCommitSeq }
-          : {};
-    return this.databaseViewId
-      ? {
-          databaseViewId: this.databaseViewId,
-          ...(this.preferencesOverride ? { preferencesOverride: this.preferencesOverride } : {}),
-          ...(this.searchQuery ? { searchQuery: this.searchQuery } : {}),
-          ...minimum,
-        }
-      : minimum;
+    return {
+      databaseViewId: this.databaseViewId,
+      ...(this.preferencesOverride ? { preferencesOverride: this.preferencesOverride } : {}),
+      ...(this.searchQuery ? { searchQuery: this.searchQuery } : {}),
+      ...(minimumCommitSeq <= 0
+        ? {}
+        : minimumStoreEpoch
+          ? {
+              minimumCommitCursor: { storeEpoch: minimumStoreEpoch, commitSeq: minimumCommitSeq },
+            }
+          : { minimumCommitSeq }),
+    };
   }
 
   /** Span-preserving first-window size: a refresh re-reads what was loaded. */
@@ -743,7 +496,7 @@ class BoardProjectStore {
     minimumStoreEpoch: string | null = null,
   ): Promise<DatabaseViewWindowSnapshot> {
     return await this.dependencies.readViewWindow(this.projectId, {
-      ...this.windowInputBase(minimumCommitSeq, minimumStoreEpoch),
+      ...this.readInput(minimumCommitSeq, minimumStoreEpoch),
       ...(scope.scope ? { groupScope: scope.scope } : {}),
       ...(after ? { after } : {}),
       first,
@@ -764,7 +517,7 @@ class BoardProjectStore {
     for (let attempt = 0; attempt < CONSISTENT_WINDOW_READ_ATTEMPTS; attempt += 1) {
       const groups = await this.dependencies.readViewGroups(
         this.projectId,
-        this.groupsInput(floor, minimumStoreEpoch),
+        this.readInput(floor, minimumStoreEpoch),
       );
       const scopes = scopesFromGroups(groups);
       // An empty grouped View still needs one window for its descriptor.
@@ -804,19 +557,18 @@ class BoardProjectStore {
     const merged = mergeGroupWindows(
       [...this.groupWindows.values()].map((group) => group.snapshot),
     );
-    this.baseBoardAuthority = merged;
-    this.baseBoard = merged?.board ?? null;
-    this.baseDatabaseView = merged
+    this.authority = merged;
+    this.databaseView = merged
       ? buildDatabaseViewWindowRenderModel(merged, {
           windowKey: JSON.stringify(
             [...this.groupWindows].map(([key]) => [key, this.firstForScope(key)]),
           ),
-          ...(exactRead ? {} : { boundedRead: this.baseDatabaseView?.boundedRead ?? null }),
+          ...(exactRead ? {} : { boundedRead: this.databaseView?.boundedRead ?? null }),
         })
       : null;
   }
 
-  private fetchBoardOnce = async (
+  private fetchOnce = async (
     minimumCommitSeq: number,
     minimumStoreEpoch: string | null,
     refreshGeneration: number,
@@ -824,15 +576,8 @@ class BoardProjectStore {
     const projectionGeneration = this.projectionGeneration;
     const { preferencesOverride, presentationGeneration } = this;
     let succeeded = false;
-    const hasReadableBase = this.databaseViewId
-      ? this.baseDatabaseView !== null
-      : this.baseBoard !== null;
-    const shouldShowLoading = !hasReadableBase && !this.snapshot.loading;
-    if (shouldShowLoading) {
-      this.setSnapshot({
-        ...this.snapshot,
-        loading: true,
-      });
+    if (this.databaseView === null && !this.state.loading) {
+      this.setState({ ...this.state, loading: true });
     }
 
     try {
@@ -844,7 +589,7 @@ class BoardProjectStore {
         succeeded = true;
         return true;
       }
-      const retainedAuthority = this.baseBoardAuthority;
+      const retainedAuthority = this.authority;
       const currentAuthority =
         this.basePresentationGeneration === presentationGeneration ? retainedAuthority : null;
       const incomingAuthority = windows[0]?.snapshot;
@@ -883,7 +628,7 @@ class BoardProjectStore {
         this.lastFetchedAt = this.dependencies.now();
         this.stale = false;
         this.ensureProjectionSubscription();
-        this.recomputeSnapshot({ loading: false, error: null });
+        this.publish({ loading: false, error: null });
         succeeded = true;
         return true;
       }
@@ -918,7 +663,7 @@ class BoardProjectStore {
       this.lastFetchedAt = this.dependencies.now();
       this.stale = false;
       this.ensureProjectionSubscription();
-      this.recomputeSnapshot({
+      this.publish({
         loading: false,
         error: null,
       });
@@ -926,7 +671,7 @@ class BoardProjectStore {
       return true;
     } catch (error) {
       this.stale = true;
-      this.recomputeSnapshot({
+      this.publish({
         loading: false,
         error: toError(error).message,
       });
@@ -941,7 +686,7 @@ class BoardProjectStore {
     }
   };
 
-  fetchBoard = async (minimum: number | LocalProjectionCursor = 0): Promise<boolean> => {
+  fetch = async (minimum: number | LocalProjectionCursor = 0): Promise<boolean> => {
     this.requireMinimumCursor(minimum);
     while (true) {
       const requestedMinimumCommitSeq = this.requiredMinimumCommitSeq;
@@ -951,7 +696,7 @@ class BoardProjectStore {
       if (this.inFlightFetch) {
         succeeded = await this.inFlightFetch;
       } else {
-        const inFlight = this.fetchBoardOnce(
+        const inFlight = this.fetchOnce(
           requestedMinimumCommitSeq,
           requestedMinimumStoreEpoch,
           requestedRefreshGeneration,
@@ -993,7 +738,7 @@ class BoardProjectStore {
       if (!current) return;
       if (!hasSameProjectionAuthority(snapshot, current.snapshot)) {
         this.stale = true;
-        await this.fetchBoard({
+        await this.fetch({
           storeEpoch: snapshot.storeEpoch,
           commitSeq: snapshot.projection.coveredCommitSeq,
         }).catch(() => {});
@@ -1008,7 +753,7 @@ class BoardProjectStore {
         inlineError: null,
       });
       this.rebuildFromGroups(true);
-      this.recomputeSnapshot();
+      this.publish();
     } catch (error) {
       this.setGroupState(scopeKey, { inlineError: toError(error).message });
     }
@@ -1024,7 +769,7 @@ class BoardProjectStore {
       ...current,
       ...patch,
     });
-    this.recomputeSnapshot();
+    this.publish();
   }
 
   loadMoreGroup = async (scopeKey: GroupWindowScopeKey): Promise<void> => {
@@ -1054,9 +799,9 @@ class BoardProjectStore {
         next.viewId !== current.snapshot.viewId
       ) {
         // Continuations are valid only inside one exact projection revision.
-        // Dispose the cursor and converge the whole Board from first windows.
+        // Dispose the cursor and converge the whole View from first windows.
         this.stale = true;
-        await this.fetchBoard({
+        await this.fetch({
           storeEpoch: next.storeEpoch,
           commitSeq: next.projection.coveredCommitSeq,
         }).catch(() => {});
@@ -1068,7 +813,7 @@ class BoardProjectStore {
         inlineError: null,
       });
       this.rebuildFromGroups(true);
-      this.recomputeSnapshot({ error: null });
+      this.publish({ error: null });
     } catch (error) {
       if (generation !== this.presentationGeneration) return;
       if (error instanceof CoreApiError && error.isCursorRejection({ requestHadCursor: true })) {
@@ -1089,121 +834,24 @@ class BoardProjectStore {
     }
   };
 
-  /** Advances every group that still has a continuation (flat list views). */
-  loadMoreAll = async (): Promise<void> => {
-    const scopeKeys = [...this.groupWindows.entries()]
-      .filter(([, group]) => group.snapshot.nextCursor !== null)
-      .map(([scopeKey]) => scopeKey);
-    await mapWithConcurrency(scopeKeys, GROUP_WINDOW_READ_CONCURRENCY, this.loadMoreGroup);
+  ensureFresh = async (): Promise<void> => {
+    const isFresh =
+      this.databaseView !== null &&
+      !this.stale &&
+      this.dependencies.now() - this.lastFetchedAt <= FRESHNESS_MS;
+    if (isFresh) return;
+
+    await this.fetch();
   };
 
-  loadMore = async (): Promise<void> => {
-    await this.loadMoreAll();
-  };
-
-  ensureFreshBoard = async (options: EnsureFreshBoardOptions = {}): Promise<void> => {
-    const maxAgeMs = options.maxAgeMs ?? DEFAULT_BOARD_FRESHNESS_MS;
-    const hasReadableBase = this.databaseViewId
-      ? this.baseDatabaseView !== null
-      : this.baseBoard !== null;
-    const boardIsFresh =
-      hasReadableBase && !this.stale && this.dependencies.now() - this.lastFetchedAt <= maxAgeMs;
-    if (!options.force && boardIsFresh) return;
-
-    await this.fetchBoard();
-  };
-
-  refreshBoardAtLeast = async (minimum: number | LocalProjectionCursor = 0): Promise<boolean> => {
+  refreshAtLeast = async (minimum: number | LocalProjectionCursor = 0): Promise<boolean> => {
     this.stale = true;
     this.requiredRefreshGeneration += 1;
-    return await this.fetchBoard(minimum);
-  };
-
-  refreshBoard = async (): Promise<void> => {
-    await this.refreshBoardAtLeast();
-  };
-
-  setError = (message: string): void => {
-    this.recomputeSnapshot({
-      error: message,
-    });
-  };
-
-  clearLastMutationError = (): void => {
-    this.recomputeSnapshot({
-      lastMutationError: null,
-    });
-  };
-
-  resolveConflict = (conflictKeys: string[]): void => {
-    this.journal.resolveConflicts(conflictKeys);
-    this.recomputeSnapshot({
-      lastMutationError: null,
-    });
-  };
-
-  discardOptimisticMutation = (operationIdentity: string): boolean =>
-    this.journal.discard(operationIdentity);
-
-  applyRemoteCard = (card: DatabasePage, cursor?: LocalProjectionCursor): void => {
-    this.applyRemoteCardSummary(toDatabasePageSummary(card), cursor);
-  };
-
-  applyRemoteCardSummary = (card: DatabasePageSummary, cursor?: LocalProjectionCursor): void => {
-    if (!this.baseBoard) return;
-
-    const authority = this.baseBoardAuthority;
-    if (
-      cursor &&
-      authority &&
-      (authority.storeEpoch !== cursor.storeEpoch || cursor.commitSeq < authority.commitSeq)
-    ) {
-      // A delayed row read or tailer replay must never move an already newer
-      // local projection backwards. The subsequent floor refresh can still
-      // reconcile a row that was not covered by this delta.
-      return;
-    }
-
-    const nextBoard = upsertCardSummaryInBoard(this.baseBoard, card);
-    if (nextBoard === this.baseBoard && !cursor) return;
-
-    this.baseBoard = nextBoard;
-    if (authority && cursor) {
-      // A DatabasePage summary is enough for the Board card, but it does not
-      // carry the exact Data Source membership/property evidence required to
-      // invent a new query row. Keep the query surface honest until the
-      // cursor-fenced canonical read supplies that row.
-      const hasWindowRow = authority.rows.some((row) => row.page.id === card.id);
-      const hasQueryRow = authority.query.rows.some((row) => row.page.pageId === card.id);
-      const nextAuthority: DatabaseViewWindowSnapshot = {
-        ...authority,
-        board: nextBoard,
-        commitSeq: Math.max(authority.commitSeq, cursor.commitSeq),
-        rows: hasWindowRow
-          ? authority.rows.map((row) => (row.page.id === card.id ? { ...row, page: card } : row))
-          : authority.rows,
-        query: {
-          ...authority.query,
-          rows: hasQueryRow
-            ? authority.query.rows.map((row) =>
-                row.page.pageId === card.id ? { ...row, page: { ...row.page, ...card } } : row,
-              )
-            : authority.query.rows,
-        },
-      };
-      this.baseBoardAuthority = nextAuthority;
-      if (hasQueryRow) {
-        this.baseDatabaseView = buildDatabaseViewWindowRenderModel(nextAuthority, {
-          boundedRead: this.baseDatabaseView?.boundedRead ?? null,
-        });
-      }
-      this.requireMinimumCursor(cursor);
-    }
-    this.recomputeSnapshot();
+    return await this.fetch(minimum);
   };
 
   private projectionCoordinate = (): ProjectionCoordinate | null => {
-    const authority = this.baseBoardAuthority;
+    const authority = this.authority;
     return authority ? projectionCoordinateFromSnapshot(authority) : null;
   };
 
@@ -1219,7 +867,7 @@ class BoardProjectStore {
       canApply: this.canPlaceProjectionPatch,
       readAtLeast: this.repairProjection,
       onIntegrityFailure: (error) => {
-        this.recomputeSnapshot({ error: error.message });
+        this.publish({ error: error.message });
       },
     });
     return this.causalProjectionRuntime;
@@ -1257,10 +905,9 @@ class BoardProjectStore {
   };
 
   private applyProjectionEffect = (effect: ProjectionEffect): void => {
-    const authority = this.baseBoardAuthority;
-    const board = this.baseBoard;
+    const authority = this.authority;
     const patch = effect.patch;
-    if (!authority || !board || !patch) {
+    if (!authority || !patch) {
       throw new Error("Database View projection has no patchable base");
     }
     if (patch.kind !== "database_row_upsert" && patch.kind !== "database_row_remove") {
@@ -1360,7 +1007,6 @@ class BoardProjectStore {
             : projectedQueryRow,
         );
       }
-      const nextBoard = rebuildBoardFromRankedRows(snapshot.board, nextRows);
       return {
         ...snapshot,
         commitSeq: Math.max(snapshot.commitSeq, effect.coveredCommitSeq),
@@ -1373,7 +1019,6 @@ class BoardProjectStore {
         },
         nextCursor: effect.requiresReadAtLeast ? null : snapshot.nextCursor,
         rows: nextRows,
-        board: nextBoard,
         query: {
           ...snapshot.query,
           rows: nextRows.flatMap((row) => {
@@ -1393,17 +1038,8 @@ class BoardProjectStore {
         },
       ]),
     );
-    if (this.groupWindows.size > 0) {
-      this.rebuildFromGroups();
-    } else {
-      const nextAuthority = advanceWindow(authority, null);
-      this.baseBoard = nextAuthority.board;
-      this.baseBoardAuthority = nextAuthority;
-      this.baseDatabaseView = buildDatabaseViewWindowRenderModel(nextAuthority, {
-        boundedRead: this.baseDatabaseView?.boundedRead ?? null,
-      });
-    }
-    const nextAuthority = this.baseBoardAuthority;
+    this.rebuildFromGroups();
+    const nextAuthority = this.authority;
     if (!nextAuthority) {
       throw new Error("Database View projection lost its canonical window");
     }
@@ -1454,7 +1090,7 @@ class BoardProjectStore {
     });
     this.lastFetchedAt = this.dependencies.now();
     this.stale = effect.requiresReadAtLeast;
-    this.recomputeSnapshot({ error: null });
+    this.publish({ error: null });
   };
 
   private repairProjection = async (request: ProjectionRepairRequest): Promise<void> => {
@@ -1462,107 +1098,14 @@ class BoardProjectStore {
     if (current && current.scopeKey !== request.scopeKey) {
       throw new Error("Projection repair targets another Database View scope");
     }
-    const repaired = await this.refreshBoardAtLeast({
+    const repaired = await this.refreshAtLeast({
       storeEpoch: request.storeEpoch,
       commitSeq: request.minimumCommitSeq,
     });
     if (!repaired) {
-      throw new Error(this.snapshot.error ?? "Database View projection repair failed");
+      throw new Error(this.state.error ?? "Database View projection repair failed");
     }
   };
-
-  enqueueLocalOverlay = (options: LocalOverlayOptions): boolean => {
-    const before = this.snapshot.board;
-    this.journal.enqueueLocal({
-      conflictKeys: options.conflictKeys,
-      apply: (model) => ({
-        ...model,
-        board: model.board ? options.apply(model.board) : null,
-      }),
-    });
-    return before === null || before !== this.snapshot.board;
-  };
-
-  applyLocalPatch = (columnId: string, pageId: string, updates: Partial<PageInput>): boolean => {
-    return this.enqueueLocalOverlay({
-      kind: "page:patch-local",
-      conflictKeys: conflictKeysForPatch(pageId, updates),
-      apply: buildPatchPageTransform(columnId, pageId, updates),
-    });
-  };
-
-  runOptimisticPatch = async <T>({
-    columnId,
-    pageId,
-    updates,
-    runRemote,
-  }: RunOptimisticPatchOptions<T>): Promise<T> => {
-    const outcome = await this.runOptimisticMutation({
-      kind: "block:properties",
-      conflictKeys: conflictKeysForPatch(pageId, updates),
-      apply: buildPatchPageTransform(columnId, pageId, updates),
-      runRemote,
-    });
-
-    if (outcome.ok && outcome.result !== undefined) {
-      return outcome.result;
-    }
-    throw outcome.error ?? new Error("Mutation failed");
-  };
-
-  runOptimisticMutation = async <T>(
-    options: RunOptimisticMutationOptions<T>,
-  ): Promise<OptimisticMutationResult<T>> => {
-    const trace = beginRendererOwnerTrace(
-      {
-        semanticKey: `board.${options.kind}`,
-        operationIdentity:
-          options.operationIdentity ??
-          `board:${this.projectId}:${this.databaseViewId ?? "primary"}:${++this.nextJournalTraceId}`,
-        owner: "board-store",
-        protocol: "receipt_fenced_projection",
-        scopeKind: "database",
-      },
-      this.dependencies.causalTrace,
-    );
-    const outcome = await this.journal.run({
-      operationIdentity: options.operationIdentity,
-      conflictKeys: options.conflictKeys,
-      apply: (model) => ({
-        board: model.board ? options.apply(model.board) : null,
-        databaseView: model.databaseView,
-      }),
-      runRemote: options.runRemote,
-      remoteLane: options.remoteLane,
-      getCommitCursor: options.getCommitCursor,
-      ...(options.isCommitMaterialized
-        ? {
-            isCommitMaterialized: ({ board }: BoardJournalModel) =>
-              board !== null && options.isCommitMaterialized!(board),
-          }
-        : {}),
-      ...(options.refreshOnSuccess !== false
-        ? {
-            refresh: (cursor: LocalProjectionCursor | null) =>
-              this.refreshBoardAtLeast(cursor ?? 0),
-          }
-        : {}),
-      classifyFailure: options.classifyFailure,
-      trace: (event) => recordRendererOwnerTrace(trace, event, this.dependencies.causalTrace),
-    });
-    if (outcome.ok) return outcome;
-    const shouldSurfaceError = !outcome.superseded || options.suppressErrorWhenSuperseded === false;
-    if (shouldSurfaceError) {
-      this.recomputeSnapshot({
-        error: outcome.error?.message ?? "Mutation failed",
-        lastMutationError: outcome.error?.message ?? "Mutation failed",
-      });
-    }
-    if (options.refreshOnFailure !== false) void this.refreshBoard();
-    return outcome;
-  };
-
-  private nextJournalTraceId = 0;
 
   private buildGroupPagination(): ReadonlyMap<GroupWindowScopeKey, ColumnPaginationState> {
     const totals = new Map<GroupWindowScopeKey, number>();
@@ -1586,101 +1129,39 @@ class BoardProjectStore {
     return pagination;
   }
 
-  private recomputeSnapshot(
-    overrides: Partial<
-      Pick<BoardStoreSnapshot, "loading" | "loadingMore" | "error" | "lastMutationError">
-    > = {},
+  private publish(
+    overrides: Partial<Pick<DatabaseViewWindowState, "loading" | "error">> = {},
   ): void {
-    const projection = this.journal.project(
-      {
-        board: this.baseBoard,
-        databaseView: this.baseDatabaseView,
-      },
-      this.baseBoardAuthority
-        ? {
-            storeEpoch: this.baseBoardAuthority.storeEpoch,
-            commitSeq: this.baseBoardAuthority.projection.coveredCommitSeq,
-          }
-        : null,
-      this.baseBoard !== null || this.baseDatabaseView !== null,
-    );
-    const composedBoard = projection.model.board;
-    const composedDatabaseView = projection.model.databaseView;
-    const board = boardSummariesEqual(this.snapshot.board, composedBoard)
-      ? this.snapshot.board
-      : composedBoard;
-    const hasLoading = Object.prototype.hasOwnProperty.call(overrides, "loading");
-    const hasError = Object.prototype.hasOwnProperty.call(overrides, "error");
-    const hasLoadingMore = Object.prototype.hasOwnProperty.call(overrides, "loadingMore");
-    const hasLastMutationError = Object.prototype.hasOwnProperty.call(
-      overrides,
-      "lastMutationError",
-    );
     const groupPagination = this.buildGroupPagination();
-    const anyLoadingMore = [...groupPagination.values()].some((state) => state.loadingMore);
-    const anyHasMore = [...groupPagination.values()].some((state) => state.hasMore);
-    const next: BoardStoreSnapshot = {
-      ...this.snapshot,
-      board,
-      databaseView: composedDatabaseView,
-      canonicalDatabaseView: this.baseDatabaseView,
+    this.setState({
+      ...this.state,
+      databaseView: this.databaseView,
       canonicalReadGeneration: this.canonicalReadGeneration,
       rowsPreferencesOverride: this.basePreferencesOverride,
-      pageIndex: board === this.snapshot.board ? this.snapshot.pageIndex : buildPageIndex(board),
-      pendingMutationCount: this.journal.getActivity().pending,
-      mutationActivity: this.journal.getActivity(),
-      materializationRenderToken: projection.renderToken,
-      hasMore: anyHasMore,
-      groupPagination,
-      totalRows: this.groupsSnapshot?.totalRows ?? null,
-      loading: hasLoading ? (overrides.loading as boolean) : this.snapshot.loading,
-      loadingMore: hasLoadingMore ? (overrides.loadingMore as boolean) : anyLoadingMore,
-      error: hasError ? (overrides.error as string | null) : this.snapshot.error,
-      lastMutationError: hasLastMutationError
-        ? (overrides.lastMutationError as string | null)
-        : this.snapshot.lastMutationError,
-    };
-    this.setSnapshot(next);
+      groupPagination: groupPaginationEquals(this.state.groupPagination, groupPagination)
+        ? this.state.groupPagination
+        : groupPagination,
+      ...overrides,
+    });
   }
 
-  private revokeEntries(reason: "authority_revoked" | "store_reset"): void {
-    this.journal.revoke(reason);
-  }
-
-  private setSnapshot(next: BoardStoreSnapshot): void {
-    const previous = this.snapshot;
+  private setState(next: DatabaseViewWindowState): void {
+    const previous = this.state;
     if (
-      previous.board === next.board &&
       previous.databaseView === next.databaseView &&
-      previous.canonicalDatabaseView === next.canonicalDatabaseView &&
       previous.canonicalReadGeneration === next.canonicalReadGeneration &&
       previous.rowsPreferencesOverride === next.rowsPreferencesOverride &&
-      previous.pageIndex === next.pageIndex &&
       previous.loading === next.loading &&
-      previous.loadingMore === next.loadingMore &&
-      previous.hasMore === next.hasMore &&
       previous.error === next.error &&
-      previous.pendingMutationCount === next.pendingMutationCount &&
-      previous.mutationActivity.unknown === next.mutationActivity.unknown &&
-      previous.mutationActivity.acknowledged === next.mutationActivity.acknowledged &&
-      previous.mutationActivity.awaitingView === next.mutationActivity.awaitingView &&
-      previous.lastMutationError === next.lastMutationError &&
-      previous.materializationRenderToken === next.materializationRenderToken &&
-      previous.totalRows === next.totalRows &&
-      groupPaginationEquals(previous.groupPagination, next.groupPagination)
+      previous.groupPagination === next.groupPagination
     ) {
       return;
     }
 
-    this.snapshot = next;
+    this.state = next;
     for (const listener of this.listeners) {
       listener();
     }
-  }
-
-  private requestRealtimeRefresh(minimum: number | LocalProjectionCursor = 0): void {
-    this.stale = true;
-    void this.fetchBoard(minimum);
   }
 
   private fenceProjectionAuthority = (
@@ -1700,24 +1181,22 @@ class BoardProjectStore {
     } else {
       this.requireMinimumCursor(cause.stream);
     }
-    this.baseBoard = null;
-    this.baseBoardAuthority = null;
-    this.baseDatabaseView = null;
+    this.authority = null;
+    this.databaseView = null;
     this.groupWindows.clear();
     this.groupsSnapshot = null;
-    this.revokeEntries(cause.kind === "reset" ? "store_reset" : "authority_revoked");
     // The registry has already fenced the paired causal runtime. Disposing it
     // here would orphan the still-live registration and drop every later
     // projection effect.
-    this.recomputeSnapshot({ loading: true, error: null });
+    this.publish({ loading: true, error: null });
   };
 
   private refreshFromProjection = async (cause: ProjectionInvalidationCause): Promise<void> => {
     this.stale = true;
     if (this.listeners.size === 0) return;
-    const refreshed = await this.fetchBoard(cause.stream);
+    const refreshed = await this.fetch(cause.stream);
     if (!refreshed) {
-      throw new Error(this.snapshot.error ?? "Board projection refresh failed");
+      throw new Error(this.state.error ?? "Database View projection refresh failed");
     }
   };
 
@@ -1731,60 +1210,6 @@ class BoardProjectStore {
     this.requireMinimumCursor(cause.stream);
   };
 
-  private ensureRealtimeSubscription(): void {
-    if (!this.unsubscribeBoardChanges) {
-      this.unsubscribeBoardChanges = this.dependencies.subscribeBoardChanges(
-        this.projectId,
-        (event) => {
-          if (this.databaseViewId) {
-            this.stale = true;
-            this.requestRealtimeRefresh(
-              event.storeEpoch && event.commitSeq !== undefined
-                ? { storeEpoch: event.storeEpoch, commitSeq: event.commitSeq }
-                : (event.commitSeq ?? 0),
-            );
-            return;
-          }
-          const authority = this.baseBoardAuthority;
-          if (
-            !authority ||
-            !event.storeEpoch ||
-            event.commitSeq === undefined ||
-            event.storeEpoch !== authority.storeEpoch ||
-            event.commitSeq < authority.commitSeq
-          ) {
-            this.requestRealtimeRefresh(
-              event.storeEpoch && event.commitSeq !== undefined
-                ? { storeEpoch: event.storeEpoch, commitSeq: event.commitSeq }
-                : (event.commitSeq ?? 0),
-            );
-            return;
-          }
-          const nextBoard = applyBoardChangeEventToBoard(this.baseBoard ?? undefined, event);
-          if (nextBoard) {
-            if (nextBoard !== this.baseBoard) {
-              this.baseBoard = nextBoard;
-              this.baseBoardAuthority = {
-                ...authority,
-                board: nextBoard,
-                commitSeq: event.commitSeq,
-              };
-              this.lastFetchedAt = this.dependencies.now();
-              this.stale = false;
-              this.recomputeSnapshot();
-            }
-            return;
-          }
-          this.requestRealtimeRefresh({
-            storeEpoch: event.storeEpoch,
-            commitSeq: event.commitSeq,
-          });
-        },
-      );
-    }
-    this.ensureProjectionSubscription("active");
-  }
-
   private ensureProjectionSubscription(mode: "active" | "retained" = "active"): void {
     if (
       mode === "active"
@@ -1792,7 +1217,7 @@ class BoardProjectStore {
         : this.releaseRetainedProjectionInvalidation
     )
       return;
-    const authority = this.baseBoardAuthority;
+    const authority = this.authority;
     const registry = this.dependencies.getProjectionInvalidationRegistry();
     if (!authority || !registry) return;
     const causalRuntime = mode === "active" ? this.ensureCausalProjectionRuntime() : null;
@@ -1807,22 +1232,22 @@ class BoardProjectStore {
         libraryId: authority.libraryId,
         projectId: this.projectId,
       },
-      consumerKey: JSON.stringify(["board", this.projectId, this.databaseViewId]),
+      consumerKey: JSON.stringify(["database-view", this.projectId, this.databaseViewId]),
       ...(causalRuntime ? { causalRuntime } : {}),
       projectionEffects: causalRuntime ? "ignore" : "match",
       getDependencies: () => {
         if (!isCurrentPresentation()) return {};
-        const current = this.baseBoardAuthority;
+        const current = this.authority;
         return {
           databaseIds: current ? [current.databaseId] : [],
           dataSourceIds: current ? [current.dataSourceId] : [],
           viewIds: current ? [current.viewId] : [],
-          pageIds: [...this.snapshot.pageIndex.keys()],
+          pageIds: current?.rows.map((row) => row.page.id) ?? [],
         };
       },
       getCursor: () => {
         if (!isCurrentPresentation()) return null;
-        const current = this.baseBoardAuthority;
+        const current = this.authority;
         return current
           ? {
               storeEpoch: current.storeEpoch,
@@ -1853,13 +1278,7 @@ class BoardProjectStore {
     this.disposeCausalProjectionRuntime();
   }
 
-  private teardownBoardChangesSubscription(): void {
-    this.unsubscribeBoardChanges?.();
-    this.unsubscribeBoardChanges = null;
-  }
-
-  private teardownRealtimeSubscription(): void {
-    this.teardownBoardChangesSubscription();
+  private releaseProjectionSubscriptions(): void {
     this.releaseActiveProjectionInvalidation?.();
     this.releaseRetainedProjectionInvalidation?.();
     this.releaseActiveProjectionInvalidation = null;
@@ -1868,20 +1287,20 @@ class BoardProjectStore {
   }
 }
 
-class BoardStoreRegistry {
+class DatabaseViewWindowStoreRegistry {
   private readonly stores = new Map<
     string,
     {
-      readonly store: BoardProjectStore;
+      readonly store: DatabaseViewWindowStore;
       lastAccess: number;
     }
   >();
 
   private accessSequence = 0;
 
-  constructor(private readonly dependencies: BoardStoreDependencies) {}
+  constructor(private readonly dependencies: DatabaseViewWindowStoreDependencies) {}
 
-  getStore(projectId: string, databaseViewId: string | null = null): BoardProjectStore {
+  getStore(projectId: string, databaseViewId: string): DatabaseViewWindowStore {
     const key = JSON.stringify([rendererSpaceId(), projectId, databaseViewId]);
     const existing = this.stores.get(key);
     if (existing) {
@@ -1889,7 +1308,7 @@ class BoardStoreRegistry {
       return existing.store;
     }
 
-    const store = new BoardProjectStore(
+    const store = new DatabaseViewWindowStore(
       projectId,
       databaseViewId,
       this.dependencies,
@@ -1911,40 +1330,34 @@ class BoardStoreRegistry {
   }
 
   private pruneInactiveStores(): void {
-    if (this.stores.size <= MAX_RETAINED_BOARD_STORES) return;
+    if (this.stores.size <= MAX_RETAINED_STORES) return;
     const candidates = [...this.stores.entries()]
       .filter(([, entry]) => !entry.store.isActive())
       .sort(([, left], [, right]) => left.lastAccess - right.lastAccess);
     for (const [key, entry] of candidates) {
-      if (this.stores.size <= MAX_RETAINED_BOARD_STORES) return;
+      if (this.stores.size <= MAX_RETAINED_STORES) return;
       if (!entry.store.disposeIfInactive()) continue;
       this.stores.delete(key);
     }
   }
 }
 
-export function createBoardStoreRegistry(
-  dependencies: Partial<BoardStoreDependencies> = {},
-): BoardStoreRegistry {
-  return new BoardStoreRegistry({
-    ...defaultDependencies,
-    ...dependencies,
-  });
+export function createDatabaseViewWindowStoreRegistry(
+  dependencies: Partial<DatabaseViewWindowStoreDependencies> = {},
+): DatabaseViewWindowStoreRegistry {
+  return new DatabaseViewWindowStoreRegistry({ ...defaultDependencies, ...dependencies });
 }
 
-const sharedBoardStoreRegistry = createBoardStoreRegistry();
+const sharedRegistry = createDatabaseViewWindowStoreRegistry();
 
-export function getBoardProjectStore(
-  projectId: string,
-  databaseViewId: string | null = null,
-): BoardProjectStore {
-  return sharedBoardStoreRegistry.getStore(projectId, databaseViewId);
-}
-
-export function ensureFreshDatabaseViewBoard(
+export function getDatabaseViewWindowStore(
   projectId: string,
   databaseViewId: string,
-  options?: EnsureFreshBoardOptions,
-): Promise<void> {
-  return getBoardProjectStore(projectId, databaseViewId).ensureFreshBoard(options);
+): DatabaseViewWindowStore {
+  return sharedRegistry.getStore(projectId, databaseViewId);
+}
+
+/** Reads a View ahead of its first use, unless its rows are still fresh. */
+export function ensureFreshDatabaseView(projectId: string, databaseViewId: string): Promise<void> {
+  return getDatabaseViewWindowStore(projectId, databaseViewId).ensureFresh();
 }

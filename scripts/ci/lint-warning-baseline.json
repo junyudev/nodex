@@ -349,14 +349,14 @@
   "src/renderer/lib/app-close-flush.node.test.ts": {
     "nodex(no-real-time-wait-in-tests)": 1
   },
-  "src/renderer/lib/board-store.node.test.ts": {
-    "nodex(no-real-time-wait-in-tests)": 2
-  },
   "src/renderer/lib/canvas-scene-provider.node.test.ts": {
     "nodex(no-real-time-wait-in-tests)": 2
   },
   "src/renderer/lib/causal-projection-runtime.test.ts": {
     "nodex(no-real-time-wait-in-tests)": 1
+  },
+  "src/renderer/lib/database-view-window-store.node.test.ts": {
+    "nodex(no-real-time-wait-in-tests)": 2
   },
   "src/renderer/lib/map-with-concurrency.node.test.ts": {
     "nodex(no-real-time-wait-in-tests)": 1

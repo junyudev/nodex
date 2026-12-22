@@ -28,7 +28,6 @@ vi.mock("@/lib/api", () => ({
     if (channel === "browser-downloads-list") return { downloads: [] };
     return { ok: true };
   },
-  subscribeBoardChanges: () => () => undefined,
   subscribeProjectSessionChanges: () => () => undefined,
   subscribeProjectChanges: () => () => undefined,
   subscribeCodexHostMessages: () => () => undefined,

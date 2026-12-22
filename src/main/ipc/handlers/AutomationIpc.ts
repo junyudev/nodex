@@ -13,7 +13,6 @@ import type {
   AutomationUpdateInput,
   PageOccurrenceActionInput,
   PageOccurrenceCompleteInput,
-  PageOccurrenceUpdateInput,
 } from "../../../shared/types";
 import { MainConfig } from "../../app/MainConfig";
 import { AutomationApplication } from "../../../host/automation-application/AutomationApplication";
@@ -137,27 +136,6 @@ const requireCompleteOccurrence = (input: PageOccurrenceCompleteInput): void => 
   }
 };
 
-const requireUpdateOccurrence = (input: PageOccurrenceUpdateInput): void => {
-  requireOccurrence(input);
-  if (input.scope !== "this" && input.scope !== "this-and-future" && input.scope !== "all") {
-    throw new Error("Missing or invalid occurrence scope");
-  }
-  if (input.scope === "all" && "createdPageId" in input) {
-    throw new Error("Occurrence scope all must not include createdPageId");
-  }
-  if (
-    input.scope !== "all" &&
-    (typeof input.createdPageId !== "string" ||
-      input.createdPageId.length === 0 ||
-      input.createdPageId !== input.createdPageId.trim())
-  ) {
-    throw new Error("Missing or invalid occurrence createdPageId");
-  }
-  if (typeof input.updates !== "object" || input.updates === null || Array.isArray(input.updates)) {
-    throw new Error("Missing or invalid occurrence updates");
-  }
-};
-
 export const live: Layer.Layer<
   never,
   never,
@@ -207,16 +185,6 @@ export const live: Layer.Layer<
           authorize(event).pipe(Effect.andThen(run(channel, handler(event, ...args)))),
     );
 
-    yield* handleQuery("calendar:occurrences", (_, projectId, start, end, query, after) =>
-      automation.occurrences
-        .list({ projectId, windowStart: start, windowEnd: end, searchQuery: query, after })
-        .pipe(
-          Effect.map((window) => ({
-            occurrences: [...window.items],
-            nextCursor: window.nextCursor,
-          })),
-        ),
-    );
     yield* handlePlainCommand("page:occurrence:complete", (_, projectId, input) => {
       requireCompleteOccurrence(input);
       return automation.occurrences.complete(projectId ?? undefined, input);
@@ -225,11 +193,6 @@ export const live: Layer.Layer<
       requireOccurrence(input);
       return automation.occurrences.skip(projectId ?? undefined, input);
     });
-    yield* handlePlainCommand("page:occurrence:update", (_, projectId, input) => {
-      requireUpdateOccurrence(input);
-      return automation.occurrences.update(projectId, input);
-    });
-
     const broadcastDefinitionChanged = (
       automationId: string,
       targetSessionId: string | null,

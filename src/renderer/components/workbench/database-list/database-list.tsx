@@ -36,7 +36,7 @@ import { NodexButton } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import { usePropertyOptionRegistries } from "@/components/database/use-property-option-registries";
 import type { DataSourcePagePropertyMenuSource } from "@/components/database/data-source-page-property-menu-source";
-import type { ColumnPaginationState } from "@/lib/board-store";
+import type { ColumnPaginationState } from "@/lib/database-view-window-store";
 import {
   buildDataSourceCreateOptionAndSelectOperations,
   buildDataSourceMultiSelectPatchOperations,

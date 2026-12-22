@@ -7,7 +7,6 @@ import type {
   DatabaseViewQueryResultV2,
 } from "./database-module-v2";
 import type {
-  BoardSummary,
   DatabasePage,
   DatabasePageSummary,
   Estimate,
@@ -23,11 +22,7 @@ import {
   type DatabaseViewWindowSnapshot,
   type ReadDatabaseViewReferenceInput,
 } from "./database-views";
-import {
-  WORKFLOW_STATUS_ORDER,
-  resolveWorkflowStatusName,
-  isWorkflowStatus,
-} from "./workflow-status";
+import { isWorkflowStatus } from "./workflow-status";
 import { isPriority } from "./priority";
 import { assertValidPageInput } from "./page-input-validation";
 import { projectCoreDatabaseQueryRow } from "./core-database-row-projection";
@@ -341,20 +336,6 @@ export const projectCoreDatabaseViewQuery = (
         properties: sourceDescriptor.properties,
       }),
     ),
-  };
-};
-
-export const projectCoreDatabaseViewBoard = (
-  rows: readonly CoreDatabaseRowSummary[],
-  statusOptions: readonly { readonly id: string; readonly name: string }[],
-): BoardSummary => {
-  const cards = projectCoreDatabaseRowSummaries(rows);
-  return {
-    columns: WORKFLOW_STATUS_ORDER.map((id) => ({
-      id,
-      name: resolveWorkflowStatusName(id, statusOptions),
-      cards: cards.filter((card) => card.status === id),
-    })),
   };
 };
 

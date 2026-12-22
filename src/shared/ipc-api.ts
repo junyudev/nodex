@@ -146,7 +146,6 @@ import type {
   BlockTransferPresentationPlanResult,
   BlockTransferUndoCommandResult,
 } from "./block-transfer";
-import type { ProjectionCursor } from "./projection-stream";
 import type {
   PublicBlockTransferIntent,
   PublicBlockTransferUndoIntent,
@@ -385,14 +384,10 @@ import type {
   UpdateCodexExecutionHostSettingsInput,
   UpdateCodexDeveloperInstructionSettingsInput,
   UpdateCodexGitSettingsInput,
-  PageOccurrence,
   ClipboardPastePayload,
   PageOccurrenceActionInput,
   PageOccurrenceCompleteInput,
   PageOccurrenceMutationResult,
-  PageOccurrenceUpdateInput,
-  DatabasePage,
-  DatabasePageSummary,
   PageSearchMetadataSnapshot,
   BackupJobStatus,
   BackupStartResult,
@@ -628,23 +623,6 @@ export interface ComposerPickedFile {
   bytes?: number;
   mimeType?: string;
   imageDataUrl?: string;
-}
-
-export interface BoardChangeEvent {
-  projectId: string;
-  storeEpoch?: string;
-  commitSeq?: number;
-  changeType: string;
-  columnId: DatabasePage["status"];
-  status: DatabasePage["status"];
-  pageId?: string;
-  summary?: DatabasePageSummary;
-  mutationId?: string;
-  metrics?: {
-    workerDurationMs?: number;
-    queueWaitMs?: number;
-    transactionMs?: number;
-  };
 }
 
 export type ProjectSessionChangeType =
@@ -1491,38 +1469,12 @@ export interface IpcApi
     args: [projectFilterIds: string[] | undefined, pageIds?: string[]];
     result: PageSearchMetadataSnapshot;
   };
-  "database-row:get": {
-    args: [
-      projectId: string,
-      pageId: string,
-      status?: DatabasePage["status"],
-      minimumCommitCursor?: ProjectionCursor,
-    ];
-    result: DatabasePage | null;
-  };
-  "calendar:occurrences": {
-    args: [
-      projectId: string,
-      windowStart: Date,
-      windowEnd: Date,
-      searchQuery?: string,
-      after?: string | null,
-    ];
-    result: {
-      occurrences: PageOccurrence[];
-      nextCursor: string | null;
-    };
-  };
   "page:occurrence:complete": {
     args: [projectId: string | null, input: PageOccurrenceCompleteInput, sessionId?: string];
     result: PageOccurrenceMutationResult;
   };
   "page:occurrence:skip": {
     args: [projectId: string | null, input: PageOccurrenceActionInput, sessionId?: string];
-    result: PageOccurrenceMutationResult;
-  };
-  "page:occurrence:update": {
-    args: [projectId: string, input: PageOccurrenceUpdateInput, sessionId?: string];
     result: PageOccurrenceMutationResult;
   };
   "backup:list": { args: []; result: BackupRecord[] };
@@ -3411,7 +3363,6 @@ export interface IpcEvents extends DeepLinkOpenEvents {
   "document-sync:event": DocumentSyncRealtimeEvent;
   "persisted-atom:updated": PersistedAtomEvent;
   "recipient-delivery:message": import("./recipient-delivery").RecipientDeliveryEnvelope;
-  "board-changed": BoardChangeEvent;
   "database-changed": DatabaseChangeEvent;
   "library-navigation-changed": import("./library-events").LibraryNavigationChangedEvent;
   "projects-changed": ProjectsChangeEvent;

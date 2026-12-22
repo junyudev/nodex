@@ -42,7 +42,7 @@ import type {
   DataSourcePropertyRecordV2,
 } from "../../../shared/database-module-v2";
 import { effectiveDatabaseViewFilter } from "../../../shared/database-view-rules";
-import type { ColumnPaginationState } from "@/lib/board-store";
+import type { ColumnPaginationState } from "@/lib/database-view-window-store";
 import {
   buildDatabaseViewMovePageRunOperations,
   buildDatabaseViewPropertyValueOperations,

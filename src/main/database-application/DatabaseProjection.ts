@@ -1,11 +1,7 @@
-import {
-  readDatabasePropertyOptions,
-  withDatabasePropertyOptions,
-} from "../../shared/database-property-options";
+import { withDatabasePropertyOptions } from "../../shared/database-property-options";
 import { projectCoreDatabaseQueryRow } from "../../shared/core-database-row-projection";
 import {
   projectCoreDatabaseRowSummaries,
-  projectCoreDatabaseViewBoard,
   projectCoreDatabaseViewQuery,
 } from "../../shared/database-page-projection";
 import type {
@@ -205,12 +201,6 @@ export const projectDatabaseViewWindow = <ProjectScope extends string | null>(in
     ...(value.search ? { search: value.search } : {}),
     nextCursor: value.rows.next_cursor ?? null,
     rows,
-    board: projectCoreDatabaseViewBoard(
-      value.rows.items,
-      dataSource.properties.flatMap((property) =>
-        property.propertyId === "status" ? readDatabasePropertyOptions(property) : [],
-      ),
-    ),
     query: projectCoreDatabaseViewQuery(value, input.libraryId, database, dataSource, view),
     view: {
       id: view.viewId,

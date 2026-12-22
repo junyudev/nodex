@@ -119,8 +119,7 @@ function resolveManagedBlobPath(contentHash: string): string | null {
   return ipcRenderer.sendSync(MANAGED_BLOB_RESOLVE_PATH_SYNC_CHANNEL, contentHash) as string | null;
 }
 
-// Multiple editor resource Blocks may each subscribe to
-// board-changed via useBoard, easily exceeding the default limit of 10.
+// Many open surfaces may each subscribe to one channel, easily exceeding the default limit of 10.
 ipcRenderer.setMaxListeners(50);
 
 const chunkedMessageReceiver = new CodexHostMessageReceiver();

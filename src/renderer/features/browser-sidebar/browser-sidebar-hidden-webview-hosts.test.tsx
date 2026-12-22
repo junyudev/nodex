@@ -29,7 +29,6 @@ vi.mock("@/lib/api", () => ({
     invokeCalls.push([channel, ...args]);
     return { ok: true };
   },
-  subscribeBoardChanges: () => () => undefined,
   subscribeProjectSessionChanges: () => () => undefined,
   subscribeProjectChanges: () => () => undefined,
   subscribeCodexHostMessages: () => () => undefined,
