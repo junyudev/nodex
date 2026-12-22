@@ -3022,23 +3022,30 @@ impl HostedChats {
     ) -> R {
         let (completed, answered, acted) = self.delivered(member, operation, input, act);
         assert_eq!(completed, 200);
-        assert_eq!(answered, 200);
+        assert!(answered.starts_with("HTTP/1.1 200"), "{answered}");
         acted
     }
-    /// The host's completion status, the Member's response status and what the host did.
+    /// The host's completion status, the Member's response and what the host did.
     fn delivered<R>(
         &self,
         member: &RemoteMember,
         operation: &str,
         input: Value,
         act: impl FnOnce(&str) -> R,
-    ) -> (u16, u16, R) {
+    ) -> (u16, String, R) {
         std::thread::scope(|scope| {
-            let call = scope.spawn(|| self.call_status(member, operation, input));
+            let call = scope.spawn(|| self.call_response(member, operation, input));
             let (status, invocation) =
                 self.core
                     .local_request("/core/v1/admin/host/poll", None, self.lease.clone());
             assert_eq!(status, 200, "{invocation}");
+            // A call Core refuses never reaches the host; only the Member learns why.
+            if invocation.is_null() {
+                panic!(
+                    "{operation} never reached the host: {}",
+                    call.join().unwrap()
+                );
+            }
             assert_eq!(invocation["call"]["operation"], operation, "{invocation}");
             let acted = act(invocation["credential"].as_str().unwrap());
             let (completed, _) = self.core.local_request(
@@ -3050,17 +3057,18 @@ impl HostedChats {
             (completed, call.join().unwrap(), acted)
         })
     }
-    /// A withdrawn Member's response may end before its body, so only its status is read.
-    fn call_status(&self, member: &RemoteMember, operation: &str, input: Value) -> u16 {
+    /// A withdrawn Member's response may end before its body, so whatever arrived is returned.
+    fn call_response(&self, member: &RemoteMember, operation: &str, input: Value) -> String {
         let mut tls = self.core.tls(&self.core.info.fingerprint).unwrap();
         let bytes = serde_json::to_vec(&json!({"operation":operation,"input":input})).unwrap();
         let (id, binding) = &member.connection;
         write!(tls,"POST /core/v1/host/call HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nx-nodex-connection-id: {id}\r\nx-nodex-connection-binding: {binding}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",member.session.session_token,bytes.len()).unwrap();
         tls.write_all(&bytes).unwrap();
         tls.flush().unwrap();
-        let mut line = String::new();
-        BufReader::new(tls).read_line(&mut line).unwrap();
-        line.split_whitespace().nth(1).unwrap().parse().unwrap()
+        let mut response = Vec::new();
+        let ended = tls.read_to_end(&mut response);
+        assert!(!response.is_empty(), "{ended:?}");
+        String::from_utf8_lossy(&response).into_owned()
     }
     /// The chat a launch proof creates, bound to this host's Runtime.
     fn launch(&self, proof: &str, session: &str, launch: &str, side_chat: Option<&str>) -> Value {
@@ -3824,7 +3832,7 @@ fn a_member_edits_their_own_message_until_someone_else_replies() {
         },
     );
     assert_eq!(completed, 503);
-    assert_ne!(answered, 200);
+    assert!(!answered.starts_with("HTTP/1.1 200"), "{answered}");
 }
 
 #[test]
@@ -3885,7 +3893,7 @@ fn a_hosted_chats_owner_and_space_owners_compact_and_clear_it() {
             assert_eq!(read(proof)["status"], "error");
         });
     assert_eq!(completed, 503);
-    assert_ne!(answered, 200);
+    assert!(!answered.starts_with("HTTP/1.1 200"), "{answered}");
 }
 
 #[test]
