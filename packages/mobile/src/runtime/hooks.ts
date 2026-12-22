@@ -62,7 +62,7 @@ export function useInbox(scope: InboxScope, filter: InboxFilter) {
   const hostId = useHostId();
   const list = lists.inbox(hostId, scope, filter);
   useEffect(() => list.attach(), [list]);
-  const { items, summary: snoozedCount, ...view } = useAtomValue(list.store.atom);
+  const { items, summary: aside, ...view } = useAtomValue(list.store.atom);
   const pageIds = useMemo(() => new Set(items.map((item) => item.pageId)), [items]);
   const captures = useAtomValue(outbox.store.atom);
   const pending = useMemo(
@@ -86,7 +86,7 @@ export function useInbox(scope: InboxScope, filter: InboxFilter) {
     ],
     [items, pending],
   );
-  return { ...view, snoozedCount, rows: inboxRows, loadMore: list.loadMore, refresh: list.refresh };
+  return { ...view, aside, rows: inboxRows, loadMore: list.loadMore, refresh: list.refresh };
 }
 
 export function useChats(input: ChatListInput) {

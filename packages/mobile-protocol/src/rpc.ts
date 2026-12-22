@@ -58,7 +58,8 @@ export const mobileMethods = {
   "inbox.window": define(
     z.looseObject({
       scope: InboxScopeSchema,
-      filter: z.enum(["inbox", "processed", "snoozed"]),
+      /** `follow_ups` holds what Agents noticed while they did other work, batch by batch. */
+      filter: z.enum(["inbox", "follow_ups", "processed", "snoozed"]),
       after: cursor,
       first: z.number().int().min(1).max(100).optional(),
     }),

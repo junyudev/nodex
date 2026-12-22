@@ -57,6 +57,7 @@ const message = (
   submittedAt: "2026-11-04T00:00:00.000Z",
   source: { kind: "user", label: null },
   important: false,
+  batch: null,
   waiting: true,
   status: "triage",
   kind: null,

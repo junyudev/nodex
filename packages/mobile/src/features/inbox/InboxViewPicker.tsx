@@ -10,6 +10,7 @@ import { useInboxScope } from "./use-inbox-choices";
 
 const VIEWS = [
   { filter: "inbox", label: "Inbox", icon: "inbox" },
+  { filter: "follow_ups", label: "Follow-ups", icon: "queue" },
   { filter: "snoozed", label: "Snoozed", icon: "clock" },
   { filter: "processed", label: "Handled", icon: "history" },
 ] as const satisfies readonly { filter: InboxFilter; label: string; icon: IconName }[];
@@ -19,7 +20,11 @@ export const InboxViewPicker = ({ navigation }: ScreenProps<"InboxViewPicker">) 
   const { scope } = useInboxScope();
   const filter = useHomeState((state) => state.filter);
   const setFilter = useHomeState((state) => state.setFilter);
-  const { snoozedCount } = useInbox(scope, filter);
+  const { aside } = useInbox(scope, filter);
+  const counts: Partial<Record<InboxFilter, number>> = {
+    follow_ups: aside.followUps,
+    snoozed: aside.snoozed,
+  };
   return (
     <View className="px-4 pt-7" style={{ paddingBottom: Math.max(insets.bottom, 16) }}>
       <RowGroup>
@@ -31,9 +36,9 @@ export const InboxViewPicker = ({ navigation }: ScreenProps<"InboxViewPicker">) 
             accessibilityState={{ selected: view.filter === filter }}
             trailing={
               <View className="flex-row items-center gap-2">
-                {view.filter === "snoozed" ? (
-                  <Txt className="text-sm text-ink-3">{snoozedCount}</Txt>
-                ) : null}
+                {counts[view.filter] === undefined ? null : (
+                  <Txt className="text-sm text-ink-3">{counts[view.filter]}</Txt>
+                )}
                 {view.filter === filter ? <Icon name="check" color="accent" /> : null}
               </View>
             }
