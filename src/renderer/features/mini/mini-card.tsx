@@ -110,72 +110,82 @@ export function MiniCard({
         <span className="mt-[3px] flex size-4 shrink-0 items-center justify-center">
           <CardGlyph tone={card.tone} />
         </span>
-        <button
-          type="button"
-          className="cursor-interaction min-w-0 flex-1 text-left outline-none"
-          onClick={onOpen}
-        >
-          <span className="flex min-w-0 items-baseline gap-2">
-            <span data-mini-card-title className="min-w-0 truncate text-[13px] font-medium">
-              {miniCardTitle(card, intl)}
-            </span>
-            {card.project ? (
-              <span className="shrink-0 truncate text-[11px] text-token-description-foreground group-hover/card:hidden">
-                {card.project}
+        <div className="relative min-w-0 flex-1">
+          <button
+            type="button"
+            className="cursor-interaction block w-full text-left outline-none"
+            onClick={onOpen}
+          >
+            <span className="flex min-w-0 items-baseline gap-2">
+              <span data-mini-card-title className="min-w-0 truncate text-[13px] font-medium">
+                {miniCardTitle(card, intl)}
               </span>
+              {card.project ? (
+                <span className="shrink-0 truncate text-[11px] text-token-description-foreground">
+                  {card.project}
+                </span>
+              ) : null}
+            </span>
+            {card.kind === "working" ? null : <CardLine card={card} intl={intl} />}
+          </button>
+          {/* Laid over the end of the title's line, which fades out beneath them, so pointing at a
+              card never moves its text or changes its height. */}
+          <div
+            data-mini-card-actions
+            className="absolute -top-0.5 -right-1 hidden items-center gap-0.5 bg-background-composer-surface group-hover/card:flex before:pointer-events-none before:absolute before:inset-y-0 before:right-full before:w-6 before:bg-linear-to-r before:from-transparent before:to-background-composer-surface"
+          >
+            {/* First, as it arrives once the chat's state does: the others stay under the pointer. */}
+            {canStop ? (
+              <CardIcon
+                label={intl.formatMessage({ id: "mini.card.stop", defaultMessage: "Stop" })}
+                onClick={() =>
+                  run(async () => {
+                    await stopChat(card.sessionId, runId);
+                    onActed("stopped");
+                  })
+                }
+              >
+                <StopIcon className="icon-xs" />
+              </CardIcon>
             ) : null}
-          </span>
-          {card.kind === "working" ? null : <CardLine card={card} intl={intl} />}
-        </button>
-        <span className="-mr-1 hidden shrink-0 items-center gap-0.5 group-hover/card:flex">
-          {canReply ? (
-            <CardIcon
-              label={intl.formatMessage({ id: "mini.card.reply", defaultMessage: "Reply" })}
-              onClick={() => onReply(!replying)}
-            >
-              <SendToChatIcon className="icon-xs" />
-            </CardIcon>
-          ) : null}
-          {preview ? (
-            <CardIcon
-              label={
-                preview === "shown"
-                  ? intl.formatMessage({
-                      id: "mini.card.hidePreview",
-                      defaultMessage: "Hide preview",
-                    })
-                  : intl.formatMessage({
-                      id: "mini.card.showPreview",
-                      defaultMessage: "Show preview",
-                    })
-              }
-              onClick={() => onPreview(preview === "shown" ? "hidden" : "shown")}
-            >
-              <PictureInPicture2 className={cn("icon-xs", preview === "hidden" && "opacity-50")} />
-            </CardIcon>
-          ) : null}
-          {canStop ? (
-            <CardIcon
-              label={intl.formatMessage({ id: "mini.card.stop", defaultMessage: "Stop" })}
-              onClick={() =>
-                run(async () => {
-                  await stopChat(card.sessionId, runId);
-                  onActed("stopped");
-                })
-              }
-            >
-              <StopIcon className="icon-xs" />
-            </CardIcon>
-          ) : null}
-          {compact ? null : (
-            <CardIcon
-              label={intl.formatMessage({ id: "mini.card.dismiss", defaultMessage: "Dismiss" })}
-              onClick={onDismiss}
-            >
-              <CloseIcon className="icon-2xs" />
-            </CardIcon>
-          )}
-        </span>
+            {canReply ? (
+              <CardIcon
+                label={intl.formatMessage({ id: "mini.card.reply", defaultMessage: "Reply" })}
+                onClick={() => onReply(!replying)}
+              >
+                <SendToChatIcon className="icon-xs" />
+              </CardIcon>
+            ) : null}
+            {preview ? (
+              <CardIcon
+                label={
+                  preview === "shown"
+                    ? intl.formatMessage({
+                        id: "mini.card.hidePreview",
+                        defaultMessage: "Hide preview",
+                      })
+                    : intl.formatMessage({
+                        id: "mini.card.showPreview",
+                        defaultMessage: "Show preview",
+                      })
+                }
+                onClick={() => onPreview(preview === "shown" ? "hidden" : "shown")}
+              >
+                <PictureInPicture2
+                  className={cn("icon-xs", preview === "hidden" && "opacity-50")}
+                />
+              </CardIcon>
+            ) : null}
+            {compact ? null : (
+              <CardIcon
+                label={intl.formatMessage({ id: "mini.card.dismiss", defaultMessage: "Dismiss" })}
+                onClick={onDismiss}
+              >
+                <CloseIcon className="icon-2xs" />
+              </CardIcon>
+            )}
+          </div>
+        </div>
       </div>
       {card.kind === "starting" && card.tone === "failed" ? (
         <CardActions>

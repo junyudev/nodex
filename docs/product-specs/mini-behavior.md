@@ -60,6 +60,9 @@ you, a Turn that is your move, and what each action does read exactly as they do
 - The front cards follow their chat live. A question whose answer is one of its options, and an
   approval, answer with one press. A Page Turn ready for review offers `Accept`; a question Turn
   offers its options. Anything that needs writing more or seeing more offers `Open in Nodex`.
+- A card's actions show over the end of its title's line while the pointer is on it, and a long
+  title fades out beneath them. Hovering never rewraps a card's text, changes its height or moves
+  an action already showing.
 - Hovering a card offers `Reply` (a follow-up to the chat, waiting behind a Run that is working;
   a glance's redirects the Run; or a reply to the Turn), `Show preview` or `Hide preview` while its
   agent has a live preview of this computer, `Stop` while its Run works and you may stop it, and
