@@ -305,6 +305,13 @@ class DatabaseViewPersonalStateStore {
     };
   };
 
+  /** The person's settings once they are known; settings that cannot be read count as none. */
+  readPreferences = async (): Promise<DatabaseViewPersonalPreferencesV2> => {
+    this.ensureChangeSubscription();
+    await this.ensureHydrated();
+    return this.snapshot.presentation;
+  };
+
   isActive(): boolean {
     return this.listeners.size > 0;
   }
@@ -751,6 +758,12 @@ class DatabaseViewPersonalStateRegistry {
 }
 
 const sharedPersonalStateRegistry = new DatabaseViewPersonalStateRegistry();
+
+export const readDatabaseViewPersonalPreferences = (
+  projectId: string,
+  viewId: string,
+): Promise<DatabaseViewPersonalPreferencesV2> =>
+  sharedPersonalStateRegistry.getStore(projectId, parseDatabaseViewId(viewId)).readPreferences();
 
 export const useDatabaseViewPersonalPreference = (
   projectId: string,

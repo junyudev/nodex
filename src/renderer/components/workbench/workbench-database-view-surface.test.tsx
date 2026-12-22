@@ -20,7 +20,8 @@ import {
 } from "@/lib/database-view-render-model";
 import { useDatabaseViewPresentation } from "@/lib/database-view-presentation";
 import { localDatabaseEdits, type LocalDatabaseEdit } from "@/lib/local-database-edits";
-import { useDatabaseViewWindow } from "@/lib/use-database-view-window";
+import { useDatabaseViewWindow, warmDatabaseView } from "@/lib/use-database-view-window";
+import { useDatabaseViewPersonalPreference } from "@/lib/database-view-personal-preferences";
 import { createDatabaseViewWindowStoreRegistry } from "@/lib/database-view-window-store";
 import {
   createDatabaseViewMutationHistory,
@@ -38,6 +39,7 @@ const api = vi.hoisted(() => ({
   applyLibraryDatabaseModule: vi.fn(),
   transferBlocks: vi.fn(),
   undoBlockTransfer: vi.fn(),
+  readDatabaseModule: vi.fn(),
   readDatabaseViewGroups: vi.fn(),
   readDatabaseViewWindow: vi.fn(),
   readLibraryDatabaseViewGroups: vi.fn(),
@@ -417,6 +419,52 @@ describe("WorkbenchDatabaseViewSurface", () => {
       history.close();
       presenter.store = null;
     }
+  });
+
+  test("a View read ahead of its first use opens at once, with the person's own settings", async () => {
+    const projectId = "project-warmed";
+    presenter.store = null;
+    api.readDatabaseModule.mockImplementation(async (_projectId, { read }) => ({
+      ok: true,
+      value: {
+        storeEpoch: "epoch:test",
+        commitSeq: 1,
+        value:
+          read.mode === "view_personal_preferences"
+            ? {
+                kind: read.mode,
+                value: { rulesOverride: {}, presentationOverride: { group: null }, revision: 1 },
+              }
+            : { kind: "view_collapsed_occurrences", value: { targets: [] } },
+      },
+    }));
+    const window = makeWindow(projectId);
+    api.readDatabaseViewWindow.mockResolvedValue(window);
+    api.readDatabaseViewGroups.mockResolvedValue({
+      ...makeGroups(projectId),
+      projection: window.projection,
+    });
+
+    await warmDatabaseView(projectId, viewId);
+    const { result } = renderHook(() => {
+      const personal = useDatabaseViewPersonalPreference(projectId, viewId);
+      return useDatabaseViewWindow({
+        projectId,
+        databaseViewId: viewId,
+        enabled: !personal.loading,
+        presentationOverride: personal.presentationOverride ?? null,
+        rulesOverride: personal.rulesOverride ?? null,
+      });
+    });
+
+    expect(result.current.databaseView).not.toBeNull();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(api.readDatabaseViewWindow).toHaveBeenCalledTimes(1);
+    expect(api.readDatabaseViewWindow.mock.calls[0]?.[1]).toMatchObject({
+      preferencesOverride: { presentationOverride: { group: null } },
+    });
   });
 
   test("routes a Project Board through the shared Database View presenter", async () => {

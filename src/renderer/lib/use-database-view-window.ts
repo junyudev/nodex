@@ -7,8 +7,20 @@ import type {
   DatabaseViewPresentationOverride,
   DatabaseViewRulesOverride,
 } from "../../shared/database-kernel";
+import { readDatabaseViewPersonalPreferences } from "./database-view-personal-preferences";
 import { projectDatabaseViewDefinition } from "./database-definition-projection";
 import { useUncoveredDefinitionOperations } from "./use-definition-writes";
+
+/** Reads a View ahead of its first use, with the settings it will open with. */
+export async function warmDatabaseView(projectId: string, databaseViewId: string): Promise<void> {
+  const { rulesOverride, presentationOverride } = await readDatabaseViewPersonalPreferences(
+    projectId,
+    databaseViewId,
+  );
+  const store = getDatabaseViewWindowStore(projectId, databaseViewId);
+  store.setPreferencesOverride({ rulesOverride, presentationOverride });
+  await store.ensureFresh();
+}
 
 interface UseDatabaseViewWindowOptions {
   readonly projectId: string;
@@ -33,12 +45,12 @@ export function useDatabaseViewWindow({
   );
 
   useEffect(() => {
-    if (enabled) store.setPresentationOverride(presentationOverride);
-  }, [enabled, presentationOverride, store]);
-
-  useEffect(() => {
-    if (enabled) store.setRulesOverride(rulesOverride);
-  }, [enabled, rulesOverride, store]);
+    if (enabled)
+      store.setPreferencesOverride({
+        rulesOverride: rulesOverride ?? {},
+        presentationOverride: presentationOverride ?? {},
+      });
+  }, [enabled, presentationOverride, rulesOverride, store]);
 
   const subscribe = useCallback(
     (listener: () => void) => (enabled ? store.subscribe(listener) : () => undefined),
@@ -84,8 +96,6 @@ export function useDatabaseViewWindow({
     loading: state.loading,
     error: state.error,
     groupPagination: state.groupPagination,
-    setPresentationOverride: store.setPresentationOverride,
-    setRulesOverride: store.setRulesOverride,
     setSearchQuery: store.setSearchQuery,
     refresh,
     refreshCanonicalDatabaseView,

@@ -540,7 +540,7 @@ describe("Database View window store", () => {
     const store = registry.getStore("project-1", "view-focused");
     await store.fetch();
 
-    store.setPresentationOverride({ group: null });
+    store.setPreferencesOverride({ rulesOverride: {}, presentationOverride: { group: null } });
     await store.fetch();
 
     expect(groupInputs.at(-1)?.preferencesOverride?.presentationOverride).toEqual({
@@ -549,6 +549,25 @@ describe("Database View window store", () => {
     expect(windowInputs.at(-1)?.preferencesOverride?.presentationOverride).toEqual({
       group: null,
     });
+  });
+
+  test("keeps rows already read when the person's settings change nothing", async () => {
+    let reads = 0;
+    const registry = createTestRegistry({
+      readViewWindow: async () => {
+        reads += 1;
+        return createWindow();
+      },
+    });
+    const store = registry.getStore("project-1", "view-primary");
+    await store.fetch();
+
+    store.setPreferencesOverride({ rulesOverride: {}, presentationOverride: {} });
+    const release = store.subscribe(() => {});
+    await waitForMicrotasks();
+
+    expect(reads).toBe(1);
+    release();
   });
 
   test("keeps the last readable projection until a presentation refresh replaces it", async () => {
@@ -577,7 +596,7 @@ describe("Database View window store", () => {
     const store = registry.getStore("project-1", "view-focused");
     await store.fetch();
 
-    store.setPresentationOverride({ group: null });
+    store.setPreferencesOverride({ rulesOverride: {}, presentationOverride: { group: null } });
     const refresh = store.fetch();
     await waitForMicrotasks();
 
@@ -619,7 +638,7 @@ describe("Database View window store", () => {
     const releasedRegistration = projection.registrations.at(-1);
     if (!releasedRegistration) throw new Error("View projection was not registered");
 
-    store.setPresentationOverride({ group: null });
+    store.setPreferencesOverride({ rulesOverride: {}, presentationOverride: { group: null } });
     releasedRegistration.fence?.({
       version: 2,
       kind: "checkpoint",
@@ -650,7 +669,7 @@ describe("Database View window store", () => {
     const store = registry.getStore("project-1", "view-focused");
     await store.fetch();
 
-    store.setPresentationOverride({ group: null });
+    store.setPreferencesOverride({ rulesOverride: {}, presentationOverride: { group: null } });
     await store.fetch();
 
     expect(store.getSnapshot().loading).toBe(false);
@@ -1363,7 +1382,8 @@ describe("Database View window store", () => {
         getProjectionInvalidationRegistry: projection.getRegistry,
       });
       const store = registry.getStore("project-1", "view-primary");
-      if (presentationOverride) store.setPresentationOverride(presentationOverride);
+      if (presentationOverride)
+        store.setPreferencesOverride({ rulesOverride: {}, presentationOverride });
       const release = store.subscribe(() => {});
       await waitForMicrotasks();
 
@@ -1427,14 +1447,17 @@ describe("Database View window store", () => {
       getProjectionInvalidationRegistry: projection.getRegistry,
     });
     const store = registry.getStore("project-1", "view-primary");
-    store.setRulesOverride({
-      sorts: [
-        {
-          field: { kind: "property", propertyId: "priority" },
-          direction: "asc",
-          nulls: "last",
-        },
-      ],
+    store.setPreferencesOverride({
+      rulesOverride: {
+        sorts: [
+          {
+            field: { kind: "property", propertyId: "priority" },
+            direction: "asc",
+            nulls: "last",
+          },
+        ],
+      },
+      presentationOverride: {},
     });
     const release = store.subscribe(() => {});
     await waitForMicrotasks();

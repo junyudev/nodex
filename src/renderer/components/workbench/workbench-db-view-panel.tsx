@@ -547,28 +547,25 @@ export function DbViewSessionTab({
         durableEffectivePresentation,
         next,
       );
-      runtime.setPresentationOverride(presentation);
       void personalPreference.setPresentationOverride(presentation);
     },
-    [durableEffectivePresentation, personalPreference, runtime],
+    [durableEffectivePresentation, personalPreference],
   );
   const updateEffectiveRules = useCallback(
     (next: DatabaseViewRules) => {
       if (!databaseView) return;
       const compact = compactDatabaseViewRulesOverride(databaseView.query.view.config.rules, next);
-      runtime.setRulesOverride(compact);
       void personalPreference.setRulesOverride(compact);
     },
-    [databaseView, personalPreference, runtime],
+    [databaseView, personalPreference],
   );
   const ruleBarOpen = databaseViewTabs.ruleBarOpenByViewId[String(databaseViewId)] ?? false;
   const resetEffectiveRules = useCallback(
     (scope: DatabaseViewRuleScope) => {
       const remaining = clearDatabaseViewRulesOverrideScope(rulesOverride ?? {}, scope);
-      runtime.setRulesOverride(remaining);
       void personalPreference.setRulesOverride(remaining);
     },
-    [personalPreference, rulesOverride, runtime],
+    [personalPreference, rulesOverride],
   );
   const publishEffectiveRules = useCallback(
     async (scope: DatabaseViewRuleScope) => {
@@ -601,9 +598,6 @@ export function DbViewSessionTab({
               };
             },
           );
-          runtime.setRulesOverride(
-            clearDatabaseViewRulesOverrideScope(committed.rulesOverride, scope),
-          );
           personalPreference.acceptPreferencesCommitted(committed);
         },
         {
@@ -623,7 +617,7 @@ export function DbViewSessionTab({
         },
       );
     },
-    [databaseView, effectivePresentation, personalPreference, publishingPresentation, runtime],
+    [databaseView, effectivePresentation, personalPreference, publishingPresentation],
   );
   const rulesController = useDatabaseViewRulesController({
     ownerKey: String(databaseViewId),
@@ -661,7 +655,6 @@ export function DbViewSessionTab({
             presentationOverride: {},
           }),
         );
-        runtime.setPresentationOverride(null);
         personalPreference.acceptPreferencesCommitted(committed);
       },
       {

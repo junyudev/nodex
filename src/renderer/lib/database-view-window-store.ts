@@ -7,11 +7,7 @@ import type {
   DatabaseViewWindowInput,
   DatabaseViewWindowSnapshot,
 } from "../../shared/database-views";
-import type {
-  DatabaseViewPreferencesOverride,
-  DatabaseViewPresentationOverride,
-  DatabaseViewRulesOverride,
-} from "../../shared/database-kernel";
+import type { DatabaseViewPreferencesOverride } from "../../shared/database-kernel";
 import {
   UNGROUPED_SCOPE_KEY,
   buildDatabaseViewWindowRenderModel,
@@ -39,6 +35,10 @@ const GROUP_WINDOW_MAX_FIRST = 200;
 const CONSISTENT_WINDOW_READ_ATTEMPTS = 4;
 const MAX_RETAINED_STORES = 32;
 const GROUP_WINDOW_READ_CONCURRENCY = 8;
+
+const changesView = (override: DatabaseViewPreferencesOverride): boolean =>
+  Object.keys(override.rulesOverride).length > 0 ||
+  Object.keys(override.presentationOverride).length > 0;
 
 /** Whether a person's own settings change which Pages show, or in which group. */
 const changesMembership = (override: DatabaseViewPreferencesOverride | null): boolean =>
@@ -336,11 +336,16 @@ class DatabaseViewWindowStore {
     private readonly onInactive: () => void,
   ) {}
 
-  private setPreferencesOverride(preferencesOverride: DatabaseViewPreferencesOverride): void {
+  /**
+   * Reads the View with the person's own settings. Settings that change nothing
+   * read the View as saved, so opening it keeps rows already read that way.
+   */
+  setPreferencesOverride = (requested: DatabaseViewPreferencesOverride | null): void => {
+    const preferencesOverride = requested && changesView(requested) ? requested : null;
     if (JSON.stringify(this.preferencesOverride) === JSON.stringify(preferencesOverride)) return;
     this.preferencesOverride = preferencesOverride;
     this.replacePresentation();
-  }
+  };
 
   setSearchQuery = (searchQuery: string): void => {
     if (searchQuery === this.searchQuery) return;
@@ -363,22 +368,6 @@ class DatabaseViewWindowStore {
     this.publish({ loading: false, error: null });
     if (this.listeners.size > 0) void this.fetch();
   }
-
-  setPresentationOverride = (
-    presentationOverride: DatabaseViewPresentationOverride | null,
-  ): void => {
-    this.setPreferencesOverride({
-      rulesOverride: this.preferencesOverride?.rulesOverride ?? {},
-      presentationOverride: presentationOverride ?? {},
-    });
-  };
-
-  setRulesOverride = (rulesOverride: DatabaseViewRulesOverride | null): void => {
-    this.setPreferencesOverride({
-      rulesOverride: rulesOverride ?? {},
-      presentationOverride: this.preferencesOverride?.presentationOverride ?? {},
-    });
-  };
 
   getSnapshot = (): DatabaseViewWindowState => this.state;
 
@@ -1355,9 +1344,4 @@ export function getDatabaseViewWindowStore(
   databaseViewId: string,
 ): DatabaseViewWindowStore {
   return sharedRegistry.getStore(projectId, databaseViewId);
-}
-
-/** Reads a View ahead of its first use, unless its rows are still fresh. */
-export function ensureFreshDatabaseView(projectId: string, databaseViewId: string): Promise<void> {
-  return getDatabaseViewWindowStore(projectId, databaseViewId).ensureFresh();
 }

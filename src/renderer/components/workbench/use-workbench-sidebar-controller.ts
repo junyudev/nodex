@@ -7,7 +7,7 @@ import { isHostedChat } from "@/lib/hosted-chat";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
 import { useCallback, useEffect, useRef, type MouseEvent as ReactMouseEvent } from "react";
 import type { QueryClient } from "@tanstack/react-query";
-import { ensureFreshDatabaseView } from "@/lib/database-view-window-store";
+import { warmDatabaseView } from "@/lib/use-database-view-window";
 import { openFileLink } from "@/lib/file-system-operations";
 import { listWorktreeEnvironmentConfigsForWorkspace } from "@/lib/managed-worktree-runtime";
 import {
@@ -401,9 +401,7 @@ export function useWorkbenchSidebarController({
           ? session
           : presentWorkbenchSessionDomainWithScene(session, catalog.resolveScene(session));
       for (const target of listSessionDbViewTargets(projected)) {
-        void ensureFreshDatabaseView(target.projectId, target.databaseViewId).catch(
-          () => undefined,
-        );
+        void warmDatabaseView(target.projectId, target.databaseViewId).catch(() => undefined);
       }
     },
     [catalog],
