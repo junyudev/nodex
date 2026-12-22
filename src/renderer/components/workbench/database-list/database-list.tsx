@@ -2120,9 +2120,11 @@ export function DatabaseList({
             aria-busy={mutationPending || coreWindow.loading || undefined}
             data-list-container="true"
             className={cn(
-              "min-h-0 flex-1 overflow-auto overscroll-contain [scrollbar-gutter:stable]",
+              "min-h-0 flex-1 scroll-pb-[var(--right-panel-composer-overlay-reserve,0px)] overflow-auto overscroll-contain [scrollbar-gutter:stable]",
               databaseViewRowsClassName(arranging && coreWindow.error === null),
-              selectionCount > 0 ? "pb-16" : "pb-2",
+              selectionCount > 0
+                ? "pb-[calc(var(--right-panel-composer-overlay-reserve,0px)+var(--spacing)*16)]"
+                : "pb-[calc(var(--right-panel-composer-overlay-reserve,0px)+var(--spacing)*2)]",
               pointerSuppressed && !dndActive && "[&_[data-list-row=true]]:pointer-events-none",
             )}
             onKeyDown={handleKeyDown}

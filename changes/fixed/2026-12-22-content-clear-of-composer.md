@@ -1,0 +1,1 @@
+Boards, Lists, terminals and Canvases now stay clear of the floating composer. Scroll a Board or List to its end and **Show 50 more** sits above the composer, along with the actions for the Pages you selected and the save status. A terminal keeps its prompt in view, and a Canvas keeps its tools in reach.

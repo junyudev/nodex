@@ -45,11 +45,12 @@ export function DatabaseListSelectionActionBar({
       aria-label={intl.formatMessage(
         {
           id: "database.databaseListSelectionActionBar.selectedPageActions",
-          defaultMessage: "Actions for {count} selected pages",
+          defaultMessage:
+            "Actions for {count, plural, one {# selected page} other {# selected pages}}",
         },
         { count },
       )}
-      className="absolute inset-x-0 bottom-3 z-20 mx-auto flex w-max max-w-[calc(100%-24px)] items-center gap-1 rounded-xl border border-token-border bg-token-dropdown-background/95 px-1.5 py-1 shadow-xl-spread backdrop-blur-md"
+      className="absolute inset-x-0 bottom-[calc(var(--right-panel-composer-overlay-reserve,0px)+var(--spacing)*3)] z-20 mx-auto flex w-max max-w-[calc(100%-24px)] items-center gap-1 rounded-xl border border-token-border bg-token-dropdown-background/95 px-1.5 py-1 shadow-xl-spread backdrop-blur-md"
     >
       <span className="px-2 text-xs tabular-nums text-token-text-secondary">
         {intl.formatMessage(

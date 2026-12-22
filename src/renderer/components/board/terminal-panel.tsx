@@ -70,7 +70,7 @@ function ConnectedTerminalPanel({
 
   return (
     <TerminalSurface terminalId={terminalId}>
-      <div className="h-full w-full ps-4 pt-2 pb-3 tracking-normal">
+      <div className="h-full w-full ps-4 pt-2 pb-[calc(var(--right-panel-composer-overlay-reserve,0px)+var(--spacing)*3)] tracking-normal">
         {isUnavailable ? (
           <div className="terminal-fallback-surface flex h-full w-full items-center justify-center text-sm text-token-text-secondary">
             {intl.formatMessage({

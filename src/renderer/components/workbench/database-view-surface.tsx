@@ -1630,7 +1630,7 @@ function BoardDatabaseViewSurface({
         ) : (
           <div
             className={cn(
-              "min-h-0 flex-1 overflow-auto px-3 pb-3",
+              "min-h-0 flex-1 scroll-pb-[var(--right-panel-composer-overlay-reserve,0px)] overflow-auto px-3 pb-[calc(var(--right-panel-composer-overlay-reserve,0px)+var(--spacing)*3)]",
               databaseViewRowsClassName(arranging && !onRetryRows),
             )}
             aria-busy={(arranging && !onRetryRows) || undefined}

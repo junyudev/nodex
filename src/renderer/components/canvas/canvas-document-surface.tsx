@@ -595,7 +595,11 @@ function CanvasEditor({
 
   return (
     <div
-      className={variant === "inline" ? "h-full min-h-0 w-full" : "h-full min-h-0 w-full px-4 pb-4"}
+      className={
+        variant === "inline"
+          ? "h-full min-h-0 w-full"
+          : "h-full min-h-0 w-full px-4 pb-[calc(var(--right-panel-composer-overlay-reserve,0px)+var(--spacing)*4)]"
+      }
     >
       <div className="flex justify-end py-1">
         <RecoveryEntry
