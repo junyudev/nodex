@@ -15,7 +15,9 @@ use windows_sys::Win32::Foundation::{
 };
 use windows_sys::Win32::Security::{ImpersonateAnonymousToken, RevertToSelf};
 use windows_sys::Win32::Storage::FileSystem::{CreateFileW, OPEN_EXISTING};
-use windows_sys::Win32::System::Threading::{GetCurrentThread, WaitForSingleObject};
+use windows_sys::Win32::System::Threading::{
+    GetCurrentThread, PROCESS_TERMINATE, WaitForSingleObject,
+};
 
 #[test]
 fn embedded_system_signature_verifies_and_tampering_fails() {
@@ -206,6 +208,32 @@ fn snapshot_terminates_verified_tree_and_job_drop_ends_all_children() {
             WAIT_OBJECT_0
         );
     }
+}
+
+#[test]
+fn an_older_system_process_under_a_recycled_parent_pid_is_not_a_descendant() {
+    let ours: u64 = process_identity(std::process::id())
+        .unwrap()
+        .creation_time
+        .parse()
+        .unwrap();
+    // Windows always runs older system processes that can be identified but not terminated.
+    let system = processes::snapshot()
+        .unwrap()
+        .into_values()
+        .flatten()
+        .find(|&pid| {
+            process_identity(pid)
+                .is_ok_and(|process| process.creation_time.parse::<u64>().unwrap() < ours)
+                && open_process(pid, PROCESS_TERMINATE)
+                    .is_err_and(|error| error.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32))
+        })
+        .expect("a system process that refuses termination");
+    assert!(
+        processes::open_descendant(system, ours, PROCESS_TERMINATE)
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]

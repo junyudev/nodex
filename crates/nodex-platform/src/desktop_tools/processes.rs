@@ -71,7 +71,7 @@ pub fn process_identity(pid: u32) -> io::Result<ProcessIdentity> {
     identify(pid, &open_process(pid, 0)?)
 }
 
-fn snapshot() -> io::Result<HashMap<u32, Vec<u32>>> {
+pub(super) fn snapshot() -> io::Result<HashMap<u32, Vec<u32>>> {
     let snapshot = handle(unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) })?;
     let mut entry = PROCESSENTRY32W {
         dwSize: size_of::<PROCESSENTRY32W>() as u32,
@@ -117,6 +117,42 @@ struct Member {
     depth: usize,
 }
 
+/// Opens a process recorded under a parent started at `parent_time`, or `None` when it has exited
+/// or only names the parent's recycled PID. That stranger may be a system process that refuses
+/// `access`, so a query handle settles whose child it is first and pins its PID meanwhile.
+pub(super) fn open_descendant(
+    pid: u32,
+    parent_time: u64,
+    access: u32,
+) -> io::Result<Option<(ProcessIdentity, OwnedHandle)>> {
+    let process = match open_process(pid, 0) {
+        Ok(process) => process,
+        Err(error) if error.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32) => {
+            return Ok(None);
+        }
+        Err(error) => return Err(error),
+    };
+    let identity = match identify(pid, &process) {
+        Ok(identity) => identity,
+        Err(_) if exited(&process)? => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    if identity
+        .creation_time
+        .parse::<u64>()
+        .map_err(io::Error::other)?
+        < parent_time
+    {
+        return Ok(None);
+    }
+    same_logon(&process)?;
+    match open_process(pid, access) {
+        Ok(process) => Ok(Some((identity, process))),
+        Err(_) if exited(&process)? => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 fn members(root: &ProcessIdentity, access: u32) -> io::Result<Vec<Member>> {
     let process = open_process(root.pid, access)?;
     if identify(root.pid, &process)? != *root {
@@ -139,27 +175,9 @@ fn members(root: &ProcessIdentity, access: u32) -> io::Result<Vec<Member>> {
             .map_err(io::Error::other)?;
         let depth = parent.depth + 1;
         for pid in children.remove(&parent.identity.pid).unwrap_or_default() {
-            let process = match open_process(pid, access) {
-                Ok(process) => process,
-                Err(error) if error.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32) => {
-                    continue;
-                }
-                Err(error) => return Err(error),
+            let Some((identity, process)) = open_descendant(pid, parent_time, access)? else {
+                continue;
             };
-            let identity = match identify(pid, &process) {
-                Ok(identity) => identity,
-                Err(_) if exited(&process)? => continue,
-                Err(error) => return Err(error),
-            };
-            if identity
-                .creation_time
-                .parse::<u64>()
-                .map_err(io::Error::other)?
-                < parent_time
-            {
-                continue; // The recorded parent PID belonged to an older process.
-            }
-            same_logon(&process)?;
             if members.len() >= 4096 {
                 return Err(io::Error::other("process subtree limit exceeded"));
             }
