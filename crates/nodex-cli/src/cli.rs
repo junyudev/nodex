@@ -911,9 +911,9 @@ pub struct InboxArgs {
 
 #[derive(Clone, Debug, PartialEq, Subcommand)]
 pub enum InboxCommand {
-    /// Append one message to the Inbox.
+    /// Leave one message in Follow-ups, beside the Inbox.
     Send(InboxSendArgs),
-    /// List the person's Inbox or Snoozed rows.
+    /// List the person's Inbox, Follow-ups or Snoozed rows.
     List(InboxListArgs),
     /// Apply one Inbox decision from a managed Nodex shell.
     Decide(Box<InboxDecideArgs>),
@@ -927,6 +927,9 @@ pub struct InboxListArgs {
     /// List every Inbox (default).
     #[arg(long, conflicts_with = "project")]
     pub all: bool,
+    /// Read Follow-ups instead of Inbox: what Agents and the command line noticed.
+    #[arg(long, conflicts_with = "snoozed")]
+    pub follow_ups: bool,
     /// Read Snoozed instead of Inbox.
     #[arg(long)]
     pub snoozed: bool,
@@ -956,6 +959,12 @@ pub enum InboxDecisionKind {
     Accept,
     Start,
     Settle,
+    ToInbox,
+    ToFollowUps,
+    Batch,
+    NewBatch,
+    Ungroup,
+    StartBatch,
 }
 
 #[derive(Clone, Debug, Args, PartialEq, serde::Serialize)]
@@ -981,15 +990,27 @@ pub struct InboxDecisionArgs {
     #[arg(long, requires = "episode")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub advice_id: Option<String>,
-    /// Prompt for new_chat, send_to_chat or fork_chat.
+    /// Batch to add this follow-up to, for batch.
+    #[arg(long)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub batch_id: Option<String>,
+    /// Name of the new batch, for new_batch.
+    #[arg(long)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Another follow-up the new batch takes, for new_batch. Repeat for more.
+    #[arg(long = "with-page-id")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub with_page_ids: Vec<String>,
+    /// Prompt for new_chat, send_to_chat, fork_chat or start_batch.
     #[arg(long)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub prompt: Option<String>,
-    /// Destination or source chat for send_to_chat or fork_chat.
+    /// Destination or source chat for send_to_chat, fork_chat or start_batch.
     #[arg(long)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
-    /// Destination Project for move or new_chat.
+    /// Destination Project for move, new_chat or start_batch.
     #[arg(long)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub project_id: Option<String>,
@@ -1025,11 +1046,11 @@ pub struct InboxDecideArgs {
 #[derive(Clone, Debug, Args, PartialEq)]
 pub struct InboxSendArgs {
     /// Message text, kept whole as the Page body: GitHub Flavored Markdown, then any images.
-    /// The Inbox shows a received message as a title and the first three lines. Open with the point.
+    /// Follow-ups shows a received message as a title and the first three lines. Open with the point.
     /// Omitted or - reads redirected stdin.
     #[arg(value_name = "TEXT")]
     pub text: Option<String>,
-    /// The headline the Inbox shows above the message; omitted lets Nodex label it and name it later.
+    /// The headline Follow-ups shows above the message; omitted lets Nodex label it and name it later.
     #[arg(long)]
     pub title: Option<String>,
     /// Optional key of 1 to 128 Unicode scalar values. Nodex remembers a key for 7 days. Reuse it with identical arguments after an uncertain result. Use --idempotency-key=VALUE for keys starting with a hyphen.

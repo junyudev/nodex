@@ -70,7 +70,7 @@ fn nodex(home: &Path, cwd: &Path, args: &[&str], stdin: Option<&str>) -> Value {
 }
 
 #[test]
-fn command_line_sends_land_in_the_inbox_of_their_project() {
+fn command_line_sends_wait_in_the_follow_ups_of_their_project() {
     let directory = nodex_platform::test_support::tempdir().unwrap();
     let home = directory.path().join("profile");
     let workspace = directory.path().join("workspace");
@@ -173,26 +173,22 @@ fn command_line_sends_land_in_the_inbox_of_their_project() {
     );
     assert_eq!(outside["project_id"], Value::Null);
 
-    let first = nodex(&home, &workspace, &["inbox", "list", "--limit", "1"], None);
-    let cursor = first["next_cursor"].as_str().expect("a second Inbox row");
-    let next = nodex(
-        &home,
-        &workspace,
-        &["inbox", "list", "--limit", "1", "--cursor", cursor],
-        None,
-    );
+    let follow_ups = |cwd: &Path, args: &[&str]| {
+        let args = [&["inbox", "list", "--follow-ups"], args].concat();
+        nodex(&home, cwd, &args, None)
+    };
+    let first = follow_ups(&workspace, &["--limit", "1"]);
+    let cursor = first["next_cursor"].as_str().expect("a second follow-up");
+    let next = follow_ups(&workspace, &["--limit", "1", "--cursor", cursor]);
     let listed = [&first["items"][0]["page_id"], &next["items"][0]["page_id"]];
     assert!(listed.contains(&&sent["page_id"]));
     assert!(listed.contains(&&outside["page_id"]));
-    let library = nodex(&home, &workspace, &["inbox", "list", "--library"], None);
+    let library = follow_ups(&workspace, &["--library"]);
     assert_eq!(library["items"][0]["page_id"], outside["page_id"]);
-    let scoped = nodex(
-        &home,
-        &elsewhere,
-        &["inbox", "list", "--project", PROJECT],
-        None,
-    );
+    let scoped = follow_ups(&elsewhere, &["--project", PROJECT]);
     assert_eq!(scoped["items"][0]["page_id"], sent["page_id"]);
+    let inbox = nodex(&home, &workspace, &["inbox", "list"], None);
+    assert_eq!(inbox["items"], serde_json::json!([]));
 
     let read = |scope: ProjectWorkspaceInboxScope| {
         let window = client
@@ -200,7 +196,7 @@ fn command_line_sends_land_in_the_inbox_of_their_project() {
                 None,
                 ProjectWorkspaceRead::InboxWindow {
                     scope,
-                    filter: ProjectWorkspaceInboxWindowFilter::Inbox,
+                    filter: ProjectWorkspaceInboxWindowFilter::FollowUps,
                     window: CollectionWindowRequest {
                         after: None,
                         first: Some(10),
@@ -209,10 +205,10 @@ fn command_line_sends_land_in_the_inbox_of_their_project() {
             )
             .unwrap();
         let ResponseEnvelope::Ok(snapshot) = window.0 else {
-            panic!("Inbox window")
+            panic!("Follow-ups window")
         };
         let ProjectWorkspaceReadValue::InboxWindow { items } = snapshot.value else {
-            panic!("Inbox window value")
+            panic!("Follow-ups window value")
         };
         items
             .items
@@ -220,7 +216,7 @@ fn command_line_sends_land_in_the_inbox_of_their_project() {
             .map(|item| (item.title, item.body, item.source))
             .collect::<Vec<_>>()
     };
-    // Sent from outside every Project, the message waits in the Library Inbox.
+    // Sent from outside every Project, the message waits in the Library's Follow-ups.
     // The stream returns canonical Nodex Markdown: consecutive message lines share a Block.
     assert_eq!(
         read(ProjectWorkspaceInboxScope::Library),
@@ -233,7 +229,7 @@ fn command_line_sends_land_in_the_inbox_of_their_project() {
             },
         )]
     );
-    // Sent from the Project's folder, it waits in that Project's own Inbox.
+    // Sent from the Project's folder, it waits in that Project's own.
     assert_eq!(
         read(ProjectWorkspaceInboxScope::Project {
             project_id: PROJECT.into(),

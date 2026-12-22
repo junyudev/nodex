@@ -152,6 +152,8 @@ pub(crate) fn list(
                 scope,
                 filter: if arguments.snoozed {
                     Filter::Snoozed
+                } else if arguments.follow_ups {
+                    Filter::FollowUps
                 } else {
                     Filter::Inbox
                 },
@@ -230,11 +232,14 @@ pub(crate) fn decide(
         return Err(managed_shell_required());
     }
     if arguments.input.in_library
-        && arguments.input.decision != crate::cli::InboxDecisionKind::NewChat
+        && !matches!(
+            arguments.input.decision,
+            crate::cli::InboxDecisionKind::NewChat | crate::cli::InboxDecisionKind::StartBatch
+        )
     {
         return Err(CliError::new(
             CliErrorCode::InvalidInput,
-            "--in-library is for new_chat",
+            "--in-library is for new_chat and start_batch",
         ));
     }
     let mut decision = serde_json::to_value(&arguments.input).map_err(internal)?;

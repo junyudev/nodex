@@ -184,21 +184,22 @@ content and SQL for additional metadata. `context`, `ls`, `tree`,
 `sed`, `history` and `rg` retain their focused terminal workflows. `open page`
 and `open view` produce validated Nodex deep links.
 
-`inbox send [TEXT]` appends one message to an Inbox from TEXT or redirected
+`inbox send [TEXT]` leaves one message in Follow-ups, beside the Inbox, from TEXT or redirected
 stdin and starts no work. The text is read as message text and becomes the Page
 body whole: GitHub Flavored Markdown becomes structure, a single newline is a
 line break and a blank line starts the next paragraph, text that forms no markup
 stays literal, and images written as `![](nodex://files/FILE_ID)` follow the
-text. The Inbox shows a received message's headline and first three lines, so open with
+text. Follow-ups shows a received message's headline and first three lines, so open with
 the point. Give the headline with `--title` or let Nodex label the message and name it later.
 Inside a Project's source or managed worktree, or with `--project`, the message lands in that
-Project's Inbox as a Page in its Database. Anywhere else it lands in the Library
-Inbox. `--idempotency-key` makes a retry return the original receipt.
+Project's Follow-ups as a Page in its Database. Anywhere else it lands in the
+Library's. `--idempotency-key` makes a retry return the original receipt.
 
-`nodex inbox list [--project P | --library | --all] [--snoozed] [--limit N] [--cursor C]`
+`nodex inbox list [--project P | --library | --all] [--follow-ups | --snoozed] [--limit N] [--cursor C]`
 reads the current Member's mixed Inbox. The default is all Inboxes, with up to 50 rows.
-Use `--snoozed` for Snoozed and pass `next_cursor` back unchanged with the same view and
-scope. Each row carries its stable Page ID and any proposal or Turn fence.
+Use `--follow-ups` for Follow-ups, `--snoozed` for Snoozed, and pass `next_cursor` back unchanged
+with the same view and scope. Each row carries its stable Page ID, any proposal or Turn fence, and
+the batch a follow-up waits in.
 
 `nodex inbox decide PAGE DECISION [options]` works during an active Agent Turn in a managed
 Nodex shell. The Host resolves chat and work delivery and records the calling chat as the
@@ -213,6 +214,11 @@ actor for its Member. In a plain terminal, use Nodex to make the decision.
 | `notes`                     | Optional `--parent-page-id ID`                                               |
 | `move`                      | `--project-id ID`                                                            |
 | `snooze`                    | `--until INSTANT` in ISO 8601 with an offset, plus `--episode ID` for a Turn |
+| `batch`                     | `--batch-id ID`                                                              |
+| `new_batch`                 | `--name TEXT` and optionally `--with-page-id ID`, repeated for more          |
+| `ungroup`                   | None                                                                         |
+| `to_inbox`, `to_follow_ups` | None                                                                         |
+| `start_batch`               | None for the start the batch advises, or a chat's options as above           |
 | `reply`                     | `--episode ID --body TEXT`. Use the exact option label for a question.       |
 | `accept`, `start`           | `--episode ID`                                                               |
 | `confirm` on a Turn         | `--episode ID --advice-id ID`                                                |
