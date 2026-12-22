@@ -1,5 +1,4 @@
 import { expect, test, type Page } from "@playwright/test";
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -12,6 +11,7 @@ import {
   resolveCodexAppServerReleaseLockPath,
 } from "../../scripts/agent-runtime-release-lock";
 import { openNewChatDraft } from "./support/new-chat-draft";
+import { readProcessTable } from "./support/process-table";
 
 const repositoryRoot = process.cwd();
 const NOTICE = "Agent execution isn't responding";
@@ -42,8 +42,7 @@ const busyOf = (page: Page) => page.getByText(BUSY);
 
 /** The exact execution child of this harness's own Electron process, never a name match. */
 const executionPid = (electronPid: number): number => {
-  const children = execFileSync("ps", ["-axo", "pid=,ppid=,command="], { encoding: "utf8" })
-    .split("\n")
+  const children = readProcessTable("pid=,ppid=,command=")
     .map((line) => /^\s*(\d+)\s+(\d+)\s+(.*)$/u.exec(line))
     .filter((match) => match !== null)
     .filter((match) => Number(match[2]) === electronPid && match[3]!.includes("--home"))

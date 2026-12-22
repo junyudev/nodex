@@ -1,5 +1,4 @@
 import { expect, test, type Page } from "@playwright/test";
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -14,6 +13,7 @@ import { scriptedRuntimeSource } from "../../scripts/scenarios/runtime/scripted-
 import type { IpcApi } from "../../src/shared/ipc-api";
 import { waitForCodexRuntimeCatalog } from "./support/agent-runtime-catalog";
 import { waitForDraftScene } from "./support/new-chat-draft";
+import { readProcessTable } from "./support/process-table";
 
 const FANOUT = 24;
 /** One execution process; generous enough for a loaded host, far below a per-child process. */
@@ -46,22 +46,19 @@ interface NativeRecord {
 
 /** The execution process and the Codex app-servers it owns, found from the Electron main pid. */
 const executionProcesses = (mainPid: number) => {
-  const rows = execFileSync("/bin/ps", ["-axo", "pid=,ppid=,rss=,args="], { encoding: "utf8" })
-    .trim()
-    .split("\n")
-    .flatMap((line) => {
-      const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/u.exec(line);
-      return match
-        ? [
-            {
-              pid: Number(match[1]),
-              ppid: Number(match[2]),
-              rssKiB: Number(match[3]),
-              args: match[4]!,
-            },
-          ]
-        : [];
-    });
+  const rows = readProcessTable("pid=,ppid=,rss=,args=").flatMap((line) => {
+    const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/u.exec(line);
+    return match
+      ? [
+          {
+            pid: Number(match[1]),
+            ppid: Number(match[2]),
+            rssKiB: Number(match[3]),
+            args: match[4]!,
+          },
+        ]
+      : [];
+  });
   const descendants = (roots: ReadonlySet<number>) => {
     const owned = new Set(roots);
     for (let changed = true; changed;) {
