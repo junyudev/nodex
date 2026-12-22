@@ -6,6 +6,7 @@ import {
   type InboxSkillAvailability,
 } from "../../shared/inbox";
 import { inboxAgentChoiceOf } from "../../shared/inbox-assignment";
+import { inboxHasUsageToSpare } from "../../shared/inbox-suggestion-policy";
 import type { ActivityWindowInput, ActivityWindow, RetryProblemInput } from "../../shared/inbox";
 import type { AgentSelection } from "../../shared/work-graph";
 import { ActivityWindowInputSchema, RetryProblemInputSchema } from "../../shared/schemas/inbox";
@@ -18,6 +19,7 @@ import {
   nativeInboxReplyUnavailableReason,
   type ReplyDispatch,
 } from "./inbox-replies";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import { HostInvocation } from "../HostInvocation";
 import * as Effect from "effect/Effect";
@@ -28,6 +30,8 @@ import { deriveSessionDispatchIdentity } from "../../main/app-tools/session-disp
 import { createStableOperationId } from "../../main/core-runtime/operation-identity";
 import { inboxPageBasisFromCore } from "../../main/core-client/inbox-adapter";
 import type {
+  InboxArrangeFollowUpsInput,
+  InboxRenameBatchInput,
   InboxChatTargets,
   InboxChatTargetsInput,
   InboxConfirmInput,
@@ -63,6 +67,8 @@ import type {
   SessionFollowUpsInput,
 } from "../../shared/inbox";
 import {
+  InboxArrangeFollowUpsInputSchema,
+  InboxRenameBatchInputSchema,
   InboxChatTargetsInputSchema,
   InboxConfirmInputSchema,
   InboxDecideTurnInputSchema,
@@ -86,6 +92,7 @@ import {
 import { writeInlineMarkdown } from "../../shared/nodex-markdown";
 import { createUuidV7 } from "../../shared/uuid-v7";
 import {
+  inboxArrangeFollowUpsToCore,
   inboxAssignedAgentFromCore,
   inboxChatFromCore,
   inboxCountsFromCore,
@@ -231,6 +238,12 @@ export class InboxApplication extends Context.Service<
     readonly returnMessages: (input: InboxPageIdsInput, operationId?: string) => InboxMutation;
     readonly setKind: (input: InboxSetKindInput) => InboxMutation;
     readonly setImportant: (input: InboxSetImportantInput, operationId?: string) => InboxMutation;
+    /** Moves follow-ups between the Inbox, their batches and no batch. */
+    readonly arrangeFollowUps: (
+      input: InboxArrangeFollowUpsInput,
+      operationId?: string,
+    ) => InboxMutation;
+    readonly renameBatch: (input: InboxRenameBatchInput) => InboxMutation;
     readonly requestTidy: (input: InboxTidyInput) => InboxMutation<InboxTidyResult>;
     /** Agent callers carry their verified identity via CoreApplicationAgent, as with Work. */
     readonly decideTurn: (input: InboxDecideTurnInput) => InboxMutation<InboxDecideTurnResult>;
@@ -998,6 +1011,27 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  const arrangeFollowUps = Effect.fn("InboxApplication.arrangeFollowUps")(function* (
+    input: InboxArrangeFollowUpsInput,
+    operationId?: string,
+  ) {
+    const parsed = yield* parse("arrange-follow-ups", () =>
+      InboxArrangeFollowUpsInputSchema.parse(input),
+    );
+    return yield* mutate("arrange-follow-ups", inboxArrangeFollowUpsToCore(parsed), operationId);
+  });
+
+  const renameBatch = Effect.fn("InboxApplication.renameBatch")(function* (
+    input: InboxRenameBatchInput,
+  ) {
+    const parsed = yield* parse("rename-batch", () => InboxRenameBatchInputSchema.parse(input));
+    return yield* mutate("rename-batch", {
+      kind: "rename_inbox_batch",
+      batch_id: parsed.batchId,
+      name: parsed.name,
+    });
+  });
+
   const requireSuggestions = Effect.fn("InboxApplication.requireSuggestions")(function* (
     operation: string,
   ) {
@@ -1303,6 +1337,28 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  const hasUsageToSpare = Effect.fn("InboxApplication.hasUsageToSpare")(function* (
+    prepared: InboxPreparedConfirmation,
+  ) {
+    const { action } = prepared;
+    const instanceId =
+      action?.type === "send_to_chat"
+        ? yield* runtime.inboxOriginChat(action.sessionId).pipe(
+            Effect.timeout("3 seconds"),
+            Effect.map((chat) => chat?.instance_id ?? null),
+            Effect.orElseSucceed(() => null),
+          )
+        : (prepared.executionSelection?.modelSelection.instanceId ?? null);
+    const providers = yield* runtime.catalog().pipe(
+      Effect.timeout("5 seconds"),
+      Effect.orElseSucceed(() => []),
+    );
+    return inboxHasUsageToSpare(
+      providers.find((provider) => provider.instanceId === instanceId),
+      yield* Clock.currentTimeMillis,
+    );
+  });
+
   const autoLane = yield* Semaphore.make(1);
   const autoConfirm = autoLane.withPermits(1)(
     Effect.gen(function* () {
@@ -1383,6 +1439,8 @@ export const make = Effect.gen(function* () {
           continue;
         }
         if (prepared.success.kind !== "proposal") continue;
+        // Nobody waits for a batch Nodex starts by itself, so it only spends usage to spare.
+        if (proposal.batch_id && !(yield* hasUsageToSpare(prepared.success))) continue;
         // Core rechecks the current suggestion, Member consent and the exact action atomically.
         const { kind: _kind, ...confirmation } = prepared.success;
         yield* confirm(confirmation, "nodex").pipe(Effect.catch(() => Effect.void));
@@ -1633,6 +1691,8 @@ export const make = Effect.gen(function* () {
     returnMessages,
     setKind,
     setImportant,
+    arrangeFollowUps,
+    renameBatch,
     requestSuggestion,
     requestTidy,
     decideTurn,

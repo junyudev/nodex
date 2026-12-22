@@ -2,9 +2,12 @@ import { z } from "zod";
 import {
   MAX_INBOX_ADDITION_CHARS,
   MAX_INBOX_ADDITIONS,
+  MAX_INBOX_BATCH_NAME_CHARS,
   MAX_INBOX_TIDY_INSTRUCTION_CHARS,
 } from "../inbox";
 import type {
+  InboxArrangeFollowUpsInput,
+  InboxRenameBatchInput,
   ActivityWindowInput,
   InboxConfirmInput,
   InboxDecideTurnInput,
@@ -65,7 +68,7 @@ const prompt = z
   .refine((value) => utf8Bytes(value) <= MAX_INBOX_PROMPT_BYTES, "Prompt is too long");
 
 export const InboxEntryKindSchema = z.enum(["note", "todo", "question"]);
-export const InboxWindowFilterSchema = z.enum(["inbox", "processed", "snoozed"]);
+export const InboxWindowFilterSchema = z.enum(["inbox", "follow_ups", "processed", "snoozed"]);
 export const InboxSnoozedUntilSchema = z.iso.datetime({ offset: true }).max(64);
 
 /** An exact Agent assignment: the Agent, its model and, when chosen, its effort. */
@@ -364,6 +367,23 @@ export const InboxPageIdsInputSchema = z
   .object({ pageIds: pageIds(MAX_INBOX_BULK_PAGES) })
   .strict() satisfies z.ZodType<InboxPageIdsInput>;
 
+export const InboxBatchNameSchema = z.string().trim().min(1).max(MAX_INBOX_BATCH_NAME_CHARS);
+
+export const InboxArrangeFollowUpsInputSchema = InboxPageIdsInputSchema.extend({
+  destination: z.discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("inbox") }),
+    z.strictObject({ kind: z.literal("follow_ups") }),
+    z.strictObject({ kind: z.literal("batch"), batchId: id }),
+    z.strictObject({ kind: z.literal("new_batch"), batchId: id, name: InboxBatchNameSchema }),
+    z.strictObject({ kind: z.literal("ungrouped") }),
+  ]),
+}) satisfies z.ZodType<InboxArrangeFollowUpsInput>;
+
+export const InboxRenameBatchInputSchema = z.strictObject({
+  batchId: id,
+  name: InboxBatchNameSchema,
+}) satisfies z.ZodType<InboxRenameBatchInput>;
+
 export const InboxSetSnoozeInputSchema = InboxPageIdsInputSchema.extend({
   until: InboxSnoozedUntilSchema,
 });
@@ -371,7 +391,7 @@ export const InboxSetSnoozeInputSchema = InboxPageIdsInputSchema.extend({
 export const InboxSuggestionRequestInputSchema = z
   .object({
     requestId: id,
-    mode: z.enum(["auto", "grouped", "refine"]),
+    mode: z.enum(["auto", "grouped", "refine", "batch"]),
     pageIds: pageIds(MAX_INBOX_DISPATCH_PAGES),
     basis,
     proposalId: id.nullable().optional(),

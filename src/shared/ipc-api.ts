@@ -1192,6 +1192,14 @@ export interface IpcApi
     args: [input: import("./inbox").InboxSetImportantInput];
     result: CoreLocalCommitResult<void>;
   };
+  "inbox:arrange-follow-ups": {
+    args: [input: import("./inbox").InboxArrangeFollowUpsInput];
+    result: CoreLocalCommitResult<void>;
+  };
+  "inbox:rename-batch": {
+    args: [input: import("./inbox").InboxRenameBatchInput];
+    result: CoreLocalCommitResult<void>;
+  };
   "inbox:request-tidy": {
     args: [input: import("./inbox").InboxTidyInput];
     result: CoreLocalCommitResult<import("./inbox").InboxTidyResult>;

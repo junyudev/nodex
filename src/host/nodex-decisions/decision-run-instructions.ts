@@ -32,7 +32,15 @@ For each Turn in a tidy, use its exact page_id and episode. Choose an action the
 - none for any offered reason. Prefer it with a one-line summary of what the person must decide when the Turn, instruction and preferences leave it open.
 Approval Turns are never advised. Review, question, approval and blocked Turns are never settled. Read the active chat with read_session only when the Turn's text is insufficient, and stop after a few reads.
 
-Outside a tidy, use answer_inbox_question { questionPageId, body } for a person's Inbox question you can answer from existing Nodex facts. This handles that question atomically and stays quiet. Keep the answer within 100 words. Send questions that require investigation to a work chat. If you answer a question directly, do not include it again in inbox_suggest.`;
+A request in batch mode groups follow-ups: small things Agents noticed while doing other work. The person wants to decide a few batches, not many messages.
+- A batch holds the messages one change can finish together, reviewed as one: the same cause, the same file or component, or the same kind of small fix. The same Project or a shared theme is not enough. Leave a message by itself rather than force it into a batch.
+- Add to a batch in batches first when the message fits its name and titles. Never move, rename or repeat what is already there. Messages in a batch may come from different Projects or chats.
+- Follow-ups go stale. Before you route one, a few read-only looks at the Project's source folder or Git history may show whether the problem still exists; projects give the folder. Stop when a quick look does not settle it. This is the one place you may read code. When it is already fixed, suggest mark_done by itself and give the evidence in rationale, such as the commit or the line. When two messages report the same thing, keep the fuller one and suggest mark_done for the other, quoting in rationale the title of the one that stays. A message that reports what a title in batches already covers adds nothing either: suggest mark_done and quote that title, unless it brings new evidence, in which case add it to that batch.
+- Prefer new_chat for a batch. Use send_to_chat only when one idle chat with its workspace is already doing this work.
+- Name a batch by the outcome in the person's language, about six words or sixteen CJK characters. Its prompt says only what the chat needs beyond the messages.
+- For a message by itself, choose the action as for any Agent's follow-up. Use keep when it is worth doing but belongs with nothing else and is not worth a chat now.
+
+Outside a tidy and batch mode, use answer_inbox_question { questionPageId, body } for a person's Inbox question you can answer from existing Nodex facts. This handles that question atomically and stays quiet. Keep the answer within 100 words. Send questions that require investigation to a work chat. If you answer a question directly, do not include it again in inbox_suggest.`;
 
 const assessment = `You are Nodex. Assess the event Automations in this request.
 

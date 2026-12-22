@@ -149,8 +149,8 @@ export const makeWithCapture = (
           if (!parsed.success) return parsed.result;
           const args = parsed.data;
           const request = yield* inbox.suggestionRequest(decision.request_id);
-          if (request?.mode === "tidy")
-            return toolFailure("invalid_suggestion", "Use inbox_suggest for a tidy request.");
+          if (request?.mode === "tidy" || request?.mode === "batch")
+            return toolFailure("invalid_suggestion", "Use inbox_suggest for this request.");
           if (request) {
             if (
               request.generation !== decision.generation ||
@@ -294,6 +294,23 @@ export const makeWithCapture = (
                 summary: suggestion.summary,
                 rationale: suggestion.rationale,
                 explicit_request: suggestion.explicitRequest,
+              })),
+              batches: validated.success.batches.map((batch, index) => ({
+                batch_id:
+                  batch.batchId ??
+                  deriveSessionDispatchIdentity(
+                    operation.operationId,
+                    `inbox-batch-${index}`,
+                    operation.acceptedAtMs,
+                  ),
+                page_ids: [...batch.pageIds],
+                create: batch.create
+                  ? {
+                      name: batch.create.name,
+                      action: inboxDispatchActionToCore(batch.create.action),
+                      rationale: batch.create.rationale,
+                    }
+                  : null,
               })),
               turn_advice: validated.success.turnAdvice.map((advice) => ({
                 ...advice,

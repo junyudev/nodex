@@ -516,6 +516,8 @@ type CoreLocalCommitCommandEndpointPolicy =
   | "inbox:return"
   | "inbox:set-kind"
   | "inbox:set-important"
+  | "inbox:arrange-follow-ups"
+  | "inbox:rename-batch"
   | "inbox:request-tidy"
   | "inbox:decide-turn"
   | "inbox:request-suggestion"

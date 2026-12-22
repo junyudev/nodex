@@ -31,10 +31,14 @@ export type InboxProposalState =
   | "completed"
   | "failed";
 /**
- * `inbox` holds what still needs the user; `processed` holds the messages already handled, which
- * the phone lists on request. The desktop shows handled messages in Activity instead.
+ * `inbox` holds what still needs the user; `follow_ups` what Agents noticed while they did other
+ * work; `processed` the messages already handled, which the phone lists on request. The desktop
+ * shows handled messages in Activity instead.
  */
-export type InboxWindowFilter = "inbox" | "processed" | "snoozed";
+export type InboxWindowFilter = "inbox" | "follow_ups" | "processed" | "snoozed";
+
+/** Where a waiting row shows: among what the person asked for, or beside it. */
+export type InboxPlace = components["schemas"]["InboxPlace"];
 
 /**
  * Which Inbox owns a message's decision: the Library Inbox, for thoughts whose Project is not
@@ -284,6 +288,8 @@ export interface InboxProposal {
   readonly origin: InboxProposalOrigin;
   readonly state: InboxProposalState;
   readonly pageIds: readonly string[];
+  /** The batch of follow-ups this start delivers. */
+  readonly batchId?: string | null;
   /** For a new chat with no Agent choice, the group's assignment or confirmed selection. */
   readonly assignedAgent?: AgentSelection | null;
   /** Each member's content as it is now, which a confirmation fences. */
@@ -331,6 +337,55 @@ export interface InboxPageStatus {
 export const inboxRowKey = (item: Pick<InboxItem, "rowKind" | "pageId">): string =>
   `${item.rowKind}:${item.pageId}`;
 
+/**
+ * Follow-ups one change can finish together. A batch is an arrangement, not a container: each
+ * member stays its own Page, and one that is decided on its own simply leaves.
+ */
+export interface InboxBatch {
+  readonly batchId: string;
+  readonly name: string;
+  /** `agent` when Nodex grouped it; `user` when a person made it. */
+  readonly origin: "agent" | "user";
+  /** The chat a start would use, unless the person picks another. */
+  readonly action: InboxBatchAction;
+  readonly rationale: string | null;
+  readonly producedBy: string | null;
+  readonly targetProjectName: string | null;
+  /** The chat a `send_to_chat` action continues. */
+  readonly chat: InboxChat | null;
+  /** What a start would deliver now, from every Project; messages set aside are left out. */
+  readonly members: readonly InboxPageBasis[];
+}
+
+export type InboxBatchAction = Extract<
+  InboxDispatchAction,
+  { type: "new_chat" } | { type: "send_to_chat" }
+>;
+
+export const MAX_INBOX_BATCH_PAGES = 16;
+export const MAX_INBOX_BATCH_NAME_CHARS = 80;
+
+/** Where the person puts follow-ups. Nodex adds to batches and never moves what a person placed. */
+export type InboxFollowUpDestination =
+  /** Decide these one by one, beside the person's own messages. */
+  | { readonly kind: "inbox" }
+  /** Back from the Inbox. */
+  | { readonly kind: "follow_ups" }
+  | { readonly kind: "batch"; readonly batchId: string }
+  /** The caller names the new batch's id, so an uncertain response can be retried. */
+  | { readonly kind: "new_batch"; readonly batchId: string; readonly name: string }
+  /** In no batch; automatic grouping leaves it alone from now on. */
+  | { readonly kind: "ungrouped" };
+
+export interface InboxArrangeFollowUpsInput extends InboxPageIdsInput {
+  readonly destination: InboxFollowUpDestination;
+}
+
+export interface InboxRenameBatchInput {
+  readonly batchId: string;
+  readonly name: string;
+}
+
 export interface InboxSnooze {
   readonly setAt: string;
   readonly until: string;
@@ -358,6 +413,11 @@ export interface InboxItem {
   readonly kind: InboxEntryKind | null;
   /** Marked by the user, so the message stays in view while it waits. */
   readonly important: boolean;
+  readonly place: InboxPlace;
+  /** A follow-up the person moved into the Inbox, which can go back. */
+  readonly movedToInbox: boolean;
+  /** The batch this follow-up waits in. */
+  readonly batch: InboxBatch | null;
   readonly waiting: boolean;
   readonly suggestionState: InboxSuggestionState;
   readonly suggestionError: string | null;
@@ -436,6 +496,8 @@ export interface InboxSummary {
   readonly entryCount: number;
   /** Messages still in the Inbox; the goal is zero. */
   readonly inboxCount: number;
+  /** What Agents noticed that still waits, outside the Inbox and its badge. */
+  readonly followUpsCount: number;
   readonly needsDecisionCount: number;
   readonly pendingSuggestionCount: number;
   readonly dispatchingCount: number;
@@ -483,7 +545,7 @@ export interface InboxWindowInput {
 
 /** A desktop Inbox reads only what still needs the user; what was handled is in Activity. */
 export type InboxStreamInput = Omit<InboxWindowInput, "filter"> & {
-  readonly filter?: "inbox" | "snoozed";
+  readonly filter?: "inbox" | "follow_ups" | "snoozed";
 };
 
 export interface InboxReplyDestination {
@@ -590,7 +652,8 @@ export interface InboxUndoInput {
 
 export interface InboxSuggestionRequestInput {
   readonly requestId: string;
-  readonly mode: "auto" | "grouped" | "refine";
+  /** `batch` asks Nodex to group ungrouped follow-ups; the others ask how to handle messages. */
+  readonly mode: "auto" | "grouped" | "refine" | "batch";
   readonly pageIds: readonly string[];
   readonly basis: readonly InboxPageBasis[];
   readonly proposalId?: string | null;
@@ -957,10 +1020,11 @@ export const INBOX_SUGGESTION_MODES: readonly InboxSuggestionMode[] = [
 /** A kind of decision the reader lets Nodex make without asking. */
 export type InboxAutoHandle = components["schemas"]["InboxAutoHandle"];
 
-/** In the order Settings lists them. Accepting and starting work always wait for the person. */
+/** In the order Settings lists them. Accepting work always waits for the person. */
 export const INBOX_AUTO_HANDLES = [
   "start_my_requests",
   "return_follow_ups",
+  "start_batches",
   "file_messages",
   "answer_chats",
 ] as const satisfies readonly InboxAutoHandle[];

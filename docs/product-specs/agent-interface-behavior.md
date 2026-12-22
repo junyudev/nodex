@@ -416,9 +416,11 @@ producer. Fresh Native delivery revalidates the Core binding and captured physic
 producer mutations. An interrupted draft launch resumes its original staged message, model and
 mode through the launch owner, without reconstructing them from current defaults.
 
-`send_to_inbox` leaves a self-contained message in the user's Inbox for work outside the
-caller's task, such as a follow-up, an idea, or a question for later. The required title
-is the message's headline. The Inbox shows the headline and the first three lines of
+`send_to_inbox` leaves a self-contained message for the user about work outside the
+caller's task, such as a follow-up, an idea, or a question for later. It waits in
+[Follow-ups](./inbox-behavior.md#follow-ups), beside the Inbox, or in the Inbox when an
+Automation started the calling chat. The required title
+is the message's headline. Follow-ups shows the headline and the first three lines of
 the body, so Nodex guidance asks the Agent to open with the point and write in the user's
 language. The whole body becomes the body of an Inbox Page. Core records the caller's
 chat and Project from its verified execution source. A proven Run can send at most five
@@ -435,15 +437,19 @@ The backing Page retains full Profile content access, including for planning, ch
 and background Agents. See [Inbox Behavior](./inbox-behavior.md).
 
 `inbox_read` shows the Inbox of the Member the Agent acts for. Choose `scope` as
-`all`, `library`, or a Project ID, and `view` as `inbox` or `snoozed`.
+`all`, `library`, or a Project ID, and `view` as `inbox`, `follow_ups` or `snoozed`.
 The window defaults to all Inboxes and caps `limit` at 50. Reuse `nextCursor`
 with the same scope and view. Rows carry the current message proposal and its
-revision, or the Turn episode, available question options and any advice.
+revision, or the Turn episode, available question options and any advice. A follow-up in a
+batch carries the batch's ID, name, members and advised start.
 
 `inbox_decide` applies up to 16 decisions for that Member, with one result per
 item in input order. Message decisions can confirm a proposal, dispatch to a
 new, existing or forked chat, file to Todo, Notes or a Project, mark Done,
-snooze or wake. Turn decisions can reply or answer, accept, start, snooze, settle
+snooze or wake. Follow-up decisions add one to a batch (`batch`), start a batch with others
+(`new_batch`), take one out (`ungroup`), move one to the Inbox or back (`to_inbox`,
+`to_follow_ups`), or start the message's whole batch in one chat (`start_batch`), by default the
+one the batch advises. Turn decisions can reply or answer, accept, start, snooze, settle
 a reply or failed Turn's chat, or confirm advice. Use the observed proposal ID and revision for a proposal.
 Use the observed episode for a Turn and its advice ID when confirming advice.
 An `idempotencyKey` with identical input replays committed items.

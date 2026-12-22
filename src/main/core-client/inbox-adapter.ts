@@ -8,6 +8,8 @@ import type {
   ActivityWindow,
   InboxChat,
   InboxAgentChoice,
+  InboxArrangeFollowUpsInput,
+  InboxBatch,
   InboxCounts,
   InboxDecisionResult,
   InboxDispatchAction,
@@ -43,6 +45,7 @@ type CoreInboxChatAgent = Schemas["ProjectWorkspaceInboxChatAgent"];
 type CoreInboxSource = Schemas["ProjectWorkspaceInboxSource"];
 type CoreInboxLocation = Schemas["ProjectWorkspaceInboxLocation"];
 type CoreInboxChat = Schemas["ProjectWorkspaceInboxChat"];
+type CoreInboxBatch = Schemas["InboxBatch"];
 type CoreInboxSummary = Schemas["ProjectWorkspaceInboxSummary"];
 type CoreInboxCounts = Schemas["ProjectWorkspaceInboxCounts"];
 export type CoreInboxScope = Schemas["ProjectWorkspaceInboxScope"];
@@ -348,6 +351,7 @@ const proposalFromCore = (proposal: CoreInboxProposal): InboxProposal => ({
   origin: proposal.origin,
   state: proposal.state,
   pageIds: [...proposal.page_ids],
+  batchId: proposal.batch_id ?? null,
   assignedAgent: proposal.assigned_agent ?? null,
   basis: proposal.basis.map(inboxPageBasisFromCore),
   outdated: proposal.outdated,
@@ -365,6 +369,39 @@ const proposalFromCore = (proposal: CoreInboxProposal): InboxProposal => ({
   createdAt: proposal.created_at,
   updatedAt: proposal.updated_at,
 });
+
+const batchFromCore = (batch: CoreInboxBatch): InboxBatch => {
+  const action = inboxDispatchActionFromCore(batch.action);
+  if (action.type !== "new_chat" && action.type !== "send_to_chat")
+    throw new Error("A batch starts a chat or continues one");
+  return {
+    batchId: batch.batch_id,
+    name: batch.name,
+    origin: batch.origin,
+    action,
+    rationale: batch.rationale ?? null,
+    producedBy: batch.produced_by ?? null,
+    targetProjectName: batch.target_project_name ?? null,
+    chat: batch.chat ? inboxChatFromCore(batch.chat) : null,
+    members: batch.members.map(inboxPageBasisFromCore),
+  };
+};
+
+export const inboxArrangeFollowUpsToCore = (
+  input: InboxArrangeFollowUpsInput,
+): Extract<Schemas["ProjectWorkspaceIntent"], { kind: "arrange_inbox_follow_ups" }> => {
+  const { destination } = input;
+  return {
+    kind: "arrange_inbox_follow_ups",
+    page_ids: [...input.pageIds],
+    destination:
+      destination.kind === "batch"
+        ? { kind: "batch", batch_id: destination.batchId }
+        : destination.kind === "new_batch"
+          ? { kind: "new_batch", batch_id: destination.batchId, name: destination.name }
+          : { kind: destination.kind },
+  };
+};
 
 function projectAutomationInboxSummary(text: string): string {
   const reply = parseAutomationHeartbeatReply(text);
@@ -396,6 +433,9 @@ export const inboxItemFromCore = (item: CoreInboxItem): InboxItem => ({
   replyToPageId: item.reply_to_page_id ?? null,
   kind: item.kind ?? null,
   important: item.important,
+  place: item.place,
+  movedToInbox: item.moved_to_inbox,
+  batch: item.batch ? batchFromCore(item.batch) : null,
   waiting: item.waiting,
   suggestionState: item.suggestion_state,
   suggestionError: item.suggestion_error ?? null,
@@ -458,6 +498,7 @@ export const inboxSummaryFromCore = (
   viewId: summary.view_id ?? null,
   entryCount: summary.entry_count,
   inboxCount: summary.inbox_count,
+  followUpsCount: summary.follow_ups_count,
   snoozedCount: summary.snoozed_count,
   needsDecisionCount: summary.needs_decision_count,
   pendingSuggestionCount: summary.pending_suggestion_count,

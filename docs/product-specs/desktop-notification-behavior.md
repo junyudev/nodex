@@ -20,7 +20,7 @@ Nodex has these task notification families:
 
 - `nodex`: one current local-Member Page Turn episode. Question, approval, review,
   blocked, failed and reply episodes notify by rule. Stalled and ready-to-start
-  Turns and Inbox answers stay quiet. A durable Member/Page/episode intent is
+  Turns, Inbox answers and [follow-ups](inbox-behavior.md#follow-ups) stay quiet. A durable Member/Page/episode intent is
   claimed once while current. Clicking opens its Inbox row, or the Page after
   the row leaves. The same Turn reaches that Member's phones while they are away.
 - `turn-complete`: a local-host top-level task turn reached `completed`,

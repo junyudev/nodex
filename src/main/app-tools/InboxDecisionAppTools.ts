@@ -4,11 +4,16 @@ import { InboxApplication } from "../../host/inbox-application/InboxApplication"
 import {
   isSettleableTurnReason,
   type InboxDispatchAction,
+  type InboxFollowUpDestination,
   type InboxTurnDecision,
 } from "../../shared/inbox";
 import type { InboxDecisionItem } from "../../shared/nodex-app-tools/inbox-schema";
 import { CoreResponseError } from "../core-client/core-response-error";
-import { inboxDecisionFromCore } from "../core-client/inbox-adapter";
+import {
+  inboxDecisionFromCore,
+  inboxDispatchActionFromCore,
+  inboxPageBasisFromCore,
+} from "../core-client/inbox-adapter";
 import { CoreModules } from "../core-runtime/CoreModules";
 import { createStableOperationId } from "../core-runtime/operation-identity";
 import { deriveSessionDispatchIdentity } from "./session-dispatch-identity";
@@ -62,6 +67,17 @@ export const inboxRowForAgent = (row: InboxRow) => {
     source: row.source,
     projectId: row.scope.kind === "project" ? row.scope.project_id : null,
     important: row.important,
+    place: row.place,
+    batch: row.batch
+      ? {
+          batchId: row.batch.batch_id,
+          name: row.batch.name,
+          pageIds: row.batch.members.map(({ page_id }) => page_id),
+          action: row.batch.action.type,
+          projectId: "project_id" in row.batch.action ? row.batch.action.project_id : null,
+          sessionId: "session_id" in row.batch.action ? row.batch.action.session_id : null,
+        }
+      : null,
     snoozedUntil: row.snooze?.until ?? null,
     suggestionState: row.suggestion_state,
     suggestionError: row.suggestion_error ? excerpt(row.suggestion_error, 350) : null,
@@ -224,6 +240,21 @@ export const makeInboxDecisions = Effect.gen(function* () {
         episode: null,
       })).apply;
 
+    const destination = followUpDestination(decision, () =>
+      deriveSessionDispatchIdentity(operationId, "inbox-batch", issuedAt),
+    );
+    if (destination)
+      return (yield* inbox.arrangeFollowUps(
+        {
+          pageIds:
+            decision.type === "new_batch"
+              ? [...new Set([pageId, ...decision.withPageIds])]
+              : pageIds,
+          destination,
+        },
+        operationId,
+      )).apply;
+
     const identity = {
       operationId,
       sessionId: deriveSessionDispatchIdentity(operationId, "inbox-session", issuedAt),
@@ -257,8 +288,15 @@ export const makeInboxDecisions = Effect.gen(function* () {
       }
     }
 
+    const batch = decision.type === "start_batch" ? item.batch : null;
+    if (decision.type === "start_batch" && !batch?.members.length)
+      return yield* Effect.fail(
+        new InboxDecisionError("invalid_decision", "This message is not in a batch."),
+      );
     const projectId = item.scope.kind === "project" ? item.scope.project_id : null;
-    const action = directAction(decision, projectId);
+    const action = batch
+      ? batchAction(decision, inboxDispatchActionFromCore(batch.action))
+      : directAction(decision, projectId);
     if (!action)
       return yield* Effect.fail(
         new InboxDecisionError("invalid_decision", "This decision does not apply to a message."),
@@ -267,9 +305,11 @@ export const makeInboxDecisions = Effect.gen(function* () {
       {
         kind: "direct",
         storeEpoch,
-        pageIds,
+        pageIds: batch ? batch.members.map(({ page_id }) => page_id) : pageIds,
         action,
-        basis: [{ pageId, contentHash: item.basis.content_hash }],
+        basis: batch
+          ? batch.members.map(inboxPageBasisFromCore)
+          : [{ pageId, contentHash: item.basis.content_hash }],
       },
       identity,
     );
@@ -338,6 +378,46 @@ const decisionResult = (
   ...inboxDecisionFromCore(outcome),
   ...(replay ? { replay: true } : {}),
 });
+
+function followUpDestination(
+  decision: InboxDecisionItem["decision"],
+  batchId: () => string,
+): InboxFollowUpDestination | null {
+  switch (decision.type) {
+    case "to_inbox":
+      return { kind: "inbox" };
+    case "to_follow_ups":
+      return { kind: "follow_ups" };
+    case "ungroup":
+      return { kind: "ungrouped" };
+    case "batch":
+      return { kind: "batch", batchId: decision.batchId };
+    case "new_batch":
+      return { kind: "new_batch", batchId: batchId(), name: decision.name };
+    default:
+      return null;
+  }
+}
+
+/** The batch's own advice, with what the caller changed. */
+function batchAction(
+  decision: InboxDecisionItem["decision"],
+  advised: InboxDispatchAction,
+): InboxDispatchAction | null {
+  if (decision.type !== "start_batch" || !("prompt" in advised)) return null;
+  const prompt = decision.prompt ?? advised.prompt;
+  if (decision.sessionId)
+    return { type: "send_to_chat", sessionId: decision.sessionId, prompt, additions: [] };
+  if (decision.projectId !== undefined)
+    return {
+      type: "new_chat",
+      projectId: decision.projectId,
+      prompt,
+      agent: advised.type === "new_chat" ? advised.agent : null,
+      additions: [],
+    };
+  return { ...advised, prompt };
+}
 
 function directAction(
   decision: InboxDecisionItem["decision"],

@@ -8,8 +8,10 @@ const MAX_ROUTING_NOTE_WORDS = 30;
 import {
   MAX_INBOX_ADDITION_CHARS,
   MAX_INBOX_ADDITIONS,
+  MAX_INBOX_BATCH_PAGES,
   isSettleableTurnReason,
   type InboxAgentChoice,
+  type InboxBatchAction,
   type InboxDispatchAction,
   type InboxEntryKind,
   type InboxTurnAdviceAction,
@@ -65,8 +67,8 @@ export const inboxRoutingDeadline = (
   delivery.run_started_at_ms == null
     ? delivery.handed_over_at_ms + INBOX_ROUTING_HANDOVER_CAP_MS + (delivery.paused_ms ?? 0)
     : delivery.run_started_at_ms + INBOX_ROUTING_DEADLINE_MS + (delivery.paused_ms ?? 0);
-export const INBOX_PROMPT_VERSION = "inbox-routing-v18";
-export const INBOX_SCHEMA_VERSION = "inbox-routing-v13";
+export const INBOX_PROMPT_VERSION = "inbox-routing-v19";
+export const INBOX_SCHEMA_VERSION = "inbox-routing-v14";
 const MAX_PROMPT_CHARS = 2_000;
 const MAX_SUMMARY_CHARS = 200;
 const MAX_RATIONALE_CHARS = 600;
@@ -100,6 +102,26 @@ export interface InboxSuggestionAgents {
     readonly effort: string | null;
   } | null;
 }
+
+/** Follow-ups are grouped or finished; when to come back to one is the person's own decision. */
+const allowedInboxActions = (
+  context: CoreInboxDispatchContext,
+  request: InboxSuggestionRequestIdentity,
+): readonly InboxDispatchAction["type"][] => [
+  "keep",
+  "mark_done",
+  "save_to_notes",
+  "new_chat",
+  "send_to_chat",
+  "fork_chat",
+  ...(context.scope.kind === "project" ? [] : (["move_to_project"] as const)),
+  ...(request.mode === "batch" ? [] : (["snooze", "plan"] as const)),
+];
+
+const BATCH_CONTRACT = `These messages are follow-ups Agents left while doing other work. Put every message in exactly one entry of batches or in suggestions by itself; suggestions may be [].
+batches: {batch_id,page_ids} adds messages to a supplied batch, at most its room. {name,page_ids,action,project_id,session_id,prompt,chat_instance_id,chat_model,chat_effort,rationale} creates one from 2 to ${MAX_INBOX_BATCH_PAGES} messages. action is new_chat (project_id, nullable; optional offered chat Agent) or send_to_chat (session_id); the unused target and Agent fields are null. name is at most 80 characters. rationale says in one sentence why one change can finish them together. A batch carries no additions, skills or explicit_request.
+In suggestions each message stands alone: one page_id, explicit_request false. A message whose scope is a Project stays in that Project.
+`;
 
 /** JSON data cannot escape a fabricated XML message wrapper; the prompt is not a permissions boundary. */
 export const renderInboxRoutingRequest = (input: {
@@ -164,29 +186,7 @@ export const renderInboxRoutingRequest = (input: {
       current_time: now.toISOString(),
       current_local_time: now.toLocaleString(undefined, { dateStyle: "full", timeStyle: "long" }),
       time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-      allowed_actions:
-        context.scope.kind === "project"
-          ? [
-              "keep",
-              "mark_done",
-              "save_to_notes",
-              "snooze",
-              "new_chat",
-              "send_to_chat",
-              "fork_chat",
-              "plan",
-            ]
-          : [
-              "keep",
-              "mark_done",
-              "save_to_notes",
-              "snooze",
-              "new_chat",
-              "send_to_chat",
-              "fork_chat",
-              "move_to_project",
-              "plan",
-            ],
+      allowed_actions: allowedInboxActions(context, request),
       budgets: {
         prompt: MAX_PROMPT_CHARS,
         summary: MAX_SUMMARY_CHARS,
@@ -217,6 +217,7 @@ export const renderInboxRoutingRequest = (input: {
           })),
         }
       : {}),
+    ...(request.mode === "batch" ? { batches: context.batches ?? [] } : {}),
     preferences: input.instructions,
     ...(agents ? { agents: agents.candidates, default_chat_agent: agents.defaultChat } : {}),
     projects: context.projects.map((project) => ({
@@ -237,8 +238,8 @@ export const renderInboxRoutingRequest = (input: {
     skill_offers: input.skillOffers ?? [],
   };
   const prompt = (routingData: typeof data) => `Routing request
-Submit with inbox_suggest; echo request_id and generation exactly. Cover all messages exactly once in suggestions, using only the supplied actions and target IDs. grouped/refine requires one action; a correction revises only its supplied proposal and members.
-${request.mode === "tidy" ? "Include turn_advice with every Turn exactly once, using its episode. Use [] for suggestions or turn_advice if that set has no members. Set body only for reply (at most 4000 characters) and snoozed_until only for snooze (a future ISO instant with offset). Set unused fields to null. Every Turn needs a short summary; rationale may be null.\n" : ""}save_to_notes: use for notes, references and fragments that ask for no work. Set parent_page_id to a fitting Page in notes_outline or null for the Inbox’s Notes page. Never create sections. Use null Project, chat and prompt fields and explicit_request false. keep means Add to Todo: hold work without a time, with null targets/prompt. mark_done: no targets or prompt, explicit_request false. snooze: null targets/prompt, explicit_request false, and required snoozed_until as a future offset-bearing ISO 8601 instant. Propose snooze only when the message says to wait until a resolvable time. Use keep with kind todo for someday or when no time can be resolved. Use the request clock and time zone to resolve relative dates. new_chat: project_id (nullable in Library) and prompt; send_to_chat: session_id and prompt; fork_chat: the origin session_id, prompt, and optional new_worktree (true when the origin has Git, false for the same directory, null to choose at delivery). Forks use the source Agent and always have explicit_request false. move_to_project: only project_id. Only new_chat sets chat_instance_id/chat_model/chat_effort, using an offered choice; otherwise these are null. Only chat actions have additions; otherwise []. explicit_request is a required boolean on every suggestion. plan: null targets/prompt/chat fields, no additions, explicit_request false, and steps [{key,project_id,title,body,agent:{instance_id,model,effort}|null,blocked_by:[key]}]. Plans have 2–8 unique step keys, only eligible Projects (a Project Inbox stays in its Project), offered Agent choices or null, and acyclic prerequisites naming other steps. Step titles are at most 120 characters and bodies at most 4000. Only plans carry steps. Plans always wait for the user.
+Submit with inbox_suggest; echo request_id and generation exactly. Cover all messages exactly once in ${request.mode === "batch" ? "batches or suggestions" : "suggestions"}, using only the supplied actions and target IDs. grouped/refine requires one action; a correction revises only its supplied proposal and members.
+${request.mode === "tidy" ? "Include turn_advice with every Turn exactly once, using its episode. Use [] for suggestions or turn_advice if that set has no members. Set body only for reply (at most 4000 characters) and snoozed_until only for snooze (a future ISO instant with offset). Set unused fields to null. Every Turn needs a short summary; rationale may be null.\n" : ""}${request.mode === "batch" ? BATCH_CONTRACT : ""}save_to_notes: use for notes, references and fragments that ask for no work. Set parent_page_id to a fitting Page in notes_outline or null for the Inbox’s Notes page. Never create sections. Use null Project, chat and prompt fields and explicit_request false. keep means Add to Todo: hold work without a time, with null targets/prompt. mark_done: no targets or prompt, explicit_request false. snooze: null targets/prompt, explicit_request false, and required snoozed_until as a future offset-bearing ISO 8601 instant. Propose snooze only when the message says to wait until a resolvable time. Use keep with kind todo for someday or when no time can be resolved. Use the request clock and time zone to resolve relative dates. new_chat: project_id (nullable in Library) and prompt; send_to_chat: session_id and prompt; fork_chat: the origin session_id, prompt, and optional new_worktree (true when the origin has Git, false for the same directory, null to choose at delivery). Forks use the source Agent and always have explicit_request false. move_to_project: only project_id. Only new_chat sets chat_instance_id/chat_model/chat_effort, using an offered choice; otherwise these are null. Only chat actions have additions; otherwise []. explicit_request is a required boolean on every suggestion. plan: null targets/prompt/chat fields, no additions, explicit_request false, and steps [{key,project_id,title,body,agent:{instance_id,model,effort}|null,blocked_by:[key]}]. Plans have 2–8 unique step keys, only eligible Projects (a Project Inbox stays in its Project), offered Agent choices or null, and acyclic prerequisites naming other steps. Step titles are at most 120 characters and bodies at most 4000. Only plans carry steps. Plans always wait for the user.
 ${messages.some((message) => message.assigned_agent) ? "A message’s assigned_agent shows who does its work (Agent · model · effort). You still choose where the work goes. If any member is assigned, leave chat_instance_id, chat_model and chat_effort null for a new chat and leave every plan step agent null. For new-chat skills, use the newest assigned member’s instance_id.\n" : ""}${agents === null ? "No Agent choices are offered for this request. chat_instance_id, chat_model and chat_effort must all be null, including for new_chat; every plan step agent must also be null. Choices from earlier requests or list_agent_models do not apply.\n" : ""}Each chat prompt is a routing note of at most 30 words, since the chat receives the messages unchanged. For explicit_request true, use no additions or skills.
 For other chat actions, propose at most three useful skills as {name,reason}. Match an exact name in skill_offers for that project_id and chat_instance_id (null uses the Inbox default when no member is assigned), or for that session_id. Keep dollar invocations from the user in the prompt; for explicit requests the unchanged original carries them. Never repeat them as optional skills. Put all skill advice in skills, never as dollar or slash invocations in prompt or additions. Use [] for other actions or when no skill fits.
 Budgets: at most 16 suggestions/titles/members; prompt 2000, summary 200, rationale 600, provisional message title 80 characters; at most 12 additions of 600 characters. summary is nonempty; rationale may be null. Titles name only provisional messages. The whole response is at most 48 KiB.
@@ -261,8 +262,19 @@ export interface ValidatedInboxSuggestion {
   readonly summary: string;
   readonly rationale: string | null;
 }
+/** Messages one change can finish together: added to a batch that exists, or a new one. */
+export interface ValidatedInboxBatch {
+  readonly batchId: string | null;
+  readonly pageIds: readonly string[];
+  readonly create: {
+    readonly name: string;
+    readonly action: InboxBatchAction;
+    readonly rationale: string;
+  } | null;
+}
 export interface InboxSuggestionValidation {
   readonly suggestions: readonly ValidatedInboxSuggestion[];
+  readonly batches: readonly ValidatedInboxBatch[];
   readonly titles: ReadonlyMap<string, string>;
   readonly turnAdvice: readonly Omit<
     components["schemas"]["InboxSettledTurnAdvice"],
@@ -308,21 +320,32 @@ export const validateInboxSuggestions = (
     reject("request identity changed");
   if (request.mode !== "tidy") {
     if (output.turn_advice !== undefined) reject("Turn advice is only available in a tidy");
-    if (!output.suggestions.length) reject("missing suggestions");
+    if (!output.suggestions.length && !output.batches?.length) reject("missing suggestions");
   }
+  if (request.mode !== "batch" && output.batches !== undefined)
+    reject("batches are only available when grouping follow-ups");
   if (request.mode === "tidy" && output.turn_advice === undefined)
     reject("a tidy needs turn_advice");
   if ((request.mode === "grouped" || request.mode === "refine") && output.suggestions.length !== 1)
     reject("a selected group needs one decision");
   const entriesById = new Map(entries.map((entry) => [entry.page_id, entry]));
   const projectIds = new Set(context.projects.map((project) => project.project_id));
-  const projectId = context.scope.kind === "project" ? context.scope.project_id : null;
-  const sessionIds = new Set(
-    context.sessions
-      .filter((session) => projectId === null || session.project_id === projectId)
-      .map((session) => session.session_id),
+  const sessionProjects = new Map(
+    context.sessions.map((session) => [session.session_id, session.project_id ?? null]),
   );
+  const allowed = new Set(allowedInboxActions(context, request));
   const claimed = new Set<string>();
+  const claim = (id: string) => {
+    if (!entriesById.has(id) || claimed.has(id)) reject("unknown or duplicate member");
+    claimed.add(id);
+  };
+  const routingNote = (prompt: string | undefined) => {
+    const count = countWords(prompt ?? "");
+    if (count > MAX_ROUTING_NOTE_WORDS)
+      reject(
+        `the prompt is a ${count}-word routing note; use at most ${MAX_ROUTING_NOTE_WORDS} words and never restate the messages, which the chat receives unchanged`,
+      );
+  };
   const suggestions: ValidatedInboxSuggestion[] = [];
   const offered = (instanceId: string, model: string | null, effort: string | null) => {
     const agent: InboxAgentChoice = {
@@ -336,21 +359,21 @@ export const validateInboxSuggestions = (
     return agent;
   };
   for (const raw of output.suggestions) {
-    for (const id of raw.page_ids) {
-      if (!entriesById.has(id) || claimed.has(id)) reject("unknown or duplicate member");
-      claimed.add(id);
-    }
+    raw.page_ids.forEach(claim);
+    if (!allowed.has(raw.action)) reject(`${raw.action} is not an allowed action`);
+    if (request.mode === "batch" && (raw.page_ids.length !== 1 || raw.explicit_request))
+      reject("a follow-up outside a batch is one message with explicit_request false");
+    // A grouping run crosses Projects, so each message's own Inbox limits where it goes.
+    const scope =
+      request.mode === "batch" ? entriesById.get(raw.page_ids[0]!)!.scope : context.scope;
+    const projectId = scope.kind === "project" ? scope.project_id : null;
     if (!raw.summary.trim()) reject("missing summary");
     const prompt = raw.prompt?.trim();
     // The chat receives the messages themselves beneath the prompt, so a prompt only routes them.
     const chat =
       raw.action === "new_chat" || raw.action === "send_to_chat" || raw.action === "fork_chat";
     if (chat) {
-      const count = countWords(prompt ?? "");
-      if (count > MAX_ROUTING_NOTE_WORDS)
-        reject(
-          `the prompt is a ${count}-word routing note; use at most ${MAX_ROUTING_NOTE_WORDS} words and never restate the messages, which the chat receives unchanged`,
-        );
+      routingNote(prompt);
       if (raw.explicit_request && raw.additions.length > 0)
         reject(`an explicit request has ${raw.additions.length} additions; use none`);
     }
@@ -539,7 +562,9 @@ export const validateInboxSuggestions = (
           !prompt ||
           raw.project_id !== null ||
           raw.session_id === null ||
-          (!sessionIds.has(raw.session_id) && !eligibleOrigin)
+          (!eligibleOrigin &&
+            (!sessionProjects.has(raw.session_id) ||
+              (projectId !== null && sessionProjects.get(raw.session_id) !== projectId)))
         )
           reject("invalid existing chat destination or prompt");
         action = {
@@ -588,6 +613,60 @@ export const validateInboxSuggestions = (
       rationale: raw.rationale?.trim() || null,
     });
   }
+  const batches = (output.batches ?? []).map((raw): ValidatedInboxBatch => {
+    raw.page_ids.forEach(claim);
+    if ("batch_id" in raw) {
+      const batch = context.batches?.find((candidate) => candidate.batch_id === raw.batch_id);
+      if (!batch) return reject("unknown batch");
+      if (raw.page_ids.length > batch.room)
+        reject(`the batch “${batch.name}” has room for ${batch.room}`);
+      return { batchId: raw.batch_id, pageIds: raw.page_ids, create: null };
+    }
+    const prompt = raw.prompt.trim();
+    if (!raw.name.trim() || !prompt || !raw.rationale.trim())
+      reject("a batch needs a name, prompt and rationale");
+    routingNote(prompt);
+    if (inboxSkillTokens(prompt, "$").length || inboxSkillTokens(prompt, "/").length)
+      reject("a batch prompt has no skill invocations");
+    const chooses =
+      raw.chat_instance_id !== null || raw.chat_model !== null || raw.chat_effort !== null;
+    let action: InboxBatchAction;
+    if (raw.action === "new_chat") {
+      if (raw.session_id !== null || (raw.project_id !== null && !projectIds.has(raw.project_id)))
+        reject("invalid batch destination");
+      if (chooses && raw.chat_instance_id === null) reject("a chat model needs its Agent");
+      action = {
+        type: "new_chat",
+        projectId: raw.project_id,
+        prompt,
+        agent:
+          raw.chat_instance_id === null
+            ? null
+            : offered(raw.chat_instance_id, raw.chat_model, raw.chat_effort),
+        additions: [],
+      };
+    } else {
+      const origin = raw.session_id === null ? undefined : originChats.get(raw.session_id);
+      if (
+        raw.project_id !== null ||
+        chooses ||
+        raw.session_id === null ||
+        !(sessionProjects.has(raw.session_id) || (origin?.exists && !origin.archived))
+      )
+        reject("invalid batch chat");
+      action = { type: "send_to_chat", sessionId: raw.session_id!, prompt, additions: [] };
+    }
+    return {
+      batchId: null,
+      pageIds: raw.page_ids,
+      create: { name: raw.name.trim(), action, rationale: raw.rationale.trim() },
+    };
+  });
+  if (
+    new Set(batches.flatMap(({ batchId }) => batchId ?? [])).size !==
+    batches.filter(({ batchId }) => batchId).length
+  )
+    reject("name each batch once");
   if (claimed.size !== entriesById.size) reject("missing members");
   const provisional = new Set(
     entries.filter((entry) => entry.title_provisional).map((entry) => entry.page_id),
@@ -600,7 +679,7 @@ export const validateInboxSuggestions = (
     titles.set(raw.page_id, title!);
   }
   const turnAdvice = validateTurnAdvice(output.turn_advice ?? [], context, request, reject);
-  return { suggestions, titles, turnAdvice };
+  return { suggestions, batches, titles, turnAdvice };
 };
 
 const replyReasons: ReadonlySet<components["schemas"]["TurnReason"]> = new Set([

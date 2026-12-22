@@ -116,6 +116,10 @@ export const live: Layer.Layer<
     yield* command("inbox:return", (_, input) => committed(inbox.returnMessages(input)));
     yield* command("inbox:set-kind", (_, input) => committed(inbox.setKind(input)));
     yield* command("inbox:set-important", (_, input) => committed(inbox.setImportant(input)));
+    yield* command("inbox:arrange-follow-ups", (_, input) =>
+      committed(inbox.arrangeFollowUps(input)),
+    );
+    yield* command("inbox:rename-batch", (_, input) => committed(inbox.renameBatch(input)));
     yield* command("inbox:request-tidy", (_, input) => committed(inbox.requestTidy(input)));
     yield* command("inbox:decide-turn", (_, input) => committed(inbox.decideTurn(input)));
     yield* command("inbox:request-suggestion", (_, input) =>

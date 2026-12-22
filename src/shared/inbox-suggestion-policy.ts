@@ -106,6 +106,22 @@ export function inboxSuggestionPause(
 }
 
 /**
+ * Whether an Agent has usage to spare for work nobody is waiting for: every window it reports is
+ * well ahead of its time. An Agent that reports no usage gives no evidence of room.
+ */
+export function inboxHasUsageToSpare(provider: Provider | undefined, now: number): boolean {
+  const windows = provider?.usageLimits?.windows ?? [];
+  return (
+    windows.length > 0 &&
+    windows.every(
+      (window) =>
+        (window.resetsAt && Date.parse(window.resetsAt) <= now) ||
+        inboxUsageReading(window, now).pace === "ample",
+    )
+  );
+}
+
+/**
  * What suggestions do right now. Main asks Core for automatic advice only while this is
  * `automatic`; the user can still ask for advice while it is `paused` or `on_request`.
  */
