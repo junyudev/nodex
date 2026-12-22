@@ -149,6 +149,7 @@ import {
 import { DatabaseViewChangeAction } from "../database-view-change-action";
 import {
   databaseSettingsRouteTitle,
+  isPersonalViewRoute,
   type DatabaseSettingsRoute,
   type DatabaseSettingsRouteStack,
 } from "./database-settings-route";
@@ -595,6 +596,7 @@ function CreateViewRoute({
 function ViewOverview({
   runtime,
   activeView,
+  effective,
   push,
   onSelectView,
   viewNameFocusRequest,
@@ -602,6 +604,7 @@ function ViewOverview({
 }: {
   readonly runtime: DatabaseSettingsRuntime;
   readonly activeView: DatabaseViewRecordV2;
+  readonly effective: EffectiveDatabaseView;
   readonly push: (route: DatabaseSettingsRoute) => void;
   readonly onSelectView: (viewId: string, title: string) => void;
   readonly viewNameFocusRequest: number;
@@ -609,6 +612,7 @@ function ViewOverview({
 }) {
   const intl = useIntl();
   const authority = runtime.authority!;
+  const { group, subgroup, display, conditionalColors } = effective.presentation;
   const [actionsOpen, setActionsOpen] = useState(false);
   const ActiveViewIcon = activeView.layout === "board" ? BoardIcon : ListLayoutIcon;
   return (
@@ -694,19 +698,15 @@ function ViewOverview({
             id: "settings.database.propertyVisibility",
             defaultMessage: "Property visibility",
           })}
-          value={`${1 + activeView.config.presentation.display.fields.filter((field) => field.kind === "property").length}`}
+          value={`${1 + display.fields.filter((field) => field.kind === "property").length}`}
           onClick={() => push({ kind: "view_properties", viewId: activeView.viewId })}
         />
         <RailRow
           icon={SlidersHorizontal}
           label={intl.formatMessage({ id: "settings.database.group", defaultMessage: "Group" })}
           value={
-            activeView.config.presentation.group
-              ? (selectedPropertyLabel(
-                  authority.source.properties,
-                  activeView.config.presentation.group?.propertyId,
-                  intl,
-                ) ??
+            group
+              ? (selectedPropertyLabel(authority.source.properties, group.propertyId, intl) ??
                 intl.formatMessage({ id: "settings.database.grouped", defaultMessage: "Grouped" }))
               : intl.formatMessage({
                   id: "settings.database.notGrouped",
@@ -722,12 +722,8 @@ function ViewOverview({
             defaultMessage: "Sub-group",
           })}
           value={
-            activeView.config.presentation.subgroup
-              ? (selectedPropertyLabel(
-                  authority.source.properties,
-                  activeView.config.presentation.subgroup?.propertyId,
-                  intl,
-                ) ??
+            subgroup
+              ? (selectedPropertyLabel(authority.source.properties, subgroup.propertyId, intl) ??
                 intl.formatMessage({
                   id: "settings.database.subGrouped",
                   defaultMessage: "Sub-grouped",
@@ -742,7 +738,7 @@ function ViewOverview({
             id: "settings.database.conditionalColor",
             defaultMessage: "Conditional color",
           })}
-          value={`${activeView.config.presentation.conditionalColors.length}`}
+          value={`${conditionalColors.length}`}
           onClick={() => push({ kind: "view_conditional_color", viewId: activeView.viewId })}
         />
         <RailRow
@@ -1033,13 +1029,11 @@ function ViewPropertiesRoute({
   properties,
   busy,
   onChange,
-  personalActions,
 }: {
   readonly effective: EffectiveDatabaseView;
   readonly properties: readonly DataSourcePropertyRecordV2[];
   readonly busy: boolean;
   readonly onChange: (next: EffectiveDatabaseView) => void;
-  readonly personalActions: ReactNode;
 }) {
   const intl = useIntl();
   const [query, setQuery] = useState("");
@@ -1279,7 +1273,6 @@ function ViewPropertiesRoute({
             </section>
           </SortableContext>
         </div>
-        {personalActions}
         <ContinuousSortableDragOverlay>
           {draggedProperty ? (
             <PropertyVisibilityDragOverlay
@@ -1294,55 +1287,43 @@ function ViewPropertiesRoute({
 }
 
 function PersonalViewActions({
-  changed,
   busy,
-  error,
   onReset,
   onPublish,
 }: {
-  readonly changed: boolean;
   readonly busy: boolean;
-  readonly error: string | null;
   readonly onReset: () => void;
   readonly onPublish: () => void | Promise<void>;
 }) {
   const intl = useIntl();
-  if (!changed && !error) return null;
   return (
-    <div className="mt-2 border-t-[0.5px] border-token-border/70">
-      {error ? (
-        <p role="alert" className="px-3 pt-2 text-xs text-token-error-foreground">
-          {error}
-        </p>
-      ) : null}
-      <div className="flex min-h-8 items-center justify-end gap-0.5 px-2 py-1">
-        <DatabaseViewChangeAction
-          kind="reset"
-          label={intl.formatMessage({
-            id: "settings.database.resetMyChanges",
-            defaultMessage: "Reset my changes",
-          })}
-          tooltip={intl.formatMessage({
-            id: "settings.database.discardMyViewChangesRestoreShared",
-            defaultMessage: "Discard my view changes\nRestore shared settings",
-          })}
-          disabled={busy || !changed}
-          onClick={onReset}
-        />
-        <DatabaseViewChangeAction
-          kind="publish"
-          label={intl.formatMessage({
-            id: "settings.database.saveForEveryone",
-            defaultMessage: "Save for everyone",
-          })}
-          tooltip={intl.formatMessage({
-            id: "settings.database.saveMyViewChangesForEveryone",
-            defaultMessage: "Save my view changes\nFor everyone",
-          })}
-          disabled={busy || !changed}
-          onClick={() => void onPublish()}
-        />
-      </div>
+    <div className="mr-1 flex shrink-0 items-center gap-0.5">
+      <DatabaseViewChangeAction
+        kind="reset"
+        label={intl.formatMessage({
+          id: "settings.database.resetMyChanges",
+          defaultMessage: "Reset my changes",
+        })}
+        tooltip={intl.formatMessage({
+          id: "settings.database.discardMyViewChangesRestoreShared",
+          defaultMessage: "Discard my view changes\nRestore shared settings",
+        })}
+        disabled={busy}
+        onClick={onReset}
+      />
+      <DatabaseViewChangeAction
+        kind="publish"
+        label={intl.formatMessage({
+          id: "settings.database.saveForEveryone",
+          defaultMessage: "Save for everyone",
+        })}
+        tooltip={intl.formatMessage({
+          id: "settings.database.saveMyViewChangesForEveryone",
+          defaultMessage: "Save my view changes\nFor everyone",
+        })}
+        disabled={busy}
+        onClick={() => void onPublish()}
+      />
     </div>
   );
 }
@@ -1353,14 +1334,12 @@ function ViewGroupingRoute({
   properties,
   busy,
   onChange,
-  personalActions,
 }: {
   readonly kind: "group" | "subgroup";
   readonly effective: EffectiveDatabaseView;
   readonly properties: readonly DataSourcePropertyRecordV2[];
   readonly busy: boolean;
   readonly onChange: (next: EffectiveDatabaseView) => void;
-  readonly personalActions: ReactNode;
 }) {
   const intl = useIntl();
   const presentation = effective.presentation;
@@ -1539,7 +1518,6 @@ function ViewGroupingRoute({
           })}
         </p>
       ) : null}
-      {personalActions}
     </div>
   );
 }
@@ -1570,13 +1548,11 @@ function ViewLayoutOptionsRoute({
   properties,
   busy,
   onChange,
-  personalActions,
 }: {
   readonly effective: EffectiveDatabaseView;
   readonly properties: readonly DataSourcePropertyRecordV2[];
   readonly busy: boolean;
   readonly onChange: (next: EffectiveDatabaseView) => void;
-  readonly personalActions: ReactNode;
 }) {
   const intl = useIntl();
   const presentation = effective.presentation;
@@ -1784,7 +1760,6 @@ function ViewLayoutOptionsRoute({
           ) : null}
         </div>
       </RailSection>
-      {personalActions}
     </div>
   );
 }
@@ -3940,15 +3915,14 @@ export function DatabaseSettingsRail({
   const intl = useIntl();
   const route = routeStack.at(-1)!;
   const rootRoute = route.kind === "root" || route.kind === "view";
-  const headerRef = useRef<HTMLDivElement | null>(null);
   const [entered, setEntered] = useState(false);
   useLayoutEffect(() => {
     const frame = window.requestAnimationFrame(() => setEntered(true));
     return () => window.cancelAnimationFrame(frame);
   }, []);
   const focusHeader = useCallback((node: HTMLDivElement | null) => {
-    headerRef.current = node;
-    node?.querySelector<HTMLElement>("button, input")?.focus();
+    // Back when there is one, otherwise Close: never an action that changes the View.
+    node?.querySelector<HTMLElement>("[data-rail-navigation]")?.focus();
   }, []);
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -3974,15 +3948,8 @@ export function DatabaseSettingsRail({
     effectivePresentation.layout !== durablePresentation.layout ||
     JSON.stringify(personalPresentation) !== JSON.stringify(durablePresentation.presentation);
   const presentationLocked = presentationActivity.interactionLocked;
-  const personalActions = (
-    <PersonalViewActions
-      changed={hasPersonalOverride}
-      busy={presentationLocked}
-      error={presentationError}
-      onReset={onResetPresentation}
-      onPublish={onPublishPresentation}
-    />
-  );
+  const personalRoute =
+    authority !== null && activeView !== undefined && isPersonalViewRoute(route);
   const routeTitle =
     route.kind === "root"
       ? intl.formatMessage({
@@ -4011,6 +3978,7 @@ export function DatabaseSettingsRail({
       <ViewOverview
         runtime={runtime}
         activeView={activeView}
+        effective={effectivePresentation}
         push={onPush}
         onSelectView={onSelectView}
         viewNameFocusRequest={viewNameFocusRequest}
@@ -4028,7 +3996,6 @@ export function DatabaseSettingsRail({
           properties={model.query.properties}
           busy={presentationLocked}
           onChange={onChangePresentation}
-          personalActions={personalActions}
         />
       </>
     );
@@ -4039,7 +4006,6 @@ export function DatabaseSettingsRail({
         properties={model.query.properties}
         busy={presentationLocked}
         onChange={onChangePresentation}
-        personalActions={personalActions}
       />
     );
   } else if (route.kind === "view_group") {
@@ -4050,7 +4016,6 @@ export function DatabaseSettingsRail({
         properties={model.query.properties}
         busy={presentationLocked}
         onChange={onChangePresentation}
-        personalActions={personalActions}
       />
     );
   } else if (route.kind === "view_subgroup") {
@@ -4061,7 +4026,6 @@ export function DatabaseSettingsRail({
         properties={model.query.properties}
         busy={presentationLocked}
         onChange={onChangePresentation}
-        personalActions={personalActions}
       />
     );
   } else if (route.kind === "view_display") {
@@ -4071,7 +4035,6 @@ export function DatabaseSettingsRail({
         properties={model.query.properties}
         busy={presentationLocked}
         onChange={onChangePresentation}
-        personalActions={personalActions}
       />
     );
   } else if (route.kind === "view_conditional_color") {
@@ -4150,6 +4113,7 @@ export function DatabaseSettingsRail({
                 id: "settings.database.back",
                 defaultMessage: "Back",
               })}
+              data-rail-navigation
               onClick={onBack}
               className="-ml-0.5 mr-2 flex size-6 shrink-0 items-center justify-center rounded-md text-token-text-secondary outline-none hover:bg-token-foreground/5 hover:text-token-text-primary focus-visible:ring-2 focus-visible:ring-token-focus-border/60"
             >
@@ -4166,26 +4130,37 @@ export function DatabaseSettingsRail({
           >
             {routeTitle}
           </h2>
+          {personalRoute && hasPersonalOverride ? (
+            <PersonalViewActions
+              busy={presentationLocked}
+              onReset={onResetPresentation}
+              onPublish={onPublishPresentation}
+            />
+          ) : null}
           <button
             type="button"
             aria-label={intl.formatMessage({
               id: "settings.database.closeSettings",
               defaultMessage: "Close settings",
             })}
+            data-rail-navigation
             onClick={onClose}
             className="flex size-6 shrink-0 items-center justify-center rounded-md text-token-text-secondary outline-none hover:bg-token-foreground/5 hover:text-token-text-primary focus-visible:ring-2 focus-visible:ring-token-focus-border/60"
           >
             <CloseIcon className="icon-2xs" />
           </button>
         </div>
-        {runtime.error ? (
-          <div
-            role="alert"
-            className="shrink-0 border-b-[0.5px] border-token-border/70 px-3 py-2 text-xs text-token-error-foreground"
-          >
-            {runtime.error}
-          </div>
-        ) : null}
+        {[runtime.error, personalRoute ? presentationError : null].map((error, index) =>
+          error ? (
+            <div
+              key={index}
+              role="alert"
+              className="shrink-0 border-b-[0.5px] border-token-border/70 px-3 py-2 text-xs text-token-error-foreground"
+            >
+              {error}
+            </div>
+          ) : null,
+        )}
         <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">{body}</div>
       </div>
     </aside>
