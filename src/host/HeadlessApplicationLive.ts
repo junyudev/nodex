@@ -1,5 +1,6 @@
 import { live as sessionFoldersLive } from "../main/agent-backend/SessionFolders";
 import * as PhoneApplication from "./mobile/MobileApplication";
+import * as PhoneUsage from "./mobile/PhoneUsage";
 import { MobileRpc } from "./mobile/rpc";
 import * as PhoneFiles from "../main/platform/node/PhoneFiles";
 import * as MobilePushRelay from "../main/platform/node/MobilePushRelay";
@@ -255,7 +256,7 @@ export const live = (input: {
     Layer.provideMerge(Kernel.live.pipe(Layer.provideMerge(tools))),
   );
   const phone = PhoneApplication.live.pipe(
-    Layer.provide(Layer.merge(PhoneFiles.live, MobilePushRelay.live)),
+    Layer.provide(Layer.mergeAll(PhoneFiles.live, MobilePushRelay.live, PhoneUsage.headless)),
     Layer.provideMerge(kernel),
   );
   return Layer.effect(

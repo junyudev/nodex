@@ -36,6 +36,7 @@ import {
 import { createProjection, type Projection } from "./projection";
 import { RpcClient, makeRpcClient, RpcFailure, disconnected } from "./rpc-client";
 import { readStored } from "./storage";
+import { makeUsage } from "./usage";
 
 type Preferences = {
   projectId: string | null;
@@ -80,6 +81,7 @@ const makeApplication = Effect.gen(function* () {
     Effect.provideService(Lists, lists),
   );
   const notifications = yield* makeNotifications.pipe(withConnection);
+  const usage = yield* makeUsage.pipe(withConnection);
   const preferences = new Map<string | null, Projection<Preferences>>();
   const startAttempts = new Map<string, StartAttempt>();
   function getPreferences(hostId: string | null) {
@@ -116,6 +118,7 @@ const makeApplication = Effect.gen(function* () {
     files,
     chats,
     notifications,
+    usage,
     getPreferences,
     setPreferences: (hostId: string | null, patch: Partial<Preferences>) =>
       hostId && connection.activeHostId() === hostId
@@ -128,6 +131,7 @@ const makeApplication = Effect.gen(function* () {
       yield* lists.forgetHost(hostId);
       yield* files.forgetHost(hostId);
       yield* chats.forgetHost(hostId);
+      yield* usage.forgetHost(hostId);
       startAttempts.delete(hostId);
       preferences.delete(hostId);
       platform.storage.remove(preferencesKey(hostId));
@@ -431,6 +435,7 @@ export function createMobileRuntime(
         managed.runFork(app.notifications.clearDelivered(target));
       },
     },
+    usage: app.usage.accounts,
     getPreferences: app.getPreferences,
     setPreferences: (hostId: string | null, patch: Partial<Preferences>) => {
       sync(app.setPreferences(hostId, patch));

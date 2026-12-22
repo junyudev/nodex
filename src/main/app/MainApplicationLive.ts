@@ -117,6 +117,7 @@ import { live as balanceGaugesLive } from "../usage/BalanceGauges";
 import { live as profilePersistedAtomsLive } from "../local-store/ProfilePersistedAtoms";
 import { providerKeyUsageReader } from "../platform/node/ProviderKeyUsageReader";
 import * as ProviderKeyUsage from "../provider-keys/ProviderKeyUsage";
+import * as PhoneUsageLive from "./PhoneUsageLive";
 import { live as codexVisualizationStateLive } from "../codex-application/CodexVisualizationState";
 import { WindowsTrayRuntime } from "../host-runtime/WindowsTrayRuntime";
 import {
@@ -223,9 +224,9 @@ const hostTools = Layer.mergeAll(
 ).pipe(Layer.provideMerge(hostApplications));
 const sourcesGraph = HostKernel.live.pipe(Layer.provideMerge(hostTools));
 const phone = MobileApplication.live.pipe(
-  Layer.provide(Layer.merge(PhoneFiles.live, MobilePushRelay.live)),
+  Layer.provide(Layer.mergeAll(PhoneFiles.live, MobilePushRelay.live, PhoneUsageLive.live)),
 );
-/** Every window shows one reading of each API key, so its provider is asked once. */
+/** Windows and phones show one reading of each API key, so its provider is asked once. */
 const providerKeyUsage = ProviderKeyUsage.live(providerKeyUsageReader());
 /** A Space serves only channels the process routes, so routing starts once every route exists. */
 const spaces = SpacesApplicationLive.live.pipe(Layer.provideMerge(RendererIngressLive.live));

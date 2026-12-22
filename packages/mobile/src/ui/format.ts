@@ -19,17 +19,48 @@ export const formatAge = (at: number, now: number): string => {
     : `${monthDay}, ${date.getFullYear()}`;
 };
 
+const clockOf = (date: Date): string =>
+  `${date.getHours()}:${String(date.getMinutes()).padStart(2, "0")}`;
+
+const isSameDay = (left: Date, right: Date): boolean =>
+  left.toDateString() === right.toDateString();
+
 /** A message's time within the stream: the clock today, otherwise the date too. */
 export const formatStreamTime = (at: number, now: number): string => {
   const date = new Date(at);
-  const clock = `${date.getHours()}:${String(date.getMinutes()).padStart(2, "0")}`;
-  const today = new Date(now);
-  if (
-    date.getFullYear() === today.getFullYear() &&
-    date.getMonth() === today.getMonth() &&
-    date.getDate() === today.getDate()
-  ) {
-    return clock;
+  const clock = clockOf(date);
+  return isSameDay(date, new Date(now))
+    ? clock
+    : `${MONTHS[date.getMonth()]} ${date.getDate()}, ${clock}`;
+};
+
+/** A moment near now, only as exact as it needs to be: `16:40`, `Thu 9:00`, `Jan 3`. */
+export const formatMoment = (at: number, now: number): string => {
+  const date = new Date(at);
+  if (isSameDay(date, new Date(now))) return clockOf(date);
+  return Math.abs(at - now) < 6 * DAY
+    ? `${WEEKDAYS[date.getDay()]} ${clockOf(date)}`
+    : `${MONTHS[date.getMonth()]} ${date.getDate()}`;
+};
+
+const formatDays = (days: number): string => (days === 1 ? "1 day" : `${days} days`);
+
+/** How long until a coming moment: `42 min`, `3 h 10 min`, `2 days`. */
+export const formatCountdown = (at: number, now: number): string => {
+  const minutes = Math.max(1, Math.ceil((at - now) / MINUTE));
+  if (minutes < 60) return `${minutes} min`;
+  if (minutes < 24 * 60) {
+    const rest = minutes % 60;
+    return `${Math.floor(minutes / 60)} h${rest > 0 ? ` ${rest} min` : ""}`;
   }
-  return `${MONTHS[date.getMonth()]} ${date.getDate()}, ${clock}`;
+  return formatDays(Math.round(minutes / (24 * 60)));
+};
+
+/** How long ago something was, in words: `just now`, `4 min ago`, `2 h ago`, `3 days ago`. */
+export const formatElapsed = (at: number, now: number): string => {
+  const elapsed = now - at;
+  if (elapsed < MINUTE) return "just now";
+  if (elapsed < HOUR) return `${Math.floor(elapsed / MINUTE)} min ago`;
+  if (elapsed < DAY) return `${Math.floor(elapsed / HOUR)} h ago`;
+  return `${formatDays(Math.floor(elapsed / DAY))} ago`;
 };

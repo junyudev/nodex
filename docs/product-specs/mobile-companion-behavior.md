@@ -104,7 +104,8 @@ bar is tapped, the status bar still does and the bar's controls do not.
 ### The menu
 
 Home rests on a menu of where the phone is looking: the current Space with its connection, each
-Inbox that Space has, the other linked Spaces, and Settings.
+Inbox that Space has, the other linked Spaces, and Settings. What is left of the accounts the
+Space's computer works with stays at its foot.
 
 - The Space's avatar at the top left opens it from either pane. So does a swipe to the right across
   the Inbox; from Chats the same swipe returns to the Inbox first. Opening puts the keyboard away and
@@ -114,7 +115,26 @@ Inbox that Space has, the other linked Spaces, and Settings.
 - `Inbox` lists the Library's and every Project's, each with how many messages wait, and marks the
   one being shown. Choosing one shows it and returns to the app.
 - `Other Spaces` appears when more than one is linked. Choosing one switches to it.
-- The menu belongs to Home. Opening Settings, a chat or a message closes it.
+- The menu belongs to Home. Opening Settings, usage, a chat or a message closes it.
+
+### Usage
+
+- The menu's foot shows one ring per account the desktop's rail meters, in the rail's order from its
+  foot up: Nodex credits, Codex, other subscriptions, then API keys. A ring means what it means
+  [on the rail](workbench-shell.md): the same level, colors, held-back headroom, dimming and amber
+  dot. An account whose meter is turned off in the desktop's settings, one billed by use, and one
+  not signed in have none; without any ring the foot is gone.
+- Tapping the rings opens a sheet with every account behind them: its plan and address, each window
+  or balance with what is left and when it resets, and when the computer read it.
+- The phone shows what the computer last read and never asks for more. The computer sends its
+  readings when the phone connects and again whenever one changes, so a phone costs the services
+  behind the accounts no request, and opening the sheet reads nothing. The rail's own schedule
+  decides how fresh a reading is.
+- The last readings stay with the Space while its computer is out of reach, and age there as they
+  do on the rail: a window that has reset since is unknown rather than full, and a reading older
+  than 30 minutes is dimmed.
+- Accounts belong to the computer's owner. Only that Member's own phones receive them: another
+  Member's phone in a shared Space does not, and a Space hosted by `nodex serve` has none to send.
 
 ### Inbox
 

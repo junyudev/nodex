@@ -20,6 +20,7 @@ export {
   useFileUri,
   usePictureUri,
   useNotifications,
+  useUsage,
 } from "./hooks";
 
 export const enableNotifications = () => getRuntime().notifications.enable();

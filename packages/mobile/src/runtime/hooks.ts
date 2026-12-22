@@ -20,6 +20,12 @@ function useHostId() {
   return useAtomValue(getRuntime().connection.hosts.atom, (state) => state.activeHostId);
 }
 
+/** The current Space's usage as its computer last read it; empty when it has none to show. */
+export function useUsage() {
+  const hostId = useHostId();
+  return useAtomValue(getRuntime().usage(hostId).atom);
+}
+
 export function useProjects() {
   const { projects, projectReads } = getRuntime().lists;
   useEffect(() => projectReads.attach(), [projectReads]);
