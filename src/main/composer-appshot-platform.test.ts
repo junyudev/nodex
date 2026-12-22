@@ -20,7 +20,6 @@ const externalTarget = {
   windowId: 42,
   windowTitle: "Nodex",
   bounds: { x: 10, y: 20, width: 800, height: 600 },
-  axTree: "AXWindow title=Nodex\n  AXButton title=Continue",
 } as const;
 
 describe("composer Appshot platform policy", () => {

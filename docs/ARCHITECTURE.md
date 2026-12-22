@@ -531,14 +531,13 @@ the read that says whether the Library holds any work. Setup is renderer present
 Workbench that creates Projects and changes preferences only through their usual owners. See
 [First-Run Behavior](product-specs/first-run-behavior.md).
 
-Foreground Appshot discovery is one process-scoped host runtime. Windows only
-contribute focus observations; closing a window or Main releases its listeners,
-target handles, in-flight helper read, and polling fiber through that runtime's
-Scope. One immutable `Ref` owns focus and target state, concurrent reads share
-one cached Effect, and a `FiberHandle` starts or interrupts foreground polling.
-The native Adapter owns only helper execution, screen metadata, and Electron
-capture calls; it has no scheduler or application state. Renderer IPC borrows
-the runtime and never owns a second cache or scheduler.
+Appshot is one process-scoped host runtime that works only on request; nothing
+observes other apps between requests. Offering a target asks the native helper for
+the window directly behind Nodex in the on-screen window order, which is the window
+the person just left. Capturing it reads that window's pixels and accessibility tree
+together. The helper answers one request and exits. The runtime's `Ref` owns the
+recently offered target handles, and renderer IPC borrows the runtime without a
+second cache or scheduler.
 
 Native application MCP invocation admission belongs to the exact Codex Endpoint generation's
 request inbox Scope. Only canonical protocol notifications admitted after Turn authority capture

@@ -7,6 +7,9 @@ import { desktopCapturer, screen, type DesktopCapturerSource, type Rectangle } f
 
 const MAX_HELPER_OUTPUT_BYTES = 128 * 1024;
 const MAX_CAPTURE_DIMENSION = 4_096;
+const FIND_WINDOW_TIMEOUT_MS = 5_000;
+/** Outlasts the helper's own traversal limit, so a slow app yields a partial tree. */
+const READ_CONTENT_TIMEOUT_MS = 25_000;
 
 export interface HelperWindowBounds {
   readonly x: number;
@@ -22,7 +25,6 @@ export interface ComposerAppshotHelperTarget {
   readonly windowId: number;
   readonly windowTitle: string | null;
   readonly bounds: HelperWindowBounds;
-  readonly axTree: string;
 }
 
 /** The true native seam used by the Appshot Module in production and tests. */
@@ -30,9 +32,13 @@ export interface ComposerAppshotPlatform {
   readonly platform: NodeJS.Platform;
   readonly processIdentifier: number;
   readonly helperAvailable: () => boolean;
-  readonly readFrontmostWindow: (
+  /** Names the window directly behind Nodex without reading what it shows. */
+  readonly findWindowBehind: (signal: AbortSignal) => Promise<ComposerAppshotHelperTarget | null>;
+  /** Reads a window's accessibility tree. */
+  readonly readWindowContent: (
+    target: ComposerAppshotHelperTarget,
     signal: AbortSignal,
-  ) => Promise<ComposerAppshotHelperTarget | null>;
+  ) => Promise<string>;
   readonly listWindowSources: (thumbnailSize: {
     readonly width: number;
     readonly height: number;
@@ -72,7 +78,6 @@ export function parseComposerAppshotHelperTarget(
   const processIdentifier = finiteNumber(value.processIdentifier);
   const windowId = finiteNumber(value.windowId);
   const windowTitle = value.windowTitle === null ? null : nonEmptyString(value.windowTitle);
-  const axTree = typeof value.axTree === "string" ? value.axTree : null;
   if (
     !name ||
     !bundleIdentifier ||
@@ -82,7 +87,6 @@ export function parseComposerAppshotHelperTarget(
     windowId === null ||
     !Number.isSafeInteger(windowId) ||
     windowId <= 0 ||
-    axTree === null ||
     !isRecord(value.bounds)
   ) {
     return null;
@@ -101,7 +105,6 @@ export function parseComposerAppshotHelperTarget(
     windowId,
     windowTitle,
     bounds: { x, y, width, height },
-    axTree,
   };
 }
 
@@ -165,25 +168,22 @@ function resolveComposerAppshotHelperExecutable(config: ComposerAppshotLiveConfi
 
 function runComposerAppshotHelper(
   executable: string,
+  args: readonly string[],
+  timeout: number,
   signal: AbortSignal,
-): Promise<ComposerAppshotHelperTarget | null> {
+): Promise<unknown> {
   return new Promise((resolvePromise, reject) => {
     execFile(
       executable,
-      ["frontmost-window"],
-      {
-        encoding: "utf8",
-        maxBuffer: MAX_HELPER_OUTPUT_BYTES,
-        signal,
-        timeout: 5_000,
-      },
+      [...args],
+      { encoding: "utf8", maxBuffer: MAX_HELPER_OUTPUT_BYTES, signal, timeout },
       (error, stdout, stderr) => {
         if (error) {
           reject(new Error(stderr.trim() || error.message || "Appshot helper failed"));
           return;
         }
         try {
-          resolvePromise(parseComposerAppshotHelperTarget(JSON.parse(stdout)));
+          resolvePromise(JSON.parse(stdout));
         } catch (parseError) {
           reject(new Error("Appshot helper returned invalid JSON", { cause: parseError }));
         }
@@ -201,7 +201,27 @@ export function makeComposerAppshotLivePlatform(
     processIdentifier: process.pid,
     helperAvailable: () =>
       hostCapabilities(config.platform).appshot && existsSync(helperExecutable),
-    readFrontmostWindow: (signal) => runComposerAppshotHelper(helperExecutable, signal),
+    findWindowBehind: async (signal) =>
+      parseComposerAppshotHelperTarget(
+        await runComposerAppshotHelper(
+          helperExecutable,
+          ["window-behind", String(process.pid)],
+          FIND_WINDOW_TIMEOUT_MS,
+          signal,
+        ),
+      ),
+    readWindowContent: async (target, signal) => {
+      const content = await runComposerAppshotHelper(
+        helperExecutable,
+        ["window-content", String(target.processIdentifier), String(target.windowId)],
+        READ_CONTENT_TIMEOUT_MS,
+        signal,
+      );
+      if (!isRecord(content) || typeof content.axTree !== "string") {
+        throw new Error("Appshot helper returned invalid window content");
+      }
+      return content.axTree;
+    },
     listWindowSources: (thumbnailSize) =>
       desktopCapturer.getSources({
         types: ["window"],

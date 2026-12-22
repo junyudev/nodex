@@ -32,7 +32,6 @@ import type {
   RendererClientRuntimeService,
 } from "../codex/renderer-client-runtime-contracts";
 import { resolveBundledElectronPreload } from "../electron-preload-path";
-import { ComposerAppshotRuntime } from "../host-runtime/ComposerAppshotRuntime";
 import type { DesktopNotificationRuntime } from "../host-runtime/DesktopNotificationRuntime";
 import type { PageFileHtmlRuntime } from "../host-runtime/PageFileHtmlRuntime";
 import type { McpAppSandboxRuntime } from "../host-runtime/McpAppSandboxRuntime";
@@ -90,16 +89,11 @@ export const live = (
 ): Layer.Layer<
   ApplicationWindowRuntime,
   never,
-  | ApplicationSettings
-  | ComposerAppshotRuntime
-  | MainCleanup
-  | ScopedCallbackRuntime
-  | WindowShutdown
+  ApplicationSettings | MainCleanup | ScopedCallbackRuntime | WindowShutdown
 > =>
   Layer.effect(
     ApplicationWindowRuntime,
     Effect.gen(function* () {
-      const appshots = yield* ComposerAppshotRuntime;
       const settings = yield* ApplicationSettings;
       const callbacks = yield* ScopedCallbackRuntime;
       const cleanup = yield* MainCleanup;
@@ -109,7 +103,6 @@ export const live = (
       const activate = (window: BrowserWindow, session: WindowSessionRecord): void => {
         if (window.isDestroyed()) throw new Error("Cannot activate a destroyed application window");
 
-        appshots.observeWindow(window);
         const webContentsId = window.webContents.id;
         const pageFileHtmlHost = options.pageFileHtml.createHost(window.webContents);
         const mcpAppSandboxHost = options.mcpAppSandbox.createHost(window.webContents);

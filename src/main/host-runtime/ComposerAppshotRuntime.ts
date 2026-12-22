@@ -2,14 +2,10 @@ import { hostCapabilities } from "../../shared/host-capabilities";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import * as FiberHandle from "effect/FiberHandle";
-import * as FiberSet from "effect/FiberSet";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
-import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import * as Semaphore from "effect/Semaphore";
-import type { BrowserWindow, DesktopCapturerSource } from "electron";
+import type { DesktopCapturerSource } from "electron";
 import type {
   CodexComposerAppshotContext,
   CodexComposerAppshotTarget,
@@ -35,29 +31,8 @@ interface StoredComposerAppshotTarget {
   readonly iconSmallDataUrl: string | null;
 }
 
-interface ComposerAppshotState {
-  readonly closed: boolean;
-  readonly focusedWindowIds: ReadonlySet<number>;
-  readonly latestTarget: StoredComposerAppshotTarget | null;
-  readonly targets: ReadonlyMap<string, StoredComposerAppshotTarget>;
-}
-
-type RefreshEffect = Effect.Effect<StoredComposerAppshotTarget | null, ComposerAppshotRuntimeError>;
-
-interface RefreshSelection {
-  readonly effect: RefreshEffect;
-  readonly owner: boolean;
-}
-
-export interface ComposerAppshotTiming {
-  readonly trackingIntervalMs: number;
-  readonly trackingStartDelayMs: number;
-}
-
-const defaultTiming: ComposerAppshotTiming = {
-  trackingIntervalMs: 750,
-  trackingStartDelayMs: 120,
-};
+/** Offered windows by target id, oldest first. */
+type ComposerAppshotTargets = ReadonlyMap<string, StoredComposerAppshotTarget>;
 
 export class ComposerAppshotRuntimeError extends Schema.TaggedError<ComposerAppshotRuntimeError>()(
   "ComposerAppshotRuntimeError",
@@ -77,17 +52,8 @@ export class ComposerAppshotRuntime extends Context.Service<
     readonly capture: (
       targetId: string,
     ) => Effect.Effect<CodexComposerAppshotContext, ComposerAppshotRuntimeError>;
-    /** Registers a Window-owned observation with the process-scoped Appshot owner. */
-    readonly observeWindow: (window: BrowserWindow) => void;
   }
 >()("nodex/main/host-runtime/ComposerAppshotRuntime") {}
-
-const initialState = (): ComposerAppshotState => ({
-  closed: false,
-  focusedWindowIds: new Set(),
-  latestTarget: null,
-  targets: new Map(),
-});
 
 const toPublicTarget = (stored: StoredComposerAppshotTarget): CodexComposerAppshotTarget => ({
   id: stored.id,
@@ -99,20 +65,12 @@ const toPublicTarget = (stored: StoredComposerAppshotTarget): CodexComposerAppsh
 
 export const liveWithPlatform = (
   platform: ComposerAppshotPlatform,
-  timing: ComposerAppshotTiming = defaultTiming,
 ): Layer.Layer<ComposerAppshotRuntime> =>
   Layer.effect(
     ComposerAppshotRuntime,
     Effect.gen(function* () {
       const logger = getLogger({ subsystem: "composer", component: "appshot-runtime" });
-      const state = yield* Ref.make<ComposerAppshotState>(initialState());
-      const refreshInFlight = yield* Ref.make<RefreshEffect | null>(null);
-      const focusLock = yield* Semaphore.make(1);
-      const callbackFibers = yield* FiberSet.make();
-      const runCallback = yield* FiberSet.runtime(callbackFibers)();
-      const trackingFiber = yield* FiberHandle.make<void, never>();
-      const observerReleases = new Set<() => void>();
-      let acceptingCallbacks = true;
+      const targets = yield* Ref.make<ComposerAppshotTargets>(new Map());
 
       const error = (operation: string, cause: unknown) =>
         new ComposerAppshotRuntimeError({ operation, cause });
@@ -125,69 +83,36 @@ export const liveWithPlatform = (
           catch: (cause) => error(operation, cause),
         });
       const available = Effect.gen(function* () {
-        if ((yield* Ref.get(state)).closed || !hostCapabilities(platform.platform).appshot)
-          return false;
+        if (!hostCapabilities(platform.platform).appshot) return false;
         return yield* Effect.try({
           try: platform.helperAvailable,
           catch: (cause) => error("check-availability", cause),
         });
       });
 
-      const readAndStoreTarget: RefreshEffect = fromPlatformPromise(
-        "read-frontmost-window",
-        platform.readFrontmostWindow,
-      ).pipe(
-        Effect.flatMap((candidate) =>
-          Ref.modify(
-            state,
-            (current): readonly [StoredComposerAppshotTarget | null, ComposerAppshotState] => {
-              if (current.closed) return [null, current];
-              if (!candidate || candidate.processIdentifier === platform.processIdentifier) {
-                return [current.latestTarget, current];
-              }
-              const existing = current.latestTarget;
-              const id =
-                existing &&
-                existing.target.processIdentifier === candidate.processIdentifier &&
-                existing.target.windowId === candidate.windowId
-                  ? existing.id
-                  : platform.createId();
-              const stored: StoredComposerAppshotTarget = {
-                id,
-                target: candidate,
-                iconSmallDataUrl: existing?.id === id ? existing.iconSmallDataUrl : null,
-              };
-              const targets = new Map(current.targets);
-              targets.delete(id);
-              targets.set(id, stored);
-              while (targets.size > TARGET_HANDLE_LIMIT) {
-                const oldest = targets.keys().next().value;
-                if (typeof oldest !== "string") break;
-                targets.delete(oldest);
-              }
-              return [stored, { ...current, latestTarget: stored, targets }];
-            },
-          ),
-        ),
-      );
-
-      const refresh: RefreshEffect = Effect.gen(function* () {
-        const candidate = yield* Effect.cached(readAndStoreTarget);
-        const selection = yield* Ref.modify<RefreshEffect | null, RefreshSelection>(
-          refreshInFlight,
-          (current) =>
-            current === null
-              ? [{ effect: candidate, owner: true }, candidate]
-              : [{ effect: current, owner: false }, current],
-        );
-        if (!selection.owner) return yield* selection.effect;
-        return yield* selection.effect.pipe(
-          Effect.ensuring(
-            Ref.update(refreshInFlight, (current) =>
-              current === selection.effect ? null : current,
-            ),
-          ),
-        );
+      const findTarget = Effect.gen(function* () {
+        const target = yield* fromPlatformPromise("find-window-behind", platform.findWindowBehind);
+        if (!target) return null;
+        return yield* Ref.modify(targets, (current) => {
+          const existing = [...current.values()].find(
+            (stored) =>
+              stored.target.processIdentifier === target.processIdentifier &&
+              stored.target.windowId === target.windowId,
+          );
+          const stored: StoredComposerAppshotTarget = {
+            id: existing?.id ?? platform.createId(),
+            target,
+            iconSmallDataUrl: existing?.iconSmallDataUrl ?? null,
+          };
+          const next = new Map(current);
+          next.delete(stored.id);
+          next.set(stored.id, stored);
+          for (const oldest of next.keys()) {
+            if (next.size <= TARGET_HANDLE_LIMIT) break;
+            next.delete(oldest);
+          }
+          return [stored, next] as const;
+        });
       });
 
       const listWindowSources = (
@@ -208,22 +133,11 @@ export const liveWithPlatform = (
               ? source.appIcon.resize({ width: 32, height: 32 }).toDataURL()
               : null;
           if (!iconSmallDataUrl) return stored;
-          return yield* Ref.modify(state, (current) => {
-            const currentTarget = current.targets.get(stored.id);
-            if (current.closed || !currentTarget) return [stored, current] as const;
-            const hydrated = { ...currentTarget, iconSmallDataUrl };
-            const targets = new Map(current.targets);
-            targets.set(hydrated.id, hydrated);
-            return [
-              hydrated,
-              {
-                ...current,
-                latestTarget:
-                  current.latestTarget?.id === hydrated.id ? hydrated : current.latestTarget,
-                targets,
-              },
-            ] as const;
-          });
+          const hydrated = { ...stored, iconSmallDataUrl };
+          yield* Ref.update(targets, (current) =>
+            current.has(stored.id) ? new Map(current).set(stored.id, hydrated) : current,
+          );
+          return hydrated;
         }).pipe(
           Effect.catch((failure) =>
             Effect.sync(() => {
@@ -236,24 +150,17 @@ export const liveWithPlatform = (
 
       const readTarget = Effect.gen(function* () {
         if (!(yield* available)) return { available: false, target: null } as const;
-        const target = yield* refresh;
+        const target = yield* findTarget;
         if (!target) return { available: true, target: null } as const;
         const hydrated = yield* hydrateTargetIcon(target);
         return { available: true, target: toPublicTarget(hydrated) } as const;
       });
 
       const capture = Effect.fn("ComposerAppshotRuntime.capture")(function* (targetId: string) {
-        const current = yield* Ref.get(state);
-        if (current.closed) {
-          return yield* error(
-            "capture",
-            new Error("Appshots are unavailable while Nodex is closing"),
-          );
-        }
         if (!(yield* available)) {
           return yield* error("capture", new Error("Appshots are unavailable on this device"));
         }
-        const stored = current.targets.get(targetId);
+        const stored = (yield* Ref.get(targets)).get(targetId);
         if (!stored) {
           return yield* error("capture", new Error("The Appshot target is no longer available"));
         }
@@ -265,7 +172,15 @@ export const liveWithPlatform = (
             }),
           catch: (cause) => error("resolve-capture-size", cause),
         });
-        const sources = yield* listWindowSources(thumbnailSize, "capture-window");
+        const [sources, axTree] = yield* Effect.all(
+          [
+            listWindowSources(thumbnailSize, "capture-window"),
+            fromPlatformPromise("read-window-content", (signal) =>
+              platform.readWindowContent(stored.target, signal),
+            ),
+          ],
+          { concurrency: "unbounded" },
+        );
         const source = findComposerAppshotSource(sources, stored.target);
         if (!source || source.thumbnail.isEmpty()) {
           return yield* error(
@@ -291,10 +206,10 @@ export const liveWithPlatform = (
               appName: stored.target.name,
               bundleIdentifier: stored.target.bundleIdentifier,
               windowTitle: resolveComposerAppshotWindowTitle({
-                axTree: stored.target.axTree,
+                axTree,
                 fallback: stored.target.windowTitle,
               }),
-              axTree: stored.target.axTree,
+              axTree,
               imageName: createComposerAppshotImageName(stored.target.name, now),
               imageDataUrl,
               appIconDataUrl,
@@ -304,97 +219,7 @@ export const liveWithPlatform = (
         });
       });
 
-      const logTrackingFailure = (message: string) =>
-        Effect.catch((failure: ComposerAppshotRuntimeError) =>
-          Effect.sync(() => logger.debug(message, { error: failure.cause })),
-        );
-      const trackingProgram = Effect.sleep(Math.max(0, timing.trackingStartDelayMs)).pipe(
-        Effect.andThen(
-          refresh.pipe(logTrackingFailure("Foreground Appshot target refresh failed")),
-        ),
-        Effect.andThen(
-          Effect.forever(
-            Effect.sleep(Math.max(1, timing.trackingIntervalMs)).pipe(
-              Effect.andThen(
-                refresh.pipe(logTrackingFailure("Foreground Appshot target tracking failed")),
-              ),
-            ),
-          ),
-        ),
-        Effect.asVoid,
-      );
-
-      const setWindowFocused = (windowId: number, focused: boolean): Effect.Effect<void> =>
-        focusLock
-          .withPermits(1)(
-            Effect.gen(function* () {
-              const shouldTrack = yield* Ref.modify(state, (current) => {
-                if (current.closed) return [false, current] as const;
-                const focusedWindowIds = new Set(current.focusedWindowIds);
-                if (focused) focusedWindowIds.add(windowId);
-                else focusedWindowIds.delete(windowId);
-                return [focusedWindowIds.size === 0, { ...current, focusedWindowIds }] as const;
-              });
-              if (!shouldTrack) return yield* FiberHandle.clear(trackingFiber);
-              const isAvailable = yield* Effect.result(available);
-              if (Result.isFailure(isAvailable) || !isAvailable.success) {
-                if (Result.isFailure(isAvailable)) {
-                  logger.debug("Could not determine Appshot tracking availability", {
-                    error: isAvailable.failure.cause,
-                  });
-                }
-                return yield* FiberHandle.clear(trackingFiber);
-              }
-              yield* FiberHandle.run(trackingFiber, trackingProgram, { onlyIfMissing: true });
-            }),
-          )
-          .pipe(Effect.asVoid);
-
-      const observeWindow = (window: BrowserWindow): void => {
-        if (!acceptingCallbacks) return;
-        const windowId = window.webContents.id;
-        let released = false;
-        const scheduleFocus = (focused: boolean) => {
-          if (!acceptingCallbacks) return;
-          void runCallback(setWindowFocused(windowId, focused));
-        };
-        const handleFocus = () => scheduleFocus(true);
-        const handleBlur = () => scheduleFocus(false);
-        const release = () => {
-          if (released) return;
-          released = true;
-          window.off("focus", handleFocus);
-          window.off("blur", handleBlur);
-          window.off("closed", handleClosed);
-          observerReleases.delete(release);
-          scheduleFocus(false);
-        };
-        const handleClosed = () => release();
-        window.on("focus", handleFocus);
-        window.on("blur", handleBlur);
-        window.on("closed", handleClosed);
-        observerReleases.add(release);
-        scheduleFocus(window.isFocused());
-      };
-
-      yield* Effect.addFinalizer(() =>
-        Effect.sync(() => {
-          acceptingCallbacks = false;
-          for (const release of [...observerReleases]) release();
-          observerReleases.clear();
-        }).pipe(
-          Effect.andThen(
-            Ref.set(state, {
-              closed: true,
-              focusedWindowIds: new Set<number>(),
-              latestTarget: null,
-              targets: new Map(),
-            }),
-          ),
-        ),
-      );
-
-      return ComposerAppshotRuntime.of({ capture, observeWindow, readTarget });
+      return ComposerAppshotRuntime.of({ capture, readTarget });
     }),
   );
 

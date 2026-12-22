@@ -1,15 +1,12 @@
-import { EventEmitter } from "node:events";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
-import * as TestClock from "effect/testing/TestClock";
 import { assert, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
-import type { BrowserWindow, DesktopCapturerSource } from "electron";
+import type { DesktopCapturerSource } from "electron";
 import type { ComposerAppshotPlatform } from "../composer-appshot-platform";
 import { ComposerAppshotRuntime, liveWithPlatform } from "./ComposerAppshotRuntime";
 
@@ -25,7 +22,6 @@ const externalTarget = {
   windowId: 42,
   windowTitle: "Nodex",
   bounds: { x: 10, y: 20, width: 800, height: 600 },
-  axTree: "AXWindow title=Nodex\n  AXButton title=Continue",
 } as const;
 
 const fakeImage = (dataUrl: string, empty = false) => ({
@@ -51,7 +47,8 @@ const makePlatform = (
     platform: "darwin",
     processIdentifier: 7,
     helperAvailable: () => true,
-    readFrontmostWindow: async () => externalTarget,
+    findWindowBehind: async () => externalTarget,
+    readWindowContent: async () => 'Window: "Nodex", App: Safari\nAXWindow',
     listWindowSources: async () => [fakeSource()],
     displayScaleFactor: () => 2,
     createId: () => `id-${++id}`,
@@ -59,58 +56,37 @@ const makePlatform = (
   };
 };
 
-class FakeWindow extends EventEmitter {
-  readonly webContents: { readonly id: number };
-  #focused: boolean;
-
-  constructor(id: number, focused = false) {
-    super();
-    this.webContents = { id };
-    this.#focused = focused;
-  }
-
-  isFocused(): boolean {
-    return this.#focused;
-  }
-
-  focusWindow(): void {
-    this.#focused = true;
-    this.emit("focus");
-  }
-
-  blurWindow(): void {
-    this.#focused = false;
-    this.emit("blur");
-  }
-}
-
-it.effect("interrupts an in-flight helper read when the Main Scope closes", () =>
+it.effect("reads a window's content only when it is captured", () =>
   Effect.gen(function* () {
-    let helperSignal: AbortSignal | null = null;
+    let title = "Draft";
+    const contentReads: number[] = [];
     const scope = yield* Scope.make();
     const context = yield* Layer.buildWithScope(
       liveWithPlatform(
         makePlatform({
-          readFrontmostWindow: (signal) => {
-            helperSignal = signal;
-            return new Promise((_resolve, reject) => {
-              signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
-            });
+          findWindowBehind: async () => ({ ...externalTarget, windowTitle: title }),
+          readWindowContent: async (target) => {
+            contentReads.push(target.windowId);
+            return `Window: "${title}", App: Safari\nAXWindow`;
           },
         }),
-        { trackingStartDelayMs: 1, trackingIntervalMs: 750 },
       ),
       scope,
     );
     const appshots = Context.get(context, ComposerAppshotRuntime);
-    appshots.observeWindow(new FakeWindow(42) as unknown as BrowserWindow);
-    yield* Effect.yieldNow;
-    yield* TestClock.adjust(1);
-    yield* Effect.yieldNow;
-    assert.isNotNull(helperSignal);
 
+    const first = yield* appshots.readTarget;
+    const second = yield* appshots.readTarget;
+    assert.strictEqual(first.target?.windowTitle, "Draft");
+    assert.strictEqual(second.target?.id, first.target?.id);
+    assert.deepEqual(contentReads, []);
+
+    title = "Final";
+    const capture = yield* appshots.capture(first.target?.id ?? "");
+    assert.deepEqual(contentReads, [42]);
+    assert.strictEqual(capture.windowTitle, "Final");
+    assert.include(capture.axTree, "AXWindow");
     yield* Scope.close(scope, Exit.void);
-    assert.isTrue((helperSignal as unknown as AbortSignal).aborted);
   }),
 );
 

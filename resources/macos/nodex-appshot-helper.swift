@@ -6,6 +6,9 @@ import Foundation
 private let maximumAccessibilityCharacters = 24_000
 private let maximumAccessibilityDepth = 8
 private let maximumAccessibilityNodes = 400
+private let maximumTraversalSeconds: TimeInterval = 8
+private let identityMessagingSeconds: Float = 0.5
+private let contentMessagingSeconds: Float = 4
 
 private struct WindowBounds: Codable {
     let x: Double
@@ -14,43 +17,122 @@ private struct WindowBounds: Codable {
     let height: Double
 }
 
-private struct FrontmostWindow: Codable {
+private struct WindowIdentity: Codable {
     let name: String
     let bundleIdentifier: String
     let processIdentifier: Int32
     let windowId: UInt32
     let windowTitle: String?
     let bounds: WindowBounds
+}
+
+private struct WindowContent: Codable {
     let axTree: String
 }
 
-private struct AccessibilityWindowSnapshot {
+private struct ScreenWindow {
+    let id: UInt32
+    let processIdentifier: Int32
+    let title: String?
+    let bounds: WindowBounds
+
+    init?(_ info: [String: Any]) {
+        guard readInt(info, key: kCGWindowLayer) == 0,
+              readDouble(info, key: kCGWindowAlpha) > 0,
+              let id = readUInt32(info, key: kCGWindowNumber),
+              let bounds = readBounds(info)
+        else {
+            return nil
+        }
+        self.id = id
+        self.processIdentifier = readInt32(info, key: kCGWindowOwnerPID)
+        self.title = normalizedOptionalString(readString(info, key: kCGWindowName))
+        self.bounds = bounds
+    }
+}
+
+private struct AccessibilityWindow {
     let element: AXUIElement
     let title: String?
     let bounds: WindowBounds?
+
+    init(_ element: AXUIElement) {
+        self.element = element
+        title = copyAccessibilityString(element, attribute: kAXTitleAttribute as CFString)
+        let position = copyAccessibilityPoint(element, attribute: kAXPositionAttribute as CFString)
+        let size = copyAccessibilitySize(element, attribute: kAXSizeAttribute as CFString)
+        bounds = position.flatMap { position in
+            size.map { size in
+                WindowBounds(
+                    x: position.x,
+                    y: position.y,
+                    width: size.width,
+                    height: size.height
+                )
+            }
+        }
+    }
+
+    func hasTitle(of window: ScreenWindow) -> Bool {
+        title != nil && title == window.title
+    }
+
+    func hasBounds(of window: ScreenWindow) -> Bool {
+        guard let bounds else {
+            return false
+        }
+        return abs(bounds.x - window.bounds.x) <= 2
+            && abs(bounds.y - window.bounds.y) <= 2
+            && abs(bounds.width - window.bounds.width) <= 2
+            && abs(bounds.height - window.bounds.height) <= 2
+    }
 }
 
 private enum HelperFailure: LocalizedError {
     case invalidArguments
+    case windowUnavailable
 
     var errorDescription: String? {
         switch self {
         case .invalidArguments:
-            return "usage: nodex-appshot-helper frontmost-window"
+            return "usage: nodex-appshot-helper window-behind <pid> | window-content <pid> <window-id>"
+        case .windowUnavailable:
+            return "The window is no longer available"
         }
     }
 }
 
+/// Each invocation answers one question and exits, so Appshot costs nothing between requests.
 @main
 private enum NodexAppshotHelper {
     static func main() {
         do {
-            guard CommandLine.arguments.count == 2,
-                  CommandLine.arguments[1] == "frontmost-window"
-            else {
+            let arguments = Array(CommandLine.arguments.dropFirst())
+            switch arguments.first {
+            case "window-behind" where arguments.count == 2:
+                guard let processIdentifier = Int32(arguments[1]) else {
+                    throw HelperFailure.invalidArguments
+                }
+                // Naming the window has the window list to fall back on, so it never waits long.
+                limitAccessibilityMessaging(identityMessagingSeconds)
+                emit(findWindowBehind(processIdentifier: processIdentifier))
+            case "window-content" where arguments.count == 3:
+                guard let processIdentifier = Int32(arguments[1]),
+                      let windowId = UInt32(arguments[2])
+                else {
+                    throw HelperFailure.invalidArguments
+                }
+                // An app in the background can take over a second to answer its first request.
+                limitAccessibilityMessaging(contentMessagingSeconds)
+                emit(
+                    try readWindowContent(
+                        processIdentifier: processIdentifier,
+                        windowId: windowId
+                    )
+                )
+            default:
                 throw HelperFailure.invalidArguments
             }
-            emit(try readFrontmostWindow())
         } catch {
             FileHandle.standardError.write(
                 Data("\(error.localizedDescription)\n".utf8)
@@ -60,149 +142,114 @@ private enum NodexAppshotHelper {
     }
 }
 
-private func readFrontmostWindow() throws -> FrontmostWindow? {
-    guard let application = NSWorkspace.shared.frontmostApplication else {
-        return nil
-    }
-    let processIdentifier = application.processIdentifier
-    guard processIdentifier > 0 else {
-        return nil
-    }
+private func limitAccessibilityMessaging(_ seconds: Float) {
+    AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), seconds)
+}
 
-    let windowInfo = CGWindowListCopyWindowInfo(
+/// macOS lists on-screen windows front to back, so the window the person just left is the first
+/// app window that does not belong to the given process.
+private func findWindowBehind(processIdentifier: Int32) -> WindowIdentity? {
+    let windows = (CGWindowListCopyWindowInfo(
         [.optionOnScreenOnly, .excludeDesktopElements],
         kCGNullWindowID
-    ) as? [[String: Any]] ?? []
-    let candidateWindows = windowInfo.filter {
-        readInt32($0, key: kCGWindowOwnerPID) == processIdentifier
-            && readInt($0, key: kCGWindowLayer) == 0
-            && readDouble($0, key: kCGWindowAlpha) > 0
-            && readBounds($0) != nil
-    }
-    guard !candidateWindows.isEmpty else {
-        return nil
-    }
+    ) as? [[String: Any]] ?? [])
+        .compactMap(ScreenWindow.init)
+        .filter { $0.processIdentifier != processIdentifier }
 
-    let accessibilityWindow = readAccessibilityWindow(
-        processIdentifier: processIdentifier
-    )
-    let window = selectFrontmostWindow(
-        candidateWindows,
-        accessibilityWindow: accessibilityWindow
-    )
-    guard
-    let windowId = readUInt32(window, key: kCGWindowNumber),
-    let bounds = readBounds(window)
-    else {
-        return nil
+    var visitedProcesses = Set<Int32>()
+    for topmost in windows where visitedProcesses.insert(topmost.processIdentifier).inserted {
+        guard let application = NSRunningApplication(
+            processIdentifier: topmost.processIdentifier
+        ), !application.isHidden, application.activationPolicy != .prohibited
+        else {
+            continue
+        }
+        let accessibilityApplication = AXUIElementCreateApplication(topmost.processIdentifier)
+        let ownWindows = windows.filter { $0.processIdentifier == topmost.processIdentifier }
+        // Menu bar apps also keep invisible overlays here, so only a window they present counts.
+        // Other apps can show a panel above the focused window it belongs to.
+        let isAccessory = application.activationPolicy == .accessory
+        let presented = isAccessory
+            ? accessibilityWindows(accessibilityApplication).filter(isUserWindow)
+            : [focusedAccessibilityWindow(accessibilityApplication)].compactMap { $0 }
+        for candidate in presented.lazy.map(AccessibilityWindow.init) {
+            if let window = ownWindows.first(where: candidate.hasTitle(of:))
+                ?? ownWindows.first(where: candidate.hasBounds(of:))
+            {
+                return identity(of: window, title: candidate.title, application: application)
+            }
+        }
+        if !isAccessory {
+            return identity(of: topmost, title: nil, application: application)
+        }
     }
+    return nil
+}
 
-    let name = application.localizedName?.trimmingCharacters(in: .whitespacesAndNewlines)
-        ?? readString(window, key: kCGWindowOwnerName)
-        ?? "App"
-    let rawBundleIdentifier = application.bundleIdentifier?
-        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    let bundleIdentifier = rawBundleIdentifier.isEmpty
-        ? "pid.\(processIdentifier)"
-        : rawBundleIdentifier
-    let windowTitle = normalizedOptionalString(
-        accessibilityWindow?.title
-            ?? readString(window, key: kCGWindowName)
+private func identity(
+    of window: ScreenWindow,
+    title: String?,
+    application: NSRunningApplication
+) -> WindowIdentity {
+    WindowIdentity(
+        name: normalizedOptionalString(application.localizedName) ?? "App",
+        bundleIdentifier: normalizedOptionalString(application.bundleIdentifier)
+            ?? "pid.\(window.processIdentifier)",
+        processIdentifier: window.processIdentifier,
+        windowId: window.id,
+        windowTitle: title ?? window.title,
+        bounds: window.bounds
     )
+}
 
-    return FrontmostWindow(
-        name: name.isEmpty ? "App" : name,
-        bundleIdentifier: bundleIdentifier,
-        processIdentifier: processIdentifier,
-        windowId: windowId,
-        windowTitle: windowTitle,
-        bounds: bounds,
+private func readWindowContent(
+    processIdentifier: Int32,
+    windowId: UInt32
+) throws -> WindowContent {
+    let info = CGWindowListCopyWindowInfo([.optionIncludingWindow], windowId)
+        as? [[String: Any]] ?? []
+    guard let window = info.lazy.compactMap(ScreenWindow.init).first(where: {
+        $0.id == windowId && $0.processIdentifier == processIdentifier
+    }) else {
+        throw HelperFailure.windowUnavailable
+    }
+    let accessibilityWindow = findAccessibilityWindow(for: window)
+    return WindowContent(
         axTree: buildAccessibilityTree(
             root: accessibilityWindow?.element,
-            appName: name,
-            windowTitle: windowTitle
+            appName: normalizedOptionalString(
+                NSRunningApplication(processIdentifier: processIdentifier)?.localizedName
+            ) ?? "App",
+            windowTitle: accessibilityWindow?.title ?? window.title
         )
     )
 }
 
-private func readAccessibilityWindow(
-    processIdentifier: Int32
-) -> AccessibilityWindowSnapshot? {
-    guard AXIsProcessTrusted() else {
-        return nil
-    }
-    let application = AXUIElementCreateApplication(processIdentifier)
-    guard let element = copyAccessibilityElement(
-        application,
-        attribute: kAXFocusedWindowAttribute as CFString
-    ) ?? copyAccessibilityElement(
-        application,
-        attribute: kAXMainWindowAttribute as CFString
-    ) else {
-        return nil
-    }
-    let title = copyAccessibilityString(
-        element,
-        attribute: kAXTitleAttribute as CFString
-    )
-    let position = copyAccessibilityPoint(
-        element,
-        attribute: kAXPositionAttribute as CFString
-    )
-    let size = copyAccessibilitySize(
-        element,
-        attribute: kAXSizeAttribute as CFString
-    )
-    let bounds = position.flatMap { position in
-        size.map { size in
-            WindowBounds(
-                x: position.x,
-                y: position.y,
-                width: size.width,
-                height: size.height
-            )
-        }
-    }
-    return AccessibilityWindowSnapshot(
-        element: element,
-        title: title,
-        bounds: bounds
-    )
+/// The Accessibility API does not expose window numbers, so the window is matched by title and
+/// position. The focused window comes first to settle a tie between identical windows.
+private func findAccessibilityWindow(for window: ScreenWindow) -> AccessibilityWindow? {
+    let application = AXUIElementCreateApplication(window.processIdentifier)
+    let candidates = (
+        [focusedAccessibilityWindow(application)].compactMap { $0 }
+            + accessibilityWindows(application)
+    ).map(AccessibilityWindow.init)
+    return candidates.first { $0.hasTitle(of: window) && $0.hasBounds(of: window) }
+        ?? candidates.first { $0.hasBounds(of: window) }
+        ?? candidates.first { $0.hasTitle(of: window) }
 }
 
-private func selectFrontmostWindow(
-    _ windows: [[String: Any]],
-    accessibilityWindow: AccessibilityWindowSnapshot?
-) -> [String: Any] {
-    if let title = accessibilityWindow?.title,
-       let exactTitleMatch = windows.first(where: {
-           normalizedOptionalString(readString($0, key: kCGWindowName)) == title
-       })
-    {
-        return exactTitleMatch
-    }
-    if let accessibilityBounds = accessibilityWindow?.bounds,
-       let closestBoundsMatch = windows.min(by: {
-           windowBoundsDistance($0, accessibilityBounds)
-               < windowBoundsDistance($1, accessibilityBounds)
-       })
-    {
-        return closestBoundsMatch
-    }
-    return windows[0]
+private func focusedAccessibilityWindow(_ application: AXUIElement) -> AXUIElement? {
+    copyAccessibilityElement(application, attribute: kAXFocusedWindowAttribute as CFString)
+        ?? copyAccessibilityElement(application, attribute: kAXMainWindowAttribute as CFString)
 }
 
-private func windowBoundsDistance(
-    _ window: [String: Any],
-    _ target: WindowBounds
-) -> Double {
-    guard let bounds = readBounds(window) else {
-        return .greatestFiniteMagnitude
-    }
-    return abs(bounds.x - target.x)
-        + abs(bounds.y - target.y)
-        + abs(bounds.width - target.width)
-        + abs(bounds.height - target.height)
+private func accessibilityWindows(_ application: AXUIElement) -> [AXUIElement] {
+    copyAccessibilityElements(application, attribute: kAXWindowsAttribute as CFString) ?? []
+}
+
+private func isUserWindow(_ element: AXUIElement) -> Bool {
+    let subrole = copyAccessibilityString(element, attribute: kAXSubroleAttribute as CFString)
+    return subrole == kAXStandardWindowSubrole as String || subrole == kAXDialogSubrole as String
 }
 
 private func buildAccessibilityTree(
@@ -219,14 +266,16 @@ private func buildAccessibilityTree(
         return lines.joined(separator: "\n")
     }
 
-    var state = AccessibilityTraversalState()
+    var state = AccessibilityTraversalState(characterCount: lines[0].count)
     appendAccessibilityElement(root, depth: 0, lines: &lines, state: &state)
     let joined = lines.joined(separator: "\n")
     return String(joined.prefix(maximumAccessibilityCharacters))
 }
 
 private struct AccessibilityTraversalState {
+    let deadline = Date(timeIntervalSinceNow: maximumTraversalSeconds)
     var nodeCount = 0
+    var characterCount: Int
 }
 
 private func appendAccessibilityElement(
@@ -236,34 +285,31 @@ private func appendAccessibilityElement(
     state: inout AccessibilityTraversalState
 ) {
     guard depth <= maximumAccessibilityDepth,
-          state.nodeCount < maximumAccessibilityNodes
+          state.nodeCount < maximumAccessibilityNodes,
+          Date() < state.deadline
     else {
         return
     }
     state.nodeCount += 1
 
-    let role = copyAccessibilityString(
+    let values = copyAccessibilityValues(
         element,
-        attribute: kAXRoleAttribute as CFString
-    ) ?? "AXElement"
-    let subrole = copyAccessibilityString(
-        element,
-        attribute: kAXSubroleAttribute as CFString
+        attributes: [
+            kAXRoleAttribute,
+            kAXSubroleAttribute,
+            kAXTitleAttribute,
+            kAXDescriptionAttribute,
+            kAXValueAttribute,
+            kAXChildrenAttribute,
+        ]
     )
-    let title = copyAccessibilityString(
-        element,
-        attribute: kAXTitleAttribute as CFString
-    )
-    let description = copyAccessibilityString(
-        element,
-        attribute: kAXDescriptionAttribute as CFString
-    )
+    let role = accessibilityString(values[kAXRoleAttribute]) ?? "AXElement"
+    let subrole = accessibilityString(values[kAXSubroleAttribute])
+    let title = accessibilityString(values[kAXTitleAttribute])
+    let description = accessibilityString(values[kAXDescriptionAttribute])
     let value = subrole == (kAXSecureTextFieldSubrole as String)
         ? nil
-        : copyAccessibilityScalarDescription(
-            element,
-            attribute: kAXValueAttribute as CFString
-        )
+        : accessibilityScalarDescription(values[kAXValueAttribute])
 
     let attributes = [
         subrole.map { "subrole=\(normalizedInlineText($0, limit: 160))" },
@@ -274,18 +320,15 @@ private func appendAccessibilityElement(
         value.map { "value=\(normalizedInlineText($0, limit: 800))" },
     ].compactMap { $0 }
     let suffix = attributes.isEmpty ? "" : " \(attributes.joined(separator: " "))"
-    lines.append(
-        "\(String(repeating: "  ", count: depth))\(role)\(suffix)"
-    )
+    let line = "\(String(repeating: "  ", count: depth))\(role)\(suffix)"
+    lines.append(line)
+    state.characterCount += line.count + 1
 
-    guard let children = copyAccessibilityElements(
-        element,
-        attribute: kAXChildrenAttribute as CFString
-    ) else {
+    guard let children = accessibilityElements(values[kAXChildrenAttribute]) else {
         return
     }
     for child in children {
-        guard lines.joined(separator: "\n").count < maximumAccessibilityCharacters else {
+        guard state.characterCount < maximumAccessibilityCharacters else {
             return
         }
         appendAccessibilityElement(
@@ -308,6 +351,24 @@ private func copyAccessibilityValue(
     return value
 }
 
+/// Reads several attributes in one request to the other app.
+private func copyAccessibilityValues(
+    _ element: AXUIElement,
+    attributes: [String]
+) -> [String: CFTypeRef] {
+    var values: CFArray?
+    guard AXUIElementCopyMultipleAttributeValues(
+        element,
+        attributes as CFArray,
+        [],
+        &values
+    ) == .success, let values = values as? [CFTypeRef], values.count == attributes.count
+    else {
+        return [:]
+    }
+    return Dictionary(uniqueKeysWithValues: zip(attributes, values))
+}
+
 private func copyAccessibilityElement(
     _ element: AXUIElement,
     attribute: CFString
@@ -324,32 +385,32 @@ private func copyAccessibilityElements(
     _ element: AXUIElement,
     attribute: CFString
 ) -> [AXUIElement]? {
-    guard let value = copyAccessibilityValue(element, attribute: attribute),
-          CFGetTypeID(value) == CFArrayGetTypeID()
-    else {
-        return nil
-    }
-    return value as? [AXUIElement]
+    accessibilityElements(copyAccessibilityValue(element, attribute: attribute))
 }
 
 private func copyAccessibilityString(
     _ element: AXUIElement,
     attribute: CFString
 ) -> String? {
-    guard let value = copyAccessibilityValue(element, attribute: attribute) else {
-        return nil
-    }
-    if CFGetTypeID(value) == CFStringGetTypeID() {
-        return normalizedOptionalString(value as? String)
-    }
-    return nil
+    accessibilityString(copyAccessibilityValue(element, attribute: attribute))
 }
 
-private func copyAccessibilityScalarDescription(
-    _ element: AXUIElement,
-    attribute: CFString
-) -> String? {
-    guard let value = copyAccessibilityValue(element, attribute: attribute) else {
+private func accessibilityElements(_ value: CFTypeRef?) -> [AXUIElement]? {
+    guard let value, CFGetTypeID(value) == CFArrayGetTypeID() else {
+        return nil
+    }
+    return value as? [AXUIElement]
+}
+
+private func accessibilityString(_ value: CFTypeRef?) -> String? {
+    guard let value, CFGetTypeID(value) == CFStringGetTypeID() else {
+        return nil
+    }
+    return normalizedOptionalString(value as? String)
+}
+
+private func accessibilityScalarDescription(_ value: CFTypeRef?) -> String? {
+    guard let value else {
         return nil
     }
     if CFGetTypeID(value) == CFStringGetTypeID() {
