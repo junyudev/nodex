@@ -1406,6 +1406,8 @@ export function makeClaudeQueryOptions(input: {
       : effectiveQuerySettings === undefined
         ? {}
         : { settings: effectiveQuerySettings }),
+    // The oldest Claude Code Nodex runs cannot take settings over stdin, and these hold no secrets.
+    settingsDelivery: "argv",
     ...(input.onUserDialog === undefined ? {} : { onUserDialog: input.onUserDialog }),
     ...(input.supportedDialogKinds === undefined
       ? {}

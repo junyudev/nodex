@@ -173,6 +173,8 @@ export const claudeDiscoveryOptions = (
     allowDangerouslySkipPermissions: false,
     persistSession: false,
     settings: { disableAllHooks: true },
+    // Discovery also reads Claude Code versions that cannot take settings over stdin.
+    settingsDelivery: "argv",
     mcpServers: {},
     strictMcpConfig: true,
   };
