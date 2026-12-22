@@ -97,6 +97,8 @@ pub(super) fn admit<'a>(
         ProjectWorkspaceIntent::ConfirmInboxDispatch { .. }
             | ProjectWorkspaceIntent::DispatchInboxEntries { .. }
             | ProjectWorkspaceIntent::KeepInboxEntries { .. }
+            | ProjectWorkspaceIntent::ArrangeInboxFollowUps { .. }
+            | ProjectWorkspaceIntent::RenameInboxBatch { .. }
             | ProjectWorkspaceIntent::MarkInboxMessagesDone { .. }
             | ProjectWorkspaceIntent::SnoozeInboxRow { .. }
             | ProjectWorkspaceIntent::SettleInboxTurn { .. }

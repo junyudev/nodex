@@ -8,6 +8,8 @@
 //! in the same mutation. Confirmed chat
 //! work is delivered by the Desktop Host through the dispatch outbox.
 
+#[path = "inbox_batches.rs"]
+pub(super) mod batches;
 #[path = "inbox_event_automation.rs"]
 pub(super) mod event_automation;
 #[path = "inbox_github.rs"]
@@ -1812,6 +1814,11 @@ fn session_title(connection: &Connection, page_ids: &[String]) -> Result<String,
     let first = page_ids
         .first()
         .ok_or_else(|| invalid("A dispatch needs at least one Inbox entry"))?;
+    if page_ids.len() > 1
+        && let Some((_, name)) = batches::shared(connection, page_ids)?
+    {
+        return Ok(name);
+    }
     let title = connection
         .query_row(
             "SELECT materialization.title FROM pages page \
@@ -2123,6 +2130,7 @@ pub(super) fn resolve_messages(
             )?;
             if returning {
                 scheduled::reopen(connection, &page_ids, &now)?;
+                batches::enter_inbox(connection, &page_ids, &now)?;
             }
             if let Some(previous) = previous {
                 reliable::save_decision_undo(
@@ -2180,7 +2188,8 @@ pub(super) fn set_kind(
 }
 
 /// Only the user marks a message important; it keeps the mark across Keep, Done and
-/// `Return to Inbox`, and the mark matters only while the message waits in its Inbox.
+/// `Return to Inbox`, and the mark matters only while the message waits in its Inbox. An
+/// important follow-up therefore moves there.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn set_important(
     connection: &Connection,
@@ -2208,6 +2217,9 @@ pub(super) fn set_important(
                  WHERE page_id = ?1 AND library_id = ?4 AND important <> ?2",
                 params![page_id, i64::from(important), now, library_id],
             )?;
+            if important {
+                batches::enter_inbox(connection, &page_ids, &now)?;
+            }
             Ok(simple_effects("inbox_set_entry_important", &now))
         },
     )
@@ -2700,29 +2712,59 @@ fn require_basis(
     ))
 }
 
-/// The Inbox that owns these entries. Entries decided together must share it.
+/// The Inboxes that own these entries.
+fn page_scopes(
+    connection: &Connection,
+    page_ids: &[String],
+) -> Result<BTreeSet<Option<String>>, StoreError> {
+    page_ids
+        .iter()
+        .map(|page_id| {
+            connection
+                .query_row(
+                    "SELECT project_id FROM inbox_intake WHERE page_id = ?1",
+                    [page_id],
+                    |row| row.get::<_, Option<String>>(0),
+                )
+                .optional()?
+                .ok_or_else(|| not_found("Inbox entry is unavailable"))
+        })
+        .collect()
+}
+
+/// The Inbox that owns these entries. Entries advised together share it, except follow-ups being
+/// grouped.
 fn require_one_scope(
     connection: &Connection,
     page_ids: &[String],
 ) -> Result<Option<String>, StoreError> {
-    let mut scopes = BTreeSet::new();
-    for page_id in page_ids {
-        let scope = connection
-            .query_row(
-                "SELECT project_id FROM inbox_intake WHERE page_id = ?1",
-                [page_id],
-                |row| row.get::<_, Option<String>>(0),
-            )
-            .optional()?
-            .ok_or_else(|| not_found("Inbox entry is unavailable"))?;
-        scopes.insert(scope);
-    }
+    let scopes = page_scopes(connection, page_ids)?;
     if scopes.len() > 1 {
         return Err(invalid(
             "Messages from different Inboxes cannot be handled together",
         ));
     }
     Ok(scopes.into_iter().next().flatten())
+}
+
+/// The Project whose Inbox owns this decision. One chat or one Status can settle messages of
+/// several Projects, and no single Project then limits it. Notes, plans and Automation decisions
+/// belong to one Inbox.
+fn decision_scope(
+    connection: &Connection,
+    page_ids: &[String],
+    action: &ProjectWorkspaceInboxDispatchAction,
+) -> Result<Option<String>, StoreError> {
+    use ProjectWorkspaceInboxDispatchAction::*;
+    if matches!(
+        action,
+        SaveToNotes { .. } | Plan { .. } | ExecuteDecision { .. }
+    ) {
+        return require_one_scope(connection, page_ids);
+    }
+    let mut scopes = page_scopes(connection, page_ids)?.into_iter();
+    let first = scopes.next().flatten();
+    Ok(if scopes.next().is_some() { None } else { first })
 }
 
 const MAX_INBOX_CHOICE_CHARS: usize = 256;

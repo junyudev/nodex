@@ -2966,7 +2966,18 @@ pub enum ProjectWorkspaceIntent {
         page_id: String,
         important: bool,
     },
-    /// Reconciles advice lifecycle and admits or clears sends awaiting automatic advice.
+    /// Puts follow-ups where the person wants them: in a batch, out of one, or in the Inbox.
+    ArrangeInboxFollowUps {
+        page_ids: Vec<String>,
+        destination: crate::inbox::InboxFollowUpDestination,
+    },
+    RenameInboxBatch {
+        batch_id: String,
+        name: String,
+    },
+    /// Reconciles advice lifecycle and admits or clears sends awaiting automatic advice. Follow-ups
+    /// wait until enough have gathered, then one request groups them. A batch the Member lets Nodex
+    /// start is offered as an automatic dispatch.
     PrepareInboxSuggestions {
         automatic: bool,
         request_id: String,
@@ -3006,6 +3017,9 @@ pub enum ProjectWorkspaceIntent {
         generation: i64,
         titles: Vec<ProjectWorkspaceInboxSuggestionTitle>,
         suggestions: Vec<ProjectWorkspaceInboxSuggestedDispatch>,
+        /// The batches a grouping run made or added to. Every message is in one batch or suggestion.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        batches: Vec<crate::inbox::InboxSettledBatch>,
         /// Advice for the request's Turns, one per Turn.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         turn_advice: Vec<crate::inbox::InboxSettledTurnAdvice>,

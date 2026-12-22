@@ -2834,6 +2834,7 @@ export interface components {
                 readonly agent?: components["schemas"]["AgentWorkSelection"] | null;
                 readonly automation_decision?: components["schemas"]["AutomationInboxDecision"] | null;
                 readonly basis: components["schemas"]["ProjectWorkspaceInboxPageBasis"];
+                readonly batch?: components["schemas"]["InboxBatch"] | null;
                 /**
                  * @description The message as the stream shows it, in Nodex Markdown: the Page body when it
                  *     fits the stream budget, otherwise the opening of its text as paragraphs.
@@ -2850,9 +2851,12 @@ export interface components {
                 readonly important: boolean;
                 readonly kind?: components["schemas"]["ProjectWorkspaceInboxEntryKind"] | null;
                 readonly location: components["schemas"]["ProjectWorkspaceInboxLocation"];
+                /** @description The person moved this follow-up into their Inbox, and can move it back. */
+                readonly moved_to_inbox: boolean;
                 readonly page_id: string;
                 readonly page_key?: string | null;
                 readonly page_status?: components["schemas"]["ProjectWorkspaceInboxPageStatus"] | null;
+                readonly place: components["schemas"]["InboxPlace"];
                 readonly problem?: components["schemas"]["SourceProblem"] | null;
                 readonly proposal?: components["schemas"]["ProjectWorkspaceInboxProposal"] | null;
                 readonly reply_to_page_id?: string | null;
@@ -5722,18 +5726,84 @@ export interface components {
             readonly unresolved_links: number;
         };
         /**
-         * @description A kind of decision the Member lets Nodex make without asking. Accepting work, starting it and
-         *     settling a chat are never among them.
+         * @description A kind of decision the Member lets Nodex make without asking. Accepting work and settling a
+         *     chat are never among them.
          * @enum {string}
          */
-        readonly InboxAutoHandle: "start_my_requests" | "return_follow_ups" | "file_messages" | "answer_chats";
+        readonly InboxAutoHandle: "start_my_requests" | "return_follow_ups" | "file_messages" | "answer_chats" | "start_batches";
+        /**
+         * @description Follow-ups one change can finish together. Each stays its own Page with its own Status, so a
+         *     batch is an arrangement, not a container: a member that is decided on its own simply leaves.
+         */
+        readonly InboxBatch: {
+            /**
+             * @description The chat a start would use: what Nodex advised, or a new chat in the Project its messages
+             *     share when a person made the batch.
+             */
+            readonly action: components["schemas"]["ProjectWorkspaceInboxDispatchAction"];
+            readonly batch_id: string;
+            readonly chat?: components["schemas"]["ProjectWorkspaceInboxChat"] | null;
+            readonly created_at: string;
+            /** @description Every follow-up waiting in the batch, from any Project, fenced by its current content. */
+            readonly members: readonly components["schemas"]["ProjectWorkspaceInboxPageBasis"][];
+            readonly name: string;
+            readonly origin: components["schemas"]["InboxBatchOrigin"];
+            readonly produced_by?: string | null;
+            readonly rationale?: string | null;
+            /** @description Display context for the action's target Project. */
+            readonly target_project_name?: string | null;
+        };
+        readonly InboxBatchDraft: {
+            readonly action?: components["schemas"]["ProjectWorkspaceInboxDispatchAction"] | null;
+            readonly name: string;
+            readonly rationale?: string | null;
+        };
+        /**
+         * @description Who gathered a batch first. The person may rearrange either kind.
+         * @enum {string}
+         */
+        readonly InboxBatchOrigin: "agent" | "user";
         /** @enum {string} */
         readonly InboxConfirmedBy: "user" | "nodex";
+        /** @description A batch already waiting when a grouping run starts, which it may add to. */
+        readonly InboxContextBatch: {
+            readonly batch_id: string;
+            readonly name: string;
+            readonly rationale?: string | null;
+            /**
+             * Format: int32
+             * @description How many more members it can take.
+             */
+            readonly room: number;
+            /** @description Member titles, bounded for the routing prompt. */
+            readonly titles: readonly string[];
+        };
         /** @description Turn advice Nodex may take for its Member without asking, as the Member's consent allows. */
         readonly InboxDueTurnAdvice: {
             readonly advice: components["schemas"]["InboxTurnAdvice"];
             readonly member_id: string;
             readonly page_id: string;
+        };
+        /** @description Where the person puts follow-ups. Nodex adds to batches but never moves what a person placed. */
+        readonly InboxFollowUpDestination: {
+            /** @enum {string} */
+            readonly kind: "inbox";
+        } | {
+            /** @enum {string} */
+            readonly kind: "follow_ups";
+        } | {
+            readonly batch_id: string;
+            /** @enum {string} */
+            readonly kind: "batch";
+        } | {
+            /** @description Allocated by the caller, so a replay names the same batch. */
+            readonly batch_id: string;
+            /** @enum {string} */
+            readonly kind: "new_batch";
+            readonly name: string;
+        } | {
+            /** @enum {string} */
+            readonly kind: "ungrouped";
         };
         /** @description Returned-message context never changes the original author or message body. */
         readonly InboxHandback: {
@@ -5760,6 +5830,13 @@ export interface components {
             readonly description: string;
             readonly name: string;
         };
+        /**
+         * @description Where an open message waits. A follow-up is something the person never asked for: an Agent or
+         *     the command line noticed it. Core derives the place from the verified source; only the
+         *     person's own move into the Inbox is stored.
+         * @enum {string}
+         */
+        readonly InboxPlace: "inbox" | "follow_ups";
         readonly InboxPlanAgent: {
             readonly effort: string | null;
             readonly instance_id: string;
@@ -5813,6 +5890,12 @@ export interface components {
          * @enum {string}
          */
         readonly InboxRowKind: "problem" | "intake" | "turn" | "answer";
+        /** @description One batch a grouping run settles: new, or more members for a batch that is already there. */
+        readonly InboxSettledBatch: {
+            readonly batch_id: string;
+            readonly create?: components["schemas"]["InboxBatchDraft"] | null;
+            readonly page_ids: readonly string[];
+        };
         /** @description Advice a routing run settles for one Turn of its request. */
         readonly InboxSettledTurnAdvice: {
             readonly action?: components["schemas"]["InboxTurnAdviceAction"] | null;
@@ -9711,6 +9794,16 @@ export interface components {
                 readonly kind: "set_inbox_entry_important";
                 readonly page_id: string;
             } | {
+                readonly destination: components["schemas"]["InboxFollowUpDestination"];
+                /** @enum {string} */
+                readonly kind: "arrange_inbox_follow_ups";
+                readonly page_ids: readonly string[];
+            } | {
+                readonly batch_id: string;
+                /** @enum {string} */
+                readonly kind: "rename_inbox_batch";
+                readonly name: string;
+            } | {
                 readonly automatic: boolean;
                 /** @enum {string} */
                 readonly kind: "prepare_inbox_suggestions";
@@ -9742,6 +9835,8 @@ export interface components {
                 readonly scope: components["schemas"]["ProjectWorkspaceInboxScope"];
             } | {
                 readonly automatic_dispatch?: boolean;
+                /** @description The batches a grouping run made or added to. Every message is in one batch or suggestion. */
+                readonly batches?: readonly components["schemas"]["InboxSettledBatch"][];
                 /** @description Required for a successful settlement. Host failures may have no decision run. */
                 readonly decision_session_id?: string | null;
                 readonly error?: string | null;
@@ -12198,6 +12293,8 @@ export interface components {
             readonly type: "execute_decision";
         };
         readonly ProjectWorkspaceInboxDispatchContext: {
+            /** @description The batches a grouping run may add to. */
+            readonly batches?: readonly components["schemas"]["InboxContextBatch"][];
             readonly entries: readonly components["schemas"]["ProjectWorkspaceInboxSuggestionInput"][];
             readonly notes_outline: readonly components["schemas"]["InboxNotesOutlineItem"][];
             readonly open_proposals: readonly components["schemas"]["ProjectWorkspaceInboxContextProposal"][];
@@ -12269,6 +12366,7 @@ export interface components {
             readonly agent?: components["schemas"]["AgentWorkSelection"] | null;
             readonly automation_decision?: components["schemas"]["AutomationInboxDecision"] | null;
             readonly basis: components["schemas"]["ProjectWorkspaceInboxPageBasis"];
+            readonly batch?: components["schemas"]["InboxBatch"] | null;
             /**
              * @description The message as the stream shows it, in Nodex Markdown: the Page body when it
              *     fits the stream budget, otherwise the opening of its text as paragraphs.
@@ -12285,9 +12383,12 @@ export interface components {
             readonly important: boolean;
             readonly kind?: components["schemas"]["ProjectWorkspaceInboxEntryKind"] | null;
             readonly location: components["schemas"]["ProjectWorkspaceInboxLocation"];
+            /** @description The person moved this follow-up into their Inbox, and can move it back. */
+            readonly moved_to_inbox: boolean;
             readonly page_id: string;
             readonly page_key?: string | null;
             readonly page_status?: components["schemas"]["ProjectWorkspaceInboxPageStatus"] | null;
+            readonly place: components["schemas"]["InboxPlace"];
             readonly problem?: components["schemas"]["SourceProblem"] | null;
             readonly proposal?: components["schemas"]["ProjectWorkspaceInboxProposal"] | null;
             readonly reply_to_page_id?: string | null;
@@ -12370,6 +12471,8 @@ export interface components {
             readonly assigned_agent?: components["schemas"]["AgentWorkSelection"] | null;
             /** @description Current member fingerprints, fenced when the user confirms. */
             readonly basis: readonly components["schemas"]["ProjectWorkspaceInboxPageBasis"][];
+            /** @description The batch of follow-ups this start delivers. */
+            readonly batch_id?: string | null;
             readonly chat?: components["schemas"]["ProjectWorkspaceInboxChat"] | null;
             readonly confirmed_by?: components["schemas"]["InboxConfirmedBy"] | null;
             readonly created_at: string;
@@ -12498,7 +12601,7 @@ export interface components {
             readonly title_provisional: boolean;
         };
         /** @enum {string} */
-        readonly ProjectWorkspaceInboxSuggestionMode: "auto" | "grouped" | "refine" | "tidy";
+        readonly ProjectWorkspaceInboxSuggestionMode: "auto" | "grouped" | "refine" | "tidy" | "batch";
         readonly ProjectWorkspaceInboxSuggestionRequest: {
             readonly basis: readonly components["schemas"]["ProjectWorkspaceInboxPageBasis"][];
             readonly context: components["schemas"]["ProjectWorkspaceInboxDispatchContext"];
@@ -12533,6 +12636,11 @@ export interface components {
             readonly dispatching_count: number;
             /** Format: int32 */
             readonly entry_count: number;
+            /**
+             * Format: int32
+             * @description Follow-ups waiting beside the Inbox. They never count as Inbox messages.
+             */
+            readonly follow_ups_count: number;
             /**
              * @description The longest-waiting important messages still in the Inbox, oldest first, so one
              *     out of view can be found without loading the stream back to it.
@@ -12583,7 +12691,7 @@ export interface components {
             };
         };
         /** @enum {string} */
-        readonly ProjectWorkspaceInboxWindowFilter: "inbox" | "processed" | "snoozed";
+        readonly ProjectWorkspaceInboxWindowFilter: "inbox" | "processed" | "snoozed" | "follow_ups";
         readonly ProjectWorkspaceIntent: {
             readonly auto_handle: readonly components["schemas"]["InboxAutoHandle"][];
             /** @enum {string} */
@@ -13321,6 +13429,16 @@ export interface components {
             readonly kind: "set_inbox_entry_important";
             readonly page_id: string;
         } | {
+            readonly destination: components["schemas"]["InboxFollowUpDestination"];
+            /** @enum {string} */
+            readonly kind: "arrange_inbox_follow_ups";
+            readonly page_ids: readonly string[];
+        } | {
+            readonly batch_id: string;
+            /** @enum {string} */
+            readonly kind: "rename_inbox_batch";
+            readonly name: string;
+        } | {
             readonly automatic: boolean;
             /** @enum {string} */
             readonly kind: "prepare_inbox_suggestions";
@@ -13352,6 +13470,8 @@ export interface components {
             readonly scope: components["schemas"]["ProjectWorkspaceInboxScope"];
         } | {
             readonly automatic_dispatch?: boolean;
+            /** @description The batches a grouping run made or added to. Every message is in one batch or suggestion. */
+            readonly batches?: readonly components["schemas"]["InboxSettledBatch"][];
             /** @description Required for a successful settlement. Host failures may have no decision run. */
             readonly decision_session_id?: string | null;
             readonly error?: string | null;

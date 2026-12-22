@@ -104,7 +104,7 @@ pub(in crate::workspace) fn request_state(
             &format!(
                 "SELECT state, failure FROM inbox_suggestion_request_turns turn
          JOIN inbox_suggestion_requests USING(request_id)
-         WHERE turn.page_id=?2 AND turn.episode=?3 AND tidy_member_id=?4 AND (
+         WHERE turn.page_id=?2 AND turn.episode=?3 AND inbox_suggestion_requests.member_id=?4 AND (
            ({live}) OR (library_id=?1 AND state='failed')
          ) ORDER BY updated_at DESC,request_id DESC LIMIT 1"
             ),
@@ -255,7 +255,7 @@ const DUE_REPLY: &str = "
     AND NOT EXISTS(SELECT 1 FROM page_turn_decisions decision WHERE decision.advice_id=advice.advice_id)
     AND NOT EXISTS(SELECT 1 FROM inbox_suggestion_request_turns turn
        JOIN inbox_suggestion_requests request USING(request_id) WHERE turn.page_id=advice.page_id
-         AND turn.episode=advice.episode AND request.tidy_member_id=advice.member_id AND request.state='pending')
+         AND turn.episode=advice.episode AND request.member_id=advice.member_id AND request.state='pending')
 ";
 fn live_advice() -> String {
     let deferred = crate::workspace::inbox_read::deferred_sql(":now");

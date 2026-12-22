@@ -407,8 +407,99 @@ pub enum ProjectWorkspaceInboxWindowFilter {
     Inbox,
     /// Messages the user has handled: dispatched, filed, kept, or done.
     Processed,
-    /// Intake deferred by the requesting Member until a future time.
+    /// Messages and follow-ups deferred by the requesting Member until a future time.
     Snoozed,
+    /// What Agents and the command line left while other work ran, batch by batch.
+    FollowUps,
+}
+
+/// Where an open message waits. A follow-up is something the person never asked for: an Agent or
+/// the command line noticed it. Core derives the place from the verified source; only the
+/// person's own move into the Inbox is stored.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum InboxPlace {
+    #[default]
+    Inbox,
+    FollowUps,
+}
+
+/// Who gathered a batch first. The person may rearrange either kind.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum InboxBatchOrigin {
+    Agent,
+    User,
+}
+
+/// Follow-ups one change can finish together. Each stays its own Page with its own Status, so a
+/// batch is an arrangement, not a container: a member that is decided on its own simply leaves.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+pub struct InboxBatch {
+    pub batch_id: String,
+    pub name: String,
+    pub origin: InboxBatchOrigin,
+    /// The chat a start would use: what Nodex advised, or a new chat in the Project its messages
+    /// share when a person made the batch.
+    pub action: ProjectWorkspaceInboxDispatchAction,
+    pub rationale: Option<String>,
+    pub produced_by: Option<String>,
+    /// Display context for the action's target Project.
+    pub target_project_name: Option<String>,
+    /// Current state of the chat named by the action.
+    pub chat: Option<ProjectWorkspaceInboxChat>,
+    /// Every follow-up waiting in the batch, from any Project, fenced by its current content.
+    pub members: Vec<ProjectWorkspaceInboxPageBasis>,
+    pub created_at: String,
+}
+
+/// Where the person puts follow-ups. Nodex adds to batches but never moves what a person placed.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum InboxFollowUpDestination {
+    /// Out of Follow-ups: the person wants to decide these one by one.
+    Inbox,
+    /// Back from the Inbox, to where a follow-up waits by itself.
+    FollowUps,
+    Batch {
+        batch_id: String,
+    },
+    NewBatch {
+        /// Allocated by the caller, so a replay names the same batch.
+        batch_id: String,
+        name: String,
+    },
+    /// Still a follow-up, in no batch. Automatic grouping leaves it alone from now on.
+    Ungrouped,
+}
+
+/// One batch a grouping run settles: new, or more members for a batch that is already there.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+pub struct InboxSettledBatch {
+    pub batch_id: String,
+    pub page_ids: Vec<String>,
+    /// Present for a new batch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub create: Option<InboxBatchDraft>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+pub struct InboxBatchDraft {
+    pub name: String,
+    pub action: Option<ProjectWorkspaceInboxDispatchAction>,
+    pub rationale: Option<String>,
+}
+
+/// A batch already waiting when a grouping run starts, which it may add to.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+pub struct InboxContextBatch {
+    pub batch_id: String,
+    pub name: String,
+    pub rationale: Option<String>,
+    /// Member titles, bounded for the routing prompt.
+    pub titles: Vec<String>,
+    /// How many more members it can take.
+    pub room: u32,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
@@ -446,6 +537,9 @@ pub struct ProjectWorkspaceInboxProposal {
     pub origin: ProjectWorkspaceInboxProposalOrigin,
     pub state: ProjectWorkspaceInboxProposalState,
     pub page_ids: Vec<String>,
+    /// The batch of follow-ups this start delivers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub batch_id: Option<String>,
     /// For a new chat with no Agent choice, the newest assigned member's Agent while open
     /// and the confirmed selection after dispatch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -520,6 +614,12 @@ pub struct ProjectWorkspaceInboxItem {
     /// The user marked the message important, so it stays in view while it waits.
     pub important: bool,
     pub waiting: bool,
+    pub place: InboxPlace,
+    /// The person moved this follow-up into their Inbox, and can move it back.
+    pub moved_to_inbox: bool,
+    /// The reading Member's batch, while the message waits in Follow-ups.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub batch: Option<InboxBatch>,
     pub suggestion_state: ProjectWorkspaceInboxSuggestionState,
     pub suggestion_error: Option<String>,
     pub scope: ProjectWorkspaceInboxScope,
@@ -551,6 +651,8 @@ pub struct ProjectWorkspaceInboxSummary {
     pub entry_count: u32,
     /// Messages still in the Inbox; the user's goal is to bring this to zero.
     pub inbox_count: u32,
+    /// Follow-ups waiting beside the Inbox. They never count as Inbox messages.
+    pub follow_ups_count: u32,
     pub snoozed_count: u32,
     pub needs_decision_count: u32,
     pub pending_suggestion_count: u32,
@@ -676,6 +778,9 @@ pub struct ProjectWorkspaceInboxDispatchContext {
     pub projects: Vec<ProjectWorkspaceInboxContextProject>,
     pub sessions: Vec<ProjectWorkspaceInboxContextSession>,
     pub open_proposals: Vec<ProjectWorkspaceInboxContextProposal>,
+    /// The batches a grouping run may add to.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub batches: Vec<InboxContextBatch>,
 }
 
 /// A confirmed dispatch that the Desktop Host must deliver.
@@ -779,6 +884,8 @@ pub enum ProjectWorkspaceInboxSuggestionMode {
     /// Advice for every row of one tidy: messages and Turns alike, each on its own, following the
     /// person's instruction for that tidy.
     Tidy,
+    /// Which follow-ups one change can finish together, across every Project.
+    Batch,
 }
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 pub struct ProjectWorkspaceInboxSuggestionRequest {
@@ -915,8 +1022,8 @@ pub struct InboxSettledTurnAdvice {
     pub rationale: Option<String>,
 }
 
-/// A kind of decision the Member lets Nodex make without asking. Accepting work, starting it and
-/// settling a chat are never among them.
+/// A kind of decision the Member lets Nodex make without asking. Accepting work and settling a
+/// chat are never among them.
 #[derive(
     Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, ToSchema,
 )]
@@ -930,6 +1037,8 @@ pub enum InboxAutoHandle {
     FileMessages,
     /// A chat waiting on the Member gets the reply or answer Nodex advised.
     AnswerChats,
+    /// A batch Nodex gathered starts its chat, one batch at a time.
+    StartBatches,
 }
 
 /// Turn advice Nodex may take for its Member without asking, as the Member's consent allows.

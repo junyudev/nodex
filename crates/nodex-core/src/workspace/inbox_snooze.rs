@@ -420,9 +420,10 @@ pub(in crate::workspace) fn apply(
                         .collect::<rusqlite::Result<Vec<_>>>()?;
                     for (page, member, episode, until) in due {
                         let id = stable_uuid_v7(operation_id, &member, &page);
+                        // A follow-up comes back to its place without calling anyone.
                         connection.execute(
-                            "INSERT INTO inbox_snooze_notifications(id,library_id,page_id,member_id,episode,returned_at)
-                             VALUES(?1,?2,?3,?4,?5,?6)",
+                            "INSERT INTO inbox_snooze_notifications(id,library_id,page_id,member_id,episode,returned_at,claimed,push_claimed)
+                             SELECT ?1,?2,?3,?4,?5,?6,quiet,quiet FROM (SELECT EXISTS(SELECT 1 FROM inbox_intake WHERE page_id=?3 AND follow_up) AS quiet)",
                             params![id,library_id,page,member,episode,until],
                         )?;
                         effects.page_ids.push(page);
