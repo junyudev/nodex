@@ -296,6 +296,9 @@ measured vertical caption clearance. See [Windows host behavior](product-specs/w
   first ownership of the event. Shared menu popups yield typeahead and
   navigation to embedded text controls; unhandled Escape still dismisses the menu.
   Picker acceptance and navigation must ignore IME composition, including key code 229.
+- Make a menu searchable through `NodexDropdownMenu`'s `search`, never with a text field
+  among its rows: the menu then filters, highlights and accepts from the field however it was
+  opened. The first row is highlighted from the start, so list the current choice first.
 - Resolve the active surface capability before executing an app action. Call
   `preventDefault()` only after the command accepts the event, and respect
   composition, repeat, editable ownership, and local keyboard scopes.

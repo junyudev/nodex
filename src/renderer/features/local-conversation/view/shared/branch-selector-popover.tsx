@@ -24,7 +24,6 @@ import {
   NodexDropdownItem,
   NodexDropdownMessage,
   NodexDropdownMenu,
-  NodexDropdownSearchInput,
   NodexDropdownSection,
   NodexDropdownSectionLabel,
   NodexDropdownSeparator,
@@ -35,10 +34,7 @@ import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { appScope, useScopeHandle } from "@/lib/maitai";
 import { openModal, type ModalCloseProps } from "@/lib/modal-registry";
-import {
-  COMPOSER_PICKER_ITEM_CLASS_NAME,
-  handleComposerPickerSearchKeyDown,
-} from "./inline-composer-picker";
+import { COMPOSER_PICKER_ITEM_CLASS_NAME } from "./inline-composer-picker";
 
 export interface BranchSelectorPopoverState {
   currentBranch: string | null;
@@ -66,34 +62,13 @@ interface BranchSelectorPopoverProps {
   contentClassName?: string;
 }
 
-function filterBranches(branches: string[], query: string): string[] {
+/** The checked-out branch leads the unfiltered list, so choosing without moving stays on it. */
+function listBranches(branches: string[], currentBranch: string | null, query: string): string[] {
   const normalizedQuery = query.trim().toLowerCase();
-  if (!normalizedQuery) return branches;
-  return branches.filter((branch) => branch.toLowerCase().includes(normalizedQuery));
-}
-
-export type BranchSearchEnterAction =
-  | { kind: "close" }
-  | { kind: "checkout"; branch: string }
-  | { kind: "none" };
-
-export function resolveBranchSearchEnterAction({
-  search,
-  branches,
-  currentBranch,
-  disabled,
-}: {
-  search: string;
-  branches: string[];
-  currentBranch: string | null;
-  disabled: boolean;
-}): BranchSearchEnterAction {
-  if (!search.trim()) return { kind: "close" };
-  if (disabled) return { kind: "none" };
-
-  const branch = branches.find((item) => item !== currentBranch) ?? branches[0] ?? null;
-  if (!branch) return { kind: "none" };
-  return { kind: "checkout", branch };
+  if (normalizedQuery)
+    return branches.filter((branch) => branch.toLowerCase().includes(normalizedQuery));
+  if (!currentBranch || !branches.includes(currentBranch)) return branches;
+  return [currentBranch, ...branches.filter((branch) => branch !== currentBranch)];
 }
 
 export type BranchCreateValidation = "empty" | "trailing-slash" | "exists" | null;
@@ -139,26 +114,17 @@ export function BranchSelectorPopover({
   const [search, setSearch] = useState("");
   const appHandle = useScopeHandle(appScope);
   const pendingCreateRef = useRef<Omit<CreateBranchDialogProps, "onClose"> | null>(null);
-  const [wasOpen, setWasOpen] = useState(open);
-  if (wasOpen !== open) {
-    setWasOpen(open);
-    if (!open) setSearch("");
-  }
 
+  const currentBranch = selectedBranch?.trim() || state.currentBranch;
   const filteredBranches = useMemo(
-    () => filterBranches(state.branches, search),
-    [search, state.branches],
+    () => listBranches(state.branches, currentBranch, search),
+    [currentBranch, search, state.branches],
   );
 
   const handleOpenChange = useCallback(
     (nextOpen: boolean) => {
       setOpen(nextOpen);
-      if (nextOpen) {
-        void onRefresh();
-        return;
-      }
-
-      setSearch("");
+      if (nextOpen) void onRefresh();
     },
     [onRefresh],
   );
@@ -196,8 +162,6 @@ export function BranchSelectorPopover({
     setOpen(false);
   }, [cwd, existingBranchNames, onCreate, search]);
 
-  const activeSelectedBranch = selectedBranch?.trim() || null;
-  const currentBranch = activeSelectedBranch ?? state.currentBranch;
   const triggerLabel =
     currentBranch ??
     state.defaultBranch ??
@@ -205,7 +169,9 @@ export function BranchSelectorPopover({
       id: "conversation.branchSelectorPopover.noBranch",
       defaultMessage: "No branch",
     });
-  const isDisabled = disabled || !cwd || busy;
+  // The open menu stays through its own checkout, with its rows disabled. Disabling the menu would
+  // unmount it, and it would come back only to close.
+  const isDisabled = disabled || !cwd || (busy && !open);
   const hasRepositoryState =
     state.currentBranch !== null || state.branches.length > 0 || Boolean(state.defaultBranch);
   const emptyBranchMessage = !cwd
@@ -271,6 +237,14 @@ export function BranchSelectorPopover({
       <NodexDropdownMenu
         open={open}
         onOpenChange={handleOpenChange}
+        search={{
+          query: search,
+          onQueryChange: setSearch,
+          placeholder: intl.formatMessage({
+            id: "conversation.branchSelectorPopover.search",
+            defaultMessage: "Search branches",
+          }),
+        }}
         disabled={isDisabled}
         side={side}
         align={align}
@@ -288,47 +262,7 @@ export function BranchSelectorPopover({
           return false;
         }}
       >
-        <div
-          data-composer-picker="local-branch"
-          className="flex w-72 max-w-full flex-col gap-1.5 overflow-hidden"
-        >
-          <NodexDropdownSearchInput
-            autoFocus={false}
-            aria-label={intl.formatMessage({
-              id: "conversation.branchSelectorPopover.search",
-              defaultMessage: "Search branches",
-            })}
-            placeholder={intl.formatMessage({
-              id: "conversation.branchSelectorPopover.search",
-              defaultMessage: "Search branches",
-            })}
-            value={search}
-            onChange={(event) => setSearch(event.currentTarget.value)}
-            onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-              if (event.key !== "Enter") {
-                handleComposerPickerSearchKeyDown(event, busy || loading || error);
-                return;
-              }
-
-              event.preventDefault();
-              const action = resolveBranchSearchEnterAction({
-                search,
-                branches: filteredBranches,
-                currentBranch,
-                disabled: busy || loading || error,
-              });
-
-              if (action.kind === "close") {
-                setOpen(false);
-                return;
-              }
-
-              if (action.kind !== "checkout") return;
-              void handleBranchSelect(action.branch);
-            }}
-          />
-
+        <div className="flex w-72 max-w-full flex-col overflow-hidden">
           <NodexDropdownScrollBranchList
             filteredBranches={filteredBranches}
             currentBranch={currentBranch}
@@ -530,7 +464,6 @@ function NodexDropdownScrollBranchList({
         <NodexDropdownSection className="flex flex-col">
           {filteredBranches.map((branch) => (
             <NodexDropdownItem
-              data-composer-picker-option="true"
               className={COMPOSER_PICKER_ITEM_CLASS_NAME}
               key={branch}
               disabled={busy}

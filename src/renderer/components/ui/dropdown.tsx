@@ -242,7 +242,11 @@ const dropdownContentSurfaceClassName = cn(
 
 /** Hover and keyboard highlight of an interactive menu row. */
 export const dropdownItemInteractiveClassName =
-  "hover:bg-token-list-hover-background focus:bg-token-list-hover-background cursor-interaction";
+  "hover:bg-token-list-hover-background focus:bg-token-list-hover-background data-highlighted:bg-token-list-hover-background cursor-interaction";
+const dropdownInputClassName =
+  "text-md w-full min-w-0 rounded-sm border border-none px-[var(--padding-row-x)] py-[var(--padding-row-y)] text-sm !outline-none";
+const dropdownSearchInputClassName =
+  "!w-auto flex-1 appearance-none !rounded-none !border-none bg-transparent !px-0 !py-0 text-token-foreground placeholder:text-token-input-placeholder-foreground";
 const dropdownSectionLabelClassName =
   "px-[var(--padding-row-x)] py-1 text-sm text-token-description-foreground";
 const dropdownMessageClassName = "px-[var(--padding-row-x)] text-sm";
@@ -288,7 +292,23 @@ function resolveDropdownMaxHeightClass(
   return undefined;
 }
 
+/**
+ * A search field above a menu's rows. The field keeps the keyboard while the menu is open: typing
+ * filters, the arrow keys move the highlight, and Enter chooses the highlighted row. The first row
+ * is always highlighted, so put the row a bare Enter should choose first. The query is cleared when
+ * the menu closes; the owner renders only the rows that match it.
+ */
+export interface NodexDropdownMenuSearch {
+  readonly query: string;
+  readonly onQueryChange: (query: string) => void;
+  readonly placeholder: string;
+  /** Names the field when its placeholder is not enough. */
+  readonly ariaLabel?: string;
+}
+
 export interface NodexDropdownMenuProps {
+  /** Makes the menu searchable. Use this rather than a text field among the menu's rows. */
+  search?: NodexDropdownMenuSearch;
   triggerButton: ReactElement;
   /** Matches Base UI's button mode to the concrete element rendered by triggerButton. */
   triggerNativeButton?: boolean;
@@ -316,6 +336,7 @@ export interface NodexDropdownMenuProps {
 }
 
 export function NodexDropdownMenu({
+  search,
   triggerButton,
   triggerNativeButton = true,
   triggerTooltipContent,
@@ -346,8 +367,14 @@ export function NodexDropdownMenu({
     </NodexDropdownTrigger>
   );
 
-  return (
-    <NodexDropdownRoot open={open} onOpenChange={onOpenChange}>
+  const menu = (
+    <NodexDropdownRoot
+      open={open}
+      onOpenChange={onOpenChange}
+      onOpenChangeComplete={(nextOpen) => {
+        if (!nextOpen && search?.query) search.onQueryChange("");
+      }}
+    >
       {triggerTooltipContent == null ? (
         trigger
       ) : (
@@ -378,11 +405,73 @@ export function NodexDropdownMenu({
             surface={surface}
             motion={motion}
           >
-            {children}
+            {search ? (
+              <NodexDropdownSearchBody search={search}>{children}</NodexDropdownSearchBody>
+            ) : (
+              children
+            )}
           </NodexDropdownContent>
         </NodexDropdownPortal>
       )}
     </NodexDropdownRoot>
+  );
+  if (!search) return menu;
+  return (
+    <MenuPrimitive.FilterProvider
+      filter={null}
+      autoHighlight="always"
+      value={search.query}
+      onValueChange={(query, { reason }) => {
+        // The closing menu keeps the rows it was showing; the query clears once it is gone.
+        if (reason !== "popup-close") search.onQueryChange(query);
+      }}
+    >
+      {menu}
+    </MenuPrimitive.FilterProvider>
+  );
+}
+
+/** The field stays in place while the rows below it scroll. */
+function NodexDropdownSearchBody({
+  search,
+  children,
+}: {
+  search: NodexDropdownMenuSearch;
+  children: ReactNode;
+}) {
+  return (
+    <>
+      <NodexDropdownSearchRow className="mb-1">
+        <MenuPrimitive.Input
+          aria-label={search.ariaLabel ?? search.placeholder}
+          placeholder={search.placeholder}
+          className={cn(dropdownInputClassName, dropdownSearchInputClassName)}
+        />
+      </NodexDropdownSearchRow>
+      <MenuPrimitive.List className="flex min-h-0 flex-col overflow-y-auto outline-hidden">
+        {children}
+      </MenuPrimitive.List>
+    </>
+  );
+}
+
+function NodexDropdownSearchRow({
+  className,
+  children,
+}: {
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div
+      className={cn(
+        "flex w-full shrink-0 items-center gap-1.5 px-[var(--padding-row-x)] py-[var(--padding-row-y)]",
+        className,
+      )}
+    >
+      <SearchIcon className="icon-2xs shrink-0 text-token-text-tertiary" />
+      {children}
+    </div>
   );
 }
 
@@ -1225,10 +1314,7 @@ export const NodexDropdownInput = forwardRef<HTMLInputElement, ComponentPropsWit
       <input
         ref={ref}
         autoFocus
-        className={cn(
-          "text-md w-full min-w-0 rounded-sm border border-none px-[var(--padding-row-x)] py-[var(--padding-row-y)] text-sm !outline-none",
-          className,
-        )}
+        className={cn(dropdownInputClassName, className)}
         onKeyDown={(event) => {
           if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "a") {
             event.stopPropagation();
@@ -1249,6 +1335,7 @@ export const NodexDropdownInput = forwardRef<HTMLInputElement, ComponentPropsWit
   },
 );
 
+/** For popovers whose owner handles the keys. A searchable menu uses NodexDropdownMenu's search. */
 export const NodexDropdownSearchInput = forwardRef<
   HTMLInputElement,
   ComponentPropsWithoutRef<typeof NodexDropdownInput> & {
@@ -1257,23 +1344,14 @@ export const NodexDropdownSearchInput = forwardRef<
   }
 >(function NodexDropdownSearchInput({ className, inputClassName, trailingContent, ...props }, ref) {
   return (
-    <div
-      className={cn(
-        "flex w-full items-center gap-1.5 px-[var(--padding-row-x)] py-[var(--padding-row-y)]",
-        className,
-      )}
-    >
-      <SearchIcon className="icon-2xs shrink-0 text-token-text-tertiary" />
+    <NodexDropdownSearchRow className={className}>
       <NodexDropdownInput
         ref={ref}
-        className={cn(
-          "!w-auto flex-1 appearance-none !rounded-none !border-none bg-transparent !px-0 !py-0 text-token-foreground placeholder:text-token-input-placeholder-foreground",
-          inputClassName,
-        )}
+        className={cn(dropdownSearchInputClassName, inputClassName)}
         {...props}
       />
       {trailingContent ? <div className="shrink-0">{trailingContent}</div> : null}
-    </div>
+    </NodexDropdownSearchRow>
   );
 });
 
@@ -1461,7 +1539,7 @@ export function NodexDropdownFlyoutSubmenuItem({
           leading={leftSlot}
           highlight={!disabled}
           trailing={
-            <ChevronRightIcon className="icon-xs shrink-0 text-token-input-placeholder-foreground opacity-75 group-focus:opacity-100 group-hover:opacity-100" />
+            <ChevronRightIcon className="icon-xs shrink-0 text-token-input-placeholder-foreground opacity-75 group-focus:opacity-100 group-hover:opacity-100 group-data-highlighted:opacity-100" />
           }
         >
           {label}

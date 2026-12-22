@@ -64,7 +64,6 @@ import {
   NodexDropdownItem,
   NodexDropdownMenu,
   NodexDropdownMessage,
-  NodexDropdownSearchInput,
   NodexDropdownSeparator,
 } from "../ui/dropdown";
 import { NodexTooltip } from "../ui/tooltip";
@@ -4416,19 +4415,15 @@ export function ReviewDiffPanel({
               sideOffset={8}
               contentWidth="panelWide"
               contentMaxHeight="list"
+              search={{
+                query: jumpToFileQuery,
+                onQueryChange: setJumpToFileQuery,
+                placeholder: intl.formatMessage({
+                  id: "workbench.reviewDiffPanel.jumpToFile",
+                  defaultMessage: "Jump to file",
+                }),
+              }}
             >
-              <NodexDropdownSearchInput
-                value={jumpToFileQuery}
-                onChange={(event) => setJumpToFileQuery(event.target.value)}
-                placeholder={intl.formatMessage({
-                  id: "workbench.reviewDiffPanel.jumpToFile",
-                  defaultMessage: "Jump to file",
-                })}
-                aria-label={intl.formatMessage({
-                  id: "workbench.reviewDiffPanel.jumpToFile",
-                  defaultMessage: "Jump to file",
-                })}
-              />
               {jumpToFileMatches.length === 0 ? (
                 <NodexDropdownMessage compact>
                   <FormattedMessage

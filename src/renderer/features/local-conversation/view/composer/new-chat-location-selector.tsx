@@ -5,9 +5,7 @@ import {
   NodexDropdownItem,
   NodexDropdownMenu,
   NodexDropdownMessage,
-  NodexDropdownSearchInput,
   NodexDropdownSelectedIcon,
-  NodexDropdownSeparator,
 } from "@/components/ui/dropdown";
 import { isRemoteSpace, rendererSpace } from "@/lib/renderer-space";
 import { COMPOSER_PICKER_ITEM_CLASS_NAME } from "../shared/inline-composer-picker";
@@ -31,9 +29,18 @@ export function NewChatLocationSelector({ disabled = false }: { disabled?: boole
   return (
     <NodexDropdownMenu
       open={open}
-      onOpenChange={(nextOpen) => {
-        setOpen(nextOpen);
-        if (!nextOpen) setSearch("");
+      onOpenChange={setOpen}
+      search={{
+        query: search,
+        onQueryChange: setSearch,
+        placeholder: intl.formatMessage({
+          id: "conversation.newChatLocationSelector.searchPlaceholder",
+          defaultMessage: "Search locations…",
+        }),
+        ariaLabel: intl.formatMessage({
+          id: "conversation.newChatLocationSelector.search",
+          defaultMessage: "Search locations",
+        }),
       }}
       disabled={disabled}
       side="top"
@@ -62,20 +69,6 @@ export function NewChatLocationSelector({ disabled = false }: { disabled?: boole
         </button>
       }
     >
-      <NodexDropdownSearchInput
-        autoFocus={false}
-        value={search}
-        onChange={(event) => setSearch(event.currentTarget.value)}
-        placeholder={intl.formatMessage({
-          id: "conversation.newChatLocationSelector.searchPlaceholder",
-          defaultMessage: "Search locations…",
-        })}
-        aria-label={intl.formatMessage({
-          id: "conversation.newChatLocationSelector.search",
-          defaultMessage: "Search locations",
-        })}
-      />
-      <NodexDropdownSeparator />
       {matches ? (
         <NodexDropdownItem
           className={COMPOSER_PICKER_ITEM_CLASS_NAME}
