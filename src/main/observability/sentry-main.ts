@@ -97,7 +97,8 @@ function breadcrumbLevel(level: BackendLogEntry["level"]): "info" | "warning" | 
 
 function toBackendLogBreadcrumb(entry: BackendLogEntry): Record<string, unknown> | null {
   if (entry.level !== "warn" && entry.level !== "error") return null;
-  const { msg, level, ts, pid, ...data } = entry;
+  // An error's own words can quote what the person was working on, so details stay in the local log.
+  const { msg, level, ts, pid, details: _details, ...data } = entry;
   return scrubSentryBreadcrumb({
     category: "backend",
     level: breadcrumbLevel(level),

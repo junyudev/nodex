@@ -2,7 +2,6 @@ import type { AppStartupFailureEvidence } from "../../shared/app-startup";
 import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import { toJson } from "effect/Inspectable";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import { CurrentLogAnnotations, CurrentLogSpans } from "effect/References";
@@ -30,26 +29,44 @@ export class MainObservability extends Context.Service<
   }
 >()("nodex/main/app/MainObservability") {}
 
-const toMessage = (message: unknown): string => {
-  const inspected = toJson(message);
-  if (!Array.isArray(inspected)) return String(inspected);
-  const parts = inspected.length === 1 && Array.isArray(inspected[0]) ? inspected[0] : inspected;
-  return parts.map(String).join(" ");
+const isWord = (part: unknown): boolean =>
+  part === null || (typeof part !== "object" && typeof part !== "function");
+
+/**
+ * A call site logs a sentence and, beside it, the values that explain it: an error, a result, a
+ * record of fields. The sentence becomes the message. The values stay values, so the backend can
+ * describe an error and redact a secret instead of receiving `[object Object]`.
+ */
+const readMessage = (message: unknown): { readonly text: string; readonly details?: unknown } => {
+  const logged = Array.isArray(message) ? message : [message];
+  const parts: readonly unknown[] =
+    logged.length === 1 && Array.isArray(logged[0]) ? logged[0] : logged;
+  const words = parts.filter(isWord).map(String);
+  const values = parts.filter((part) => !isWord(part));
+  const [first] = values;
+  return {
+    text:
+      words.join(" ") ||
+      (first instanceof Error && (first.message || first.name)) ||
+      "Details only",
+    details: values.length > 1 ? values : first,
+  };
 };
 
 const backendEffectLogger = (backend: BackendLogger) =>
   Logger.make<unknown, void>(({ cause, date, fiber, logLevel, message }) => {
     const now = date.getTime();
+    const { text, details } = readMessage(message);
     const fields = {
       // Keep Effect's values structured until the backend applies its log limits and redaction.
       annotations: fiber.getRef(CurrentLogAnnotations),
       cause: cause.reasons.length > 0 ? cause : undefined,
+      details,
       fiberId: `#${fiber.id}`,
       spans: Object.fromEntries(
         fiber.getRef(CurrentLogSpans).map(([label, start]) => [label, now - start]),
       ),
     };
-    const text = toMessage(message);
     if (logLevel === "Trace") return backend.trace(text, fields);
     if (logLevel === "Debug") return backend.debug(text, fields);
     if (logLevel === "Warn") return backend.warn(text, fields);

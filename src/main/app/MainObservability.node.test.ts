@@ -188,6 +188,18 @@ it.live("normal shutdown does not create a fatal incident", () =>
   }),
 );
 
+const loggingLayer = layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      configLayer(),
+      cleanupLayer,
+      Layer.succeed(MainFatalIncidentStore, {
+        write: () => Effect.succeed("/incident.json"),
+      }),
+    ),
+  ),
+);
+
 it.live("records positional and annotated Effect causes through the backend serializer", () =>
   Effect.gen(function* () {
     const entries: BackendLogEntry[] = [];
@@ -206,19 +218,50 @@ it.live("records positional and annotated Effect causes through the backend seri
     assert.deepEqual(entries.find((entry) => entry.msg === "Retry failed")?.annotations, {
       cause: expected,
     });
-  }).pipe(
-    Effect.provide(
-      layer.pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            configLayer(),
-            cleanupLayer,
-            Layer.succeed(MainFatalIncidentStore, {
-              write: () => Effect.succeed("/incident.json"),
-            }),
-          ),
-        ),
-      ),
-    ),
-  ),
+  }).pipe(Effect.provide(loggingLayer)),
+);
+
+it.live("keeps the error a warning came with, without sending its words to Sentry", () =>
+  Effect.gen(function* () {
+    vi.stubEnv("NODEX_SENTRY_FORCE_TEST", "1");
+    const breadcrumbs: Record<string, unknown>[] = [];
+    yield* Effect.promise(() =>
+      initializeMainSentry({
+        appVersion: "0.4.0",
+        arch: "arm64",
+        isPackaged: false,
+        platform: "darwin",
+        settings: settings(true),
+        adapter: {
+          init: () => undefined,
+          setTag: () => undefined,
+          addBreadcrumb: (breadcrumb) => {
+            breadcrumbs.push(breadcrumb);
+          },
+          captureException: () => "capture",
+          captureMessage: () => undefined,
+          close: () => Promise.resolve(true),
+        },
+      }),
+    );
+    const entries: BackendLogEntry[] = [];
+    yield* Effect.acquireRelease(
+      Effect.sync(() => subscribeToBackendLogs((entry) => entries.push(entry))),
+      (unsubscribe) => Effect.sync(unsubscribe),
+    );
+    const detailsOf = (msg: string) => entries.find((entry) => entry.msg === msg)?.details;
+
+    yield* Effect.logWarning("Could not read the shell", new Error("private folder is missing"));
+    yield* Effect.logWarning("Could not save", { attempt: 2, token: "private-token" });
+    yield* Effect.logWarning(new Error("Nothing but an error"));
+
+    assert.include(detailsOf("Could not read the shell"), {
+      name: "Error",
+      message: "private folder is missing",
+    });
+    assert.deepEqual(detailsOf("Could not save"), { attempt: 2, token: "[REDACTED]" });
+    assert.include(detailsOf("Nothing but an error"), { name: "Error" });
+    assert.isTrue(breadcrumbs.some((entry) => entry.message === "Could not read the shell"));
+    assert.notInclude(JSON.stringify(breadcrumbs), "private");
+  }).pipe(Effect.provide(loggingLayer)),
 );
