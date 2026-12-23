@@ -112,6 +112,8 @@ Status, notes and notifications follow work from that delivery. Sending a
 reply to a borrowed chat gives the Page the Run that takes the new reply. A live
 answer can resume the Run that asked. An explicit `report_work` or
 `follow_thread` with role `own_pr` moves the scope to the Run that reported.
+When that work [waits](chat-waits-behavior.md) for something outside the computer, the Page
+follows the Run that its Wait wakes.
 The linked chat still shows its current chat-wide activity. See [ADR 0091](../adr/0091-borrowed-chats-work-on-the-runs-they-are-given.md).
 
 The root Agent of a managed chat receives work instructions on each turn. It reports

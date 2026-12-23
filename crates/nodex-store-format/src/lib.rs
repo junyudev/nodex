@@ -426,8 +426,14 @@ pub const PUBLISHED_STORE_FORMATS: &[PublishedStoreFormat] = &[
         239,
         "d193bad4213c56a9963c12bb08ca95be94cb0f2fd704ee373645aa374db48fcf",
     ),
+    format(
+        240,
+        "0b4dae85b33079b3ec27395ef7ac8fae72278ed7020c078b156d0b9d81dad4f2",
+    ),
 ];
 
+/// Main starts only a Core whose format its generated protocol accepts, so publishing a format also
+/// takes `vp run core:protocol:generate`. `check:changed` leaves that comparison to `--full` and CI.
 pub const CURRENT_STORE_FORMAT: PublishedStoreFormat =
     PUBLISHED_STORE_FORMATS[PUBLISHED_STORE_FORMATS.len() - 1];
 pub const CURRENT_STORE_VERSION: u32 = CURRENT_STORE_FORMAT.revision;

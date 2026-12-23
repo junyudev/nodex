@@ -145,7 +145,8 @@ fn choose(facts: &Facts) -> (TurnActor, Option<TurnReason>) {
             }
         }
     }
-    if facts.awaiting_delivery {
+    // The chat has taken a message for this Page, or its Wait's wake, that no observed Run shows yet.
+    if facts.awaiting_delivery || facts.waits.arriving {
         return (executing(), Some(Queued));
     }
     // A wake that could not reach the quiet chat is its Owner's until something answers it.
@@ -261,12 +262,7 @@ fn facts(connection: &Connection, ids: &[&str]) -> Result<BTreeMap<String, Facts
         BTreeMap::new()
     };
     let blockers = crate::database::work_graph::summaries(connection, ids)?;
-    // Historical migrations also initialize episodes before Waits existed.
-    let has_waits: bool = connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='chat_waits')",
-        [],
-        |r| r.get(0),
-    )?;
+    let holds_page = super::waits::holds_page_sql(connection)?;
     let mut holds = super::execution_holds::for_pages(connection, ids)?;
     // Older schema upgrades initialize Turn episodes before delivery-scoped facts exist.
     let scoped: bool = connection.query_row(
@@ -339,8 +335,10 @@ fn facts(connection: &Connection, ids: &[&str]) -> Result<BTreeMap<String, Facts
                     .get(&id)
                     .and_then(|summary| summary.blockers.first())
                     .cloned();
-                let waits = match active.as_deref() {
-                    Some(session) if has_waits => super::waits::turn_waits(connection, session)?,
+                let waits = match holds_page {
+                    Some(holds_page) if active.is_some() => {
+                        super::waits::turn_waits(connection, &id, holds_page)?
+                    }
                     _ => Default::default(),
                 };
                 let observed_run = observation.as_ref().and_then(|o| o.run_id.as_deref());

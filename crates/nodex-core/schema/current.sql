@@ -4714,6 +4714,14 @@ WHEN NEW.archived = 1
 BEGIN
   DELETE FROM page_active_chats WHERE session_id = NEW.id;
 END;
+-- The Runs of a borrowed chat that worked for its Page.
+CREATE TABLE page_chat_runs (
+  page_id TEXT NOT NULL REFERENCES pages(block_id) ON DELETE CASCADE,
+  session_id TEXT NOT NULL REFERENCES project_sessions(id) ON DELETE CASCADE,
+  run_id TEXT NOT NULL CHECK (length(run_id) BETWEEN 1 AND 512),
+  PRIMARY KEY (page_id, session_id, run_id)
+) WITHOUT ROWID, STRICT;
+CREATE INDEX page_chat_runs_session ON page_chat_runs(session_id);
 CREATE TABLE page_workspaces (
   workspace_id TEXT PRIMARY KEY,
   page_id TEXT NOT NULL UNIQUE REFERENCES pages(block_id) ON DELETE CASCADE,
@@ -6353,6 +6361,12 @@ CREATE INDEX chat_waits_live ON chat_waits(library_id, id)
   WHERE state = 'waiting' OR wake_state IN ('pending','delivering');
 CREATE UNIQUE INDEX chat_waits_live_condition ON chat_waits(session_id, condition_key)
   WHERE state = 'waiting';
+-- The Runs that asked for a Wait. A Wait no Run is known for holds every Page its chat works on.
+CREATE TABLE chat_wait_runs (
+  wait_id TEXT NOT NULL REFERENCES chat_waits(id) ON DELETE CASCADE,
+  run_id TEXT NOT NULL CHECK (length(run_id) BETWEEN 1 AND 512),
+  PRIMARY KEY (wait_id, run_id)
+) WITHOUT ROWID, STRICT;
 -- Ending a chat's work cancels each Wait that has not begun waking it. Inserting a chat here
 -- is the one way every such ending applies.
 CREATE VIEW chat_wait_work_endings AS SELECT NULL AS session_id, NULL AS reason WHERE 0;
@@ -6411,5 +6425,11 @@ CREATE TRIGGER turn_chat_waits_delete AFTER DELETE ON chat_waits
 BEGIN
   INSERT INTO page_turn_dirty SELECT page_id FROM page_active_chats WHERE session_id = OLD.session_id ON CONFLICT DO NOTHING;
 END;
+CREATE TRIGGER turn_chat_wait_runs_insert AFTER INSERT ON chat_wait_runs
+BEGIN
+  INSERT INTO page_turn_dirty SELECT active.page_id FROM chat_waits chat_wait
+    JOIN page_active_chats active ON active.session_id = chat_wait.session_id
+    WHERE chat_wait.id = NEW.wait_id ON CONFLICT DO NOTHING;
+END;
 
-PRAGMA user_version=239;
+PRAGMA user_version=240;

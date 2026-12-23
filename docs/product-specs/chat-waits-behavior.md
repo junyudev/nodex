@@ -1,7 +1,7 @@
 # Chat Waits Behavior
 
 Status: Active
-Last Updated: 2026-12-21
+Last Updated: 2026-12-23
 
 ## Intent
 
@@ -100,13 +100,17 @@ A chat that holds a live Wait and runs nothing is in progress, not resting:
   a phone, turn the chat unread or raise it in their chat list, even when it failed. The person
   hears from the chat once the Run after its wake ends without another Wait, or when it asks them
   something meanwhile. A chain of waits, such as CI that fails, a fix and another wait for CI,
-  stays quiet until the chat finishes or needs them.
+  stays quiet until the chat finishes or needs them. The wake itself hands nothing back either:
+  until Nodex sees the Run that takes it, the chat's work Page reads `Queued`.
 - Its sidebar row sits in `Working` (`进行中`) in the attention arrangement. Its status glyph is
   the still hourglass Nodex uses for every "waiting for", not the spinner, and its preview leads
   with what it waits for, such as `Waiting for CI on PR #374 · 8 of 11 checks finished on
   0fd08d1`. A time Wait reads `Waiting until 15:00`.
 - Its work Page's Turn is the Wait's: `Waiting for CI on PR #374`, for every reader, in the
-  secondary tone, with the hourglass. It never enters the Inbox and never notifies.
+  secondary tone, with the hourglass. It never enters the Inbox and never notifies. A Page that
+  [borrowed](nodex-coordination-behavior.md#managed-chats) the chat waits only for the Waits its
+  own Runs asked for, and after the wake it follows the Run that takes it; the chat's other Waits
+  leave its Turn alone.
 - [Aerial view](aerial-view-behavior.md) keeps it among chats with live work, saying what it
   waits for.
 - `list_sessions` reports it as working, with `attention.waitingFor` naming what it waits for

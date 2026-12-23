@@ -149,7 +149,25 @@ pub(super) fn scope_borrowed_chat_to_run(
            AND NOT (borrowed_scope_kind='run' AND borrowed_scope_id=?3)",
         params![page, session, run],
     )?;
+    record_scope_run(connection, session, ("run", run), run)?;
     Ok(changed != 0)
+}
+
+/// Keeps which Runs of a borrowed chat worked for its Page, so a Wait one of them asked for holds
+/// the Page and its wake carries the Page on.
+pub(super) fn record_scope_run(
+    connection: &Connection,
+    session: &str,
+    (kind, id): (&str, &str),
+    run: &str,
+) -> Result<(), StoreError> {
+    connection.execute(
+        "INSERT OR IGNORE INTO page_chat_runs(page_id,session_id,run_id)
+         SELECT page_id,session_id,?4 FROM page_active_chats
+         WHERE session_id=?1 AND borrowed_scope_kind=?2 AND borrowed_scope_id=?3",
+        params![session, kind, id, run],
+    )?;
+    Ok(())
 }
 
 /// Execution observations carry the current Agent; admitted work retains its choice before
