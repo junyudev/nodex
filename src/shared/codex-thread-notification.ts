@@ -337,6 +337,11 @@ export function resolveCodexApprovalNotificationBody(prompt: string | null): str
   return prompt?.trim() || "Approve the requested action to proceed.";
 }
 
+/** Where a notice about a Session's chat opens: the Session, with its root Thread. */
+export function sessionNavigationPath(sessionId: string, rootThreadId: string): string {
+  return `session:${encodeURIComponent(sessionId)}/thread:${encodeURIComponent(rootThreadId)}`;
+}
+
 export function buildCodexTurnNotificationId(turnId: string): string {
   return `turn-${turnId}`;
 }

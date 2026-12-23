@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import type { AgentRuntimeOperations } from "@nodex/agent-runtime/contracts";
 import { DEFAULT_CODEX_HOST_ID } from "../../shared/codex-host";
-import { turnReturnsToPerson } from "../../shared/codex-thread-notification";
+import { sessionNavigationPath, turnReturnsToPerson } from "../../shared/codex-thread-notification";
 import { chatContinues } from "../../shared/chat-attention-lane";
 import type {
   CodexNotificationConversationFacts,
@@ -70,7 +70,7 @@ export const sessionNotificationConversation = (
 ): { readonly conversation: CodexNotificationConversationFacts; readonly opens: boolean } => {
   const source = session.sideChatSource;
   const parentNavigationPath = source?.rootThreadId
-    ? `session:${encodeURIComponent(source.sessionId)}/thread:${encodeURIComponent(source.rootThreadId)}`
+    ? sessionNavigationPath(source.sessionId, source.rootThreadId)
     : null;
   return {
     conversation: {

@@ -63,9 +63,11 @@ describe("NodexEntryNotifications", () => {
       turnNotification(occurrence, "always", true, away)?.id,
     );
   });
-  it.effect("publishes Turn and Snooze intents once and keeps their exact Inbox targets", () =>
+  it.effect("tells a chat's Turns once and opens the chat, or the Inbox row without one", () =>
     Effect.gen(function* () {
       let episode = "one";
+      let pages = ["page"];
+      let chat: { session_id: string; thread_id: string } | null = null;
       const claimed = new Set<string>();
       const snooze = {
         id: "returned",
@@ -83,7 +85,7 @@ describe("NodexEntryNotifications", () => {
         } as CoreAuthority["Service"]),
         Effect.provideService(CoreModules, {
           workspace: {
-            read: (input: { kind: string }) =>
+            read: (input: { kind: string; page_id?: string }) =>
               Effect.succeed({
                 value:
                   input.kind === "inbox_snooze_notifications"
@@ -91,25 +93,31 @@ describe("NodexEntryNotifications", () => {
                     : input.kind === "inbox_turn_notifications"
                       ? {
                           kind: input.kind,
-                          intents: [{ member_id: "member", page_id: "page", episode }],
+                          intents: pages.map((page_id) => ({
+                            member_id: "member",
+                            page_id,
+                            episode,
+                          })),
                         }
                       : {
                           kind: "inbox_entry",
                           item: {
-                            page_id: "page",
+                            page_id: input.page_id,
                             title: "Review",
                             body: "Passed",
-                            turn: { turn: { episode, reason: "review" } },
+                            turn: { turn: { episode, reason: "review" }, active_chat: chat },
                           },
                         },
               }),
-            apply: (input: { operationId: string; intent: { kind: string } }) =>
+            apply: (input: { operationId: string; intent: { kind: string; page_id?: string } }) =>
               Effect.sync(() => {
                 // Core recognizes a repeated claim from its own state, and refuses an identity
                 // whose issue window it cannot read, such as one ending in a hashed episode.
                 assert.isTrue(isBoundedOperationId(input.operationId));
                 const id =
-                  input.intent.kind === "claim_inbox_snooze_notification" ? snooze.id : episode;
+                  input.intent.kind === "claim_inbox_snooze_notification"
+                    ? snooze.id
+                    : `${input.intent.page_id}:${episode}`;
                 const duplicate = claimed.has(id);
                 claimed.add(id);
                 return { receipt: { duplicate }, outcome: { inbox_write: { replay: duplicate } } };
@@ -153,7 +161,28 @@ describe("NodexEntryNotifications", () => {
       clickHandlers[2]?.({ notificationId: "test", actionId: null, actionType: "open" });
       expect(clicks[1]).toMatchObject({
         spaceId: "team",
+        conversationId: null,
+        navigationPath: null,
         inboxEntry: { pageId: "page", turnEpisode: "two", scope: { kind: "all" } },
+      });
+
+      // One reply hands over both Pages its chat works on.
+      episode = "three";
+      pages = ["page", "second-page"];
+      chat = { session_id: "session", thread_id: "nodex:thread:root" };
+      yield* service.drain;
+      yield* service.drain;
+      assert.lengthOf(shown, 4);
+      const conversation = {
+        conversationId: "nodex:thread:root",
+        navigationPath: "session:session/thread:nodex%3Athread%3Aroot",
+      };
+      // The chat on the notification lets it leave once that chat is seen.
+      expect(shown[3]).toMatchObject(conversation);
+      clickHandlers[3]?.({ notificationId: "test", actionId: null, actionType: "open" });
+      expect(clicks[2]).toMatchObject({
+        ...conversation,
+        inboxEntry: { pageId: "page", turnEpisode: "three" },
       });
     }),
   );

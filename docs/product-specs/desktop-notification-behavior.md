@@ -21,8 +21,11 @@ Nodex has these task notification families:
 - `nodex`: one current local-Member Page Turn episode. Question, approval, review,
   blocked, failed and reply episodes notify by rule. Stalled and ready-to-start
   Turns, Inbox answers and [follow-ups](inbox-behavior.md#follow-ups) stay quiet. A durable Member/Page/episode intent is
-  claimed once while current. Clicking opens its Inbox row, or the Page after
-  the row leaves. The same Turn reaches that Member's phones while they are away.
+  claimed once while current. Clicking opens the chat the Turn waits on, as that
+  chat's own notifications do. A Turn without a chat, or whose chat can no longer
+  be opened, opens its Inbox row, or the Page after the row leaves. Turns one chat
+  hands over together, such as every Page a reply was about, are told once. The
+  same Turn reaches that Member's phones while they are away.
 - `turn-complete`: a local-host top-level task turn reached `completed`,
   `failed`, or `interrupted`.
 - `question`: an asynchronous question arrived or a user-input request became pending, including ordinary
@@ -301,14 +304,17 @@ including after a background login. Clicking one opens or focuses a personal
 Workbench and waits for it to be ready before opening the notification's
 target in the original Space. When a notification already has a target window,
 an `open` click restores, shows, and focuses it. Inline reply is available for
-turn notifications with a target window and acts without forcing focus.
+`turn-complete` notifications with a target window and acts without forcing focus.
 
 ## Navigation and Actions
 
 Every native callback carries `hostId`, actual `conversationId`,
 `navigationPath`, optional `activateTabId`, and strict `requestId`.
 
-- A root notification navigates to its attached task session.
+- A root notification navigates to its attached task session. A Page Turn names its
+  chat the same way, so it targets the window showing that chat and is dismissed once
+  the chat is seen; its Page and episode travel along for when the chat cannot open.
+  That fallback never moves someone who has gone elsewhere in the meantime.
 - A side chat never opens as a Scene of its own. Its notification navigates to
   the conversation it was opened from and selects its side-chat tab there:
   `sidechat:${conversationId}` names a remote native side Thread, and
