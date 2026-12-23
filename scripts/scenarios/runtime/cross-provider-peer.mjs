@@ -25,7 +25,6 @@ if (process.argv.includes("--version")) {
   );
   process.exit(0);
 }
-if (kind === "claude" && answerClaudePrintRequest()) process.exit(0);
 const home =
   process.env.NODEX_TEST_CROSS_PROVIDER_HOME ??
   path.resolve(path.dirname(process.argv[1]), "../../../..");
@@ -145,6 +144,8 @@ if (kind === "claude" && opusFixture() && argument("--output-format") === "json"
   ]);
   process.exit(0);
 }
+// A scenario titles its own chats above; every other one-shot request gets the shared answer.
+if (kind === "claude" && answerClaudePrintRequest()) process.exit(0);
 if (
   kind === "codex" &&
   ["team-host", "mobile-gateway"].includes(plan().scenario) &&
