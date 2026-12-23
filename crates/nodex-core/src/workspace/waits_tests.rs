@@ -36,6 +36,24 @@ fn work() -> TestWorkspace {
     card(&w, PAGE, "chat", true);
     w
 }
+/// The Page's work is under way and assigned to an Agent, so a finished Run calls its Owner back.
+fn assigned_work() -> TestWorkspace {
+    let w = work();
+    w.kernel
+        .writer()
+        .call(|c| {
+            c.execute(
+                "UPDATE block_properties SET value_json=json_set(value_json,'$.assignee',
+                   json('{\"kind\":\"agent\",\"instance_id\":\"codex\",\"model\":\"gpt\",\"effort\":null}'))
+                 WHERE block_id=?1 AND property_key='work'",
+                [PAGE],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    set_status(&w, PAGE, "doing");
+    w
+}
 fn commit(
     w: &TestWorkspace,
     op: &str,
@@ -102,6 +120,31 @@ fn settled(key: &str) -> WaitProbe {
         key: key.into(),
         report: "3 checks passed".into(),
     }
+}
+/// Ends a Wait as met and delivers its wake, which the Runtime accepts.
+fn wake(w: &TestWorkspace, op: &str, wait: &ChatWait) -> String {
+    let mut met = observe(w, &format!("{op}-settled"), wait, settled(op));
+    if met.state == WaitState::Waiting {
+        elapse(w, &met, 61_000);
+        met = observe(w, &format!("{op}-stable"), &met, settled(op));
+    }
+    host(
+        w,
+        &format!("{op}-begin"),
+        WaitCommand::BeginWake {
+            wait_id: wait.id.clone(),
+        },
+    );
+    host(
+        w,
+        &format!("{op}-accepted"),
+        WaitCommand::SettleWake {
+            wait_id: wait.id.clone(),
+            accepted: true,
+            receipt: "accepted".into(),
+        },
+    );
+    met.wake.unwrap().message_id
 }
 /// Moves a Wait's recorded times into the past, as if `ms` had elapsed.
 fn elapse(w: &TestWorkspace, wait: &ChatWait, ms: i64) {
@@ -200,29 +243,166 @@ fn strand(w: &TestWorkspace, op: &str, wait: &ChatWait) {
         );
     }
 }
+fn completed(run: &str, run_started_at: i64) -> SessionExecutionObservation {
+    serde_json::from_value(serde_json::json!({
+        "state": "idle", "runId": run, "runStartedAt": run_started_at,
+        "pendingRequestIds": [], "pendingRequests": [], "queue": null,
+        "terminalStatus": "completed", "personStopped": false, "stalled": false,
+        "progressFingerprint": "p", "progressSince": 0
+    }))
+    .unwrap()
+}
+fn record(
+    w: &TestWorkspace,
+    revision: i64,
+    observation: SessionExecutionObservation,
+    scoped_observations: Vec<SessionScopedObservation>,
+) {
+    apply(
+        &w.module,
+        &format!("ran-{revision}"),
+        ProjectWorkspaceIntent::RecordSessionExecution {
+            session_id: "chat".into(),
+            expected_revision: revision,
+            observation,
+            scoped_observations,
+        },
+    );
+}
 /// The chat's execution as Nodex last observed it: a Run that started at `run_started_at`.
 fn ran(w: &TestWorkspace, revision: i64, run_started_at: i64) {
-    w.module
-        .apply(
-            &context(),
-            request(
-                &format!("ran-{revision}"),
-                ProjectWorkspaceIntent::RecordSessionExecution {
-                    scoped_observations: vec![],
-                    session_id: "chat".into(),
-                    expected_revision: revision,
-                    observation: serde_json::from_value(serde_json::json!({
-                        "state": "idle", "runId": format!("run-{revision}"),
-                        "runStartedAt": run_started_at, "pendingRequestIds": [],
-                        "pendingRequests": [], "queue": null, "terminalStatus": "completed",
-                        "personStopped": false, "stalled": false,
-                        "progressFingerprint": "p", "progressSince": 0
-                    }))
-                    .unwrap(),
-                },
-            ),
-        )
+    let run = format!("run-{revision}");
+    record(w, revision, completed(&run, run_started_at), vec![]);
+}
+/// The Run that took `message` completed, while the chat's latest Run is about other work.
+fn took(w: &TestWorkspace, revision: i64, message: &str, run: &str) {
+    record(
+        w,
+        revision,
+        completed("other", 0),
+        vec![SessionScopedObservation {
+            scope: SessionExecutionScope::Delivery { id: message.into() },
+            observation: completed(run, 0),
+        }],
+    );
+}
+/// The Page's work goes to the chat it already has, as `message`.
+fn borrow(w: &TestWorkspace, message: &'static str) {
+    w.kernel
+        .writer()
+        .call(move |c| {
+            crate::workspace::page_chat::bind_active_chats(
+                c,
+                "chat",
+                &[PAGE.into()],
+                Some(message),
+                "2026-12-23T00:00:00.000Z",
+            )
+        })
         .unwrap();
+}
+/// `run` of the chat waits for `condition`.
+fn asks(w: &TestWorkspace, op: &str, run: &str, condition: WaitCondition) -> ChatWait {
+    let ProjectWorkspaceIntent::AgentCommand {
+        mut provenance,
+        intent,
+    } = agent(
+        "chat",
+        ProjectWorkspaceIntent::Wait {
+            command: WaitCommand::Create {
+                wait_id: format!("wait:{op}"),
+                label: "PR #1".into(),
+                condition,
+                deadline_at_ms: now_ms() + 2 * 3_600_000,
+                observation: seen("2 of 3 checks finished"),
+            },
+        },
+    )
+    else {
+        unreachable!()
+    };
+    provenance.authority.turn_id = run.into();
+    commit(
+        w,
+        op,
+        ProjectWorkspaceIntent::AgentCommand { provenance, intent },
+    )
+    .unwrap()
+}
+
+/// How often the Page has called its Owner back.
+fn calls(w: &TestWorkspace) -> i64 {
+    w.kernel
+        .readers()
+        .read_default(|c| {
+            Ok(c.query_row(
+                "SELECT count(*) FROM page_turn_notification_intents WHERE page_id=?1",
+                [PAGE],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap()
+}
+
+#[test]
+fn a_wake_calls_nobody_until_the_run_it_starts_ends() {
+    let w = assigned_work();
+    let before = calls(&w);
+    let wait = create(&w, "checks", checks());
+    // The Run that asked for the Wait ended, and Nodex saw it end.
+    ran(&w, 0, now_ms() + 60_000);
+    assert_eq!(turn(&w).reason, Some(TurnReason::Waiting));
+    // Nodex delivers the wake before it next observes the chat.
+    wake(&w, "green", &wait);
+    assert_eq!(turn(&w).reason, Some(TurnReason::Queued));
+    assert_eq!(calls(&w), before);
+    ran(&w, 1, now_ms() + 60_000);
+    assert_eq!(turn(&w).reason, Some(TurnReason::Reply));
+    assert_eq!(calls(&w), before + 1);
+}
+
+#[test]
+fn a_borrowed_page_waits_and_wakes_only_with_the_runs_that_worked_for_it() {
+    let w = assigned_work();
+    borrow(&w, "message");
+    let review = WaitCondition::Review {
+        pull_request: pull_request(),
+    };
+    let merge = WaitCondition::Merge {
+        pull_request: pull_request(),
+    };
+    // Another Run already waits for the same CI; both Runs asked for that one Wait.
+    let ci = asks(&w, "other-ci", "other", checks());
+    assert_eq!(asks(&w, "ci", "first", checks()).id, ci.id);
+    let review = asks(&w, "review", "first", review);
+    let unrelated = asks(&w, "unrelated", "other", merge);
+    took(&w, 0, "message", "first");
+    let called = calls(&w);
+    assert!(matches!(&turn(&w).actor, TurnActor::Wait { wait_id, .. } if *wait_id == ci.id));
+
+    // The wake starts another Run, which the Page follows. Its other Wait still holds it after.
+    let woken = wake(&w, "green", &ci);
+    assert_eq!(turn(&w).reason, Some(TurnReason::Queued));
+    took(&w, 1, &woken, "second");
+    assert!(matches!(&turn(&w).actor, TurnActor::Wait { wait_id, .. } if *wait_id == review.id));
+    let woken = wake(&w, "reviewed", &review);
+    assert_eq!(turn(&w).reason, Some(TurnReason::Queued));
+    assert_eq!(calls(&w), called);
+    took(&w, 2, &woken, "third");
+    let reply = turn(&w);
+    assert_eq!(reply.reason, Some(TurnReason::Reply));
+    assert_eq!(calls(&w), called + 1);
+
+    // A Wait for the chat's other work neither holds the Page nor moves it.
+    wake(&w, "merged", &unrelated);
+    assert_eq!(turn(&w), reply);
+
+    // A message the person sent for the Page meanwhile outranks the wake.
+    let last = asks(&w, "last", "third", checks());
+    borrow(&w, "next");
+    wake(&w, "green-again", &last);
+    took(&w, 3, "next", "fourth");
+    assert_eq!(turn(&w).reason, Some(TurnReason::Reply));
 }
 
 #[test]

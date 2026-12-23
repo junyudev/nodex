@@ -453,6 +453,7 @@ fn record_scoped_observation(
     if changed == 0 {
         return Ok(vec![]);
     }
+    super::page_chat::record_scope_run(connection, session, (kind, id), run)?;
     connection.execute(
         "INSERT OR IGNORE INTO page_turn_dirty
          SELECT page_id FROM page_active_chats WHERE session_id=?1 AND borrowed_scope_kind=?2 AND borrowed_scope_id=?3",

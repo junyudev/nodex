@@ -615,6 +615,11 @@ const MIGRATION_STEPS: &[MigrationStep] = &[
         to_revision: 239,
         apply: migrate_v238_to_v239,
     },
+    MigrationStep {
+        from_revision: 239,
+        to_revision: 240,
+        apply: migrate_v239_to_v240,
+    },
 ];
 
 fn resolve_migration_path(
@@ -3042,6 +3047,22 @@ fn migrate_v235_to_v236(
     Ok(())
 }
 
+/// Waits learn which Runs asked for them, and borrowed Pages which Runs worked for them.
+fn migrate_v239_to_v240(
+    connection: &Connection,
+    context: &MigrationContext,
+) -> Result<(), StoreError> {
+    connection.execute_batch(include_str!("../../schema/migrations/v239_to_v240.sql"))?;
+    connection.execute(
+        "INSERT INTO core_store_migration_history(source_revision,target_revision,source_schema_fingerprint,target_schema_fingerprint,backup_name,completed_at_unix_ms,evidence_json) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        params![context.source_revision, context.target_revision, context.source_schema_fingerprint,
+            context.target_schema_fingerprint, context.backup_name, context.completed_at_unix_ms,
+            r#"{"waits_know_their_runs":true}"#],
+    )?;
+    connection.pragma_update(None, "user_version", context.target_revision)?;
+    Ok(())
+}
+
 /// An Automation can keep one Page up to date; existing ones keep starting their own work Pages.
 fn migrate_v238_to_v239(
     connection: &Connection,
@@ -4976,6 +4997,7 @@ fn rewind_inbox_turn_settlement_to_v232(connection: &Connection) -> Result<(), S
     rewind_tables(
         connection,
         &[
+            include_str!("../../tests/fixtures/rewind-v240-to-v239.sql"),
             include_str!("../../tests/fixtures/rewind-v239-to-v238.sql"),
             include_str!("../../tests/fixtures/rewind-v238-to-v237.sql"),
             include_str!("../../tests/fixtures/rewind-v237-to-v236.sql"),
@@ -5663,6 +5685,7 @@ mod tests {
             )
             .unwrap();
         with_schema_rebuild_transaction(&mut connection, |c| {
+            c.execute_batch(include_str!("../../tests/fixtures/rewind-v240-to-v239.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v239-to-v238.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v238-to-v237.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v237-to-v236.sql"))?;
@@ -10204,6 +10227,7 @@ mod tests {
         let mut c = open_writer(&profile.path().join("nodex.db")).unwrap();
         prepare_profile_store(&mut c, profile.path()).unwrap();
         with_schema_rebuild_transaction(&mut c, |c| {
+            c.execute_batch(include_str!("../../tests/fixtures/rewind-v240-to-v239.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v239-to-v238.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v238-to-v237.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v237-to-v236.sql"))?;
@@ -10337,6 +10361,7 @@ mod tests {
                 rewind_tables(
                     c,
                     &[
+                        include_str!("../../tests/fixtures/rewind-v240-to-v239.sql"),
                         include_str!("../../tests/fixtures/rewind-v239-to-v238.sql"),
                         include_str!("../../tests/fixtures/rewind-v238-to-v237.sql"),
                     ],
@@ -10399,6 +10424,7 @@ mod tests {
         let mut c = open_writer(&profile.path().join("nodex.db")).unwrap();
         prepare_profile_store(&mut c, profile.path()).unwrap();
         with_schema_rebuild_transaction(&mut c, |c| {
+            c.execute_batch(include_str!("../../tests/fixtures/rewind-v240-to-v239.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v239-to-v238.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v238-to-v237.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v237-to-v236.sql"))?;
@@ -10549,6 +10575,7 @@ mod tests {
         let mut c = open_writer(&profile.path().join("nodex.db")).unwrap();
         prepare_profile_store(&mut c, profile.path()).unwrap();
         with_schema_rebuild_transaction(&mut c, |c| {
+            c.execute_batch(include_str!("../../tests/fixtures/rewind-v240-to-v239.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v239-to-v238.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v238-to-v237.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v237-to-v236.sql"))?;
@@ -10722,7 +10749,8 @@ mod tests {
                 (235, 236),
                 (236, 237),
                 (237, 238),
-                (238, 239)
+                (238, 239),
+                (239, 240)
             ]
         );
     }
@@ -10776,6 +10804,95 @@ mod tests {
             |r| Ok((r.get::<_,Option<String>>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?)),
         ).unwrap();
         assert_eq!(binding, (None, 7, "later-run".to_owned()));
+    }
+
+    #[test]
+    fn wait_run_migration_keeps_the_runs_already_working_for_borrowed_pages() {
+        let mut c = Connection::open_in_memory().unwrap();
+        install_current_schema(&mut c).unwrap();
+        c.execute_batch(include_str!("../../tests/fixtures/rewind-v240-to-v239.sql"))
+            .unwrap();
+        c.pragma_update(None, "user_version", 239).unwrap();
+        validate_schema_identity(&c, 239).unwrap();
+        crate::infrastructure::legacy_visibility_migration::install_test_maintenance_context(&c)
+            .unwrap();
+        c.execute_batch(
+            "INSERT INTO profiles VALUES ('profile','today','today');
+             INSERT INTO libraries(id,profile_id,created_at,updated_at) VALUES ('library','profile','today','today');
+             INSERT INTO project_sessions(id,no_thread_fallback_title,created_at,updated_at,activity_at)
+                VALUES('chat','Work','today','today',0);
+             INSERT INTO session_execution_observations VALUES('chat',1,json_object('runId','later-run'),'today');
+             INSERT INTO session_scoped_observations VALUES('chat','delivery','taken',json_object('runId','taking-run'));",
+        )
+        .unwrap();
+        for (page, kind, scope) in [
+            ("whole-chat", None, None),
+            ("taken", Some("delivery"), Some("taken")),
+            ("not-taken", Some("delivery"), Some("not-taken")),
+            ("claimed", Some("run"), Some("claiming-run")),
+        ] {
+            c.execute(
+                "INSERT INTO blocks(id,library_id,type,created_at,updated_at) VALUES(?1,'library','page','today','today')",
+                [page],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO documents(id,library_id,schema_key,schema_version,created_at,updated_at)
+                 VALUES('doc:'||?1,'library','nodex.page',3,'today','today')",
+                [page],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO block_documents(block_id,document_id,library_id,created_at)
+                 VALUES(?1,'doc:'||?1,'library','today')",
+                [page],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO pages(block_id,library_id,document_id,parent_kind,parent_id,created_at,updated_at)
+                 VALUES(?1,'library','doc:'||?1,'library','library','today','today')",
+                [page],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO project_session_pages(session_id,page_id,linked_at) VALUES('chat',?1,'today')",
+                [page],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO page_active_chats(page_id,session_id,revision,set_at,borrowed_scope_kind,borrowed_scope_id)
+                 VALUES(?1,'chat',1,'today',?2,?3)",
+                params![page, kind, scope],
+            )
+            .unwrap();
+        }
+        with_schema_rebuild_transaction(&mut c, |transaction| {
+            migrate_v239_to_v240(
+                transaction,
+                &MigrationContext {
+                    source_revision: 239,
+                    target_revision: 240,
+                    backup_name: "v239.db".into(),
+                    source_schema_fingerprint: published_format(239)?.schema_fingerprint,
+                    target_schema_fingerprint: published_format(240)?.schema_fingerprint,
+                    completed_at_unix_ms: 1,
+                },
+            )?;
+            validate_schema_identity(transaction, 240)
+        })
+        .unwrap();
+        let runs = c
+            .prepare("SELECT page_id,run_id FROM page_chat_runs ORDER BY page_id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(
+            runs,
+            [("claimed", "claiming-run"), ("taken", "taking-run")]
+                .map(|(page, run)| (page.to_owned(), run.to_owned()))
+        );
     }
 
     #[test]
