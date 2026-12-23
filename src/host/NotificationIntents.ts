@@ -73,6 +73,8 @@ export const make = Effect.gen(function* () {
         null,
       );
       if (snapshot.value.kind !== "inbox_turn_notifications") return;
+      // One reply can hand over every Page its chat works on; the person hears of that chat once.
+      const told = new Set<string>();
       for (const intent of snapshot.value.intents) {
         const current = yield* core.workspace.read(
           { kind: "inbox_entry", page_id: intent.page_id },
@@ -105,6 +107,9 @@ export const make = Effect.gen(function* () {
           claim.success.outcome.inbox_write?.replay
         )
           continue;
+        const chat = row.turn?.active_chat?.session_id;
+        if (chat && told.has(chat)) continue;
+        if (chat) told.add(chat);
         yield* presentation.publish(intent, row);
       }
     }),

@@ -20,6 +20,7 @@ import {
   CODEX_THREAD_NOTIFICATION_MESSAGES as messages,
   decideCodexTurnNotification,
   resolveCodexTurnNotificationReply,
+  sessionNavigationPath,
   type CodexNotificationConversationFacts,
   type CodexThreadNotificationEvent,
 } from "../../shared/codex-thread-notification";
@@ -60,10 +61,11 @@ function resolveNavigation(
   }
   if (sessionId && event.conversation.conversationId === `session:${sessionId}`)
     return { navigationPath: `session:${encodeURIComponent(sessionId)}`, activateTabId: null };
-  const threadPath = `thread:${encodeURIComponent(event.conversation.conversationId)}`;
+  const { conversationId } = event.conversation;
   return {
-    navigationPath:
-      sessionId.length > 0 ? `session:${encodeURIComponent(sessionId)}/${threadPath}` : threadPath,
+    navigationPath: sessionId
+      ? sessionNavigationPath(sessionId, conversationId)
+      : `thread:${encodeURIComponent(conversationId)}`,
     activateTabId: null,
   };
 }

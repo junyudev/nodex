@@ -4614,6 +4614,26 @@ export function WorkbenchRuntime({
     return target;
   };
 
+  /** Opens the Inbox row a notice is about, or its Page once the row has left the Inbox. */
+  const presentNoticeInboxEntry = async (
+    { pageId, turnEpisode, scope }: NonNullable<DesktopNotificationActionInvocation["inboxEntry"]>,
+    focus: WorkbenchFocusAttempt,
+  ): Promise<void> => {
+    const entry = await readInboxEntry(pageId);
+    if (!entry || (turnEpisode && entry.turn?.turn.episode !== turnEpisode)) {
+      await presentLibraryTarget({ kind: "page", pageId }, {});
+      return;
+    }
+    const inboxScope = scope.kind === "all" ? scope : entry.scope;
+    requestInboxEntryOpen({
+      pageId: entry.pageId,
+      scope: inboxScope,
+      view: entry.rowKind === "turn" || entry.waiting ? entry.place : "activity",
+    });
+    await openInboxScope(inboxScope, false);
+    workbenchWindow.focusLanding.request(inboxEntryFocusTarget(inboxScope, entry.pageId), focus);
+  };
+
   const handleDesktopNotificationAction = async (
     invocation: DesktopNotificationActionInvocation,
     focus: WorkbenchFocusAttempt,
@@ -4622,29 +4642,18 @@ export function WorkbenchRuntime({
       automationsNavigation.openTask(invocation.automationId);
       return;
     }
-    if (invocation.inboxEntry) {
-      const entry = await readInboxEntry(invocation.inboxEntry.pageId);
-      if (
-        !entry ||
-        (invocation.inboxEntry.turnEpisode &&
-          entry.turn?.turn.episode !== invocation.inboxEntry.turnEpisode)
-      ) {
-        await presentLibraryTarget({ kind: "page", pageId: invocation.inboxEntry.pageId }, {});
-        return;
-      }
-      const inboxScope =
-        invocation.inboxEntry.scope.kind === "all" ? invocation.inboxEntry.scope : entry.scope;
-      requestInboxEntryOpen({
-        pageId: entry.pageId,
-        scope: inboxScope,
-        view: entry.rowKind === "turn" || entry.waiting ? entry.place : "activity",
-      });
-      await openInboxScope(inboxScope, false);
-      workbenchWindow.focusLanding.request(inboxEntryFocusTarget(inboxScope, entry.pageId), focus);
+    const isInPlace = workbenchWindow.owner.holdPlace();
+    const target = await presentNoticeConversation(invocation, focus).catch((error: unknown) => {
+      // Opening a chat that is archived or gone fails; its Page's row still stands for it.
+      if (!invocation.inboxEntry) throw error;
+      return null;
+    });
+    if (!target) {
+      // Without a chat to open, the notice opens its Page's row, unless the person has moved on.
+      if (invocation.inboxEntry && isInPlace())
+        await presentNoticeInboxEntry(invocation.inboxEntry, focus);
       return;
     }
-    const target = await presentNoticeConversation(invocation, focus);
-    if (!target) return;
 
     if (target.kind === "runtime") {
       await executeRuntimeDesktopNotificationAction(

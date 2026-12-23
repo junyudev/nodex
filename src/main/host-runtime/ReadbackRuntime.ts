@@ -8,6 +8,7 @@ import { makeSessionReader } from "../../host/RuntimeNotificationSessions";
 import { UserPresence } from "../../host/UserPresence";
 import { readbackId, type ReadbackEvent, type ReadbackWithdrawReason } from "../../shared/readback";
 import { DEFAULT_CODEX_HOST_ID } from "../../shared/codex-host";
+import { sessionNavigationPath } from "../../shared/codex-thread-notification";
 import { runtimeSideChatTabId } from "../../shared/side-chat-tab";
 import type { AgentRuntimeActivityTransition } from "../agent-runtime/AgentRuntimeSessionActivity";
 import { CodexApplicationEventHub } from "../codex-application/CodexApplicationEventHub";
@@ -164,7 +165,10 @@ export const live = Layer.effect(
                     navigation: {
                       hostId: DEFAULT_CODEX_HOST_ID,
                       conversationId: rootThreadId,
-                      navigationPath: `session:${encodeURIComponent(navigationSessionId)}/thread:${encodeURIComponent(navigationThreadId)}`,
+                      navigationPath: sessionNavigationPath(
+                        navigationSessionId,
+                        navigationThreadId,
+                      ),
                       activateTabId: source ? runtimeSideChatTabId(sessionId) : null,
                     },
                   },
