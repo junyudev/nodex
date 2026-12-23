@@ -31,8 +31,8 @@ its turn.
 
 - **One wake, always.** A Wait ends when its condition is met, when its deadline passes, or when
   Nodex can no longer observe it, and each of these wakes the chat with exactly one message
-  whose identity and hash never change. Only cancellation by the Agent or a person, or the
-  chat's work ending, ends a Wait without a wake. A wake that cannot reach its chat after three
+  whose identity and hash never change. Only cancellation by the Agent or a person, or the end
+  of the work it is for, ends a Wait without a wake. A wake that cannot reach its chat after three
   attempts hands the chat back to its person, who is told, and becomes the Page Owner's Stalled
   Turn until the chat runs again. A person may send that same wake again with fresh attempts;
   admission replays a message it already accepted, so this never delivers a second wake.
@@ -45,7 +45,7 @@ its turn.
   Nodex cannot observe now, with the reason. A Wait that cannot be watched is never accepted.
 - **Core owns the policy, the Host observes.** Core decides when a result has settled (CI must
   stay finished for a minute on the same head), when failures break a Wait (three over at least
-  five minutes), when it is overdue, how its wake reads, and when the chat's work cancels it.
+  five minutes), when it is overdue, how its wake reads, and when the end of its work cancels it.
   The Host only reports observations and delivers wakes through Runtime admission, reconciling
   before any retry.
 - **Waiting is in progress.** A Page whose active chat holds a live Wait has a `waiting` Turn

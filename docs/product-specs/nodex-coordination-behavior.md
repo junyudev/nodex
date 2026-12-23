@@ -219,9 +219,9 @@ stops and the Page's Owner gets a Stalled Turn until a later Run starts in that 
 someone wakes the chat with the Wait again or dismisses it from the chat's summary.
 
 The chat's Agent cancels its own Waits, and a person who may manage the chat cancels any of
-them; a cancellation never wakes the chat. Ending the chat's work cancels the Waits that have
-not begun waking it: archiving the chat, its Page becoming Done or Canceled, or the chat
-reporting blocked, failed or dropped work for its Page. A ready report keeps them.
+them; a cancellation never wakes the chat. Archiving the chat cancels every Wait that has not
+begun waking it. A Page that becomes Done or Canceled, or that the chat reports blocked, failed or
+dropped, cancels the Waits that are for it and for no other open Page. A ready report keeps them.
 
 A Wait holds the quiet chat's Page Turn (Wait · Waiting) until its wake is accepted. Waiting
 never enters the Inbox and never notifies. Chat lists carry each chat's earliest live Wait, so a
