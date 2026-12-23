@@ -182,10 +182,10 @@ how its work stands. Beneath that it says two things, each in the Agent's own te
 - **What it is doing now**, one quieter line: the action under way in the present tense, such as
   `Running pnpm test:load`, or the subagent it waits for, such as `Waiting for Review the
   migration`, with how long it has run.
-  Between actions it names the heading of the Agent's latest summarized Thought, else the step
-  its to-do list is on, else `Thinking`; it says `Writing` while a message streams and
+  Between actions it names the heading of the Agent's latest summarized Thought, else the
+  [step](codex-thread-transcript-behavior.md#steps) under way, else `Thinking`; it says `Writing` while a message streams and
   `Waiting for 2 subagents` once the Agent has handed off its turn. Thinking prose never shows.
-  When the Agent keeps a to-do list, cells lead the line: steps done recede, the step under way
+  When the Agent lists steps, cells lead the line: steps done recede, the step under way
   takes its harness colour and steps still to come show hollow, as a workflow's cells do.
 
 A subagent that has come back shows the words it came back with and how long ago it ended, or

@@ -358,7 +358,7 @@ describe("bucketizeTurnItems", () => {
 
     const unblocked = buildLiveTurn(false);
     expect(unblocked.aboveComposerBlocks?.map((block) => block.type).join(",") ?? "").toBe(
-      "todoList,turnDiff",
+      "turnDiff",
     );
     expect(unblocked.blocks.map((block) => block.type).join(",")).toBe(
       "userMessage,agentActivityGroup",

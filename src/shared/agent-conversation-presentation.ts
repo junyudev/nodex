@@ -381,6 +381,17 @@ function projectUpdate(
           update.entries
             .map((entry) => `- [${entry.status === "completed" ? "x" : " "}] ${entry.content}`)
             .join("\n"),
+        ...(update.markdown === null
+          ? {
+              turnSteps: {
+                goal: null,
+                steps: update.entries.map((entry) => ({
+                  step: entry.content,
+                  status: entry.status === "in_progress" ? ("inProgress" as const) : entry.status,
+                })),
+              },
+            }
+          : {}),
       },
     ];
   }

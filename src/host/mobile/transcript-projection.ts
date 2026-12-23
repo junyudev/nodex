@@ -40,7 +40,7 @@ import {
   presentCommand,
   presentEdit,
   presentMcpTool,
-  presentPlan,
+  presentTurnSteps,
   presentSubagentActivity,
   presentTool,
   presentWebSearch,
@@ -659,7 +659,7 @@ export const runtimeItemProjector =
           unavailableImages: [],
         };
       case "todo_list":
-        return step("plan", presentPlan(item.steps, item.explanation ?? null));
+        return step("plan", presentTurnSteps(item.steps, item.goal ?? item.explanation ?? null));
       case "error":
         return notice(item.failure.message, "danger");
       case "system_notice":

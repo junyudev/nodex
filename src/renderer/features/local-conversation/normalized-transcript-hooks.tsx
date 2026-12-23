@@ -25,6 +25,7 @@ import {
 import type { ConversationTurnListEntry } from "./selectors";
 import { isNormalizedConversationTurnEntry } from "./selectors";
 import { isCodexTimelineTurnEntry } from "./projection/normalized-timeline-entries";
+import { listsUnfinishedSteps } from "./projection/turn-steps";
 import {
   resolveThreadLatestTurnPhase,
   type ThreadLatestTurnPhase,
@@ -109,6 +110,8 @@ export function useCodexTranscriptGeneratedImages(owner: CodexTranscriptReadOwne
 /** Placement reads only latest-Turn lifecycle and keyed raw slots; stream text never projects a full Turn. */
 export function useCodexTranscriptLatestTurnMetadata(entry: ConversationTurnListEntry | null): {
   readonly isInProgress: boolean;
+  /** It runs, or ended with steps that a Wait or a delegated task can still go on with. */
+  readonly mayGoOn: boolean;
   readonly phase: ThreadLatestTurnPhase;
   readonly clientUserMessageId: string | null;
   readonly latestSteeringUserMessageKey: string | null;
@@ -135,6 +138,7 @@ export function useCodexTranscriptLatestTurnMetadata(entry: ConversationTurnList
       );
       return {
         isInProgress: turn.status === "inProgress",
+        mayGoOn: turn.status === "inProgress" || listsUnfinishedSteps(turn.items),
         phase: resolveThreadLatestTurnPhase(turn),
         clientUserMessageId: readCanonicalClientUserMessageId(turn),
         latestSteeringUserMessageKey: steering?.rawItemId ?? steering?.itemId ?? null,
@@ -168,6 +172,10 @@ export function useCodexTranscriptLatestTurnMetadata(entry: ConversationTurnList
     }
     return {
       isInProgress: entry.turnStatus === "inProgress",
+      // A Turn that ended no longer streams, so reading it whole here repeats no projection.
+      mayGoOn:
+        entry.turnStatus === "inProgress" ||
+        listsUnfinishedSteps(owner.readTurn(entityKey)?.items ?? []),
       phase,
       clientUserMessageId: details.params.clientUserMessageId ?? null,
       latestSteeringUserMessageKey:

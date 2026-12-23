@@ -1,9 +1,9 @@
-import { getIntl } from "@/lib/i18n";
+import { getIntl, useIntl } from "@/lib/i18n";
 import { useAgentApprovals } from "../use-agent-approvals";
 import { PendingApprovalRow } from "./shared/pending-approval-row";
 import { toast } from "@/components/ui/toast";
 import { useCodexConversationValue } from "../local-conversation-store";
-import { memo, useLayoutEffect, useMemo, type RefCallback } from "react";
+import { memo, useLayoutEffect, useMemo, useState, type RefCallback } from "react";
 import type { CodexConversationChildMembership } from "../../../lib/types";
 import type { ReviewOpenIntent } from "@/features/review/model/review-view-state";
 import { selectTurnRenderModel } from "../projection/build-turn-render-model";
@@ -33,6 +33,10 @@ import { LocalConversationAboveComposerPortal } from "./local-conversation-above
 import { useMcpServerStatuses } from "../../../lib/use-mcp-queries";
 import { useCodexMcpApps } from "../use-codex-mcp-apps";
 import { ThreadTimestampSeparator } from "./shared/thread-timestamp-separator";
+import { areStepsUnderWay } from "../projection/turn-steps";
+import { formatFoldedTurnSteps, TurnStepsCard, TurnStepsPillContent } from "./shared/turn-steps";
+import { useOptionalLocalConversationThreadScrollController } from "./local-conversation-thread-scroll-controller";
+import { useInThreadView, useTurnSteps } from "./use-turn-steps";
 import { useTurnEndResources } from "../use-turn-end-resources";
 import { LocalConversationEndResources } from "./local-conversation-end-resources";
 import { useShowSubagentActivity } from "./subagent-activity-visibility";
@@ -214,6 +218,18 @@ function LocalConversationTurnEntryComponent({
     ],
   );
 
+  const intl = useIntl();
+  const scrollController = useOptionalLocalConversationThreadScrollController();
+  const [focusStep, setFocusStep] = useState<HTMLLIElement | null>(null);
+  const focusStepInView = useInThreadView(focusStep);
+  const steps = useTurnSteps({
+    turn: includeTurnExtras ? resourceTurn : null,
+    isLatestTurn: entry.isMostRecentTurn,
+    pendingApproval: pendingApprovals[0],
+    awaitsAnswer: turnModel?.isBlocked === true,
+    agents: backgroundAgentRows,
+  });
+
   useLayoutEffect(() => {
     if (!turn) return;
     onContentCommitted?.(entry.turnKey);
@@ -227,6 +243,15 @@ function LocalConversationTurnEntryComponent({
       >
         <LocalConversationAboveComposerPortal
           blocks={turnModel.aboveComposerBlocks ?? []}
+          steps={
+            steps === null || focusStepInView || !areStepsUnderWay(steps.model) ? null : (
+              <TurnStepsPillContent
+                model={steps.model}
+                hold={steps.hold}
+                onReturn={() => scrollController?.catchUpToLatestTurn()}
+              />
+            )
+          }
           conversationId={conversationId}
           isLatestTurn={entry.isMostRecentTurn}
           isStreamingTurn={turn.status === "inProgress"}
@@ -277,6 +302,25 @@ function LocalConversationTurnEntryComponent({
                   ))}
                 </div>
               ) : null
+            }
+            steps={
+              steps === null
+                ? null
+                : {
+                    placement: steps.model.placement,
+                    unfolded: persistedCollapsed === false,
+                    foldedLabel: formatFoldedTurnSteps(steps.model, intl),
+                    card: (
+                      <TurnStepsCard
+                        model={steps.model}
+                        hold={steps.hold}
+                        agents={backgroundAgentRows}
+                        childMemberships={childMemberships}
+                        onOpenThread={onOpenThread}
+                        focusStepRef={setFocusStep}
+                      />
+                    ),
+                  }
             }
             hostId={hostId}
             mcpApps={mcpApps ?? []}

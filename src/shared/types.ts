@@ -3559,6 +3559,12 @@ export interface CodexSubagentActivityView {
   isMessage: boolean;
 }
 
+/** A Turn's steps, whichever Agent listed them and however its provider spells a list. */
+export interface CodexTurnStepsView {
+  readonly goal: string | null;
+  readonly steps: readonly import("./codex-conversation-state/codex-conversation-state").CodexCanonicalStep[];
+}
+
 export type CodexDelegatedTaskView = Omit<
   import("./codex-conversation-state/codex-conversation-state").CodexCanonicalDelegatedTaskItem,
   "type" | "id"
@@ -3682,6 +3688,7 @@ export interface CodexItemView extends CodexCommandExecutionAttachmentFields {
   generatedImage?: CodexGeneratedImageView;
   subagentActivity?: CodexSubagentActivityView;
   delegatedTask?: CodexDelegatedTaskView;
+  turnSteps?: CodexTurnStepsView;
   runtimeNotice?: import("./codex-conversation-state/codex-conversation-state").CodexRuntimeNotice;
   userMessageOrigin?: import("./codex-conversation-state/codex-conversation-state").CodexUserMessageOrigin;
   heartbeatPrompt?: true;
@@ -3755,6 +3762,7 @@ export interface CodexTranscriptEntry extends CodexCommandExecutionAttachmentFie
   generatedImage?: CodexGeneratedImageView;
   subagentActivity?: CodexSubagentActivityView;
   delegatedTask?: CodexDelegatedTaskView;
+  turnSteps?: CodexTurnStepsView;
   runtimeNotice?: import("./codex-conversation-state/codex-conversation-state").CodexRuntimeNotice;
   userMessageOrigin?: import("./codex-conversation-state/codex-conversation-state").CodexUserMessageOrigin;
   heartbeatPrompt?: true;

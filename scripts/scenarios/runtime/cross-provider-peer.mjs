@@ -517,9 +517,17 @@ async function answerPasskeys(prompt, server, native) {
     ([, taskId]) => taskId,
   );
   if (finishedTaskIds.length > 0 && fs.existsSync(marker)) {
-    const { followUpTargetTaskId } = JSON.parse(fs.readFileSync(marker, "utf8"));
+    const progress = JSON.parse(fs.readFileSync(marker, "utf8"));
+    const { followUpTargetTaskId, taskIds } = progress;
+    // The lead's own step comes first, then one per child.
+    const returned = finishedTaskIds.filter((taskId) => taskIds.includes(taskId));
+    progress.returned = [...new Set([...(progress.returned ?? []), ...returned])];
+    // Each child's step finishes with its task, and opens again with a follow-up.
+    let followUpSent = false;
     for (const taskId of finishedTaskIds) {
       const result = await callTool(server, "task_status", { taskId });
+      if (returned.includes(taskId) && result.status !== "completed")
+        progress.failed = [...(progress.failed ?? []), taskId];
       if (taskId !== followUpTargetTaskId || result.status !== "completed") continue;
       const followUp = recipe.children.find((entry) => entry.followUp).followUp;
       await callTool(server, "task_send", {
@@ -527,6 +535,14 @@ async function answerPasskeys(prompt, server, native) {
         message: followUp.task,
         idempotencyKey: `lumen:${taskId}:${followUp.key}`,
       });
+      followUpSent = true;
+    }
+    fs.writeFileSync(marker, JSON.stringify(progress));
+    if (progress.returned.length === taskIds.length && !followUpSent) {
+      // It covers the failed work itself, and the end of this reply finishes its last step.
+      const covered = (progress.failed ?? []).map((taskId) => taskIds.indexOf(taskId) + 2);
+      await callTool(server, "update_steps", { done: covered });
+      return "Passkey sign-in works end to end. The fixture browser has no WebAuthn authenticator, so I covered sign-in with a virtual one.";
     }
     return "I've reviewed the delegated result and will fold it into the passkey rollout.";
   }
@@ -551,7 +567,12 @@ async function answerPasskeys(prompt, server, native) {
   await say(
     "I'll build the sign-in UI and the session flow myself and hand the rest out in parallel.",
   );
+  await callTool(server, "update_steps", {
+    goal: recipe.goal,
+    steps: [recipe.ownStep, ...recipe.children.map((child) => child.step), recipe.lastStep],
+  });
   await callTool(server, "list_agent_models", {});
+  const progress = { taskIds: [] };
   for (const child of recipe.children) {
     const result = await callTool(server, "delegate_task", {
       task: child.task,
@@ -560,8 +581,9 @@ async function answerPasskeys(prompt, server, native) {
       mode: "async",
       idempotencyKey: `lumen:${nativeSessionId}:${child.key}`,
     });
-    if (child.followUp)
-      fs.writeFileSync(marker, JSON.stringify({ followUpTargetTaskId: result.taskId }));
+    progress.taskIds.push(result.taskId);
+    if (child.followUp) progress.followUpTargetTaskId = result.taskId;
+    fs.writeFileSync(marker, JSON.stringify(progress));
     record({
       event: "child.delegated",
       key: child.key,
@@ -570,6 +592,9 @@ async function answerPasskeys(prompt, server, native) {
       childThreadId: result.childThreadId,
     });
   }
+  await callTool(server, "update_steps", {
+    tasks: progress.taskIds.map((taskId, index) => ({ step: index + 2, taskId })),
+  });
   await say(
     "The route, migration, documentation, and test work are running independently. I'll send the rollout details to Release notes.",
   );
@@ -590,6 +615,7 @@ async function answerPasskeys(prompt, server, native) {
     fs.writeFileSync(target, content);
     claudeActivity("Write", { file_path: target, content }, "File written.");
   }
+  await callTool(server, "update_steps", { done: [1] });
   return "The sign-in UI and session flow are ready for review. The delegated work will report here as it finishes.";
 }
 

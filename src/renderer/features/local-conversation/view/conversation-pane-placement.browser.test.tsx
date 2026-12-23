@@ -15,10 +15,9 @@ import {
   LocalConversationAboveComposerPortal,
   LocalConversationAboveComposerPortalHost,
 } from "./local-conversation-above-composer-portal";
-import {
-  buildAboveComposerTodoListBlock,
-  buildAboveComposerTurnDiffBlock,
-} from "./local-conversation-above-composer-portal.test-fixtures";
+import { buildAboveComposerTurnDiffBlock } from "./local-conversation-above-composer-portal.test-fixtures";
+import { buildTurnSteps } from "../projection/turn-steps";
+import { TurnStepsPillContent } from "./shared/turn-steps";
 
 describe("local conversation content motion", () => {
   interface Presentation {
@@ -195,6 +194,23 @@ describe("local conversation content motion", () => {
 });
 
 describe("local conversation above composer portal", () => {
+  const steps = buildTurnSteps({
+    list: {
+      goal: null,
+      steps: [
+        { step: "Inspect the portal", status: "completed" },
+        { step: "Patch the fixed shell around the Composer", status: "inProgress" },
+        { step: "Verify tests", status: "pending" },
+      ],
+    },
+    turnStatus: "inProgress",
+    isLatestTurn: true,
+    awaitsPerson: false,
+    awaitsOutside: false,
+    agentsAtWork: 0,
+    brief: false,
+  });
+
   function renderPortalSurface(blocks: ThreadTranscriptBlockModel[], width: number) {
     return (
       <TooltipProvider>
@@ -202,6 +218,7 @@ describe("local conversation above composer portal", () => {
           <LocalConversationAboveComposerPortalHost conversationId="thread-portal" />
           <LocalConversationAboveComposerPortal
             blocks={blocks}
+            steps={<TurnStepsPillContent model={steps} onReturn={() => undefined} />}
             conversationId="thread-portal"
             isLatestTurn={true}
             isStreamingTurn={true}
@@ -219,10 +236,7 @@ describe("local conversation above composer portal", () => {
     const reviewButton = container.querySelector<HTMLButtonElement>(
       'button[aria-label="Review changed files"]',
     );
-    const step =
-      Array.from(container.querySelectorAll<HTMLElement>("span")).find(
-        (element) => element.textContent === "Step 2 / 3",
-      ) ?? null;
+    const step = container.querySelector<HTMLElement>('[data-turn-steps="pill"]');
 
     if (!pill || !content || !reviewButton || !step) {
       throw new Error("Expected the complete above-composer pill layout.");
@@ -232,19 +246,18 @@ describe("local conversation above composer portal", () => {
   }
 
   describe("LocalConversationAboveComposerPortal layout", () => {
-    test("grows from todo-only to todo plus a dynamically expanding diff without overlap", async () => {
-      const todo = buildAboveComposerTodoListBlock();
-      const view = render(renderPortalSurface([todo], 520));
+    test("grows from the current step alone to the step plus an expanding diff without overlap", async () => {
+      const view = render(renderPortalSurface([], 720));
 
-      let todoOnlyWidth = 0;
+      let stepOnlyWidth = 0;
       await waitFor(() => {
         const pill = view.container.querySelector<HTMLElement>("[data-above-composer-fixed-pill]");
-        if (!pill) throw new Error("Expected the todo pill.");
-        todoOnlyWidth = pill.getBoundingClientRect().width;
-        expect(todoOnlyWidth).toBeGreaterThan(0);
+        if (!pill) throw new Error("Expected the step pill.");
+        stepOnlyWidth = pill.getBoundingClientRect().width;
+        expect(stepOnlyWidth).toBeGreaterThan(0);
       });
 
-      view.rerender(renderPortalSurface([todo, buildAboveComposerTurnDiffBlock()], 520));
+      view.rerender(renderPortalSurface([buildAboveComposerTurnDiffBlock()], 720));
 
       let combinedWidth = 0;
       await waitFor(() => {
@@ -252,7 +265,7 @@ describe("local conversation above composer portal", () => {
         const pillRect = pill.getBoundingClientRect();
         combinedWidth = pillRect.width;
 
-        expect(combinedWidth).toBeGreaterThan(todoOnlyWidth + 40);
+        expect(combinedWidth).toBeGreaterThan(stepOnlyWidth + 40);
         expect(step.getBoundingClientRect().right).toBeLessThanOrEqual(
           reviewButton.getBoundingClientRect().left,
         );
@@ -264,8 +277,8 @@ describe("local conversation above composer portal", () => {
 
       view.rerender(
         renderPortalSurface(
-          [todo, buildAboveComposerTurnDiffBlock({ additions: 123, deletions: 87 })],
-          520,
+          [buildAboveComposerTurnDiffBlock({ additions: 123, deletions: 87 })],
+          720,
         ),
       );
 
@@ -284,13 +297,10 @@ describe("local conversation above composer portal", () => {
       });
     });
 
-    test("clamps combined content to the available narrow width without overlapping the todo", async () => {
+    test("clamps combined content to the available narrow width without overlapping the step", async () => {
       const view = render(
         renderPortalSurface(
-          [
-            buildAboveComposerTodoListBlock(),
-            buildAboveComposerTurnDiffBlock({ additions: 123, deletions: 87 }),
-          ],
+          [buildAboveComposerTurnDiffBlock({ additions: 123, deletions: 87 })],
           280,
         ),
       );
@@ -304,6 +314,12 @@ describe("local conversation above composer portal", () => {
         const pillRect = pill.getBoundingClientRect();
         expect(pillRect.width).toBeGreaterThan(0);
         expect(pillRect.width).toBeLessThanOrEqual(boundaryRect.width + 0.5);
+        // The step's text gives way first; how far the work got stays readable.
+        const position = step.lastElementChild as HTMLElement;
+        expect(position.textContent).toBe("2 / 3");
+        expect(position.getBoundingClientRect().right).toBeLessThanOrEqual(
+          step.getBoundingClientRect().right + 0.5,
+        );
         expect(step.getBoundingClientRect().right).toBeLessThanOrEqual(
           reviewButton.getBoundingClientRect().left,
         );

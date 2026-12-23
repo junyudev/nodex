@@ -42,38 +42,3 @@ export function buildAboveComposerTurnDiffBlock({
     entry,
   };
 }
-
-export function buildAboveComposerTodoListBlock(): ThreadTranscriptBlockModel {
-  const entry: CodexConversationItem = {
-    threadId: "thread-portal",
-    turnId: "turn-1",
-    itemId: "todo-live",
-    entryId: "todo-live",
-    type: "plan",
-    kind: "plan",
-    semanticKind: "todoList",
-    status: "inProgress",
-    markdownText: ["1. Inspect the portal", "2. Patch the fixed shell", "3. Verify tests"].join(
-      "\n",
-    ),
-    rawItem: {
-      plan: [
-        { step: "Inspect the portal", status: "completed" },
-        { step: "Patch the fixed shell", status: "in_progress" },
-        { step: "Verify tests", status: "pending" },
-      ],
-    },
-    createdAt: 1,
-    updatedAt: 2,
-  };
-
-  return {
-    id: "todo-live",
-    turnId: "turn-1",
-    createdAt: 1,
-    updatedAt: 2,
-    searchableText: "todo",
-    type: "todoList",
-    entry,
-  };
-}

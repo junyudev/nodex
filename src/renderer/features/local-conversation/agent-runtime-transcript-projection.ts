@@ -1024,10 +1024,13 @@ export function projectAgentRuntimeItem(
       return {
         type: "todo-list",
         id,
+        ...(item.goal ? { goal: item.goal } : {}),
         explanation: item.explanation ?? null,
         plan: item.steps.map((step) => ({
           step: step.text,
           status: step.status === "running" ? "inProgress" : step.status,
+          ...(step.task ? { taskThreadId: step.task.threadId } : {}),
+          ...(step.finishedByReply ? { finishedByReply: true } : {}),
         })),
       };
     case "error":

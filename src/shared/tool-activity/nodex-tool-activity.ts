@@ -2086,6 +2086,11 @@ const NODEX_TOOL_ACTIVITY = {
     defaultMessage:
       "{phase, select, active {Stopping workflow} failed {Couldn't stop workflow} other {Stopped workflow}}",
   }),
+  update_steps: fixed("task", {
+    id: "conversation.nodexToolActivity.updateSteps",
+    defaultMessage:
+      "{phase, select, active {Updating steps} failed {Couldn't update steps} other {Updated steps}}",
+  }),
 } satisfies Record<string, Resolver>;
 
 export const NODEX_TOOL_ACTIVITY_TOOLS = Object.keys(NODEX_TOOL_ACTIVITY);

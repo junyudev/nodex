@@ -9,7 +9,7 @@ import { SubagentAvatar } from "../shared/subagent-avatar";
 import { ComposerPromptEditor, type ComposerPromptEditorHandle } from "./composer-prompt-editor";
 import "../../../../globals.css";
 import { IntelligenceSelectorTrigger } from "@/components/shared/agent-runtime/intelligence-selector-trigger";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import {
   __getNodexToastSnapshotForTests,
   __resetNodexToastStoreForTests,
@@ -23,6 +23,8 @@ import { TestComposerScopePath, TestThreadRouteScopePath } from "@/test/maitai-s
 import { createCommandKeymapState } from "../../../../../shared/command-keybindings";
 import type { PersistedAtomEvent, PersistedAtomMutation } from "../../../../../shared/ipc-api";
 import type { ThreadFooterModel } from "../../thread-stage-types";
+import { LocalConversationAboveComposerQueuePortalHost } from "../local-conversation-above-composer-portal";
+import { LocalConversationComposerShell } from "./local-conversation-composer-shell";
 import { ThreadComposer } from "./local-conversation-thread-composer";
 import { LocalConversationFooter } from "../local-conversation-footer";
 import {
@@ -534,6 +536,115 @@ describe("local conversation thread composer", () => {
       expect(document.activeElement).toBe(view.getByRole("region", { name: "Conversation" }));
     } finally {
       view.unmount();
+    }
+  });
+
+  /** Whether the painted stroke runs unbroken from the top edge into both sides. */
+  async function readStrokeContinuity(rail: HTMLElement) {
+    // The host leaves room around the rail, so no edge falls on the picture's own.
+    const host = rail.parentElement!;
+    const frame = host.getBoundingClientRect();
+    const box = rail.getBoundingClientRect();
+    const radius = Number.parseFloat(getComputedStyle(rail).borderTopLeftRadius);
+    rail.style.borderColor = "rgb(224, 0, 0)";
+    const base64 = await page.screenshot({ element: host, save: false, scale: "css" });
+    rail.style.borderColor = "";
+    const image = new Image();
+    image.src = `data:image/png;base64,${base64}`;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Expected a screenshot canvas");
+    context.drawImage(image, 0, 0);
+    const { data, width, height } = context.getImageData(0, 0, image.width, image.height);
+    const corner = Math.ceil(radius) + 4;
+    const reachesSide = (edge: number, inward: 1 | -1) => {
+      const isStroke = (x: number, y: number) => {
+        const column = Math.round(edge) + x * inward;
+        if (x < -2 || y < 0 || x >= corner || y >= height || column < 0 || column >= width)
+          return false;
+        const index = (y * width + column) * 4;
+        return data[index]! - data[index + 1]! > 24 && data[index]! - data[index + 2]! > 24;
+      };
+      const pending: Array<[number, number]> = [];
+      const visited = new Set<string>();
+      for (let x = Math.ceil(radius); x < corner; x++)
+        for (let y = 0; y <= 3; y++) pending.push([x, y]);
+      while (pending.length > 0) {
+        const [x, y] = pending.pop()!;
+        const key = `${x},${y}`;
+        if (visited.has(key) || !isStroke(x, y)) continue;
+        visited.add(key);
+        if (x <= 2 && y >= radius) return true;
+        for (const dx of [-1, 0, 1]) for (const dy of [-1, 0, 1]) pending.push([x + dx, y + dy]);
+      }
+      return false;
+    };
+    return {
+      left: reachesSide(box.left - frame.left, 1),
+      right: reachesSide(box.right - frame.left - 1, -1),
+    };
+  }
+
+  test("the attached rail keeps its rounded border around a queued message in both themes", async () => {
+    const root = document.documentElement;
+    const originalTheme = root.dataset.theme;
+    const originalClass = root.className;
+    const { innerWidth, innerHeight } = window;
+    await page.viewport(800, 600);
+    const model = composerModel(true);
+    expect(model.composerShell.queuedFollowUpRows.length).toBeGreaterThan(0);
+    const tree = (width: number) => (
+      <AppProviders>
+        <TestThreadRouteScopePath>
+          <div style={{ width }}>
+            <LocalConversationAboveComposerQueuePortalHost conversationId={model.threadId} />
+            <LocalConversationComposerShell model={model} actions={buildComposerActions()} />
+          </div>
+        </TestThreadRouteScopePath>
+      </AppProviders>
+    );
+    const view = render(tree(720));
+    await view.findByLabelText("Ask for follow-up changes");
+    try {
+      const rail = await waitFor(() => {
+        const element = document.querySelector<HTMLElement>("[data-composer-auxiliary-rail]");
+        if (!element) throw new Error("Expected the Composer rail");
+        return element;
+      });
+      for (const theme of ["light", "dark"] as const) {
+        root.dataset.theme = theme;
+        root.classList.toggle("dark", theme === "dark");
+        for (const width of [720, 360]) {
+          await act(async () => {
+            view.rerender(tree(width));
+            await Promise.resolve();
+          });
+          const style = getComputedStyle(rail);
+          expect(
+            {
+              overflow: style.overflow,
+              bottomLeft: style.borderBottomLeftRadius,
+              fits: rail.scrollWidth <= rail.clientWidth,
+              stroke: await readStrokeContinuity(rail),
+            },
+            `${theme} at ${width}px`,
+          ).toEqual({
+            overflow: "clip",
+            bottomLeft: "0px",
+            fits: true,
+            stroke: { left: true, right: true },
+          });
+        }
+      }
+    } finally {
+      root.className = originalClass;
+      if (originalTheme === undefined) delete root.dataset.theme;
+      else root.dataset.theme = originalTheme;
+      view.unmount();
+      await page.viewport(innerWidth, innerHeight);
     }
   });
 

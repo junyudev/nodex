@@ -112,10 +112,7 @@ function resolveAboveComposerBlocks(
 ): ThreadBlockModel[] {
   if (!input.isLatestTurn || !input.isStreamingTurn || input.isBlocked) return [];
 
-  return [
-    ...(buckets.todoListItem ? [buckets.todoListItem] : []),
-    ...(buckets.unifiedDiffItem ? [buckets.unifiedDiffItem] : []),
-  ];
+  return buckets.unifiedDiffItem ? [buckets.unifiedDiffItem] : [];
 }
 
 function resolveTurnOwnerHiddenBlockIds(
@@ -123,7 +120,6 @@ function resolveTurnOwnerHiddenBlockIds(
   isStreamingTurn: boolean,
 ): ReadonlySet<string> {
   const ids = new Set<string>();
-  if (buckets.todoListItem) ids.add(buckets.todoListItem.id);
   if (isStreamingTurn && buckets.unifiedDiffItem) ids.add(buckets.unifiedDiffItem.id);
   return ids;
 }
@@ -414,8 +410,13 @@ function buildDeferredAssistantActionsBlock(
   if (!assistantItem || assistantItem.type !== "assistantMessage") return null;
 
   const actions = buildAssistantMessageActionsModel(assistantItem, input);
-  if (!actions) return null;
+  return actions ? buildAssistantActionsBlock(assistantItem, actions) : null;
+}
 
+function buildAssistantActionsBlock(
+  assistantItem: ThreadTranscriptBlockModel,
+  actions: ThreadAssistantMessageActionsModel,
+): ThreadAssistantActionsBlockModel {
   return {
     id: `${assistantItem.id}:actions`,
     turnId: assistantItem.turnId,
@@ -426,6 +427,27 @@ function buildDeferredAssistantActionsBlock(
     entry: assistantItem.entry,
     actions,
   };
+}
+
+/** Parts a Turn's closing blocks from the reply's actions, for content that belongs between them. */
+export function splitReplyActions(blocks: readonly ThreadBlockModel[]): {
+  blocks: ThreadBlockModel[];
+  actions: ThreadAssistantActionsBlockModel | null;
+} {
+  const rest: ThreadBlockModel[] = [];
+  let actions: ThreadAssistantActionsBlockModel | null = null;
+  for (const block of blocks) {
+    if (block.type === "assistantActions") {
+      actions = block;
+    } else if (block.type === "assistantMessage" && block.assistantMessageActions) {
+      const { assistantMessageActions, ...reply } = block;
+      actions = buildAssistantActionsBlock(block, assistantMessageActions);
+      rest.push(reply);
+    } else {
+      rest.push(block);
+    }
+  }
+  return { blocks: rest, actions };
 }
 
 function buildGeneratedImageActionsBlock(

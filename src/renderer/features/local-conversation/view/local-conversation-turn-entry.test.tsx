@@ -643,6 +643,75 @@ describe("LocalConversationTurnEntry", () => {
     expect(view.getByText("Workflow complete")).toBe(reply);
   });
 
+  test("puts the reply's actions after the steps its work still stands on", async () => {
+    const { LocalConversationTurnEntry } = await import("./local-conversation-turn-entry");
+    const { getMessageCopyHtml } = await import("./shared/message-clipboard");
+    const turnId = "turn_steps_actions";
+    const items = [
+      buildUserEntry(turnId, "user", "Build the kit."),
+      {
+        threadId: "thread_1",
+        turnId,
+        itemId: "list",
+        type: "todo-list",
+        kind: "plan",
+        semanticKind: "todoList",
+        turnSteps: {
+          goal: null,
+          steps: [
+            { step: "Write the kit", status: "completed" },
+            { step: "Check the kit", status: "inProgress" },
+          ],
+        },
+        createdAt: 2,
+        updatedAt: 2,
+      } satisfies CodexConversationItem,
+      buildAssistantEntry(turnId, "reply", "Two checks are left.", {
+        assistantPhase: "final_answer",
+        status: "completed",
+      }),
+    ];
+    const content = (isMostRecentTurn: boolean) => (
+      <TooltipProvider>
+        <LocalConversationTurnEntry
+          conversationId="thread_1"
+          entry={buildVisibleTurnEntry(
+            buildTurn(turnId, "", "", {
+              status: "interrupted",
+              items,
+              itemIds: items.map((item) => item.itemId),
+            }),
+            [],
+            isMostRecentTurn,
+          )}
+          cwd="/tmp/project"
+          canEditTurnUserPrefix={false}
+          canForkTurn={false}
+        />
+      </TooltipProvider>
+    );
+    const order = (...elements: Element[]) =>
+      elements.every(
+        (element, index) =>
+          index === 0 ||
+          (elements[index - 1]!.compareDocumentPosition(element) &
+            Node.DOCUMENT_POSITION_FOLLOWING) !==
+            0,
+      );
+    const view = render(content(true));
+    const reply = view.getByText("Two checks are left.", { exact: true });
+    const step = view.getByText("Check the kit", { exact: true });
+    const copy = view.getByRole("button", { name: "Copy" });
+    expect(order(reply, step, copy)).toBe(true);
+    expect(getMessageCopyHtml(copy)).toContain("Two checks are left.");
+
+    view.rerender(content(false));
+    await waitFor(() => expect(view.queryByText("Check the kit", { exact: true })).toBeNull());
+    expect(view.getByText("Two checks are left.", { exact: true })).toBe(reply);
+    expect(view.getAllByRole("button", { name: "Copy" })).toHaveLength(1);
+    view.unmount();
+  });
+
   test("keeps steering messages visible when historical agent activity is collapsed", async () => {
     const stableRequests: [] = [];
     const { LocalConversationTurnEntry } = await import("./local-conversation-turn-entry");

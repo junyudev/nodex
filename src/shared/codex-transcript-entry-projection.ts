@@ -30,6 +30,7 @@ export function projectCodexItemViewToTranscriptEntry(
     generatedImage: item.generatedImage,
     subagentActivity: item.subagentActivity,
     delegatedTask: item.delegatedTask,
+    ...(item.turnSteps ? { turnSteps: item.turnSteps } : {}),
     runtimeNotice: item.runtimeNotice,
     userMessageOrigin: item.userMessageOrigin,
     ...(item.heartbeatPrompt ? { heartbeatPrompt: true } : {}),

@@ -222,6 +222,7 @@ test("latest-follow observes active native voice presentation rather than later 
   await waitFor(() =>
     expect(report).toHaveBeenLastCalledWith({
       isInProgress: true,
+      mayGoOn: true,
       phase: "prework",
       clientUserMessageId: null,
       latestSteeringUserMessageKey: null,

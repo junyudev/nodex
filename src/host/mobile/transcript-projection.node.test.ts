@@ -445,7 +445,7 @@ describe("what a step says it did", () => {
         ],
       }),
     ).toMatchObject({
-      title: "Plan · 1 of 3 done",
+      title: "Steps · 1 of 3 done",
       status: "done",
       output: "- [x] Explore\n- [ ] **Build**\n- [ ] Check",
     });

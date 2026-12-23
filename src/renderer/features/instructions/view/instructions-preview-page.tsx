@@ -1,7 +1,7 @@
 import { useIntl } from "@/lib/i18n";
 import { useEffect, useState, type ReactNode } from "react";
 import {
-  ORCHESTRATION_INSTRUCTIONS,
+  orchestrationInstructions,
   renderPersonalInstructions,
 } from "@nodex/agent-runtime/instructions";
 import { AgentInstanceIcon, ChevronDownIcon, ChevronRightIcon } from "@/components/shared/icons";
@@ -232,7 +232,11 @@ export function InstructionsPreviewPage({
             defaultMessage:
               "Attached to chats that have Nodex tools. Nodex owns it, so it can’t be edited.",
           })}
-          text={ORCHESTRATION_INSTRUCTIONS.trim()}
+          text={orchestrationInstructions({
+            listsOwnSteps:
+              providers.find(({ instanceId }) => instanceId === agent.instanceId)?.listsOwnSteps !==
+              false,
+          }).trim()}
           initiallyOpen={false}
         />
         <Layer
