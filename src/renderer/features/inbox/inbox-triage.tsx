@@ -360,7 +360,7 @@ export function InboxTriage({
    */
   readonly decided?: InboxOutcome | null;
   readonly members?: readonly InboxGroupMember[];
-  readonly onOpenPage?: (pageId: string) => void;
+  readonly onOpenPage: (pageId: string) => void;
   readonly onOpenSession?: (sessionId: string) => void;
   /** Opens an automation, where it changes for every run. */
   readonly onOpenAutomation?: (automationId: string) => void;
@@ -517,7 +517,18 @@ export function InboxTriage({
       ),
     );
   const menuNode = menu(offers, handleManually);
-  const editAction = (
+  // A body the composer cannot write, such as one with images within its text, is edited as its
+  // Page: Core would refuse the rewrite only after it was written.
+  const editAction = !item.bodyEditable ? (
+    <InboxIconAction
+      label={intl.formatMessage({
+        id: "inbox.inboxTriage.editAsPage",
+        defaultMessage: "Edit as Page",
+      })}
+      icon={EditIcon}
+      onClick={() => onOpenPage(item.pageId)}
+    />
+  ) : (
     <InboxIconAction
       label={intl.formatMessage({ id: "inbox.inboxTriage.edit", defaultMessage: "Edit" })}
       icon={EditIcon}

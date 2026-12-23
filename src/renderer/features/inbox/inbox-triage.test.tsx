@@ -128,6 +128,7 @@ const renderTriage = (
         manualDraft={null}
         groupedWithKey={null}
         menu={() => null}
+        onOpenPage={vi.fn()}
         onManualDraftChange={vi.fn()}
         {...overrides}
       >
@@ -174,6 +175,7 @@ describe("InboxTriage", () => {
         manualDraft={null}
         groupedWithKey={null}
         menu={() => null}
+        onOpenPage={vi.fn()}
         onManualDraftChange={vi.fn()}
       >
         {({ editor, messageActions, strip, actions: controls }) => (
@@ -213,6 +215,14 @@ describe("InboxTriage", () => {
       (screen.getByRole("textbox", { name: "Edit message" }) as HTMLTextAreaElement).value,
     ).toBe("B");
     expect(screen.getByText("C")).toBeTruthy();
+  });
+
+  test("a message the composer cannot write is edited as its Page", async () => {
+    const onOpenPage = vi.fn();
+    renderTriage({ item: item({ bodyEditable: false }), onOpenPage });
+    await click("Edit as Page");
+    expect(onOpenPage).toHaveBeenCalledExactlyOnceWith("page:1");
+    expect(screen.queryByRole("textbox", { name: "Edit message" })).toBeNull();
   });
 
   test("team Automation execution stays disabled while the person can skip the held decision", async () => {
@@ -491,6 +501,7 @@ describe("InboxTriage", () => {
           manualDraft={null}
           groupedWithKey={null}
           menu={() => null}
+          onOpenPage={vi.fn()}
           onManualDraftChange={vi.fn()}
         >
           {({ strip, actions: row }) => (

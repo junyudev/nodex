@@ -92,6 +92,7 @@ describe("inbox message", () => {
           manualDraft={null}
           groupedWithKey={null}
           menu={() => null}
+          onOpenPage={vi.fn()}
           onManualDraftChange={vi.fn()}
         >
           {(triage) => (
