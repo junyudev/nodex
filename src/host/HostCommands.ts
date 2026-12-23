@@ -9,6 +9,7 @@ import {
   InboxChatTargetsInputSchema,
   InboxConfirmationDraftSchema,
   InboxConfirmInputSchema,
+  InboxDecideTurnInputSchema,
   InboxDispatchInputSchema,
   InboxProposalInputSchema,
   InboxSendInputSchema,
@@ -215,6 +216,8 @@ export const executeHostCommand = (
         );
       case "inbox_retry_dispatch":
         return yield* hostLocalCommit(inbox.retryDispatch(InboxProposalInputSchema.parse(input)));
+      case "inbox_decide_turn":
+        return yield* hostLocalCommit(inbox.decideTurn(InboxDecideTurnInputSchema.parse(input)));
       // Read with the Member's invocation: the chats they may read, bounded, never another's.
       case "chat_search":
         return yield* host.chats.search(ChatSearchInputSchema.parse(input));

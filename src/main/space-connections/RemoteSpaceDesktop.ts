@@ -1,4 +1,3 @@
-import { hostLocalCommit } from "../../host/host-local-commit";
 import { live as spaceAdministration } from "./SpaceAdministrationIpc";
 import { live as memberAttention } from "./RemoteMemberAttentionIpc";
 import { live as turnNotifications } from "../host-runtime/NodexEntryNotifications";
@@ -39,8 +38,6 @@ import * as DocumentRecoveryIpc from "../ipc/handlers/DocumentRecoveryIpc";
 import * as FilesIpc from "../ipc/handlers/FilesIpc";
 import * as StructuralClipboardIpc from "../ipc/handlers/StructuralClipboardIpc";
 import { live as structuralClipboardLive } from "../host-runtime/StructuralClipboardRuntime";
-import { createOperationId } from "../core-runtime/operation-identity";
-import type { ProjectWorkspaceApplyInput } from "../core-client/types";
 import * as PageFileHtmlIpc from "../ipc/handlers/PageFileHtmlIpc";
 import {
   archivedRuntimeChatItem,
@@ -50,34 +47,9 @@ import type { CodexSidebarSnapshot } from "../../shared/types";
 import { SpaceConnectionRegistry } from "./SpaceConnectionRegistry";
 import { makeSpaceIpcCollector } from "./SpaceIpcCollector";
 import * as RemoteHostIpc from "./RemoteHostIpc";
+import * as RemoteInboxIpc from "./RemoteInboxIpc";
 import * as RemotePresenceReporter from "./RemotePresenceReporter";
 import * as ChatMemberActionsIpc from "../ipc/handlers/ChatMemberActionsIpc";
-import {
-  inboxCountsFromCore,
-  inboxDecisionFromCore,
-  activityWindowFromCore,
-  inboxItemFromCore,
-  sessionFollowUpsFromCore,
-  inboxScopeToCore,
-  inboxSummaryFromCore,
-  inboxPageBasisToCore,
-  inboxArrangeFollowUpsToCore,
-} from "../core-client/inbox-adapter";
-import {
-  ActivityWindowInputSchema,
-  InboxSummaryInputSchema,
-  InboxWindowInputSchema,
-  SessionFollowUpsInputSchema,
-  InboxEditInputSchema,
-  InboxPageIdsInputSchema,
-  InboxSetSnoozeInputSchema,
-  InboxSetKindInputSchema,
-  InboxSetImportantInputSchema,
-  InboxUndoInputSchema,
-  RetryProblemInputSchema,
-  InboxArrangeFollowUpsInputSchema,
-  InboxRenameBatchInputSchema,
-} from "../../shared/schemas/inbox";
 
 export class RemoteSpaceDesktop extends Context.Service<
   RemoteSpaceDesktop,
@@ -143,101 +115,6 @@ const readModels = Layer.effectDiscard(
         };
       }),
     );
-    const mutate = (
-      intent: ProjectWorkspaceApplyInput["intent"],
-      operationId = createOperationId("inbox.person"),
-    ) =>
-      hostLocalCommit(
-        core.workspace
-          .apply({ operationId, intent }, undefined, null)
-          .pipe(Effect.map((apply) => ({ value: undefined, apply }))),
-      );
-    const decide = (intent: ProjectWorkspaceApplyInput["intent"]) =>
-      hostLocalCommit(
-        core.workspace
-          .apply({ operationId: createOperationId("inbox.person"), intent }, undefined, null)
-          .pipe(
-            Effect.map((apply) => ({
-              value: inboxDecisionFromCore(apply.outcome),
-              apply,
-            })),
-          ),
-      );
-    yield* ipc.handleLocalCommitCommand("inbox:edit", (_, input) => {
-      const parsed = InboxEditInputSchema.parse(input);
-      return mutate({
-        kind: "edit_inbox_message",
-        page_id: parsed.pageId,
-        basis: inboxPageBasisToCore(parsed.basis),
-        original_body: parsed.originalBody,
-        body: parsed.body,
-      });
-    });
-    yield* ipc.handleLocalCommitCommand("inbox:snooze", (_, input) => {
-      const parsed = InboxSetSnoozeInputSchema.parse(input);
-      return mutate({
-        kind: "set_inbox_snooze",
-        page_ids: parsed.pageIds,
-        until: parsed.until,
-      });
-    });
-    yield* ipc.handleLocalCommitCommand("inbox:wake", (_, input) => {
-      const parsed = InboxPageIdsInputSchema.parse(input);
-      return mutate({ kind: "wake_inbox_entries", page_ids: parsed.pageIds });
-    });
-    yield* ipc.handleLocalCommitCommand("inbox:keep", (_, input) => {
-      const parsed = InboxPageIdsInputSchema.parse(input);
-      return decide({ kind: "keep_inbox_entries", page_ids: parsed.pageIds });
-    });
-    yield* ipc.handleLocalCommitCommand("inbox:delete", (_, input) => {
-      const parsed = InboxPageIdsInputSchema.parse(input);
-      return mutate({ kind: "delete_inbox_messages", page_ids: parsed.pageIds });
-    });
-    yield* ipc.handleLocalCommitCommand("inbox:mark-done", (_, input) => {
-      const { pageIds } = InboxPageIdsInputSchema.parse(input);
-      return decide({ kind: "mark_inbox_messages_done", page_ids: pageIds });
-    });
-    yield* ipc.handleLocalCommitCommand("inbox:return", (_, input) => {
-      const { pageIds } = InboxPageIdsInputSchema.parse(input);
-      return mutate({ kind: "return_inbox_messages", page_ids: pageIds });
-    });
-    yield* ipc.handleLocalCommitCommand("inbox:set-kind", (_, input) => {
-      const parsed = InboxSetKindInputSchema.parse(input);
-      return mutate({
-        kind: "set_inbox_entry_kind",
-        page_id: parsed.pageId,
-        entry_kind: parsed.kind,
-      });
-    });
-    yield* ipc.handleLocalCommitCommand("inbox:set-important", (_, input) => {
-      const parsed = InboxSetImportantInputSchema.parse(input);
-      return mutate({
-        kind: "set_inbox_entry_important",
-        page_id: parsed.pageId,
-        important: parsed.important,
-      });
-    });
-    yield* ipc.handleLocalCommitCommand("inbox:arrange-follow-ups", (_, input) =>
-      mutate(inboxArrangeFollowUpsToCore(InboxArrangeFollowUpsInputSchema.parse(input))),
-    );
-    yield* ipc.handleLocalCommitCommand("inbox:rename-batch", (_, input) => {
-      const { batchId, name } = InboxRenameBatchInputSchema.parse(input);
-      return mutate({ kind: "rename_inbox_batch", batch_id: batchId, name });
-    });
-    yield* ipc.handleLocalCommitCommand("inbox:retry-problem", (_, input) => {
-      const parsed = RetryProblemInputSchema.parse(input);
-      return mutate(
-        { kind: "source", command: { kind: "retry_problem", problem_id: parsed.problemId } },
-        parsed.operationId,
-      );
-    });
-    yield* ipc.handleLocalCommitCommand("inbox:undo", (_, input) => {
-      const parsed = InboxUndoInputSchema.parse(input);
-      return mutate(
-        { kind: "undo_inbox_decision", undo_token: parsed.undoToken },
-        parsed.operationId,
-      );
-    });
     const contentProject = (project: import("../../shared/types").Project) => ({
       ...project,
       sources: project.sources.filter((source) => source.kind === "repository"),
@@ -332,86 +209,6 @@ const readModels = Layer.effectDiscard(
     yield* ipc.handleQuery("workspace:tasks:lanes", (_, projectId, lanes, revision) =>
       projects.listProjectSessionSummaryLanes(projectId, lanes, revision),
     );
-    yield* ipc.handleQuery("inbox:counts", () =>
-      core.workspace.read({ kind: "inbox_counts" }, undefined, null).pipe(
-        Effect.map((snapshot) => {
-          if (snapshot.value.kind !== "inbox_counts") throw new Error("Invalid Inbox response");
-          return inboxCountsFromCore(snapshot.value.counts);
-        }),
-      ),
-    );
-    yield* ipc.handleQuery("inbox:summary", (_, input) =>
-      Effect.gen(function* () {
-        const parsed = InboxSummaryInputSchema.parse(input);
-        const snapshot = yield* core.workspace.read(
-          { kind: "inbox_summary", scope: inboxScopeToCore(parsed.scope) },
-          undefined,
-          null,
-        );
-        if (snapshot.value.kind !== "inbox_summary") throw new Error("Invalid Inbox response");
-        return inboxSummaryFromCore(snapshot.value.summary, snapshot.store_epoch);
-      }),
-    );
-    yield* ipc.handleQuery("inbox:window", (_, input) =>
-      Effect.gen(function* () {
-        const parsed = InboxWindowInputSchema.parse({ ...input, filter: input.filter ?? "inbox" });
-        const snapshot = yield* core.workspace.read(
-          {
-            kind: "inbox_window",
-            scope: inboxScopeToCore(parsed.scope),
-            filter: parsed.filter,
-            window: { first: parsed.first ?? 50, after: parsed.after ?? null },
-          },
-          undefined,
-          null,
-        );
-        if (snapshot.value.kind !== "inbox_window") throw new Error("Invalid Inbox response");
-        const rows = snapshot.value.items;
-        return {
-          items: rows.items.map(inboxItemFromCore),
-          nextCursor: rows.next_cursor ?? null,
-          projectionRevision: rows.authority.projection_revision,
-          storeEpoch: snapshot.store_epoch,
-        };
-      }),
-    );
-    yield* ipc.handleQuery("inbox:session-follow-ups", (_, input) =>
-      Effect.gen(function* () {
-        const { sessionId } = SessionFollowUpsInputSchema.parse(input);
-        const snapshot = yield* core.workspace.read(
-          { kind: "session_follow_ups", session_id: sessionId },
-          undefined,
-          null,
-        );
-        if (snapshot.value.kind !== "session_follow_ups") throw new Error("Invalid Inbox response");
-        return sessionFollowUpsFromCore(snapshot.value.items, snapshot.store_epoch);
-      }),
-    );
-    yield* ipc.handleQuery("inbox:entry", (_, pageId) =>
-      core.workspace.read({ kind: "inbox_entry", page_id: pageId }, undefined, null).pipe(
-        Effect.map((snapshot) => {
-          if (snapshot.value.kind !== "inbox_entry") throw new Error("Invalid Inbox response");
-          return snapshot.value.item ? inboxItemFromCore(snapshot.value.item) : null;
-        }),
-      ),
-    );
-    yield* ipc.handleQuery("inbox:activity", (_, input) =>
-      Effect.gen(function* () {
-        const parsed = ActivityWindowInputSchema.parse(input);
-        const snapshot = yield* core.workspace.read(
-          {
-            kind: "activity_window",
-            scope: inboxScopeToCore(parsed.scope),
-            filter: parsed.filter,
-            window: { first: parsed.first ?? 50, after: parsed.after ?? null },
-          },
-          undefined,
-          null,
-        );
-        if (snapshot.value.kind !== "activity_window") throw new Error("Invalid Activity response");
-        return activityWindowFromCore(snapshot.value.rows, snapshot.store_epoch);
-      }),
-    );
   }),
 );
 
@@ -483,6 +280,7 @@ export const live = (spaceId: string) =>
         spaceAdministration,
         turnNotifications,
         RemoteHostIpc.live,
+        RemoteInboxIpc.live,
         RemotePresenceReporter.live,
         unreadBadge(spaceId),
         ChatMemberActionsIpc.live,

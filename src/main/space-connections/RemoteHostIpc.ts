@@ -293,35 +293,5 @@ export const live = Layer.effectDiscard(
       searchMessages: (input) => callHost<ChatMessageSearchResult>("chat_search_messages", input),
     });
     yield* registerFindRequests(ipc, find, () => Effect.void);
-    yield* ipc.handleQuery("inbox:reply-destination", (_, pageId, body) =>
-      call<"inbox:reply-destination">("inbox_reply_destination", { pageId, body }),
-    );
-    yield* ipc.handleLocalCommitCommand("inbox:send", (_, input) =>
-      call<"inbox:send">("inbox_send", input),
-    );
-    yield* ipc.handleQuery("inbox:skill-availability", (_, input) =>
-      call<"inbox:skill-availability">("inbox_skill_availability", input),
-    );
-    yield* ipc.handleQuery("inbox:prepare-confirmation", (_, input) =>
-      call<"inbox:prepare-confirmation">("inbox_prepare_confirmation", input),
-    );
-    yield* ipc.handleLocalCommitCommand("inbox:confirm", (_, input) =>
-      call<"inbox:confirm">("inbox_confirm", input),
-    );
-    yield* ipc.handleLocalCommitCommand("inbox:dispatch", (_, input) =>
-      call<"inbox:dispatch">("inbox_dispatch", input),
-    );
-    yield* ipc.handleLocalCommitCommand("inbox:ensure-notes", (_, input) =>
-      call<"inbox:ensure-notes">("inbox_ensure_notes", input),
-    );
-    yield* ipc.handleLocalCommitCommand("inbox:request-suggestion", (_, input) =>
-      call<"inbox:request-suggestion">("inbox_request_suggestion", input),
-    );
-    yield* ipc.handleLocalCommitCommand("inbox:stop-suggestion", (_, input) =>
-      call<"inbox:stop-suggestion">("inbox_stop_suggestion", input),
-    );
-    yield* ipc.handleLocalCommitCommand("inbox:retry-dispatch", (_, input) =>
-      call<"inbox:retry-dispatch">("inbox_retry_dispatch", input),
-    );
   }),
 );

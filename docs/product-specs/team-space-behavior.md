@@ -265,7 +265,8 @@ and Pause/Resume remain person commands to the team Core; the host reacts to
 committed work and hold state. Missing host availability keeps Start disabled.
 Inbox decisions also travel to the host from a desktop or phone: Start chat,
 accepting a suggestion, choosing an existing chat to send to, asking for or
-stopping a suggestion, and retrying a delivery. The host resolves the Agent from
+stopping a suggestion, retrying a delivery, and every move on a Turn's row, such as
+answering its question, replying or snoozing it. The host resolves the Agent from
 its own catalog and confirms with the requesting Member's authority, so the chat
 answers to them. An Inbox Turn for a connected native chat directs Members to
 continue on that chat's desktop. The provider picker reads the host's catalog and

@@ -38,6 +38,7 @@ import { HostInvocation } from "../../host/HostInvocation";
 import { InboxApplicationError } from "../../host/inbox-application/InboxApplication";
 import type { IpcApi } from "../../shared/ipc-api";
 import { live } from "./RemoteHostIpc";
+import { live as liveRemoteInboxIpc } from "./RemoteInboxIpc";
 import { makeSpaceIpcCollector } from "./SpaceIpcCollector";
 import type { components } from "@nodex/core-protocol";
 import { HOSTED_CHAT_ATTACHMENT_CHUNK_BYTES } from "../../shared/schemas/agent-runtime-api";
@@ -171,6 +172,7 @@ describe("RemoteHostIpc", () => {
             requestSuggestion: refuse("requestSuggestion"),
             stopSuggestion: refuse("stopSuggestion"),
             retryDispatch: refuse("retryDispatch"),
+            decideTurn: refuse("decideTurn"),
           },
         } as unknown as HeadlessHost["Service"];
         const client = {
@@ -185,7 +187,7 @@ describe("RemoteHostIpc", () => {
         };
         const collector = makeSpaceIpcCollector({ routes: () => true });
         yield* Layer.build(
-          live.pipe(
+          liveRemoteInboxIpc.pipe(
             Layer.provide(Layer.succeed(ElectronIpc, collector.ipc)),
             Layer.provide(
               Layer.succeed(
@@ -198,7 +200,6 @@ describe("RemoteHostIpc", () => {
               ),
             ),
             Layer.provide(Layer.succeed(CoreModules, {} as CoreModules["Service"])),
-            Layer.provide(memberLibrary()),
           ),
         );
         const invoke = <Channel extends keyof IpcApi>(channel: Channel, input: unknown) =>
@@ -249,6 +250,17 @@ describe("RemoteHostIpc", () => {
           ["inbox:ensure-notes", "ensureNotes", { scope: { kind: "all" } }],
           ["inbox:stop-suggestion", "stopSuggestion", { pageId: "page:idea" }],
           ["inbox:retry-dispatch", "retryDispatch", { proposalId: "proposal" }],
+          [
+            "inbox:decide-turn",
+            "decideTurn",
+            {
+              operationId,
+              pageId: "page:idea",
+              episode: "episode",
+              adviceId: null,
+              decision: { type: "reply", body: "Project" },
+            },
+          ],
         ] as const;
         for (const [channel, method, input] of decisions) {
           const result = yield* invoke(channel, input);
