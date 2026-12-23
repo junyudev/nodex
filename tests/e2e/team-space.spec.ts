@@ -200,7 +200,7 @@ test("joins a team Space, collaborates live and keeps personal work isolated thr
           "--idempotency-key",
           "team-space-live-page",
         );
-        const card = page.locator(`[data-board-uuid-v7="${created.page_id}"]:visible`);
+        const card = page.locator(`[data-database-view-page-id="${created.page_id}"]:visible`);
         await expect(card).toBeVisible({ timeout: 20_000 });
         await page.screenshot({ path: path.join(screenshots, "02-team-board.png") });
         await openBoardPageFromCard({ card, page, tabName: "Shared live Page" });
