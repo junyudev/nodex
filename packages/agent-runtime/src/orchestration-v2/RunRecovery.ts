@@ -51,7 +51,7 @@ export const readRunRecoveryContext = Effect.fnUntraced(function* (
       providerTurnAttemptIds: [input.attemptId],
       messageIds: [input.userMessageId],
       turnItemRunId: input.runId,
-      turnItemTypes: ["error", "run_interrupt_request"],
+      turnItemTypes: ["error", "run_interrupt_request", "todo_list"],
     },
   );
   const latest = yield* projections.getThreadRecords(input.threadId, ["runs"], {

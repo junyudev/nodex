@@ -159,6 +159,7 @@ by those source identities.
 | `task_send`         | Follow up in a delegated conversation; the turn's task is `taskId`, the conversation's `conversationTaskId` |
 | `task_read`         | Page a task's conversation, or the caller's own when `taskId` is omitted                                    |
 | `task_cancel`       | Stop a task like a user Stop, including the tasks it delegated                                              |
+| `update_steps`      | Show the person the goal and steps of the caller's work, for Agents whose provider keeps no list itself     |
 | `stop_workflow`     | Stop a Claude workflow the caller's own conversation started                                                |
 
 Task tools resolve a taskId to its conversation through the indexed task owner, then reuse the

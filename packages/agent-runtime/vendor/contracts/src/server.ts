@@ -293,6 +293,8 @@ export const ServerProvider = Schema.Struct({
   requiresNewThreadForModelChange: Schema.optional(Schema.Boolean),
   supportsConversationRollback: Schema.optional(Schema.Boolean),
   supportsSteering: Schema.optional(Schema.Boolean),
+  /** The Agent keeps its steps with its own plan or to-do tool instead of Nodex's. */
+  listsOwnSteps: Schema.optional(Schema.Boolean),
   supportsTextGeneration: Schema.optional(Schema.Boolean),
   setup: Schema.optional(
     Schema.Struct({

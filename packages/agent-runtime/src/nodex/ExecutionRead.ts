@@ -404,7 +404,7 @@ export const readThreadNow = Effect.fn("Runtime.readThreadNow")(function* (threa
           ORDER BY rowid DESC LIMIT 1`;
         const steps = plan?.steps
           ? (JSON.parse(plan.steps) as ReadonlyArray<
-              Pick<OrchestrationV2PlanStep, "text" | "status">
+              Pick<OrchestrationV2PlanStep, "text" | "status" | "task">
             >)
           : [];
         const done = steps.filter((step) => step.status === "completed").length;
@@ -428,7 +428,11 @@ export const readThreadNow = Effect.fn("Runtime.readThreadNow")(function* (threa
               ? {
                   done,
                   total: steps.length,
-                  step: subjectLine(steps.find((step) => step.status === "running")?.text),
+                  // The step the Agent itself is on; the tasks it delegated speak for themselves.
+                  step: subjectLine(
+                    steps.find((step) => step.status === "running" && step.task === undefined)
+                      ?.text,
+                  ),
                 }
               : null,
           failure: subjectLine(failed?.message),

@@ -6,6 +6,8 @@ export const MCP_TOOL_EXPOSURE_HEADER = "nodex-tool-exposure";
 export const ACP_MCP_TOOL_EXPOSURE_ENV = "NODEX_ACP_MCP_TOOL_EXPOSURE";
 /** Eager-loading hint. Core exposure limits Nodex's share of Antigravity's toolbox. */
 export const ANTIGRAVITY_ALWAYS_LOAD = "antigravity/alwaysLoad";
+/** Claude Code defers MCP tools behind a search unless their metadata asks for the opposite. */
+export const ANTHROPIC_ALWAYS_LOAD = "anthropic/alwaysLoad";
 
 export const NODE_REPL_JS_TOOL = "js";
 /** Antigravity drops MCP tools named with fewer than three characters. */
@@ -102,6 +104,7 @@ export const NODEX_APP_TASK_TOOL_NAMES: ReadonlySet<string> = new Set([
   "task_read",
   "task_cancel",
   "stop_workflow",
+  "update_steps",
 ]);
 
 /** Content tools whose results name the Pages a transcript row shows and links. */

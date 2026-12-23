@@ -99,6 +99,9 @@ const handlers = {
       tasks.stopWorkflow(scope, taskId).pipe(Effect.as({})),
     ),
   ),
+  update_steps: McpToolAccess.actsAsCaller((input) =>
+    Effect.flatMap(service, ({ scope, tasks }) => tasks.updateSteps(scope, input)),
+  ),
 } satisfies McpToolAccess.Handlers<typeof TaskToolkit.tools>;
 
 export const layer = McpToolAccess.toLayer(TaskToolkit, handlers);

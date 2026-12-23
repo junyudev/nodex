@@ -82,10 +82,12 @@ import { taskHistorySource, taskReadView } from "./TaskHistoryRead.ts";
 import { runtimeHistoryContent } from "../nodex/RuntimeHistoryContent.ts";
 import type { ThreadReadEvidence } from "../nodex/history-contracts.ts";
 import type {
+  StepsView,
   TaskQuestionInput,
   TaskQuestionResult,
   TaskReadInput,
   TaskReadResult,
+  UpdateStepsInput,
 } from "./toolkits/task/tools.ts";
 import { assertTargetWithinLimits, dispatchFailure } from "./threadAccess.ts";
 import { DispatchModeLimit } from "../orchestration-v2/DispatchModeLimit.ts";
@@ -176,6 +178,11 @@ export interface OrchestratorMcpServiceShape {
     scope: McpInvocationScope,
     subagentId: NodeId,
   ) => Effect.Effect<void, OrchestratorMcpFailure>;
+  /** Writes or moves along the steps of the caller's current reply. */
+  readonly updateSteps: (
+    scope: McpInvocationScope,
+    input: UpdateStepsInput,
+  ) => Effect.Effect<StepsView, OrchestratorMcpFailure>;
 }
 
 export class OrchestratorMcpService extends Context.Service<
@@ -2047,6 +2054,60 @@ export const make = Effect.gen(function* () {
           ),
         );
       }),
+    updateSteps: Effect.fn("OrchestratorMcpService.updateSteps")(function* (callerScope, input) {
+      const { scope } = yield* loadThreadCaller(callerScope, "update_steps");
+      if (!scope.capabilities.has("steps"))
+        return yield* failure(
+          "capability_denied",
+          "Nodex already shows the steps from your own plan or to-do tool. Use that instead.",
+        );
+      const run = yield* sourceRun(scope);
+      if (run === undefined)
+        return yield* failure(
+          "parent_not_active",
+          "Steps belong to a reply, and this call is not part of one.",
+        );
+      const { tasks, ...change } = input;
+      const linked =
+        tasks === undefined
+          ? undefined
+          : yield* Effect.forEach(tasks, ({ step, taskId }) =>
+              taskThread(scope, taskId).pipe(
+                Effect.map((threadId) => ({ step, taskId, threadId })),
+              ),
+            );
+      yield* threadManagement
+        .dispatch({
+          type: "run.steps.update",
+          commandId: stableCommandId({
+            scope,
+            requestKey: yield* requestKey(),
+            operation: "update-steps",
+          }),
+          threadId: scope.thread.threadId,
+          runId: run.id,
+          change: { ...change, ...(linked === undefined ? {} : { tasks: linked }) },
+        })
+        .pipe(Effect.mapError(dispatchFailure));
+      const { turnItems } = yield* threadManagement
+        .getThreadRecords(scope.thread.threadId, ["turnItems"], {
+          turnItemRunId: run.id,
+          turnItemTypes: ["todo_list"],
+        })
+        .pipe(Effect.mapError(threadManagementFailure));
+      // A list the provider keeps itself always names its native item.
+      const steps = turnItems.flatMap((item) =>
+        item.type === "todo_list" && item.nativeItemRef === null ? item.steps : [],
+      );
+      const current = steps.findIndex(
+        ({ status, task }) => status === "running" && task === undefined,
+      );
+      return {
+        done: steps.filter(({ status }) => status === "completed").length,
+        total: steps.length,
+        current: current === -1 ? null : { step: current + 1, text: steps[current]!.text },
+      };
+    }),
     sendToThread: (scope, input, idempotencyArguments) =>
       Effect.gen(function* () {
         const { parent, target, defaults } = yield* loadControllableThread(scope, input.threadId);

@@ -5867,7 +5867,7 @@ it.effect.each(["lead", "side", "promoted", "subagent", "withheld"] as const)(
         Effect.provide(layerTest({ state, idleTimeoutMs: 60_000, turnInputs })),
         Effect.provideService(ExecutionHost.ExecutionHost, {
           runtimeGeneration: "policy-runtime",
-          orchestrationInstructions: "Use delegate_task for delegated work.",
+          orchestrationInstructions: () => "Use delegate_task for delegated work.",
           prepareTurn: () => Effect.succeed({ instructions: "Host context ready." }),
         }),
       );

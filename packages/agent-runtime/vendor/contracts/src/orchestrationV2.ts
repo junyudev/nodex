@@ -1656,13 +1656,36 @@ export type OrchestrationV2ConversationMessage = typeof OrchestrationV2Conversat
 export const OrchestrationV2PlanStep = Schema.Struct({
   id: TrimmedNonEmptyString,
   text: TrimmedNonEmptyString,
-  status: Schema.Literals(["pending", "running", "completed"]),
+  /** Only a step a delegated task does can fail: the task ended without finishing it. */
+  status: Schema.Literals(["pending", "running", "completed", "failed"]),
   /** Durable server-owned boundary used to calculate elapsed time. */
   durationAnchorAt: Schema.optional(IsoDateTime),
   /** Elapsed time for a completed step. */
   durationMs: Schema.optional(NonNegativeInt),
+  /** The delegated task doing this step, which moves it, and the conversation it runs in. */
+  task: Schema.optional(Schema.Struct({ taskId: NodeId, threadId: ThreadId })),
+  /** The reply ended normally on this last step, which finished it. Work that goes on reopens it. */
+  finishedByReply: Schema.optional(Schema.Literal(true)),
 });
 export type OrchestrationV2PlanStep = typeof OrchestrationV2PlanStep.Type;
+
+/**
+ * One change to a turn's steps, applied in field order. Positions are 1-based and count the list
+ * as `steps` leaves it.
+ */
+export const OrchestrationV2StepsChange = Schema.Struct({
+  goal: Schema.optional(TrimmedNonEmptyString),
+  /** The whole list, first or revised. A step whose text is unchanged keeps its state. */
+  steps: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  /** Finished steps. One whose delegated task is still at work waits for that task instead. */
+  done: Schema.optional(Schema.Array(PositiveInt)),
+  /** The one step the Agent itself is on, when it is not simply the next. */
+  current: Schema.optional(PositiveInt),
+  tasks: Schema.optional(
+    Schema.Array(Schema.Struct({ step: PositiveInt, taskId: NodeId, threadId: ThreadId })),
+  ),
+});
+export type OrchestrationV2StepsChange = typeof OrchestrationV2StepsChange.Type;
 
 export const OrchestrationV2UserInputQuestion = Schema.Struct({
   id: TrimmedNonEmptyString,
@@ -1702,6 +1725,8 @@ export const OrchestrationV2PlanArtifact = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2PlanArtifactBaseFields,
     kind: Schema.Literal("todo_list"),
+    /** What the steps lead to, in the Agent's own sentence. */
+    goal: Schema.optional(Schema.String),
     steps: Schema.Array(OrchestrationV2PlanStep),
     explanation: Schema.optional(Schema.String),
   }),
@@ -2114,6 +2139,8 @@ export const OrchestrationV2TurnItem = Schema.Union([
     ...OrchestrationV2TurnItemBaseFields,
     type: Schema.Literal("todo_list"),
     planId: PlanId,
+    /** What the steps lead to, in the Agent's own sentence. */
+    goal: Schema.optional(Schema.String),
     steps: Schema.Array(OrchestrationV2PlanStep),
     explanation: Schema.optional(Schema.String),
   }),
@@ -3005,6 +3032,8 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     ...OrchestrationV2TurnItemJsonBaseFields,
     type: Schema.Literal("todo_list"),
     planId: PlanId,
+    /** What the steps lead to, in the Agent's own sentence. */
+    goal: Schema.optional(Schema.String),
     steps: Schema.Array(OrchestrationV2PlanStep),
     explanation: Schema.optional(Schema.String),
   }),
@@ -4208,6 +4237,14 @@ const OrchestrationV2InternalCommand = Schema.Union([
     reason: Schema.String,
     placeholder: Schema.optional(Schema.String),
     secretStatus: OrchestrationV2SecretRequestStatus,
+  }),
+  /** An Agent without a native list writes or moves along its turn's steps. */
+  Schema.Struct({
+    type: Schema.Literal("run.steps.update"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    runId: RunId,
+    change: OrchestrationV2StepsChange,
   }),
 ]);
 export type OrchestrationV2InternalCommand = typeof OrchestrationV2InternalCommand.Type;

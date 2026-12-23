@@ -457,7 +457,11 @@ const client = McpSchema.McpServerClient.of({
   getClient: Effect.die("unused"),
 });
 
-const scopeFor = (threadId: ThreadId, providerInstanceId: ProviderInstanceId) =>
+const scopeFor = (
+  threadId: ThreadId,
+  providerInstanceId: ProviderInstanceId,
+  ...granted: ReadonlyArray<McpInvocationContext.McpCapability>
+) =>
   ({
     environmentId: EnvironmentId.make("environment:mcp-task"),
     requestNamespace: `mcp-provider-session:${threadId}`,
@@ -467,7 +471,7 @@ const scopeFor = (threadId: ThreadId, providerInstanceId: ProviderInstanceId) =>
       providerInstanceId,
     },
     client: undefined,
-    capabilities: new Set(["orchestration"]),
+    capabilities: new Set<McpInvocationContext.McpCapability>(["orchestration", ...granted]),
     issuedAt: 1,
   }) satisfies McpInvocationContext.McpInvocationScope;
 
@@ -663,7 +667,11 @@ describe("task tools", () => {
               projection.providerTurns.some((turn) => turn.status === "running"),
           );
           const parentRun = parent.runs[0]!;
-          const invoke = (name: string, args: Record<string, unknown>) =>
+          const invoke = (
+            name: string,
+            args: Record<string, unknown>,
+            ...granted: ReadonlyArray<McpInvocationContext.McpCapability>
+          ) =>
             server.callTool({ name, arguments: args }).pipe(
               Effect.provideService(ExecutionHost.McpTurnAdmission, {
                 actor: {
@@ -685,7 +693,7 @@ describe("task tools", () => {
               }),
               Effect.provideService(
                 McpInvocationContext.McpInvocationContext,
-                scopeFor(parentThreadId, codexInstanceId),
+                scopeFor(parentThreadId, codexInstanceId, ...granted),
               ),
               Effect.provideService(McpSchema.McpServerClient, client),
             );
@@ -712,6 +720,7 @@ describe("task tools", () => {
             "task_send",
             "task_status",
             "task_wait",
+            "update_steps",
           ]);
 
           const models = yield* decodeModels(yield* call("list_agent_models", {})).pipe(
@@ -937,6 +946,56 @@ describe("task tools", () => {
               ),
               Effect.provideService(McpSchema.McpServerClient, client),
             );
+
+          // Steps belong to the reply that lists them, and a step may be a delegated task's.
+          const stepsOf = (threadId: ThreadId) =>
+            orchestrator
+              .getThreadProjection(threadId)
+              .pipe(
+                Effect.map(({ turnItems }) =>
+                  turnItems.flatMap((item) =>
+                    item.type === "todo_list" ? [{ runId: item.runId, steps: item.steps }] : [],
+                  ),
+                ),
+              );
+          expect(declaredFailure(yield* invoke("update_steps", { steps: ["Look"] }))).toMatchObject(
+            { code: "capability_denied" },
+          );
+          const listed = yield* invoke(
+            "update_steps",
+            {
+              goal: "The boundary is documented",
+              steps: ["Look", "Delegate", "Write"],
+              done: [1],
+              tasks: [{ step: 2, taskId: started.taskId }],
+            },
+            "steps",
+          );
+          expect(listed.isError, JSON.stringify(listed.content)).not.toBe(true);
+          // The task was already back when its step was linked, so the step stands as it does.
+          expect(listed.structuredContent).toEqual({
+            done: 2,
+            total: 3,
+            current: { step: 3, text: "Write" },
+          });
+          const delegatedStep = (taskId: string) => [
+            {
+              runId: parentRun.id,
+              steps: [
+                { text: "Look", status: "completed" },
+                {
+                  text: "Delegate",
+                  status: "completed",
+                  task: { taskId, threadId: childThreadId },
+                },
+                { text: "Write", status: "running" },
+              ],
+            },
+          ];
+          expect(yield* stepsOf(parentThreadId)).toMatchObject(delegatedStep(started.taskId));
+          expect(
+            declaredFailure(yield* invoke("update_steps", { done: [9] }, "steps")),
+          ).toMatchObject({ message: expect.stringContaining("There is no step 9") });
           const childDelegation = () =>
             invokeAsChild("list_agent_models", {}).pipe(
               Effect.flatMap((result) => decodeModels(result.structuredContent)),
@@ -1162,6 +1221,65 @@ describe("task tools", () => {
             status: "completed",
             summary: `Claude completed: ${followUpPrompt}`,
           });
+          // The follow-up took the step up again and finished it.
+          expect(yield* stepsOf(parentThreadId)).toMatchObject(delegatedStep(followUp.taskId!));
+          // A later reply can move an unfinished list along; the earlier reply keeps its record.
+          const [firstRun, laterRun] = (yield* orchestrator.getThreadProjection(childThreadId))
+            .runs;
+          for (const [index, { runId, change }] of [
+            { runId: firstRun!.id, change: { steps: ["Inspect", "Report"], done: [1] } },
+            { runId: laterRun!.id, change: { done: [2] } },
+          ].entries())
+            yield* orchestrator.dispatch({
+              type: "run.steps.update",
+              commandId: CommandId.make(`command:mcp-task-steps:${index}`),
+              threadId: childThreadId,
+              runId,
+              change,
+            });
+          expect(yield* stepsOf(childThreadId)).toMatchObject([
+            { runId: firstRun!.id, steps: [{ status: "completed" }, { status: "running" }] },
+            {
+              runId: laterRun!.id,
+              steps: [
+                { text: "Inspect", status: "completed" },
+                { text: "Report", status: "completed" },
+              ],
+            },
+          ]);
+          // A wake carries on the work, so it opens with the list that work left unfinished.
+          yield* orchestrator.dispatch({
+            type: "run.steps.update",
+            commandId: CommandId.make("command:mcp-task-steps:revised"),
+            threadId: childThreadId,
+            runId: laterRun!.id,
+            change: { steps: ["Inspect", "Report", "Wait for CI"] },
+          });
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("command:mcp-task-steps:wake"),
+            threadId: childThreadId,
+            messageId: MessageId.make("message:mcp-task-steps:wake"),
+            text: "Nodex · Wait over: CI on PR #7",
+            notification: {
+              source: { kind: "wait", condition: "checks" },
+              outcome: "completed",
+              summary: "Wait over: CI on PR #7",
+            },
+            attachments: [],
+            dispatchMode: { type: "queue_after_active" },
+            createdBy: "system",
+            creationSource: "server",
+          });
+          expect((yield* stepsOf(childThreadId)).slice(2)).toMatchObject([
+            {
+              steps: [
+                { text: "Inspect", status: "completed" },
+                { text: "Report", status: "completed" },
+                { text: "Wait for CI", status: "running" },
+              ],
+            },
+          ]);
           expect(
             yield* decodeTaskView(yield* call("task_status", { taskId: started.taskId })).pipe(
               Effect.orDie,
@@ -1374,13 +1492,21 @@ describe("task tools", () => {
             activeRunId: parentRun.id,
             providerInstanceId: codexInstanceId,
           });
-          const ownUser = own.items.find((item) => item.type === "user_message");
+          const ownItems = [...own.items];
+          for (let cursor = own.page.nextCursor; cursor !== null;) {
+            const next = yield* decodeTaskRead(yield* call("task_read", { cursor })).pipe(
+              Effect.orDie,
+            );
+            ownItems.push(...next.items);
+            cursor = next.page.nextCursor;
+          }
+          const ownUser = ownItems.find((item) => item.type === "user_message");
           expect(ownUser?.content).toMatchObject({
             format: "json",
             value: { source: "runtime", item: { text: parentPrompt } },
           });
           expect(
-            own.items
+            ownItems
               .filter((item) => item.type === "subagent")
               .flatMap((item) =>
                 item.content.format === "json" && item.content.value.item.type === "subagent"
@@ -1389,7 +1515,7 @@ describe("task tools", () => {
               ),
           ).toEqual(expect.arrayContaining([started.taskId, blocking.taskId]));
           expect(
-            own.items.every(
+            ownItems.every(
               (item) =>
                 !Object.hasOwn(item, "sourceThreadId") && !Object.hasOwn(item, "senderThreadId"),
             ),

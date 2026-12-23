@@ -452,15 +452,27 @@ export const layerWithOptions = (
       const agentScope = yield* AgentScope;
       const executionHost = yield* ExecutionHost.ExecutionHost;
       const desktopTools = Option.getOrUndefined(yield* Effect.serviceOption(DesktopTools));
-      const launchContextFor = (
+      /** An Agent whose provider keeps no list of steps gets `update_steps` and its rules. */
+      const listsOwnSteps = (providerInstanceId: ProviderInstanceId) =>
+        registry.get(providerInstanceId).pipe(
+          Effect.flatMap((adapter) => adapter.getCapabilities()),
+          Effect.map(({ planning }) => planning.emitsTodoList),
+          Effect.orElseSucceed(() => true),
+        );
+      const launchContextFor = Effect.fnUntraced(function* (
         thread: ProviderTurnInput["appThread"],
+        providerInstanceId: ProviderInstanceId,
         host: ExecutionHost.HostTurnPreparation | undefined,
-      ): ProviderAdapter.ProviderAdapterV2LaunchContext => {
+      ) {
         const instructions = thread.sideChat
           ? [host?.instructions, SIDE_CHAT_DEVELOPER_INSTRUCTIONS].filter(Boolean).join("\n\n")
           : host?.instructions;
-        const orchestration = thread.sideChat ? undefined : executionHost.orchestrationInstructions;
-        return {
+        const orchestration = thread.sideChat
+          ? undefined
+          : executionHost.orchestrationInstructions?.({
+              listsOwnSteps: yield* listsOwnSteps(providerInstanceId),
+            });
+        const context: ProviderAdapter.ProviderAdapterV2LaunchContext = {
           ...(instructions === undefined ? {} : { hostInstructions: instructions }),
           ...(orchestration === undefined
             ? {}
@@ -473,7 +485,8 @@ export const layerWithOptions = (
           ...(host?.cliShell === undefined ? {} : { hostCliShell: host.cliShell }),
           ...(host?.sourceRoots === undefined ? {} : { hostSourceRoots: host.sourceRoots }),
         };
-      };
+        return context;
+      });
       const agentAccessSettings = Effect.fn("ProviderSessionManagerV2.agentAccessSettings")(
         function* (threadId: ThreadId) {
           if (Option.isNone(serverSettings))
@@ -728,6 +741,8 @@ export const layerWithOptions = (
                 if (browserToolsAvailable) capabilities.add("preview");
                 if (deviceToolsAvailable) capabilities.add("device");
                 if (decisionRun) capabilities.add("decision");
+                const keepsSteps = !(yield* listsOwnSteps(providerInstanceId));
+                if (keepsSteps) capabilities.add("steps");
                 const existing = yield* mcpSessions.read(threadId, providerInstanceId);
                 if (existing !== undefined) {
                   // Reserve before the async resolve so a release cannot
@@ -752,7 +767,8 @@ export const layerWithOptions = (
                     // Reuse only while the credential carries the current scope.
                     resolved.capabilities.has("preview") === browserToolsAvailable &&
                     resolved.capabilities.has("device") === deviceToolsAvailable &&
-                    resolved.capabilities.has("decision") === decisionRun
+                    resolved.capabilities.has("decision") === decisionRun &&
+                    resolved.capabilities.has("steps") === keepsSteps
                   ) {
                     yield* withDesktopTools(existing, desktopPreparation).pipe(
                       Effect.tap((updated) =>
@@ -2592,17 +2608,21 @@ export const layerWithOptions = (
                             reportNativeStart({ nativeStart: nativeStarts.get(runtime) ?? "cold" });
                             nativeStarts.set(runtime, "warm");
                           }
-                          return runtime.startTurn({
-                            ...input,
-                            reportNativeStart,
-                            ...(!openCode && prepareDesktopToolPolicy
-                              ? { prepareDesktopToolPolicy }
-                              : {}),
-                            ...(host.identity === undefined
-                              ? {}
-                              : { hostExecutionIdentity: host.identity }),
-                            ...launchContextFor(input.appThread, host),
-                          });
+                          return launchContextFor(input.appThread, runtime.instanceId, host).pipe(
+                            Effect.flatMap((launchContext) =>
+                              runtime.startTurn({
+                                ...input,
+                                reportNativeStart,
+                                ...(!openCode && prepareDesktopToolPolicy
+                                  ? { prepareDesktopToolPolicy }
+                                  : {}),
+                                ...(host.identity === undefined
+                                  ? {}
+                                  : { hostExecutionIdentity: host.identity }),
+                                ...launchContext,
+                              }),
+                            ),
+                          );
                         }).pipe(
                           Effect.tap(
                             () =>
@@ -3111,7 +3131,7 @@ export const layerWithOptions = (
                 message: "The host did not supply a launch configuration for prewarm.",
               });
             return {
-              ...launchContextFor(input.appThread, launch),
+              ...(yield* launchContextFor(input.appThread, entry.runtime.instanceId, launch)),
               ...(launch === undefined ? {} : { pluginProjectId: input.appThread.projectId }),
             };
           });

@@ -745,7 +745,8 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
       ClaudeAdapterV2.claudeProposedPlan({ plan: "  # Plan\nShip it  " }),
       "# Plan\nShip it",
     );
-    assert.isTrue(ClaudeAdapterV2.ClaudeProviderCapabilitiesV2.planning.emitsTodoList);
+    // Claude can write a to-do list, but its sessions keep steps through Nodex.
+    assert.isFalse(ClaudeAdapterV2.ClaudeProviderCapabilitiesV2.planning.emitsTodoList);
     assert.isTrue(ClaudeAdapterV2.ClaudeProviderCapabilitiesV2.planning.emitsProposedPlan);
   });
 
@@ -7716,9 +7717,10 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         assertSemanticProjectionIntegrity(projection);
         const plans = projection.plans.filter((plan) => plan.kind === "todo_list");
         assert.lengthOf(plans, 1);
+        // Claude left the task in progress, so the end of its reply finished it.
         assert.deepEqual(
-          plans[0]?.steps.map(({ id, text, status }) => ({ id, text, status })),
-          [{ id: "task-1", text: "Inspect", status: "running" }],
+          plans[0]?.steps.map(({ durationMs: _durationMs, ...step }) => step),
+          [{ id: "task-1", text: "Inspect", status: "completed", finishedByReply: true }],
         );
         assert.lengthOf(
           projection.turnItems.filter((item) => item.type === "todo_list"),
