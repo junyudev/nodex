@@ -424,7 +424,7 @@ function OccurrenceRow({
           <span
             role="img"
             aria-label={intl.formatMessage(COPY.unread)}
-            className="size-1.5 rounded-full bg-info"
+            className="size-1.5 rounded-full bg-info-solid"
           />
         ) : null}
         {failed ? (

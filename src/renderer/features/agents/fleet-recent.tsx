@@ -114,7 +114,7 @@ function FleetRecentMark({
         data-agents-recent-chat={chat.sessionId}
         className={cn(
           "relative flex h-[22px] max-w-44 shrink-0 cursor-interaction items-center gap-1.5 rounded-md pr-2 pl-1.5 ring-[0.5px] ring-token-border ring-inset hover:bg-token-foreground/5 hover:text-token-foreground",
-          ending?.tone === "failed" && "ring-danger/50",
+          ending?.tone === "failed" && "ring-(--color-text-danger)/50",
         )}
       >
         <span className="flex opacity-60 grayscale">

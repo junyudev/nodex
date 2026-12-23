@@ -9,6 +9,9 @@ export interface TokenColorUsage extends SourcePosition {
   readonly path: string;
 }
 
+/** Theme tokens, and the status roles that people write by analogy whether or not they exist. */
+const guardedColor = /(?:token-|(?:danger|info|success|warning)\b)/;
+const guardedColorName = /^(?:token-[\w-]+|(?:danger|info|success|warning)(?:-[\w-]+)?)$/;
 const classNamePattern = /class(?:names?)?$|classes$|styles?$|chrome$|palette$/i;
 const classHelpers = new Set(["cn", "clsx", "classNames", "cx", "cva", "twMerge", "twJoin"]);
 
@@ -21,7 +24,7 @@ const nodeName = (node: Node | null | undefined): string | undefined => {
 
 /** Only class-bearing syntax is inspected; prose, selectors and comments are not class sources. */
 export function extractClassCandidates(path: string, source: string): TokenColorUsage[] {
-  if (!source.includes("token-")) return [];
+  if (!guardedColor.test(source)) return [];
   const program = parseTypeScriptSource(path, source);
   const bindings = new Map<string, Node[]>();
   const roots: Node[] = [];
@@ -66,7 +69,7 @@ export function extractClassCandidates(path: string, source: string): TokenColor
     for (const match of text.matchAll(/\S+/gu)) {
       if (partialStart && match.index === 0) continue;
       if (partialEnd && match.index + match[0].length === text.length) continue;
-      if (!match[0].includes("token-")) continue;
+      if (!guardedColor.test(match[0])) continue;
       const start = offset + match.index;
       candidates.set(start, { candidate: match[0], path, ...sourcePosition(source, start) });
     }
@@ -248,7 +251,7 @@ export async function createTokenColorValidator(
               parsed.kind === "functional" &&
               colorRoots.has(parsed.root) &&
               parsed.value?.kind === "named" &&
-              /^token-[\w-]+$/.test(parsed.value.value),
+              guardedColorName.test(parsed.value.value),
           ),
     );
     const generated = design.candidatesToCss(candidates);

@@ -1,4 +1,13 @@
-/* Token color classes must compile: vp run verify:token-color-utilities (CI ui-contracts). */
+/* Token and status color classes must compile: vp run verify:token-color-utilities (CI ui-contracts). */
+
+/* Status text colors. Inlined so a scope that restyles a status reaches its text. */
+@theme inline {
+  --text-color-danger: var(--color-text-danger);
+  --text-color-info: var(--color-text-info);
+  --text-color-success: var(--color-text-success);
+  --text-color-warning: var(--color-text-warning);
+}
+
 @theme static {
   /* Product utilities adapt established surfaces to shared semantic roles. */
   --color-background: var(--background);

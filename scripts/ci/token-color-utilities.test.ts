@@ -85,6 +85,22 @@ describe("token color utility compilation", () => {
     expect(repaired(input)).toEqual([]);
   });
 
+  test("covers status colors, whose names people reach for before they exist", async () => {
+    const input = usages("text-warning hover:text-danger bg-danger ring-danger/50 bg-info-solid");
+    const css = ".text-danger { color: red; } .bg-info-solid { background-color: blue; }";
+    const validate = await createTokenColorValidator(
+      css,
+      base,
+      explicitCssClasses([{ path: "fixture.css", css }]),
+    );
+    expect(validate(input).map(({ candidate }) => candidate)).toEqual([
+      "text-warning",
+      "hover:text-danger",
+      "bg-danger",
+      "ring-danger/50",
+    ]);
+  });
+
   test("accepts real explicit selectors and @utility definitions, but no invented variants", async () => {
     const css = `
       /* .text-token-comment { color: red; } */
