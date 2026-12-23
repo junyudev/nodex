@@ -1402,9 +1402,11 @@ mod tests {
             store_epoch: StoreEpoch("epoch-1".to_owned()),
             intent: LibraryIntent::DuplicatePage {
                 source_page_id: PAGE_B.to_owned(),
-                destination: nodex_core_contracts::library::LibraryPageWriteDestination::Library {
-                    at: None,
-                },
+                destination: Some(
+                    nodex_core_contracts::library::LibraryPageWriteDestination::Library {
+                        at: None,
+                    },
+                ),
             },
         };
         let duplicate = module

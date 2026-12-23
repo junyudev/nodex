@@ -525,6 +525,20 @@ export function PageStage(props: PageStageProps) {
       );
     });
   };
+  const duplicatePage = () => {
+    // The copy is made from what is stored, so what was just typed is stored first.
+    void persistDocument()
+      .then(() => props.onDuplicate?.())
+      .catch((error: unknown) => {
+        toastFailure(
+          getIntl().formatMessage({
+            id: "board.pageStage.duplicateFailed",
+            defaultMessage: "Couldn’t duplicate the Page",
+          }),
+          error,
+        );
+      });
+  };
   const documentReady = Boolean(props.documentAuthority);
   const menuActions: PageStageMenuActions = {
     pageId: page.id,
@@ -538,6 +552,7 @@ export function PageStage(props: PageStageProps) {
             return title;
           },
           onDownloadMarkdown: downloadMarkdown,
+          ...(props.onDuplicate ? { onDuplicate: duplicatePage } : {}),
         }
       : {}),
     // The link has its own button in the toolbar, so the menu does not repeat it.

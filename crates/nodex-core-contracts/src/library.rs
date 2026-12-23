@@ -3258,7 +3258,9 @@ pub enum LibraryIntent {
     },
     DuplicatePage {
         source_page_id: String,
-        destination: LibraryPageWriteDestination,
+        /// Where the copy goes; without one it lands right after the original.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        destination: Option<LibraryPageWriteDestination>,
     },
     MovePage {
         page_id: String,

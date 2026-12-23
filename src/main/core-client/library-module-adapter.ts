@@ -658,6 +658,8 @@ const toCoreIntent = (operation: LibraryApplyOperation): LibraryIntent => {
             }
           : null,
       };
+    case "duplicate_page":
+      return { kind: operation.kind, source_page_id: operation.sourcePageId };
     case "move_page":
       return {
         kind: operation.kind,

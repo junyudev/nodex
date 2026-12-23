@@ -58,6 +58,8 @@ export interface PageStageProps {
   onOpenInNewWindow?: () => void;
   /** Opens this Page again in the tab group to the right, keeping this tab. Absent when the host cannot. */
   onOpenOnRight?: () => void;
+  /** Copies this Page beside itself and offers the copy. Absent when the host cannot. */
+  onDuplicate?: () => Promise<void>;
   /** Stable PageTab identity whose editor model may outlive this React view. */
   editorSessionKey?: string;
   /** Stable resource identity for renderer-local live title projection. */

@@ -8857,7 +8857,7 @@ export interface components {
                 readonly kind: "copy_page";
                 readonly source_page_id: string;
             } | {
-                readonly destination: components["schemas"]["LibraryPageWriteDestination"];
+                readonly destination?: components["schemas"]["LibraryPageWriteDestination"] | null;
                 /** @enum {string} */
                 readonly kind: "duplicate_page";
                 readonly source_page_id: string;
