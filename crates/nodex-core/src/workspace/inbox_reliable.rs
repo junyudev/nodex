@@ -148,11 +148,7 @@ pub(in crate::workspace) fn apply_reliable(
         body,
     } = &intent
     {
-        require_basis(
-            connection,
-            std::slice::from_ref(page_id),
-            std::slice::from_ref(basis),
-        )?;
+        require_edit_basis(connection, basis, page_id)?;
         let edit = super::super::inbox_read::read_message_edit(
             connection,
             context,
@@ -489,11 +485,7 @@ pub(in crate::workspace) fn apply_reliable(
                     original_body,
                     body,
                 } => {
-                    require_basis(
-                        connection,
-                        std::slice::from_ref(&page_id),
-                        std::slice::from_ref(&basis),
-                    )?;
+                    require_edit_basis(connection, &basis, &page_id)?;
                     let edit = super::super::inbox_read::read_message_edit(
                         connection,
                         context,
