@@ -14,8 +14,8 @@ catalog:
   "@vitest/browser-playwright": 5.1.1
 
 patchedDependencies:
-  node-gyp@12.4.0: patches/node-gyp-tar-input.patch
-  node-gyp@13.1.0: patches/node-gyp-tar-input.patch
+  node-gyp@12.4.0: patches/node-gyp.patch
+  node-gyp@13.1.0: patches/node-gyp.patch
   "@pierre/diffs@1.6.1": patches/@pierre__diffs@1.6.1.patch
   "@y/prosemirror@2.0.0-6": patches/@y__prosemirror@2.0.0-6.patch
   "@effect/vitest@4.0.6": patches/@effect__vitest@4.0.6.patch
