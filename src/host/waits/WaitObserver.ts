@@ -1,6 +1,7 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import type { components } from "@nodex/core-protocol";
 import { GitHubApi } from "@nodex/agent-runtime/github-source";
@@ -132,6 +133,12 @@ export const make = Effect.gen(function* () {
       case "merge":
         return yield* readPullRequest(condition.pull_request).pipe(
           Effect.map((snapshot) => readPullRequestWait(condition.kind, snapshot, startedAtMs)),
+          // Asking makes GitHub work out whether the pull request conflicts; the answer follows.
+          Effect.repeat({
+            times: 2,
+            schedule: Schedule.spaced("2 seconds"),
+            while: (reading) => reading.provisional === true,
+          }),
           Effect.catch((error: unknown) =>
             Effect.succeed<WaitReading>({
               probe: { kind: "failed", error: describeFailure(error) },

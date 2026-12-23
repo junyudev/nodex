@@ -74,6 +74,7 @@ async function ghJson<T>(args: readonly string[], attempts = 10): Promise<T | nu
 interface PullRequestState {
   readonly state: "OPEN" | "CLOSED" | "MERGED";
   readonly isDraft: boolean;
+  readonly mergeable: "MERGEABLE" | "CONFLICTING" | "UNKNOWN";
   readonly headRefOid: string;
   readonly url: string;
   readonly mergeCommit: { readonly oid: string } | null;
@@ -85,7 +86,7 @@ const readPullRequest = async (number: string) =>
     "view",
     number,
     "--json",
-    "state,isDraft,headRefOid,url,mergeCommit",
+    "state,isDraft,mergeable,headRefOid,url,mergeCommit",
   ]))!;
 
 async function waitForGate(number: string): Promise<string> {
@@ -95,6 +96,9 @@ async function waitForGate(number: string): Promise<string> {
     const pr = await readPullRequest(number);
     if (pr.state !== "OPEN") throw new Error(`Pull request ${number} is ${pr.state.toLowerCase()}`);
     if (pr.isDraft) throw new Error(`Pull request ${number} is a draft; mark it ready first`);
+    // GitHub starts no pull_request workflows on a conflicting head, so its gate would never appear.
+    if (pr.mergeable === "CONFLICTING")
+      throw new Error(`Pull request ${number} conflicts with its base; rebase and push first`);
     if (head && head !== pr.headRefOid) console.log(`New head ${pr.headRefOid}; waiting again`);
     head = pr.headRefOid;
     const checks = await ghJson<PullRequestCheck[]>([

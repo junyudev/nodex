@@ -22,11 +22,14 @@ that cannot reach its chat hands the chat back to its person.
 
 Any chat's Agent waits with `wait_for` and then ends its turn. It names exactly one condition:
 
-- **A pull request's CI** (`pullRequest`, the default `until: checks`): every check suite that
-  has check runs is finished and every commit status is final on the pull request's current
-  head, and stays so for a minute, so a workflow that starts more jobs after its first ones
-  finish is not cut short. A head with no checks yet means CI has not started, so the Wait goes
-  on. A new push moves the Wait to the new head.
+- **A pull request's CI** (`pullRequest`, the default `until: checks`): everything that reports on
+  the pull request's current head has finished, and stays so for a minute. A workflow counts by its
+  newest run for each event, from the moment GitHub queues it until its last job ends; a run it
+  replaced no longer counts. Another app counts once it has a check run, and a commit status by its
+  newest state. A head with no checks yet means CI has not started, so the Wait goes on. A new push
+  moves the Wait to the new head. GitHub starts no `pull_request` workflows while a pull request
+  conflicts with its base branch, so a conflict ends the Wait once the checks already running
+  finish, at once when there are none.
 - **A review** (`until: review`): someone submits a review after the Wait began.
 - **A merge** (`until: merge`): the pull request is merged or closed.
 - **A time** (`at`): the moment arrives. A time Wait outlasts Nodex quitting or restarting.
@@ -47,7 +50,8 @@ again for a condition it already waits on returns the same Wait.
 `wait_for` looks once before it commits. When Nodex cannot watch the condition now, such as a
 repository whose GitHub connection is missing or signed out, it refuses with the reason so the
 Agent can check for itself or report that it is blocked. When the pull request's CI already
-finished more than a minute ago, it returns the result at once and nothing waits.
+finished more than a minute ago, it returns the result at once and nothing waits, unless GitHub is
+still working out whether the pull request conflicts.
 
 `cancel_wait` stops one of the chat's Waits without a wake. A person who may manage the chat stops
 one from the chat's summary, where `Stop waiting` does the same (see
@@ -59,9 +63,11 @@ Nodex reads each condition directly, as it stands, rather than inferring it from
 request once a minute. A change that happened while Nodex was not looking, or before the Wait
 began, is still seen.
 
-- **Met.** The chat receives one message with the result: for CI, whether it passed and up to
-  three failed checks with their links; for a review, who reviewed and how; for a merge, whether
-  it merged.
+- **Met.** The chat receives one message with the result: for a review, who reviewed and how; for a
+  merge, whether it merged; for CI, up to three failed checks with their links, or that every check
+  passed and which workflows, apps and statuses those checks came from. A CI result also says when
+  the pull request conflicts with its base branch, and when no GitHub Actions workflow ran on the
+  head, so a head whose CI never started does not read as one that passed.
 - **Overdue.** The deadline passed first. The message says what it waited for and how that
   stood when Nodex last looked, and asks the Agent to keep waiting, check it itself, or report
   that it is blocked.
