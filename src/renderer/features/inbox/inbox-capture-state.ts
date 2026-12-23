@@ -13,15 +13,11 @@ import {
   InboxSendInputSchema,
   InboxPreparedConfirmationSchema,
 } from "../../../shared/schemas/inbox";
-import { parseFileSource } from "../../../shared/file-resources";
 import {
   composeMessageText,
-  isComposerImage,
+  messageDraftOf,
   messageImageBlock,
-  serializeMessageText,
-  splitMessageContent,
 } from "../../../shared/message-content";
-import { readMarkdown } from "../../../shared/nodex-markdown";
 import { createBoundedOperationId } from "../../../shared/operation-identity";
 import { createUuidV7 } from "../../../shared/uuid-v7";
 
@@ -72,27 +68,10 @@ export const inboxDraftBody = (draft: InboxDraft): string =>
     draft.images.map((image) => messageImageBlock(image.fileId)),
   );
 
-/**
- * Every stored message is editable as exact Markdown, with ordinary File images as attachments.
- * Saving writes them first, where a Composer keeps them, even for a message that ended with them.
- */
+/** The draft an edit of a stored message starts from. */
 export function inboxDraftFromBody(body: string): InboxDraft {
-  const { text, attachments } = splitMessageContent(readMarkdown(body));
-  const written = serializeMessageText(text);
-  if (
-    !attachments.every(
-      (block) => isComposerImage(block) && parseFileSource(String(block.props?.url ?? "")),
-    )
-  )
-    return { title: "", text: body, images: [] };
-  return {
-    title: "",
-    text: written,
-    images: attachments.flatMap((block) => {
-      const fileId = parseFileSource(String(block.props?.url ?? ""));
-      return fileId ? [{ fileId, name: "" }] : [];
-    }),
-  };
+  const { text, fileIds } = messageDraftOf(body);
+  return { title: "", text, images: fileIds.map((fileId) => ({ fileId, name: "" })) };
 }
 
 export interface PendingInboxCapture {

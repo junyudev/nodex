@@ -20,7 +20,9 @@ import {
   removeImagePlaceholder,
 } from "./message-agent-input";
 import {
+  composeMessageEdit,
   composeMessageText,
+  messageDraftOf,
   messageImageBlock,
   messageTextOf,
   parseMessageText,
@@ -739,6 +741,21 @@ describe("message content", () => {
       expect(sources(content.text)).toEqual(["paragraph", "bulletListItem"]);
       expect(sources(content.attachments)).toEqual(["nodex://files/a", "nodex://files/b"]);
       expect(composeMessageText("  ", [messageImageBlock("a")])).toBe("![](nodex://files/a)");
+    });
+
+    it("rewrites a message without touching the images it keeps", () => {
+      const original =
+        "The banner is cut off\n\n![Before the change](nodex://files/a)\n\n![](nodex://files/b)";
+      expect(messageDraftOf(original)).toEqual({
+        text: "The banner is cut off",
+        fileIds: ["a", "b"],
+      });
+      expect(composeMessageEdit(original, "It is fixed", ["a", "c"])).toBe(
+        "![Before the change](nodex://files/a)\n\n![](nodex://files/c)\n\nIt is fixed",
+      );
+      // An image from elsewhere is not a Library File a Composer could show, so it stays as text.
+      const elsewhere = "Look\n\n![](https://example.com/a.png)";
+      expect(messageDraftOf(elsewhere)).toEqual({ text: elsewhere, fileIds: [] });
     });
   });
 });
