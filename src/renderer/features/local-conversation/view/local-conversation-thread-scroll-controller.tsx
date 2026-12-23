@@ -226,8 +226,13 @@ export function resolveThreadScrollKeyDirection(
   }
 }
 
+/** Null where a Turn is shown outside a scrolling Conversation. */
+export function useOptionalLocalConversationThreadScrollController() {
+  return useContext(LocalConversationThreadScrollControllerContext);
+}
+
 export function useLocalConversationThreadScrollController() {
-  const context = useContext(LocalConversationThreadScrollControllerContext);
+  const context = useOptionalLocalConversationThreadScrollController();
   if (context === null) {
     throw new Error(
       "useLocalConversationThreadScrollController must be used within a LocalConversationThreadScrollControllerProvider",

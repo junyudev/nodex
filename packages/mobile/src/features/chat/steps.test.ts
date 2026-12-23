@@ -98,7 +98,7 @@ describe("workSummary", () => {
         step("plan", "Plan"),
         step("tool", "Read page"),
       ]),
-    ).toBe("Edited a file, ran a command, read page, updated the plan");
+    ).toBe("Edited a file, ran a command, read page, updated the steps");
     expect(workSummary([step("other", "Activity")])).toBe("Worked");
   });
 

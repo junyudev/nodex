@@ -1211,7 +1211,8 @@ function projectCanonicalItemViews(
           status: item.plan.every((step) => step.status === "completed")
             ? "completed"
             : "inProgress",
-          markdownText,
+          markdownText: item.goal ? `${item.goal}\n\n${markdownText}` : markdownText,
+          turnSteps: { goal: item.goal ?? null, steps: item.plan },
         },
       ];
     }

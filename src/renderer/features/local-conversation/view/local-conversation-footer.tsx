@@ -77,7 +77,10 @@ function LocalConversationFooterChrome({
   onReleasePromptFocus?: (editor: HTMLElement | null | undefined) => boolean;
 }) {
   return (
-    <div className="flex flex-col" data-thread-find-composer="true">
+    <div
+      className="flex flex-col has-[[data-above-composer-fixed-spacer=floating]]:-mt-8"
+      data-thread-find-composer="true"
+    >
       {catchUpControl}
       <div className="relative flex flex-col" data-thread-footer-stack="true">
         <LocalConversationAboveComposerPortalHost conversationId={model.threadId} />

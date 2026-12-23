@@ -1248,7 +1248,6 @@ export interface ThreadTurnRenderBuckets {
   permissionRequestItems: ThreadPendingTurnRequestModel[];
   mcpServerElicitationItems: ThreadTranscriptBlockModel[];
   toolOutputItems: ThreadTranscriptBlockModel[];
-  todoListItem: ThreadTranscriptBlockModel | null;
   unifiedDiffItem: ThreadTranscriptBlockModel | null;
   proposedPlanItem: ThreadTranscriptBlockModel | null;
   planImplementationItem: ThreadTranscriptBlockModel | null;

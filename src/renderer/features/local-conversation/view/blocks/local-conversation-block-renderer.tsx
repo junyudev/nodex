@@ -262,7 +262,7 @@ export function ThreadBlockRenderer({
     );
   }
 
-  if (block.type === "proposedPlan" || block.type === "todoList") {
+  if (block.type === "proposedPlan") {
     return (
       <ThreadPlanCardBlock
         block={block}

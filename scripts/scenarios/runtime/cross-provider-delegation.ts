@@ -38,6 +38,7 @@ export const prepareCrossProviderDelegationRuntime = async (input: {
   const children = [
     {
       key: "webauthn",
+      step: "Add the WebAuthn routes",
       title: "WebAuthn routes",
       durationMs: 12_000,
       task: "Add WebAuthn registration and assertion routes under app/api/auth/webauthn, with a challenge store that expires after five minutes. Leave password sign-in untouched.",
@@ -52,6 +53,7 @@ export const prepareCrossProviderDelegationRuntime = async (input: {
     },
     {
       key: "credentials",
+      step: "Migrate credentials for existing accounts",
       title: "Credentials migration",
       durationMs: 6_000,
       task: "Add a credentials table for passkeys and backfill a row for every existing account, in one reversible migration.",
@@ -72,6 +74,7 @@ export const prepareCrossProviderDelegationRuntime = async (input: {
     },
     {
       key: "docs",
+      step: "Document passkey sign-in",
       title: "Passkey docs",
       durationMs: 20_000,
       task: "Document passkey sign-in for users and admins, and when the password fallback goes away.",
@@ -85,6 +88,7 @@ export const prepareCrossProviderDelegationRuntime = async (input: {
     },
     {
       key: "tests",
+      step: "Cover sign-in with tests",
       title: "Sign-in tests",
       durationMs: 8_000,
       task: "Add sign-in tests for passkey registration, assertion, challenge expiry, and password fallback.",
@@ -105,6 +109,9 @@ export const prepareCrossProviderDelegationRuntime = async (input: {
       {
         scenario: "passkeys",
         clock: input.clock ?? "realtime",
+        goal: "People can sign in to Lumen with a passkey, and passwords keep working.",
+        ownStep: "Build the sign-in UI and session flow",
+        lastStep: "Walk through sign-in end to end",
         children,
         parentSession,
         releaseNotesSession,

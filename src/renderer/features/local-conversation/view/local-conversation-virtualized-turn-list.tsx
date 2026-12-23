@@ -2402,12 +2402,18 @@ export function LocalConversationVirtualizedTurnList({
 }: LocalConversationVirtualizedTurnListProps) {
   const [submitRevealTurnKey, setSubmitRevealTurnKey] = useState<string | null>(null);
   const editingTurnIds = useLocalConversationEditingTurnIds(coreProps.conversationId);
+  const latestTurnEntry = useMemo(() => readLatestCodexTimelineTurnEntry(entries), [entries]);
+  const latest = useCodexTranscriptLatestTurnMetadata(latestTurnEntry);
+  const latestTurnKey = latestTurnEntry?.turnKey ?? null;
+  // Work that goes on says above the composer where it stands, however far away it scrolled.
+  const workingTurnKey = latest?.mayGoOn ? latestTurnKey : null;
   const interactiveTurnKeys = useMemo(() => {
-    if (editingTurnIds.length === 0 && submitRevealTurnKey === null) return retainedTurnKeys;
+    const outsideTurnKeys = [submitRevealTurnKey, workingTurnKey].filter((key) => key !== null);
+    if (editingTurnIds.length === 0 && outsideTurnKeys.length === 0) return retainedTurnKeys;
     const editingIds = new Set(editingTurnIds);
     return [
       ...retainedTurnKeys,
-      ...(submitRevealTurnKey === null ? [] : [submitRevealTurnKey]),
+      ...outsideTurnKeys,
       ...entries.flatMap((entry) => {
         if (entry.turnId === null || !editingIds.has(entry.turnId)) return [];
         if (isCodexTimelineTurnEntry(entry))
@@ -2415,7 +2421,7 @@ export function LocalConversationVirtualizedTurnList({
         return isCodexRealtimeTimelineEntry(entry) ? [] : [entry.turnKey];
       }),
     ];
-  }, [editingTurnIds, entries, retainedTurnKeys, submitRevealTurnKey]);
+  }, [editingTurnIds, entries, retainedTurnKeys, submitRevealTurnKey, workingTurnKey]);
   const baseScrollController = useLocalConversationThreadScrollController();
   const {
     setFooterResizeViewportPreserveDisabled,
@@ -2477,9 +2483,6 @@ export function LocalConversationVirtualizedTurnList({
   useLayoutEffect(() => {
     return () => turnItemRequestGate.retain(new Set());
   }, [turnItemRequestGate]);
-  const latestTurnEntry = useMemo(() => readLatestCodexTimelineTurnEntry(entries), [entries]);
-  const latest = useCodexTranscriptLatestTurnMetadata(latestTurnEntry);
-  const latestTurnKey = latestTurnEntry?.turnKey ?? null;
   const nativeTurnKeys = useMemo(
     () =>
       new Set(

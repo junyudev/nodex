@@ -6,8 +6,8 @@ const NODEX_APP_SERVER = /^nodex[-_ ]?app$/iu;
  * task row does not already show, so these calls never reach the transcript.
  */
 const HIDDEN_TASK_TOOLS = new Set(["list_agent_models", "task_status", "task_wait"]);
-/** Task lifecycle calls are represented by the task's own row unless the call failed. */
-const TASK_ROW_TOOLS = new Set(["delegate_task", "task_cancel"]);
+/** Calls whose effect stands on its own, a task's row or the Turn's steps, unless they failed. */
+const SHOWN_BY_EFFECT_TOOLS = new Set(["delegate_task", "task_cancel", "update_steps"]);
 
 /**
  * Providers spell application tools differently (Claude `mcp__server__tool`, Codex
@@ -38,5 +38,7 @@ export function isAgentRuntimeToolHidden(
 ): boolean {
   const { namespace, tool } = parseAgentRuntimeToolName(item.toolName);
   if (namespace !== "nodex_app") return false;
-  return HIDDEN_TASK_TOOLS.has(tool) || (TASK_ROW_TOOLS.has(tool) && item.status !== "failed");
+  return (
+    HIDDEN_TASK_TOOLS.has(tool) || (SHOWN_BY_EFFECT_TOOLS.has(tool) && item.status !== "failed")
+  );
 }

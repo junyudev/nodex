@@ -292,7 +292,7 @@ function renderSystemEvent(item: CodexConversationItem, cwd: string | null): str
     case "proposedPlan":
       return item.markdownText?.trim() ? `Plan\n\n${escapeDetailsTags(item.markdownText)}` : null;
     case "todoList":
-      return item.markdownText?.trim() ? details("Plan", item.markdownText) : null;
+      return item.markdownText?.trim() ? details("Steps", item.markdownText) : null;
     case "exec":
       return renderCommand(item);
     case "patch":

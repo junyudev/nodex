@@ -338,25 +338,31 @@ export const presentWebSearch = ({
   };
 };
 
-/** A plan is a record of the work rather than a step of it, so it is never itself under way. */
-export const presentPlan = (
-  steps: readonly { readonly text: string; readonly status: string }[],
-  explanation: string | null,
+/** A Turn's steps are a record of the work rather than one call of it, so never under way. */
+export const presentTurnSteps = (
+  steps: readonly {
+    readonly text: string;
+    readonly status: string;
+    /** A delegated task does this step. */
+    readonly task?: object | undefined;
+  }[],
+  about: string | null,
 ): StepPresentation => {
   const done = steps.filter(({ status }) => status === "completed").length;
   const line = (text: string) => text.replace(/\s+/gu, " ").trim();
   return {
-    title: steps.length > 0 ? `Plan · ${done} of ${steps.length} done` : "Plan",
-    detail: explanation,
+    title: steps.length > 0 ? `Steps · ${done} of ${steps.length} done` : "Steps",
+    detail: about,
     output:
       steps
-        .map(({ text, status }) =>
-          status === "completed"
-            ? `- [x] ${line(text)}`
-            : status === "running"
-              ? `- [ ] **${line(text)}**`
-              : `- [ ] ${line(text)}`,
-        )
+        .map(({ text, status, task }) => {
+          if (status === "completed") return `- [x] ${line(text)}`;
+          if (status === "failed") return `- [ ] ${line(text)} (didn’t finish)`;
+          // The Agent's own step stands out; those it handed to other Agents move by themselves.
+          return status === "running" && task === undefined
+            ? `- [ ] **${line(text)}**`
+            : `- [ ] ${line(text)}`;
+        })
         .join("\n") || null,
     outputFormat: "markdown",
     status: "done",

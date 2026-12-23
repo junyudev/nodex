@@ -90,6 +90,17 @@ test("a Claude chat delegates across providers and shows one subagent while its 
     await expect
       .poll(() => nativeEvents().filter((entry) => entry.event === "child.ready").length)
       .toBe(4);
+    // The lead ended its reply, but its steps stay in sight while other Agents work on them.
+    const steps = scene.locator('[data-turn-steps="live"]');
+    await expect(steps.locator('[data-step-mark="done"]')).toHaveText([
+      /Build the sign-in UI and session flow/u,
+    ]);
+    // Each of those steps wears the Agent doing it; the lead itself is on none.
+    await expect(steps.locator('[data-step-mark="delegated"]')).toHaveCount(4);
+    await expect(steps.locator('[data-step-mark="running"]')).toHaveCount(0);
+    await expect(
+      steps.getByRole("listitem").filter({ hasText: "Add the WebAuthn routes" }),
+    ).toContainText("WebAuthn routes ·");
     // The subagent's card marks the harness that runs it and names it with the model. The
     // parent's finished turn folds its work away; unfold it while the children still run.
     const worked = scene.locator('[data-agent-body-toggle="true"]').first();
@@ -111,6 +122,9 @@ test("a Claude chat delegates across providers and shows one subagent while its 
       "WebAuthn routes finished",
       { timeout: 30_000 },
     );
+    // The reply that reads the report moves the same list along, so one card stays live.
+    await expect(steps).toHaveCount(1);
+    await expect(steps.locator('[data-step-mark="done"]')).toHaveCount(2);
     await openSubagentsPanel(page);
     const panel = page.locator("[data-subagents-panel-overview]");
     const row = (name: string) =>
@@ -231,6 +245,11 @@ test("a Claude chat delegates across providers and shows one subagent while its 
 
     await unfoldParentWork();
     await expect(migrationCards).toHaveCount(2);
+    // The lead never marked its own last step: the end of its reply finished it.
+    await expect(steps).toHaveCount(0);
+    await expect(scene.locator('[data-agent-body-toggle="true"]').last()).toContainText(
+      /(?:^|· )6 steps$/u,
+    );
     const release = await invokeIpc(page, "project-sessions:get", releaseNotesSession);
     if (!release?.executionRef) throw new Error("Release notes did not receive its message");
     await page

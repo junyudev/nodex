@@ -24,7 +24,6 @@ function createEmptyBuckets(): ThreadTurnRenderBuckets {
     permissionRequestItems: [],
     mcpServerElicitationItems: [],
     toolOutputItems: [],
-    todoListItem: null,
     unifiedDiffItem: null,
     proposedPlanItem: null,
     planImplementationItem: null,
@@ -205,10 +204,8 @@ export function bucketizeTurnItems(input: BucketizeTurnItemsInput): ThreadTurnRe
       continue;
     }
 
-    if (item.type === "todoList") {
-      buckets.todoListItem = item;
-      continue;
-    }
+    // The whole Turn's steps have one card of their own, whichever slice listed them.
+    if (item.type === "todoList") continue;
 
     if (item.type === "proposedPlan") {
       buckets.proposedPlanItem = item;

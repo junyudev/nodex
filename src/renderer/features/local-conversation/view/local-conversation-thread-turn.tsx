@@ -19,6 +19,7 @@ import type {
 } from "../../../lib/types";
 import type { ReviewOpenIntent } from "@/features/review/model/review-view-state";
 import { cn } from "../../../lib/utils";
+import type { TurnStepsModel } from "../projection/turn-steps";
 import type {
   ThreadAgentRenderUnit,
   ThreadBlockModel,
@@ -40,6 +41,7 @@ import {
   isDeniedAgentBodyUnit,
   projectAgentBodyCollapsePresentation,
 } from "../projection/agent-body-collapse-presentation";
+import { splitReplyActions } from "../projection/build-turn-view-model";
 import { CodexFirstResponseVisibilityMarker } from "../codex-turn-first-response-view";
 import { CodexTranscriptReasoningSummary } from "../normalized-transcript-hooks";
 import { outgoingMessageEntranceRef } from "../../conversation-launch/outgoing-message-entrance";
@@ -71,8 +73,19 @@ function normalizeThreadLiveActivity(turn: ThreadTurnModel): ThreadTurnModel {
   };
 }
 
+/** The Turn's steps, placed by where its work stands. */
+export interface ThreadTurnSteps {
+  readonly card: ReactNode;
+  readonly placement: TurnStepsModel["placement"];
+  /** The person opened the Turn's row; work that is still active opens it without its old steps. */
+  readonly unfolded: boolean;
+  /** What the work's own row says of them once they fold into it. */
+  readonly foldedLabel: string;
+}
+
 interface ThreadTurnProps {
   agentBodyEnd?: import("react").ReactNode;
+  steps?: ThreadTurnSteps | null;
   hostId?: string;
   turn: ThreadTurnModel;
   mcpApps?: readonly ProtocolAppInfo[];
@@ -118,6 +131,7 @@ function AgentBodyToggleRow({
   collapsedMessageCount,
   deniedActionCount,
   workedForLabel,
+  stepsLabel,
   collapsed,
   stepImages,
   onToggle,
@@ -125,21 +139,24 @@ function AgentBodyToggleRow({
   collapsedMessageCount: number;
   deniedActionCount: number;
   workedForLabel: string | null;
+  stepsLabel: string | null;
   collapsed: boolean;
   /** Pictures the folded work brought back, kept in view while it is folded. */
   stepImages: readonly CodexStepImage[];
   onToggle: (revealDeniedAction: boolean) => void;
 }) {
   const intl = useIntl();
-  const label =
+  const workLabel =
     workedForLabel ??
-    intl.formatMessage(
-      {
-        id: "conversation.threadTurn.previousMessages",
-        defaultMessage: "{count, plural, one {# previous message} other {# previous messages}}",
-      },
-      { count: collapsedMessageCount },
-    );
+    (stepsLabel !== null && collapsedMessageCount === 0
+      ? null
+      : intl.formatMessage(
+          {
+            id: "conversation.threadTurn.previousMessages",
+            defaultMessage: "{count, plural, one {# previous message} other {# previous messages}}",
+          },
+          { count: collapsedMessageCount },
+        ));
 
   return (
     <div className="flex flex-col">
@@ -152,7 +169,9 @@ function AgentBodyToggleRow({
           onClick={() => onToggle(false)}
         >
           <span>
-            <span className="text-token-foreground/60">{label}</span>
+            <span className="text-token-foreground/60">
+              {[workLabel, stepsLabel].filter((label) => label !== null).join(" · ")}
+            </span>
           </span>
           <ChevronRightIcon
             className={cn(
@@ -323,6 +342,7 @@ function ThreadTurnBody({
   hostId = "local",
   agentBodyUnits,
   agentBodyEnd,
+  steps = null,
   turn,
   agentBodyCollapsed,
   onAgentBodyCollapsedChange,
@@ -355,6 +375,12 @@ function ThreadTurnBody({
     turn.hasRenderableAgentBodyUnits &&
     agentBodyCollapsePresentation.canCollapse;
   const effectiveAgentBodyCollapsed = shouldAllowAgentBodyCollapse ? agentBodyCollapsed : false;
+  // Settled steps fold like the rest of the work, even in a Turn that has nothing else to fold.
+  const stepsFold = steps?.placement === "settled";
+  const hasFoldRow = shouldAllowAgentBodyCollapse || stepsFold;
+  const foldRowCollapsed = shouldAllowAgentBodyCollapse
+    ? agentBodyCollapsed
+    : stepsFold && !steps.unfolded;
   const { bodyUnits } = agentBodyCollapsePresentation;
   const agentBodyRef = useRef<HTMLDivElement>(null);
   const pendingDeniedActionRef = useRef<{ turnKey: string; blockKey: string } | null>(null);
@@ -404,10 +430,7 @@ function ThreadTurnBody({
       if (target) revealDeniedActionAfterExpansion(target);
       return;
     }
-    onAgentBodyCollapsedChange(
-      turn.turnKey,
-      revealDeniedAction ? false : !effectiveAgentBodyCollapsed,
-    );
+    onAgentBodyCollapsedChange(turn.turnKey, revealDeniedAction ? false : !foldRowCollapsed);
   };
   const revealDeniedActionAfterExpansion = (unit: ThreadAgentRenderUnit) => {
     const targetKey = resolveThreadBlockRenderKey(unit.block);
@@ -448,6 +471,33 @@ function ThreadTurnBody({
         : turn.liveActivity.fallback.owner === "standalone"
           ? "fallback"
           : null;
+  const stepsAt = steps === null ? null : !stepsFold ? "end" : steps.unfolded ? "body" : null;
+  // The card is part of what the Turn shows, so the reply's actions come after both.
+  const { blocks: trailingBlocks, actions: closingActions } =
+    stepsAt === "end"
+      ? splitReplyActions(turn.trailingBlocks)
+      : { blocks: turn.trailingBlocks, actions: null };
+  // One card in one place at a time: it closes where the work left it and opens where it is now.
+  const renderSteps = (place: "body" | "end", gapClassName: string) => (
+    <AnimatePresence initial={false}>
+      {steps !== null && stepsAt === place ? (
+        <motion.div
+          key="steps"
+          initial={agentBodyMotion.initial}
+          animate={agentBodyMotion.animate}
+          exit={agentBodyMotion.exit}
+          transition={agentBodyMotion.transition}
+        >
+          <div
+            ref={place === "end" ? latestTurnFollowContentRef : undefined}
+            className={gapClassName}
+          >
+            {steps.card}
+          </div>
+        </motion.div>
+      ) : null}
+    </AnimatePresence>
+  );
   const firstResponseMarker =
     clientUserMessageId === null ? null : (
       <CodexFirstResponseVisibilityMarker clientUserMessageId={clientUserMessageId} />
@@ -518,23 +568,25 @@ function ThreadTurnBody({
       <div className="flex flex-col gap-0">
         <div className="flex flex-col">{renderSpacedBlocks(turn.leadingBlocks, renderBlock)}</div>
 
-        {agentBodyUnits.length > 0 ? (
+        {agentBodyUnits.length > 0 || stepsFold ? (
           <>
             {turn.leadingBlocks.length > 0 ? <ThreadGap /> : null}
             {firstResponseSection === "agent" ? firstResponseMarker : null}
             <div className="flex flex-col">
-              {shouldAllowAgentBodyCollapse ? (
+              {hasFoldRow ? (
                 <AgentBodyToggleRow
                   collapsedMessageCount={turn.collapsedMessageCount}
                   deniedActionCount={turn.deniedActionCount}
                   workedForLabel={workedForLabel}
-                  collapsed={effectiveAgentBodyCollapsed}
+                  stepsLabel={stepsFold ? steps.foldedLabel : null}
+                  collapsed={foldRowCollapsed}
                   stepImages={bodyUnits.flatMap(({ unit, persistent }) =>
                     persistent ? [] : collectThreadBlockStepImages(unit.block),
                   )}
                   onToggle={toggleAgentBody}
                 />
               ) : null}
+              {renderSteps("body", "pt-[var(--conversation-tool-assistant-gap,8px)]")}
               <div ref={agentBodyRef} className="flex flex-col">
                 {bodyUnits.map(({ unit, persistent }, index) => (
                   // A keyed slot per unit: work folds in place, and what stays visible never moves.
@@ -554,7 +606,7 @@ function ThreadTurnBody({
                           leadingGap={
                             index !== firstVisibleBodyUnitIndex
                               ? "item"
-                              : shouldAllowAgentBodyCollapse
+                              : hasFoldRow
                                 ? "toggle"
                                 : null
                           }
@@ -584,15 +636,18 @@ function ThreadTurnBody({
           </>
         ) : null}
 
-        {turn.trailingBlocks.length > 0 ? (
+        {trailingBlocks.length > 0 ? (
           <>
-            {turn.leadingBlocks.length > 0 || agentBodyUnits.length > 0 ? <ThreadGap /> : null}
+            {turn.leadingBlocks.length > 0 || agentBodyUnits.length > 0 || stepsFold ? (
+              <ThreadGap />
+            ) : null}
             {firstResponseSection === "trailing" ? firstResponseMarker : null}
-            <div className="flex flex-col">
-              {renderSpacedBlocks(turn.trailingBlocks, renderBlock)}
-            </div>
+            <div className="flex flex-col">{renderSpacedBlocks(trailingBlocks, renderBlock)}</div>
           </>
         ) : null}
+
+        {renderSteps("end", "pt-3")}
+        {closingActions ? renderBlock(closingActions) : null}
 
         {agentBodyEnd ? (
           // Where the Agent is waiting: after everything it has said and done in this turn.

@@ -17,7 +17,6 @@ import type {
   ThreadStageActions,
   ThreadTranscriptBlockModel,
 } from "../thread-stage-types";
-import { parseTodoSteps, TodoListCompactPillContent } from "./shared/todo-list-surface";
 import { buildTurnDiffModel, extractTurnDiffPayload } from "./shared/turn-diff-model";
 import { TurnDiffInProgressInlineSummary } from "./shared/turn-diff-surface";
 import { usePortalHost } from "./use-portal-host";
@@ -30,9 +29,7 @@ export const LOCAL_CONVERSATION_FIXED_ABOVE_COMPOSER_PORTAL_ATTRIBUTE =
 export const LOCAL_CONVERSATION_FIXED_ABOVE_COMPOSER_QUEUE_PORTAL_ATTRIBUTE =
   "data-above-composer-queue-portal";
 
-type AboveComposerFixedBlock = ThreadTranscriptBlockModel & {
-  type: "todoList" | "turnDiff";
-};
+type AboveComposerFixedBlock = ThreadTranscriptBlockModel & { type: "turnDiff" };
 
 const ABOVE_COMPOSER_FIXED_CONTENT_TRANSITION = {
   duration: 0.15,
@@ -45,8 +42,7 @@ const ABOVE_COMPOSER_PILL_WIDTH_TRANSITION = {
 } as const;
 
 function isAboveComposerFixedBlock(block: ThreadBlockModel): block is AboveComposerFixedBlock {
-  if (!("entry" in block)) return false;
-  return block.type === "todoList" || block.type === "turnDiff";
+  return "entry" in block && block.type === "turnDiff";
 }
 
 function useMeasuredElementWidth() {
@@ -87,8 +83,8 @@ function measureIntrinsicElementWidth(element: HTMLElement): number {
   element.style.maxWidth = "none";
 
   try {
-    const borderWidth = Math.max(0, element.offsetWidth - element.clientWidth);
-    return Math.ceil(element.scrollWidth + borderWidth);
+    // `scrollWidth` rounds to whole pixels, which can cut the last letter of text that truncates.
+    return Math.ceil(element.getBoundingClientRect().width);
   } finally {
     element.style.maxWidth = previousMaxWidth;
   }
@@ -188,22 +184,21 @@ function AboveComposerMeasuredPill({ children }: { children: ReactNode }) {
 
 function AboveComposerFixedContentLayer({
   blocks,
+  steps,
   projectWorkspacePath,
   threadCwd,
   projectlessOutputDirectory,
   onOpenTurnDiffReview,
 }: {
   blocks: AboveComposerFixedBlock[];
+  steps: ReactNode;
   projectWorkspacePath?: string | null;
   threadCwd?: string | null;
   projectlessOutputDirectory?: string | null;
   onOpenTurnDiffReview?: (intent: ReviewOpenIntent) => void | Promise<void>;
 }) {
   const reducedMotion = useResolvedReducedMotion();
-  const todoCandidate = blocks.find((block) => block.type === "todoList") ?? null;
-  const todoBlock =
-    todoCandidate && parseTodoSteps(todoCandidate.entry).length > 0 ? todoCandidate : null;
-  const turnDiffCandidate = blocks.find((block) => block.type === "turnDiff") ?? null;
+  const turnDiffCandidate = blocks[0] ?? null;
   const turnDiffModel = useMemo(
     () =>
       turnDiffCandidate
@@ -225,8 +220,8 @@ function AboveComposerFixedContentLayer({
     turnDiffModel?.kind !== "empty"
       ? turnDiffCandidate
       : null;
-  const hasFixedContent = todoBlock !== null || turnDiffBlock !== null;
-  if (!hasFixedContent) return null;
+  const hasSteps = steps !== null;
+  const hasFixedContent = hasSteps || turnDiffBlock !== null;
   const motionState = reducedMotion
     ? {
         initial: { opacity: 0 },
@@ -242,7 +237,15 @@ function AboveComposerFixedContentLayer({
 
   return (
     <>
-      <div aria-hidden="true" className="h-8" data-above-composer-fixed-spacer="true" />
+      {hasFixedContent ? (
+        // The step pill comes and goes with scrolling, so alone it floats over the transcript: the
+        // footer takes a `floating` spacer's height back, and nothing the person reads moves.
+        <div
+          aria-hidden="true"
+          className="h-8"
+          data-above-composer-fixed-spacer={turnDiffBlock === null ? "floating" : "reserved"}
+        />
+      ) : null}
       <AnimatePresence initial={false}>
         {hasFixedContent ? (
           <motion.div
@@ -260,16 +263,18 @@ function AboveComposerFixedContentLayer({
             />
             <AboveComposerMeasuredPill>
               <AnimatePresence initial={false}>
-                {todoBlock ? (
+                {hasSteps ? (
                   <motion.div
-                    key="todo"
-                    className="max-w-full min-w-0 shrink-0"
+                    key="steps"
+                    // The card names the step in full, so in a narrow pill its text gives way
+                    // first, down to its mark and position.
+                    className="min-w-18 shrink-[999]"
                     initial={{ opacity: 0 }}
                     animate={{ opacity: 1 }}
                     exit={{ opacity: 0 }}
                     transition={transition}
                   >
-                    <TodoListCompactPillContent item={todoBlock.entry} />
+                    {steps}
                   </motion.div>
                 ) : null}
                 {turnDiffBlock ? (
@@ -288,7 +293,7 @@ function AboveComposerFixedContentLayer({
                       threadCwd={threadCwd ?? undefined}
                       projectlessOutputDirectory={projectlessOutputDirectory}
                       onOpenReview={onOpenTurnDiffReview}
-                      showLeadingSeparator={todoBlock !== null}
+                      showLeadingSeparator={hasSteps}
                     />
                   </motion.div>
                 ) : null}
@@ -303,6 +308,8 @@ function AboveComposerFixedContentLayer({
 
 interface LocalConversationAboveComposerPortalProps {
   blocks: ThreadBlockModel[];
+  /** The step the latest Turn's work stands on, while its card is out of sight. */
+  steps?: ReactNode;
   conversationId?: string | null;
   isLatestTurn: boolean;
   isStreamingTurn: boolean;
@@ -323,6 +330,7 @@ interface LocalConversationAboveComposerPortalProps {
 
 export function LocalConversationAboveComposerPortal({
   blocks,
+  steps = null,
   conversationId,
   isLatestTurn,
   isStreamingTurn,
@@ -336,16 +344,14 @@ export function LocalConversationAboveComposerPortal({
     fallbackId: LOCAL_CONVERSATION_FIXED_ABOVE_COMPOSER_PORTAL_ID,
     conversationId,
   });
-  const fixedBlocks = blocks.filter(isAboveComposerFixedBlock);
-  if (blocks.length === 0) return null;
-  if (!isLatestTurn) return null;
-  if (!isStreamingTurn) return null;
-  if (fixedBlocks.length === 0) return null;
-  if (!host) return null;
+  // The diff grows only while the Turn runs; its steps can go on, or wait, after it ended.
+  const fixedBlocks = isStreamingTurn ? blocks.filter(isAboveComposerFixedBlock) : [];
+  if (!isLatestTurn || !host) return null;
 
   return createPortal(
     <AboveComposerFixedContentLayer
       blocks={fixedBlocks}
+      steps={steps}
       projectWorkspacePath={projectWorkspacePath}
       threadCwd={threadCwd}
       projectlessOutputDirectory={projectlessOutputDirectory}

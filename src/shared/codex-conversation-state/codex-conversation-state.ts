@@ -531,11 +531,22 @@ export type CodexCanonicalImageViewItem = Extract<ThreadItem, { type: "imageView
   readonly unavailableImages?: readonly CodexUnavailableImage[];
 };
 
+/** One of a Turn's steps. A step handed to a delegated task names the conversation doing it. */
+export interface CodexCanonicalStep extends Omit<TurnPlanStep, "status"> {
+  /** Only a delegated task fails its step, by ending without finishing it. */
+  readonly status: TurnPlanStep["status"] | "failed";
+  readonly taskThreadId?: string;
+  /** The end of the reply finished this step; while the chat's work goes on it is under way. */
+  readonly finishedByReply?: true;
+}
+
 export interface CodexCanonicalTodoListItem {
   readonly type: "todo-list";
   readonly id: string;
+  /** What the steps lead to, from an Agent that states it. */
+  readonly goal?: string;
   readonly explanation: string | null;
-  readonly plan: readonly TurnPlanStep[];
+  readonly plan: readonly CodexCanonicalStep[];
 }
 
 export interface CodexCanonicalModelReroutedItem {

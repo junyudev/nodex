@@ -61,7 +61,7 @@ It produces:
 - `systemEventItem`
 - `agentItems`
 - `postAssistantItems`
-- dedicated side buckets for todo/diff/plan/plan implementation/MCP elicitation/model changed/model rerouted/provenance/request surfaces
+- dedicated side buckets for diff/plan/plan implementation/MCP elicitation/model changed/model rerouted/provenance/request surfaces
 
 The critical invariant is:
 
@@ -99,7 +99,6 @@ This stage may filter visible rows, but it must not rewrite ownership incorrectl
 These families are peeled out before fallback agent classification:
 
 - `turnDiff`
-- `todoList`
 - `proposedPlan`
 - `planImplementation`
 - `remoteTaskCreated`
@@ -110,6 +109,8 @@ These families are peeled out before fallback agent classification:
 - pending `approval`
 - pending `userInput`
 - incomplete `mcpServerElicitation`
+
+`todoList` rows take no slot: the whole Turn's latest list is its [steps](codex-thread-transcript-behavior.md#steps).
 
 ### Fallback agent-like family
 
@@ -179,7 +180,7 @@ Once the turn is classified, the visible order is semantic-slot order:
 7. final-assistant divider plus `assistantItem`
 8. `postAssistantItems`
 9. incomplete MCP elicitation
-10. proposed plan / todo / thinking placeholder / completed diff
+10. proposed plan / thinking placeholder / completed diff, then the [steps card](codex-thread-transcript-behavior.md#steps) while the work goes on, waits or stopped
 11. remote-task / personality / fork provenance markers
 
 This means two things are true at once:

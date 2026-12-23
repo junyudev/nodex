@@ -53,7 +53,6 @@ import {
   ThreadMessageActionRow,
   USER_COPY_FEEDBACK_MS,
 } from "../shared/thread-message-actions";
-import { TodoListSurface } from "../shared/todo-list-surface";
 import { getToolComponent, type ToolComponentProps } from "../shared/tools/get-tool-component";
 import { GenericToolCall } from "../shared/tools/generic-tool-call";
 import { NativeSessionHandoffToolCall } from "../shared/tools/native-session-handoff-tool-call";
@@ -1510,9 +1509,7 @@ export function ThreadPlanCardBlock({
     planSidePanelState.activeRightPanelTabId === "plan",
   );
 
-  return block.type === "todoList" ? (
-    <TodoListSurface item={item} />
-  ) : (
+  return (
     <PlanMessage
       content={item.markdownText ?? ""}
       completed={!isInProgress}

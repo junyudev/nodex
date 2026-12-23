@@ -8,5 +8,6 @@ export * from "./image-editor-aspect-icons";
 export * from "./image-editor-icons";
 export * from "./priority-value-icon";
 export * from "./response-copy-icon";
+export * from "./step-mark-icons";
 export * from "./voice-icons";
 export * from "./provider-icons";

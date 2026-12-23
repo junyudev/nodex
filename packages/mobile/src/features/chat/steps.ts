@@ -145,7 +145,7 @@ export const workSummary = (steps: readonly Step[]): string => {
         ? key.replace("{count}", String(tool.count))
         : tool.title,
     ),
-    ...(planned ? ["Updated the plan"] : []),
+    ...(planned ? ["Updated the steps"] : []),
   ];
   return (
     clauses.map((clause, index) => (index === 0 ? clause : following(clause))).join(", ") ||
