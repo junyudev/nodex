@@ -38,7 +38,7 @@ pub(super) fn read_run(
     validate_id("run_id", run_id)?;
     let run = connection
         .query_row(
-            "SELECT run_id, automation_id, run_revision, state, read_at, session_title, source_cwd, summary, settled_at_ms, notification_policy, created_at, updated_at, session_id, dispatch_id, page_id, agent_selection_json \
+            "SELECT run_id, automation_id, run_revision, state, read_at, session_title, source_cwd, summary, settled_at_ms, notification_policy, created_at, updated_at, session_id, dispatch_id, page_id, agent_selection_json, maintained_page_id \
              FROM automation_execution_runs WHERE run_id = ?1",
             [run_id],
             run_from_row,
@@ -90,7 +90,7 @@ pub(super) fn read_runs_window(
         })
         .transpose()?;
     let mut statement = connection.prepare(
-        "SELECT run_id, automation_id, run_revision, state, read_at, session_title, source_cwd, summary, settled_at_ms, notification_policy, created_at, updated_at, session_id, dispatch_id, page_id, agent_selection_json \
+        "SELECT run_id, automation_id, run_revision, state, read_at, session_title, source_cwd, summary, settled_at_ms, notification_policy, created_at, updated_at, session_id, dispatch_id, page_id, agent_selection_json, maintained_page_id \
          FROM automation_execution_runs \
          WHERE (?1 IS NULL OR automation_id = ?1) AND (?2 OR NOT EXISTS(SELECT 1 FROM automation_decisions d WHERE d.dispatch_id=automation_execution_runs.dispatch_id AND d.archived_at_ms IS NOT NULL)) \
            AND (?3 IS NULL OR created_at < ?3 OR (created_at = ?3 AND run_id > ?4)) \
@@ -400,6 +400,7 @@ fn begin_run(
                 .is_some_and(|automation| {
                     automation.kind
                         == nodex_core_contracts::automation::AutomationExecutionKind::Cron
+                        && automation.maintained_page_id.is_none()
                 });
         if needs_page {
             connection.execute("UPDATE automation_execution_runs SET run_revision=run_revision+1,updated_at=?2 WHERE run_id=?1",params![run_id,now_ms])?;
@@ -416,11 +417,12 @@ fn begin_run(
     if let Some(session_id) = session_id {
         require_session(connection, automation_id, dispatch_id, session_id)?;
     }
+    let standing = standing_pages(connection, automation_id, dispatch_id)?;
     connection.execute(
         "INSERT INTO automation_execution_runs(\
            run_id, automation_id, session_id, state, session_title, source_cwd, created_at, updated_at, \
-           run_revision, admission_hash, dispatch_id, message_id, notification_policy, agent_selection_json\
-         ) VALUES (?1, ?2, ?3, CASE WHEN ?3 IS NULL THEN 'starting' ELSE 'running' END, ?4, ?5, ?6, ?6, 1, ?7, ?8, ?9, ?10, ?11)",
+           run_revision, admission_hash, dispatch_id, message_id, notification_policy, agent_selection_json, maintained_page_id\
+         ) VALUES (?1, ?2, ?3, CASE WHEN ?3 IS NULL THEN 'starting' ELSE 'running' END, ?4, ?5, ?6, ?6, 1, ?7, ?8, ?9, ?10, ?11, ?12)",
         params![
             run_id,
             automation_id,
@@ -433,6 +435,7 @@ fn begin_run(
             message_id,
             notification_policy.as_str(),
             selection_json,
+            standing.maintained,
         ],
     )?;
     if let Some(session) = session_id {
@@ -989,6 +992,7 @@ fn run_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AutomationRun> {
             .transpose()
             .map_err(|_| conversion("Stored Automation Agent selection is invalid".into()))?,
         page_id: row.get(14)?,
+        maintained_page_id: row.get(16)?,
         run_id: row.get(0)?,
         session_id: row.get(12)?,
         automation_id: row.get(1)?,
@@ -1123,6 +1127,40 @@ fn internal(message: &str) -> StoreError {
     StoreError::new(StoreErrorCode::Internal, message, false)
 }
 
+/// The Pages an Automation names for every run: the runbook it follows and the Page it maintains.
+/// An admitted decision keeps the ones frozen with it.
+struct StandingPages {
+    runbook: Option<String>,
+    maintained: Option<String>,
+}
+
+fn standing_pages(
+    connection: &Connection,
+    automation: &str,
+    dispatch: Option<&str>,
+) -> Result<StandingPages, StoreError> {
+    let frozen = dispatch
+        .map(|id| super::clock::execution_automation(connection, id))
+        .transpose()?
+        .flatten();
+    if let Some(automation) = frozen {
+        return Ok(StandingPages {
+            runbook: automation.runbook_page_id,
+            maintained: automation.maintained_page_id,
+        });
+    }
+    Ok(connection.query_row(
+        "SELECT runbook_page_id, maintained_page_id FROM automations WHERE automation_id=?1",
+        [automation],
+        |r| {
+            Ok(StandingPages {
+                runbook: r.get(0)?,
+                maintained: r.get(1)?,
+            })
+        },
+    )?)
+}
+
 fn link_run_pages(
     connection: &Connection,
     automation: &str,
@@ -1141,22 +1179,9 @@ fn link_run_pages(
     {
         pages.push(page);
     }
-    let frozen = dispatch
-        .map(|id| super::clock::execution_automation(connection, id))
-        .transpose()?
-        .flatten();
-    let runbook = if let Some(automation) = frozen {
-        automation.runbook_page_id
-    } else {
-        connection.query_row(
-            "SELECT runbook_page_id FROM automations WHERE automation_id=?1",
-            [automation],
-            |r| r.get::<_, Option<String>>(0),
-        )?
-    };
-    if let Some(page) = runbook {
-        pages.push(page);
-    }
+    let standing = standing_pages(connection, automation, dispatch)?;
+    pages.extend(standing.runbook);
+    pages.extend(standing.maintained);
     let run_pages = connection
         .prepare(
             "SELECT page_id FROM automation_execution_runs WHERE session_id=?1 AND page_id IS NOT NULL",

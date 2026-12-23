@@ -12,6 +12,7 @@ const definitionSnapshot = z.object({
   trigger: AutomationTriggerSchema,
   mode: z.enum(["dry_run", "ask_first", "run"]).optional(),
   runbookPageId: z.string().nullable().optional(),
+  maintainedPageId: z.string().nullable().optional(),
 });
 
 /** Project only successful native results; proposals carry the target resolved by Main. */

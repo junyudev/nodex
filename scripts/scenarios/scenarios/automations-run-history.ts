@@ -1,9 +1,10 @@
 import type { AutomationFailure } from "../../../src/shared/automation-failure";
 import type { AutomationCreateInput } from "../../../src/shared/types";
+import { createUuidV7 } from "../../../src/shared/uuid-v7";
 import { parseScenarioFacts, type ScenarioDomainRecipe, type ScenarioFacts } from "../contracts";
 
 export const AUTOMATIONS_RUN_HISTORY_SCENARIO_ID = "automations/run-history";
-const revision = 1;
+const revision = 2;
 const counts = {
   growthOccurrences: 11,
   auditOccurrences: 3,
@@ -40,6 +41,35 @@ export const automationsRunHistoryScenario: ScenarioDomainRecipe = {
   async materialize(port, workspace) {
     const project = await port.createProject({ name: "Nodex", sources: [workspace] });
     if (!project.defaultDatabaseViewId) throw new Error("The history Project needs a default View");
+    // One Page every Automation here is about, and one that none is, for a Page's own Automations.
+    const health = createUuidV7();
+    const ideas = createUuidV7();
+    await port.createPage({
+      key: "health",
+      pageId: health,
+      operationId: createUuidV7(),
+      projectId: project.id,
+      status: "plan",
+      title: "Project health",
+      markdown: [
+        "Where Nodex stands this week, kept up to date from its traffic, dependencies and releases.",
+        "## Growth",
+        "Landing page visits are up 38% week over week, mostly from one external article. Sign-up conversion is flat.",
+        "## Dependencies",
+        "Two dependencies have security updates. Both patches are compatible with the current lockfile.",
+        "## Release notes",
+        "- Lead with what people can now do.\n- Mention a security update only once its patch has shipped.\n- Leave out changes nobody outside the Project would notice.",
+      ].join("\n\n"),
+    });
+    await port.createPage({
+      key: "ideas",
+      pageId: ideas,
+      operationId: createUuidV7(),
+      projectId: project.id,
+      status: "plan",
+      title: "Launch brief",
+      markdown: "Who the next release is for, what it changes for them, and what is still open.",
+    });
     const defaults = {
       kind: "cron",
       mode: "run",
@@ -52,6 +82,7 @@ export const automationsRunHistoryScenario: ScenarioDomainRecipe = {
     const growth = await port.createAutomation({
       ...defaults,
       name: "Nodex daily growth check",
+      maintainedPageId: health,
       prompt:
         "Compare landing page traffic and sign-up conversion with last week. Report meaningful shifts and the likely source.",
       model: "gpt-6.1-sol",
@@ -102,6 +133,7 @@ export const automationsRunHistoryScenario: ScenarioDomainRecipe = {
     const audit = await port.createAutomation({
       ...defaults,
       name: "Weekly dependency audit",
+      maintainedPageId: health,
       prompt: "Check the lockfile for security advisories and flag packages that need a patch.",
       trigger: {
         kind: "clock",
@@ -126,6 +158,7 @@ export const automationsRunHistoryScenario: ScenarioDomainRecipe = {
       ...defaults,
       initialStatus: "paused",
       name: "Release notes draft",
+      runbookPageId: health,
       prompt:
         "Draft release notes from this week’s merged changes. Lead with what people can now do in Nodex.",
     });
@@ -135,7 +168,7 @@ export const automationsRunHistoryScenario: ScenarioDomainRecipe = {
       scenarioRevision: revision,
       projectId: project.id,
       databaseViewId: project.defaultDatabaseViewId,
-      pageIdsByKey: {},
+      pageIdsByKey: { health, ideas },
       entityIdsByKey: { growth: growth.id, audit: audit.id, release: release.id },
       minimumCommitSeq: 0,
       materializedAt: new Date().toISOString(),

@@ -33,6 +33,7 @@ import {
   AUTOMATION_MODE_LABELS,
   formatAutomationConfirmation,
   formatAutomationScheduleLabel,
+  formatStandingPages,
 } from "./automation-model";
 import type { Automations } from "./use-automations";
 
@@ -278,15 +279,7 @@ function AutomationConversation({
                             { agent: nativeAutomationAgentLabel(task.importOrigin.agent) },
                           )
                         : null,
-                      task.runbookTitle
-                        ? intl.formatMessage(
-                            {
-                              id: "automations.automationsRoute.followsValue",
-                              defaultMessage: "Follows {value1}",
-                            },
-                            { value1: task.runbookTitle },
-                          )
-                        : null,
+                      ...formatStandingPages(task, intl),
                     ]
                       .filter(Boolean)
                       .join(" · ")}
@@ -356,14 +349,7 @@ export function AutomationsRoute({
 
   let request: AutomationDialogRequest | null = null;
   if (route.automationMode === "create") {
-    request = {
-      kind: "create",
-      template: findTemplate(route.templateId),
-      runbook: route.runbookPageId
-        ? { pageId: route.runbookPageId, title: route.runbookTitle }
-        : null,
-      projectId: route.projectId,
-    };
+    request = { kind: "create", template: findTemplate(route.templateId) };
   } else if (route.automationMode === "edit" && selected) {
     request = { kind: "edit", task: selected, field: route.automationField };
   }

@@ -28,6 +28,7 @@ export const AUTOMATION_FAILURE_CATALOG = {
   folder_missing: { stage: "admission", fix: "edit_automation" },
   project_unavailable: { stage: "admission", fix: "edit_automation" },
   runbook_missing: { stage: "admission", fix: "edit_automation" },
+  maintained_page_missing: { stage: "admission", fix: "edit_automation" },
   chat_unavailable: { stage: "admission", fix: "edit_automation" },
   chat_agent_mismatch: { stage: "admission", fix: "edit_automation" },
   owner_unavailable: { stage: "admission", fix: "edit_automation" },
@@ -97,6 +98,10 @@ const REASONS: Record<AutomationFailureCode, MessageDescriptor> = defineMessages
   runbook_missing: {
     id: "shared.automationFailure.runbookMissing",
     defaultMessage: "Its runbook was deleted",
+  },
+  maintained_page_missing: {
+    id: "shared.automationFailure.maintainedPageMissing",
+    defaultMessage: "The Page it keeps up to date was deleted",
   },
   chat_unavailable: {
     id: "shared.automationFailure.chatUnavailable",

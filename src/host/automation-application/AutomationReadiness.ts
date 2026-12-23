@@ -62,24 +62,34 @@ export const makeReadiness = Effect.gen(function* () {
   const settings = yield* ApplicationSettings;
   const backends = yield* AgentBackendRegistry;
   const fs = yield* FileSystem.FileSystem;
+  const readPageFile = (page_id: string, file_kind: "meta_yaml" | "body_markdown") =>
+    core.library
+      .read({ kind: "page_projection_file", page_id, file_kind }, undefined, null)
+      .pipe(
+        Effect.flatMap(({ value }) =>
+          value.kind === "page_projection_file"
+            ? Effect.succeed(value.value)
+            : Effect.fail(fail("unknown")),
+        ),
+      );
+  const readStandingPage = (page_id: string) =>
+    readPageFile(page_id, "meta_yaml").pipe(
+      Effect.map((metadata) => ({
+        title: metadata.metadata?.title_markdown || "Untitled",
+        pageKey: metadata.page_key ?? page_id,
+      })),
+    );
   const readRunbook = Effect.fn("Automation.readRunbook")(
     function* (page_id: string) {
-      const read = (file_kind: "meta_yaml" | "body_markdown") =>
-        core.library.read({ kind: "page_projection_file", page_id, file_kind }, undefined, null);
-      const metadata = yield* read("meta_yaml");
-      const body = yield* read("body_markdown");
-      if (
-        metadata.value.kind !== "page_projection_file" ||
-        body.value.kind !== "page_projection_file"
-      )
-        return yield* fail("runbook_missing");
-      return {
-        title: metadata.value.value.metadata?.title_markdown || "Untitled",
-        pageKey: metadata.value.value.page_key ?? page_id,
-        body: body.value.value.content,
-      };
+      const page = yield* readStandingPage(page_id);
+      const { content } = yield* readPageFile(page_id, "body_markdown");
+      return { ...page, body: content };
     },
     Effect.mapError(() => fail("runbook_missing")),
+  );
+  const readMaintainedPage = Effect.fn("Automation.readMaintainedPage")(
+    readStandingPage,
+    Effect.mapError(() => fail("maintained_page_missing")),
   );
 
   const checkDirectory = (folder: string) =>
@@ -211,11 +221,16 @@ export const makeReadiness = Effect.gen(function* () {
             (current?.trigger.kind === "script" ? current.trigger.workingDirectory : null))
           : null;
       if (scriptFolder) yield* checkDirectory(scriptFolder);
-      const runbook = input.runbookPageId ? yield* readRunbook(input.runbookPageId) : null;
+      const pages = {
+        runbook: input.runbookPageId ? yield* readRunbook(input.runbookPageId) : null,
+        maintained: input.maintainedPageId
+          ? yield* readMaintainedPage(input.maintainedPageId)
+          : null,
+      };
       return {
         selected: { instanceId: provider.instanceId, model, options },
         params,
-        runbook,
+        pages,
         target,
       };
     },

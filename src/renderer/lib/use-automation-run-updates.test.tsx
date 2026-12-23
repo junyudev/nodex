@@ -30,6 +30,8 @@ function makeAutomation(id: string): Automation {
     mode: "run",
     runbookPageId: null,
     runbookTitle: null,
+    maintainedPageId: null,
+    maintainedPageTitle: null,
     heldDecision: null,
     kind: "cron",
     status: "ACTIVE",

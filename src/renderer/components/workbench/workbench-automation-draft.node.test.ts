@@ -45,6 +45,8 @@ function makeAutomation(overrides: Partial<Automation> = {}): Automation {
     mode: "run",
     runbookPageId: null,
     runbookTitle: null,
+    maintainedPageId: null,
+    maintainedPageTitle: null,
     heldDecision: null,
     kind: "heartbeat",
     status: "ACTIVE",

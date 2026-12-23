@@ -113,6 +113,10 @@ pub struct AutomationInput {
     /// each run's chat links to. Absent clears it, like other optional fields.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runbook_page_id: Option<String>,
+    /// The Page each run reads first and brings up to date in place. A run that maintains a Page
+    /// creates no work Page of its own. Absent clears it, like other optional fields.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maintained_page_id: Option<String>,
     pub name: String,
     pub prompt: Option<String>,
     pub model: Option<String>,
@@ -144,6 +148,9 @@ pub struct Automation {
     pub runbook_page_id: Option<String>,
     /// The runbook Page's current title; None without a runbook or when the Page is no longer active.
     pub runbook_title: Option<String>,
+    pub maintained_page_id: Option<String>,
+    /// The maintained Page's current title; None without one or when the Page is no longer active.
+    pub maintained_page_title: Option<String>,
     /// The decision of an `AskFirst` Automation waiting in the Inbox, if any. At most one waits per Automation.
     pub held_decision: Option<AutomationHeldDecision>,
     pub name: String,
@@ -370,6 +377,7 @@ pub enum AutomationFailureCode {
     FolderMissing,
     ProjectUnavailable,
     RunbookMissing,
+    MaintainedPageMissing,
     ChatUnavailable,
     ChatAgentMismatch,
     OwnerUnavailable,
@@ -596,7 +604,10 @@ pub enum AutomationRunState {
 pub struct AutomationRun {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_selection: Option<crate::library::AgentWorkSelection>,
+    /// The work Page this Run owns.
     pub page_id: Option<String>,
+    /// The Page this Run brings up to date, frozen at admission. Its Status is never the Run's.
+    pub maintained_page_id: Option<String>,
     pub run_id: String,
     pub session_id: Option<String>,
     pub automation_id: String,

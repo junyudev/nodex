@@ -619,11 +619,22 @@ fn reported_page(
         None if keyed.len() == 1 => keyed.first(),
         None => {
             let active = connection.prepare("SELECT page_id FROM page_active_chats WHERE session_id=?1 ORDER BY page_id LIMIT 2")?.query_map([session],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-            if active.len() == 1 {
-                keyed.iter().find(|(id, _)| *id == active[0])
-            } else {
-                None
-            }
+            // A run without a work Page reports on the Page it maintains.
+            let maintained = match active.len() {
+                0 => connection
+                    .query_row(
+                        "SELECT maintained_page_id FROM automation_execution_runs WHERE session_id=?1 AND maintained_page_id IS NOT NULL ORDER BY created_at DESC,run_id LIMIT 1",
+                        [session],
+                        |r| r.get::<_, String>(0),
+                    )
+                    .optional()?,
+                _ => None,
+            };
+            let own = match active.as_slice() {
+                [page] => Some(page),
+                _ => maintained.as_ref(),
+            };
+            own.and_then(|own| keyed.iter().find(|(id, _)| id == own))
         }
     };
     if let Some((id, _)) = found {

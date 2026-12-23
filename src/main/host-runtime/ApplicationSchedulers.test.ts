@@ -84,6 +84,8 @@ const automationDefinition = (id: string, kind: "cron" | "heartbeat" = "cron"): 
   mode: "run",
   runbookPageId: null,
   runbookTitle: null,
+  maintainedPageId: null,
+  maintainedPageTitle: null,
   heldDecision: null,
   kind,
   status: "ACTIVE",

@@ -151,6 +151,10 @@ export interface WorkbenchAutomationDraft {
   runbookPageId: string | null;
   /** The runbook's title when it was chosen, for display only; never saved. */
   runbookTitle: string | null;
+  /** The Page every run keeps up to date, instead of leaving a work Page behind. */
+  maintainedPageId: string | null;
+  /** That Page's title when it was chosen, for display only; never saved. */
+  maintainedPageTitle: string | null;
   expectedRevision?: number;
   name: string;
   prompt: string;
@@ -240,6 +244,8 @@ export function createWorkbenchAutomationDraft(
       : defaultWorkbenchAutomationTrigger("clock"),
     runbookPageId: automation?.runbookPageId ?? null,
     runbookTitle: automation?.runbookTitle ?? null,
+    maintainedPageId: automation?.maintainedPageId ?? null,
+    maintainedPageTitle: automation?.maintainedPageTitle ?? null,
     name: automation?.name ?? "",
     prompt: automation?.prompt ?? "",
     model: kind === "cron" ? (automation?.model ?? "") : "",
@@ -272,6 +278,8 @@ export function createWorkbenchAutomationDraftFromCreateInput(
     trigger: workbenchAutomationTriggerForKind(kind, draftTrigger(input.trigger)),
     runbookPageId: input.runbookPageId ?? null,
     runbookTitle: null,
+    maintainedPageId: input.maintainedPageId ?? null,
+    maintainedPageTitle: null,
     name: input.name ?? "",
     prompt: input.prompt ?? "",
     model: kind === "cron" ? (input.model ?? "") : "",
@@ -327,6 +335,12 @@ export function createWorkbenchAutomationDraftFromUpdateInput(input: {
     runbookTitle:
       update.runbookPageId === undefined || update.runbookPageId === base.runbookPageId
         ? base.runbookTitle
+        : null,
+    maintainedPageId:
+      update.maintainedPageId === undefined ? base.maintainedPageId : update.maintainedPageId,
+    maintainedPageTitle:
+      update.maintainedPageId === undefined || update.maintainedPageId === base.maintainedPageId
+        ? base.maintainedPageTitle
         : null,
     kind,
     status: normalizeStatus(update.status ?? base.status),
@@ -646,6 +660,7 @@ function buildAutomationDraftPayload(
     ...(draft.conditionText.trim() ? { conditionText: draft.conditionText.trim() } : {}),
     trigger: triggerInput(trigger, isHeartbeat ? null : draft.cwds),
     runbookPageId: draft.runbookPageId,
+    maintainedPageId: draft.maintainedPageId,
     name,
     prompt,
     model: isHeartbeat ? null : normalizeOptionalText(draft.model),
@@ -680,6 +695,7 @@ export function buildAutomationCreateInput(input: {
     ...(payload.conditionText ? { conditionText: payload.conditionText } : {}),
     trigger: payload.trigger,
     runbookPageId: payload.runbookPageId,
+    maintainedPageId: payload.maintainedPageId,
     name: payload.name,
     prompt: payload.prompt,
     model: payload.model,
@@ -730,6 +746,7 @@ export function isWorkbenchAutomationDraftDirty(input: {
     triggerSignature(draft.trigger) !== triggerSignature(existing.trigger) ||
     draft.conditionText.trim() !== existing.conditionText ||
     draft.runbookPageId !== existing.runbookPageId ||
+    draft.maintainedPageId !== existing.maintainedPageId ||
     normalizeOptionalText(draft.name) !== existing.name ||
     normalizeOptionalText(draft.prompt) !== existing.prompt ||
     (draft.kind === "cron" ? normalizeOptionalText(draft.model) : null) !== existing.model ||
@@ -764,6 +781,7 @@ export function hasWorkbenchAutomationCreateDraftChanges(
       triggerSignature(draft.trigger) !== triggerSignature(initialDraft.trigger) ||
       draft.conditionText.trim() !== initialDraft.conditionText.trim() ||
       draft.runbookPageId !== initialDraft.runbookPageId ||
+      draft.maintainedPageId !== initialDraft.maintainedPageId ||
       normalizeOptionalText(draft.name) !== normalizeOptionalText(initialDraft.name) ||
       normalizeOptionalText(draft.prompt) !== normalizeOptionalText(initialDraft.prompt) ||
       normalizeOptionalText(draft.model) !== normalizeOptionalText(initialDraft.model) ||
@@ -791,6 +809,7 @@ export function hasWorkbenchAutomationCreateDraftChanges(
       triggerSignature(defaultWorkbenchAutomationTrigger("clock")) ||
     draft.conditionText.trim() !== "" ||
     draft.runbookPageId !== null ||
+    draft.maintainedPageId !== null ||
     normalizeOptionalText(draft.name) !== null ||
     normalizeOptionalText(draft.prompt) !== null ||
     normalizeOptionalText(draft.model) !== null ||

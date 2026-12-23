@@ -962,7 +962,7 @@ beside the Page:
   `Download as Markdown`, `Copy` (ID when the Page has a key, and title), `Rename`
   (focuses the title with its text selected), `Duplicate`, the `Full width` and
   `Show Markdown source` view toggles, `Pause work` or `Resume work`,
-  `Schedule`, and `Delete` where the Page can be deleted. The menu offers the same Page controls in every Scene. Before the menu, a Page below the top level of
+  `Automations`, and `Delete` where the Page can be deleted. The menu offers the same Page controls in every Scene. Before the menu, a Page below the top level of
   Space shows where it lives: the Databases and Pages that own it, outermost
   first, each opening on click in the Page's tab group (in a Project, its own
   Database opens on its default View). The trail is the Page's ownership, so it reads
@@ -975,6 +975,8 @@ beside the Page:
   description of each, grouped as Agent, Pages, Blocks, and Inline. Before the
   person has placed a caret in the body, an insertion lands at its end. The
   tools dim while the Page shows its Markdown source.
+- **Automations** opens what keeps the Page up to date or follows it, as
+  [Automations on a Page](automations-behavior.md#automations-on-a-page) describes.
 - **History** opens the Page's revisions in every Scene, including Space, and stays
   selected while they are open. **Copy link** copies the Page's deeplink and
   confirms in place.

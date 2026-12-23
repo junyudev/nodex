@@ -33,6 +33,8 @@ export interface PageChatLaunchInput extends PageChatSendContent {
   readonly projectId: string | null;
   readonly targetSessionId?: string;
   readonly threadName?: string;
+  /** False for a chat that only mentions the Page: linking it would hand it over as work. */
+  readonly startsWork?: boolean;
 }
 
 /**

@@ -47,21 +47,26 @@ describe("automation heartbeat", () => {
   );
 
   describe("heartbeat envelope", () => {
-    test("round-trips instructions and keeps the attached Runbook in the visible prompt", () => {
+    test("round-trips instructions and keeps its standing Pages in the visible prompt", () => {
       expect(parseAutomationHeartbeatPrompt(prompt)).toEqual({
         automationId: "automation-1",
         firedAt: at,
         instructions: "    Review <progress>\n",
       });
-      const withRunbook = buildAutomationHeartbeatPrompt(
+      const withPages = buildAutomationHeartbeatPrompt(
         { id: "automation-1", prompt: "Review progress" },
         Date.parse(at),
         undefined,
-        { title: "Checkpoints", pageKey: "OPS-4", body: "- Review the last checkpoint" },
+        {
+          runbook: { title: "Checkpoints", pageKey: "OPS-4", body: "- Review the last checkpoint" },
+          maintained: { title: "Release status", pageKey: "OPS-9" },
+        },
       );
-      expect(parseAutomationHeartbeatPrompt(withRunbook)?.instructions).toBe(
-        "Review progress\n\nRunbook: Checkpoints (OPS-4)\n- Review the last checkpoint\nYou may update this runbook Page with what future runs should know.",
+      const instructions = parseAutomationHeartbeatPrompt(withPages)?.instructions ?? "";
+      expect(instructions).toMatch(
+        /^Review progress\n\nRunbook: Checkpoints \(OPS-4\)\n- Review the last checkpoint\n/u,
       );
+      expect(instructions).toContain("\n\nPage to keep up to date: Release status (OPS-9)\n");
     });
 
     test("rejects truncated, embedded and multiple prompts, and decisions it does not recognize", () => {

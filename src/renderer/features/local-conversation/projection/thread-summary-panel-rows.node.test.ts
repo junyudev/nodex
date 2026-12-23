@@ -45,6 +45,8 @@ describe("thread summary panel automation model", () => {
       mode: "run",
       runbookPageId: null,
       runbookTitle: null,
+      maintainedPageId: null,
+      maintainedPageTitle: null,
       heldDecision: null,
       kind: "heartbeat",
       status: "ACTIVE",

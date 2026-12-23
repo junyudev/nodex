@@ -333,7 +333,7 @@ fn read_definition_window(
                 agent_backend_instance_id, execution_environment, \
                 local_environment_config_path, next_run_at, last_run_at, created_at, updated_at, notification_policy, \
                 project_id, mode, runbook_page_id, owner_member_id, condition_text, timezone, jitter_salt, scope_project_id, trigger_kind, event_filter_json, \
-                script_command, script_interval_ms, script_working_directory \
+                script_command, script_interval_ms, script_working_directory, maintained_page_id \
          FROM automations \
          WHERE (?1 OR status <> 'DELETED') \
            AND (?2 IS NULL OR created_at > ?2 OR (created_at = ?2 AND automation_id > ?3)) \
@@ -416,7 +416,7 @@ fn read_definition_with_binding(
     let trigger_columns = if legacy {
         ", agent_backend_definition_id"
     } else {
-        ", trigger_kind, event_filter_json, script_command, script_interval_ms, script_working_directory"
+        ", trigger_kind, event_filter_json, script_command, script_interval_ms, script_working_directory, maintained_page_id"
     };
     let definition = connection
         .query_row(
@@ -540,6 +540,8 @@ fn decode_definition(row: &rusqlite::Row<'_>, legacy: bool) -> rusqlite::Result<
         },
         runbook_page_id: row.get(23)?,
         runbook_title: None,
+        maintained_page_id: if legacy { None } else { row.get(34)? },
+        maintained_page_title: None,
         held_decision: None,
         name: row.get(5)?,
         prompt: row.get(6)?,
@@ -594,13 +596,21 @@ fn enrich_definition(
             )
             .optional()?;
     }
-    item.runbook_title = connection.query_row(
+    item.runbook_title = active_page_title(connection, item.runbook_page_id.as_deref())?;
+    item.maintained_page_title = active_page_title(connection, item.maintained_page_id.as_deref())?;
+    validate_definition(item)
+}
+
+fn active_page_title(
+    connection: &Connection,
+    page_id: Option<&str>,
+) -> Result<Option<String>, StoreError> {
+    Ok(connection.query_row(
         "SELECT COALESCE(materialization.title,'') FROM pages page \
          JOIN blocks block ON block.id=page.block_id AND block.lifecycle='active' \
          LEFT JOIN document_materializations materialization ON materialization.document_id=page.document_id \
-         WHERE page.block_id=?1", [item.runbook_page_id.as_deref()], |row| row.get(0),
-    ).optional()?;
-    validate_definition(item)
+         WHERE page.block_id=?1", [page_id], |row| row.get(0),
+    ).optional()?)
 }
 
 pub(super) fn import_agent_literal(

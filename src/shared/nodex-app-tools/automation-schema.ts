@@ -81,6 +81,12 @@ const definitionFields = {
     .nullable()
     .optional()
     .describe("Page every run follows as standing instructions and may update; null removes it."),
+  maintainedPageId: id
+    .nullable()
+    .optional()
+    .describe(
+      "Page every run reads first and brings up to date in place, instead of starting a new work Page. Use it for a brief, digest or status Page; null removes it.",
+    ),
   backendBinding: AgentBackendBindingSchema.optional().describe(
     "Agent instance that runs it; omit to use yours on create or keep it on update. To change it, copy one from view.",
   ),
@@ -184,6 +190,7 @@ export const automationSchema = z
       ownerMemberId: 512,
       conditionText: 16 * 1024,
       runbookPageId: 512,
+      maintainedPageId: 512,
       targetSessionId: 512,
       projectId: 512,
       model: 512,

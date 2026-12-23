@@ -1128,6 +1128,15 @@ A Runbook is a Library Page that an Automation follows as standing
 instructions. Each run reads its current content and may update it for later
 runs, and each run's chat links to it.
 
+### Maintained Page
+
+A Maintained Page is a Library Page that an Automation keeps up to date. Each run reads it as the
+current state, never as instructions, and edits it in place, so the Page itself is the result and
+a clock or script run needs no work Page. Maintaining a Page never makes it the run's work: its
+Status and Turns stay the person's.
+
+_Avoid_: output Page, target Page, living document.
+
 ### Decision run
 
 A Decision run is one short Agent run that Nodex starts to answer one request: routing an

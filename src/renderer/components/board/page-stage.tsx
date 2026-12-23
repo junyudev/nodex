@@ -56,6 +56,7 @@ import { contentRoutingContextKey } from "../../../shared/content-routing-contex
 import type { DatabaseId } from "../../../shared/database-identities";
 import { ApplicationPending } from "@/bootstrap/application-surface";
 import { useAutomationsNavigation } from "@/features/automations/automations-navigation";
+import { automationsAvailable } from "@/lib/use-automations-query";
 import { selectEditableLeafContent } from "@/lib/editable-leaf-selection";
 import {
   listPageCopyActions,
@@ -570,16 +571,6 @@ export function PageStage(props: PageStageProps) {
     onToggleFullWidth: controller.handleToggleContentWidth,
     showMarkdownSource: controller.showRawContent,
     onToggleMarkdownSource: controller.handleToggleShowRawContent,
-    ...(automationsNavigation
-      ? {
-          onSchedule: () =>
-            automationsNavigation.scheduleRunbook({
-              pageId: page.id,
-              title: controller.title,
-              projectId: props.launchProjectId ?? null,
-            }),
-        }
-      : {}),
     onOpenTerminal: props.onOpenTerminalPanel,
     ...(props.onDelete
       ? {
@@ -715,6 +706,15 @@ export function PageStage(props: PageStageProps) {
           pending={!documentReady}
           menu={menuActions}
           editorCommands={controller.showRawContent ? null : editorCommands}
+          automations={
+            automationsNavigation && automationsAvailable()
+              ? {
+                  pageId: page.id,
+                  title: controller.title,
+                  projectId: props.launchProjectId ?? null,
+                }
+              : null
+          }
           history={
             onToggleHistoryPanel
               ? { active: controller.historyPanelActive, onToggle: handleToggleHistoryPanel }

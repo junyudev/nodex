@@ -77,6 +77,12 @@ async function deliverableContent(
   );
 }
 
+/** Hands the Page over as the chat's work, unless the send only talks about it. */
+const pageHandoff = ({ pageId, startsWork }: PageChatLaunchInput & PageChatSource) =>
+  startsWork === false
+    ? {}
+    : { initialPageIds: [pageId], workPage: { pageId, onlyIfAgentWork: true } };
+
 /**
  * The one way Page content reaches a chat, from a Page or its card. A send is taken at once: its
  * message stands in the chat where the chat will take it, and delivery follows in that chat's
@@ -129,8 +135,7 @@ export function usePageChatSender({
             prompt: promptInput.text,
             promptInput,
             title: input.threadName,
-            initialPageIds: [input.pageId],
-            workPage: { pageId: input.pageId, onlyIfAgentWork: true },
+            ...pageHandoff(input),
             presentationTicket,
             launchIdentity: {
               launchId: submission.launchId,

@@ -55,6 +55,11 @@ export interface OpenPageInChatInput {
   readonly page: ShowPagesInChatInput["pages"][number];
 }
 
+/** A chat started about a Page from a written request, which does not make the Page its work. */
+export interface StartPageChatInput extends OpenPageInNewChatInput {
+  readonly prompt: string;
+}
+
 export interface PagePromptContext {
   readonly pageId: string;
   readonly pageKey?: string;

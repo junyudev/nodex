@@ -63,6 +63,8 @@ const definition: Automation = {
   mode: "run",
   runbookPageId: null,
   runbookTitle: null,
+  maintainedPageId: null,
+  maintainedPageTitle: null,
   heldDecision: null,
   name: "Report",
   prompt: "Build a report",
@@ -93,6 +95,8 @@ const setup = (
     readonly core: CoreModules["Service"];
     /** What the Runtime does for a new chat before launch returns: prepare its first Turn. */
     readonly prepareTurn?: (launch: AgentRuntimeLaunch) => Effect.Effect<void, unknown>;
+    /** What the Agent does in its Turn, before the Turn's outcome is known. */
+    readonly runTurn?: (launch: AgentRuntimeLaunch) => Effect.Effect<void, unknown>;
   },
 ) => {
   const state = {
@@ -116,7 +120,7 @@ const setup = (
     targetProviderId: binding.instanceId,
     targetArchived: false,
     targetUpdatedAt: "1970-01-01T00:00:00Z",
-    missingRunbook: false,
+    missingPages: false,
     dispatches: 0,
   };
   const runs = new Map<string, AutomationRun>();
@@ -196,7 +200,7 @@ const setup = (
                           items: [{ id: definition.ownerMemberId, lifecycle: "active" }],
                         },
                       })
-                    : state.missingRunbook
+                    : state.missingPages
                       ? Effect.fail(new Error("Page not found"))
                       : Effect.succeed({
                           value: {
@@ -261,6 +265,7 @@ const setup = (
                       runId: input.runId,
                       sessionId: null,
                       pageId: state.report ? "run-page" : null,
+                      maintainedPageId: null,
                       agentSelection: input.agentSelection ?? null,
                       sessionTitle: input.sessionTitle,
                       automationId: input.automationId,
@@ -399,8 +404,10 @@ const setup = (
               };
             }),
           runOutcome: ({ messageId }: { messageId: string }) =>
-            Effect.succeed(
-              physical.has(messageId)
+            Effect.gen(function* () {
+              const launch = launches.find((input) => input.message.messageId === messageId);
+              if (launch && owners?.runTurn) yield* owners.runTurn(launch);
+              return physical.has(messageId)
                 ? {
                     runId: `engine:${messageId}`,
                     failureMessage: state.failedOutcome ? "Execution failed" : undefined,
@@ -416,8 +423,8 @@ const setup = (
                     completedAt: "2026-10-14T00:00:00Z",
                     finalAssistantItemId: "result",
                   }
-                : null,
-            ),
+                : null;
+            }),
           read: () =>
             Effect.succeed({
               snapshot: {
@@ -507,13 +514,14 @@ const admission = {
 };
 
 it.effect.each(["cron", "heartbeat"] as const)(
-  "%s admission freezes instructions and selection, reads the current runbook, and retains its dispatch",
+  "%s admission freezes instructions and selection, reads its standing Pages, and retains its dispatch",
   (kind) => {
     const fixture = setup();
     fixture.state.definition = {
       ...fixture.state.definition,
       kind,
       runbookPageId: "runbook",
+      maintainedPageId: "brief",
       mode: "ask_first",
       ...(kind === "heartbeat"
         ? { targetSessionId: "heartbeat-session", projectId: null, cwds: [] }
@@ -535,6 +543,7 @@ it.effect.each(["cron", "heartbeat"] as const)(
       assert.include(submitted.text, "Runbook: Release checklist (OPS-4)");
       assert.include(submitted.text, "Check the last release first.");
       assert.include(submitted.text, "You may update this runbook Page");
+      assert.include(submitted.text, "Page to keep up to date: Release checklist (OPS-4)");
       assert.deepEqual(selection, {
         instanceId: "codex",
         model: "reviewed-model",
@@ -597,7 +606,7 @@ it.effect("a disabled explicit model refuses save and Run now and prevents any w
   }).pipe(Effect.provide(fixture.layer));
 });
 
-it.effect("unavailable overrides and missing runbooks fail before launching", () => {
+it.effect("unavailable overrides and missing standing Pages fail before launching", () => {
   const fixture = setup();
   return Effect.gen(function* () {
     const execution = yield* AutomationExecution;
@@ -615,12 +624,18 @@ it.effect("unavailable overrides and missing runbooks fail before launching", ()
         reason,
       );
     }
-    fixture.state.definition.runbookPageId = "deleted-page";
-    fixture.state.missingRunbook = true;
-    assert.match(
-      yield* refusal(execution.executeClaimed(fixture.state.definition, context)),
-      /runbook was deleted/,
-    );
+    fixture.state.missingPages = true;
+    for (const [pages, reason] of [
+      [{ runbookPageId: "deleted-page" }, /runbook was deleted/],
+      [{ maintainedPageId: "deleted-page" }, /Page it keeps up to date was deleted/],
+    ] as const) {
+      assert.match(
+        yield* refusal(
+          execution.executeClaimed({ ...fixture.state.definition, ...pages }, context),
+        ),
+        reason,
+      );
+    }
     assert.equal(fixture.launches.length, 0);
     assert.equal(fixture.runs.size, 0);
   }).pipe(Effect.provide(fixture.layer));
@@ -1591,13 +1606,29 @@ it.effect(
     ),
 );
 
-it.effect.each(["quiet", "reported"] as const)(
-  "a clock Run attributes its first Turn before binding and settles %s from its Page report",
-  (expected) =>
+it.effect.each([
+  { expected: "quiet", maintains: false },
+  { expected: "reported", maintains: false },
+  { expected: "reported", maintains: true },
+] as const)(
+  "a clock Run attributes its first Turn before binding and settles from its Page report: $expected, maintains a Page: $maintains",
+  ({ expected, maintains }) =>
     Effect.scoped(
       Effect.gen(function* () {
         const { core, workspace, automation, client } = yield* acquireRealOwners;
+        const maintainedPageId = maintains
+          ? (yield* core.library.apply({
+              operationId: createUuidV7(),
+              intent: {
+                kind: "create_page_from_text",
+                title_markdown: "Release brief",
+                markdown: "Nothing has shipped yet.",
+                destination: { kind: "library", at: null },
+              },
+            })).outcome.page_create!.page_id
+          : null;
         let recordedRuns = 0;
+        let reports = 0;
         const fixture = setup(acpBinding, {
           core,
           workspace,
@@ -1626,39 +1657,43 @@ it.effect.each(["quiet", "reported"] as const)(
                 driver: "acpRegistry",
                 label: "Agent",
               });
-              if (expected === "reported") {
-                const { handshake } = client;
-                const threadId = "thread:" + launch.sessionId;
-                yield* core.workspace.apply({
-                  operationId: createUuidV7(),
-                  intent: {
-                    kind: "agent_command",
-                    provenance: {
-                      profile_id: handshake.generation.profile_id,
-                      authority: {
-                        thread_id: threadId,
-                        root_thread_id: threadId,
-                        turn_id: "engine-run",
-                        actor_project_id: launch.projectId,
-                        library_id: handshake.library_id,
-                        store_epoch: handshake.store_epoch,
-                        runtime: {
-                          session_id: launch.sessionId,
-                          runtime_id: "runtime",
-                          turn_kind: "run",
-                        },
+              recordedRuns++;
+            }),
+          // Agents report from inside the Turn, once the run is bound to its chat.
+          runTurn: (launch) =>
+            Effect.gen(function* () {
+              if (expected !== "reported" || reports++ > 0) return;
+              const { handshake } = client;
+              const threadId = "thread:" + launch.sessionId;
+              yield* core.workspace.apply({
+                operationId: createUuidV7(),
+                intent: {
+                  kind: "agent_command",
+                  provenance: {
+                    profile_id: handshake.generation.profile_id,
+                    authority: {
+                      thread_id: threadId,
+                      root_thread_id: threadId,
+                      turn_id: "engine-run",
+                      actor_project_id: launch.projectId,
+                      library_id: handshake.library_id,
+                      store_epoch: handshake.store_epoch,
+                      runtime: {
+                        session_id: launch.sessionId,
+                        runtime_id: "runtime",
+                        turn_kind: "run",
                       },
                     },
-                    intent: {
-                      kind: "report_page_work",
-                      page_id: launch.workPage!.pageId,
-                      outcome: "blocked",
-                      summary: "Missing the figures.",
-                    },
                   },
-                });
-              }
-              recordedRuns++;
+                  intent: {
+                    kind: "report_page_work",
+                    // Without a work Page, the report is about the Page it maintains.
+                    page_id: launch.workPage?.pageId ?? null,
+                    outcome: "blocked",
+                    summary: "Missing the figures.",
+                  },
+                },
+              });
             }),
         });
         yield* Effect.gen(function* () {
@@ -1669,6 +1704,7 @@ it.effect.each(["quiet", "reported"] as const)(
               name: "Space report",
               prompt: "Report the Space",
               trigger: { kind: "clock", rrule: "FREQ=DAILY" },
+              maintainedPageId,
               projectId: null,
               cwds: [],
               backendBinding: acpBinding,
@@ -1699,6 +1735,8 @@ it.effect.each(["quiet", "reported"] as const)(
           assert.equal(run.state, expected);
           assert.equal(run.readAt === null, expected === "reported");
           const launch = fixture.launches[0]!;
+          assert.equal(launch.workPage === undefined, maintains);
+          assert.deepEqual(launch.initialPageIds, launch.workPage ? [launch.workPage.pageId] : []);
           const policy = yield* readAutomationTurnPolicy(
             core,
             launch.message.messageId,
@@ -1900,7 +1938,7 @@ it.effect.each(["cron", "heartbeat"] as const)(
       const run = [...fixture.runs.values()][0]!;
       fixture.runs.set(run.runId, { ...run, state: "running" });
       fixture.state.instanceEnabled = false;
-      fixture.state.missingRunbook = true;
+      fixture.state.missingPages = true;
       yield* execution.executeClaimed(fixture.state.definition, {
         ...admitted,
         leaseId: "replacement",

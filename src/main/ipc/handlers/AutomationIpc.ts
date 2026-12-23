@@ -35,6 +35,11 @@ export class AutomationIpcError extends Schema.TaggedError<AutomationIpcError>()
   { operation: Schema.String, cause: Schema.Defect() },
 ) {}
 
+const isOptionalPageId = (value: unknown) =>
+  value === undefined ||
+  value === null ||
+  (typeof value === "string" && value.length > 0 && value.length <= 512 && value === value.trim());
+
 const validateTaskOptions = (input: AutomationCreateInput) =>
   Effect.try({
     try: () => {
@@ -46,15 +51,10 @@ const validateTaskOptions = (input: AutomationCreateInput) =>
         throw new Error("Choose a valid trigger for this Automation.");
       if (input.mode !== undefined && !["dry_run", "ask_first", "run"].includes(input.mode))
         throw new Error("Choose Dry run, Ask first, or Run.");
-      if (
-        input.runbookPageId !== undefined &&
-        input.runbookPageId !== null &&
-        (typeof input.runbookPageId !== "string" ||
-          !input.runbookPageId.trim() ||
-          input.runbookPageId !== input.runbookPageId.trim() ||
-          input.runbookPageId.length > 512)
-      )
+      if (!isOptionalPageId(input.runbookPageId))
         throw new Error("Choose an available runbook Page.");
+      if (!isOptionalPageId(input.maintainedPageId))
+        throw new Error("Choose an available Page to keep up to date.");
     },
     catch: (cause) => new AutomationIpcError({ operation: "validate-task-options", cause }),
   });

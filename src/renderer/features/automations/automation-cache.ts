@@ -94,6 +94,10 @@ export function applyOptimisticAutomationUpdate(
       trigger: optimisticTrigger(automation.trigger, update),
       runbookPageId:
         update.runbookPageId === undefined ? automation.runbookPageId : update.runbookPageId,
+      maintainedPageId:
+        update.maintainedPageId === undefined
+          ? automation.maintainedPageId
+          : update.maintainedPageId,
       projectId: isCron ? (update.projectId ?? null) : null,
       targetSessionId: isCron ? null : (update.targetSessionId ?? null),
       name: update.name,
@@ -129,7 +133,7 @@ function automationTriggerInput(trigger: Automation["trigger"]): AutomationUpdat
 
 /**
  * The full update that changes only a task's status. An update replaces the whole definition,
- * so every optional field it keeps, the runbook included, is restated.
+ * so every optional field it keeps, its Pages included, is restated.
  */
 export function buildAutomationStatusUpdate(
   automation: Automation,
@@ -149,6 +153,7 @@ export function buildAutomationStatusUpdate(
     notificationPolicy: automation.notificationPolicy,
     expectedRevision: automation.automationRevision,
     runbookPageId: automation.runbookPageId,
+    maintainedPageId: automation.maintainedPageId,
     targetSessionId: automation.targetSessionId,
     name: automation.name,
     prompt: automation.prompt,

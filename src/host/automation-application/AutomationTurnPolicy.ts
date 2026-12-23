@@ -11,13 +11,12 @@ export interface AutomationTurnPolicy {
 }
 
 /** A report belongs to one Page and chat. Another linked chat cannot report for this Turn. */
-export const readAutomationReport = Effect.fn("Automation.readReport")(function* (
+const readPageReport = Effect.fn("Automation.readPageReport")(function* (
   core: CoreModules["Service"],
-  pageId: string | null,
+  pageId: string,
   sessionId: string,
   startedAt?: string | null,
 ) {
-  if (!pageId) return null;
   let after: string | null = null;
   do {
     const { value }: ProjectWorkspaceReadSnapshot = yield* core.workspace.read(
@@ -48,6 +47,20 @@ export const readAutomationReport = Effect.fn("Automation.readReport")(function*
   return null;
 });
 
+/** A run reports on its work Page. One without a work Page reports on the Page it maintains. */
+export const readAutomationReport = Effect.fn("Automation.readReport")(function* (
+  core: CoreModules["Service"],
+  run: { readonly pageId: string | null; readonly maintainedPageId: string | null },
+  sessionId: string,
+  startedAt?: string | null,
+) {
+  for (const pageId of new Set([run.pageId, run.maintainedPageId])) {
+    const report = pageId ? yield* readPageReport(core, pageId, sessionId, startedAt) : null;
+    if (report !== null) return report;
+  }
+  return null;
+});
+
 /** The preference frozen for this exact message. A person's follow-up has no such binding. */
 export const readAutomationTurnPolicy = Effect.fn("Automation.readTurnPolicy")(
   function* (
@@ -65,22 +78,29 @@ export const readAutomationTurnPolicy = Effect.fn("Automation.readTurnPolicy")(
     const heartbeat = messageId.startsWith("automation:heartbeat:");
     if (heartbeat || policy === "every_run") return { policy, heartbeat, report: null };
     // A clock launch and its message share a digest. Event launches use the chat's work Page.
-    const pageId = yield* Effect.gen(function* () {
+    const target = yield* Effect.gen(function* () {
       if (messageId.startsWith("automation:message:")) {
         const run = yield* core.automation.read({
           kind: "run",
           run_id: messageId.replace(/^automation:message:/, "automation:run:"),
         });
-        return run.value.kind === "run" ? run.value.item?.page_id : null;
+        const item = run.value.kind === "run" ? run.value.item : null;
+        return {
+          pageId: item?.page_id ?? null,
+          maintainedPageId: item?.maintained_page_id ?? null,
+        };
       }
       const page = yield* core.workspace.read(
         { kind: "session_work_page", session_id: sessionId },
         undefined,
         null,
       );
-      return page.value.kind === "session_work_page" ? page.value.page_id : null;
+      return {
+        pageId: page.value.kind === "session_work_page" ? (page.value.page_id ?? null) : null,
+        maintainedPageId: null,
+      };
     });
-    const report = yield* readAutomationReport(core, pageId ?? null, sessionId, startedAt);
+    const report = yield* readAutomationReport(core, target, sessionId, startedAt);
     return { policy, heartbeat, report };
   },
   Effect.provideService(CoreApplicationAgent, null),
