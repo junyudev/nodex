@@ -534,6 +534,12 @@ export interface MoveLibraryBlockOperation {
 
 export type LibraryPageRelocationUndoToken = BlockTransferUndoToken;
 
+/** Copies a Page with its content and Properties right after the original, wherever it lives. */
+export interface DuplicateLibraryPageOperation {
+  readonly kind: "duplicate_page";
+  readonly sourcePageId: string;
+}
+
 export interface MoveLibraryPageOperation {
   readonly kind: "move_page";
   readonly pageId: string;
@@ -745,6 +751,7 @@ export type LibraryApplyOperation =
   | MoveLibraryCanvasOperation
   | DuplicateLibraryCanvasOperation
   | DeleteLibraryCanvasOperation
+  | DuplicateLibraryPageOperation
   | MoveLibraryPageOperation
   | UndoLibraryPageRelocationOperation
   | MoveLibraryBlockOperation

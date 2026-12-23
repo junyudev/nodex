@@ -1136,6 +1136,17 @@ export const bindLibraryModuleApply = (value: unknown): LibraryModuleApplyReques
       },
     };
   }
+  if (operation.kind === "duplicate_page") {
+    exactKeys(operation, "libraryModuleApply.operation", ["kind", "sourcePageId"]);
+    return {
+      operationId,
+      storeEpoch,
+      operation: {
+        kind: operation.kind,
+        sourcePageId: string(operation.sourcePageId, "libraryModuleApply.operation.sourcePageId"),
+      },
+    };
+  }
   if (operation.kind === "move_page") {
     exactKeys(operation, "libraryModuleApply.operation", [
       "kind",
@@ -2651,6 +2662,7 @@ const parseApplyReceipt = (value: unknown): LibraryModuleApplyReceipt => {
     "move_canvas",
     "duplicate_canvas",
     "delete_canvas",
+    "duplicate_page",
     "move_page",
     "undo_page_relocation",
     "move_block",

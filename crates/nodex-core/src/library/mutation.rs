@@ -456,7 +456,7 @@ pub(super) fn apply(
                     &request.operation_id,
                     &request_hash,
                     source_page_id,
-                    destination,
+                    destination.as_ref(),
                     &assets_root,
                 ),
                 LibraryIntent::MovePage {
@@ -8316,6 +8316,134 @@ Prefix **bold**suffix.",
     }
 
     #[test]
+    fn a_page_duplicated_without_a_destination_lands_right_after_its_original() {
+        let (_directory, kernel, module) = seeded_library();
+        let apply = |operation_id: &str, intent: LibraryIntent| {
+            module
+                .apply(
+                    &context(),
+                    ModuleApplyRequest {
+                        contract_version: LIBRARY_CONTRACT_VERSION,
+                        operation_id: operation_id.to_owned(),
+                        store_epoch: StoreEpoch("epoch-1".to_owned()),
+                        intent,
+                    },
+                )
+                .expect(operation_id)
+                .committed
+                .value
+        };
+        let create = |title: &str, destination: LibraryPageWriteDestination| {
+            apply(
+                &format!("create:{}", title.replace(' ', "-")),
+                LibraryIntent::CreatePageFromText {
+                    values: Vec::new(),
+                    title_markdown: title.to_owned(),
+                    markdown: "Holder\n\nAfter".to_owned(),
+                    destination,
+                },
+            )
+            .page_create
+            .expect("created Page")
+        };
+        let duplicate = |label: &str, page_id: &str| {
+            apply(
+                &format!("duplicate:{label}"),
+                LibraryIntent::DuplicatePage {
+                    source_page_id: page_id.to_owned(),
+                    destination: None,
+                },
+            )
+            .page_copy
+            .expect("copied Page")
+            .page_id
+        };
+        let ordered = |sql: &'static str, parameter: &str| {
+            let parameter = parameter.to_owned();
+            kernel
+                .readers()
+                .read_default(move |connection| {
+                    Ok(connection
+                        .prepare(sql)?
+                        .query_map([parameter], |row| row.get::<_, String>(0))?
+                        .collect::<rusqlite::Result<Vec<_>>>()?)
+                })
+                .expect("ordered siblings")
+        };
+        let assert_follows = |siblings: &[String], original: &str, copy: &str| {
+            let at = siblings.iter().position(|id| id == original).unwrap();
+            assert_eq!(siblings.get(at + 1).map(String::as_str), Some(copy));
+        };
+        let space_end = || LibraryPageWriteDestination::Library {
+            at: Some(LibraryAgentSiblingAnchor::End),
+        };
+
+        let parent = create("Parent", space_end());
+        create("Next", space_end());
+        let parent_copy = duplicate("root", &parent.page_id);
+        assert_follows(
+            &ordered(
+                "SELECT block_id FROM library_block_placements WHERE library_id = ?1 \
+                 ORDER BY rank_key, block_id",
+                "library-1",
+            ),
+            &parent.page_id,
+            &parent_copy,
+        );
+
+        // A Page nested inside a Block is followed after the top-level Block that holds it.
+        let top_level = "SELECT block_id FROM document_block_index \
+             WHERE document_id = ?1 AND parent_block_id IS NULL ORDER BY ordinal, block_id";
+        let holder = ordered(top_level, &parent.document_id)[0].clone();
+        let nested = "018f0000-0000-7000-8000-0000000000a1";
+        apply(
+            "create:nested",
+            LibraryIntent::CreatePage {
+                page_id: nested.to_owned(),
+                document_id: "018f0000-0000-7000-8000-0000000000a2".to_owned(),
+                title: "Nested".to_owned(),
+                parent: LibraryWriteParent::Page {
+                    page_id: parent.page_id.clone(),
+                    expected_document_generation: parent.document_generation,
+                    expected_document_head_seq: parent.document_head_seq,
+                    before: None,
+                    insertion: Some(LibraryPageInsertion::Append {
+                        parent_block_id: Some(holder.clone()),
+                    }),
+                },
+            },
+        );
+        let nested_copy = duplicate("nested", nested);
+        assert_follows(
+            &ordered(top_level, &parent.document_id),
+            &holder,
+            &nested_copy,
+        );
+
+        module
+            .apply(&context(), create_database_request("create:database"))
+            .expect("create Database");
+        let row = || LibraryPageWriteDestination::DataSource {
+            data_source_id: "018f0000-0000-7000-8000-000000000002".to_owned(),
+            view_id: None,
+            group: None,
+            at: Some(LibraryAgentSiblingAnchor::End),
+        };
+        let member = create("Member", row());
+        create("Next member", row());
+        let member_copy = duplicate("member", &member.page_id);
+        assert_follows(
+            &ordered(
+                "SELECT page_block_id FROM database_view_page_positions WHERE view_id = ?1 \
+                 ORDER BY rank_key, page_block_id",
+                "018f0000-0000-7000-8000-000000000003",
+            ),
+            &member.page_id,
+            &member_copy,
+        );
+    }
+
+    #[test]
     fn semantic_page_duplicate_move_and_guarded_delete_are_atomic_and_replayable() {
         let (_directory, kernel, module) = seeded_library();
         let mut retry_context = context();
@@ -8374,10 +8502,10 @@ Prefix **bold**suffix.",
             store_epoch: StoreEpoch("epoch-1".to_owned()),
             intent: LibraryIntent::DuplicatePage {
                 source_page_id: source.page_id.clone(),
-                destination: LibraryPageWriteDestination::Page {
+                destination: Some(LibraryPageWriteDestination::Page {
                     page_id: parent.page_id.clone(),
                     at: Some(LibraryAgentSiblingAnchor::End),
-                },
+                }),
             },
         };
         let duplicated = module
@@ -8405,12 +8533,12 @@ Prefix **bold**suffix.",
                     store_epoch: StoreEpoch("epoch-1".to_owned()),
                     intent: LibraryIntent::DuplicatePage {
                         source_page_id: source.page_id.clone(),
-                        destination: LibraryPageWriteDestination::DataSource {
+                        destination: Some(LibraryPageWriteDestination::DataSource {
                             data_source_id: "018f0000-0000-7000-8000-000000000002".to_owned(),
                             view_id: Some("018f0000-0000-7000-8000-000000000003".to_owned()),
                             group: None,
                             at: Some(LibraryAgentSiblingAnchor::End),
-                        },
+                        }),
                     },
                 },
             )

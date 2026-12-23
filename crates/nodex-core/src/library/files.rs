@@ -2494,7 +2494,7 @@ mod tests {
             "duplicate-image-page",
             LibraryIntent::DuplicatePage {
                 source_page_id: "page-a".to_owned(),
-                destination: LibraryPageWriteDestination::Library { at: None },
+                destination: Some(LibraryPageWriteDestination::Library { at: None }),
             },
         )
         .committed

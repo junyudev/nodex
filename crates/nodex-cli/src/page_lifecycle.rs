@@ -417,7 +417,7 @@ fn transfer_page(
             let intent = if duplicate {
                 LibraryIntent::DuplicatePage {
                     source_page_id: page_id,
-                    destination,
+                    destination: Some(destination),
                 }
             } else {
                 LibraryIntent::MovePage {

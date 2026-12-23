@@ -36277,12 +36277,19 @@
                 "type": "object",
                 "required": [
                   "source_page_id",
-                  "destination",
                   "kind"
                 ],
                 "properties": {
                   "destination": {
-                    "$ref": "#/components/schemas/LibraryPageWriteDestination"
+                    "oneOf": [
+                      {
+                        "$ref": "#/components/schemas/LibraryPageWriteDestination",
+                        "description": "Where the copy goes; without one it lands right after the original."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "kind": {
                     "type": "string",

@@ -958,9 +958,9 @@ leading side holds the Page and its body tools; its trailing side holds what sit
 beside the Page:
 
 - **Page actions**, the Page icon with a chevron, opens the Page's one menu:
-  `Rename` (focuses the title with its text selected), `Copy` (ID when the Page
-  has a key, title, and content as Markdown), `Download as Markdown`,
-  `Open on right`, `Open in new window`, the `Full width` and
+  `Open on right`, `Open in new window`, `Copy content as Markdown`,
+  `Download as Markdown`, `Copy` (ID when the Page has a key, and title), `Rename`
+  (focuses the title with its text selected), `Duplicate`, the `Full width` and
   `Show Markdown source` view toggles, `Pause work` or `Resume work`,
   `Schedule`, and `Delete` where the Page can be deleted. The menu offers the same Page controls in every Scene. Before the menu, a Page below the top level of
   Space shows where it lives: the Databases and Pages that own it, outermost
@@ -978,6 +978,10 @@ beside the Page:
 - **History** opens the Page's revisions in every Scene, including Space, and stays
   selected while they are open. **Copy link** copies the Page's deeplink and
   confirms in place.
+
+`Duplicate` saves the open Document, then copies the Page right after the original: at the
+Pages top level, inside the same Page, or in the same Data Source with its Property values. The
+copy keeps the title and content. The original stays open, and a confirmation offers `Open`.
 
 In a narrow pane the toolbar gives up labels before controls: `Copy link`
 becomes its icon, and `Text style`, `Image`, and `Table` fold away, leaving

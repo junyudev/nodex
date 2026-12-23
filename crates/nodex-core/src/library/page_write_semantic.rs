@@ -117,7 +117,7 @@ pub(super) fn duplicate_page(
     operation_id: &str,
     request_hash: &str,
     source_page_id: &str,
-    destination: &LibraryPageWriteDestination,
+    destination: Option<&LibraryPageWriteDestination>,
     assets_root: &Path,
 ) -> Result<LibraryApplyOutcome, StoreError> {
     validate_id(source_page_id, "source_page_id")?;
@@ -153,6 +153,14 @@ pub(super) fn duplicate_page(
         )
         .optional()?
         .ok_or_else(|| not_found("Source Page is unavailable"))?;
+    let beside_source;
+    let destination = match destination {
+        Some(destination) => destination,
+        None => {
+            beside_source = destination_after_source(connection, library_id, source_page_id)?;
+            &beside_source
+        }
+    };
     let destination = resolve_destination(
         connection,
         library_id,
@@ -178,6 +186,55 @@ pub(super) fn duplicate_page(
         &destination,
         assets_root,
     )
+}
+
+/// Right after a Page, wherever it lives. A Page nested inside another Page's content is followed
+/// after the top-level Block that holds it.
+fn destination_after_source(
+    connection: &Connection,
+    library_id: &str,
+    source_page_id: &str,
+) -> Result<LibraryPageWriteDestination, StoreError> {
+    let (parent_kind, parent_id) = connection.query_row(
+        "SELECT parent_kind, parent_id FROM pages WHERE block_id = ?1 AND library_id = ?2",
+        params![source_page_id, library_id],
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+    )?;
+    let after = |block_id: String| Some(LibraryAgentSiblingAnchor::After { block_id });
+    Ok(match parent_kind.as_str() {
+        "library" => LibraryPageWriteDestination::Library {
+            at: after(source_page_id.to_owned()),
+        },
+        "page" => {
+            let top_level_block_id = connection
+                .query_row(
+                    "WITH RECURSIVE holder(document_id, block_id, parent_block_id) AS ( \
+                       SELECT entry.document_id, entry.block_id, entry.parent_block_id \
+                       FROM document_block_index entry \
+                       JOIN pages parent ON parent.document_id = entry.document_id \
+                       WHERE entry.block_id = ?1 AND parent.block_id = ?2 \
+                       UNION \
+                       SELECT entry.document_id, entry.block_id, entry.parent_block_id \
+                       FROM holder JOIN document_block_index entry \
+                         ON entry.document_id = holder.document_id \
+                        AND entry.block_id = holder.parent_block_id \
+                     ) SELECT block_id FROM holder WHERE parent_block_id IS NULL",
+                    params![source_page_id, parent_id],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()?;
+            LibraryPageWriteDestination::Page {
+                page_id: parent_id,
+                at: top_level_block_id.and_then(after),
+            }
+        }
+        _ => LibraryPageWriteDestination::DataSource {
+            data_source_id: parent_id,
+            view_id: None,
+            group: None,
+            at: after(source_page_id.to_owned()),
+        },
+    })
 }
 
 #[allow(clippy::too_many_arguments)]

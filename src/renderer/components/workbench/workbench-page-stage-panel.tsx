@@ -43,6 +43,7 @@ import {
   LibraryPageDetailReadError,
 } from "../../lib/library-page-detail-query";
 import { useApplicationPending } from "@/bootstrap/application-surface";
+import { useApplyLibraryOperation } from "@/lib/use-library-navigation";
 import { usePageLinkedChats, type PageChatCommands } from "@/lib/use-page-linked-chats";
 import type { CodexThreadSummary } from "@/lib/types";
 import { usePageChatSendPort, type PageChatSendPortInput } from "./use-page-chat-send-port";
@@ -143,6 +144,7 @@ export function WorkbenchPageSurface({
     onAddToChatComposer: besideChat?.onAddToChatComposer,
   });
   const queryClient = useQueryClient();
+  const { mutation: libraryOperation } = useApplyLibraryOperation();
   const linkedChats = usePageLinkedChats(pageId, { enabled: pageChats !== undefined });
   const detailQueryKey = useMemo(() => queryKeys.library.pageDetail(pageId), [pageId]);
   const detail = useQuery(libraryPageDetailQueryOptions(pageId));
@@ -353,6 +355,30 @@ export function WorkbenchPageSurface({
               )
           : undefined
       }
+      onDuplicate={async () => {
+        const { createdTarget } = await libraryOperation.mutateAsync({
+          kind: "duplicate_page",
+          sourcePageId: pageId,
+        });
+        if (createdTarget?.kind !== "page") return;
+        const copyId = createdTarget.pageId;
+        toast.success(
+          intl.formatMessage({
+            id: "workbench.workbenchPageStagePanel.duplicated",
+            defaultMessage: "Page duplicated",
+          }),
+          {
+            action: {
+              label: intl.formatMessage({
+                id: "workbench.workbenchPageStagePanel.openCopy",
+                defaultMessage: "Open",
+              }),
+              onClick: () =>
+                void onOpenPage(copyId, stagePage.page.title.slice(0, 2_000), openBeside),
+            },
+          },
+        );
+      }}
       onOpenTerminalPanel={execution.executionProjectId ? onOpenTerminalPanel : undefined}
       onOpenCodexThread={onOpenCodexThread}
       onToggleHistoryPanel={

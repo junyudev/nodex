@@ -215,6 +215,7 @@ const libraryCommands = {
   create_page_mention: defineLibraryOperation("create_page_mention"),
   delete_canvas: defineLibraryOperation("delete_canvas"),
   duplicate_canvas: defineLibraryOperation("duplicate_canvas"),
+  duplicate_page: defineLibraryOperation("duplicate_page"),
   move_block: defineLibraryOperation("move_block"),
   move_canvas: defineLibraryOperation("move_canvas"),
   move_page: defineLibraryOperation("move_page"),

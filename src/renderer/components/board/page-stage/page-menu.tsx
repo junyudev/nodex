@@ -13,7 +13,7 @@ import {
   PageMenuCopyTitleIcon,
 } from "@/components/shared/icons";
 import { ChevronDownSm16Icon, CopyLightIcon } from "@/components/shared/icons/file-viewer-icons";
-import { Pencil16Glyph } from "@/components/shared/icons/outline-glyphs";
+import { Clipboard16Glyph, Pencil16Glyph } from "@/components/shared/icons/outline-glyphs";
 import { ArrowRightLightIcon, PageLightIcon } from "@/components/shared/icons/page-chrome-icons";
 import {
   PageFullWidthIcon,
@@ -35,6 +35,8 @@ export interface PageStageMenuActions {
   readonly pageId: string;
   /** Returns the title to move focus into, with its text selected. */
   readonly onRename?: () => HTMLElement | null;
+  /** Copies the Page beside itself. */
+  readonly onDuplicate?: () => void;
   readonly copyActions: readonly PageCopyAction[];
   readonly onCopy: (actionId: PageCopyActionId) => void;
   readonly onDownloadMarkdown?: () => void;
@@ -122,6 +124,19 @@ export function PageStageMenu({
     </ViewerButton>
   );
   if (!actions || disabled) return trigger;
+  const copyItem = (action: PageCopyAction) => (
+    <NodexDropdownItem
+      key={action.id}
+      disabled={action.disabled}
+      leftSlot={<PageCopyActionIcon actionId={action.id} />}
+      onSelect={() => actions.onCopy(action.id)}
+    >
+      {action.label}
+    </NodexDropdownItem>
+  );
+  // The content is what people take elsewhere most, so it stands beside its download.
+  const copyContent = actions.copyActions.filter(({ id }) => id === "copy-markdown");
+  const copyIdentity = actions.copyActions.filter(({ id }) => id !== "copy-markdown");
   return (
     <NodexDropdownMenu
       align="start"
@@ -162,21 +177,7 @@ export function PageStageMenu({
         </NodexDropdownItem>
       ) : null}
       {actions.onOpenOnRight || actions.onOpenInNewWindow ? <NodexDropdownSeparator /> : null}
-      <NodexDropdownFlyoutSubmenuItem
-        label={intl.formatMessage({ id: "board.pageMenu.copy", defaultMessage: "Copy" })}
-        leftSlot={<CopyLightIcon />}
-      >
-        {actions.copyActions.map((action) => (
-          <NodexDropdownItem
-            key={action.id}
-            disabled={action.disabled}
-            leftSlot={<PageCopyActionIcon actionId={action.id} />}
-            onSelect={() => actions.onCopy(action.id)}
-          >
-            {action.label}
-          </NodexDropdownItem>
-        ))}
-      </NodexDropdownFlyoutSubmenuItem>
+      {copyContent.map(copyItem)}
       {actions.onDownloadMarkdown ? (
         <NodexDropdownItem leftSlot={<DownloadIcon />} onSelect={actions.onDownloadMarkdown}>
           {intl.formatMessage({
@@ -185,6 +186,16 @@ export function PageStageMenu({
           })}
         </NodexDropdownItem>
       ) : null}
+      {copyIdentity.length > 1 ? (
+        <NodexDropdownFlyoutSubmenuItem
+          label={intl.formatMessage({ id: "board.pageMenu.copy", defaultMessage: "Copy" })}
+          leftSlot={<Clipboard16Glyph />}
+        >
+          {copyIdentity.map(copyItem)}
+        </NodexDropdownFlyoutSubmenuItem>
+      ) : (
+        copyIdentity.map(copyItem)
+      )}
       <NodexDropdownSeparator />
       {actions.onRename ? (
         <NodexDropdownItem
@@ -194,6 +205,11 @@ export function PageStageMenu({
           }}
         >
           {intl.formatMessage({ id: "board.pageMenu.rename", defaultMessage: "Rename" })}
+        </NodexDropdownItem>
+      ) : null}
+      {actions.onDuplicate ? (
+        <NodexDropdownItem leftSlot={<CopyLightIcon />} onSelect={actions.onDuplicate}>
+          {intl.formatMessage({ id: "board.pageMenu.duplicate", defaultMessage: "Duplicate" })}
         </NodexDropdownItem>
       ) : null}
       <ToggleItem
