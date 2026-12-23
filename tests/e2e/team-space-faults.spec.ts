@@ -145,7 +145,7 @@ test("two Member desktops recover from disconnect and committed response loss, t
               const written = await write;
               if (!("value" in written)) throw written.error;
               requireIpcValue(written.value, "Create Bob’s single Page");
-              const bobCard = bob.page.locator(`[data-board-uuid-v7="${pageId}"]:visible`);
+              const bobCard = bob.page.locator(`[data-database-view-page-id="${pageId}"]:visible`);
               await expect(bobCard).toBeVisible();
               await openBoardPageFromCard({
                 card: bobCard,
@@ -188,7 +188,8 @@ test("two Member desktops recover from disconnect and committed response loss, t
               await expect(
                 alice.page.getByRole("status").filter({ hasText: "Reconnecting" }),
               ).toHaveCount(0);
-              const card = (page: Page) => page.locator(`[data-board-uuid-v7="${pageId}"]:visible`);
+              const card = (page: Page) =>
+                page.locator(`[data-database-view-page-id="${pageId}"]:visible`);
               await expect(card(alice.page)).toHaveCount(1);
               await openBoardPageFromCard({
                 card: card(alice.page),

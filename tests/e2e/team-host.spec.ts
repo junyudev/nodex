@@ -365,9 +365,9 @@ test("a joined desktop starts host work, answers its question and accepts it acr
         await expect(page.locator('[data-inbox-scope="library"]:visible')).toBeVisible();
         await page.getByRole("button", { name: "Open Host Project", exact: true }).click();
         await openProjectBoard(page);
-        const card = page.locator(`[data-board-uuid-v7="${created.page_id}"]:visible`);
-        await expect(card).toBeVisible();
-        await openBoardPageFromCard({ card, page, tabName: "Host runner task" });
+        const listRow = page.locator(`[data-database-view-page-id="${created.page_id}"]:visible`);
+        await expect(listRow).toBeVisible();
+        await openBoardPageFromCard({ card: listRow, page, tabName: "Host runner task" });
         const member = (await readWindowBinding(page)).space.memberId;
         if (!member) throw new Error("Missing joined Member");
         const assign = async (pageId: string) => {
@@ -1168,11 +1168,9 @@ test("a joined desktop starts host work, answers its question and accepts it acr
         await row.getByRole("button", { name: "Accept", exact: true }).click();
         await page.getByRole("button", { name: "Open Host Project", exact: true }).click();
         await openProjectBoard(page);
-        await expect(
-          page
-            .locator('[data-board-column-id="done"]')
-            .locator(`[data-board-uuid-v7="${created.page_id}"]`),
-        ).toBeVisible();
+        await expect(listRow).toBeVisible();
+        await page.getByRole("button", { name: "Collapse Done", exact: true }).click();
+        await expect(listRow).toHaveCount(0);
         await expect
           .poll(
             async () =>

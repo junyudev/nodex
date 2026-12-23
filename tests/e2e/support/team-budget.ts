@@ -70,7 +70,7 @@ export async function proveTwoDesktopBudget(input: {
       await bob.getByRole("button", { name: "Open Host Project", exact: true }).click();
       await openProjectBoard(bob);
       let title = "Budget navigation Page";
-      const card = bob.locator(`[data-board-uuid-v7="${input.pageId}"]:visible`);
+      const card = bob.locator(`[data-database-view-page-id="${input.pageId}"]:visible`);
       await expect(card).toBeVisible();
       await input.answerQuestion();
       await input.alice

@@ -1,6 +1,10 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 
-/** Opens a Board Page through the canonical card action and waits for active navigation. */
+/**
+ * Opens a Page through its Board card or List row and waits for active navigation. A scenario's
+ * Project shows a Board; one a Host creates keeps the List, so find it by
+ * `data-database-view-page-id`, which both share.
+ */
 export async function openBoardPageFromCard(input: {
   readonly card: Locator;
   readonly page: Page;
