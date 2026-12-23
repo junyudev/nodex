@@ -545,7 +545,8 @@ it.effect.each(["cron", "heartbeat"] as const)(
       });
       assert.equal(fixture.admissions[0]?.dispatchId, context.dispatchId);
       if (kind === "cron")
-        assert.deepEqual(fixture.launches[0]?.initialPageIds, ["inbox-message", "runbook"]);
+        // A handed off Page moves to In progress, so the Pages it only follows or maintains stay out.
+        assert.deepEqual(fixture.launches[0]?.initialPageIds, []);
       assert.equal([...fixture.runs.values()][0]?.state, "quiet");
     }).pipe(Effect.provide(fixture.layer));
   },

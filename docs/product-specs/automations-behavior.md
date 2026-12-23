@@ -348,8 +348,8 @@ Each new chat receives the Automation name and ID, previous run time and action 
 Heartbeats continue their existing Session, so heartbeats that share a chat share its context
 and read each other's beats. There is no implicit cross-run
 memory file. A runbook is a live Library Page read at execution time, with its
-title and key; each chat links to it and may update its instructions for later
-runs. A missing or deleted runbook fails visibly until another Page or None is
+title and key; each chat links to it as a reference, which leaves its Status alone, and
+may update its instructions for later runs. A missing or deleted runbook fails visibly until another Page or None is
 selected. Runbook content cannot edit Automation authority.
 
 A quiet run starts read. It appears dimmed in run history and stays out of unread
