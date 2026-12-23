@@ -41,6 +41,10 @@ its turn.
   request for a pull request's head, checks, statuses, reviews and state, with the Source's
   account; a script run for a script. It never depends on Source polling or Triggers, so a missed
   poll, a baseline, a restart or an outage delays a result by one interval instead of losing it.
+- **A result says what ran.** Nothing on a head proves that its CI ran: GitHub starts no
+  `pull_request` workflow while the pull request conflicts, and a review bot can still report
+  success there. So a CI result names what reported, and says when a conflict keeps CI from starting
+  or no workflow ran, instead of turning the absence of failures into a pass.
 - **Honest acceptance.** `wait_for` observes once before committing and refuses a condition
   Nodex cannot observe now, with the reason. A Wait that cannot be watched is never accepted.
 - **Core owns the policy, the Host observes.** Core decides when a result has settled (CI must

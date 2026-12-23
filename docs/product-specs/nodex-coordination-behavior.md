@@ -184,9 +184,10 @@ Managed chats yield their question, approval and terminal notifications to their
 A chat that ends its turn to wait registers a Wait with `wait_for` instead of waiting inside a
 turn. A Wait watches one condition:
 
-- **CI on a pull request**: every check suite that has check runs is completed and every commit
-  status is terminal on the pull request's current head, unchanged for a minute. A new head
-  starts the minute over. No checks and no statuses means CI has not started yet.
+- **CI on a pull request**: every workflow's newest run, every other app's check runs and every
+  commit status are finished on the pull request's current head, unchanged for a minute. A new head
+  starts the minute over. No checks and no statuses means CI has not started yet, unless the pull
+  request conflicts with its base branch, which keeps CI from starting and ends the Wait.
 - **A review**: a review submitted after the Wait began.
 - **A merge**: the pull request is merged or closed.
 - **A time** arrives.
