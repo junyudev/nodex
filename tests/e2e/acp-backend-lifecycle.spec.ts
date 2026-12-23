@@ -13,7 +13,7 @@ import type { AgentRuntimeConversation } from "../../src/shared/agent-runtime-ap
 import type {
   ProjectSession,
   Automation,
-  AutomationInboxItem,
+  AutomationHistoryResponse,
   PageChatWindow,
 } from "../../src/shared/types";
 
@@ -379,14 +379,12 @@ test("ACP clock Automations preserve their instance through new chats, Page-link
       ).toEqual(binding);
       await invoke(page, "automations:run-now", { id: created.item.id });
       const readAutomationRun = async (automationId: string) =>
-        (
-          await invoke<{ items: AutomationInboxItem[] }>(page, "automations:runs:inbox-items")
-        ).items.find((item) => item.automationId === automationId);
+        (await invoke<AutomationHistoryResponse>(page, "automations:history", { automationId }))
+          .items[0]?.runs[0];
       await expect
-        .poll(async () => (await readAutomationRun(created.item.id))?.status, { timeout: 60_000 })
-        .toBe("PENDING_REVIEW");
+        .poll(async () => (await readAutomationRun(created.item.id))?.state, { timeout: 60_000 })
+        .toBe("quiet");
       const run = await readAutomationRun(created.item.id);
-      expect(run?.status).toBe("PENDING_REVIEW");
       if (!run?.sessionId) throw new Error("ACP Cron did not bind its product Session");
       const readSession = () =>
         invoke<AgentRuntimeConversation>(page, "agent-runtime:session:control", {
@@ -418,8 +416,8 @@ test("ACP clock Automations preserve their instance through new chats, Page-link
       expect(heartbeat.item).toMatchObject({ projectId: null, targetSessionId: run.sessionId });
       await invoke(page, "automations:run-now", { id: heartbeat.item.id });
       await expect
-        .poll(async () => (await readAutomationRun(heartbeat.item.id))?.status, { timeout: 60_000 })
-        .toBe("PENDING_REVIEW");
+        .poll(async () => (await readAutomationRun(heartbeat.item.id))?.state, { timeout: 60_000 })
+        .toBe("quiet");
       const continued = await readSession();
       expect(continued.threadId).toBe(first.threadId);
       expect(continued.snapshot.projection.thread.providerInstanceId).toBe(binding.instanceId);
