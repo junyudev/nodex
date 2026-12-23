@@ -976,8 +976,11 @@ inspection and private interfaces are not fallback content routes. Another
 interface requires explicit user direction; computer-use additionally requires
 authorization for the current task and target instance.
 
-The native CLI selects one Profile and, where required, one Project before
-calling Core. It provides bounded context/tree/history reads, canonical Page
+The native CLI selects one Profile before calling Core. Content belongs to the
+Library, so a command that names its resources works in any chat or directory, with or
+without a Project. A Project supplies only the defaults a command leaves out; a command that
+needs one without a Project fails with `PROJECT_REQUIRED` and says what to name instead.
+It provides bounded context/tree/history reads, canonical Page
 content, saved View queries, immutable snapshot search, explicit local drafts,
 semantic Page/Block mutations, lazy Page File relation inventories, independent
 Library File catalogs and exact byte
@@ -987,7 +990,7 @@ Library Files are generic Agent outputs, not Artifacts or a Plan-specific channe
 Agents create Nodex-native plans and notes as ordinary child Pages; exact-format
 images, scripts, PDFs, datasets, and references are independent Library Files.
 An Agent adds a Page path only when the output should appear in that Page's
-organized File list. File writes bind the exact Project, File identity and
+organized File list. File writes bind the exact File identity and
 revision, Store epoch, operation identity, and optional source Turn; Page entry
 writes separately bind the Page manifest revision. Agents
 never receive physical blob paths or read-by-hash access, and executable Files

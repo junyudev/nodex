@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use crate::identity::stable_entity_id as stable_uuid;
 use nodex_core_contracts::workspace::{PROJECT_WORKSPACE_CONTRACT_VERSION, ProjectWorkspaceIntent};
 use nodex_core_contracts::{ModuleApplyRequest, StoreEpoch};
@@ -7,9 +5,10 @@ use nodex_core_protocol::ResponseEnvelope;
 use nodex_core_protocol::client::CoreClient;
 
 use crate::cli::InboxSendArgs;
+use crate::content_context::{ProjectSelector, named_project};
 use crate::error::{CliError, CliErrorCode};
 use crate::page_mutation::read_content_input;
-use crate::runtime::{CommandOutput, map_client_error, map_core_error, selected_project};
+use crate::runtime::{CommandOutput, map_client_error, map_core_error};
 
 const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 
@@ -26,8 +25,7 @@ pub(crate) struct InboxSendResult {
 /// waits in the Library Inbox, labeled as coming from the command line.
 pub(crate) fn send(
     client: &CoreClient,
-    explicit_project: Option<&str>,
-    cwd: &Path,
+    projects: &ProjectSelector,
     arguments: InboxSendArgs,
 ) -> Result<CommandOutput, CliError> {
     let text = match arguments.text {
@@ -46,13 +44,9 @@ pub(crate) fn send(
             format!("Inbox message exceeds {MAX_MESSAGE_BYTES} bytes"),
         ));
     }
-    let project = match selected_project(client, explicit_project, cwd) {
-        Ok(project) => Some(project.id),
-        Err(error) if explicit_project.is_none() && error.code == CliErrorCode::ProjectNotFound => {
-            None
-        }
-        Err(error) => return Err(error),
-    };
+    let project = projects
+        .resolve(client)?
+        .map(|resolved| resolved.project.id);
     let operation_id = crate::retry_key::admit(
         client,
         project.as_deref(),
@@ -122,8 +116,7 @@ pub(crate) struct InboxListResult {
 
 pub(crate) fn list(
     client: &CoreClient,
-    explicit_project: Option<&str>,
-    cwd: &Path,
+    projects: &ProjectSelector,
     arguments: crate::cli::InboxListArgs,
 ) -> Result<CommandOutput, CliError> {
     use nodex_core_contracts::collection::CollectionWindowRequest;
@@ -132,9 +125,9 @@ pub(crate) fn list(
     };
     use nodex_core_contracts::workspace::{ProjectWorkspaceRead, ProjectWorkspaceReadValue};
 
-    let scope = match (explicit_project, arguments.library) {
+    let scope = match (projects.flag(), arguments.library) {
         (Some(project), false) => Scope::Project {
-            project_id: selected_project(client, Some(project), cwd)?.id,
+            project_id: named_project(client, project)?.id,
         },
         (None, true) => Scope::Library,
         (None, false) => Scope::All,

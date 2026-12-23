@@ -1,12 +1,11 @@
-use std::path::Path;
-
 use clap::{Args, Subcommand};
 use nodex_core_contracts::collection::CollectionWindowRequest;
 use nodex_core_contracts::database::{DatabaseRead, DatabaseReadValue};
 use nodex_core_protocol::client::CoreClient;
 
+use crate::content_context::{ContentContext, ProjectSelector};
 use crate::error::{CliError, CliErrorCode};
-use crate::runtime::{CommandOutput, selected_project, unwrap_database};
+use crate::runtime::{CommandOutput, unwrap_database};
 
 #[derive(Clone, Debug, PartialEq, Args)]
 pub struct WindowArgs {
@@ -33,15 +32,14 @@ pub(crate) fn prepare(args: &mut DataSourceArgs) -> Result<(), CliError> {
 }
 pub(crate) fn execute(
     client: &CoreClient,
-    explicit_project: Option<&str>,
+    projects: &ProjectSelector,
     database: Option<&str>,
-    cwd: &Path,
     args: DataSourceArgs,
 ) -> Result<CommandOutput, CliError> {
-    let project = selected_database_project(client, explicit_project, database, cwd)?;
+    let context = projects.context(client)?.with_database(client, database)?;
     let DataSourceCommand::Configure(arguments) = args.command;
-    let source_id = resolve_optional_source(client, &project, arguments.data_source.as_deref())?;
-    crate::config_script::execute(client, &project.id, source_id, arguments)
+    let source_id = resolve_optional_source(client, &context, arguments.data_source.as_deref())?;
+    crate::config_script::execute(client, context.project_id(), source_id, arguments)
 }
 
 pub(crate) fn stable_id(value: &str) -> Result<String, CliError> {
@@ -149,15 +147,9 @@ pub(crate) fn enforce_selector_budget(count: usize) -> Result<(), CliError> {
 
 pub(crate) fn resolve_database(
     client: &CoreClient,
-    project: Option<&nodex_core_contracts::workspace::ProjectWorkspaceProject>,
-    selector: Option<&str>,
+    project_id: Option<&str>,
+    selector: &str,
 ) -> Result<String, CliError> {
-    let Some(selector) = selector else {
-        return project
-            .map(|project| project.database_id.clone())
-            .ok_or_else(|| CliError::new(CliErrorCode::InvalidInput, "A default Database requires a selected Project; pass an explicit Database identity"));
-    };
-    let project_id = project.map(|project| project.id.as_str());
     if let Some(id) = read_identity(
         client,
         project_id,
@@ -179,12 +171,12 @@ pub(crate) fn resolve_database(
 
 pub(crate) fn resolve_source(
     client: &CoreClient,
-    project: &nodex_core_contracts::workspace::ProjectWorkspaceProject,
+    context: &ContentContext,
     selector: &str,
 ) -> Result<String, CliError> {
     if let Some(id) = read_identity(
         client,
-        Some(&project.id),
+        context.project_id(),
         selector,
         DatabaseRead::DataSource {
             data_source_id: stable_id(selector)?,
@@ -192,34 +184,35 @@ pub(crate) fn resolve_source(
     )? {
         return Ok(id);
     }
+    let database_id = context.default_database(
+        "Data Source names are looked up there; pass a Data Source ID, --database or --project.",
+    )?;
     let mut candidates = Vec::new();
-    for database_id in [project.database_id.clone()] {
-        let mut after = None;
-        loop {
-            let snapshot = unwrap_database(client.database_read(
-                Some(&project.id),
-                DatabaseRead::DataSourceWindow {
-                    database_id: database_id.clone(),
-                    window: CollectionWindowRequest {
-                        after,
-                        first: Some(200),
-                    },
+    let mut after = None;
+    loop {
+        let snapshot = unwrap_database(client.database_read(
+            context.project_id(),
+            DatabaseRead::DataSourceWindow {
+                database_id: database_id.to_owned(),
+                window: CollectionWindowRequest {
+                    after,
+                    first: Some(200),
                 },
-            ))?;
-            let DatabaseReadValue::DataSourceWindow { data_sources } = snapshot.value else {
-                return Err(internal("unexpected Data Source catalog"));
-            };
-            candidates.extend(
-                data_sources
-                    .items
-                    .into_iter()
-                    .map(|item| (item.data_source_id, item.name)),
-            );
-            enforce_selector_budget(candidates.len())?;
-            after = data_sources.next_cursor;
-            if after.is_none() {
-                break;
-            }
+            },
+        ))?;
+        let DatabaseReadValue::DataSourceWindow { data_sources } = snapshot.value else {
+            return Err(internal("unexpected Data Source catalog"));
+        };
+        candidates.extend(
+            data_sources
+                .items
+                .into_iter()
+                .map(|item| (item.data_source_id, item.name)),
+        );
+        enforce_selector_budget(candidates.len())?;
+        after = data_sources.next_cursor;
+        if after.is_none() {
+            break;
         }
     }
     select_identity(selector, "Data Source", candidates)
@@ -227,16 +220,18 @@ pub(crate) fn resolve_source(
 
 pub(crate) fn resolve_optional_source(
     client: &CoreClient,
-    project: &nodex_core_contracts::workspace::ProjectWorkspaceProject,
+    context: &ContentContext,
     selector: Option<&str>,
 ) -> Result<String, CliError> {
     if let Some(selector) = selector {
-        return resolve_source(client, project, selector);
+        return resolve_source(client, context, selector);
     }
+    let database_id =
+        context.default_database("Pass a Data Source ID, --database or --project.")?;
     let snapshot = unwrap_database(client.database_read(
-        Some(&project.id),
+        context.project_id(),
         DatabaseRead::DataSourceWindow {
-            database_id: project.database_id.clone(),
+            database_id: database_id.to_owned(),
             window: CollectionWindowRequest {
                 after: None,
                 first: Some(200),
@@ -247,7 +242,7 @@ pub(crate) fn resolve_optional_source(
         return Err(internal("unexpected Data Source catalog"));
     };
     select_default_source(
-        &project.database_id,
+        database_id,
         data_sources
             .items
             .into_iter()
@@ -275,7 +270,7 @@ pub(crate) fn select_default_source(
         .take(8)
         .map(|(id, name)| serde_json::json!({"id": id, "name": name}))
         .collect();
-    Err(CliError::new(code, "Specify a Data Source; the Project's default Database does not have exactly one active Data Source. Query `data_sources` with `nodex sql query`.").with_details(serde_json::json!({"argument":"data_source", "scope": database_id, "candidates": candidates, "hint":"Pass a Data Source ID or unique name"})))
+    Err(CliError::new(code, "Specify a Data Source; this Database does not have exactly one active Data Source. Query `data_sources` with `nodex sql query`.").with_details(serde_json::json!({"argument":"data_source", "scope": database_id, "candidates": candidates, "hint":"Pass a Data Source ID or unique name"})))
 }
 
 /// Probe identities directly before bounded name discovery; a name can resolve to a missing or retired identity.
@@ -316,34 +311,6 @@ fn uuid_identity(value: &str) -> bool {
             }
             byte.is_ascii_hexdigit()
         })
-}
-
-/// Select the collection Database without changing the Project routing coordinate.
-pub(crate) fn selected_database_project(
-    client: &CoreClient,
-    explicit_project: Option<&str>,
-    database: Option<&str>,
-    cwd: &Path,
-) -> Result<nodex_core_contracts::workspace::ProjectWorkspaceProject, CliError> {
-    let mut project = selected_project(client, explicit_project, cwd)?;
-    let Some(database) = database else {
-        return Ok(project);
-    };
-    let database_id = resolve_database(client, Some(&project), Some(database))?;
-    let snapshot = unwrap_database(client.database_read(
-        Some(&project.id),
-        DatabaseRead::Database {
-            target: nodex_core_contracts::database::DatabaseIdentityTarget::Database {
-                database_id,
-            },
-        },
-    ))?;
-    let DatabaseReadValue::Database { value } = snapshot.value else {
-        return Err(internal("unexpected Database descriptor"));
-    };
-    project.database_id = value.database.database_id;
-    project.default_database_view_id = value.database.default_view_id;
-    Ok(project)
 }
 
 #[cfg(test)]

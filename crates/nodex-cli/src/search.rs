@@ -1,6 +1,7 @@
+use crate::content_context::ProjectSelector;
 use crate::deeplink::page_url;
 use crate::error::{CliError, CliErrorCode};
-use crate::runtime::{CommandOutput, selected_project, unwrap_library};
+use crate::runtime::{CommandOutput, unwrap_library};
 use clap::Args;
 use nodex_core_contracts::library::{
     LibraryPageSearchMatch, LibraryPageSearchTextPart, LibraryProjectPageSearchHit, LibraryRead,
@@ -8,7 +9,6 @@ use nodex_core_contracts::library::{
 };
 use nodex_core_protocol::client::CoreClient;
 use serde::Serialize;
-use std::path::Path;
 use utoipa::ToSchema;
 
 #[derive(Clone, Debug, PartialEq, Args)]
@@ -117,22 +117,19 @@ impl TryFrom<LibraryProjectPageSearchHit> for SearchHit {
 
 pub(crate) fn execute(
     client: &CoreClient,
-    explicit_project: Option<&str>,
-    cwd: &Path,
+    projects: &ProjectSelector,
     args: SearchArgs,
 ) -> Result<CommandOutput, CliError> {
-    let project = explicit_project
-        .map(|_| selected_project(client, explicit_project, cwd))
-        .transpose()?;
+    let project = projects.declared(client)?;
     let snapshot = unwrap_library(client.library_read(
-        project.as_ref().map(|project| project.id.as_str()),
+        project.as_deref(),
         LibraryRead::ProjectPageSearch {
             project_filter_ids: None,
             query: args.query,
             instant: false,
             exclude_page_ids: Vec::new(),
             data_source_ids: None,
-            preferred_project_id: project.as_ref().map(|project| project.id.clone()),
+            preferred_project_id: project.clone(),
             recent_page_ids: Vec::new(),
             limit: args.limit,
         },

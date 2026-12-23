@@ -1,8 +1,9 @@
 use crate::cli::MutationArgs;
+use crate::content_context::ProjectSelector;
 use crate::deeplink::LinkedPage;
 use crate::error::{CliError, CliErrorCode};
 use crate::input::read_json;
-use crate::runtime::{CommandOutput, map_client_error, map_core_error, selected_project};
+use crate::runtime::{CommandOutput, map_client_error, map_core_error};
 use clap::Args;
 use nodex_core_contracts::library::{
     LibraryAgentCreatePageDraft, LibraryAgentCreatePagesRequest, LibraryAgentPageDestination,
@@ -11,7 +12,7 @@ use nodex_core_contracts::library::{
 use nodex_core_contracts::{LIBRARY_CONTRACT_VERSION, ModuleApplyRequest, StoreEpoch};
 use nodex_core_protocol::{ResponseEnvelope, client::CoreClient};
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 #[derive(Clone, Debug, PartialEq, Args)]
 pub struct PageCreateBatchArgs {
@@ -67,15 +68,14 @@ pub(crate) fn prepare(args: &mut PageCreateBatchArgs) -> Result<(), CliError> {
 }
 pub(crate) fn execute(
     client: &CoreClient,
-    explicit_project: Option<&str>,
-    cwd: &Path,
+    projects: &ProjectSelector,
     args: PageCreateBatchArgs,
 ) -> Result<CommandOutput, CliError> {
     crate::page_mutation::validate_return_fields(&args.mutation.r#return)?;
     let input = args.prepared.ok_or_else(|| {
         CliError::new(CliErrorCode::Internal, "Page batch input was not prepared")
     })?;
-    let project = selected_project(client, explicit_project, cwd)?;
+    let context = projects.context(client)?;
     let request = LibraryAgentCreatePagesRequest {
         destination: input.destination,
         pages: input
@@ -94,12 +94,12 @@ pub(crate) fn execute(
     };
     let response = client
         .library_apply(
-            Some(&project.id),
+            context.project_id(),
             ModuleApplyRequest {
                 contract_version: LIBRARY_CONTRACT_VERSION,
                 operation_id: crate::retry_key::admit(
                     client,
-                    Some(&project.id),
+                    context.project_id(),
                     "page create-batch",
                     args.mutation.idempotency_key.as_deref(),
                     &request,

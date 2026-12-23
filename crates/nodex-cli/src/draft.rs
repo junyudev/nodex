@@ -21,10 +21,10 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use similar::{Algorithm, DiffTag, TextDiff};
 
+use crate::content_context::{ProjectSelector, named_project};
 use crate::error::{CliError, CliErrorCode};
 use crate::runtime::{
-    CommandOutput, map_client_error, map_core_error, resolve_page_selector, selected_project,
-    unwrap_library,
+    CommandOutput, map_client_error, map_core_error, resolve_page_selector, unwrap_library,
 };
 
 const DRAFT_SCHEMA_VERSION: u32 = 2;
@@ -55,7 +55,7 @@ pub(crate) struct DraftWorkspaceResult {
     #[schema(value_type = String)]
     directory: PathBuf,
     page_id: String,
-    project_id: String,
+    project_id: Option<String>,
     page_files: nodex_core_contracts::library::LibraryPageFileInventory,
     files: Vec<&'static str>,
 }
@@ -139,7 +139,8 @@ struct DraftManifest {
     metadata_projection_version: u32,
     draft_id: String,
     profile_id: String,
-    project_id: String,
+    /// Routes every apply the same way, so a retry from another shell stays the same request.
+    project_id: Option<String>,
     page_id: String,
     store_epoch: String,
     created_at: String,
@@ -259,14 +260,13 @@ struct CompiledPatch {
 
 pub(crate) fn create(
     client: &CoreClient,
-    explicit_project: Option<&str>,
-    cwd: &Path,
+    projects: &ProjectSelector,
     page_selector: &str,
     output: &Path,
 ) -> Result<CommandOutput, CliError> {
-    let project = selected_project(client, explicit_project, cwd)?;
-    let page_id = resolve_page_selector(client, &project.id, page_selector)?;
-    let projection = read_projection(client, &project.id, &page_id)?;
+    let context = projects.context(client)?;
+    let page_id = resolve_page_selector(client, context.project_id(), page_selector)?;
+    let projection = read_projection(client, context.project_id(), &page_id)?;
     if projection.version != DRAFT_SCHEMA_VERSION
         || projection.metadata_projection_version != METADATA_PROJECTION_VERSION
     {
@@ -315,7 +315,7 @@ pub(crate) fn create(
             metadata_projection_version: METADATA_PROJECTION_VERSION,
             draft_id: draft_id.clone(),
             profile_id: client.handshake.generation.profile_id.clone(),
-            project_id: project.id.clone(),
+            project_id: context.project_id().map(str::to_owned),
             page_id: page_id.clone(),
             store_epoch: projection.store_epoch.clone(),
             created_at: Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
@@ -429,12 +429,11 @@ pub(crate) fn diff(directory: &Path) -> Result<CommandOutput, CliError> {
 
 pub(crate) fn apply(
     client: &CoreClient,
-    explicit_project: Option<&str>,
-    cwd: &Path,
+    projects: &ProjectSelector,
     directory: &Path,
 ) -> Result<CommandOutput, CliError> {
     let loaded = load_draft(directory)?;
-    validate_manifest_client(client, explicit_project, cwd, &loaded.layout.manifest)?;
+    validate_manifest_client(client, projects, &loaded.layout.manifest)?;
     let metadata_change =
         crate::meta_yaml::compare_draft_metadata(&loaded.base_metadata, &loaded.work_metadata)?;
     let accepted_title =
@@ -444,7 +443,7 @@ pub(crate) fn apply(
     let admit = || {
         crate::retry_key::admit(
             client,
-            Some(&loaded.layout.manifest.project_id),
+            loaded.layout.manifest.project_id.as_deref(),
             "draft apply",
             Some(&key),
             &key,
@@ -458,7 +457,7 @@ pub(crate) fn apply(
         validate_apply_binding(state, &admit()?)?;
         let current = read_projection(
             client,
-            &loaded.layout.manifest.project_id,
+            loaded.layout.manifest.project_id.as_deref(),
             &loaded.layout.manifest.page_id,
         )?;
         if current.document_id != state.document_id
@@ -486,7 +485,7 @@ pub(crate) fn apply(
 
     let current = read_projection(
         client,
-        &loaded.layout.manifest.project_id,
+        loaded.layout.manifest.project_id.as_deref(),
         &loaded.layout.manifest.page_id,
     )?;
     if current.document_id != loaded.layout.identity.document_id
@@ -574,11 +573,11 @@ pub(crate) fn discard(directory: &Path) -> Result<CommandOutput, CliError> {
 
 fn read_projection(
     client: &CoreClient,
-    project_id: &str,
+    project_id: Option<&str>,
     page_id: &str,
 ) -> Result<LibraryPageDraftProjection, CliError> {
     let snapshot = unwrap_library(client.library_read(
-        Some(project_id),
+        project_id,
         LibraryRead::PageDraftProjection {
             page_id: page_id.to_owned(),
         },
@@ -591,8 +590,7 @@ fn read_projection(
 
 fn validate_manifest_client(
     client: &CoreClient,
-    explicit_project: Option<&str>,
-    cwd: &Path,
+    projects: &ProjectSelector,
     manifest: &DraftManifest,
 ) -> Result<(), CliError> {
     if client.handshake.generation.profile_id != manifest.profile_id {
@@ -605,11 +603,11 @@ fn validate_manifest_client(
             "draft belongs to an earlier Core store generation",
         ));
     }
-    let selector = explicit_project.unwrap_or(&manifest.project_id);
-    let project = selected_project(client, Some(selector), cwd)?;
-    if project.id != manifest.project_id {
+    if let Some(selector) = projects.flag()
+        && Some(named_project(client, selector)?.id) != manifest.project_id
+    {
         return Err(draft_conflict(
-            "draft Project does not match the selected Project",
+            "draft Project does not match the Project selected with --project",
         ));
     }
     Ok(())
@@ -622,7 +620,7 @@ fn submit_apply_state(
 ) -> Result<CommandOutput, CliError> {
     let response = client
         .document_apply(
-            Some(&loaded.layout.manifest.project_id),
+            loaded.layout.manifest.project_id.as_deref(),
             document_apply_request(&loaded.layout.manifest, &state),
         )
         .map_err(map_client_error)?;
@@ -1081,7 +1079,7 @@ fn validate_manifest(manifest: &DraftManifest, root: &Path) -> Result<(), CliErr
         || manifest.paths != DraftPaths::default()
         || !valid_uuid_v4(&manifest.draft_id)
         || !valid_identity(&manifest.profile_id)
-        || !valid_identity(&manifest.project_id)
+        || !manifest.project_id.as_deref().is_none_or(valid_identity)
         || !valid_identity(&manifest.page_id)
         || !valid_identity(&manifest.store_epoch)
         || !valid_hash(&manifest.base_meta_sha256)
@@ -2002,7 +2000,7 @@ mod tests {
             metadata_projection_version: 2,
             draft_id: "11111111-1111-4111-8111-111111111111".to_owned(),
             profile_id: "profile-1".to_owned(),
-            project_id: "project-1".to_owned(),
+            project_id: Some("project-1".to_owned()),
             page_id: "page-1".to_owned(),
             store_epoch: "epoch-1".to_owned(),
             created_at: "2026-07-21T00:00:00.000Z".to_owned(),

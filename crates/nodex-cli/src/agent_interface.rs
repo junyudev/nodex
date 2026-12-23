@@ -721,7 +721,7 @@ const COMMANDS: &[CommandMetadata] = &[
         capability: "context",
         effect: CommandEffect::Read,
         validators: &[],
-        result: "selected_profile_project_context",
+        result: "selected_context",
         errors: READ_ERRORS,
         example: "nodex --json context",
         example_argv: &["--json", "context"],
@@ -733,8 +733,8 @@ const COMMANDS: &[CommandMetadata] = &[
         validators: &[],
         result: "page_tree",
         errors: READ_ERRORS,
-        example: "nodex --json tree database",
-        example_argv: &["--json", "tree", "database"],
+        example: "nodex --json tree page-id",
+        example_argv: &["--json", "tree", "page-id"],
     },
     CommandMetadata {
         path: &["page", "show"],
@@ -791,14 +791,16 @@ const COMMANDS: &[CommandMetadata] = &[
         validators: &[],
         result: "ripgrep_matches_over_snapshot",
         errors: &[
+            "PROJECT_NOT_FOUND",
+            "PROJECT_AMBIGUOUS",
             "PROFILE_MISMATCH",
             "SCOPE_NOT_FOUND",
             "MATERIALIZATION_STALE",
             "SNAPSHOT_EXPIRED",
             "RG_ARGUMENT_UNSUPPORTED",
         ],
-        example: "nodex --json rg --fixed-strings Planning database",
-        example_argv: &["--json", "rg", "--fixed-strings", "Planning", "database"],
+        example: "nodex --json rg --fixed-strings Planning page-id",
+        example_argv: &["--json", "rg", "--fixed-strings", "Planning", "page-id"],
     },
     CommandMetadata {
         path: &["open", "page"],
@@ -827,6 +829,7 @@ const COMMANDS: &[CommandMetadata] = &[
         validators: &["profile_identity", "cursor"],
         result: "inbox_window",
         errors: &[
+            "PROJECT_NOT_FOUND",
             "PROJECT_AMBIGUOUS",
             "PROFILE_MISMATCH",
             "INVALID_INPUT",
@@ -875,6 +878,7 @@ const COMMANDS: &[CommandMetadata] = &[
         validators: IDEMPOTENCY_VALIDATOR,
         result: "inbox_send_receipt",
         errors: &[
+            "PROJECT_NOT_FOUND",
             "PROJECT_AMBIGUOUS",
             "PROFILE_MISMATCH",
             "INVALID_INPUT",
@@ -2119,6 +2123,9 @@ fn command_semantics(path: &[&str]) -> Vec<&'static str> {
         ["ls"] => vec![
             "List direct children only; continuation identifies additional children, not deeper descendants.",
         ],
+        ["tree"] => vec![
+            "The Library lists its top level only. Text output marks a resource that has more below it with an ellipsis; name that resource to see its hierarchy.",
+        ],
         ["data-source", "configure"] => vec![
             "Read data_sources.schema_revision before editing; put that value in if_schema_revision. The examples use revision 1 and placeholder IDs: replace them with your observations.",
             "A script contains 1–100 operations and commits atomically. add_property extends the schema; create_view adds a saved View. Unmentioned definitions and Views remain unchanged.",
@@ -2181,9 +2188,10 @@ fn command_semantics(path: &[&str]) -> Vec<&'static str> {
 
 fn result_revision(path: &[&str]) -> u32 {
     match path {
-        ["context"] | ["sql", _] | ["backup", "create"] => 2,
+        ["context" | "ls" | "tree"] => 3,
+        ["sql", _] | ["backup", "create"] => 2,
         ["page", "file", "read"] | ["page", "properties", "prepare-batch"] => 2,
-        ["ls" | "tree" | "sed" | "patch"] | ["block", _] | ["draft", "apply"] => 2,
+        ["sed" | "patch"] | ["block", _] | ["draft", "create" | "apply"] => 2,
         ["page", "show" | "insert" | "replace" | "rename"] => 2,
         ["read" | "search"] | ["page", "properties", "set" | "apply"] => 3,
         ["page", "create" | "create-batch" | "move" | "duplicate"] => 3,
@@ -2210,6 +2218,9 @@ fn machine_help_for(
     use crate::cli::HelpSchema;
     let (arguments, argument_groups, usage) = arguments::describe(metadata.path);
     let mut errors = metadata.errors.to_vec();
+    if can_need_project(metadata.path) {
+        errors.push("PROJECT_REQUIRED");
+    }
     if metadata.validators.contains(&"idempotency_key") {
         for code in ["IDEMPOTENCY_KEY_REUSED", "IDEMPOTENCY_WINDOW_EXPIRED"] {
             if !errors.contains(&code) {
@@ -2346,7 +2357,7 @@ fn group_semantics(path: &[&str]) -> Vec<&'static str> {
     match path {
         [] => RECOMMENDED_ROUTES.iter().copied().chain([
             "Read or attach a Page File: nodex page file --help. Manage shared Library Files: nodex file --help.",
-            "Use known commands directly. Read nodex context when the current Project is unknown; --project selects a different routing context.",
+            "Use known commands directly. A command that names its Pages, Databases or Files needs no Project. --project only supplies what a command leaves out, and PROJECT_REQUIRED says what to name instead.",
             "Read nodex COMMAND --help for usage and examples, --json COMMAND --help for a structured guide, and COMMAND --help-schema input for JSON payload shapes.",
             "Browser and desktop control are not CLI commands. In a Nodex chat, use the `js` tool on the `node_repl` MCP server and read the Browser skill.",
         ]).collect(),
@@ -2473,21 +2484,53 @@ fn schema_selection(arguments: &[OsString]) -> Result<Option<crate::cli::HelpSch
     Ok(selection)
 }
 
+/// Commands that can fall back on the selected Project's Database, and fail without one.
+fn can_need_project(path: &[&str]) -> bool {
+    matches!(
+        path,
+        ["context" | "ls" | "tree" | "rg"]
+            | ["open", "view"]
+            | ["data-source", "configure"]
+            | ["page", "create" | "prepare" | "move" | "duplicate"]
+    )
+}
+
+/// What a command acts on when its arguments leave that open.
 fn default_scope(path: &[&str]) -> &'static str {
     match path {
         ["sql", _] => {
             "The current Profile Library's resources. Source wide tables require --bind; --database only hints schema discovery."
         }
         ["data-source", "configure"] => {
-            "The unique active Data Source in the selected Database when omitted; multiple candidates require an explicit selector."
+            "A Data Source ID needs no Project. Names and an omitted selector use --database, or the selected Project's Database; several active Data Sources require an explicit selector."
         }
+        ["context"] => "The selected Project, or the Library when there is none.",
+        ["search"] => "The whole Library. A selected Project ranks its own Pages first.",
+        ["tree"] => {
+            "The selected Project's Database, or the Library's top level when there is no Project."
+        }
+        ["rg"] => {
+            "The selected Project's Database. Without a Project, name a Page, Database or Data Source."
+        }
+        ["ls"] | ["page", "create" | "prepare" | "move" | "duplicate"] => {
+            "The resources you name; no Project needed. The word database means the selected Project's Database."
+        }
+        ["open", "view"] => {
+            "A View ID needs no Project. A View name is looked up in the selected Project's Database."
+        }
+        ["inbox", "send"] => {
+            "The selected Project's Follow-ups, or the Library's when there is no Project."
+        }
+        ["inbox", "list"] => "Every Inbox, unless --project or --library narrows it.",
         [
-            "capabilities" | "docs" | "skills" | "setup" | "service" | "profile",
+            "automations" | "sources" | "members" | "space" | "import" | "backup" | "doctor",
             ..,
-        ] => "Local command; no Project context required.",
-        _ => {
-            "Uses --project when given, otherwise the Project matching the working directory. Resource selectors accept bare IDs."
-        }
+        ] => "The connected Profile; no Project needed.",
+        [
+            "capabilities" | "docs" | "skills" | "setup" | "service" | "profile" | "serve",
+            ..,
+        ] => "Local command; no Project needed.",
+        _ => "The resources you name; no Project needed. Selectors accept bare IDs.",
     }
 }
 

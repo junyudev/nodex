@@ -1,8 +1,7 @@
 use crate::{
+    content_context::named_project,
     error::{CliError, CliErrorCode},
-    runtime::{
-        CommandOutput, map_client_error, map_core_error, resolve_page_selector, selected_project,
-    },
+    runtime::{CommandOutput, map_client_error, map_core_error, resolve_page_selector},
 };
 use clap::{Args, Subcommand};
 use nodex_core_contracts::{
@@ -30,7 +29,7 @@ pub enum WorkCommand {
 #[derive(Clone, Debug, PartialEq, Args)]
 #[command(group(clap::ArgGroup::new("scope").required(true).args(["page","project","space"])))]
 pub struct WorkScopeArgs {
-    /// Pause or resume one Page selected in the current Project.
+    /// Pause or resume one Page.
     #[arg(long, group = "scope")]
     pub page: Option<String>,
     /// Pause or resume all work in this Project.
@@ -50,12 +49,7 @@ pub(crate) struct WorkHoldChange {
     pub operation_id: String,
     pub duplicate: bool,
 }
-pub(crate) fn execute(
-    client: &CoreClient,
-    args: WorkArgs,
-    project: Option<&str>,
-    cwd: &std::path::Path,
-) -> Result<CommandOutput, CliError> {
+pub(crate) fn execute(client: &CoreClient, args: WorkArgs) -> Result<CommandOutput, CliError> {
     if matches!(args.command, WorkCommand::Holds) {
         let mut holds = Vec::new();
         let mut after_key = None;
@@ -95,17 +89,22 @@ pub(crate) fn execute(
         WorkCommand::Pause(args) | WorkCommand::Resume(args) => args,
         _ => unreachable!(),
     };
+    // The global --project also fills `arguments.project`, so it decides only when nothing else does.
     let scope = if arguments.space {
         ExecutionHoldScope::Space
     } else if let Some(page) = arguments.page {
-        let selected = selected_project(client, project, cwd)?;
         ExecutionHoldScope::Page {
-            page_id: resolve_page_selector(client, &selected.id, &page)?,
+            page_id: resolve_page_selector(client, None, &page)?,
+        }
+    } else if let Some(project) = arguments.project {
+        ExecutionHoldScope::Project {
+            project_id: named_project(client, &project)?.id,
         }
     } else {
-        ExecutionHoldScope::Project {
-            project_id: selected_project(client, arguments.project.as_deref(), cwd)?.id,
-        }
+        return Err(CliError::new(
+            CliErrorCode::InvalidInput,
+            "Name a scope with --page, --project or --space",
+        ));
     };
     let response = client
         .workspace_apply(

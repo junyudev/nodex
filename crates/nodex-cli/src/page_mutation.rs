@@ -22,12 +22,12 @@ use crate::cli::{
     BlockDeleteArgs, BlockInsertArgs, BlockMoveArgs, BlockUpdateArgs, PageInsertArgs,
     PageRenameArgs, PageReplaceArgs, PatchArgs,
 };
+use crate::content_context::ProjectSelector;
 use crate::deeplink::page_url;
 use crate::error::{CliError, CliErrorCode};
 use crate::patch::PatchDocument;
 use crate::runtime::{
-    CommandOutput, map_client_error, map_core_error, resolve_page_selector, selected_project,
-    unwrap_library,
+    CommandOutput, map_client_error, map_core_error, resolve_page_selector, unwrap_library,
 };
 
 pub(crate) const MAX_BODY_INPUT_BYTES: usize = nodex_core_protocol::MAX_DOCUMENT_JSON_STRING_BYTES;
@@ -37,8 +37,7 @@ const MAX_HEAD_REBASE_ATTEMPTS: usize = 3;
 
 pub(crate) fn patch_page(
     client: &CoreClient,
-    explicit_project: Option<&str>,
-    cwd: &Path,
+    projects: &ProjectSelector,
     arguments: PatchArgs,
 ) -> Result<CommandOutput, CliError> {
     validate_return_fields(&arguments.r#return)?;
@@ -51,8 +50,7 @@ pub(crate) fn patch_page(
     let page_selector = patch.page_id.clone();
     apply_selected_semantic_write(
         client,
-        explicit_project,
-        cwd,
+        projects,
         &page_selector,
         arguments.idempotency_key.as_deref(),
         SemanticWrite::Patch(patch),
@@ -62,16 +60,14 @@ pub(crate) fn patch_page(
 
 pub(crate) fn replace_page(
     client: &CoreClient,
-    explicit_project: Option<&str>,
-    cwd: &Path,
+    projects: &ProjectSelector,
     arguments: PageReplaceArgs,
 ) -> Result<CommandOutput, CliError> {
     validate_return_fields(&arguments.mutation.r#return)?;
     let body = read_content_input(arguments.file.as_deref(), MAX_BODY_INPUT_BYTES, "Page body")?;
     apply_selected_semantic_write(
         client,
-        explicit_project,
-        cwd,
+        projects,
         &arguments.page,
         arguments.mutation.idempotency_key.as_deref(),
         SemanticWrite::Replace {
@@ -84,8 +80,7 @@ pub(crate) fn replace_page(
 
 pub(crate) fn insert_page_content(
     client: &CoreClient,
-    explicit_project: Option<&str>,
-    cwd: &Path,
+    projects: &ProjectSelector,
     arguments: PageInsertArgs,
 ) -> Result<CommandOutput, CliError> {
     validate_return_fields(&arguments.mutation.r#return)?;
@@ -97,8 +92,7 @@ pub(crate) fn insert_page_content(
     let anchor = parse_anchor(&arguments.at)?;
     apply_selected_semantic_write(
         client,
-        explicit_project,
-        cwd,
+        projects,
         &arguments.page,
         arguments.mutation.idempotency_key.as_deref(),
         SemanticWrite::Insert { fragment, anchor },
@@ -118,8 +112,7 @@ fn validate_fragment(fragment: String) -> Result<String, CliError> {
 
 pub(crate) fn set_page_title(
     client: &CoreClient,
-    explicit_project: Option<&str>,
-    cwd: &Path,
+    projects: &ProjectSelector,
     arguments: PageRenameArgs,
 ) -> Result<CommandOutput, CliError> {
     validate_return_fields(&arguments.mutation.r#return)?;
@@ -139,8 +132,7 @@ pub(crate) fn set_page_title(
     };
     apply_selected_semantic_write(
         client,
-        explicit_project,
-        cwd,
+        projects,
         &arguments.page,
         arguments.mutation.idempotency_key.as_deref(),
         SemanticWrite::Title {
@@ -182,8 +174,7 @@ pub(crate) fn prepare_block_input(command: &mut crate::cli::Command) -> Result<(
 
 pub(crate) fn insert_block(
     client: &CoreClient,
-    explicit_project: Option<&str>,
-    cwd: &Path,
+    projects: &ProjectSelector,
     arguments: BlockInsertArgs,
 ) -> Result<CommandOutput, CliError> {
     validate_return_fields(&arguments.mutation.r#return)?;
@@ -193,8 +184,7 @@ pub(crate) fn insert_block(
         .ok_or_else(|| internal("Block input was not prepared"))?;
     apply_selected_semantic_write(
         client,
-        explicit_project,
-        cwd,
+        projects,
         &arguments.page,
         arguments.mutation.idempotency_key.as_deref(),
         SemanticWrite::BlockInsert { anchor, block },
@@ -204,8 +194,7 @@ pub(crate) fn insert_block(
 
 pub(crate) fn update_block(
     client: &CoreClient,
-    explicit_project: Option<&str>,
-    cwd: &Path,
+    projects: &ProjectSelector,
     arguments: BlockUpdateArgs,
 ) -> Result<CommandOutput, CliError> {
     validate_return_fields(&arguments.mutation.r#return)?;
@@ -215,8 +204,7 @@ pub(crate) fn update_block(
         .ok_or_else(|| internal("Block input was not prepared"))?;
     apply_selected_semantic_write(
         client,
-        explicit_project,
-        cwd,
+        projects,
         &arguments.page,
         arguments.mutation.idempotency_key.as_deref(),
         SemanticWrite::BlockUpdate {
@@ -230,8 +218,7 @@ pub(crate) fn update_block(
 
 pub(crate) fn move_block(
     client: &CoreClient,
-    explicit_project: Option<&str>,
-    cwd: &Path,
+    projects: &ProjectSelector,
     arguments: BlockMoveArgs,
 ) -> Result<CommandOutput, CliError> {
     validate_return_fields(&arguments.mutation.r#return)?;
@@ -239,8 +226,7 @@ pub(crate) fn move_block(
     let anchor = parse_anchor(&arguments.at)?;
     apply_selected_semantic_write(
         client,
-        explicit_project,
-        cwd,
+        projects,
         &arguments.page,
         arguments.mutation.idempotency_key.as_deref(),
         SemanticWrite::BlockMove { block_id, anchor },
@@ -250,16 +236,14 @@ pub(crate) fn move_block(
 
 pub(crate) fn delete_block(
     client: &CoreClient,
-    explicit_project: Option<&str>,
-    cwd: &Path,
+    projects: &ProjectSelector,
     arguments: BlockDeleteArgs,
 ) -> Result<CommandOutput, CliError> {
     validate_return_fields(&arguments.mutation.r#return)?;
     let block_id = validate_block_id(arguments.block)?;
     apply_selected_semantic_write(
         client,
-        explicit_project,
-        cwd,
+        projects,
         &arguments.page,
         arguments.mutation.idempotency_key.as_deref(),
         SemanticWrite::BlockDelete {
@@ -457,14 +441,13 @@ fn invalid_anchor(value: &str) -> CliError {
 #[allow(clippy::too_many_arguments)]
 fn apply_selected_semantic_write(
     client: &CoreClient,
-    explicit_project: Option<&str>,
-    cwd: &Path,
+    projects: &ProjectSelector,
     page_selector: &str,
     idempotency_key: Option<&str>,
     write: SemanticWrite,
     return_fields: &[String],
 ) -> Result<CommandOutput, CliError> {
-    let project = selected_project(client, explicit_project, cwd)?;
+    let context = projects.context(client)?;
     let command = match &write {
         SemanticWrite::Patch(_) => "patch",
         SemanticWrite::Replace { .. } => "page replace",
@@ -477,7 +460,7 @@ fn apply_selected_semantic_write(
     };
     let admitted = crate::retry_key::admit_with_replay(
         client,
-        Some(&project.id),
+        context.project_id(),
         command,
         idempotency_key,
         (page_selector, write.commands()),
@@ -490,12 +473,12 @@ fn apply_selected_semantic_write(
             return_fields,
         );
     }
-    let page_id = resolve_page_selector(client, &project.id, page_selector).map_err(|mut error| {
+    let page_id = resolve_page_selector(client, context.project_id(), page_selector).map_err(|mut error| {
         if let SemanticWrite::Title { title, suggest_swapped: true, .. } = &write
             && error.code == CliErrorCode::ScopeNotFound
-            && let Ok(other) = resolve_page_selector(client, &project.id, title)
+            && let Ok(other) = resolve_page_selector(client, context.project_id(), title)
             && let Ok(snapshot) = unwrap_library(client.library_read(
-                Some(&project.id),
+                context.project_id(),
                 LibraryRead::PageLifecyclePreflight { page_id: other },
             ))
             && matches!(snapshot.value, LibraryReadValue::PageLifecyclePreflight { value }
@@ -507,7 +490,7 @@ fn apply_selected_semantic_write(
     })?;
     apply_semantic_write(
         client,
-        &project.id,
+        context.project_id(),
         page_id,
         admitted.operation_id,
         write,
@@ -531,7 +514,7 @@ fn validate_block_id(value: String) -> Result<String, CliError> {
 
 fn apply_semantic_write(
     client: &CoreClient,
-    project_id: &str,
+    project_id: Option<&str>,
     page_id: String,
     operation_id: String,
     write: SemanticWrite,
@@ -543,7 +526,7 @@ fn apply_semantic_write(
         // matching would reject exact retries after the old text was replaced.
         let response = client
             .document_apply(
-                Some(project_id),
+                project_id,
                 ModuleApplyRequest {
                     contract_version: OwnedDocumentContract::VERSION,
                     operation_id: operation_id.clone(),
@@ -577,12 +560,12 @@ fn apply_semantic_write(
 
 fn read_page_file(
     client: &CoreClient,
-    project_id: &str,
+    project_id: Option<&str>,
     page_id: &str,
     file_kind: LibraryPageProjectionFileKind,
 ) -> Result<LibraryPageProjectionFile, CliError> {
     let snapshot = unwrap_library(client.library_read(
-        Some(project_id),
+        project_id,
         LibraryRead::PageProjectionFile {
             page_id: page_id.to_owned(),
             file_kind,

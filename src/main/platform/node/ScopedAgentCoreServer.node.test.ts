@@ -90,10 +90,14 @@ test("the Agent CLI retains live Run attribution across Core restarts and wrappe
           ],
         },
       }));
-      const issue = (runId = "run:one", session = sessionId) =>
+      const issue = (
+        runId = "run:one",
+        session = sessionId,
+        projectId: string | null = scenario.manifest.projectId,
+      ) =>
         server.issue({
           owner: "thread:scoped-content",
-          projectId: scenario.manifest.projectId,
+          projectId,
           attribution: { ...attribution, session_id: session, run_id: runId },
           identity: scenario.runtime.identity,
           authorize: async () => (active ? "allowed" : "turn_ended"),
@@ -106,8 +110,8 @@ test("the Agent CLI retains live Run attribution across Core restarts and wrappe
         NODEX_AGENT_CREDENTIAL: connection.credential,
       };
       const binary = requiredNativeExecutable("cli");
-      const cli = (args: readonly string[], overrides?: NodeJS.ProcessEnv) =>
-        exec(binary, args, { env: { ...env, ...overrides }, timeout: 10_000 });
+      const cli = (args: readonly string[], overrides?: NodeJS.ProcessEnv, cwd?: string) =>
+        exec(binary, args, { cwd, env: { ...env, ...overrides }, timeout: 10_000 });
       const decided = await cli([
         "--json",
         "inbox",
@@ -229,6 +233,26 @@ test("the Agent CLI retains live Run attribution across Core restarts and wrappe
       } finally {
         issueAttribution.mockRestore();
       }
+      // A chat without a Project stays in the Library, even when its shell enters a Project's folder.
+      const libraryChat = await issue("run:library", sessionId, null);
+      const inLibrary = async (...args: string[]) =>
+        JSON.parse(
+          (
+            await cli(
+              ["--json", ...args],
+              { NODEX_AGENT_CREDENTIAL: libraryChat.credential },
+              scenario.profile.projectsDirectory,
+            )
+          ).stdout,
+        ).result;
+      expect(await inLibrary("context")).toMatchObject({
+        project: null,
+        project_source: "host_binding",
+        scope: { kind: "library", id: host.handshake.library_id },
+      });
+      expect((await inLibrary("read", scenario.manifest.pageIdsByKey.other!)).content).toBe(
+        "This document remains independent.\n",
+      );
       // Restore the wrapper's first Turn before exercising its other commands.
       connection = await issue();
       env.NODEX_AGENT_CREDENTIAL = connection.credential;

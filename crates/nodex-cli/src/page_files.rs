@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use serde::Serialize;
 use utoipa::ToSchema;
 
@@ -11,6 +9,7 @@ use nodex_core_contracts::library::{
 use nodex_core_protocol::client::CoreClient;
 
 use crate::cli::{PageFileCommand, PageFileListArgs, PageFileWriteArgs};
+use crate::content_context::ProjectSelector;
 use crate::error::{CliError, CliErrorCode};
 use crate::files::{FileSession, file_id_for_operation, infer_mime_type, input_mime, invalid};
 use crate::runtime::{CommandOutput, resolve_page_selector};
@@ -25,14 +24,13 @@ pub(crate) struct PageFileDownloadResult {
 
 pub(crate) fn execute(
     client: &CoreClient,
-    project: Option<&str>,
-    cwd: &Path,
+    projects: &ProjectSelector,
     command: PageFileCommand,
     json_output: bool,
 ) -> Result<CommandOutput, CliError> {
-    let session = FileSession::new(client, project, cwd)?;
+    let session = FileSession::new(client, projects)?;
     let resolve_page =
-        |selector: &str| resolve_page_selector(client, &session.project_id, selector);
+        |selector: &str| resolve_page_selector(client, session.context.project_id(), selector);
     match command {
         PageFileCommand::List(args) => list(&session, args, json_output),
         PageFileCommand::Read(args) => {
@@ -162,7 +160,7 @@ fn list(
     args: PageFileListArgs,
     json_output: bool,
 ) -> Result<CommandOutput, CliError> {
-    let page_id = resolve_page_selector(session.client, &session.project_id, &args.page)?;
+    let page_id = resolve_page_selector(session.client, session.context.project_id(), &args.page)?;
     let LibraryReadValue::PageFileInventory { value } =
         session.read(LibraryRead::PageFileInventory {
             page_id,
@@ -225,7 +223,7 @@ fn apply_entry(
     args: PageFileWriteArgs,
     change: Change,
 ) -> Result<CommandOutput, CliError> {
-    let page_id = resolve_page_selector(session.client, &session.project_id, &args.page)?;
+    let page_id = resolve_page_selector(session.client, session.context.project_id(), &args.page)?;
     let intent = LibraryIntent::ApplyPageFileEntries {
         page_id,
         expected_manifest_revision: args.if_manifest,
@@ -241,8 +239,10 @@ fn transfer(
     args: crate::cli::PageFileTransferArgs,
     copy: bool,
 ) -> Result<CommandOutput, CliError> {
-    let source_page_id = resolve_page_selector(session.client, &session.project_id, &args.page)?;
-    let target_page_id = resolve_page_selector(session.client, &session.project_id, &args.to)?;
+    let source_page_id =
+        resolve_page_selector(session.client, session.context.project_id(), &args.page)?;
+    let target_page_id =
+        resolve_page_selector(session.client, session.context.project_id(), &args.to)?;
     let intent = LibraryIntent::TransferPageFileEntry {
         file_id: args.file_id,
         source_page_id,

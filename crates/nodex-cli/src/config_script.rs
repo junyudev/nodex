@@ -38,7 +38,7 @@ pub(crate) fn prepare(args: &mut ConfigureArgs) -> Result<(), CliError> {
 }
 pub(crate) fn execute(
     client: &CoreClient,
-    project_id: &str,
+    project_id: Option<&str>,
     data_source_id: String,
     args: ConfigureArgs,
 ) -> Result<CommandOutput, CliError> {
@@ -51,12 +51,12 @@ pub(crate) fn execute(
     crate::page_mutation::validate_return_fields(&args.mutation.r#return)?;
     let response = client
         .database_apply(
-            Some(project_id),
+            project_id,
             ModuleApplyRequest {
                 contract_version: DATABASE_CONTRACT_VERSION,
                 operation_id: crate::retry_key::admit(
                     client,
-                    Some(project_id),
+                    project_id,
                     "data-source configure",
                     args.mutation.idempotency_key.as_deref(),
                     (&data_source_id, &script),

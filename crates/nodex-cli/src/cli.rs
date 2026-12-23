@@ -33,7 +33,7 @@ pub struct Cli {
         value_name = "ID"
     )]
     pub expect_profile: Option<String>,
-    /// Select the Project context by ID or unique name; otherwise use the host or working-directory context.
+    /// Take omitted defaults from this Project, by ID or unique name. Otherwise a chat uses its own Project, if any, and a terminal the one containing the working directory. Commands that name their resources need no Project.
     #[arg(
         long,
         global = true,
@@ -130,15 +130,15 @@ pub enum Command {
     Setup(SkillMutationArgs),
     /// Inspect, install or remove the bundled Agent Skill.
     Skills(SkillsArgs),
-    /// Show the resolved Profile, Project, and default Database/View.
+    /// Show the connected Profile, the selected Project if any, and the default scope.
     Context,
-    /// List direct child Pages of a Page or Database.
+    /// List the direct children of a Page, Database or the Library.
     Ls(crate::browse::BrowseArgs),
     /// Configure Property definitions and saved Views.
     DataSource(crate::data_source::DataSourceArgs),
     /// Show the Page hierarchy in a selected scope.
     Tree {
-        /// Page or Database scope; omitted uses the selected context.
+        /// Page, Database or `library`; `database` means the selected Project's Database.
         #[arg(value_name = "SCOPE_SELECTOR")]
         scope: Option<String>,
     },

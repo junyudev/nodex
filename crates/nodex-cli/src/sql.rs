@@ -1,6 +1,7 @@
 //! CLI transport for Core-owned public read-only SQL.
+use crate::content_context::ProjectSelector;
 use crate::error::{CliError, CliErrorCode};
-use crate::runtime::{CommandOutput, map_client_error, map_core_error, selected_project};
+use crate::runtime::{CommandOutput, map_client_error, map_core_error};
 use clap::{Args, Subcommand};
 use nodex_core_contracts::query::{QueryRead, QueryReadValue};
 use nodex_core_contracts::sql::{SqlBinding, SqlQuery, SqlScope};
@@ -8,7 +9,7 @@ use nodex_core_protocol::ResponseEnvelope;
 use nodex_core_protocol::client::CoreClient;
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 #[derive(Clone, Debug, PartialEq, Args)]
 pub struct SqlArgs {
@@ -101,21 +102,18 @@ pub(crate) fn prepare(args: &mut SqlArgs) -> Result<(), CliError> {
 
 pub(crate) fn execute(
     client: &CoreClient,
-    explicit_project: Option<&str>,
+    projects: &ProjectSelector,
     database: Option<&str>,
-    cwd: &Path,
     args: SqlArgs,
 ) -> Result<CommandOutput, CliError> {
-    let project = explicit_project
-        .map(|_| selected_project(client, explicit_project, cwd))
-        .transpose()?;
+    let project = projects.declared(client)?;
     let raw = matches!(&args.command, SqlCommand::Query { raw: true, .. });
     let read = match args.command {
         SqlCommand::Schema { scope, relation } => {
             let mut scope = resolve_scope(scope)?;
             scope.database_id = database
                 .map(|selector| {
-                    crate::data_source::resolve_database(client, project.as_ref(), Some(selector))
+                    crate::data_source::resolve_database(client, project.as_deref(), selector)
                 })
                 .transpose()?;
             QueryRead::Schema { scope, relation }
@@ -125,7 +123,7 @@ pub(crate) fn execute(
         },
     };
     let snapshot = match client
-        .query_read(project.as_ref().map(|project| project.id.as_str()), read)
+        .query_read(project.as_deref(), read)
         .map_err(map_client_error)?
         .0
     {

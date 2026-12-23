@@ -1,10 +1,11 @@
 use crate::cli::MutationArgs;
+use crate::content_context::ProjectSelector;
 use crate::data_source::stable_id;
 use crate::deeplink::LinkedPage;
 use crate::error::{CliError, CliErrorCode};
 use crate::runtime::{
     CommandOutput, CompactReceipt, map_client_error, map_core_error, resolve_page_selector,
-    selected_project, unwrap_library,
+    unwrap_library,
 };
 use clap::{Args, Subcommand};
 use nodex_core_contracts::database::{
@@ -251,14 +252,13 @@ fn refine_edit_kind_error(shape: &serde_json::Value, error: CliError) -> CliErro
 
 pub(crate) fn execute(
     client: &CoreClient,
-    explicit_project: Option<&str>,
-    cwd: &Path,
+    projects: &ProjectSelector,
     args: PagePropertiesArgs,
 ) -> Result<CommandOutput, CliError> {
-    let project = selected_project(client, explicit_project, cwd)?;
+    let context = projects.context(client)?;
     let (command, mut intent, mutation, resolve_selectors) = match args.command {
         PagePropertiesCommand::PrepareBatch(args) => {
-            return crate::selection_batch::execute(client, &project.id, args);
+            return crate::selection_batch::execute(client, context.project_id(), args);
         }
         PagePropertiesCommand::Apply {
             prepared, mutation, ..
@@ -286,7 +286,7 @@ pub(crate) fn execute(
                         "Set Owner, Assignee and Start automatically on one Page separately from Data Source Properties",
                     ));
                 }
-                return set_work(client, &project.id, &page_selectors[0], args);
+                return set_work(client, context.project_id(), &page_selectors[0], args);
             }
             let expected_value_revisions = match args.if_revision {
                 Some(revision) if page_selectors.len() == 1 && values.len() == 1 => {
@@ -317,7 +317,7 @@ pub(crate) fn execute(
     crate::page_mutation::validate_return_fields(&mutation.r#return)?;
     let admitted = crate::retry_key::admit_with_replay(
         client,
-        Some(&project.id),
+        context.project_id(),
         command,
         mutation.idempotency_key.as_deref(),
         (&intent, resolve_selectors),
@@ -333,11 +333,13 @@ pub(crate) fn execute(
                     update.page_ids = update
                         .page_ids
                         .iter()
-                        .map(|selector| resolve_page_selector(client, &project.id, selector))
+                        .map(|selector| {
+                            resolve_page_selector(client, context.project_id(), selector)
+                        })
                         .collect::<Result<_, _>>()?;
                 }
             }
-            apply_database_intent(client, &project.id, admitted.operation_id, intent)?
+            apply_database_intent(client, context.project_id(), admitted.operation_id, intent)?
         }
     };
     let receipt = committed.receipt();
@@ -367,7 +369,7 @@ pub(crate) fn execute(
 
 fn apply_database_intent(
     client: &CoreClient,
-    project_id: &str,
+    project_id: Option<&str>,
     operation_id: String,
     intent: DatabaseIntent,
 ) -> Result<
@@ -379,7 +381,7 @@ fn apply_database_intent(
 > {
     let response = client
         .database_apply(
-            Some(project_id),
+            project_id,
             ModuleApplyRequest {
                 contract_version: DATABASE_CONTRACT_VERSION,
                 operation_id,
@@ -507,7 +509,7 @@ fn edit_work(
 }
 fn set_work(
     client: &CoreClient,
-    project: &str,
+    project: Option<&str>,
     page: &str,
     args: PropertySetArgs,
 ) -> Result<CommandOutput, CliError> {
@@ -515,7 +517,7 @@ fn set_work(
     crate::page_mutation::validate_return_fields(&args.mutation.r#return)?;
     let admitted = crate::retry_key::admit_with_replay(
         client,
-        Some(project),
+        project,
         "page properties set",
         args.mutation.idempotency_key.as_deref(),
         (
@@ -538,7 +540,7 @@ fn set_work(
         return Err(internal("unexpected local Member"));
     };
     let LibraryReadValue::PageDetail { value: detail } = unwrap_library(client.library_read(
-        Some(project),
+        project,
         LibraryRead::PageDetail {
             page_id: page.to_owned(),
         },
@@ -559,7 +561,7 @@ fn set_work(
     )?;
     let response = client
         .library_apply(
-            Some(project),
+            project,
             ModuleApplyRequest {
                 contract_version: nodex_core_contracts::LIBRARY_CONTRACT_VERSION,
                 operation_id: admitted.operation_id,
