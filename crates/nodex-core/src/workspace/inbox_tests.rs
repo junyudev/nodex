@@ -1874,6 +1874,13 @@ fn provisional_titles_are_short_labels_of_the_opening_words() {
         ),
         "Compare how three assistants onboard new users…"
     );
+    // A cut that lands on the end of a sentence reads as one ellipsis.
+    assert_eq!(
+        provisional_title(
+            "Revisit the pricing page copy in three days. With the photo from the workshop."
+        ),
+        "Revisit the pricing page copy in three days…"
+    );
     // Wide characters count twice, so a Chinese label stays about as wide as an English one.
     assert_eq!(
         provisional_title("首页现在看起来像开发者工具，也许应该更像一个个人助理，你觉得呢"),

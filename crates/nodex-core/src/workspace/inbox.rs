@@ -480,7 +480,7 @@ pub(super) fn title_markdown(title: &str) -> String {
 
 /// A label for the message until it is named: its opening words, cut to a
 /// short display width. Wide characters count twice, and a cut prefers a word
-/// boundary when one is near.
+/// boundary when one is near and drops the punctuation it lands on.
 pub(super) fn provisional_title(first_line: &str) -> String {
     let collapsed = first_line.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut width = 0;
@@ -502,7 +502,10 @@ pub(super) fn provisional_title(first_line: &str) -> String {
     let cut = last_space
         .filter(|space| *space >= cut * 2 / 3)
         .unwrap_or(cut);
-    format!("{}…", collapsed[..cut].trim_end())
+    let kept = collapsed[..cut].trim_end_matches(|character: char| {
+        character.is_whitespace() || ".,;:…–—，。、；：".contains(character)
+    });
+    format!("{kept}…")
 }
 
 fn display_width(character: char) -> usize {
