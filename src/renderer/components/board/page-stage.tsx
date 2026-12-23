@@ -430,7 +430,7 @@ function isCaretAtEnd(root: HTMLElement): boolean {
 
 export function PageStage(props: PageStageProps) {
   const intl = useIntl();
-  const { onToggleHistoryPanel } = props;
+  const { onOpenHistory } = props;
   const automationsNavigation = useAutomationsNavigation();
   const documentRuntimeRef = useRef<BlockDocumentSurfaceRuntime | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -455,12 +455,12 @@ export function PageStage(props: PageStageProps) {
     props.editorSessionKey ?? "",
     controller.page?.id ?? "",
   );
-  const handleToggleHistoryPanel = useCallback(() => {
+  const openHistory = useCallback(() => {
     void (async () => {
       await persistDocument();
       const runtime = documentRuntimeRef.current;
       const markdown = runtime ? materializePageDocument(runtime.document).markdown : "";
-      onToggleHistoryPanel?.({
+      onOpenHistory?.({
         title: controller.title,
         markdown,
       });
@@ -472,7 +472,7 @@ export function PageStage(props: PageStageProps) {
         }),
       );
     });
-  }, [controller.title, onToggleHistoryPanel, persistDocument]);
+  }, [controller.title, onOpenHistory, persistDocument]);
   const [headingRailPortalElement, setHeadingRailPortalElement] = useState<HTMLDivElement | null>(
     null,
   );
@@ -571,6 +571,7 @@ export function PageStage(props: PageStageProps) {
     onToggleFullWidth: controller.handleToggleContentWidth,
     showMarkdownSource: controller.showRawContent,
     onToggleMarkdownSource: controller.handleToggleShowRawContent,
+    ...(documentReady && onOpenHistory ? { onOpenHistory: openHistory } : {}),
     onOpenTerminal: props.onOpenTerminalPanel,
     ...(props.onDelete
       ? {
@@ -713,11 +714,6 @@ export function PageStage(props: PageStageProps) {
                   title: controller.title,
                   projectId: props.launchProjectId ?? null,
                 }
-              : null
-          }
-          history={
-            onToggleHistoryPanel
-              ? { active: controller.historyPanelActive, onToggle: handleToggleHistoryPanel }
               : null
           }
           onCopyLink={() => writeTextToClipboard(buildPageDeepLink({ pageId: page.id }))}

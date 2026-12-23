@@ -42,10 +42,7 @@ import {
   type OpenPageTabHandler,
   type WorkbenchBesideChat,
 } from "./workbench-page-stage-panel";
-import {
-  matchesPageStageHistory,
-  type PageStageHistoryModalContext,
-} from "@/lib/workbench-page-history";
+import { type PageStageHistoryModalContext } from "@/lib/workbench-page-history";
 import { TerminalPanel } from "./workbench-terminal-panel";
 import { SessionWorkingFolder } from "./session-working-folder";
 import { projectSessionThreadLinkToSummary } from "./thread-summary-projection";
@@ -103,8 +100,7 @@ export function WorkbenchTabProjectionPanel({
   renderCustomizeItem,
   onOpenPluginFile,
   onOpenThread,
-  pageStageHistoryModal,
-  onTogglePageStageHistoryModal,
+  onOpenPageStageHistoryModal,
   browserBoundsSyncTrigger,
   onOpenBrowserSettings,
   isActivePanelTab,
@@ -191,8 +187,7 @@ export function WorkbenchTabProjectionPanel({
     title: string,
   ) => void;
   onOpenThread: (threadId: string) => Promise<void>;
-  pageStageHistoryModal: PageStageHistoryModalContext | null;
-  onTogglePageStageHistoryModal: (context: PageStageHistoryModalContext) => void;
+  onOpenPageStageHistoryModal: (context: PageStageHistoryModalContext) => void;
   browserBoundsSyncTrigger?: MotionValue<number>;
   onOpenBrowserSettings: (sectionId: BrowserSettingsDestination) => void;
   isActivePanelTab: boolean;
@@ -460,13 +455,7 @@ export function WorkbenchTabProjectionPanel({
           onHandOffPageToChat,
         }}
         besideChat={besideChat}
-        historyPanelActive={matchesPageStageHistory(
-          pageStageHistoryModal,
-          sceneOwner,
-          tab.id,
-          tab.config.pageId,
-        )}
-        onToggleHistoryPanel={onTogglePageStageHistoryModal}
+        onOpenHistory={onOpenPageStageHistoryModal}
       />
     );
   }

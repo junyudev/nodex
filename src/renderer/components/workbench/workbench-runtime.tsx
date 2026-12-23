@@ -1975,13 +1975,6 @@ export function WorkbenchRuntime({
   const closePageStageHistoryModal = useCallback(() => {
     setPageStageHistoryModal(null);
   }, []);
-  const togglePageStageHistoryModal = useCallback((context: PageStageHistoryModalContext) => {
-    setPageStageHistoryModal((current) =>
-      matchesPageStageHistory(current, context.sceneOwner, context.surfaceId, context.pageId)
-        ? null
-        : context,
-    );
-  }, []);
   const rightActiveRenderableTab = activeSessionPanelModel?.rightActiveRenderableTab ?? null;
   const rightPanelFullWidth = sidePanelOpen && (rightPanel?.size.fullWidth ?? false);
   const { preferredSide: preferredSessionContentSide, update: updatePreferredSessionContentSide } =
@@ -4154,7 +4147,6 @@ export function WorkbenchRuntime({
         windowSessionId,
         onLeavePageStage,
         pageStageCloseRef,
-        pageStageHistoryModal,
         pageStagePersistRef,
         pageStageSessionSnapshotRef,
         searchByProject,
@@ -4194,7 +4186,7 @@ export function WorkbenchRuntime({
         onOpenAutomations: openAutomations,
         onOpenLocalEnvironmentsSettings: openLocalEnvironmentsSettings,
       },
-      onTogglePageStageHistoryModal: togglePageStageHistoryModal,
+      onOpenPageStageHistoryModal: setPageStageHistoryModal,
       onUpdateSessionViewTab: updateSessionViewTab,
       onOpenAgentsChat: openAgentsChat,
     });
@@ -5992,13 +5984,7 @@ export function WorkbenchRuntime({
                 }
               : null
           }
-          historyPanelActive={matchesPageStageHistory(
-            pageStageHistoryModal,
-            sceneOwner,
-            surface.id,
-            surface.config.pageId,
-          )}
-          onToggleHistoryPanel={togglePageStageHistoryModal}
+          onOpenHistory={setPageStageHistoryModal}
         />
       );
     }
@@ -6304,13 +6290,7 @@ export function WorkbenchRuntime({
             onResolveChatSessionForThread: sessionCommands.resolveChatSessionForThread,
             onHandOffPageToChat: sessionCommands.handOffPageToChat,
           }}
-          historyPanelActive={matchesPageStageHistory(
-            pageStageHistoryModal,
-            librarySceneOwner,
-            surface.id,
-            surface.config.pageId,
-          )}
-          onToggleHistoryPanel={togglePageStageHistoryModal}
+          onOpenHistory={setPageStageHistoryModal}
         />
       );
     }

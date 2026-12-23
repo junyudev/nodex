@@ -394,7 +394,7 @@ reported runs, without starting work, creating a decision or sending a notificat
 ## Automations surface
 
 The rail and command palette open `/automations`; a Page shows its own Automations
-[beside its history](#automations-on-a-page). The sidebar
+[in its toolbar](#automations-on-a-page). The sidebar
 shows Automations, Search and New automation. Active Automations sort by next run, then paused
 Automations, then name; Active and Paused filters, search, loading and error recovery
 retain the existing behavior. Rows show name, mode, schedule, next run or paused
@@ -438,7 +438,7 @@ same editor; templates that change a repository ask first.
 
 ### Automations on a Page
 
-A Page's toolbar holds an Automations button beside History, and the Page menu's Automations item
+A Page's toolbar holds an Automations button, and the Page menu's Automations item
 opens the same panel. The button is tinted while an active Automation maintains or follows the
 Page. A dot marks one that failed or can't run, or a maintained result nobody has seen.
 
