@@ -1,6 +1,7 @@
+import { resolveDynamicToolFallbackLabel } from "../../../../../../shared/tool-activity/dynamic-tool-label";
 import { useFileReferenceRouter } from "@/lib/file-reference-router";
 import { ExplorationReadLink } from "./exploration-read-link";
-import { toolExploration } from "../../../projection/tool-metadata/tool-exploration";
+import { toolExploration } from "../../../../../../shared/tool-activity/tool-exploration";
 import { useIntl, type IntlShape, type MessageDescriptor } from "@/lib/i18n";
 import {
   createCodexThreadHandoffOperationId,
@@ -13,7 +14,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Circle } from "@/components/shared/icons/generic-icons";
 import type { CodexDynamicToolCallView } from "../../../../../lib/types";
 import { cn } from "../../../../../lib/utils";
-import { resolveNodexToolActivity } from "../../../projection/tool-metadata/nodex-tool-activity";
+import { resolveNodexToolActivity } from "../../../../../../shared/tool-activity/nodex-tool-activity";
 import { CodexShimmerText } from "../codex-shimmer-text";
 import { buildDynamicToolAuthoredPanels } from "../../../projection/tool-metadata/dynamic-tool-fallback-details";
 import { DynamicToolDetails } from "./dynamic-tool-details";
@@ -43,7 +44,6 @@ import {
   parseCodexAppCreateThreadResult,
   resolveCodexAppHandoffRenderState,
   resolveAutomationUpdateRenderState,
-  resolveDynamicToolFallbackLabel,
   resolveDynamicToolRegistryLabel,
   type DynamicToolRegistryEntry,
 } from "./dynamic-tool-call-utils";
@@ -422,7 +422,7 @@ function NodexToolActivitySummary({
   isLeadingSummaryPart: boolean;
   variant: DynamicToolCallRenderVariant;
 }) {
-  const activity = resolveNodexToolActivity(call);
+  const activity = resolveNodexToolActivity(useIntl(), call);
   if (!activity) return null;
   return (
     <DynamicToolRegistryLabelRow
@@ -658,7 +658,7 @@ function DynamicToolFallbackLabel({
     action?.type === "read" && call.completed && call.success !== false ? (
       <ExplorationReadLink path={action.path} name={action.name} cwd={call.cwd} />
     ) : (
-      resolveDynamicToolFallbackLabel(call, intl)
+      resolveDynamicToolFallbackLabel(intl, call)
     );
   const content = (
     <span
@@ -704,7 +704,7 @@ function DynamicToolFallbackRow({ item }: ToolComponentProps) {
         <ToolCallInspector
           item={item}
           outputOmitted={call.outputOmitted}
-          title={resolveDynamicToolFallbackLabel(call, intl)}
+          title={resolveDynamicToolFallbackLabel(intl, call)}
           inspect={() => inspectDynamicToolCall(call, item.rawItem)}
         />
       }

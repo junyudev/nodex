@@ -1,6 +1,6 @@
 import { FileLinkAnchor } from "@/components/shared/file-link-anchor";
 import { useIntl } from "@/lib/i18n";
-import { explorationMessages } from "../../../projection/tool-metadata/tool-exploration";
+import { explorationMessages } from "../../../../../../shared/tool-activity/tool-exploration";
 import { ACTIVITY_INLINE_LINK_CLASS_NAME, ActivityLinkSentence } from "./tool-primitives";
 
 export function ExplorationReadLink({

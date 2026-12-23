@@ -1,5 +1,8 @@
-import { explorationLabel } from "./tool-exploration";
-import { defineMessages, getIntl, type IntlShape, type MessageDescriptor } from "@/lib/i18n";
+import {
+  resolveDynamicToolFallbackLabel,
+  resolveDynamicToolLabelFromName,
+} from "../../../../../shared/tool-activity/dynamic-tool-label";
+import { defineMessages, getIntl, type IntlShape } from "@/lib/i18n";
 import type { CodexAppHandoffOperation } from "../../../../../shared/codex-thread-handoff";
 import { formatAutomationTriggerSummary } from "../../../../lib/automation-display";
 import { automationTriggerInputSchema } from "../../../../../shared/nodex-app-tools/automation-schema";
@@ -19,49 +22,13 @@ import type {
   AutomationTriggerInput,
   AutomationUpdateInput,
 } from "../../../../lib/types";
-import { humanizeIdentifier, resolveScriptToolTitle } from "./tool-call-utils";
-import { NODEX_TOOL_ACTIVITY_TOOLS, resolveNodexToolActivity } from "./nodex-tool-activity";
+import {
+  NODEX_TOOL_ACTIVITY_TOOLS,
+  resolveNodexToolActivity,
+} from "../../../../../shared/tool-activity/nodex-tool-activity";
 
 const CODEX_APP_NAMESPACE = "codex_app";
 const CHROME_EXTENSION_NAMESPACE = "chrome_extension";
-const DYNAMIC_TOOL_COMPLETED_FALLBACK_LABELS: Record<string, MessageDescriptor> = defineMessages({
-  automations_update: {
-    id: "conversation.dynamicToolCallUtils.automationsUpdateCompleted",
-    defaultMessage: "Automation updated",
-  },
-  load_workspace_dependencies: {
-    id: "conversation.dynamicToolCallUtils.loadWorkspaceDependenciesCompleted",
-    defaultMessage: "Loaded workspace dependencies",
-  },
-  pia_slackbot_dm: {
-    id: "conversation.dynamicToolCallUtils.piaSlackbotDm",
-    defaultMessage: "Pia Slackbot DM",
-  },
-  read_thread_terminal: {
-    id: "conversation.dynamicToolCallUtils.readThreadTerminalCompleted",
-    defaultMessage: "Read thread terminal",
-  },
-});
-
-const DYNAMIC_TOOL_ACTIVE_FALLBACK_LABELS: Record<string, MessageDescriptor> = defineMessages({
-  automations_update: {
-    id: "conversation.dynamicToolCallUtils.automationsUpdateActive",
-    defaultMessage: "Updating automation",
-  },
-  load_workspace_dependencies: {
-    id: "conversation.dynamicToolCallUtils.loadWorkspaceDependenciesActive",
-    defaultMessage: "Loading workspace dependencies",
-  },
-  pia_slackbot_dm: {
-    id: "conversation.dynamicToolCallUtils.piaSlackbotDm",
-    defaultMessage: "Pia Slackbot DM",
-  },
-  read_thread_terminal: {
-    id: "conversation.dynamicToolCallUtils.readThreadTerminalActive",
-    defaultMessage: "Reading thread terminal",
-  },
-});
-
 export type DynamicToolRendererKind =
   | "automationUpdate"
   | "chromeTabContext"
@@ -1014,7 +981,8 @@ const DYNAMIC_TOOL_REGISTRY: DynamicToolRegistryEntry[] = [
     namespace: "nodex_app",
     tool,
     rendererKind: "nodexApp",
-    resolveLabel: (call) => resolveNodexToolActivity(call)?.label ?? null,
+    resolveLabel: (call, _isLeading, intl = getIntl()) =>
+      resolveNodexToolActivity(intl, call)?.label ?? null,
     getCompletedSummaryPartKey: (call) => call.callId,
   })),
   {
@@ -1200,61 +1168,6 @@ export function parseCodexAppCreateThreadResult(
   return readCreatedThreadActivityResult(call);
 }
 
-export function resolveDynamicToolLabelFromName(
-  toolName: string,
-  intl: IntlShape = getIntl(),
-): string {
-  const specialLabel = DYNAMIC_TOOL_COMPLETED_FALLBACK_LABELS[toolName];
-  if (specialLabel) return intl.formatMessage(specialLabel);
-  return (
-    humanizeIdentifier(toolName) ||
-    intl.formatMessage({
-      id: "conversation.dynamicToolCallUtils.dynamicToolCall",
-      defaultMessage: "Dynamic tool call",
-    })
-  );
-}
-
-export function resolveDynamicToolFallbackLabel(
-  call: CodexDynamicToolCallView,
-  intl: IntlShape = getIntl(),
-): string {
-  const scriptTitle = resolveScriptToolTitle(call.tool, call.arguments);
-  if (scriptTitle) return scriptTitle;
-  if (
-    call.namespace &&
-    call.namespace !== "nodex_app" &&
-    call.namespace !== "codex_app" &&
-    call.displayTitle?.trim()
-  )
-    return call.displayTitle.trim();
-  const exploration = explorationLabel(call, intl);
-  if (exploration) return exploration;
-  if (call.tool === "js")
-    return call.completed
-      ? intl.formatMessage({
-          id: "conversation.dynamicToolCallUtils.ranJavaScript",
-          defaultMessage: "Ran JavaScript",
-        })
-      : intl.formatMessage({
-          id: "conversation.dynamicToolCallUtils.runningJavaScript",
-          defaultMessage: "Running JavaScript",
-        });
-  const fallbackLabels = call.completed
-    ? DYNAMIC_TOOL_COMPLETED_FALLBACK_LABELS
-    : DYNAMIC_TOOL_ACTIVE_FALLBACK_LABELS;
-  const specialLabel = fallbackLabels[call.tool];
-  if (specialLabel) return intl.formatMessage(specialLabel);
-  if (call.displayTitle?.trim()) return call.displayTitle.trim();
-  return (
-    humanizeIdentifier(call.tool) ||
-    intl.formatMessage({
-      id: "conversation.dynamicToolCallUtils.dynamicToolCall",
-      defaultMessage: "Dynamic tool call",
-    })
-  );
-}
-
 export function resolveDynamicToolLabel(
   entry: CodexConversationItem,
   intl: IntlShape = getIntl(),
@@ -1263,10 +1176,10 @@ export function resolveDynamicToolLabel(
     const registryEntry = getDynamicToolRegistryEntry(entry.dynamicToolCall);
     const registryLabel = registryEntry?.resolveLabel(entry.dynamicToolCall, true, intl);
     if (registryLabel) return registryLabel;
-    return resolveDynamicToolFallbackLabel(entry.dynamicToolCall, intl);
+    return resolveDynamicToolFallbackLabel(intl, entry.dynamicToolCall);
   }
   const toolName = entry.toolCall?.toolName ?? "dynamic_tool";
-  return resolveDynamicToolLabelFromName(toolName, intl);
+  return resolveDynamicToolLabelFromName(intl, toolName);
 }
 
 export function buildDynamicToolCallSummaryPartKey(

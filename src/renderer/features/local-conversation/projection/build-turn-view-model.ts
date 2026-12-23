@@ -29,7 +29,7 @@ import type {
   ThreadWorkedForBlockModel,
 } from "../thread-stage-types";
 import type { ThreadSummaryPanelOutputRow } from "./thread-summary-panel-output-model";
-import { sentInboxPageId } from "./tool-metadata/nodex-tool-activity";
+import { sentInboxPageId } from "../../../../shared/tool-activity/nodex-tool-activity";
 import { projectThreadActivityPresentation } from "./thread-activity-presentation";
 import {
   countAgentBodyUnits,

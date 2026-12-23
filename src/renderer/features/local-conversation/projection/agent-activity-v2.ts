@@ -1,6 +1,7 @@
+import { getIntl } from "@/lib/i18n";
 import { resolveNativeSessionHandoffScope } from "./tool-metadata/native-session-handoff";
 import { isNativeAutomationUpdate } from "./tool-metadata/native-automation-update";
-import { describeWebSearchAction } from "../web-search-display";
+import { describeWebSearchAction } from "../../../../shared/tool-activity/web-search-display";
 import type {
   ThreadAgentActivityClassification,
   ThreadAgentActivityGrouping,
@@ -26,7 +27,7 @@ import {
 import {
   resolveExplorationPath,
   resolveExplorationSkillPathInfo,
-} from "./tool-metadata/command-actions";
+} from "../../../../shared/tool-activity/command-actions";
 import { resolveCodexFileChangeActivity } from "../../../../shared/codex-file-change-activity";
 import { wasToolExecutionDeclinedByAutomaticReview } from "./tool-metadata/automatic-approval-review";
 
@@ -114,7 +115,7 @@ export function classifyThreadExecPatchWebActivityItem<
       if (
         !search.sources.length &&
         !search.query.trim() &&
-        !describeWebSearchAction(search.action, "")
+        !describeWebSearchAction(getIntl(), search.action, "")
       )
         return null;
       return createThreadAgentActivityItem(item, "groupable");

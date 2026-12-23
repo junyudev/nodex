@@ -1,5 +1,5 @@
 import type { CodexConversationItem } from "../../../../lib/types";
-import { extractCommandActions } from "./command-actions";
+import { extractCommandActions } from "../../../../../shared/tool-activity/command-actions";
 
 const MUTATING_CURL_METHOD_PATTERN =
   /(?:^|\s)(?:-X\s*|--request(?:=|\s+))(?:POST|PUT|PATCH|DELETE)\b/i;

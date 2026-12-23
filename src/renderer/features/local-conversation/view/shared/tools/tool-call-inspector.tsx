@@ -17,7 +17,7 @@ import type {
   CodexMcpToolCallView,
   CodexTranscriptEntry,
 } from "@/lib/types";
-import { formatToolResultText } from "../../../projection/tool-metadata/tool-output-envelope";
+import { formatToolResultText } from "../../../../../../shared/tool-activity/tool-output-envelope";
 import { CopyMessageActionButton } from "../thread-message-actions";
 import { stringifyToolCallValue, ToolCallSourceSurface } from "./tool-call-inspection";
 import { useToolCallOutputDetail } from "./use-tool-call-output-detail";

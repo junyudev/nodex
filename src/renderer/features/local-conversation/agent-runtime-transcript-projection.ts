@@ -1,3 +1,8 @@
+import { projectAgentRuntimeFileChanges } from "../../../shared/agent-runtime-file-changes";
+import {
+  isAgentRuntimeToolHidden,
+  parseAgentRuntimeToolName,
+} from "../../../shared/agent-runtime-tool";
 import { resolveAgentApprovalOptions, type AgentPendingApproval } from "./agent-approval";
 import {
   readRuntimePageReferences,
@@ -13,10 +18,7 @@ import type {
   CommandAction,
   UserInput,
 } from "@nodex/codex-app-server-protocol/v2";
-import type {
-  CodexCanonicalFileUpdateChange,
-  CodexCanonicalHookRun,
-} from "../../../shared/codex-conversation-state/codex-conversation-state";
+import type { CodexCanonicalHookRun } from "../../../shared/codex-conversation-state/codex-conversation-state";
 import type { CodexQuestionResponder } from "../../../shared/codex-question-response";
 import type {
   CodexCanonicalItem,
@@ -137,40 +139,6 @@ export function projectAgentRuntimeExportTurns(
       items,
       itemIds: items.map((item) => item.itemId),
     };
-  });
-}
-
-type AgentRuntimeFileChangeItem = Extract<AgentTurnItem, { type: "file_change" }>;
-
-/**
- * Runtime file changes in Codex's shape, with the lines the Runtime measured. A move names its
- * source and destination; a withheld diff never reads as an empty change, and a failed edit's
- * error stands in for a diff it never produced.
- */
-export function projectAgentRuntimeFileChanges(
-  item: AgentRuntimeFileChangeItem,
-): CodexCanonicalFileUpdateChange[] {
-  const failure = item.status === "failed" ? item.diffStr : undefined;
-  const unrecorded = (path: string): CodexCanonicalFileUpdateChange => ({
-    path,
-    kind: { type: "update", move_path: null },
-    ...(failure === undefined ? { diff: "", diffWithheld: true } : { diff: failure }),
-  });
-  if (!item.changes?.length) return [unrecorded(item.fileName)];
-  return item.changes.map((change) => {
-    const movedFrom = change.operation === "move" ? change.oldPath : undefined;
-    const kind: CodexCanonicalFileUpdateChange["kind"] =
-      change.operation === "add" || change.operation === "delete"
-        ? { type: change.operation }
-        : { type: "update", move_path: movedFrom === undefined ? null : change.path };
-    const path = movedFrom ?? change.path;
-    const lineCounts =
-      change.additions === undefined
-        ? {}
-        : { lineCounts: { additions: change.additions, deletions: change.deletions ?? 0 } };
-    if (change.diff !== undefined) return { path, kind, diff: change.diff, ...lineCounts };
-    if (failure !== undefined) return unrecorded(path);
-    return { path, kind, diff: "", diffWithheld: true, ...lineCounts };
   });
 }
 
@@ -417,38 +385,6 @@ const HANDOFF_CARRIED = {
   Extract<CodexRuntimeNotice, { kind: "agentHandoff" }>["carried"]
 >;
 
-const NODEX_APP_SERVER = /^nodex[-_ ]?app$/iu;
-/**
- * Runtime execution plumbing: model listing and task polling explain nothing a delegated
- * task row does not already show, so these calls never reach the transcript.
- */
-const HIDDEN_TASK_TOOLS = new Set(["list_agent_models", "task_status", "task_wait"]);
-/** Task lifecycle calls are represented by the task's own row unless the call failed. */
-const TASK_ROW_TOOLS = new Set(["delegate_task", "task_cancel"]);
-
-/**
- * Providers spell application tools differently (Claude `mcp__server__tool`, Codex
- * `server.tool`); presentation keys on one namespace and the bare tool name.
- */
-export function parseAgentRuntimeToolName(toolName: string | null): {
-  readonly namespace: string | null;
-  readonly tool: string;
-} {
-  const name = toolName?.trim() || "Tool";
-  const qualified = /^mcp__(.+?)__(.+)$/u.exec(name);
-  const dot = name.indexOf(".");
-  const [namespace, tool] = qualified
-    ? [qualified[1]!, qualified[2]!]
-    : dot > 0 && dot < name.length - 1
-      ? [name.slice(0, dot), name.slice(dot + 1)]
-      : [null, name];
-  return {
-    namespace:
-      namespace === null ? null : NODEX_APP_SERVER.test(namespace) ? "nodex_app" : namespace,
-    tool,
-  };
-}
-
 const isLive = (status: AgentTurnItem["status"]) =>
   status === "pending" || status === "running" || status === "waiting";
 
@@ -487,11 +423,8 @@ export function projectAgentRuntimeAsyncQuestionMessage(
 /** Execution bookkeeping with no conversation meaning stays out of the transcript. */
 export function isAgentRuntimeItemHidden(item: AgentTurnItem): boolean {
   switch (item.type) {
-    case "dynamic_tool": {
-      const { namespace, tool } = parseAgentRuntimeToolName(item.toolName);
-      if (namespace !== "nodex_app") return false;
-      return HIDDEN_TASK_TOOLS.has(tool) || (TASK_ROW_TOOLS.has(tool) && item.status !== "failed");
-    }
+    case "dynamic_tool":
+      return isAgentRuntimeToolHidden(item);
     // Pending approvals wait at the end of their turn; only a person's refusal stays in place.
     case "approval_request":
       return !isDeclinedApproval(item);

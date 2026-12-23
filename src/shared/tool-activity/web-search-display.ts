@@ -1,4 +1,5 @@
-import { getIntl } from "@/lib/i18n";
+import type { MessageIntl } from "../i18n/messages";
+
 interface WebSearchActionSnapshot {
   type: string | null;
   query: string | null;
@@ -83,7 +84,11 @@ export function selectPrimaryWebSearchQuery(
   return formatWebSearchQueryDetail(firstQuery);
 }
 
-export function describeWebSearchAction(action: unknown, fallbackQuery: string): string {
+export function describeWebSearchAction(
+  intl: MessageIntl,
+  action: unknown,
+  fallbackQuery: string,
+): string {
   const snapshot = normalizeWebSearchAction(action);
   if (!snapshot) return fallbackQuery.trim();
 
@@ -99,7 +104,7 @@ export function describeWebSearchAction(action: unknown, fallbackQuery: string):
 
   if (snapshot.type === "findInPage") {
     if (snapshot.pattern && snapshot.url)
-      return getIntl().formatMessage(
+      return intl.formatMessage(
         {
           id: "conversation.webSearchDisplay.findInPage",
           defaultMessage: "''{pattern}'' in {url}",

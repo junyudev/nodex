@@ -1,7 +1,7 @@
 import {
   toolExploration,
   type Exploration,
-} from "../../../projection/tool-metadata/tool-exploration";
+} from "../../../../../../shared/tool-activity/tool-exploration";
 import { getIntl } from "@/lib/i18n";
 import { AppActivityIcon, SettingsGeneralIcon, StopIcon } from "@/components/shared/icons";
 import { Sparkles } from "@/components/shared/icons/generic-icons";
@@ -15,7 +15,7 @@ import type {
 } from "../../../../../lib/types";
 import { resolveCodexMcpVisualSource } from "../../../../../../shared/codex-mcp-tool-call";
 import { normalizeAutomaticApprovalReviewPayload } from "../../../../../../shared/codex-transcript-special-items";
-import { extractCommandActions } from "../../../projection/tool-metadata/command-actions";
+import { extractCommandActions } from "../../../../../../shared/tool-activity/command-actions";
 import {
   isCurlWebSearchCommand,
   resolveConversationCommandText,
@@ -24,7 +24,7 @@ import { getDynamicToolRegistryEntry } from "../../../projection/tool-metadata/d
 import {
   resolveNodexToolActivity,
   type NodexToolActivityIcon,
-} from "../../../projection/tool-metadata/nodex-tool-activity";
+} from "../../../../../../shared/tool-activity/nodex-tool-activity";
 import { resolveThreadVisualizationCommandKind } from "../../../projection/agent-activity-v2";
 import { normalizeEnvironmentAwareAppResourceSource } from "../../../../../lib/app-resource-source";
 import { useTheme } from "../../../../../lib/use-theme";
@@ -504,7 +504,7 @@ export function resolveToolActivityEntryIcon(
     const call = block.entry.dynamicToolCall;
     if (!call) return null;
 
-    const nodexActivity = resolveNodexToolActivity(call);
+    const nodexActivity = resolveNodexToolActivity(getIntl(), call);
     if (nodexActivity) return resolveNodexToolActivityIcon(nodexActivity.icon);
 
     const registryEntry = getDynamicToolRegistryEntry(call);

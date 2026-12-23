@@ -6,7 +6,7 @@ import type {
 } from "../../../../lib/types";
 import { resolveCodexMcpAppResourceMetadata } from "../../../../../shared/codex-mcp-tool-call";
 import type { ThreadMcpAppSidePanelInput } from "../../thread-stage-types";
-import { formatMcpServerName } from "./mcp-tool-call-labels";
+import { formatMcpServerName } from "../../../../../shared/tool-activity/mcp-tool-call-labels";
 import {
   MCP_APP_HTML_MAX_BYTES,
   getMcpAppHtmlByteSize,
