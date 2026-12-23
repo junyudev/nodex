@@ -121,7 +121,7 @@ function Rows({ rows }: { readonly rows: readonly (readonly [string, string])[] 
           key={label}
           className="flex items-baseline justify-between gap-4 border-t-[0.5px] border-default py-1.5 text-sm"
         >
-          <dt className="semantic-text-secondary">{label}</dt>
+          <dt className="text-secondary">{label}</dt>
           <dd className="text-(--color-text) tabular-nums">{value}</dd>
         </div>
       ))}
@@ -227,7 +227,7 @@ function InsightsOverview({ view }: { readonly view: InsightsView }) {
       {view.highlights.length > 0 ? (
         <div className="grid grid-cols-3 gap-6 border-y-[0.5px] border-default py-3">
           {view.highlights.map((highlight) => (
-            <p key={highlight.lead} className="text-sm semantic-text-secondary">
+            <p key={highlight.lead} className="text-sm text-secondary">
               <span className="font-medium text-(--color-text)">{highlight.lead}</span>{" "}
               {highlight.detail}
             </p>
@@ -262,7 +262,7 @@ function InsightsOverview({ view }: { readonly view: InsightsView }) {
             defaultMessage: "Tokens over time",
           })}
           aside={
-            <div className="flex items-center gap-3 text-xs semantic-text-secondary">
+            <div className="flex items-center gap-3 text-xs text-secondary">
               {FAMILY_LEGEND.map(([family, label]) => (
                 <span key={family} className="flex items-center gap-1.5">
                   <span
@@ -298,13 +298,13 @@ function InsightsOverview({ view }: { readonly view: InsightsView }) {
                       <span className="truncate">{model.label}</span>
                     </span>
                   </td>
-                  <td className="py-1.5 pr-3 text-right semantic-text-secondary">
+                  <td className="py-1.5 pr-3 text-right text-secondary">
                     {compactNumber(model.tokens, intl)}
                   </td>
-                  <td className="py-1.5 pr-3 text-right semantic-text-secondary">
+                  <td className="py-1.5 pr-3 text-right text-secondary">
                     {shareLabel(model.share, intl)}
                   </td>
-                  <td className="py-1.5 text-right semantic-text-secondary">
+                  <td className="py-1.5 text-right text-secondary">
                     {model.priced ? wholeDollars(model.costUsd, intl) : "—"}
                   </td>
                 </tr>

@@ -260,7 +260,7 @@ export function GeneratedImagePlaceholder({ hidden, seed }: { hidden: boolean; s
             })
       }
       aria-live={hidden ? undefined : "polite"}
-      className="electron-dark:text-white/70 relative aspect-square w-full max-w-[400px] overflow-clip rounded-2xl bg-token-bg-tertiary/70 text-token-text-secondary dark:text-white/70"
+      className="relative aspect-square w-full max-w-[400px] overflow-clip rounded-2xl bg-token-bg-tertiary/70 text-token-text-secondary dark:text-white/70"
       role={hidden ? undefined : "status"}
     >
       <GeneratedImageDotField active={!hidden} seed={seed} />

@@ -34,7 +34,7 @@ function GeneratedImageRailThumbnail({ image }: { image: EditableImageDescriptor
           id: "imageEditor.generatedImageRail.generating",
           defaultMessage: "Generating image…",
         })}
-        className="electron-dark:bg-token-list-hover-background electron-dark:text-white/70 relative size-full overflow-clip rounded-lg bg-token-list-active-selection-background text-token-text-secondary dark:bg-token-list-hover-background dark:text-white/70"
+        className="relative size-full overflow-clip rounded-lg bg-token-list-active-selection-background text-token-text-secondary dark:bg-token-list-hover-background dark:text-white/70"
       >
         <GeneratedImageDotField presentation="thumbnail" seed={image.id} />
       </span>

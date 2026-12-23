@@ -341,7 +341,7 @@ export function ProjectAgentDockTargetSelector({
             id: "workbench.projectAgentDockTargetSelector.projectChats",
             defaultMessage: "Project chats",
           })}
-          className="notion-scroller vertical max-h-72 overflow-y-auto py-0.5"
+          className="max-h-72 overflow-y-auto py-0.5"
         >
           {model.rows.map((row, index) => (
             <ProjectAgentDockTargetOption

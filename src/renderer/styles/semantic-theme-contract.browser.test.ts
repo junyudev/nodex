@@ -47,15 +47,20 @@ describe("semantic theme contract in the renderer build", () => {
     expect(getComputedStyle(mountRole("text-danger")).color).toBe("rgb(201, 32, 18)");
     expect(getComputedStyle(mountRole("text-info")).color).toBe("rgb(18, 105, 201)");
     expect(getComputedStyle(mountRole("text-tertiary")).color).toBe("rgb(101, 102, 103)");
-    expect(getComputedStyle(mountRole("semantic-text-secondary")).color).toBe("rgb(71, 72, 73)");
+    expect(getComputedStyle(mountRole("text-secondary")).color).toBe("rgb(71, 72, 73)");
   });
 
-  test("keeps the semantic secondary role independent from the generic control color", () => {
+  test("paints text roles through variants, and secondary text apart from the control surface", () => {
     document.body.style.setProperty("--color-secondary", "rgb(220, 10, 10)");
     document.body.style.setProperty("--color-text-secondary", "rgb(10, 120, 40)");
+    document.body.style.setProperty("--color-text-tertiary", "rgb(101, 102, 103)");
 
-    expect(getComputedStyle(mountRole("semantic-text-secondary")).color).toBe("rgb(10, 120, 40)");
-    expect(getComputedStyle(mountRole("text-secondary")).color).not.toBe("rgb(10, 120, 40)");
+    expect(getComputedStyle(mountRole("text-secondary")).color).toBe("rgb(10, 120, 40)");
+    expect(getComputedStyle(mountRole("bg-secondary")).backgroundColor).toBe("rgb(220, 10, 10)");
+    const button = mountRole("[&>svg]:text-tertiary");
+    const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    button.append(icon);
+    expect(getComputedStyle(icon).color).toBe("rgb(101, 102, 103)");
   });
 
   test("keeps editor interaction paint neutral with a blue semantic accent", () => {
@@ -79,7 +84,7 @@ describe("semantic theme contract in the renderer build", () => {
       const foreground = getComputedStyle(document.documentElement).getPropertyValue(
         "--app-color-text-foreground",
       );
-      const secondary = mountRole("semantic-text-secondary");
+      const secondary = mountRole("text-secondary");
       const expected = mountRole("");
       expected.style.color = `color-mix(in srgb, ${foreground} 65%, transparent)`;
       expect(getComputedStyle(secondary).color).toBe(getComputedStyle(expected).color);

@@ -201,9 +201,7 @@ function ShellOutputFooter({
         {copiedShell ? (
           <CheckmarkIcon className="icon-xxs" />
         ) : (
-          <span className="inline-flex [&>svg]:icon-xxs">
-            <CopyMessageIcon />
-          </span>
+          <CopyMessageIcon className="icon-xxs" />
         )}
       </ShellHeaderActionButton>
     </div>
@@ -313,7 +311,8 @@ export function ThreadCommandShellBlock({
                 id: "conversation.threadCommandShellBlock.copied",
                 defaultMessage: "Copied",
               })}
-              className="absolute top-0 right-0 opacity-0 transition-opacity duration-basic group-hover/command:opacity-100 [&>svg]:icon-2xs"
+              iconClassName="icon-2xs"
+              className="absolute top-0 right-0 opacity-0 transition-opacity duration-basic group-hover/command:opacity-100"
             />
           </div>
         </div>
@@ -358,7 +357,8 @@ export function ThreadCommandShellBlock({
             id: "conversation.threadCommandShellBlock.copied",
             defaultMessage: "Copied",
           })}
-          className="absolute top-0 right-2.5 opacity-0 transition-opacity duration-basic group-hover/output:opacity-100 [&>svg]:icon-2xs"
+          iconClassName="icon-2xs"
+          className="absolute top-0 right-2.5 opacity-0 transition-opacity duration-basic group-hover/output:opacity-100"
         />
         {variant === "default" && scrollFadeState.top ? (
           <div
@@ -422,9 +422,7 @@ export function ThreadCommandShellBlock({
             {copiedShellContents ? (
               <CheckmarkIcon className="icon-xxs" />
             ) : (
-              <span className="inline-flex [&>svg]:icon-2xs">
-                <CopyMessageIcon />
-              </span>
+              <CopyMessageIcon className="icon-2xs" />
             )}
           </ShellHeaderActionButton>
           <ShellHeaderActionButton

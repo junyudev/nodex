@@ -1,11 +1,27 @@
-/* Token and status color classes must compile: vp run verify:token-color-utilities (CI ui-contracts). */
+/* Every renderer class must generate a style: vp run verify:class-utilities (CI ui-contracts). */
 
-/* Status text colors. Inlined so a scope that restyles a status reaches its text. */
+/*
+ * Semantic roles as theme values, so each name also takes variants, opacity and line heights.
+ * A plain `.text-tertiary` rule answers only that exact class: `hover:text-tertiary` styles nothing.
+ * Inlined so a scope that restyles a role reaches what it paints.
+ */
 @theme inline {
+  --text-color-default: var(--color-text);
+  /* `--color-secondary` is a control surface; as text, the name means secondary text. */
+  --text-color-secondary: var(--color-text-secondary);
+  --text-color-tertiary: var(--color-text-tertiary);
   --text-color-danger: var(--color-text-danger);
   --text-color-info: var(--color-text-info);
   --text-color-success: var(--color-text-success);
   --text-color-warning: var(--color-text-warning);
+  --border-color-default: var(--color-border);
+  --border-color-strong: var(--color-border-strong);
+  --border-color-subtle: var(--color-border-subtle);
+  /* The reader's chat and code sizes. `cn` lists them in `lib/utils.ts`. */
+  --text-size-chat: var(--codex-chat-font-size);
+  --text-size-chat-sm: calc(var(--codex-chat-font-size) - 1px);
+  --text-size-code: var(--codex-chat-code-font-size);
+  --text-size-code-sm: calc(var(--codex-chat-code-font-size) - 1px);
 }
 
 @theme static {

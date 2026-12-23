@@ -79,7 +79,7 @@ function Segmented<Value extends string>({
                 ? cn(
                     "bg-token-dropdown-background font-medium text-token-text-primary shadow-[0_1px_2px_rgba(0,0,0,0.08)] ring-[0.5px] ring-token-border",
                     // On a dark track the raised segment is lighter, not darker.
-                    "dark:bg-token-foreground/[0.12] electron-dark:bg-token-foreground/[0.12]",
+                    "dark:bg-token-foreground/[0.12]",
                   )
                 : "text-token-text-secondary hover:text-token-text-primary",
             )}

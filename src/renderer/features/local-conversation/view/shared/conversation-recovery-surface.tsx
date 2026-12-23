@@ -214,7 +214,7 @@ export function ConversationRecoverySurface({
           <ThreadActivityHeader
             className={cn(
               "min-h-5 rounded-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-token-focus-border",
-              state === "failed" ? "text-danger" : "semantic-text-secondary",
+              state === "failed" ? "text-danger" : "text-secondary",
             )}
             disclosure={
               details
@@ -248,7 +248,7 @@ export function ConversationRecoverySurface({
         presence.expanded && details ? (
           <div className="mt-1 flex min-w-0 items-start gap-1">
             <pre
-              className="max-h-48 min-w-0 overflow-auto rounded-sm font-sans text-size-chat-sm whitespace-pre-wrap break-words semantic-text-secondary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-token-focus-border"
+              className="max-h-48 min-w-0 overflow-auto rounded-sm font-sans text-size-chat-sm whitespace-pre-wrap break-words text-secondary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-token-focus-border"
               role="region"
               aria-label={intl.formatMessage({
                 id: "conversation.conversationRecoverySurface.diagnostics",

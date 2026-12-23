@@ -119,7 +119,7 @@ function TextSelectionAttachmentGroup({
                         },
                         { number: index + 1 },
                       )}
-                      className="flex size-6 items-center justify-center rounded-lg text-tertiary hover:bg-primary-ghost-hover"
+                      className="flex size-6 items-center justify-center rounded-lg text-tertiary hover:bg-(--color-background-primary-ghost-hover)"
                       onClick={() => {
                         setOpen(false);
                         onEdit(entry.id);
@@ -139,7 +139,7 @@ function TextSelectionAttachmentGroup({
                         },
                         { kind, number: index + 1 },
                       )}
-                      className="flex size-6 items-center justify-center rounded-lg text-tertiary hover:bg-primary-ghost-hover"
+                      className="flex size-6 items-center justify-center rounded-lg text-tertiary hover:bg-(--color-background-primary-ghost-hover)"
                       onClick={() => onRemove(entry.id)}
                     >
                       <DeleteIcon className="icon-xs" />

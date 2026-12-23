@@ -12,7 +12,7 @@ describe("semantic activity status", () => {
     expect(semanticActivityTextClassName("pending")).toBe("text-tertiary");
     expect(semanticActivityTextClassName("running")).toBe("text-info");
     expect(semanticActivityTextClassName("completed")).toBe("text-info");
-    expect(semanticActivitySummaryClassName("completed")).toContain("semantic-text-secondary");
+    expect(semanticActivitySummaryClassName("completed")).toContain("text-secondary");
     expect(semanticActivityStatusFromLifecycle("inProgress", "completed")).toBe("running");
     expect(semanticActivityStatusFromLifecycle("streaming", "completed")).toBe("running");
     expect(semanticActivityStatusFromLifecycle("failed", "completed")).toBe("failed");

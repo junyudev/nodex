@@ -1491,7 +1491,7 @@ export function NfmSideMenuSurface({
             onCut={(event) => handleInputClipboardCommand("cut", event)}
           />
         </div>
-        <div className="notion-scroller vertical min-h-0 flex-1 overflow-y-auto px-1">
+        <div className="min-h-0 flex-1 overflow-y-auto px-1">
           <div id={listboxId} role="listbox" aria-labelledby={comboboxId}>
             {sections.length === 0 ? (
               <div className="flex h-10 items-center px-2 text-[13px] text-token-description-foreground">

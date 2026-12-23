@@ -12,7 +12,7 @@ export const COMPOSER_FOOTER_COMPACT_GHOST_BUTTON_CLASS_NAME =
 
 export const COMPOSER_FOOTER_PLAN_ACCESSORY_BUTTON_CLASS_NAME = `${COMPOSER_FOOTER_GHOST_BUTTON_CLASS_NAME} group flex items-center gap-1 text-token-text-link-foreground`;
 
-export const COMPOSER_FOOTER_LABEL_CLASS_NAME = "_footerLabel_1u8sk_2 truncate";
+export const COMPOSER_FOOTER_LABEL_CLASS_NAME = "truncate";
 
 export const COMPOSER_FOOTER_LABEL_NARROW_CLASS_NAME = `${COMPOSER_FOOTER_LABEL_CLASS_NAME} max-w-16`;
 

@@ -134,11 +134,7 @@ export function AssistantMessageActionsRow({
                 });
               }}
             >
-              {isForking ? (
-                <ActivitySpinnerIcon className="icon-xs electron:icon-sm" />
-              ) : (
-                <ForkMessageIcon />
-              )}
+              {isForking ? <ActivitySpinnerIcon className="icon-xs" /> : <ForkMessageIcon />}
             </ThreadActionIconButton>
           ) : null}
           {actions.metadata?.reviews.length ? (

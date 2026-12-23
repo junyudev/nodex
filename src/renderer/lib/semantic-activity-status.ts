@@ -11,8 +11,8 @@ const SEMANTIC_ACTIVITY_TEXT_CLASS_NAMES: Readonly<Record<SemanticActivityStatus
 const SEMANTIC_ACTIVITY_SUMMARY_CLASS_NAMES: Readonly<Record<SemanticActivityStatus, string>> = {
   pending: "text-tertiary",
   running: "text-info",
-  completed: "semantic-text-secondary",
-  skipped: "semantic-text-secondary",
+  completed: "text-secondary",
+  skipped: "text-secondary",
   failed: "text-danger",
 };
 

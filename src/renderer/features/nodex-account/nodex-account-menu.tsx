@@ -274,12 +274,12 @@ function AccountMenuActions({
         <NodexDropdownMessage
           compact
           tone={view.notice.tone === "error" ? "error" : "muted"}
-          className={cn("text-xs", view.notice.tone !== "error" && "semantic-text-secondary")}
+          className={cn("text-xs", view.notice.tone !== "error" && "text-secondary")}
         >
           {view.notice.message}
         </NodexDropdownMessage>
       ) : view.reauthentication && !view.identity ? (
-        <NodexDropdownMessage compact tone="muted" className="text-xs semantic-text-secondary">
+        <NodexDropdownMessage compact tone="muted" className="text-xs text-secondary">
           {intl.formatMessage(NODEX_ACCOUNT_ERROR_MESSAGES["invalid-grant"])}
         </NodexDropdownMessage>
       ) : null}

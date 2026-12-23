@@ -202,15 +202,15 @@ type SidebarRowActionEvent =
   | PointerEvent<HTMLElement>
   | KeyboardEvent<HTMLElement>;
 
-export const CODEX_SIDEBAR_GROUP_ROW_CLASS = `group/folder-row group relative flex h-token-nav-row cursor-interaction items-center justify-between overflow-x-hidden rounded-lg text-sm text-token-foreground hover:bg-token-list-hover-background ${WORKBENCH_SIDEBAR_ROW_FOCUS_CLASS}`;
+export const CODEX_SIDEBAR_GROUP_ROW_CLASS = `group/folder-row group relative flex h-(--height-token-nav-row) cursor-interaction items-center justify-between overflow-x-hidden rounded-lg text-sm text-token-foreground hover:bg-token-list-hover-background ${WORKBENCH_SIDEBAR_ROW_FOCUS_CLASS}`;
 export const CODEX_SIDEBAR_DISCLOSURE_CHEVRON_CLASS =
   "icon-2xs shrink-0 opacity-0 transition-transform";
 export const CODEX_SIDEBAR_SECTION_ACTIONS_CLASS =
   "flex items-center gap-1 pointer-events-none opacity-0 group-focus-within/projects-section-header:pointer-events-auto group-focus-within/projects-section-header:opacity-100 group-hover/projects-section-header:pointer-events-auto group-hover/projects-section-header:opacity-100 has-[[aria-expanded=true]]:pointer-events-auto has-[[aria-expanded=true]]:opacity-100";
 export const CODEX_SIDEBAR_SECTION_ACTION_BUTTON_CLASS =
-  "border-token-border no-drag cursor-interaction flex items-center gap-1 border whitespace-nowrap select-none focus:outline-none disabled:cursor-not-allowed disabled:opacity-40 rounded-full electron:rounded-md enabled:hover:bg-token-list-hover-background aria-expanded:bg-token-list-hover-background border-transparent electron:p-1 electron:[&>svg]:icon-sm flex items-center justify-center p-0.5 h-6 w-6 rounded-md !p-1 text-(--color-text-secondary-ghost) hover:text-(--color-text-secondary-ghost-hover)";
+  "border-token-border no-drag cursor-interaction flex items-center gap-1 border whitespace-nowrap select-none focus:outline-none disabled:cursor-not-allowed disabled:opacity-40 rounded-full electron:rounded-md enabled:hover:bg-token-list-hover-background aria-expanded:bg-token-list-hover-background border-transparent electron:p-1 flex items-center justify-center p-0.5 h-6 w-6 rounded-md !p-1 text-(--color-text-secondary-ghost) hover:text-(--color-text-secondary-ghost-hover)";
 export const CODEX_SIDEBAR_GROUP_ACTION_BUTTON_CLASS = SIDEBAR_PROJECT_NEW_CHAT_BUTTON_CLASS;
-export const CODEX_SIDEBAR_THREAD_ROW_CLASS = `group relative h-token-nav-row cursor-interaction rounded-lg py-row-y text-sm hover:bg-token-list-hover-background ${WORKBENCH_SIDEBAR_ROW_FOCUS_CLASS}`;
+export const CODEX_SIDEBAR_THREAD_ROW_CLASS = `group relative h-(--height-token-nav-row) cursor-interaction rounded-lg py-row-y text-sm hover:bg-token-list-hover-background ${WORKBENCH_SIDEBAR_ROW_FOCUS_CLASS}`;
 export const CODEX_SIDEBAR_THREAD_ACTION_RAIL_CLASS =
   "pointer-events-none absolute right-0 top-0 z-10 mr-0.5 flex h-full w-(--sidebar-row-actions-width,52px) items-center justify-end gap-2 pr-0.5 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 [&:has(:focus-visible)]:opacity-100";
 const CODEX_SIDEBAR_THREAD_ACTION_BUTTON_CLASS =
@@ -2323,7 +2323,7 @@ function CodexSidebarThreadRunLocationGlyph({
   const remoteIconClassName = "icon-2xs text-tertiary no-drag shrink-0";
   const worktreeIconClassName = cn(
     "icon-2xs no-drag shrink-0",
-    pending ? "text-info animate-pulse motion-reduce:animate-none" : "semantic-text-secondary",
+    pending ? "text-info animate-pulse motion-reduce:animate-none" : "text-secondary",
   );
   const wrapperClassName = cn(
     "ml-2 inline-flex shrink-0 items-center gap-1.5",

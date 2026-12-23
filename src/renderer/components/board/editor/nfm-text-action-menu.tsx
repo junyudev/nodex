@@ -878,7 +878,7 @@ function TextActionColorMenu({
           }}
           className="!overflow-hidden !rounded-[14px] !bg-token-dropdown-background !p-0 text-sm !shadow-xl-spread !backdrop-blur-xl"
         >
-          <div className="notion-scroller vertical max-h-[70vh] overflow-y-auto">
+          <div className="max-h-[70vh] overflow-y-auto">
             <div
               role="menu"
               tabIndex={0}

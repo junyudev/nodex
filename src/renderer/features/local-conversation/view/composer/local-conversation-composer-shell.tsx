@@ -134,7 +134,7 @@ const QueueActionButton = forwardRef<
       aria-disabled={buttonProps.disabled || undefined}
       className={cn(
         QUEUE_GHOST_BUTTON_CLASS_NAME,
-        "flex items-center justify-center p-0.5 electron:p-1 electron:[&>svg]:icon-sm [&>svg]:icon-2xs",
+        "flex items-center justify-center p-0.5 electron:p-1",
         className,
       )}
     >
@@ -763,10 +763,7 @@ function QueuePanel({ model, actions }: { model: ThreadFooterModel; actions: Thr
           </>
         ) : null}
         {queueStatus === "loading" ? (
-          <div
-            className="semantic-text-secondary flex items-center gap-2 py-1 text-sm"
-            role="status"
-          >
+          <div className="text-secondary flex items-center gap-2 py-1 text-sm" role="status">
             <ActivitySpinnerIcon className="icon-2xs" />
             <span>
               {intl.formatMessage({

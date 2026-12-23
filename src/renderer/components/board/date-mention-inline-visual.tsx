@@ -76,7 +76,7 @@ export function DateMentionInlineVisual(props: DateMentionInlineVisualProps) {
       <Element
         type={buttonProps.type ?? "button"}
         className={cn(
-          "notion-reminder inline-flex max-w-full items-baseline whitespace-nowrap rounded-[2px] font-medium align-baseline outline-hidden",
+          "inline-flex max-w-full items-baseline whitespace-nowrap rounded-[2px] font-medium align-baseline outline-hidden",
           "focus-visible:ring-token-focus-border focus-visible:ring-2",
           interactive && "cursor-interaction hover:bg-token-foreground/5",
           reminderTone === "pending" && "text-(--blue-300)",
@@ -110,7 +110,7 @@ export function DateMentionInlineVisual(props: DateMentionInlineVisualProps) {
   const chip = (
     <Element
       className={cn(
-        "notion-reminder inline-flex max-w-full items-baseline whitespace-nowrap rounded-[2px] font-medium align-baseline text-inherit",
+        "inline-flex max-w-full items-baseline whitespace-nowrap rounded-[2px] font-medium align-baseline text-inherit",
         interactive && "cursor-interaction hover:bg-token-foreground/5",
         reminderTone === "pending" && "text-(--blue-300)",
         reminderTone === "overdue" && "text-token-charts-red",
