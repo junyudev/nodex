@@ -10,6 +10,7 @@ import { Icon } from "../../ui/icons";
 import { Field, IconButton, Tap, lightTap } from "../../ui/primitives";
 import { showFailure, showSnack } from "../../ui/snackbar";
 import { AttachChips, AttachedImage, AttachmentStrip, type PickImages } from "./attachments";
+import { draftText } from "./draft-text";
 import { primaryControl } from "./primary-control";
 import { composerDraftKey, useDraft, useHomeState } from "../home/home-state";
 
@@ -101,12 +102,13 @@ export const Composer = ({
 
   const submit = (send: SubmitDraft) => {
     const sent = useHomeState.getState().drafts[draftKey];
-    const text = sent?.text.trim();
-    if (!sent || (!text && !sent.images.length)) return;
+    if (!sent) return;
+    const text = draftText(sent.text);
+    if (!text && !sent.images.length) return;
     lightTap();
     let result;
     try {
-      result = send(text ?? "", sent.images);
+      result = send(text, sent.images);
     } catch (cause) {
       showFailure("That wasn't saved", cause);
       return;
