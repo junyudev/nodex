@@ -36,7 +36,7 @@ export const Tap = ({
   <Pressable accessibilityRole="button" {...props} className={cn(className, pressedClassName)} />
 );
 
-export const MONOSPACE = Platform.OS === "ios" ? "Menlo" : "monospace";
+export const MONOSPACE = Platform.OS === "ios" ? "ui-monospace" : "monospace";
 
 /** Text whose columns mean something, such as a command or its output. */
 export const Mono = ({ style, ...props }: TextProps) => (
