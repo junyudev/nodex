@@ -2715,6 +2715,18 @@ fn require_basis(
     ))
 }
 
+/// An edit starts from the message as its editor last read it.
+fn require_edit_basis(
+    connection: &Connection,
+    basis: &ProjectWorkspaceInboxPageBasis,
+    page_id: &str,
+) -> Result<(), StoreError> {
+    if super::inbox_read::message_basis(connection, page_id)? == *basis {
+        return Ok(());
+    }
+    Err(super::inbox_read::changed_while_editing())
+}
+
 /// The Inboxes that own these entries.
 fn page_scopes(
     connection: &Connection,

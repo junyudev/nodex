@@ -603,6 +603,14 @@ fn read_entry(
         .ok_or_else(|| corrupt("Inbox entry Page disappeared during the read"))
 }
 
+pub(super) fn changed_while_editing() -> StoreError {
+    StoreError::new(
+        StoreErrorCode::RevisionConflict,
+        "This message changed while you were editing it",
+        true,
+    )
+}
+
 /// Prepares a user's rewrite of a message: the same rules as sending it, fenced by the
 /// body the user started from and the Page state that body was read at.
 pub(super) fn read_message_edit(
@@ -628,11 +636,7 @@ pub(super) fn read_message_edit(
         .ok()
         .map(|blocks| crate::domain::markdown::serialize_markdown(&blocks));
     if original.is_none_or(|original| original != current) {
-        return Err(StoreError::new(
-            StoreErrorCode::RevisionConflict,
-            "This message changed while you were editing it",
-            true,
-        ));
+        return Err(changed_while_editing());
     }
     let next = super::inbox::message_body(body)?;
     let changed = next.markdown != current;

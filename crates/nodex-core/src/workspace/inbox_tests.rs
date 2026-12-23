@@ -3673,9 +3673,13 @@ fn atomic_edit_fences_content_and_keeps_the_in_flight_request() {
         items.iter().find(|i| i.page_id == "page:a").unwrap().body,
         "Revised message"
     );
+    let stale = module
+        .apply(&host(), request("edit:stale", edit))
+        .expect_err("an edit of older text");
+    assert_eq!(stale.code, CoreErrorCode::RevisionConflict);
     assert_eq!(
-        apply_host_error(module, "edit:stale", edit),
-        CoreErrorCode::Conflict
+        stale.message,
+        "This message changed while you were editing it"
     );
     assert_eq!(
         count(
