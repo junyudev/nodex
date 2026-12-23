@@ -1,4 +1,4 @@
-import { fileSource } from "./file-resources";
+import { fileSource, parseFileSource } from "./file-resources";
 import {
   readMarkdown,
   writeMarkdown,
@@ -70,12 +70,45 @@ export const messageImageBlock = (fileId: string): MarkdownBlock => ({
   type: "image",
   props: { url: fileSource(fileId) },
 });
-export const isComposerImage = (image: MarkdownBlock): boolean =>
-  writeMarkdown([image]) ===
-  writeMarkdown([{ type: "image", props: { url: image.props?.url ?? "" } }]);
+const libraryFileOf = (image: MarkdownBlock): string | null =>
+  parseFileSource(String(image.props?.url ?? ""));
+
+/**
+ * A stored message as a Composer edits it: its text, and its images by the Library Files they
+ * show. An image from elsewhere cannot be one of those, so such a message is all text.
+ */
+export function messageDraftOf(body: string): {
+  readonly text: string;
+  readonly fileIds: readonly string[];
+} {
+  const { text, attachments } = splitMessageContent(readMarkdown(body));
+  const fileIds = attachments.flatMap((image) => libraryFileOf(image) ?? []);
+  return fileIds.length === attachments.length
+    ? { text: serializeMessageText(text), fileIds }
+    : { text: body, fileIds: [] };
+}
 
 /** A Composer's message: its images first, as they show above the text, then the text. */
 export function composeMessageText(text: string, images: readonly MarkdownBlock[]): string {
   const written = text.replace(/\r\n?/gu, "\n").trimEnd();
   return [images.length ? writeMarkdown(images) : "", written].filter(Boolean).join("\n\n");
+}
+
+/**
+ * A stored message rewritten from its draft. An image it already had is written back as it was,
+ * with its caption and size, though now before the text, where a Composer keeps images.
+ */
+export function composeMessageEdit(
+  original: string,
+  text: string,
+  fileIds: readonly string[],
+): string {
+  const own = [...splitMessageContent(readMarkdown(original)).attachments];
+  return composeMessageText(
+    text,
+    fileIds.map((fileId) => {
+      const at = own.findIndex((image) => libraryFileOf(image) === fileId);
+      return own.splice(at, at < 0 ? 0 : 1)[0] ?? messageImageBlock(fileId);
+    }),
+  );
 }

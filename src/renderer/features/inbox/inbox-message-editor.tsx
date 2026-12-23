@@ -9,7 +9,8 @@ import {
 import { NodexButton } from "@/components/ui/button";
 import type { ContentRoutingContext } from "../../../shared/content-routing-context";
 import { readMarkdown } from "../../../shared/nodex-markdown";
-import { inboxDraftBody, isEmptyInboxDraft, type InboxDraft } from "./inbox-capture-state";
+import { composeMessageEdit } from "../../../shared/message-content";
+import { isEmptyInboxDraft, type InboxDraft } from "./inbox-capture-state";
 import { useInboxImageAccess } from "./use-inbox-image-access";
 
 /**
@@ -46,9 +47,15 @@ export function InboxMessageEditor({
     onImported: (added) =>
       setDraft((current) => ({ ...current, images: [...current.images, ...added] })),
   });
-  const next = inboxDraftBody(draft);
+  const written = ({ text, images }: InboxDraft) =>
+    composeMessageEdit(
+      body,
+      text,
+      images.map((image) => image.fileId),
+    );
+  const next = written(draft);
   // The draft shows text plainly, so it is compared with how it started rather than with `body`.
-  const changed = !isEmptyInboxDraft(draft) && next !== inboxDraftBody(initial) && !input.importing;
+  const changed = !isEmptyInboxDraft(draft) && next !== written(initial) && !input.importing;
 
   useLayoutEffect(() => {
     const textarea = textareaRef.current;
