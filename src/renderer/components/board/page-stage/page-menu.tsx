@@ -13,7 +13,11 @@ import {
   PageMenuCopyTitleIcon,
 } from "@/components/shared/icons";
 import { ChevronDownSm16Icon, CopyLightIcon } from "@/components/shared/icons/file-viewer-icons";
-import { Clipboard16Glyph, Pencil16Glyph } from "@/components/shared/icons/outline-glyphs";
+import {
+  Clipboard16Glyph,
+  ClockArrowRotateCounterclockwise16Glyph,
+  Pencil16Glyph,
+} from "@/components/shared/icons/outline-glyphs";
 import { ArrowRightLightIcon, PageLightIcon } from "@/components/shared/icons/page-chrome-icons";
 import {
   PageFullWidthIcon,
@@ -46,6 +50,8 @@ export interface PageStageMenuActions {
   readonly onToggleFullWidth: () => void;
   readonly showMarkdownSource: boolean;
   readonly onToggleMarkdownSource: () => void;
+  /** Absent where the Page has no reachable history. */
+  readonly onOpenHistory?: () => void;
   readonly onOpenTerminal?: () => void;
   readonly onDelete?: () => void;
 }
@@ -118,7 +124,7 @@ export function PageStageMenu({
       })}
       data-tab-preview-pin-exempt="true"
       disabled={disabled}
-      className={cn(pending && "disabled:text-(--color-text)")}
+      className={cn("[nav+&]:ps-1", pending && "disabled:text-(--color-text)")}
     >
       <PageLightIcon />
       <ChevronDownSm16Icon />
@@ -240,6 +246,14 @@ export function PageStageMenu({
           }}
         >
           {intl.formatMessage({ id: "board.pageMenu.automations", defaultMessage: "Automations" })}
+        </NodexDropdownItem>
+      ) : null}
+      {actions.onOpenHistory ? (
+        <NodexDropdownItem
+          leftSlot={<ClockArrowRotateCounterclockwise16Glyph />}
+          onSelect={actions.onOpenHistory}
+        >
+          {intl.formatMessage({ id: "board.pageMenu.history", defaultMessage: "History" })}
         </NodexDropdownItem>
       ) : null}
       {actions.onOpenTerminal ? (

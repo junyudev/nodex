@@ -278,7 +278,8 @@ test("updates every shared placement and restores one Page from its exact File h
 
       await openLibraryFilesPage(page, manifest, LIBRARY_FILES_PAGE_A_KEY, "Shared image A");
       await expect(pageAStage.locator('[data-content-type="image"] img')).toBeVisible();
-      await pageAStage.getByRole("button", { name: "History" }).click();
+      await pageAStage.getByRole("button", { name: "Page actions" }).click();
+      await page.getByRole("menuitem", { name: "History" }).click();
       const history = page.getByRole("dialog", { name: "Page history" });
       await expect(history).toBeVisible();
       await history.getByRole("button", { name: /Shared image v1/u }).click();

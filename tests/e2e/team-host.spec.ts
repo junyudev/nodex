@@ -425,7 +425,8 @@ test("a joined desktop starts host work, answers its question and accepts it acr
           evidence: { status: "verified" },
           display: { actorLabel: "by You" },
         });
-        await stage.getByRole("button", { name: "History", exact: true }).click();
+        await stage.getByRole("button", { name: "Page actions" }).click();
+        await page.getByRole("menuitem", { name: "History" }).click();
         const historyDialog = page.getByRole("dialog", { name: "Page history" });
         await historyDialog.getByRole("button", { name: "Activity", exact: true }).click();
         await expect(

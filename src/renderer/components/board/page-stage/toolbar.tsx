@@ -1,13 +1,9 @@
 import { useIntl } from "@/lib/i18n";
 import { useEffect, useRef, useState } from "react";
 import { BackIcon } from "@/components/shared/icons";
-import {
-  ClockArrowRotateCounterclockwise16Glyph,
-  Link16Glyph,
-} from "@/components/shared/icons/outline-glyphs";
+import { Link16Glyph } from "@/components/shared/icons/outline-glyphs";
 import { CheckmarkMdIcon } from "@/components/shared/icons/plugin-detail-icons";
-import { ViewerButton, ViewerHeader, ViewerIconButton } from "@/components/ui/viewer-header";
-import { NodexTooltip } from "@/components/ui/tooltip";
+import { ViewerControlGroup, ViewerHeader, ViewerIconButton } from "@/components/ui/viewer-header";
 import { PageAutomationsControl } from "@/features/automations/page-automations-control";
 import type { PageAutomationTarget } from "@/features/automations/page-automations";
 import type { NfmEditorCommands } from "../editor/nfm-editor-commands";
@@ -16,11 +12,6 @@ import { PageStageInsertTools } from "./insert-tools";
 import { PageStageMenu, type PageStageMenuActions } from "./page-menu";
 
 const COPIED_FEEDBACK_MS = 2000;
-
-export interface PageStageHistoryToggle {
-  readonly active: boolean;
-  readonly onToggle: () => void;
-}
 
 interface PageStageToolbarProps {
   readonly saving: boolean;
@@ -32,8 +23,6 @@ interface PageStageToolbarProps {
   readonly editorCommands: NfmEditorCommands | null;
   /** What an automation made here is for. Absent where the Page has no way to Automations. */
   readonly automations?: PageAutomationTarget | null;
-  /** Absent where the Page has no reachable history. */
-  readonly history?: PageStageHistoryToggle | null;
   /** Copies the Page's link, resolving whether it reached the clipboard. Absent while it opens. */
   readonly onCopyLink?: (() => Promise<boolean>) | null;
   /** Where the Page lives, read from its ownership. */
@@ -41,7 +30,6 @@ interface PageStageToolbarProps {
   readonly onNavigateBack?: () => void;
 }
 
-/** The Page's link is how it reaches someone else, so it is the one labelled action. */
 function CopyLinkButton({ onCopy }: { readonly onCopy: () => Promise<boolean> }) {
   const intl = useIntl();
 
@@ -52,38 +40,27 @@ function CopyLinkButton({ onCopy }: { readonly onCopy: () => Promise<boolean> })
     return () => window.clearTimeout(timeout);
   }, [copied]);
   return (
-    <NodexTooltip
-      tooltipContent={intl.formatMessage({
-        id: "board.toolbar.copyLink",
-        defaultMessage: "Copy link",
-      })}
-      delayOpen
+    <ViewerIconButton
+      label={
+        copied
+          ? intl.formatMessage({ id: "board.toolbar.copied", defaultMessage: "Copied" })
+          : intl.formatMessage({ id: "board.toolbar.copyLink", defaultMessage: "Copy link" })
+      }
+      data-tab-preview-pin-exempt="true"
+      onClick={() => {
+        void onCopy().then(setCopied);
+      }}
     >
-      <ViewerButton
-        aria-label={intl.formatMessage({
-          id: "board.toolbar.copyLink",
-          defaultMessage: "Copy link",
-        })}
-        data-tab-preview-pin-exempt="true"
-        onClick={() => {
-          void onCopy().then(setCopied);
-        }}
-      >
-        {copied ? <CheckmarkMdIcon /> : <Link16Glyph />}
-        <span className="overflow-hidden whitespace-nowrap" data-viewer-header-collapsible="">
-          {copied
-            ? intl.formatMessage({ id: "board.toolbar.copied", defaultMessage: "Copied" })
-            : intl.formatMessage({ id: "board.toolbar.copyLink", defaultMessage: "Copy link" })}
-        </span>
-      </ViewerButton>
-    </NodexTooltip>
+      {copied ? <CheckmarkMdIcon /> : <Link16Glyph />}
+    </ViewerIconButton>
   );
 }
 
 /**
- * The Page's floating header. The leading side holds the Page itself (where it lives and its
- * menu), then the tools that write into its body; the trailing side holds what is beside the
- * Page: what keeps it going, its history and its link. A Page that is still opening renders the same leading controls.
+ * The Page's floating header. It keeps only what is used while writing or has something to show:
+ * the Page itself (where it lives and its menu) and the tools that write into its body lead, its
+ * automations and link trail, and everything else is in the menu. A Page that is still opening
+ * renders the same leading controls.
  */
 export function PageStageToolbar({
   saving,
@@ -91,7 +68,6 @@ export function PageStageToolbar({
   menu,
   editorCommands,
   automations,
-  history,
   onCopyLink,
   location,
   onNavigateBack,
@@ -123,19 +99,27 @@ export function PageStageToolbar({
                   <BackIcon className="icon-xs" />
                 </ViewerIconButton>
               ) : null}
-              {location ? <PageStageBreadcrumb {...location} /> : null}
-              <PageStageMenu
-                actions={menu}
-                pending={pending}
-                onOpenAutomations={
-                  automations
-                    ? () => {
-                        setAutomationsOpen(true);
-                        return automationsButtonRef.current;
-                      }
-                    : undefined
-                }
-              />
+              <ViewerControlGroup
+                shrink
+                label={intl.formatMessage({
+                  id: "board.toolbar.locationAndActions",
+                  defaultMessage: "Page location and actions",
+                })}
+              >
+                {location ? <PageStageBreadcrumb {...location} /> : null}
+                <PageStageMenu
+                  actions={menu}
+                  pending={pending}
+                  onOpenAutomations={
+                    automations
+                      ? () => {
+                          setAutomationsOpen(true);
+                          return automationsButtonRef.current;
+                        }
+                      : undefined
+                  }
+                />
+              </ViewerControlGroup>
             </>
           ),
         },
@@ -156,36 +140,27 @@ export function PageStageToolbar({
       ]}
       trailing={[
         {
-          id: "automations",
-          content: automations ? (
-            <PageAutomationsControl
-              page={automations}
-              open={automationsOpen}
-              onOpenChange={setAutomationsOpen}
-              buttonRef={automationsButtonRef}
-              disabled={pending}
-            />
-          ) : null,
-        },
-        {
-          id: "history",
-          content: history ? (
-            <ViewerIconButton
-              label={intl.formatMessage({ id: "board.toolbar.history", defaultMessage: "History" })}
-              variant={history.active ? "selected" : "default"}
-              aria-pressed={history.active}
-              data-tab-preview-pin-exempt="true"
-              disabled={pending}
-              onClick={history.onToggle}
-            >
-              <ClockArrowRotateCounterclockwise16Glyph />
-            </ViewerIconButton>
-          ) : null,
-        },
-        {
-          id: "link",
-          collapsePriority: 0,
-          content: onCopyLink ? <CopyLinkButton onCopy={onCopyLink} /> : null,
+          id: "beside",
+          content:
+            automations || onCopyLink ? (
+              <ViewerControlGroup
+                label={intl.formatMessage({
+                  id: "board.toolbar.automationsAndLink",
+                  defaultMessage: "Page automations and link",
+                })}
+              >
+                {automations ? (
+                  <PageAutomationsControl
+                    page={automations}
+                    open={automationsOpen}
+                    onOpenChange={setAutomationsOpen}
+                    buttonRef={automationsButtonRef}
+                    disabled={pending}
+                  />
+                ) : null}
+                {onCopyLink ? <CopyLinkButton onCopy={onCopyLink} /> : null}
+              </ViewerControlGroup>
+            ) : null,
         },
       ]}
     />

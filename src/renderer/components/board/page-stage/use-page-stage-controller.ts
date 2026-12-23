@@ -38,7 +38,6 @@ interface UsePageStageControllerResult {
   saving: boolean;
   limitMainContentWidth: boolean;
   showRawContent: boolean;
-  historyPanelActive: boolean;
   relatedChats: NonNullable<PageStageProps["relatedChats"]>;
   relatedChatsLoading: boolean;
   relatedChatsError: string | null;
@@ -185,7 +184,6 @@ export function usePageStageController(
     onRemoveRelatedChat,
     onRetryRelatedChats,
     onLoadMoreRelatedChats,
-    historyPanelActive = false,
     isActivePanelTab = true,
   } = props;
   const navigationProjectId =
@@ -414,7 +412,6 @@ export function usePageStageController(
     saving,
     limitMainContentWidth,
     showRawContent,
-    historyPanelActive,
     relatedChats,
     relatedChatsLoading,
     relatedChatsError,

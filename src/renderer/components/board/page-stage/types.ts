@@ -101,7 +101,7 @@ export interface PageStageProps {
   onCompleteOccurrence?: (pageId: string, occurrenceStart: Date) => Promise<void>;
   onSkipOccurrence?: (pageId: string, occurrenceStart: Date) => Promise<void>;
   onOpenTerminalPanel?: () => void;
-  onToggleHistoryPanel?: (snapshot: PageStageHistorySnapshot) => void;
+  onOpenHistory?: (snapshot: PageStageHistorySnapshot) => void;
   sessionId?: string | null;
   sessionThread?: CodexThreadSummary | null;
   canStartThreadInSession?: boolean;
@@ -131,7 +131,6 @@ export interface PageStageProps {
   onSendPagePrompt?: (input: PageChatThreadSendInput) => Promise<PageChatSend>;
   /** Present when the Page is shown beside a chat: appends Page content to that chat's draft. */
   onAddPromptToChatComposer?: (promptInput: CodexPromptInput) => Promise<void>;
-  historyPanelActive?: boolean;
   /**
    * The prepared owned Document, or null while it is still being prepared. Page Detail
    * (properties, capabilities) renders immediately; title and body editors wait for it.

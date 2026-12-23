@@ -198,7 +198,6 @@ interface WorkbenchPanelProjectionInput {
     | "windowSessionId"
     | "onLeavePageStage"
     | "pageStageCloseRef"
-    | "pageStageHistoryModal"
     | "pageStagePersistRef"
     | "pageStageSessionSnapshotRef"
     | "searchByProject"
@@ -227,7 +226,7 @@ interface WorkbenchPanelProjectionInput {
       typeof AutomationSidePanel
     >["onOpenLocalEnvironmentsSettings"];
   };
-  readonly onTogglePageStageHistoryModal: SurfaceProps["onTogglePageStageHistoryModal"];
+  readonly onOpenPageStageHistoryModal: SurfaceProps["onOpenPageStageHistoryModal"];
   readonly openWebLink?: import("@/lib/link-opening").LinkRouter["openLink"];
   readonly onUpdateSessionViewTab: SurfaceProps["onUpdateTab"];
   readonly onOpenAgentsChat: (sessionId: string) => void;
@@ -314,7 +313,7 @@ export function useWorkbenchPanelProjection({
   surface,
   conversation,
   automation,
-  onTogglePageStageHistoryModal,
+  onOpenPageStageHistoryModal,
   onUpdateSessionViewTab,
   openWebLink,
   onOpenAgentsChat,
@@ -1023,7 +1022,7 @@ export function useWorkbenchPanelProjection({
               onOpenThread={async (threadId) => {
                 await openAttachedThreadSessionById(threadId);
               }}
-              onTogglePageStageHistoryModal={onTogglePageStageHistoryModal}
+              onOpenPageStageHistoryModal={onOpenPageStageHistoryModal}
               browserBoundsSyncTrigger={browserBoundsSyncTriggerByPanel[tab.panelId]}
               isActivePanelTab={
                 panelContext.active &&

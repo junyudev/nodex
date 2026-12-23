@@ -7,7 +7,6 @@ import {
 } from "@/components/ui/dropdown";
 import { NodexMenuRowContent } from "@/components/ui/menu-row";
 import { NodexTooltip } from "@/components/ui/tooltip";
-import { ViewerCapsule } from "@/components/ui/viewer-header";
 import { presentLocationSegment } from "@/lib/resource-location-presentation";
 import { useResourceLocation } from "@/lib/resource-location-queries";
 import { cn } from "@/lib/utils";
@@ -77,8 +76,8 @@ function PageStageBreadcrumbSegment({
 
 /**
  * Where the Page lives: the Databases and Pages that own it, outermost first, each opening on
- * click. It reads the Page's ownership, so it is the same however the Page was opened, and it
- * is absent for a Page at the top level of Space.
+ * click, leading into the Page's own menu. It reads the Page's ownership, so it is the same
+ * however the Page was opened, and it is absent for a Page at the top level of Space.
  */
 export function PageStageBreadcrumb({
   pageId,
@@ -117,69 +116,68 @@ export function PageStageBreadcrumb({
   });
 
   return (
-    <ViewerCapsule className="flex min-w-0 items-center">
-      <nav
-        aria-label={intl.formatMessage({
-          id: "board.breadcrumb.location",
-          defaultMessage: "Page location",
-        })}
-        className="flex h-full min-w-0 items-center overflow-hidden px-1.5 text-sm"
-        data-page-stage-breadcrumb="true"
-      >
-        <ol className="flex min-w-0 items-center gap-1 overflow-hidden whitespace-nowrap">
-          {leading.map((entry, index) => renderSegment(entry, index > 0))}
-          {overflow.length > 0 ? (
-            <li className="flex shrink-0 items-center gap-1">
-              <PageStageBreadcrumbSeparator />
-              <NodexDropdownMenu
-                side="bottom"
-                align="start"
-                contentWidth="menuBounded"
-                triggerTooltipContent={moreLabel}
-                triggerButton={
-                  <button
-                    type="button"
-                    aria-label={moreLabel}
-                    className={cn(
-                      "inline-flex size-6 items-center justify-center rounded-md text-token-description-foreground outline-hidden",
-                      "hover:bg-token-foreground/5 hover:text-token-text-primary focus-visible:ring-token-focus-border focus-visible:ring-2",
-                    )}
-                  >
-                    <MoreActionsIcon className="icon-2xs shrink-0" />
-                  </button>
-                }
-              >
-                {overflow.map((entry) => {
-                  const label = presentLocationSegment(entry.segment, intl);
-                  const open = openerFor(entry.segment, label);
-                  const Icon = entry.segment.kind === "database" ? BoardIcon : PageIcon;
-                  const icon = <Icon aria-hidden className="icon-xs shrink-0" />;
-                  if (!open) {
-                    return (
-                      <NodexDropdownMessage key={segmentKey(entry)} compact>
-                        <NodexMenuRowContent leading={icon} highlight={false}>
-                          {label}
-                        </NodexMenuRowContent>
-                      </NodexDropdownMessage>
-                    );
-                  }
+    <nav
+      aria-label={intl.formatMessage({
+        id: "board.breadcrumb.location",
+        defaultMessage: "Page location",
+      })}
+      className="flex h-full min-w-0 items-center gap-1 overflow-hidden ps-1 text-sm"
+      data-page-stage-breadcrumb="true"
+    >
+      <ol className="flex min-w-0 items-center gap-1 overflow-hidden whitespace-nowrap">
+        {leading.map((entry, index) => renderSegment(entry, index > 0))}
+        {overflow.length > 0 ? (
+          <li className="flex shrink-0 items-center gap-1">
+            <PageStageBreadcrumbSeparator />
+            <NodexDropdownMenu
+              side="bottom"
+              align="start"
+              contentWidth="menuBounded"
+              triggerTooltipContent={moreLabel}
+              triggerButton={
+                <button
+                  type="button"
+                  aria-label={moreLabel}
+                  className={cn(
+                    "inline-flex size-6 items-center justify-center rounded-md text-token-description-foreground outline-hidden",
+                    "hover:bg-token-foreground/5 hover:text-token-text-primary focus-visible:ring-token-focus-border focus-visible:ring-2",
+                  )}
+                >
+                  <MoreActionsIcon className="icon-2xs shrink-0" />
+                </button>
+              }
+            >
+              {overflow.map((entry) => {
+                const label = presentLocationSegment(entry.segment, intl);
+                const open = openerFor(entry.segment, label);
+                const Icon = entry.segment.kind === "database" ? BoardIcon : PageIcon;
+                const icon = <Icon aria-hidden className="icon-xs shrink-0" />;
+                if (!open) {
                   return (
-                    <NodexDropdownItem
-                      key={segmentKey(entry)}
-                      tooltipText={label}
-                      leftSlot={icon}
-                      onSelect={open}
-                    >
-                      {label}
-                    </NodexDropdownItem>
+                    <NodexDropdownMessage key={segmentKey(entry)} compact>
+                      <NodexMenuRowContent leading={icon} highlight={false}>
+                        {label}
+                      </NodexMenuRowContent>
+                    </NodexDropdownMessage>
                   );
-                })}
-              </NodexDropdownMenu>
-            </li>
-          ) : null}
-          {trailing.map((entry) => renderSegment(entry, true))}
-        </ol>
-      </nav>
-    </ViewerCapsule>
+                }
+                return (
+                  <NodexDropdownItem
+                    key={segmentKey(entry)}
+                    tooltipText={label}
+                    leftSlot={icon}
+                    onSelect={open}
+                  >
+                    {label}
+                  </NodexDropdownItem>
+                );
+              })}
+            </NodexDropdownMenu>
+          </li>
+        ) : null}
+        {trailing.map((entry) => renderSegment(entry, true))}
+      </ol>
+      <PageStageBreadcrumbSeparator />
+    </nav>
   );
 }

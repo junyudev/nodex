@@ -95,8 +95,7 @@ export function WorkbenchPageSurface({
   pageChats,
   besideChat,
   chatCommands,
-  historyPanelActive,
-  onToggleHistoryPanel,
+  onOpenHistory,
 }: {
   readonly config: WorkbenchPageStageSurfaceConfig;
   readonly surfaceId: string;
@@ -129,8 +128,7 @@ export function WorkbenchPageSurface({
   readonly onOpenTerminalPanel?: () => void;
   readonly onOpenCodexThread: (threadId: string) => Promise<void>;
   readonly onOpenPageInNewChat?: (input: OpenPageInNewChatInput) => Promise<void> | void;
-  readonly historyPanelActive: boolean;
-  readonly onToggleHistoryPanel: (context: PageStageHistoryModalContext) => void;
+  readonly onOpenHistory: (context: PageStageHistoryModalContext) => void;
 }) {
   const { pageId, titleSnapshot } = config;
   const intl = useIntl();
@@ -381,10 +379,10 @@ export function WorkbenchPageSurface({
       }}
       onOpenTerminalPanel={execution.executionProjectId ? onOpenTerminalPanel : undefined}
       onOpenCodexThread={onOpenCodexThread}
-      onToggleHistoryPanel={
+      onOpenHistory={
         descriptor
           ? (snapshot) =>
-              onToggleHistoryPanel({
+              onOpenHistory({
                 sceneOwner,
                 surfaceId,
                 pageId,
@@ -395,7 +393,6 @@ export function WorkbenchPageSurface({
               })
           : undefined
       }
-      historyPanelActive={historyPanelActive}
       isActivePanelTab={isActivePanelTab}
       sessionId={
         besideChat?.sessionId ?? (sceneOwner.kind === "session" ? sceneOwner.sessionId : null)
