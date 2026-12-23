@@ -1050,7 +1050,7 @@ describe("ClaudeAdapterV2 native protocol logging", () => {
 });
 
 describe("ClaudeAdapterV2 context usage", () => {
-  it("projects assistant usage against the selected context window", () => {
+  it("counts cached input toward the occupied context", () => {
     const usage = ClaudeAdapterV2.claudeProviderTurnTokenUsage(
       {
         input_tokens: 42_000,
@@ -1058,9 +1058,8 @@ describe("ClaudeAdapterV2 context usage", () => {
         cache_read_input_tokens: 5_000,
         output_tokens: 1_000,
       },
-      CLAUDE_TEST_MODEL_SELECTION,
+      200_000,
       "2026-08-29T00:00:00.000Z",
-      BUNDLED_CLAUDE_MODEL_CATALOG,
     );
 
     assert.deepEqual(usage, {
@@ -1081,9 +1080,8 @@ describe("ClaudeAdapterV2 context usage", () => {
     }) =>
       ClaudeAdapterV2.claudeProviderTurnTokenUsage(
         { input_tokens: 1, output_tokens: 1, cache_creation },
-        CLAUDE_TEST_MODEL_SELECTION,
+        200_000,
         "2026-08-29T00:00:00.000Z",
-        BUNDLED_CLAUDE_MODEL_CATALOG,
       ).promptCacheTtlMs;
 
     assert.strictEqual(
@@ -2665,7 +2663,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     // What Claude Code reports it runs with after a change.
     readonly appliedSettings?: ClaudeAppliedSettings;
     readonly initialNativeModel?: string;
-    readonly contextUsage?: { readonly usedTokens: number; readonly maxTokens: number };
+    readonly readContextUsage?: ClaudeAdapterV2.ClaudeAgentSdkQuerySession["readContextUsage"];
     readonly refuseLiveSelectionOnce?: boolean;
     readonly refuseSourceRootsOnce?: boolean;
     readonly onHostPermissions?: ClaudeAdapterV2.ClaudeAgentSdkQuerySession["setHostPermissions"];
@@ -2743,9 +2741,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
               }),
             );
           }),
-        ...(options?.contextUsage === undefined
+        ...(options?.readContextUsage === undefined
           ? {}
-          : { readContextUsage: Effect.succeed(options.contextUsage) }),
+          : { readContextUsage: options.readContextUsage }),
         readAppliedSettings: Effect.sync(
           () => options?.appliedSettings ?? appliedModel(actualNativeModel),
         ),
@@ -6886,7 +6884,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     Effect.gen(function* () {
       const harness = yield* makeWakeHarnessWithOptions({
         freshQueueOnReopen: true,
-        contextUsage: { usedTokens: 4_000, maxTokens: 1_000_000 },
+        readContextUsage: () => Effect.succeed({ usedTokens: 4_000, maxTokens: 1_000_000 }),
       });
       const turn = (ordinal: number, text: string) =>
         makeClaudeTestTurnInput({
@@ -6935,6 +6933,64 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         ["Original work", "/compact", "Retained request"],
       );
       assert.lengthOf(harness.processQueues, 2);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer, NodeServices.layer),
+      ),
+    ),
+  );
+
+  it.effect("measures usage against the window Claude Code compacts at", () =>
+    Effect.gen(function* () {
+      // A long conversation resumes with the model's whole window and gets the
+      // smaller automatic one when it compacts, within the same turn.
+      let maxTokens = 1_000_000;
+      const harness = yield* makeWakeHarnessWithOptions({
+        readContextUsage: () => Effect.sync(() => ({ usedTokens: 9_000, maxTokens })),
+      });
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("claude-effective-window"),
+          text: "Continue.",
+          attachments: [],
+        }),
+      );
+      // The turn's first frame echoes its prompt, so output streams as it arrives.
+      yield* harness.offerAndWait(
+        claudeSdkFrame({ ...wakeTurnInit, user_message_uuids: [harness.promptUuid(0)] }),
+      );
+      yield* harness.offerAndWait(
+        makeAssistantTextFrame({ uuid: "00000000-0000-4000-8000-000000000721", text: "Before." }),
+      );
+      maxTokens = 400_000;
+      yield* harness.offerAndWait(
+        claudeSdkFrame({
+          type: "system",
+          subtype: "compact_boundary",
+          compact_metadata: { trigger: "auto", pre_tokens: 973_835, post_tokens: 400 },
+          uuid: "00000000-0000-4000-8000-000000000722",
+          session_id: WAKE_NATIVE_SESSION,
+        }),
+      );
+      yield* harness.offerAndWait(
+        makeAssistantTextFrame({ uuid: "00000000-0000-4000-8000-000000000723", text: "After." }),
+      );
+      const readings = () =>
+        harness.events.flatMap((event) =>
+          event.type === "provider_turn.updated" && event.providerTurn.tokenUsage
+            ? [[event.providerTurn.tokenUsage.usedTokens, event.providerTurn.tokenUsage.maxTokens]]
+            : [],
+        );
+      yield* awaitUntil(() => readings().length === 3, "three usage readings");
+      assert.deepEqual(readings(), [
+        [2, 1_000_000],
+        [400, 400_000],
+        [2, 400_000],
+      ]);
     }).pipe(
       Effect.scoped,
       Effect.provide(

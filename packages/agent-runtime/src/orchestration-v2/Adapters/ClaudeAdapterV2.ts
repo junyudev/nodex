@@ -260,9 +260,8 @@ export function claudeProviderTurnTokenUsage(
     readonly cache_creation?: ClaudeCacheCreation | null;
     readonly output_tokens: number;
   },
-  modelSelection: ModelSelection,
+  maxTokens: number | null,
   updatedAt: string,
-  catalog: ClaudeModelCatalog,
 ) {
   const inputTokens =
     usage.input_tokens +
@@ -272,7 +271,7 @@ export function claudeProviderTurnTokenUsage(
   const promptCacheTtlMs = claudePromptCacheTtlMs(usage.cache_creation);
   return {
     usedTokens: inputTokens + outputTokens,
-    maxTokens: claudeContextWindow(catalog, modelSelection),
+    maxTokens,
     inputTokens,
     cachedInputTokens: usage.cache_read_input_tokens ?? 0,
     outputTokens,
@@ -453,8 +452,15 @@ export interface ClaudeAgentSdkQuerySession {
     ClaudeAppliedSettings | null,
     ClaudeAgentSdkQueryRunnerError
   >;
-  /** Native occupancy after maintenance when a compact boundary omits post_tokens. */
-  readonly readContextUsage?: Effect.Effect<
+  /**
+   * Native occupancy and the window Claude Code measures it against. That window is
+   * where the conversation compacts, which can be far below the model's capacity and
+   * changes with the conversation. "summary" answers from local state in milliseconds,
+   * "full" counts tokens through the API.
+   */
+  readonly readContextUsage?: (
+    detail: "summary" | "full",
+  ) => Effect.Effect<
     { readonly usedTokens: number; readonly maxTokens: number },
     ClaudeAgentSdkQueryRunnerError
   >;
@@ -1064,15 +1070,16 @@ export const layerQueryRunner: Layer.Layer<
               ),
             );
           },
-          readContextUsage: Effect.tryPromise({
-            try: () => queryRuntime.getContextUsage({ detail: "full" }),
-            catch: (cause) => queryRunnerError(cause, "getContextUsage"),
-          }).pipe(
-            Effect.map((usage) => ({
-              usedTokens: usage.totalTokens,
-              maxTokens: usage.maxTokens,
-            })),
-          ),
+          readContextUsage: (detail) =>
+            Effect.tryPromise({
+              try: () => queryRuntime.getContextUsage({ detail }),
+              catch: (cause) => queryRunnerError(cause, "getContextUsage"),
+            }).pipe(
+              Effect.map((usage) => ({
+                usedTokens: usage.totalTokens,
+                maxTokens: usage.maxTokens,
+              })),
+            ),
           readAppliedSettings: Effect.tryPromise({
             try: () => queryClaudeAppliedSettings(queryRuntime),
             catch: (cause) => queryRunnerError(cause, "getSettings"),
@@ -8750,6 +8757,42 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
         });
 
+        // Claude Code settles the window once it starts a prompt, and moves it when it
+        // compacts or resumes a long conversation, so every measurement reads it again.
+        // The model's capacity stands in only when the process cannot answer.
+        const readNativeContext = Effect.fnUntraced(function* (
+          query: ClaudeAgentSdkQuerySession,
+          context: ActiveClaudeTurnContext,
+          detail: "summary" | "full",
+        ) {
+          const reported =
+            query.readContextUsage === undefined
+              ? undefined
+              : yield* query.readContextUsage(detail).pipe(
+                  Effect.timeoutOption(detail === "full" ? "30 seconds" : "5 seconds"),
+                  Effect.map(Option.getOrUndefined),
+                  Effect.catchCause(() =>
+                    Effect.logWarning("Could not read native context usage", {
+                      threadId: context.input.threadId,
+                    }).pipe(Effect.as(undefined)),
+                  ),
+                );
+          return {
+            usedTokens:
+              reported !== undefined &&
+              Number.isFinite(reported.usedTokens) &&
+              reported.usedTokens >= 0
+                ? Math.ceil(reported.usedTokens)
+                : undefined,
+            maxTokens:
+              reported !== undefined &&
+              Number.isFinite(reported.maxTokens) &&
+              reported.maxTokens > 0
+                ? Math.floor(reported.maxTokens)
+                : claudeContextWindow(subagentModelCatalog, context.input.modelSelection),
+          };
+        });
+
         const handleSdkMessageFrame = Effect.fnUntraced(function* (input: {
           readonly query: ClaudeAgentSdkQuerySession;
           readonly message: SDKMessage;
@@ -9027,25 +9070,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               typeof postTokens === "number" && Number.isFinite(postTokens) && postTokens > 0
                 ? Math.round(postTokens)
                 : undefined;
-            const measured =
-              reportedPostTokens !== undefined || input.query.readContextUsage === undefined
-                ? undefined
-                : yield* input.query.readContextUsage.pipe(
-                    Effect.timeoutOption("30 seconds"),
-                    Effect.map(Option.getOrUndefined),
-                    Effect.catchCause(() =>
-                      Effect.logWarning("Could not refresh native context after compaction", {
-                        threadId: context.input.threadId,
-                      }).pipe(Effect.as(undefined)),
-                    ),
-                  );
-            const afterTokenCount =
-              reportedPostTokens ??
-              (measured !== undefined &&
-              Number.isFinite(measured.usedTokens) &&
-              measured.usedTokens >= 0
-                ? Math.ceil(measured.usedTokens)
-                : undefined);
+            const measured = yield* readNativeContext(
+              input.query,
+              context,
+              reportedPostTokens === undefined ? "full" : "summary",
+            );
+            const afterTokenCount = reportedPostTokens ?? measured.usedTokens;
             if (afterTokenCount !== undefined) {
               yield* emitProviderEvent({
                 type: "provider_turn.updated",
@@ -9067,12 +9097,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   completedAt: null,
                   tokenUsage: {
                     usedTokens: afterTokenCount,
-                    maxTokens:
-                      measured !== undefined &&
-                      Number.isFinite(measured.maxTokens) &&
-                      measured.maxTokens > 0
-                        ? Math.floor(measured.maxTokens)
-                        : claudeContextWindow(subagentModelCatalog, context.input.modelSelection),
+                    maxTokens: measured.maxTokens,
                     updatedAt: DateTime.formatIso(now),
                   },
                 },
@@ -9212,6 +9237,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               message.message.usage !== undefined &&
               message.message.model !== "<synthetic>"
             ) {
+              const { maxTokens } = yield* readNativeContext(input.query, context, "summary");
               yield* emitProviderEvent({
                 type: "provider_turn.updated",
                 driver: CLAUDE_PROVIDER,
@@ -9232,9 +9258,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   completedAt: null,
                   tokenUsage: claudeProviderTurnTokenUsage(
                     message.message.usage,
-                    context.input.modelSelection,
+                    maxTokens,
                     DateTime.formatIso(now),
-                    subagentModelCatalog,
                   ),
                 },
               });

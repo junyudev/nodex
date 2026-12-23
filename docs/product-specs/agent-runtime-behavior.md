@@ -1053,6 +1053,13 @@ conversation usage directly through `usage_update`; completion token totals do n
 replace that reading. Cached input counts toward occupancy. Compaction can
 lower the reading, and finishing a Turn preserves its last measurement.
 
+For Claude Code, the ring's capacity is the window the conversation compacts at, as Claude
+Code reports it with each measurement, not the model's full capacity. By default that is
+400K tokens on models with a 1M window, and it can differ between conversations or change
+during one: an auto-compact size the person set applies, and a conversation resumed past
+400K keeps the full window until it compacts. The model's capacity stands in only when
+Claude Code does not report a window.
+
 Only a measurement tied to that native conversation and its root execution can supply
 the ring. Switching Agents selects the other conversation's reading; clearing context
 or replacing a native conversation cannot revive the old reading. A model change uses
