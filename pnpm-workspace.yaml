@@ -65,6 +65,8 @@ overrides:
   "cross-spawn@^7": 7.1.2
   # css-select 5/6 and SVGO use the selector API unchanged in the bounded 8.1 parser.
   "css-what@<8.1.0": 8.1.0
+  # SVGO and react-native-svg bring their own adapters; css-select 7 uses the bounded domutils 4.
+  "css-select@<7": 7.0.0
   dompurify: "catalog:"
   flatted: 3.4.2
   form-data: 4.0.6
@@ -111,7 +113,7 @@ overrides:
   "ws@^8": 8.23.0
   yaml: 2.9.1
   "@modelcontextprotocol/sdk": 1.32.3
-  "@modelcontextprotocol/sdk>hono": 4.13.16
+  "@modelcontextprotocol/sdk>hono": 4.13.27
   "@modelcontextprotocol/sdk>@hono/node-server": 2.1.6
   # Legacy tool APIs (including Redocly Schema.extend) still require YAML 4.
   "js-yaml@<5": 4.3.2
