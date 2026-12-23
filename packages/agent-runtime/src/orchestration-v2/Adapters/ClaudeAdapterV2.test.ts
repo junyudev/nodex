@@ -96,6 +96,7 @@ import { makeProviderFailure } from "@nodex/provider-core/server/failure";
 import * as ClaudeAdapterV2 from "./ClaudeAdapterV2.ts";
 import { SIDE_CHAT_BOUNDARY_TEXT } from "../../nodex/SideChat.ts";
 import type { ClaudeAppliedSettings } from "../../provider/ClaudeAppliedSettings.ts";
+import { awaitUntil } from "../../testUtils/awaitUntil.ts";
 import * as IdAllocator from "@nodex/provider-core/server/IdAllocator";
 import {
   ClaudeOrchestratorReplayHarness,
@@ -2647,17 +2648,6 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     origin: { kind: "task-notification" },
     terminalReason: null,
   });
-
-  const awaitUntil = (predicate: () => boolean, label: string): Effect.Effect<void> =>
-    Effect.gen(function* () {
-      for (let attempt = 0; attempt < 5000; attempt++) {
-        if (predicate()) {
-          return;
-        }
-        yield* Effect.yieldNow;
-      }
-      return yield* Effect.die(`Timed out waiting for ${label}.`);
-    });
 
   const makeWakeHarnessWithOptions = (options?: {
     readonly modelCatalog?: ClaudeAdapterV2.ClaudeAdapterV2Options["modelCatalog"];

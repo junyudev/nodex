@@ -80,6 +80,7 @@ import * as CodexAdapterV2Testkit from "./CodexAdapterV2.testkit.ts";
 import { readUserQuestion, pendingUserQuestionIds } from "../../nodex/PendingUserQuestions.ts";
 import { codexAsyncQuestionId } from "../../nodex/CodexConventions.ts";
 import { SIDE_CHAT_BOUNDARY_TEXT } from "../../nodex/SideChat.ts";
+import { awaitUntil } from "../../testUtils/awaitUntil.ts";
 
 const encodeUnknownJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 const replayTranscriptJson = Schema.fromJsonString(CodexReplay.CodexAppServerReplayTranscript);
@@ -2080,16 +2081,6 @@ describe("CodexAdapterV2 session initialize", () => {
 });
 
 describe("CodexAdapterV2 post-settle continuation", () => {
-  const awaitUntil = (predicate: () => boolean, label: string): Effect.Effect<void> =>
-    Effect.gen(function* () {
-      for (let attempt = 0; attempt < 5000; attempt++) {
-        if (predicate()) {
-          return;
-        }
-        yield* Effect.yieldNow;
-      }
-      return yield* Effect.die(`Timed out waiting for ${label}.`);
-    });
   const notification = (
     label: string,
     method: string,
