@@ -29,14 +29,11 @@
     "nodex(no-polling-loop-in-tests)": 12,
     "nodex(no-real-time-wait-in-tests)": 4
   },
-  "packages/agent-runtime/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts": {
-    "nodex(no-polling-loop-in-tests)": 1
-  },
   "packages/agent-runtime/src/orchestration-v2/Adapters/ClaudeAgentSdkQueryRunner.test.ts": {
     "nodex(no-real-time-wait-in-tests)": 2
   },
   "packages/agent-runtime/src/orchestration-v2/Adapters/CodexAdapterV2.test.ts": {
-    "nodex(no-polling-loop-in-tests)": 4
+    "nodex(no-polling-loop-in-tests)": 3
   },
   "packages/agent-runtime/src/orchestration-v2/Adapters/OpenCode2AdapterV2.test.ts": {
     "nodex(no-polling-loop-in-tests)": 3,
