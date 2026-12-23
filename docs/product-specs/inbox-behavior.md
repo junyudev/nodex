@@ -313,10 +313,10 @@ is rewritten, what Nodex made of the old text steps aside.
   including when another view updates the message while its editor is open.
 - Saving the body, updating a provisional title and queueing the message for
   advice are one atomic operation.
+- A message longer than the stream shows is edited whole.
 - A message whose Page no longer has the message shape, Library images at its
-  start or end around its text, or holds more than the stream shows, is edited
-  as its Page:
-  its row offers `Edit as Page` instead.
+  start or end around its text, is edited as its Page: its row offers
+  `Edit as Page` instead.
 - Handled messages are a record of what was decided and are not edited from
   Activity.
 

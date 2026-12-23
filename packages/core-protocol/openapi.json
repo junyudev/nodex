@@ -11520,7 +11520,7 @@
                 },
                 "body_editable": {
                   "type": "boolean",
-                  "description": "The stream shows the whole body and it still has the message shape, text followed\nby images, so the user can rewrite it in place. Other bodies are edited as their Page."
+                  "description": "The body still has the message shape, its images together before or after its text, and is\nno longer than a message can be, so the user can rewrite it in place even when `body` is\nonly its opening. Other bodies are edited as their Page."
                 },
                 "body_truncated": {
                   "type": "boolean"
@@ -51439,7 +51439,7 @@
           },
           "body_editable": {
             "type": "boolean",
-            "description": "The stream shows the whole body and it still has the message shape, text followed\nby images, so the user can rewrite it in place. Other bodies are edited as their Page."
+            "description": "The body still has the message shape, its images together before or after its text, and is\nno longer than a message can be, so the user can rewrite it in place even when `body` is\nonly its opening. Other bodies are edited as their Page."
           },
           "body_truncated": {
             "type": "boolean"

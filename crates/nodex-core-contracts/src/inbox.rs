@@ -604,8 +604,9 @@ pub struct ProjectWorkspaceInboxItem {
     /// fits the stream budget, otherwise the opening of its text as paragraphs.
     pub body: String,
     pub body_truncated: bool,
-    /// The stream shows the whole body and it still has the message shape, text followed
-    /// by images, so the user can rewrite it in place. Other bodies are edited as their Page.
+    /// The body still has the message shape, its images together before or after its text, and is
+    /// no longer than a message can be, so the user can rewrite it in place even when `body` is
+    /// only its opening. Other bodies are edited as their Page.
     pub body_editable: bool,
     pub submitted_at: String,
     pub source: ProjectWorkspaceInboxSource,
