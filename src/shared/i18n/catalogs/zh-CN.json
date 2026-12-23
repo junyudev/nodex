@@ -6163,6 +6163,7 @@
   "inbox.inboxTriage.couldnTSuggestAgain": "无法重新建议 —",
   "inbox.inboxTriage.deliveryNotConfirmed": "送达未确认",
   "inbox.inboxTriage.edit": "编辑",
+  "inbox.inboxTriage.editAsPage": "在页面中编辑",
   "inbox.inboxTriage.findingWhereThisGoes": "正在确定消息去向",
   "inbox.inboxTriage.fromYourAutomation": "来自你的自动化",
   "inbox.inboxTriage.groupedSuggestion": "与下方的 {message} 一起生成了建议",
