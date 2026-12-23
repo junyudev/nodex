@@ -524,7 +524,7 @@ export function ManagedWorktreesSettingControl({
       </NodexSettingsSection>
 
       {loading && settings === null ? (
-        <div className="semantic-text-secondary text-sm" role="status">
+        <div className="text-secondary text-sm" role="status">
           {intl.formatMessage({
             id: "settings.worktrees.fetchingWorktreeDetails",
             defaultMessage: "Fetching worktree details…",
@@ -548,7 +548,7 @@ export function ManagedWorktreesSettingControl({
           })}
           action={<RefreshWorktreesButton loading={loading} onRefresh={() => void refresh()} />}
         >
-          <div className="semantic-text-secondary py-2 text-sm">
+          <div className="text-secondary py-2 text-sm">
             {intl.formatMessage({
               id: "settings.worktrees.worktreesCreatedByNodexWillAppear",
               defaultMessage: "Worktrees created by Nodex will appear here",

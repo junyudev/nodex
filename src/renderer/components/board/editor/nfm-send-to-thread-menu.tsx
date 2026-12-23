@@ -466,7 +466,7 @@ export function NfmSendToThreadMenu({
         }
         className="flex h-[340px] min-h-0 flex-col"
       >
-        <div className="notion-scroller vertical min-h-0 flex-1 overflow-y-auto pb-1">
+        <div className="min-h-0 flex-1 overflow-y-auto pb-1">
           <div className="pb-1">
             <div className="flex h-7 items-end px-[14px] pb-1 pt-3 text-xs leading-4 font-medium text-token-description-foreground">
               <span className="min-w-0 flex-1 truncate">

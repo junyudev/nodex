@@ -89,7 +89,7 @@ function ProgressStep({ step }: { step: PendingWorktreeProgressStep }) {
               style={{ transform: `translateX(${step.progressPercentage - 100}%)` }}
             />
           </div>
-          <span className="semantic-text-secondary w-12 pe-2 text-end text-size-chat tabular-nums">
+          <span className="text-secondary w-12 pe-2 text-end text-size-chat tabular-nums">
             {step.progressPercentage}%
           </span>
         </div>

@@ -87,7 +87,7 @@ function PayloadPreview({
   );
   return (
     <div>
-      <div className="mb-1 flex items-center justify-between gap-2 text-xs semantic-text-secondary">
+      <div className="mb-1 flex items-center justify-between gap-2 text-xs text-secondary">
         <span>{title}</span>
         <NodexButton
           variant="ghost"
@@ -123,7 +123,7 @@ function RequestDetails({ request }: { request: CodexRecordedRequest }) {
     <details className="group/request min-w-0">
       <summary className="flex cursor-interaction list-none items-center justify-between gap-3 py-2 outline-none marker:content-none focus-visible:rounded-md focus-visible:ring-2 focus-visible:ring-token-focus-border">
         <div className="flex min-w-0 items-center gap-2">
-          <ChevronRightIcon className="icon-2xs shrink-0 semantic-text-secondary group-open/request:rotate-90" />
+          <ChevronRightIcon className="icon-2xs shrink-0 text-secondary group-open/request:rotate-90" />
           <div className="flex min-w-0 items-center gap-2">
             <span className="truncate font-mono text-size-code text-default">{request.method}</span>
             <span className="shrink-0 text-xs text-tertiary tabular-nums">
@@ -131,7 +131,7 @@ function RequestDetails({ request }: { request: CodexRecordedRequest }) {
             </span>
           </div>
         </div>
-        <div className="shrink-0 text-right text-xs semantic-text-secondary tabular-nums">
+        <div className="shrink-0 text-right text-xs text-secondary tabular-nums">
           <div>{intl.formatTime(request.startedAtMs, requestTimeOptions)}</div>
           <div className={isFailedRequest(request) ? "text-danger" : undefined}>
             {requestDuration(request, intl)}
@@ -139,7 +139,7 @@ function RequestDetails({ request }: { request: CodexRecordedRequest }) {
         </div>
       </summary>
       <div className="min-w-0 space-y-3 border-t-[0.5px] border-default pt-3 pb-2">
-        <div className="grid gap-2 text-xs break-words semantic-text-secondary md:grid-cols-2">
+        <div className="grid gap-2 text-xs break-words text-secondary md:grid-cols-2">
           <div>
             {intl.formatMessage(
               {
@@ -248,7 +248,7 @@ function HostRequests({
         <div className="min-w-0 flex-1">
           <div className="truncate text-xs font-medium text-default">{hostId}</div>
         </div>
-        <div className="ml-auto flex items-center gap-3 text-xs semantic-text-secondary">
+        <div className="ml-auto flex items-center gap-3 text-xs text-secondary">
           <span className="tabular-nums">
             {intl.formatMessage(
               {
@@ -303,7 +303,7 @@ function HostRequests({
             ))}
           </div>
         ) : (
-          <div className="py-3 text-xs semantic-text-secondary">
+          <div className="py-3 text-xs text-secondary">
             {failedOnly
               ? intl.formatMessage({
                   id: "conversation.codexRequestDiagnostics.noFailedRequests",
@@ -378,7 +378,7 @@ export function CodexRequestDiagnostics({ enabled }: { enabled: boolean }) {
     >
       <div className="min-w-0 py-2">
         {grouped.size === 0 ? (
-          <div className="py-2 text-xs semantic-text-secondary">
+          <div className="py-2 text-xs text-secondary">
             {intl.formatMessage({
               id: "conversation.codexRequestDiagnostics.noRequests",
               defaultMessage: "No requests recorded yet",

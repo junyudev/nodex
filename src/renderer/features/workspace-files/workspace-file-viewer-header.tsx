@@ -79,7 +79,7 @@ function WorkspaceFileBreadcrumbNav({
         className="flex h-full min-w-0 items-center overflow-hidden ps-2 pe-1"
       >
         <ol
-          className="flex min-w-0 flex-1 items-center gap-1 text-sm semantic-text-secondary select-text"
+          className="flex min-w-0 flex-1 items-center gap-1 text-sm text-secondary select-text"
           onCopy={(event) => {
             // Selecting the whole trail copies it as a path rather than run-together names.
             const selected = event.currentTarget.ownerDocument.getSelection()?.toString();

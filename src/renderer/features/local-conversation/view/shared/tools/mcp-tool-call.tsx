@@ -497,7 +497,7 @@ function McpResultBody({
           void onOpenMcpAppSidePanel(buildMcpAppSidePanelInput({ threadId, payload, resource }));
         }}
       >
-        <PanelRightVisibleIcon className="icon-xs electron:icon-sm" />
+        <PanelRightVisibleIcon className="icon-xs" />
       </ThreadActionIconButton>
     ) : null;
   // Inspection joins the first text or JSON panel's toolbar; app widgets, errors and empty

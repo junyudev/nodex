@@ -29,7 +29,7 @@ export const MediaControlButton = forwardRef<
         type="button"
         aria-label={label}
         className={cn(
-          "no-drag cursor-interaction flex h-token-button-composer aspect-square shrink-0 items-center justify-center gap-1 rounded-lg border border-transparent !px-0 py-0 text-sm leading-[18px] whitespace-nowrap semantic-text-secondary select-none",
+          "no-drag cursor-interaction flex h-token-button-composer aspect-square shrink-0 items-center justify-center gap-1 rounded-lg border border-transparent !px-0 py-0 text-sm leading-[18px] whitespace-nowrap text-secondary select-none",
           "focus:outline-hidden focus-visible:ring-2 focus-visible:ring-token-focus-border disabled:cursor-default disabled:opacity-40",
           "not-disabled:not-aria-disabled:hover:bg-(--color-background-primary-ghost-hover) aria-expanded:bg-(--color-background-primary-ghost-hover)",
           className,

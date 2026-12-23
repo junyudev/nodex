@@ -397,7 +397,7 @@ function WorkspaceFilePreview({
     return (
       <div className="flex h-full min-h-0 flex-col pb-[var(--right-panel-composer-overlay-reserve,0px)]">
         {document.status === "error" ? (
-          <div className="flex min-h-9 shrink-0 items-center gap-2 border-b-[0.5px] border-token-border px-3 text-xs semantic-text-secondary">
+          <div className="flex min-h-9 shrink-0 items-center gap-2 border-b-[0.5px] border-token-border px-3 text-xs text-secondary">
             <span className="min-w-0 flex-1 truncate">
               {document.message ??
                 intl.formatMessage({
@@ -419,7 +419,7 @@ function WorkspaceFilePreview({
         ) : null}
         {editor.notice ? (
           <div className="shrink-0 px-4 pt-3" role="status">
-            <div className="flex items-center gap-2 rounded-lg border border-default px-3 py-2 text-sm semantic-text-secondary">
+            <div className="flex items-center gap-2 rounded-lg border border-default px-3 py-2 text-sm text-secondary">
               <span className="min-w-0 flex-1">{editor.notice.message}</span>
               {editor.notice.onRetry ? (
                 <button

@@ -152,7 +152,7 @@ export function HookStatsIndicator({ stats }: { stats: HookStats }) {
           id: "conversation.hookStatsIndicator.hooks",
           defaultMessage: "Hooks",
         })}
-        className="electron:[&>svg]:icon-sm no-drag flex cursor-default items-center justify-center rounded-full border border-transparent p-0.5 text-token-text-tertiary select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-0 focus-visible:bg-token-list-hover-background focus-visible:text-token-foreground electron:rounded-md electron:p-1"
+        className="no-drag flex cursor-default items-center justify-center rounded-full border border-transparent p-0.5 text-token-text-tertiary select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-0 focus-visible:bg-token-list-hover-background focus-visible:text-token-foreground electron:rounded-md electron:p-1"
       >
         <HooksIcon className="icon-xs shrink-0" />
       </button>

@@ -289,7 +289,7 @@ function PageFileBreadcrumb({
       })}
       className="flex h-full min-w-0 items-center overflow-hidden ps-1 pe-1"
     >
-      <ol className="flex min-w-0 flex-1 items-center gap-1 text-sm semantic-text-secondary">
+      <ol className="flex min-w-0 flex-1 items-center gap-1 text-sm text-secondary">
         <li className="flex min-w-0 shrink items-center gap-1">
           <button
             type="button"

@@ -72,7 +72,7 @@ export function SelectedTextActionsToolbar({
   onAskInSideChat?: () => void;
 }) {
   const buttonClass =
-    "no-drag flex h-7 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap border border-transparent px-1.5 py-0 text-sm leading-[18px] text-default outline-hidden select-none hover:bg-primary-ghost-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-0";
+    "no-drag flex h-7 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap border border-transparent px-1.5 py-0 text-sm leading-[18px] text-default outline-hidden select-none hover:bg-(--color-background-primary-ghost-hover) focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-0";
   return (
     <div
       ref={containerRef}

@@ -683,10 +683,7 @@ export function BackupSettingsControl({
           </NodexButton>
         </form>
         {backupJob && backupJobPresentation?.active ? (
-          <div
-            className="semantic-text-secondary flex flex-col gap-1.5 py-2 text-sm"
-            aria-live="polite"
-          >
+          <div className="text-secondary flex flex-col gap-1.5 py-2 text-sm" aria-live="polite">
             <div className="flex items-center gap-2">
               <span className="size-1.5 shrink-0 rounded-full bg-text-info" aria-hidden="true" />
               <span className="text-info">{backupJobPresentation.phaseLabel}</span>

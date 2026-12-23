@@ -18,6 +18,18 @@ describe("cn icon geometry", () => {
   });
 });
 
+describe("cn font sizes", () => {
+  test("keeps the reader's size beside a text color and a line height", () => {
+    const row = "leading-5 text-size-chat text-token-foreground";
+    expect(cn(row)).toBe(row);
+  });
+
+  test("resolves the reader's sizes and Tailwind sizes by order", () => {
+    expect(cn("text-sm", "text-size-chat")).toBe("text-size-chat");
+    expect(cn("text-size-chat", "text-sm")).toBe("text-sm");
+  });
+});
+
 describe("omitRecordKey", () => {
   test("drops only the named key", () => {
     expect(omitRecordKey({ a: 1, b: 2 }, "a")).toEqual({ b: 2 });

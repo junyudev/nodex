@@ -138,7 +138,7 @@ export const streamdownComponents: Components = {
       <FileLinkAnchor
         href={fileHref}
         className={cn(
-          "decoration-opacity-50 text-token-text-link-foreground underline decoration-current decoration-[0.5px]",
+          "text-token-text-link-foreground underline decoration-current/50 decoration-[0.5px]",
           className,
         )}
         showLocalFileTooltip

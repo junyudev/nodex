@@ -51,18 +51,13 @@ export type NodexDropdownContentWidth =
   | "panelWide";
 export type NodexDropdownContentMaxHeight = "list" | "tall" | "halfViewport";
 
-type NodexMenuBoundaryStyle = CSSProperties & {
-  "--nodex-menu-transform-origin": string;
-};
-
-const CONTENT_BOUNDARY_STYLE: NodexMenuBoundaryStyle = {
+const CONTENT_BOUNDARY_STYLE: CSSProperties = {
   ...makeNodexFloatingSurfaceBoundaryStyle(
     "var(--available-width)",
     "var(--available-height)",
     "var(--anchor-width)",
     "var(--anchor-height)",
   ),
-  "--nodex-menu-transform-origin": "var(--transform-origin)",
   maxWidth: "min(var(--nodex-floating-surface-available-width), calc(100vw - 16px))",
   maxHeight: "min(var(--nodex-floating-surface-available-height), calc(100vh - 16px))",
 };
@@ -235,16 +230,13 @@ export const NodexDropdownSubmenuContent = forwardRef<
   );
 });
 
-const dropdownContentSurfaceClassName = cn(
-  nodexMenuSurfaceClassName,
-  "[transform-origin:var(--nodex-menu-transform-origin)] [will-change:opacity,transform]",
-);
+const dropdownContentSurfaceClassName = cn(nodexMenuSurfaceClassName, "will-change-[opacity]");
 
 /** Hover and keyboard highlight of an interactive menu row. */
 export const dropdownItemInteractiveClassName =
   "hover:bg-token-list-hover-background focus:bg-token-list-hover-background data-highlighted:bg-token-list-hover-background cursor-interaction";
 const dropdownInputClassName =
-  "text-md w-full min-w-0 rounded-sm border border-none px-[var(--padding-row-x)] py-[var(--padding-row-y)] text-sm !outline-none";
+  "w-full min-w-0 rounded-sm border border-none px-[var(--padding-row-x)] py-[var(--padding-row-y)] text-sm !outline-none";
 const dropdownSearchInputClassName =
   "!w-auto flex-1 appearance-none !rounded-none !border-none bg-transparent !px-0 !py-0 text-token-foreground placeholder:text-token-input-placeholder-foreground";
 const dropdownSectionLabelClassName =
@@ -253,14 +245,8 @@ const dropdownMessageClassName = "px-[var(--padding-row-x)] text-sm";
 const dropdownTitleClassName =
   "text-token-description-foreground flex min-h-6 items-center truncate px-[var(--padding-row-x)] py-[var(--padding-row-y)] text-sm leading-4";
 const dropdownSeparatorClassName = "w-full px-[var(--padding-row-x)] py-1";
-const dropdownContentMotionClassName = cn(
-  "[--dropdown-entry-transform:translateY(calc(var(--dropdown-translate)_*_-1))_scale(var(--dropdown-scale))]",
-  "data-[side=top]:[--dropdown-entry-transform:translateY(calc(var(--dropdown-translate)_*_1))_scale(var(--dropdown-scale))]",
-  "data-[side=right]:[--dropdown-entry-transform:translateX(calc(var(--dropdown-translate)_*_-1))_scale(var(--dropdown-scale))]",
-  "data-[side=left]:[--dropdown-entry-transform:translateX(calc(var(--dropdown-translate)_*_1))_scale(var(--dropdown-scale))]",
-  "data-open:animate-in data-open:fade-in-0 data-open:zoom-in-[var(--dropdown-scale)] data-[side=bottom]:data-open:slide-in-from-top-[var(--dropdown-translate)] data-[side=left]:data-open:slide-in-from-right-[var(--dropdown-translate)] data-[side=right]:data-open:slide-in-from-left-[var(--dropdown-translate)] data-[side=top]:data-open:slide-in-from-bottom-[var(--dropdown-translate)]",
-  "data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-[var(--dropdown-scale)]",
-);
+const dropdownContentMotionClassName =
+  "data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0";
 
 function resolveDropdownSurfaceClass(surface: NodexDropdownSurface): string | undefined {
   if (surface === "panel") return "rounded-2xl p-4 shadow-2xl backdrop-blur-lg";
@@ -594,7 +580,7 @@ export const NodexDropdownButtonTrigger = forwardRef<
               : "border-transparent bg-transparent hover:bg-(--color-background-primary-ghost-hover)",
         "focus-visible:ring-token-focus-border focus-visible:ring-2",
         muted ? "text-token-description-foreground" : "text-token-foreground",
-        "[&_svg]:pointer-events-none [&_svg]:shrink-0 [&>svg]:text-tertiary",
+        "[&_svg]:pointer-events-none [&_svg]:shrink-0",
         size === "xs"
           ? "h-6 rounded-md px-2 py-0 text-xs"
           : size === "sm"
@@ -615,7 +601,7 @@ export const NodexDropdownButtonTrigger = forwardRef<
         ) : null}
         {children}
       </span>
-      {showChevron ? <ChevronDownIcon className="size-3.5" /> : null}
+      {showChevron ? <ChevronDownIcon className="size-3.5 text-tertiary" /> : null}
     </button>
   );
 });

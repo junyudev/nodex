@@ -276,7 +276,7 @@ export function ConversationVideoPlayer({
                 resume={(media) => void action(() => media.play())}
               />
             </div>
-            <span className="shrink-0 text-xs whitespace-nowrap semantic-text-secondary tabular-nums">
+            <span className="shrink-0 text-xs whitespace-nowrap text-secondary tabular-nums">
               {progress}
             </span>
             <div className="ms-auto flex shrink-0 items-center gap-1.5">
@@ -440,7 +440,7 @@ export function ConversationVideoPlayer({
             </div>
           </div>
           {actionFailed || downloadFailed ? (
-            <span role="status" className="block px-2 pb-2 text-xs semantic-text-secondary">
+            <span role="status" className="block px-2 pb-2 text-xs text-secondary">
               {intl.formatMessage({
                 id: "components.conversationVideoPlayer.actionFailed",
                 defaultMessage: "Could not complete this video action. Try again",

@@ -165,7 +165,7 @@ export function CommandPaletteTextRow({
         ))}
         {match.preview.slice(match.matchRanges.at(-1)?.end ?? 0)}
       </span>
-      <span className="semantic-text-secondary flex max-w-1/3 shrink-0 text-sm">
+      <span className="text-secondary flex max-w-1/3 shrink-0 text-sm">
         <NodexTooltip tooltipContent={match.path}>
           <span className="truncate">{pathLabel ?? basename(match.path)}</span>
         </NodexTooltip>
@@ -257,7 +257,7 @@ export function CommandPaletteTextError({
     <div
       role="alert"
       data-cmdk-empty
-      className="flex min-h-8 items-center px-2.5 py-1.5 text-center text-lg/1.4 text-tertiary whitespace-pre-wrap"
+      className="flex min-h-8 items-center px-2.5 py-1.5 text-center text-lg/[1.4] text-tertiary whitespace-pre-wrap"
     >
       {workspaceTextSearchErrorMessage(result.error, intl)}
     </div>
@@ -323,7 +323,7 @@ export function CommandPaletteTextStatus({
         </div>
       ) : null}
       {result.loading ? (
-        <div className="semantic-text-secondary px-2 py-2 text-xs">
+        <div className="text-secondary px-2 py-2 text-xs">
           <DelayedTextSearchProgress
             key={result.requestKey}
             centered={result.matches.length === 0}
@@ -331,7 +331,7 @@ export function CommandPaletteTextStatus({
         </div>
       ) : null}
       {!result.loading && result.limited ? (
-        <div role="status" className="semantic-text-secondary px-2 py-2 text-xs">
+        <div role="status" className="text-secondary px-2 py-2 text-xs">
           <FormattedMessage
             id="workbench.commandPaletteTextSearch.firstHundred"
             defaultMessage={"Showing first 100 matching lines"}

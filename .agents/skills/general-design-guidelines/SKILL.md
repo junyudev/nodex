@@ -78,7 +78,7 @@ semantic task family instead of mixing legacy aliases:
 - `text-info` — running or successfully completed step
 - `text-danger` — failed step or actionable error
 - `text-tertiary` — pending step and low-emphasis metadata
-- `semantic-text-secondary` — completed summary or secondary measurement
+- `text-secondary` — completed summary or secondary measurement
 - `border-default` — shared activity/output hairline
 - `bg-text/10` and `bg-text-info` — progress track and value
 

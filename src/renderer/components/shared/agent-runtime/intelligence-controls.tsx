@@ -162,7 +162,7 @@ export function IntelligenceEffortSlider({
             <span
               key={showsPersistent ? CODEX_PERSISTENT_EFFORT : active?.value}
               className={cn(
-                "font-medium transition-colors duration-200 animate-in fade-in-0 slide-in-from-bottom-0.5 motion-reduce:animate-none",
+                "font-medium transition-colors duration-200 animate-in fade-in-0 slide-in-from-bottom-[2px] motion-reduce:animate-none",
                 tone.text,
               )}
             >

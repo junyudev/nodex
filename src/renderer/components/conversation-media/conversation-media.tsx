@@ -1121,7 +1121,7 @@ export function ConversationAudio({
               onTimeChange={(time) => update({ time })}
               resume={(element) => void play(element)}
             />
-            <span className="shrink-0 text-xs whitespace-nowrap semantic-text-secondary tabular-nums">
+            <span className="shrink-0 text-xs whitespace-nowrap text-secondary tabular-nums">
               {displayTime(current.time)} / {displayTime(current.duration)}
             </span>
           </div>

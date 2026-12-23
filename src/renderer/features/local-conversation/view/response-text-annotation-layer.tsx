@@ -316,7 +316,7 @@ function AnnotationCommentEditor({
               id: "conversation.responseTextAnnotationLayer.delete",
               defaultMessage: "Delete annotation",
             })}
-            className="flex size-6 shrink-0 items-center justify-center rounded-md text-tertiary hover:bg-primary-ghost-hover"
+            className="flex size-6 shrink-0 items-center justify-center rounded-md text-tertiary hover:bg-(--color-background-primary-ghost-hover)"
             onClick={() => controller.removeAnnotation(annotation.id)}
           >
             <DeleteIcon className="icon-xs" />
@@ -360,7 +360,7 @@ function AnnotationCommentEditor({
                 })
           }
           disabled={dictation.isStarting || dictation.isTranscribing}
-          className="flex size-7 shrink-0 items-center justify-center rounded-full text-default hover:bg-primary-ghost-hover disabled:opacity-40"
+          className="flex size-7 shrink-0 items-center justify-center rounded-full text-default hover:bg-(--color-background-primary-ghost-hover) disabled:opacity-40"
           onClick={() =>
             dictation.isDictating
               ? dictation.stopDictation("insert")

@@ -41,7 +41,7 @@ export function EmptyState({
         <div className="flex w-full min-w-0 flex-col items-center gap-2">
           <div className="text-lg leading-6 font-medium text-(--color-text)">{title}</div>
           {description == null ? null : (
-            <div className="w-full min-w-0 text-sm semantic-text-secondary">{description}</div>
+            <div className="w-full min-w-0 text-sm text-secondary">{description}</div>
           )}
         </div>
         {actions == null ? null : (

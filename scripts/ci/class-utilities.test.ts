@@ -4,28 +4,28 @@ import { resolve } from "node:path";
 import { describe, expect, test } from "vite-plus/test";
 
 import {
-  createTokenColorValidator,
+  createClassValidator,
   explicitCssClasses,
   extractClassCandidates,
-} from "./token-color-utilities";
+} from "./class-utilities";
 
 const base = resolve(import.meta.dirname, "../..");
 const usages = (classes: string) =>
   extractClassCandidates("fixture.tsx", `const node = <div className="${classes}" />;`);
 
-describe("token color utility compilation", () => {
+describe("class utility compilation", () => {
   test("reports the warning regression and accepts its theme bridge repair", async () => {
     const input = usages(
       "text-token-warning-foreground border-token-warning-foreground/30 dark:bg-token-warning-background",
     );
-    const validate = await createTokenColorValidator(
+    const validator = await createClassValidator(
       "@theme { --color-unrelated: red; }",
       base,
       new Set(),
     );
-    expect(validate(input)).toEqual(input);
+    expect(validator.missing(input)).toEqual(input);
 
-    const repaired = await createTokenColorValidator(
+    const repaired = await createClassValidator(
       `@theme {
       --color-token-warning-foreground: var(--color-text-warning);
       --color-token-warning-background: var(--color-background-warning-surface);
@@ -33,7 +33,7 @@ describe("token color utility compilation", () => {
       base,
       new Set(),
     );
-    expect(repaired(input)).toEqual([]);
+    expect(repaired.missing(input)).toEqual([]);
   });
 
   test("covers Tailwind color families, variants, important markers and opacity", async () => {
@@ -74,31 +74,50 @@ describe("token color utility compilation", () => {
       "text-token-missing!",
     ];
     const input = usages(classes.join(" "));
-    const validate = await createTokenColorValidator("", base, new Set());
-    expect(validate(input).map(({ candidate }) => candidate)).toEqual(classes);
+    const validator = await createClassValidator("", base, new Set());
+    expect(validator.missing(input).map(({ candidate }) => candidate)).toEqual(classes);
 
-    const repaired = await createTokenColorValidator(
+    const repaired = await createClassValidator(
       "@theme { --color-token-missing: #123456; }",
       base,
       new Set(),
     );
-    expect(repaired(input)).toEqual([]);
+    expect(repaired.missing(input)).toEqual([]);
   });
 
-  test("covers status colors, whose names people reach for before they exist", async () => {
-    const input = usages("text-warning hover:text-danger bg-danger ring-danger/50 bg-info-solid");
-    const css = ".text-danger { color: red; } .bg-info-solid { background-color: blue; }";
-    const validate = await createTokenColorValidator(
+  test("covers every utility, and passes names that only mark an element", async () => {
+    const css =
+      "@theme { --text-body: 14px; } .text-quiet { color: gray; } .icon-row { width: 1px; }";
+    const validator = await createClassValidator(
       css,
       base,
       explicitCssClasses([{ path: "fixture.css", css }]),
     );
-    expect(validate(input).map(({ candidate }) => candidate)).toEqual([
-      "text-warning",
-      "hover:text-danger",
-      "bg-danger",
-      "ring-danger/50",
-    ]);
+    const dead = [
+      "text-default",
+      "hover:text-quiet",
+      "[&>svg]:icon-row",
+      "missing-variant:flex",
+      "hover:no-such-name",
+      "h-row",
+      "text-body/1.4",
+    ];
+    const live = "text-quiet icon-row hover:text-body group/row peer editor-hook flex";
+    expect(
+      validator.missing(usages(`${dead.join(" ")} ${live}`)).map(({ candidate }) => candidate),
+    ).toEqual(dead);
+  });
+
+  test("finds theme font sizes that a class merge removes as colors", async () => {
+    const validator = await createClassValidator(
+      "@theme { --text-body: 14px; --text-body--line-height: 1.5; --text-color-quiet: gray; }",
+      base,
+      new Set(),
+    );
+    const merge = (known: boolean) => (classes: string) =>
+      known ? classes : classes.replace("text-body ", "");
+    expect(validator.fontSizesLostBy(merge(false))).toEqual(["text-body"]);
+    expect(validator.fontSizesLostBy(merge(true))).toEqual([]);
   });
 
   test("accepts real explicit selectors and @utility definitions, but no invented variants", async () => {
@@ -108,19 +127,24 @@ describe("token color utility compilation", () => {
         .text-token-explicit { color: red; }
         .hover\\:bg-token-explicit:hover { background-color: blue; }
       }
-      @utility bg-token-custom { background-color: green; }
+      @utility bg-token-custom {
+        background-color: green;
+        & > :is(.text-token-nested, .icon) { color: red; }
+      }
     `;
-    const validate = await createTokenColorValidator(
+    const validator = await createClassValidator(
       css,
       base,
       explicitCssClasses([{ path: "fixture.css", css }]),
     );
     expect(
-      validate(
-        usages(
-          "text-token-explicit hover:bg-token-explicit hover:bg-token-custom text-token-comment hover:text-token-explicit text-token-explicit/30",
-        ),
-      ).map(({ candidate }) => candidate),
+      validator
+        .missing(
+          usages(
+            "text-token-explicit text-token-nested hover:bg-token-explicit hover:bg-token-custom text-token-comment hover:text-token-explicit text-token-explicit/30",
+          ),
+        )
+        .map(({ candidate }) => candidate),
     ).toEqual(["text-token-comment", "hover:text-token-explicit", "text-token-explicit/30"]);
   });
 
@@ -128,16 +152,18 @@ describe("token color utility compilation", () => {
     const directory = mkdtempSync(resolve(tmpdir(), "nodex-token-colors-"));
     try {
       writeFileSync(resolve(directory, "bridge.css"), "@theme { --color-token-imported: red; }");
-      const validate = await createTokenColorValidator(
+      const validator = await createClassValidator(
         '@import "./bridge.css"; :root { --color-token-root-only: blue; }',
         directory,
         new Set(),
       );
       expect(
-        validate(
-          usages("text-token-imported text-token-root-only w-token-unrelated text-[var(--x)]"),
-        ).map(({ candidate }) => candidate),
-      ).toEqual(["text-token-root-only"]);
+        validator
+          .missing(
+            usages("text-token-imported text-token-root-only w-token-root-only text-[var(--x)]"),
+          )
+          .map(({ candidate }) => candidate),
+      ).toEqual(["text-token-root-only", "w-token-root-only"]);
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
@@ -186,12 +212,15 @@ describe("class source extraction", () => {
       'const el = <div title="bg-token-title" aria-label="text-token-label" className={`bg-token-${tone} text-token-complete ${active ? "fill-token-active" : "fill-token-idle"} border-token-${kind}/30`} />;',
       'document.querySelector(".bg-token-selector");',
       'const className = "text-token-" + tone;',
+      'const markStyle = { transformOrigin: "text-token-origin" };',
       'const otherClassName = cn("text-[var(--x)]", "bg-[var(--color-token-x)]", "w-token-spacing", "text-token-" + tone);',
     ].join("\n");
-    const validate = await createTokenColorValidator("", base, new Set());
+    const validator = await createClassValidator("", base, new Set());
     expect(
-      validate(extractClassCandidates("fixture.tsx", source)).map(({ candidate }) => candidate),
-    ).toEqual(["text-token-complete", "fill-token-active", "fill-token-idle"]);
+      validator
+        .missing(extractClassCandidates("fixture.tsx", source))
+        .map(({ candidate }) => candidate),
+    ).toEqual(["text-token-complete", "fill-token-active", "fill-token-idle", "w-token-spacing"]);
   });
 
   test("terminates recursive class tables and checks selected metadata fields as classes", () => {

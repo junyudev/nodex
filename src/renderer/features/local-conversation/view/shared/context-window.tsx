@@ -238,7 +238,7 @@ export function ContextWindowIndicator({
         >
           {ring}
           {shouldShowFallbackLabel ? (
-            <span className="composer-footer__label--sm select-none whitespace-nowrap text-sm text-token-input-placeholder-foreground opacity-60">
+            <span className="select-none whitespace-nowrap text-sm text-token-input-placeholder-foreground opacity-60">
               {state.status === "usageOnly"
                 ? formatRoundedTokenThousands(intl, state.usedTokens)
                 : "—"}

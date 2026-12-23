@@ -7,7 +7,7 @@ import { NodexDateCalendarHeader } from "./date-calendar-header";
 export { addCalendarMonth, NodexDateCalendarHeader } from "./date-calendar-header";
 
 export const NODEX_DAY_PICKER_CLASS_NAMES = {
-  [UI.Root]: "notion-date-property-menu notranslate w-full select-none px-2 pb-2",
+  [UI.Root]: "notranslate w-full select-none px-2 pb-2",
   [UI.Months]: "flex w-full flex-col",
   [UI.Month]: "w-full",
   [UI.MonthCaption]: "sr-only",

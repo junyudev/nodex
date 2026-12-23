@@ -107,7 +107,7 @@ function GeneratedImageLoadingState({ imageId }: { imageId: string }) {
           id: "imageEditor.singleImageEditor.generating",
           defaultMessage: "Generating image...",
         })}
-        className="electron-dark:bg-token-list-hover-background electron-dark:text-white/70 relative aspect-square size-[min(100cqw,100cqh)] overflow-clip rounded-2xl bg-token-list-active-selection-background text-token-text-secondary dark:bg-token-list-hover-background dark:text-white/70"
+        className="relative aspect-square size-[min(100cqw,100cqh)] overflow-clip rounded-2xl bg-token-list-active-selection-background text-token-text-secondary dark:bg-token-list-hover-background dark:text-white/70"
       >
         <GeneratedImageDotField presentation="single" seed={imageId} />
       </div>

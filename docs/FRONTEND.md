@@ -549,9 +549,9 @@ that accurately describes the UI role:
 
 1. Semantic roles are the component-facing contract for shared task and
    conversation UI. Use `text-info`, `text-danger`, `text-tertiary`,
-   `semantic-text-secondary`, `border-default`, `bg-text/10`, and
-   `bg-text-info` to express lifecycle status and hierarchy. Icons inherit the
-   same role through `currentColor`.
+   `text-secondary`, `border-default`, `bg-text/10`, and `bg-text-info` to
+   express lifecycle status and hierarchy. Icons inherit the same role through
+   `currentColor`.
 2. Product compatibility aliases (`--color-token-*` and their Tailwind
    utilities) support established or feature-native surfaces. They are an
    adapter during surface-level migration, not the default vocabulary for new
@@ -559,6 +559,15 @@ that accurately describes the UI role:
 3. Host/editor variables (`--vscode-*`) are theme inputs. Components must not
    consume them directly; generated contracts and product adapters translate
    them into stable roles.
+
+A role is a theme value in `theme-token-bridge.css`, which is what lets
+`hover:`, `placeholder:` and `/50` work on its name. A plain CSS class answers
+only its exact name, and Tailwind drops a class it cannot generate without a
+word: the control keeps its inherited color or size and nothing fails. Two
+checks in `vp run verify:class-utilities` cover both silent losses. Every
+utility in the renderer must generate a style, and `cn` must know each theme
+font size, since it takes an unknown `text-*` for a color and lets the next
+color replace it.
 
 Do not mix layers to express one role inside a component—for example, a failure
 row must not combine a semantic error utility, a host variable, and a legacy

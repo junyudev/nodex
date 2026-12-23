@@ -1,9 +1,30 @@
 import { clsx, type ClassValue } from "clsx";
 import { extendTailwindMerge } from "tailwind-merge";
 
-const mergeClasses = extendTailwindMerge<"icon-size">({
+/**
+ * tailwind-merge knows Tailwind's own names. A theme size it has not been told about reads as a
+ * color, so the text color beside it would remove it: every `--text-*` size belongs here.
+ */
+const mergeClasses = extendTailwindMerge<"icon-size" | "role-font-size">({
   extend: {
     classGroups: {
+      // These sizes set no line height, so unlike `text-sm` they keep a `leading-*` before them.
+      "role-font-size": [
+        {
+          text: [
+            "size-chat",
+            "size-chat-sm",
+            "size-code",
+            "size-code-sm",
+            "heading-sm",
+            "heading-md",
+            "heading-lg",
+            "heading-app",
+            "document",
+            "dynamic-isle-row",
+          ],
+        },
+      ],
       "icon-size": [
         "icon-3xs",
         "icon-xxs",
@@ -18,6 +39,8 @@ const mergeClasses = extendTailwindMerge<"icon-size">({
     conflictingClassGroups: {
       "icon-size": ["size", "w", "h"],
       size: ["icon-size"],
+      "role-font-size": ["font-size"],
+      "font-size": ["role-font-size"],
     },
   },
 });

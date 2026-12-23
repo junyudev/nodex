@@ -1,18 +1,16 @@
 import { __unstable__loadDesignSystem } from "@tailwindcss/node";
-import { transform } from "lightningcss";
+import { transform, type Selector } from "lightningcss";
 import { Visitor, type Node } from "oxc-parser";
 
 import { parseTypeScriptSource, sourcePosition, type SourcePosition } from "../lib/oxc-source";
 
-export interface TokenColorUsage extends SourcePosition {
+export interface ClassUsage extends SourcePosition {
   readonly candidate: string;
   readonly path: string;
 }
 
-/** Theme tokens, and the status roles that people write by analogy whether or not they exist. */
-const guardedColor = /(?:token-|(?:danger|info|success|warning)\b)/;
-const guardedColorName = /^(?:token-[\w-]+|(?:danger|info|success|warning)(?:-[\w-]+)?)$/;
-const classNamePattern = /class(?:names?)?$|classes$|styles?$|chrome$|palette$/i;
+/** Names that hold classes. A singular `style` holds CSS declarations instead. */
+const classNamePattern = /class(?:_?names?)?$|classes$|styles$|chrome$|palette$/i;
 const classHelpers = new Set(["cn", "clsx", "classNames", "cx", "cva", "twMerge", "twJoin"]);
 
 const nodeName = (node: Node | null | undefined): string | undefined => {
@@ -23,12 +21,11 @@ const nodeName = (node: Node | null | undefined): string | undefined => {
 };
 
 /** Only class-bearing syntax is inspected; prose, selectors and comments are not class sources. */
-export function extractClassCandidates(path: string, source: string): TokenColorUsage[] {
-  if (!guardedColor.test(source)) return [];
+export function extractClassCandidates(path: string, source: string): ClassUsage[] {
   const program = parseTypeScriptSource(path, source);
   const bindings = new Map<string, Node[]>();
   const roots: Node[] = [];
-  const candidates = new Map<number, TokenColorUsage>();
+  const candidates = new Map<number, ClassUsage>();
   const visited = new Set<Node>();
   const visitedMembers = new Map<string, Set<Node>>();
 
@@ -69,7 +66,6 @@ export function extractClassCandidates(path: string, source: string): TokenColor
     for (const match of text.matchAll(/\S+/gu)) {
       if (partialStart && match.index === 0) continue;
       if (partialEnd && match.index + match[0].length === text.length) continue;
-      if (!guardedColor.test(match[0])) continue;
       const start = offset + match.index;
       candidates.set(start, { candidate: match[0], path, ...sourcePosition(source, start) });
     }
@@ -201,61 +197,72 @@ export function explicitCssClasses(
   stylesheets: readonly { path: string; css: string }[],
 ): Set<string> {
   const classes = new Set<string>();
+  const collect = (selector: Selector): void => {
+    for (const component of selector) {
+      if (component.type === "class") classes.add(component.name);
+      // `:is(.a, .b)` and its relatives style, or depend on, the classes they list.
+      if (component.type !== "pseudo-class") continue;
+      if (["is", "where", "not", "has"].includes(component.kind)) {
+        (component as { selectors: Selector[] }).selectors.forEach(collect);
+      }
+    }
+  };
   for (const { path, css } of stylesheets) {
     transform({
       filename: path,
-      code: Buffer.from(css),
+      // An `@utility` body is opaque to Lightning CSS; as a rule, its nested selectors are read too.
+      code: Buffer.from(css.replaceAll(/@utility\s+([\w-]+)(?=\s*\{)/g, ".$1")),
       // Lightning CSS does not understand Tailwind's @import source(...) extension.
       errorRecovery: true,
-      visitor: {
-        Selector(selector) {
-          for (const component of selector) {
-            if (component.type === "class") classes.add(component.name);
-          }
-        },
-      },
+      visitor: { Selector: collect },
     });
   }
   return classes;
 }
 
+/** `hover:[&>svg]:icon-xs` is two variants and a class; colons inside brackets belong to a value. */
+const splitVariants = (candidate: string): string[] =>
+  candidate.match(/(?:\[[^\]]*\]|\([^)]*\)|[^:[(])+/g) ?? [];
+
 /** Keep Tailwind's unstable API isolated here and cover it with compiler-backed tests. */
-export async function createTokenColorValidator(
+export async function createClassValidator(
   css: string,
   base: string,
   explicitClasses: ReadonlySet<string>,
 ) {
   const design = await __unstable__loadDesignSystem(css, { base });
-  // Ask this installed Tailwind version which utilities accept colors, including
-  // directional borders, inset rings/shadows, masks, scrollbars and future additions.
-  const probe = "token-color-guard-probe";
-  const colorDesign = await __unstable__loadDesignSystem(`@theme { --color-${probe}: #123456; }`, {
-    base,
-  });
-  const colorRoots = new Set(
-    colorDesign
-      .getClassList()
-      .map(([name]) => name)
-      .filter((name) => name.endsWith(`-${probe}`))
-      .map((name) => name.slice(0, -probe.length - 1)),
-  );
-
-  return (usages: readonly TokenColorUsage[]): TokenColorUsage[] => {
-    const candidates = [...new Set(usages.map(({ candidate }) => candidate))].filter(
-      (candidate) =>
-        !explicitClasses.has(candidate) &&
-        design
-          .parseCandidate(candidate)
-          .some(
-            (parsed) =>
-              parsed.kind === "functional" &&
-              colorRoots.has(parsed.root) &&
-              parsed.value?.kind === "named" &&
-              guardedColorName.test(parsed.value.value),
-          ),
-    );
-    const generated = design.candidatesToCss(candidates);
-    const missing = new Set(candidates.filter((_, index) => generated[index] === null));
-    return usages.filter(({ candidate }) => missing.has(candidate));
+  return {
+    /**
+     * Utilities that style nothing. A plain name Tailwind does not know, such as an editor or test
+     * hook, passes; one with a known utility's root or a variant was meant to style something.
+     */
+    missing: (usages: readonly ClassUsage[]): ClassUsage[] => {
+      const withoutStyle = (candidates: readonly string[]): string[] => {
+        const undefinedNames = candidates.filter((candidate) => !explicitClasses.has(candidate));
+        const generated = design.candidatesToCss(undefinedNames);
+        return undefinedNames.filter((_, index) => generated[index] === null);
+      };
+      const meantAsUtility = (candidate: string): boolean => {
+        const parsed = [...design.parseCandidate(candidate)];
+        if (parsed.length > 0) {
+          return parsed.some((utility) => utility.kind !== "functional" || utility.value !== null);
+        }
+        const parts = splitVariants(candidate);
+        return (
+          parts.length > 1 &&
+          (withoutStyle(parts.slice(-1)).length === 0 || design.parseVariant(parts[0]!) !== null)
+        );
+      };
+      const missing = new Set(
+        withoutStyle([...new Set(usages.map(({ candidate }) => candidate))]).filter(meantAsUtility),
+      );
+      return usages.filter(({ candidate }) => missing.has(candidate));
+    },
+    /** Theme font sizes that a class merge takes for a color and removes beside a real one. */
+    fontSizesLostBy: (merge: (classes: string) => string): string[] =>
+      [...design.theme.namespace("--text").keys()]
+        .filter((name) => name !== null && !name.includes("--") && !name.startsWith("color-"))
+        .map((name) => `text-${name}`)
+        .filter((size) => !merge(`${size} text-current`).split(" ").includes(size)),
   };
 }

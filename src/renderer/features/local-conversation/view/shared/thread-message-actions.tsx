@@ -141,7 +141,7 @@ export function MessageTimestamp({
 }
 
 export function CopyMessageIcon({ className }: { className?: string }) {
-  return <CopyIcon className={cn("shrink-0", className ?? "icon-xs electron:icon-sm")} />;
+  return <CopyIcon className={cn("shrink-0", className ?? "icon-xs")} />;
 }
 
 export function CopyMessageActionButton({
@@ -207,9 +207,9 @@ export function CopyMessageActionButton({
       }}
     >
       {copied ? (
-        <CheckmarkIcon className={cn("shrink-0", iconClassName ?? "icon-xs electron:icon-sm")} />
+        <CheckmarkIcon className={cn("shrink-0", iconClassName ?? "icon-xs")} />
       ) : responseIcon ? (
-        <ResponseCopyIcon className={cn("shrink-0", iconClassName ?? "icon-xs electron:icon-sm")} />
+        <ResponseCopyIcon className={cn("shrink-0", iconClassName ?? "icon-xs")} />
       ) : (
         <CopyMessageIcon className={iconClassName} />
       )}
@@ -218,11 +218,11 @@ export function CopyMessageActionButton({
 }
 
 export function EditMessageIcon({ className }: { className?: string }) {
-  return <EditIcon className={cn("shrink-0", className ?? "icon-xs electron:icon-sm")} />;
+  return <EditIcon className={cn("shrink-0", className ?? "icon-xs")} />;
 }
 
 export function ForkMessageIcon({ className }: { className?: string }) {
-  return <ForkIcon className={cn("shrink-0", className ?? "icon-xs electron:icon-sm")} />;
+  return <ForkIcon className={cn("shrink-0", className ?? "icon-xs")} />;
 }
 
 export { ASSISTANT_COPY_FEEDBACK_MS, USER_COPY_FEEDBACK_MS };

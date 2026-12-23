@@ -151,12 +151,7 @@ function GeneratedImageTile({
   );
 
   if (!previewSrc) {
-    return (
-      <div
-        className="generated-image-placeholder-pulse shrink-0 rounded-[16px]"
-        style={{ height: heightPx, width: widthPx }}
-      />
-    );
+    return <div className="shrink-0 rounded-[16px]" style={{ height: heightPx, width: widthPx }} />;
   }
 
   return (

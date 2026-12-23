@@ -182,10 +182,7 @@ export function WorkspaceFileComparisonGroup({
               <span className="flex max-w-full min-w-0 items-center gap-1.5 truncate">
                 <span className="min-w-0 truncate">{label}</span>
                 {detail ? (
-                  <span
-                    {...{ [detail.attribute]: "" }}
-                    className="min-w-0 truncate semantic-text-secondary"
-                  >
+                  <span {...{ [detail.attribute]: "" }} className="min-w-0 truncate text-secondary">
                     {detail.text}
                   </span>
                 ) : null}
@@ -290,7 +287,7 @@ export function WorkspaceFileChangeNavigator({
         <ChevronUpMd16Icon />
       </ViewerControlButton>
       <span
-        className="flex min-w-0 items-center gap-2 text-xs semantic-text-secondary tabular-nums select-none"
+        className="flex min-w-0 items-center gap-2 text-xs text-secondary tabular-nums select-none"
         role="status"
         aria-atomic="true"
       >

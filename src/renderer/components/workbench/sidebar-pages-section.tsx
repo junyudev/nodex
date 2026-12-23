@@ -183,7 +183,7 @@ function SidebarPageRootRow({
           title,
           expectedLocationRevision,
           dragOverlay: (
-            <div className="flex h-token-nav-row items-center gap-2 px-2 text-sm text-token-text-primary">
+            <div className="flex h-(--height-token-nav-row) items-center gap-2 px-2 text-sm text-token-text-primary">
               {nodeIcon(node)}
               <span className="max-w-56 truncate">{title}</span>
             </div>
@@ -367,7 +367,7 @@ export function SidebarPagesSection({
         className={cn((rootIsOver || importDrop.dragging) && "rounded-lg ring-1 ring-token-border")}
       >
         {query.isPending ? (
-          <div className="flex h-token-nav-row items-center rounded-lg px-1 text-base text-token-description-foreground">
+          <div className="flex h-(--height-token-nav-row) items-center rounded-lg px-1 text-base text-token-description-foreground">
             <span className="flex size-6 shrink-0 items-center justify-center" aria-hidden>
               ·
             </span>
@@ -382,7 +382,7 @@ export function SidebarPagesSection({
           <button
             type="button"
             className={cn(
-              "flex h-token-nav-row w-full items-center rounded-lg px-1 text-left text-base text-token-description-foreground hover:bg-token-list-hover-background hover:text-token-text-primary",
+              "flex h-(--height-token-nav-row) w-full items-center rounded-lg px-1 text-left text-base text-token-description-foreground hover:bg-token-list-hover-background hover:text-token-text-primary",
               WORKBENCH_SIDEBAR_ROW_FOCUS_CLASS,
             )}
             onClick={() => void query.refetch()}
