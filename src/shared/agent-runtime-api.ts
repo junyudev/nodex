@@ -64,6 +64,7 @@ export interface AgentRuntimeLaunch {
   readonly sessionId: string;
   readonly projectId: string | null;
   readonly title: string;
+  /** Pages handed to the chat as its work: a Page in Triage or Todo moves to In progress. */
   readonly initialPageIds?: readonly string[];
   /**
    * The Page the chat works. It joins the Page's Workspace unless `joinsWorkspace` is false, which

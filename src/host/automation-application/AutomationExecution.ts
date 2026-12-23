@@ -568,13 +568,9 @@ export const live: Layer.Layer<
               acceptedAt: run.createdAt,
               sessionId,
               projectId: definition.projectId,
-              initialPageIds: [
-                ...new Set(
-                  [run.pageId, context.admission?.pageId, definition.runbookPageId].filter(
-                    (id): id is string => Boolean(id),
-                  ),
-                ),
-              ],
+              // Only its own work Page is handed to the chat, which moves that Page's Status.
+              // Binding links the Pages the run follows or maintains, which stay the person's.
+              initialPageIds: run.pageId ? [run.pageId] : [],
               ...(run.pageId ? { workPage: { pageId: run.pageId } } : {}),
               title: definition.name,
               modelSelection: selected,
