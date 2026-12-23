@@ -201,7 +201,10 @@ export class ExecutionHost extends Context.Reference<{
   }) => Effect.Effect<void, never, Scope.Scope>;
   /** Attached host toolsets; omitted by hosts that own the complete tool registry. */
   readonly toolAvailability?: { readonly browser: boolean; readonly device: boolean };
-  readonly orchestrationInstructions?: string;
+  readonly orchestrationInstructions?: (agent: {
+    /** The provider has a list of steps of its own. */
+    readonly listsOwnSteps: boolean;
+  }) => string;
   readonly captureNativeToolCall?: (input: {
     readonly identity: HostTurnIdentity;
     readonly nativeCallId: string;

@@ -7,7 +7,6 @@ import {
   OrchestrationV2DomainEvent,
   OrchestrationV2StoredEvent,
   type OrchestrationV2AppThread,
-  type OrchestrationV2PlanArtifact,
   type OrchestrationV2Run,
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2Subagent,
@@ -47,6 +46,7 @@ import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { stripUnservedToolOutputImageBytes } from "./toolOutputImageBytes.ts";
 import { isNativeCompactCommand } from "./nativeMaintenanceCommand.ts";
 import { retryObservation } from "./ProviderObservation.ts";
+import { withStepDurations } from "./runSteps.ts";
 import { isTurnItemText } from "./turnItemStorage.ts";
 
 export class ProviderEventNormalizeError extends Schema.TaggedError<ProviderEventNormalizeError>()(
@@ -144,70 +144,6 @@ function providerTurnAnalyticsProperties(input: {
           ),
         }
       : {}),
-  };
-}
-
-type TodoListPlan = Extract<OrchestrationV2PlanArtifact, { readonly kind: "todo_list" }>;
-
-function withPlanStepDurations(
-  plan: TodoListPlan,
-  previous: TodoListPlan | undefined,
-  occurredAt: DateTime.Utc,
-): TodoListPlan {
-  const occurredAtIso = DateTime.formatIso(occurredAt);
-  const occurredAtMs = DateTime.toEpochMillis(occurredAt);
-  const previousById = new Map(previous?.steps.map((step) => [step.id, step]));
-  // Provider step IDs may be positional. Changed text must not inherit another task's timing.
-  const previousStep = (step: TodoListPlan["steps"][number]) => {
-    const prior = previousById.get(step.id);
-    return prior?.text === step.text ? prior : undefined;
-  };
-  const hasNewCompletion = plan.steps.some((step) => {
-    const prior = previousStep(step);
-    return step.status === "completed" && prior?.status !== "completed";
-  });
-  let fallbackCompletionConsumed = false;
-
-  return {
-    ...plan,
-    steps: plan.steps.map((step) => {
-      const prior = previousStep(step);
-      const baseStep = { id: step.id, text: step.text, status: step.status };
-      if (step.status === "completed") {
-        if (prior?.status === "completed") {
-          return {
-            ...baseStep,
-            ...(prior.durationMs === undefined ? {} : { durationMs: prior.durationMs }),
-          };
-        }
-        const durationAnchorAt =
-          prior?.status === "running" || !fallbackCompletionConsumed
-            ? prior?.durationAnchorAt
-            : occurredAtIso;
-        fallbackCompletionConsumed = true;
-        const anchorMs =
-          durationAnchorAt === undefined ? occurredAtMs : Date.parse(durationAnchorAt);
-        const durationMs = Number.isFinite(anchorMs) ? Math.max(0, occurredAtMs - anchorMs) : 0;
-        return {
-          ...baseStep,
-          ...(durationMs > 0 ? { durationMs } : {}),
-        };
-      }
-      if (step.status === "running") {
-        return {
-          ...baseStep,
-          durationAnchorAt:
-            prior?.status === "running" ? (prior.durationAnchorAt ?? occurredAtIso) : occurredAtIso,
-        };
-      }
-      return {
-        ...baseStep,
-        durationAnchorAt:
-          hasNewCompletion || prior?.status !== "pending"
-            ? occurredAtIso
-            : (prior.durationAnchorAt ?? occurredAtIso),
-      };
-    }),
   };
 }
 
@@ -892,7 +828,7 @@ export const layer: Layer.Layer<
                 : undefined;
             const payload =
               plan.kind === "todo_list"
-                ? withPlanStepDurations(
+                ? withStepDurations(
                     plan,
                     previous?.kind === "todo_list" ? previous : undefined,
                     occurredAt,

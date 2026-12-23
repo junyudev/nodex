@@ -23,6 +23,7 @@ import {
   RuntimeRequestId,
   TrimmedNonEmptyString,
 } from "@nodex/runtime-contracts";
+import { ANTHROPIC_ALWAYS_LOAD } from "@nodex/runtime-shared/nodexAppMcp";
 import type { AgentTurnItem } from "../../../nodex/Interface.ts";
 import type { HistoryItem } from "../../../nodex/history-contracts.ts";
 import { Tool, Toolkit } from "effect/ai";
@@ -31,6 +32,7 @@ import * as SchemaTransformation from "effect/SchemaTransformation";
 
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import { RequiredToolCapability } from "../../McpToolExposure.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 
 /**
@@ -383,6 +385,62 @@ const StopWorkflowTool = Tool.make("stop_workflow", {
   .annotate(Tool.Title, "Stop a workflow")
   .annotate(Tool.Destructive, true);
 
+const StepPosition = PositiveInt.annotate({ description: "1-based position in the list." });
+
+const UpdateStepsInput = Schema.Struct({
+  goal: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(1_000))).annotate({
+    description: "One sentence: what the person gets when the steps are done.",
+  }),
+  steps: Schema.optional(
+    Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(1_000))).check(
+      Schema.isMaxLength(100),
+    ),
+  ).annotate({
+    description:
+      "The whole list, at most about 12 short phrases in the person's language, without numbers. Send it to start or revise the list; while the list is unfinished, a step with unchanged text keeps its state.",
+  }),
+  done: Schema.optional(Schema.Array(StepPosition)).annotate({
+    description:
+      "Steps you finished. The next one then starts by itself, once every step before it is done.",
+  }),
+  current: Schema.optional(StepPosition).annotate({
+    description:
+      "The step you are on, when it is not simply the next one, such as one you work on beside your delegated tasks. A step whose task failed becomes yours.",
+  }),
+  tasks: Schema.optional(
+    Schema.Array(Schema.Struct({ step: StepPosition, taskId: TaskIdentity })),
+  ).annotate({
+    description:
+      "Steps a delegated task is doing, one task for each step. The person sees that Agent and its progress there, and the step finishes with the task.",
+  }),
+});
+export type UpdateStepsInput = typeof UpdateStepsInput.Type;
+
+export const StepsView = Schema.Struct({
+  done: NonNegativeInt,
+  total: NonNegativeInt,
+  /** The Agent's own step, or null while it waits for the tasks doing the others. */
+  current: Schema.NullOr(Schema.Struct({ step: PositiveInt, text: Schema.String })),
+});
+export type StepsView = typeof StepsView.Type;
+
+const UpdateStepsTool = Tool.make("update_steps", {
+  description:
+    "Keep the list of steps the person sees under your latest message while you work. Every request that changes files or Nodex content, or takes more than one command, gets one; an answer in words or a single call does not. Send it in the same message as another tool call whenever you can, so it costs no extra round trip.\n- First: with the very first tool call of the turn, even one that only reads: goal and steps, the whole list in order. The first step starts by itself. If you have to look around first, make that step one and refine the list once you know.\n- Next step: done with the call that begins it.\n- Last step, or your own step when you stop to wait for delegated tasks: leave it in progress. It is checked off when your turn ends normally.\n- The work changed, or the person interrupted or added an instruction: steps again, the whole new list. Once a list is finished, a new request gets a list of only its own work.\n- A step you delegated: tasks, with a step of its own for each task. That task then moves the step, also when it fails or you send it more work.\nYou are on one step of your own at a time. A later turn can continue an unfinished list with done or current.",
+  parameters: UpdateStepsInput,
+  success: StepsView,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Strict, true)
+  .annotate(Tool.Title, "Update steps")
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  // An Agent that has to search for this first never lists its steps.
+  .annotate(Tool.Meta, { [ANTHROPIC_ALWAYS_LOAD]: true })
+  .annotate(RequiredToolCapability, "steps");
+
 /** The Runtime's Agent-facing tools; Session tools come from the host. */
 export const TaskToolkit = Toolkit.make(
   ListAgentModelsTool,
@@ -394,4 +452,5 @@ export const TaskToolkit = Toolkit.make(
   TaskReadTool,
   TaskCancelTool,
   StopWorkflowTool,
+  UpdateStepsTool,
 );

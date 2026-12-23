@@ -6,7 +6,7 @@ import { makeClaudeQueryOptions } from "../orchestration-v2/Adapters/ClaudeAdapt
 import {
   AUTOMATION_INSTRUCTIONS,
   HEARTBEAT_INSTRUCTIONS,
-  ORCHESTRATION_INSTRUCTIONS,
+  orchestrationInstructions,
 } from "./Instructions.ts";
 import { acpPromptWithInstructions } from "@nodex/provider-core/server/orchestrationInstructions";
 import { compileClaudeModelSelection } from "../claudeModelOptions.ts";
@@ -16,6 +16,8 @@ import {
 } from "../provider/ClaudeModelCatalog.ts";
 import { ClaudeSettings } from "@nodex/runtime-contracts";
 import * as Schema from "effect/Schema";
+
+const ORCHESTRATION_INSTRUCTIONS = orchestrationInstructions({ listsOwnSteps: false });
 
 it.effect.each(["approval-required", "auto", "full-access"] as const)(
   "sends mode-independent content tool guidance through Codex's trusted channels in %s mode",

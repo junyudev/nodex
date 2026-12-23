@@ -21,6 +21,8 @@ const ALL_MCP_CAPABILITIES = [
   "device",
   "pull-requests",
   "decision",
+  // Agents whose provider has no list of its own keep their steps with Nodex.
+  "steps",
 ] as const;
 export type McpCapability = (typeof ALL_MCP_CAPABILITIES)[number];
 

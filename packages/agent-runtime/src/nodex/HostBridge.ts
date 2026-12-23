@@ -12,7 +12,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as ExecutionHost from "@nodex/provider-core/server/ExecutionHost";
 import * as Environment from "../environment/ServerEnvironment.ts";
-import { ORCHESTRATION_INSTRUCTIONS } from "./Instructions.ts";
+import { orchestrationInstructions } from "./Instructions.ts";
 import type {
   AgentHostToolIdentity,
   AgentHostRequest,
@@ -816,7 +816,7 @@ export const layerExecutionHost = Layer.effect(
       ...(bridge.openPlugins ? { openPlugins: bridge.openPlugins } : {}),
       observeNativeTurn: bridge.observeNativeTurn,
       toolAvailability: { browser: false, device: false },
-      orchestrationInstructions: ORCHESTRATION_INSTRUCTIONS,
+      orchestrationInstructions,
     };
   }),
 );

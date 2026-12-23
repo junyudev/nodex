@@ -1319,7 +1319,10 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
           return {
             ...provider,
             ...(Option.isSome(capabilities)
-              ? { supportsSteering: canSteerWithCapabilities(capabilities.value.turns) }
+              ? {
+                  supportsSteering: canSteerWithCapabilities(capabilities.value.turns),
+                  listsOwnSteps: capabilities.value.planning.emitsTodoList,
+                }
               : {}),
           };
         }),

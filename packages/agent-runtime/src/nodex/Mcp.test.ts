@@ -73,6 +73,7 @@ it("publishes task tools without Runtime conversation routing fields", () => {
     "task_send",
     "task_status",
     "task_wait",
+    "update_steps",
   ]);
   expect([...NODEX_APP_TASK_TOOL_NAMES].toSorted()).toEqual(
     tools.map((tool) => tool.name).toSorted(),
@@ -353,7 +354,8 @@ it.live(
         const all = (yield* list).tools;
         expect(all.map(({ name }) => name).toSorted()).toEqual(
           [
-            ...NODEX_APP_TASK_TOOL_NAMES,
+            // This session was not granted the steps capability.
+            ...[...NODEX_APP_TASK_TOOL_NAMES].filter((name) => name !== "update_steps"),
             ...configuration.host.tools
               .map(({ name }) => name)
               .filter((name) => !decisionToolNames.includes(name)),

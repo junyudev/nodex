@@ -1503,7 +1503,7 @@ compaction and model changes preserve them.
 Every provider attaches the application tools as one MCP server named `nodex_app`. Session
 tools address product Sessions by sessionId across Projects. The Runtime's task tools
 (`list_agent_models`, `delegate_task`, `task_status`, `task_wait`, `task_send`, `task_read`,
-`task_question`, `task_cancel` and `stop_workflow`) address delegated children by taskId only; canonical
+`task_question`, `task_cancel`, `stop_workflow` and `update_steps`) address delegated children by taskId only; canonical
 history retains source Thread provenance and complete typed items without granting target
 selection by those identities. A task resolves through its indexed owner to its
 actual parent, so observation does not scan every Session. `task_read` without a taskId reads
@@ -1663,6 +1663,53 @@ An independent fork creates a new execution root and keeps the captured conversa
 prefix as read ancestry. Delegated forks retain their parent's root and task lineage.
 Both have full access to the current Profile.
 
+### Steps an Agent keeps
+
+An Agent lists its [steps](codex-thread-transcript-behavior.md#steps) with its provider's own plan or
+to-do tool when that provider has one: Codex, OpenCode 1 and ACP Agents that publish a plan. Nodex
+gives every other Agent, Claude Code and OpenCode 2 among them, `update_steps`, and never offers it
+beside a provider's own list, so one Turn has one list. The tool is always loaded where the provider
+can defer tools, because an Agent that must search for it first never lists its steps.
+
+- One call can write the list and move it along: `goal`, `steps` (the whole list, in the person's
+  language), `done`, `current` and `tasks`, applied in that order. Steps are addressed by their
+  position from 1, and repeating a call changes nothing.
+- The Agent is on one step of its own at most. The next step starts by itself once every step before
+  it is done, so `current` is only for work that is not simply the next step, such as a step the
+  Agent works on beside its delegated tasks.
+- Sending `steps` again revises the list. A step whose text is unchanged keeps its state, so a
+  revision never forgets finished work.
+- A reply that ends normally finishes the step its Agent is on when the Agent has no other to begin:
+  it is the last one, or the steps left wait for delegated tasks. The Agent spends no call on marking
+  it. This holds for a provider's own list too. A stopped or failed reply, a list with a step left to
+  begin, and a step a delegated task does stay as they are.
+- `tasks` links a step to a delegated task by taskId. Only the caller's own tasks can be linked, and
+  each task at work has a step of its own, so no step finishes while part of it still runs. From then
+  on the task moves the step, in the same write that records the task's own state: the step is
+  done when the task completes and failed when it ends any other way, and `done` cannot finish it
+  while the task is at work. More work the delegator sends to that subagent opens the step again. A
+  failed step stays so until a new task takes it on or the Agent finishes it or makes it its
+  `current` step, which ends the link.
+- The list belongs to the Run that wrote it and stays as that Run's record. A Run that Nodex opens
+  to carry on earlier work, for a delegated result, a Wait or a background task, starts with the
+  unfinished list of that work, so the steps never vanish between a reply and the wake that
+  continues it. A last step that only the end of the earlier reply finished is under way again, in
+  both records. A list from work the person has moved on from stays behind. When the newer work has
+  no steps left, a delegated result brings back the unfinished list that handed over its task.
+- A Run the person starts has no list until the Agent touches one: moving steps along without
+  sending `steps` continues the latest unfinished list, and sending `steps` starts a new one.
+- A call that names a missing step, moves a list that does not exist, or links a second task to a step
+  whose task is at work is refused with what to send instead.
+
+Every Agent is told that the person follows this list, and gets the same rules for it, whether it
+keeps the list with its provider's own tool or with `update_steps`. A provider's tool says how to
+call it, not when. A list is due whenever a request changes files or content or takes more than one
+command: a rule the Agent can apply before it knows the work. The list goes out with the first tool
+call and moves with the call that begins each next step, so it costs no call of its own. Only
+`update_steps` can link a step to a delegated task. In a provider's own list, the Agent moves on to
+the step that waits for the tasks before it stops, and the chat shows
+[whom it waits for](codex-thread-transcript-behavior.md#steps) there.
+
 ### Warm local Agents
 
 The local Agent Runtime keeps up to six idle provider processes warm across Projects.
@@ -1806,8 +1853,8 @@ inherited history, and returns:
   including an action waiting on approval; else writing while a message streams; else thinking, named by the latest heading of
   its summarized Thought, never by thinking prose; or waiting once the Run has ended its Turn while
   delegated or background work goes on;
-- the to-do list the Run keeps while steps remain: how many steps are done, how many there are
-  and the step under way;
+- the [steps](#steps-an-agent-keeps) the Run lists while some remain: how many are done, how many
+  there are and the step under way;
 - why the Run failed, in up to 140 characters of the provider's words.
 
 The reader phrases each part in its own language. The read decodes only bounded windows of text

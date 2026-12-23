@@ -1,4 +1,5 @@
 import {
+  ANTHROPIC_ALWAYS_LOAD,
   ANTIGRAVITY_ALWAYS_LOAD,
   NODE_REPL_JS_TOOL,
   advertisedNodeReplJsTool,
@@ -540,7 +541,7 @@ export function makeDesktopTools(
           ...tool,
           name:
             tool.name === NODE_REPL_JS_TOOL ? advertisedNodeReplJsTool(toolExposure) : tool.name,
-          _meta: { ...tool._meta, "anthropic/alwaysLoad": true, [ANTIGRAVITY_ALWAYS_LOAD]: true },
+          _meta: { ...tool._meta, [ANTHROPIC_ALWAYS_LOAD]: true, [ANTIGRAVITY_ALWAYS_LOAD]: true },
         })),
     };
   };

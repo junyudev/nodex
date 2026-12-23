@@ -66,6 +66,7 @@ import {
   makeProviderFailure,
   makeProviderFailureTurnItem,
 } from "@nodex/provider-core/server/failure";
+import { finishListByReply, stepListEvents } from "./runSteps.ts";
 import {
   openRetryRow,
   settleFailedRunAttempt,
@@ -1434,6 +1435,22 @@ export const layer: Layer.Layer<
                       };
                     }),
                   );
+                  const list = context.turnItems.findLast(
+                    (item) => item.type === "todo_list" && item.runId === current.id,
+                  );
+                  const finishedList =
+                    terminal.status === "completed" && list?.type === "todo_list"
+                      ? finishListByReply(list, now)
+                      : null;
+                  const listEvents = yield* Effect.forEach(
+                    finishedList === null
+                      ? []
+                      : stepListEvents(finishedList, current.providerInstanceId, now),
+                    (event) =>
+                      idAllocator.allocate
+                        .event({ threadId: current.threadId })
+                        .pipe(Effect.map((id) => ({ ...event, id }))),
+                  );
                   yield* eventSink.writeIfRunCurrent({
                     threadId: current.threadId,
                     runId: current.id,
@@ -1441,6 +1458,7 @@ export const layer: Layer.Layer<
                     expectedStatus: "running",
                     events: [
                       ...normalized.filter((event) => event !== failureEvent),
+                      ...listEvents,
                       ...(failureEvent?.type === "turn-item.updated" && failureItem !== undefined
                         ? [{ ...failureEvent, payload: failureItem }]
                         : []),

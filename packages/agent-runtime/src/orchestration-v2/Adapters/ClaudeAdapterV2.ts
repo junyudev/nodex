@@ -344,7 +344,9 @@ export const ClaudeProviderCapabilitiesV2 = {
   },
   planning: {
     emitsPlanUpdated: true,
-    emitsTodoList: true,
+    // Current Claude Code has no list of its own, so Nodex gives the Agent `update_steps`. Lists
+    // from versions that still ship one are projected all the same.
+    emitsTodoList: false,
     emitsProposedPlan: true,
     supportsStructuredQuestions: true,
     planDeltasHaveItemIds: false,

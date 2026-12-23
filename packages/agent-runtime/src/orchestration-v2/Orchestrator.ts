@@ -122,6 +122,7 @@ import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -168,6 +169,19 @@ import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
 import * as ProviderContinuationRequests from "@nodex/provider-core/server/ProviderContinuationRequests";
 import { makeProviderFailure } from "@nodex/provider-core/server/failure";
 import * as RunExecutionService from "./RunExecutionService.ts";
+import {
+  applyStepsChange,
+  followTask,
+  listToContinue,
+  reopenSteps,
+  startNextStep,
+  stepListEvents,
+  stepsFinished,
+  stepStatusOfTask,
+  type TodoListItem,
+  type TodoListPlan,
+  withStepDurations,
+} from "./runSteps.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { ProviderSwitchServiceV2 } from "./ProviderSwitchService.ts";
 import { isRuntimeDeliveryRun, queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
@@ -617,6 +631,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.created.record":
       return command.parentThreadId;
     case "secret_request.record":
+    case "run.steps.update":
       return command.threadId;
     case "thread.fork":
     case "thread.merge_back":
@@ -1694,6 +1709,133 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ]);
     });
 
+  /** Every list the conversation keeps, the latest last, with the Run that kept it. */
+  const keptSteps = Effect.fnUntraced(function* (threadId: ThreadId) {
+    const { runs, turnItems } = yield* projectionStore
+      .getThreadRecords(threadId, ["runs", "turnItems"], { turnItemTypes: ["todo_list"] })
+      .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+    const kept = new Map(
+      runs.flatMap((run) => (run.status === "rolled_back" ? [] : [[run.id, run]])),
+    );
+    return (
+      turnItems
+        .flatMap((list) => {
+          if (list.type !== "todo_list" || list.runId === null) return [];
+          const run = kept.get(list.runId);
+          return run === undefined
+            ? []
+            : [{ run, list, workStartedAt: orchestrationV2RunWorkStartedAt(run) }];
+        })
+        // One Run can hold two lists when a provider keeps its own; items read in order.
+        .toSorted((left, right) => left.run.ordinal - right.run.ordinal)
+    );
+  });
+
+  /**
+   * A list when work on it is left. A step only the end of its Run's reply finished counts as
+   * left, since this work goes on with it; `reopened` then puts that Run's own record right.
+   */
+  const leftOf = (
+    kept: { readonly run: OrchestrationV2Run; readonly list: TodoListItem } | undefined,
+    now: DateTime.Utc,
+  ) => {
+    if (kept === undefined) return undefined;
+    const list = { ...kept.list, steps: reopenSteps(kept.list.steps, now) };
+    if (stepsFinished(list.steps)) return undefined;
+    const reopened = kept.list.steps.some((step) => step.finishedByReply)
+      ? stepListEvents(list, kept.run.providerInstanceId, now)
+      : [];
+    return { list, reopened };
+  };
+
+  /** A delegated task moves the step it does, wherever the conversation's work now stands. */
+  const taskStepEvents = Effect.fnUntraced(function* (
+    parentThreadId: ThreadId,
+    task: OrchestrationV2Subagent,
+    now: DateTime.Utc,
+    reopens = false,
+  ) {
+    const { childThreadId } = task;
+    if (childThreadId === null) return [];
+    const latest = (yield* keptSteps(parentThreadId)).findLast(({ list }) =>
+      list.steps.some((step) => step.task?.threadId === childThreadId),
+    );
+    if (latest === undefined) return [];
+    const { run, list } = latest;
+    const moved = followTask(
+      list,
+      {
+        task: { taskId: task.id, threadId: childThreadId },
+        status: stepStatusOfTask(task.status),
+      },
+      { reopens, live: hasLiveRun({ runs: [run] }) },
+      now,
+    );
+    return moved === null ? [] : stepListEvents(moved, run.providerInstanceId, now);
+  });
+
+  /** The list a Run keeps itself, whichever provider runs it. */
+  const stepsEvents = (
+    run: OrchestrationV2Run,
+    { goal, steps }: Pick<TodoListPlan, "goal" | "steps">,
+    item: { readonly ordinal: number; readonly startedAt: DateTime.Utc },
+    now: DateTime.Utc,
+  ) =>
+    stepListEvents(
+      {
+        id: idAllocator.derive.runSignalTurnItem({ runId: run.id, signal: "steps" }),
+        threadId: run.threadId,
+        runId: run.id,
+        nodeId: run.rootNodeId,
+        providerThreadId: run.providerThreadId,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: item.ordinal,
+        status: "completed",
+        title: null,
+        startedAt: item.startedAt,
+        completedAt: now,
+        updatedAt: now,
+        type: "todo_list",
+        planId: idAllocator.derive.runSteps({ runId: run.id }),
+        ...(goal === undefined ? {} : { goal }),
+        steps,
+      },
+      run.providerInstanceId,
+      now,
+    );
+
+  /**
+   * A wake carries on earlier work, so its Run opens with the list that work left unfinished
+   * instead of showing none until the Agent touches it.
+   */
+  const continuedStepsEvents = Effect.fnUntraced(function* (
+    run: OrchestrationV2Run,
+    message: Pick<OrchestrationV2ConversationMessage, "delegatedCompletion">,
+    ordinal: number,
+    now: DateTime.Utc,
+  ) {
+    if (run.workStartedAt === undefined) return [];
+    const unfinished = leftOf(
+      listToContinue(yield* keptSteps(run.threadId), {
+        workStartedAt: run.workStartedAt,
+        taskIds: message.delegatedCompletion?.taskIds ?? [],
+      }),
+      now,
+    );
+    if (unfinished === undefined) return [];
+    return [
+      ...unfinished.reopened,
+      ...stepsEvents(
+        run,
+        { ...unfinished.list, steps: startNextStep(unfinished.list.steps) },
+        { ordinal, startedAt: now },
+        now,
+      ),
+    ];
+  });
+
   const startNextQueuedRun = (
     threadId: ThreadId,
     options?: {
@@ -2304,6 +2446,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         },
         queuedMessage,
       );
+      const steps = yield* continuedStepsEvents(
+        startingRun,
+        queuedMessage,
+        userTurnItem.ordinal + 1,
+        now,
+      );
       const timing = yield* MessageDeliveryTiming;
       timing?.markQueued(threadId, queuedMessage.id);
       const dismissals =
@@ -2449,6 +2597,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             occurredAt: now,
             payload: notificationTurnItem(userTurnItem, queuedMessage, projection.subagents),
           },
+          ...steps,
           ...followup,
         ],
         [
@@ -7471,6 +7620,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           occurredAt: now,
           payload: yield* makeNotificationTurnItem(turnItem, message, projection.subagents),
         });
+        yield* Effect.forEach(
+          yield* continuedStepsEvents(
+            run,
+            message,
+            (preparationTurnItem ?? turnItem).ordinal + 1,
+            now,
+          ),
+          emitEvent,
+          { discard: true },
+        );
         if (preparationTurnItem !== null) {
           yield* emitEvent({
             type: "turn-item.updated",
@@ -8394,6 +8553,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: now,
         payload: yield* makeNotificationTurnItem(turnItem, message, projection.subagents),
       });
+      yield* Effect.forEach(
+        yield* continuedStepsEvents(run, message, turnItem.ordinal + 1, now),
+        emitEvent,
+        { discard: true },
+      );
       const forkResolution = nativeForkResolution ?? portableForkResolution;
       if (pendingForkTransfer !== undefined && forkResolution !== null) {
         yield* emitEvent({
@@ -8966,6 +9130,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       occurredAt: now,
       payload: task,
     });
+    yield* Effect.forEach(
+      yield* taskStepEvents(parentThreadId, task, now, command.createdBy === "agent"),
+      emitEvent,
+      { discard: true },
+    );
     yield* emitEvent({
       type: "turn-item.updated",
       threadId: parentThreadId,
@@ -9195,6 +9364,69 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     },
   );
+
+  /** Writes or moves along a Run's steps, which outlive the provider process that listed them. */
+  const dispatchRunStepsUpdate = Effect.fn("orchestrationV2.dispatch.runStepsUpdate")(function* (
+    command: Extract<OrchestrationV2InternalCommand, { readonly type: "run.steps.update" }>,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ) {
+    const refuse = (cause: string) =>
+      new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause,
+      });
+    const itemId = idAllocator.derive.runSignalTurnItem({ runId: command.runId, signal: "steps" });
+    const projection = yield* projectionStore
+      .getThreadRecords(command.threadId, ["runs", "turnItems"], {
+        runIds: [command.runId],
+        turnItemIds: [itemId],
+      })
+      .pipe(mapDispatchError(command));
+    const run = projection.runs[0];
+    if (run === undefined || run.rootNodeId === null || run.status === "rolled_back")
+      return yield* refuse("Steps belong to a reply, and this one is no longer available.");
+
+    const existing = projection.turnItems[0];
+    const own = existing?.type === "todo_list" ? existing : undefined;
+    const now = yield* DateTime.now;
+    // A new list starts clean; only moving steps along reaches back to the last Run's.
+    const earlier =
+      own === undefined && command.change.steps === undefined
+        ? leftOf((yield* keptSteps(command.threadId)).at(-1), now)
+        : undefined;
+    const previous = own ?? earlier?.list;
+    const { subagents } = yield* projectionStore
+      .getThreadRecords(command.threadId, ["subagents"], {})
+      .pipe(mapDispatchError(command));
+    const changed = applyStepsChange(previous, command.change, (task) => {
+      const latest = subagents
+        .filter(({ childThreadId }) => childThreadId === task.threadId)
+        .toSorted(
+          (left, right) =>
+            DateTime.toEpochMillis(left.startedAt ?? left.updatedAt) -
+            DateTime.toEpochMillis(right.startedAt ?? right.updatedAt),
+        )
+        .at(-1);
+      return latest === undefined
+        ? { task, status: "running" }
+        : { task: { ...task, taskId: latest.id }, status: stepStatusOfTask(latest.status) };
+    });
+    if (Result.isFailure(changed)) return yield* refuse(changed.failure);
+
+    const item = {
+      ordinal: existing?.ordinal ?? (yield* nextTurnItemOrdinal(projection)),
+      startedAt: existing?.startedAt ?? now,
+    };
+    yield* Effect.forEach(
+      [
+        ...(earlier?.reopened ?? []),
+        ...stepsEvents(run, withStepDurations(changed.success, previous, now), item, now),
+      ],
+      emit(events, command),
+      { discard: true },
+    );
+  });
 
   /**
    * Records or updates the card for a secret an agent asked the user for. The
@@ -13625,6 +13857,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             occurredAt: now,
             payload: completionPlan.task,
           },
+          ...(yield* taskStepEvents(parentThreadId, updatedTask, now)),
           ...(completionPlan.parentRun === undefined
             ? []
             : [
@@ -15002,6 +15235,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "secret_request.record":
         yield* dispatchSecretRequestRecord(command, events);
+        break;
+      case "run.steps.update":
+        yield* dispatchRunStepsUpdate(command, events);
         break;
       default:
         return yield* dispatchUnsupported(command);

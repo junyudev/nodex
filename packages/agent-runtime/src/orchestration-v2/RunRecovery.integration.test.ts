@@ -2067,6 +2067,66 @@ it.effect.each([false, true])(
     ),
 );
 
+it.effect("a reply that ends finishes its last step, and a wake takes the step up again", () =>
+  withRecovery(({ started, emit, threadId }) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const stepsByRun = orchestrator.getThreadProjection(threadId).pipe(
+        Effect.map(({ turnItems, plans }) => {
+          const lists = turnItems.filter((item) => item.type === "todo_list");
+          for (const { planId, steps } of lists) {
+            const record = plans.find((plan) => plan.id === planId);
+            assert.deepEqual(record?.kind === "todo_list" ? record.steps : null, steps);
+          }
+          return lists.map(({ steps }) => steps.map(({ status }) => status));
+        }),
+      );
+      const first = started[0]!;
+      yield* orchestrator.dispatch({
+        type: "run.steps.update",
+        commandId: CommandId.make("steps"),
+        threadId,
+        runId: first.runId,
+        change: { steps: ["Build", "Merge after CI"], done: [1] },
+      });
+      yield* complete(emit, first);
+      assert.deepEqual(yield* stepsByRun, [["completed", "completed"]]);
+
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("wake"),
+        threadId,
+        messageId: MessageId.make("message:wake"),
+        text: "Wait over: CI",
+        notification: {
+          source: { kind: "wait", condition: "checks" },
+          outcome: "completed",
+          summary: "Wait over: CI",
+        },
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "system",
+        creationSource: "server",
+      });
+      yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+      // The first reply did not finish it after all, so its record says so too.
+      const reopened = [
+        ["completed", "running"],
+        ["completed", "running"],
+      ];
+      assert.deepEqual(yield* stepsByRun, reopened);
+      yield* orchestrator.dispatch({
+        type: "run.interrupt",
+        commandId: CommandId.make("stop"),
+        threadId,
+        runId: started[1]!.runId,
+      });
+      yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+      assert.deepEqual(yield* stepsByRun, reopened);
+    }),
+  ),
+);
+
 it.effect("a delegated-result wake after the person's Run ends is not person-started", () =>
   withRecovery(({ started, emit, threadId }) =>
     Effect.gen(function* () {

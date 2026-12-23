@@ -38,6 +38,8 @@ const decodeNativeExecution = Schema.decodeUnknownEffect(
   }),
 );
 const discovery = new Set(["list_agent_models"]);
+/** What the whole chat says about its work; a child's result goes to the Agent that asked. */
+const ROOT_AGENT_TOOLS = new Set(["report_work", "hand_back_message", "update_steps"]);
 const MAX_MCP_PROFILES = 4096;
 const sameNativeSession = (left: NativeSession | undefined, right: NativeSession | undefined) =>
   left !== undefined &&
@@ -218,10 +220,7 @@ export const make = Effect.fnUntraced(function* (hasRegisteredTool: (name: strin
         return yield* Effect.fail(refuse("This MCP client has no captured execution identity."));
       // Some providers run native children on their parent's authorized connection.
       // The captured call still identifies the actual execution inside that provider.
-      if (
-        exact?.nativeSubagent &&
-        (payload?.params?.name === "report_work" || payload?.params?.name === "hand_back_message")
-      )
+      if (exact?.nativeSubagent && ROOT_AGENT_TOOLS.has(payload?.params?.name ?? ""))
         return yield* Effect.fail(
           refuse(
             "Only the chat's root Agent can do this. Return your result to the Agent that delegated your task.",

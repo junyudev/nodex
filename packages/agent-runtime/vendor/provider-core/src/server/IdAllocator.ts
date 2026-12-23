@@ -156,6 +156,8 @@ export interface IdAllocatorV2Derive {
     readonly runId: RunId;
     readonly signal: string;
   }) => TurnItemId;
+  /** The one list of steps a run keeps through `update_steps`. */
+  readonly runSteps: (input: { readonly runId: RunId }) => PlanId;
   readonly providerThread: (input: {
     readonly driver: ProviderDriverKind;
     readonly nativeThreadId: string;
@@ -305,6 +307,7 @@ export const derive: IdAllocatorV2Derive = {
   userTurnItem: (input) => TurnItemId.make(joinId("turn-item", "message", input.messageId)),
   runSignalTurnItem: (input) =>
     TurnItemId.make(joinId("turn-item", "run", input.runId, "signal", input.signal)),
+  runSteps: (input) => PlanId.make(joinId("plan", "run", input.runId, "steps")),
   providerThread: deriveProviderThread,
   providerTurn: (input) =>
     ProviderTurnId.make(
