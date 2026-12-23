@@ -1,0 +1,1 @@
+Agents can read and edit any Page from a chat that has no Project. `nodex` commands that name a Page, Database or File no longer ask for a Project first, and `nodex tree` shows the top level of your Library when there is none. When a command does need a Project's defaults, it says what to name instead.

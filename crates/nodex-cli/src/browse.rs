@@ -1,8 +1,9 @@
+use crate::content_context::{ContentContext, ProjectSelector};
 use crate::data_source::WindowArgs;
 use crate::deeplink::{NodexDeepLinkKind, page_url, resource_url};
 use crate::error::{CliError, CliErrorCode};
 use crate::runtime::{
-    CommandOutput, resolve_page_selector, selected_project, unwrap_database, unwrap_library,
+    CommandOutput, ContentScope, resolve_content_selector, unwrap_database, unwrap_library,
 };
 use clap::Args;
 use nodex_core_contracts::collection::{CollectionWindowRequest, MAX_COLLECTION_WINDOW_ITEMS};
@@ -13,11 +14,10 @@ use nodex_core_contracts::database::{
 use nodex_core_contracts::library::{LibraryNavigationParent, LibraryRead, LibraryReadValue};
 use nodex_core_protocol::client::CoreClient;
 use serde::Serialize;
-use std::path::Path;
 
 #[derive(Clone, Debug, PartialEq, Args)]
 pub struct BrowseArgs {
-    /// Page selector or Database identity; `database` uses the Project default.
+    /// Page, Database or `library`; `database` means the selected Project's Database.
     pub target: String,
     #[command(flatten)]
     pub window: WindowArgs,
@@ -25,7 +25,7 @@ pub struct BrowseArgs {
 #[derive(Serialize, utoipa::ToSchema)]
 #[serde(tag = "scope", rename_all = "snake_case")]
 pub(crate) enum BrowseOutput {
-    DirectPageChildren {
+    DirectChildren {
         parent: LibraryNavigationParent,
         items: Vec<BrowseChild>,
         next_cursor: Option<String>,
@@ -47,6 +47,31 @@ pub(crate) struct BrowseChild {
     node: nodex_core_contracts::library::LibraryNavigationNode,
     #[serde(skip_serializing_if = "Option::is_none")]
     url: Option<String>,
+}
+
+impl BrowseChild {
+    /// One tree line: kind, title, identity, and whether there is more below.
+    pub fn label(&self) -> String {
+        use nodex_core_contracts::library::LibraryNavigationNode::*;
+        match &self.node {
+            Page {
+                page_id,
+                title,
+                has_children,
+                ..
+            } => format!(
+                "Page {title} @{page_id}{}",
+                if *has_children { " …" } else { "" }
+            ),
+            Database {
+                database_id, title, ..
+            } => format!("Database {title} @{database_id} …"),
+            Canvas {
+                canvas_id, title, ..
+            } => format!("Canvas {title} @{canvas_id}"),
+            View { view_id, title, .. } => format!("View {title} @{view_id}"),
+        }
+    }
 }
 
 impl TryFrom<nodex_core_contracts::library::LibraryNavigationNode> for BrowseChild {
@@ -79,51 +104,24 @@ fn output(value: BrowseOutput) -> Result<CommandOutput, CliError> {
 }
 pub(crate) fn execute(
     client: &CoreClient,
-    explicit_project: Option<&str>,
-    cwd: &Path,
+    projects: &ProjectSelector,
     args: BrowseArgs,
 ) -> Result<CommandOutput, CliError> {
-    let project = selected_project(client, explicit_project, cwd)?;
-    let database_id =
-        match crate::runtime::resolve_content_selector(client, &project, &args.target)? {
-            crate::runtime::ContentScope::Database { database_id } => Some(database_id),
-            crate::runtime::ContentScope::Page { .. } => None,
-        };
-    let Some(database_id) = database_id else {
-        let page_id = resolve_page_selector(client, &project.id, &args.target)?;
-        let result = unwrap_library(client.library_read(
-            Some(&project.id),
-            LibraryRead::Children {
-                parent: LibraryNavigationParent::Page { page_id },
-                cursor: args.window.after,
-                limit: args.window.limit,
-                force_include_target: None,
-            },
-        ))?;
-        let LibraryReadValue::Children {
-            parent,
-            items,
-            next_cursor,
-            has_more,
-            total,
-        } = result.value
-        else {
-            return Err(internal("unexpected child window"));
-        };
-        return output(BrowseOutput::DirectPageChildren {
-            parent,
-            items: items
-                .into_iter()
-                .map(BrowseChild::try_from)
-                .collect::<Result<_, _>>()?,
-            next_cursor,
-            has_more,
-            total,
-        });
+    let context = projects.context(client)?;
+    let database_id = match resolve_content_selector(client, &context, &args.target)? {
+        ContentScope::Database { database_id } => database_id,
+        ContentScope::Page { page_id } => {
+            let parent = LibraryNavigationParent::Page { page_id };
+            return direct_children(client, &context, parent, args.window);
+        }
+        ContentScope::Library => {
+            let parent = LibraryNavigationParent::Library;
+            return direct_children(client, &context, parent, args.window);
+        }
     };
-    let source_id = unique_active_source(client, &project.id, &database_id)?;
+    let source_id = unique_active_source(client, context.project_id(), &database_id)?;
     let snapshot = unwrap_database(client.database_read(
-        Some(&project.id),
+        context.project_id(),
         DatabaseRead::DataSourceQuery {
             data_source_id: source_id.clone(),
             query: DatabaseDataSourceQuery {
@@ -164,16 +162,52 @@ pub(crate) fn execute(
         projection: value.projection,
     })
 }
+fn direct_children(
+    client: &CoreClient,
+    context: &ContentContext,
+    parent: LibraryNavigationParent,
+    window: WindowArgs,
+) -> Result<CommandOutput, CliError> {
+    let result = unwrap_library(client.library_read(
+        context.project_id(),
+        LibraryRead::Children {
+            parent,
+            cursor: window.after,
+            limit: window.limit,
+            force_include_target: None,
+        },
+    ))?;
+    let LibraryReadValue::Children {
+        parent,
+        items,
+        next_cursor,
+        has_more,
+        total,
+    } = result.value
+    else {
+        return Err(internal("unexpected child window"));
+    };
+    output(BrowseOutput::DirectChildren {
+        parent,
+        items: items
+            .into_iter()
+            .map(BrowseChild::try_from)
+            .collect::<Result<_, _>>()?,
+        next_cursor,
+        has_more,
+        total,
+    })
+}
 fn unique_active_source(
     client: &CoreClient,
-    project_id: &str,
+    project_id: Option<&str>,
     database_id: &str,
 ) -> Result<String, CliError> {
     let mut after = None;
     let mut found = None;
     loop {
         let result = unwrap_database(client.database_read(
-            Some(project_id),
+            project_id,
             DatabaseRead::DataSourceWindow {
                 database_id: database_id.to_owned(),
                 window: CollectionWindowRequest {

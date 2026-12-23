@@ -1,16 +1,13 @@
-use std::path::Path;
-
 use nodex_core_contracts::database::{DatabaseRead, DatabaseReadValue, DatabaseViewRecord};
 use nodex_core_contracts::library::{LibraryRead, LibraryReadValue};
 use nodex_core_protocol::client::CoreClient;
 use serde::Serialize;
 
 use crate::cli::OpenResourceArgs;
+use crate::content_context::ProjectSelector;
 use crate::deeplink::{NodexDeepLinkKind, build};
 use crate::error::{CliError, CliErrorCode};
-use crate::runtime::{
-    CommandOutput, resolve_page_selector, selected_project, unwrap_database, unwrap_library,
-};
+use crate::runtime::{CommandOutput, resolve_page_selector, unwrap_database, unwrap_library};
 use crate::view::resolve_view_selector;
 
 const OPEN_RESULT_SCHEMA_VERSION: u32 = 1;
@@ -48,15 +45,14 @@ pub(crate) struct OpenResult {
 
 pub(crate) fn page(
     client: &CoreClient,
-    explicit_project: Option<&str>,
-    cwd: &Path,
+    projects: &ProjectSelector,
     arguments: OpenResourceArgs,
     json_output: bool,
 ) -> Result<CommandOutput, CliError> {
-    let project = selected_project(client, explicit_project, cwd)?;
-    let page_id = resolve_page_selector(client, &project.id, &arguments.resource)?;
+    let context = projects.context(client)?;
+    let page_id = resolve_page_selector(client, context.project_id(), &arguments.resource)?;
     let snapshot = unwrap_library(client.library_read(
-        Some(&project.id),
+        context.project_id(),
         LibraryRead::PageContent {
             page_id: page_id.clone(),
         },
@@ -78,15 +74,14 @@ pub(crate) fn page(
 
 pub(crate) fn view(
     client: &CoreClient,
-    explicit_project: Option<&str>,
-    cwd: &Path,
+    projects: &ProjectSelector,
     arguments: OpenResourceArgs,
     json_output: bool,
 ) -> Result<CommandOutput, CliError> {
-    let project = selected_project(client, explicit_project, cwd)?;
-    let view_id = resolve_view_selector(client, &project, &arguments.resource)?;
+    let context = projects.context(client)?;
+    let view_id = resolve_view_selector(client, &context, &arguments.resource)?;
     let snapshot = unwrap_database(client.database_read(
-        Some(&project.id),
+        context.project_id(),
         DatabaseRead::View {
             view_id: view_id.clone(),
         },

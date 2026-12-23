@@ -45,12 +45,14 @@ Read `sql schema` only when the model is unfamiliar, then describe the needed
 relation. `pages` includes all authorized active Pages; Property queries bind a
 Source explicitly. Bound SQL Property columns use the Source’s current display names.
 
-Use `nodex context` when the current context is unknown. The working directory
-can select a Project; `--project` is needed only to choose or disambiguate one.
-Use known task context before asking the user. A Page belongs to the Library;
-its ID does not select an access Project. Preserve the host's Profile even after
-changing directories. If access is denied, report the limitation in that
-context rather than selecting another Project to bypass it.
+Pages, Databases and Files belong to the Library. A command that names them works
+in every chat, with or without a Project, so read and edit a known Page directly.
+A Project only supplies what a command leaves out, such as the Database that
+`database` or an omitted `rg` scope means. `PROJECT_REQUIRED` says what to name
+instead; do that, and pass `--project` only when the task is about that Project.
+Never borrow an unrelated Project to make a command run. `nodex context` shows the
+current Profile, Project and default scope. Preserve the host's Profile even after
+changing directories. If access is denied, report the limitation.
 
 ## Inspect external Sources
 

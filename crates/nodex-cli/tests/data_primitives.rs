@@ -2504,6 +2504,204 @@ fn profile_sql_and_schema_work_without_project_routing_from_an_unrelated_directo
     assert_eq!(stale_identity["error"]["code"], "PROFILE_MISMATCH");
 }
 
+/// Pages, Databases and Files belong to the Library. Outside every Project, a command that names
+/// its resources runs, and one that needs a default Database says so instead of failing to find
+/// a Project nobody asked for.
+#[test]
+fn content_commands_act_on_named_resources_without_a_project() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let directory = nodex_platform::test_support::tempdir().unwrap();
+    let home = directory.path().join("profile");
+    let cwd = directory.path().join("unrelated");
+    let notes = cwd.join("notes");
+    for path in [&home, &cwd, &notes] {
+        nodex_platform::private_fs::create_dir(path).unwrap();
+    }
+    nodex_platform::private_fs::write(cwd.join("brief.txt"), b"Brief").unwrap();
+    nodex_platform::private_fs::write(notes.join("Imported.md"), b"Imported text\n").unwrap();
+    let core_binary = Path::new(env!("CARGO_BIN_EXE_nodex"))
+        .with_file_name(nodex_platform::process::executable_name("nodex-core"));
+    let client = connect_or_launch(&home, "library-context", Some(&core_binary)).unwrap();
+    let _guard = CoreGuard(client.handshake.generation.pid);
+    seed(&client, &home);
+    let invoke = |args: &[&str], stdin: &str| {
+        let mut process = cli_command()
+            .arg("--json")
+            .args(args)
+            .env("NODEX_HOME", &home)
+            .current_dir(&cwd)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = process.stdin.take().unwrap();
+        input.write_all(stdin.as_bytes()).unwrap();
+        drop(input);
+        let output = process.wait_with_output().unwrap();
+        let encoded = if output.status.success() {
+            &output.stdout
+        } else {
+            &output.stderr
+        };
+        serde_json::from_slice::<Value>(encoded)
+            .unwrap_or_else(|_| panic!("{args:?}: {}", String::from_utf8_lossy(&output.stderr)))
+    };
+    let works = |args: &[&str], stdin: &str| {
+        let envelope = invoke(args, stdin);
+        assert_eq!(envelope["ok"], true, "{args:?}: {envelope}");
+        validate_result(args, &envelope["result"]);
+        envelope["result"].clone()
+    };
+
+    let context = works(&["context"], "");
+    assert_eq!(context["project"], Value::Null);
+    assert_eq!(context["scope"]["kind"], "library");
+    assert_eq!(context["scope"]["id"], context["profile"]["library_id"]);
+
+    // One Page lives directly in the Library and one in a Project's Database.
+    works(&["page", "insert", PAGE_B, "--at", "end"], "First line.\n");
+    assert_eq!(works(&["read", PAGE_B], "")["content"], "First line.\n");
+    let page = PAGE_A;
+    works(&["page", "insert", page, "--at", "end"], "First line.\n");
+    works(
+        &["patch"],
+        &format!(
+            "*** Begin Patch\n*** Update Page: {page}\n@@\n-First line.\n+Patched line.\n*** End Patch\n"
+        ),
+    );
+    let read = works(&["read", page], "");
+    assert_eq!(read["content"], "Patched line.\n");
+    let validator = |name: &str| read["validators"][name].as_str().unwrap().to_owned();
+    works(
+        &[
+            "page",
+            "replace",
+            page,
+            "--if-match",
+            &validator("body_etag"),
+        ],
+        "Replaced line.\n",
+    );
+    works(
+        &[
+            "page",
+            "rename",
+            page,
+            "Renamed",
+            "--if-match",
+            &validator("title_etag"),
+        ],
+        "",
+    );
+    let block = works(
+        &["block", "insert", page, "--at", "end", "--block-json", "-"],
+        r#"{"local_id":"note","block_type":"paragraph","props":{},"content":{"kind":"value","value":[{"type":"text","text":"Block.","styles":{}}]},"children":[]}"#,
+    );
+    let block_id = block["affected"]["created_block_ids"][0].as_str().unwrap();
+    works(
+        &[
+            "block",
+            "delete",
+            page,
+            "--block",
+            block_id,
+            "--if-match",
+            block["etags"]["blocks"][block_id]["delete"]
+                .as_str()
+                .unwrap(),
+        ],
+        "",
+    );
+    works(
+        &[
+            "page",
+            "file",
+            "put",
+            page,
+            "--path",
+            "brief.txt",
+            "--from",
+            "brief.txt",
+            "--if-manifest",
+            "0",
+        ],
+        "",
+    );
+    works(&["page", "file", "list", page], "");
+    works(&["page", "show", page], "");
+    works(&["history", page], "");
+    works(&["ls", page], "");
+    works(&["tree", page], "");
+    works(&["open", "page", page, "--print"], "");
+    works(&["page", "duplicate", page, "--to", "library"], "");
+
+    let draft = cwd.join(format!("draft-{page}"));
+    let draft = draft.to_str().unwrap();
+    works(&["draft", "create", page, "--output", draft], "");
+    nodex_platform::private_fs::write(Path::new(draft).join("work/body.md"), "Drafted line.\n")
+        .unwrap();
+    let foreign = invoke(&["--project", PROJECT, "draft", "apply", draft], "");
+    assert_eq!(foreign["error"]["code"], "DRAFT_CONFLICT", "{foreign}");
+    works(&["draft", "apply", draft], "");
+    assert_eq!(works(&["read", page], "")["content"], "Drafted line.\n");
+
+    let created = works(
+        &["page", "create", "--title", "Loose", "--parent", "library"],
+        "",
+    );
+    let created = created["page_id"].as_str().unwrap();
+    works(&["read", "Loose"], "");
+    works(
+        &["page", "create-batch"],
+        &format!(
+            r#"{{"destination":{{"kind":"page","page_id":"{created}"}},"pages":[{{"title_markdown":"Child","markdown":""}}]}}"#
+        ),
+    );
+    works(
+        &["page", "move", created, "--to", &format!("page:{PAGE_B}")],
+        "",
+    );
+    let prepared = works(&["page", "prepare", created, "--operation", "delete"], "");
+    let etag = prepared["validators"]["page_etag"].as_str().unwrap();
+    works(&["page", "delete", created, "--if-match", etag], "");
+    works(&["file", "import", "--from", "brief.txt"], "");
+    works(&["inbox", "send", "Look at this later"], "");
+
+    let top_level = works(&["tree"], "");
+    assert_eq!(top_level["kind"], "library");
+    let listed = works(&["ls", "library"], "");
+    assert_eq!(top_level["children"], listed["items"]);
+    assert!(
+        listed["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|child| child["page_id"] == PAGE_B)
+    );
+
+    for args in [
+        vec!["rg", "line"],
+        vec!["rg", "line", "database"],
+        vec!["tree", "database"],
+        vec!["ls", "database"],
+        vec!["open", "view", "Board", "--print"],
+        vec!["page", "create", "--title", "New", "--parent", "database"],
+        vec!["page", "move", PAGE_B, "--to", "database"],
+    ] {
+        let refused = invoke(&args, "");
+        assert_eq!(
+            refused["error"]["code"], "PROJECT_REQUIRED",
+            "{args:?}: {refused}"
+        );
+    }
+    let named = invoke(&["--project", "missing", "read", PAGE_B], "");
+    assert_eq!(named["error"]["code"], "PROJECT_NOT_FOUND");
+    // Last, because it goes on adding Pages after the command returns.
+    works(&["import", "start", "notes", "--to", PAGE_B], "");
+}
+
 #[test]
 fn explicit_body_replacement_accepts_large_unrelated_markdown() {
     let directory = nodex_platform::test_support::tempdir().unwrap();

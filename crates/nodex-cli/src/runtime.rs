@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::env;
 use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -19,7 +19,7 @@ use nodex_core_contracts::library::{
     LibraryResourceLocation, LibraryRouteTarget, LibrarySearchSnapshotScope,
 };
 use nodex_core_contracts::workspace::{
-    ProjectLifecycle, ProjectWorkspaceProject, ProjectWorkspaceRead, ProjectWorkspaceReadValue,
+    ProjectWorkspaceProject, ProjectWorkspaceRead, ProjectWorkspaceReadValue,
 };
 use nodex_core_contracts::{
     ApplyResponse, CoreError, CoreErrorCode, ModuleApplyRequest, StoreEpoch,
@@ -43,12 +43,14 @@ use nodex_core_protocol::{
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use crate::browse::BrowseChild;
 use crate::cli::{
     BackupCommand, BlockArgs, BlockCommand, Cli, Command, DraftArgs, DraftCommand, HistoryArgs,
     InboxArgs, InboxCommand, OpenArgs, OpenCommand, PageArgs, PageCommand, PagePrepareArgs,
     PrepareOperation, ProfileArgs, ProfileCloneArgs, ProfileCommand, ReadArgs, RgArgs, SedArgs,
     ServiceArgs,
 };
+use crate::content_context::{ContentContext, ProjectSelector};
 use crate::deeplink::{LinkedPage, page_url};
 use crate::error::{CliError, CliErrorCode};
 
@@ -369,13 +371,10 @@ pub(crate) fn execute_with_presentation(
         .map_err(map_client_error)
     }?;
     validate_expected_profile(cli.expect_profile.as_deref(), &client, &home)?;
-    let project_source = if cli.project.is_some() {
-        "flag"
-    } else if let Some(project) = client.agent_project_id.clone() {
-        cli.project = Some(project);
-        "host_binding"
-    } else {
-        "default"
+    let projects = match cli.project.take() {
+        Some(selector) => ProjectSelector::Flag(selector),
+        None if client.is_scoped_agent() => ProjectSelector::Chat(client.agent_project_id.clone()),
+        None => ProjectSelector::WorkingDirectory(cwd.clone()),
     };
     let profile_source = if scoped_agent {
         "host_binding"
@@ -390,190 +389,134 @@ pub(crate) fn execute_with_presentation(
     match cli.command {
         Command::Serve(_) => unreachable!("serve is handled before connecting to Core"),
         Command::Automations(args) => crate::automations::execute(&client, args),
-        Command::Work(args) => crate::work::execute(&client, args, cli.project.as_deref(), &cwd),
+        Command::Work(args) => crate::work::execute(&client, args),
         Command::Members(args) => crate::members::execute(&client, args),
         Command::Sources(args) => crate::sources::execute(&client, args),
         Command::Space(args) => crate::space::execute(&client, args),
-        Command::Sql(args) => crate::sql::execute(
-            &client,
-            cli.project.as_deref(),
-            cli.database.as_deref(),
-            &cwd,
-            args,
-        ),
+        Command::Sql(args) => {
+            crate::sql::execute(&client, &projects, cli.database.as_deref(), args)
+        }
         Command::Page(PageArgs {
             command: PageCommand::CreateBatch(arguments),
-        }) => crate::page_batch::execute(&client, cli.project.as_deref(), &cwd, arguments),
-        Command::Search(arguments) => {
-            crate::search::execute(&client, cli.project.as_deref(), &cwd, arguments)
+        }) => crate::page_batch::execute(&client, &projects, arguments),
+        Command::Search(arguments) => crate::search::execute(&client, &projects, arguments),
+        Command::Ls(arguments) => crate::browse::execute(&client, &projects, arguments),
+        Command::DataSource(arguments) => {
+            crate::data_source::execute(&client, &projects, cli.database.as_deref(), arguments)
         }
-        Command::Ls(arguments) => {
-            crate::browse::execute(&client, cli.project.as_deref(), &cwd, arguments)
-        }
-        Command::DataSource(arguments) => crate::data_source::execute(
-            &client,
-            cli.project.as_deref(),
-            cli.database.as_deref(),
-            &cwd,
-            arguments,
-        ),
         Command::Page(PageArgs {
             command: PageCommand::Properties(arguments),
-        }) => crate::page_properties::execute(&client, cli.project.as_deref(), &cwd, arguments),
+        }) => crate::page_properties::execute(&client, &projects, arguments),
         Command::Context => context(
             &client,
-            cli.project.as_deref(),
+            &projects,
             cli.database.as_deref(),
             cli.page.as_deref(),
             &home,
-            &cwd,
-            (profile_source, project_source),
+            profile_source,
         ),
         Command::Page(PageArgs {
             command: PageCommand::Prepare(arguments),
-        }) => prepare_page(&client, cli.project.as_deref(), &cwd, arguments),
+        }) => prepare_page(&client, &projects, arguments),
         Command::Page(PageArgs {
             command: PageCommand::Show(arguments),
         }) => show_page(
             &client,
-            cli.project.as_deref(),
-            &cwd,
+            &projects,
             &arguments.page,
             presentation.json_result,
         ),
-        Command::Read(arguments) => read_page(
-            &client,
-            cli.project.as_deref(),
-            &cwd,
-            arguments,
-            presentation.json_result,
-        ),
-        Command::Sed(arguments) => sed_page(
-            &client,
-            cli.project.as_deref(),
-            &cwd,
-            arguments,
-            presentation.json_result,
-        ),
+        Command::Read(arguments) => {
+            read_page(&client, &projects, arguments, presentation.json_result)
+        }
+        Command::Sed(arguments) => {
+            sed_page(&client, &projects, arguments, presentation.json_result)
+        }
         Command::Rg(arguments) => rg_pages(
             &client,
-            cli.project.as_deref(),
+            &projects,
             cli.database.as_deref(),
             cli.page.as_deref(),
-            &cwd,
             arguments,
         ),
-        Command::History(arguments) => history(&client, cli.project.as_deref(), &cwd, arguments),
+        Command::History(arguments) => history(&client, &projects, arguments),
         Command::Inbox(InboxArgs {
             command: InboxCommand::Send(arguments),
-        }) => crate::inbox::send(&client, cli.project.as_deref(), &cwd, arguments),
+        }) => crate::inbox::send(&client, &projects, arguments),
         Command::Inbox(InboxArgs {
             command: InboxCommand::List(arguments),
-        }) => crate::inbox::list(
-            &client,
-            cli.project.as_deref().filter(|_| project_source == "flag"),
-            &cwd,
-            arguments,
-        ),
+        }) => crate::inbox::list(&client, &projects, arguments),
         Command::Inbox(InboxArgs {
             command: InboxCommand::Decide(arguments),
         }) => crate::inbox::decide(&client, *arguments),
         Command::Patch(arguments) => {
-            crate::page_mutation::patch_page(&client, cli.project.as_deref(), &cwd, arguments)
+            crate::page_mutation::patch_page(&client, &projects, arguments)
         }
         Command::Open(OpenArgs {
             command: OpenCommand::Page(arguments),
-        }) => crate::open::page(
-            &client,
-            cli.project.as_deref(),
-            &cwd,
-            arguments,
-            presentation.json_result,
-        ),
+        }) => crate::open::page(&client, &projects, arguments, presentation.json_result),
         Command::Open(OpenArgs {
             command: OpenCommand::View(arguments),
-        }) => crate::open::view(
-            &client,
-            cli.project.as_deref(),
-            &cwd,
-            arguments,
-            presentation.json_result,
-        ),
+        }) => crate::open::view(&client, &projects, arguments, presentation.json_result),
         Command::Page(PageArgs {
             command: PageCommand::Accept(arguments),
-        }) => crate::page_lifecycle::accept_page(&client, cli.project.as_deref(), &cwd, arguments),
+        }) => crate::page_lifecycle::accept_page(&client, &projects, arguments),
         Command::Page(PageArgs {
             command: PageCommand::Create(arguments),
-        }) => crate::page_lifecycle::create_page(&client, cli.project.as_deref(), &cwd, arguments),
+        }) => crate::page_lifecycle::create_page(&client, &projects, arguments),
         Command::Page(PageArgs {
             command: PageCommand::Move(arguments),
-        }) => crate::page_lifecycle::move_page(&client, cli.project.as_deref(), &cwd, arguments),
+        }) => crate::page_lifecycle::move_page(&client, &projects, arguments),
         Command::Page(PageArgs {
             command: PageCommand::Duplicate(arguments),
-        }) => {
-            crate::page_lifecycle::duplicate_page(&client, cli.project.as_deref(), &cwd, arguments)
-        }
+        }) => crate::page_lifecycle::duplicate_page(&client, &projects, arguments),
         Command::Page(PageArgs {
             command: PageCommand::Delete(arguments),
-        }) => crate::page_lifecycle::delete_page(&client, cli.project.as_deref(), &cwd, arguments),
+        }) => crate::page_lifecycle::delete_page(&client, &projects, arguments),
         Command::Page(PageArgs {
             command: PageCommand::File(arguments),
         }) => crate::page_files::execute(
             &client,
-            cli.project.as_deref(),
-            &cwd,
+            &projects,
             arguments.command,
             presentation.json_result,
         ),
-        Command::Import(arguments) => crate::import::execute(
-            &client,
-            cli.project.as_deref(),
-            &cwd,
-            arguments.command,
-            presentation.json_result,
-        ),
+        Command::Import(arguments) => {
+            crate::import::execute(&client, &cwd, arguments.command, presentation.json_result)
+        }
         Command::File(arguments) => crate::files::execute(
             &client,
-            cli.project.as_deref(),
-            &cwd,
+            &projects,
             arguments.command,
             presentation.json_result,
         ),
         Command::Page(PageArgs {
             command: PageCommand::Insert(arguments),
-        }) => crate::page_mutation::insert_page_content(
-            &client,
-            cli.project.as_deref(),
-            &cwd,
-            arguments,
-        ),
+        }) => crate::page_mutation::insert_page_content(&client, &projects, arguments),
         Command::Page(PageArgs {
             command: PageCommand::Replace(arguments),
-        }) => crate::page_mutation::replace_page(&client, cli.project.as_deref(), &cwd, arguments),
+        }) => crate::page_mutation::replace_page(&client, &projects, arguments),
         Command::Page(PageArgs {
             command: PageCommand::Rename(arguments),
-        }) => {
-            crate::page_mutation::set_page_title(&client, cli.project.as_deref(), &cwd, arguments)
-        }
+        }) => crate::page_mutation::set_page_title(&client, &projects, arguments),
         Command::Block(BlockArgs {
             command: BlockCommand::Insert(arguments),
-        }) => crate::page_mutation::insert_block(&client, cli.project.as_deref(), &cwd, arguments),
+        }) => crate::page_mutation::insert_block(&client, &projects, arguments),
         Command::Block(BlockArgs {
             command: BlockCommand::Update(arguments),
-        }) => crate::page_mutation::update_block(&client, cli.project.as_deref(), &cwd, arguments),
+        }) => crate::page_mutation::update_block(&client, &projects, arguments),
         Command::Block(BlockArgs {
             command: BlockCommand::Move(arguments),
-        }) => crate::page_mutation::move_block(&client, cli.project.as_deref(), &cwd, arguments),
+        }) => crate::page_mutation::move_block(&client, &projects, arguments),
         Command::Block(BlockArgs {
             command: BlockCommand::Delete(arguments),
-        }) => crate::page_mutation::delete_block(&client, cli.project.as_deref(), &cwd, arguments),
+        }) => crate::page_mutation::delete_block(&client, &projects, arguments),
         Command::Tree { scope } => tree(
             &client,
-            cli.project.as_deref(),
+            &projects,
             cli.database.as_deref(),
             cli.page.as_deref(),
             scope.as_deref(),
-            &cwd,
             presentation.json_result,
         ),
         Command::Backup(backup) => match backup.command {
@@ -589,10 +532,10 @@ pub(crate) fn execute_with_presentation(
         ),
         Command::Draft(DraftArgs {
             command: DraftCommand::Create { page, output },
-        }) => crate::draft::create(&client, cli.project.as_deref(), &cwd, &page, &output),
+        }) => crate::draft::create(&client, &projects, &page, &output),
         Command::Draft(DraftArgs {
             command: DraftCommand::Apply { directory },
-        }) => crate::draft::apply(&client, cli.project.as_deref(), &cwd, &directory),
+        }) => crate::draft::apply(&client, &projects, &directory),
         _ => Err(CliError::new(
             CliErrorCode::InvalidInput,
             "this native CLI command is parsed but not implemented yet",
@@ -688,10 +631,9 @@ fn reject_skill_scope_flags(cli: &Cli) -> Result<(), CliError> {
 
 fn rg_pages(
     client: &CoreClient,
-    explicit_project: Option<&str>,
+    projects: &ProjectSelector,
     explicit_database: Option<&str>,
     explicit_page: Option<&str>,
-    cwd: &Path,
     arguments: RgArgs,
 ) -> Result<CommandOutput, CliError> {
     let invocation = crate::ripgrep::parse(arguments.arguments)?;
@@ -707,24 +649,24 @@ fn rg_pages(
             "--database and --page select different rg scope kinds",
         ));
     }
-    let project = selected_project(client, explicit_project, cwd)?;
+    let context = projects.context(client)?;
     let scope = if let Some(selector) = invocation.scope.as_deref() {
-        resolve_search_scope(client, &project, selector)?
+        resolve_search_scope(client, &context, selector)?
     } else if let Some(selector) = explicit_page {
         LibrarySearchSnapshotScope::Page {
-            page_id: resolve_page_scope(client, &project.id, selector)?,
+            page_id: resolve_page_scope(client, context.project_id(), selector)?,
         }
     } else if let Some(selector) = explicit_database {
         LibrarySearchSnapshotScope::Database {
-            database_id: resolve_database_selector(client, &project, selector)?,
+            database_id: resolve_database_selector(client, &context, selector)?,
         }
     } else {
         LibrarySearchSnapshotScope::Database {
-            database_id: project.database_id.clone(),
+            database_id: context.default_database(NAME_AN_RG_SCOPE)?.to_owned(),
         }
     };
     let snapshot = unwrap_library(client.library_read(
-        Some(&project.id),
+        context.project_id(),
         LibraryRead::AcquireSearchSnapshot {
             scope,
             strict_materialization: true,
@@ -736,7 +678,7 @@ fn rg_pages(
 
     let searched = crate::ripgrep::run(&lease, &invocation);
     let released = unwrap_library(client.library_read(
-        Some(&project.id),
+        context.project_id(),
         LibraryRead::ReleaseSearchSnapshot {
             lease_id: lease.lease_id.clone(),
         },
@@ -762,16 +704,16 @@ fn rg_pages(
     }
 }
 
+const NAME_AN_RG_SCOPE: &str = "Name a Page, Database or Data Source to search, pass --project, or use nodex search to find Pages across the Library.";
+
 fn resolve_search_scope(
     client: &CoreClient,
-    project: &ProjectWorkspaceProject,
+    context: &ContentContext,
     selector: &str,
 ) -> Result<LibrarySearchSnapshotScope, CliError> {
-    if selector == "database"
-        || selector.strip_prefix('@').unwrap_or(selector) == project.database_id
-    {
+    if selector == "database" {
         return Ok(LibrarySearchSnapshotScope::Database {
-            database_id: project.database_id.clone(),
+            database_id: context.default_database(NAME_AN_RG_SCOPE)?.to_owned(),
         });
     }
     if let Some(data_source_id) = selector.strip_prefix("data_source:") {
@@ -781,7 +723,7 @@ fn resolve_search_scope(
     }
     let identity = selector.strip_prefix('@').unwrap_or(selector);
     let page = unwrap_library(client.library_read(
-        Some(&project.id),
+        context.project_id(),
         LibraryRead::PageLifecyclePreflight {
             page_id: identity.to_owned(),
         },
@@ -796,7 +738,7 @@ fn resolve_search_scope(
     }
     let database = client
         .database_read(
-            Some(&project.id),
+            context.project_id(),
             DatabaseRead::Database {
                 target: DatabaseIdentityTarget::Database {
                     database_id: identity.to_owned(),
@@ -818,7 +760,7 @@ fn resolve_search_scope(
     }
     let source = client
         .database_read(
-            Some(&project.id),
+            context.project_id(),
             DatabaseRead::DataSource {
                 data_source_id: identity.to_owned(),
             },
@@ -836,11 +778,15 @@ fn resolve_search_scope(
             })
         }
         ResponseEnvelope::Error(error) if error.code == CoreErrorCode::NotFound => {
-            match resolve_content_selector(client, project, selector)? {
+            match resolve_content_selector(client, context, selector)? {
                 ContentScope::Database { database_id } => {
                     Ok(LibrarySearchSnapshotScope::Database { database_id })
                 }
                 ContentScope::Page { page_id } => Ok(LibrarySearchSnapshotScope::Page { page_id }),
+                ContentScope::Library => Err(CliError::new(
+                    CliErrorCode::RgArgumentUnsupported,
+                    format!("rg cannot search the whole Library. {NAME_AN_RG_SCOPE}"),
+                )),
             }
         }
         ResponseEnvelope::Error(error) => Err(map_core_error(error)),
@@ -860,30 +806,34 @@ fn stable_scope_id(value: &str, label: &str) -> Result<String, CliError> {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum ContentScope {
+    Library,
     Database { database_id: String },
     Page { page_id: String },
 }
 
 pub(crate) fn resolve_content_selector(
     client: &CoreClient,
-    project: &ProjectWorkspaceProject,
+    context: &ContentContext,
     selector: &str,
 ) -> Result<ContentScope, CliError> {
+    if selector == "library" {
+        return Ok(ContentScope::Library);
+    }
     if selector.starts_with('@') || looks_like_uuid(selector) {
-        match resolve_page_scope(client, &project.id, selector) {
+        match resolve_page_scope(client, context.project_id(), selector) {
             Ok(page_id) => return Ok(ContentScope::Page { page_id }),
             Err(error) if error.code == CliErrorCode::ScopeNotFound => {}
             Err(error) => return Err(error),
         }
-        return resolve_database_selector(client, project, selector)
+        return resolve_database_selector(client, context, selector)
             .map(|database_id| ContentScope::Database { database_id });
     }
     if selector.contains('/') {
-        return resolve_page_selector(client, &project.id, selector)
+        return resolve_page_selector(client, context.project_id(), selector)
             .map(|page_id| ContentScope::Page { page_id });
     }
-    let database = resolve_database_selector(client, project, selector);
-    let page = resolve_page_scope(client, &project.id, selector);
+    let database = resolve_database_selector(client, context, selector);
+    let page = resolve_page_scope(client, context.project_id(), selector);
     match (database, page) {
         (Ok(database_id), Err(error)) if error.code == CliErrorCode::ScopeNotFound => {
             Ok(ContentScope::Database { database_id })
@@ -912,13 +862,15 @@ pub(crate) fn resolve_content_selector(
 
 fn resolve_database_selector(
     client: &CoreClient,
-    project: &ProjectWorkspaceProject,
+    context: &ContentContext,
     selector: &str,
 ) -> Result<String, CliError> {
     if selector == "database" {
-        return Ok(project.database_id.clone());
+        return context
+            .default_database("Pass a Database ID or unique name, or --project.")
+            .map(str::to_owned);
     }
-    crate::data_source::resolve_database(client, Some(project), Some(selector))
+    crate::data_source::resolve_database(client, context.project_id(), selector)
 }
 
 pub(crate) fn looks_like_uuid(value: &str) -> bool {
@@ -931,12 +883,12 @@ pub(crate) fn looks_like_uuid(value: &str) -> bool {
 
 fn resolve_page_scope(
     client: &CoreClient,
-    project_id: &str,
+    project_id: Option<&str>,
     selector: &str,
 ) -> Result<String, CliError> {
     let page_id = resolve_page_selector(client, project_id, selector)?;
     let snapshot = unwrap_library(client.library_read(
-        Some(project_id),
+        project_id,
         LibraryRead::PageLifecyclePreflight {
             page_id: page_id.clone(),
         },
@@ -955,20 +907,19 @@ fn resolve_page_scope(
 
 fn read_page(
     client: &CoreClient,
-    explicit_project: Option<&str>,
-    cwd: &Path,
+    projects: &ProjectSelector,
     arguments: ReadArgs,
     json_output: bool,
 ) -> Result<CommandOutput, CliError> {
-    let project = selected_project(client, explicit_project, cwd)?;
-    let page_id = resolve_page_selector(client, &project.id, &arguments.page)?;
+    let context = projects.context(client)?;
+    let page_id = resolve_page_selector(client, context.project_id(), &arguments.page)?;
     let file_kind = if arguments.meta {
         LibraryPageProjectionFileKind::MetaYaml
     } else {
         LibraryPageProjectionFileKind::BodyMarkdown
     };
     let snapshot = unwrap_library(client.library_read(
-        Some(&project.id),
+        context.project_id(),
         LibraryRead::PageProjectionFile {
             page_id,
             file_kind,
@@ -996,15 +947,14 @@ pub(crate) struct PageShowResult {
 }
 fn show_page(
     client: &CoreClient,
-    explicit_project: Option<&str>,
-    cwd: &Path,
+    projects: &ProjectSelector,
     selector: &str,
     json_output: bool,
 ) -> Result<CommandOutput, CliError> {
-    let project = selected_project(client, explicit_project, cwd)?;
-    let page_id = resolve_page_selector(client, &project.id, selector)?;
+    let context = projects.context(client)?;
+    let page_id = resolve_page_selector(client, context.project_id(), selector)?;
     let snapshot = unwrap_library(client.library_read(
-        Some(&project.id),
+        context.project_id(),
         LibraryRead::PageProjectionFile {
             page_id: page_id.clone(),
             file_kind: LibraryPageProjectionFileKind::MetaYaml,
@@ -1015,7 +965,7 @@ fn show_page(
         return Err(internal("Core returned the wrong Page metadata"));
     };
     let snapshot = unwrap_workspace(client.workspace_read(
-        Some(&project.id),
+        context.project_id(),
         ProjectWorkspaceRead::PageTurn {
             page_id: page_id.clone(),
         },
@@ -1027,7 +977,7 @@ fn show_page(
     let mut after = None;
     loop {
         let snapshot = unwrap_workspace(client.workspace_read(
-            Some(&project.id),
+            context.project_id(),
             ProjectWorkspaceRead::Sources {
                 read: nodex_core_contracts::sources::SourceRead::PageFollows {
                     page_id: page_id.clone(),
@@ -1050,7 +1000,7 @@ fn show_page(
         }
     }
     let snapshot = unwrap_workspace(client.workspace_read(
-        Some(&project.id),
+        context.project_id(),
         ProjectWorkspaceRead::Sources {
             read: nodex_core_contracts::sources::SourceRead::Deliveries {
                 page_id: Some(page_id),
@@ -1091,8 +1041,7 @@ fn show_page(
 
 fn prepare_page(
     client: &CoreClient,
-    project: Option<&str>,
-    cwd: &Path,
+    projects: &ProjectSelector,
     arguments: PagePrepareArgs,
 ) -> Result<CommandOutput, CliError> {
     if (arguments.view.is_some() || arguments.to.is_some())
@@ -1103,14 +1052,14 @@ fn prepare_page(
             "--view and --to are only valid with --operation move",
         ));
     }
-    let project = selected_project(client, project, cwd)?;
-    let page_id = resolve_page_selector(client, &project.id, &arguments.page)?;
+    let context = projects.context(client)?;
+    let page_id = resolve_page_selector(client, context.project_id(), &arguments.page)?;
     let operation = match arguments.operation {
         PrepareOperation::Delete => LibraryPageOperation::Delete,
         PrepareOperation::Move if let Some(to) = &arguments.to => LibraryPageOperation::MoveTo {
             destination: crate::page_lifecycle::resolve_page_destination(
                 client,
-                &project,
+                &context,
                 to,
                 None,
                 &crate::cli::DataSourcePlacementArgs {
@@ -1129,7 +1078,7 @@ fn prepare_page(
         },
     };
     let snapshot = unwrap_library(client.library_read(
-        Some(&project.id),
+        context.project_id(),
         LibraryRead::PreparePageOperation { page_id, operation },
     ))?;
     let LibraryReadValue::PageOperationPreparation { value } = snapshot.value else {
@@ -1142,16 +1091,15 @@ fn prepare_page(
 
 fn sed_page(
     client: &CoreClient,
-    explicit_project: Option<&str>,
-    cwd: &Path,
+    projects: &ProjectSelector,
     arguments: SedArgs,
     json_output: bool,
 ) -> Result<CommandOutput, CliError> {
     let range = crate::sed::parse_program(&arguments.program)?;
-    let project = selected_project(client, explicit_project, cwd)?;
-    let page_id = resolve_page_selector(client, &project.id, &arguments.page)?;
+    let context = projects.context(client)?;
+    let page_id = resolve_page_selector(client, context.project_id(), &arguments.page)?;
     let snapshot = unwrap_library(client.library_read(
-        Some(&project.id),
+        context.project_id(),
         LibraryRead::PageProjectionFile {
             page_id,
             file_kind: LibraryPageProjectionFileKind::BodyMarkdown,
@@ -1181,12 +1129,11 @@ fn sed_page(
 
 fn history(
     client: &CoreClient,
-    explicit_project: Option<&str>,
-    cwd: &Path,
+    projects: &ProjectSelector,
     arguments: HistoryArgs,
 ) -> Result<CommandOutput, CliError> {
-    let project = selected_project(client, explicit_project, cwd)?;
-    let page_id = resolve_page_selector(client, &project.id, &arguments.page)?;
+    let context = projects.context(client)?;
+    let page_id = resolve_page_selector(client, context.project_id(), &arguments.page)?;
     let before = arguments
         .before
         .as_deref()
@@ -1200,7 +1147,7 @@ fn history(
         })
         .transpose()?;
     let snapshot = unwrap_library(client.library_read(
-        Some(&project.id),
+        context.project_id(),
         LibraryRead::PageHistory {
             page_id,
             before,
@@ -1217,14 +1164,13 @@ fn history(
 
 fn tree(
     client: &CoreClient,
-    explicit_project: Option<&str>,
+    projects: &ProjectSelector,
     explicit_database: Option<&str>,
     explicit_page: Option<&str>,
     positional_scope: Option<&str>,
-    cwd: &Path,
     json_output: bool,
 ) -> Result<CommandOutput, CliError> {
-    let project = selected_project(client, explicit_project, cwd)?;
+    let context = projects.context(client)?;
     let selection_count = [
         explicit_database.is_some(),
         explicit_page.is_some(),
@@ -1240,28 +1186,36 @@ fn tree(
         ));
     }
     let scope = if let Some(selector) = positional_scope {
-        resolve_content_selector(client, &project, selector)?
+        resolve_content_selector(client, &context, selector)?
     } else if let Some(selector) = explicit_database {
         ContentScope::Database {
-            database_id: resolve_database_selector(client, &project, selector)?,
+            database_id: resolve_database_selector(client, &context, selector)?,
         }
     } else if let Some(selector) = explicit_page {
         ContentScope::Page {
-            page_id: resolve_page_scope(client, &project.id, selector)?,
+            page_id: resolve_page_scope(client, context.project_id(), selector)?,
         }
     } else {
-        ContentScope::Database {
-            database_id: project.database_id.clone(),
+        match context.default_scope()? {
+            Some(database_id) => ContentScope::Database {
+                database_id: database_id.to_owned(),
+            },
+            None => ContentScope::Library,
         }
     };
     let mut budget = TreeBudget::default();
     let root = match scope {
+        ContentScope::Library => TreeRoot::Library {
+            library_id: client.handshake.library_id.clone(),
+            children: library_children(client, context.project_id(), &mut budget)?,
+        },
         ContentScope::Page { page_id } => {
-            let page = read_page_tree_node(client, &project.id, &page_id, 0, &mut budget)?;
+            let page = read_page_tree_node(client, context.project_id(), &page_id, 0, &mut budget)?;
             TreeRoot::Page { page }
         }
         ContentScope::Database { database_id } => {
-            let (name, pages) = database_tree(client, &project.id, &database_id, &mut budget)?;
+            let (name, pages) =
+                database_tree(client, context.project_id(), &database_id, &mut budget)?;
             TreeRoot::Database {
                 database_id,
                 name,
@@ -1277,67 +1231,6 @@ fn tree(
     let mut rendered = String::new();
     render_tree_root(&root, &mut rendered);
     Ok(CommandOutput::Text(rendered))
-}
-
-pub(crate) fn selected_project(
-    client: &CoreClient,
-    explicit_project: Option<&str>,
-    cwd: &Path,
-) -> Result<ProjectWorkspaceProject, CliError> {
-    if let Some(project_id) = explicit_project.filter(|selector| looks_like_uuid(selector)) {
-        let snapshot = unwrap_workspace(client.workspace_read(
-            None,
-            ProjectWorkspaceRead::Project {
-                project_id: project_id.to_owned(),
-            },
-        ))
-        .map_err(|mut error| {
-            if error.code == CliErrorCode::ScopeNotFound {
-                error.code = CliErrorCode::ProjectNotFound;
-            }
-            error
-        })?;
-        let ProjectWorkspaceReadValue::Project { project } = snapshot.value else {
-            return Err(internal("Core returned the wrong Project identity"));
-        };
-        if project.lifecycle == ProjectLifecycle::Archived {
-            return Err(CliError::new(
-                CliErrorCode::ProjectNotFound,
-                format!("no active Project has identity '{project_id}'"),
-            ));
-        }
-        return Ok(project);
-    }
-    let projects = read_all_projects(client, false)?;
-    resolve_project(client, projects, explicit_project, cwd).map(|resolved| resolved.project)
-}
-
-fn read_all_projects(
-    client: &CoreClient,
-    include_archived: bool,
-) -> Result<Vec<ProjectWorkspaceProject>, CliError> {
-    let mut projects = Vec::new();
-    let mut after = None;
-    loop {
-        let snapshot = unwrap_workspace(client.workspace_read(
-            None,
-            ProjectWorkspaceRead::ProjectWindow {
-                include_archived: Some(include_archived),
-                window: CollectionWindowRequest {
-                    after,
-                    first: Some(200),
-                },
-            },
-        ))?;
-        let ProjectWorkspaceReadValue::ProjectWindow { projects: window } = snapshot.value else {
-            return Err(internal("Core returned the wrong Project window"));
-        };
-        projects.extend(window.items);
-        after = window.next_cursor;
-        if after.is_none() {
-            return Ok(projects);
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1364,7 +1257,7 @@ pub(crate) fn canonical_page_selector(selector: &str) -> Result<Option<&str>, Cl
 
 pub(crate) fn resolve_page_selector(
     client: &CoreClient,
-    project_id: &str,
+    project_id: Option<&str>,
     selector: &str,
 ) -> Result<String, CliError> {
     if let Some(page_id) = canonical_page_selector(selector)? {
@@ -1373,7 +1266,7 @@ pub(crate) fn resolve_page_selector(
     // Stable imported IDs need not be UUIDs; identity wins over a matching title.
     if !selector.contains('/') && !selector.trim().starts_with('#') {
         let snapshot = unwrap_library(client.library_read(
-            Some(project_id),
+            project_id,
             LibraryRead::PageLifecyclePreflight {
                 page_id: selector.to_owned(),
             },
@@ -1394,7 +1287,7 @@ pub(crate) fn resolve_page_selector(
                 if selector.trim().starts_with('#') {
                     return Err(CliError::new(
                         CliErrorCode::InvalidInput,
-                        "the explicit Page key was not found in this Project",
+                        "the explicit Page key was not found in this Library",
                     ));
                 }
             }
@@ -1408,11 +1301,11 @@ pub(crate) fn resolve_page_selector(
 
 fn resolve_page_key_selector(
     client: &CoreClient,
-    project_id: &str,
+    project_id: Option<&str>,
     selector: &str,
 ) -> Result<Option<String>, CliError> {
     let key_target = unwrap_library(client.library_read(
-        Some(project_id),
+        project_id,
         LibraryRead::PageKeyTarget {
             page_key: selector.to_owned(),
         },
@@ -1438,7 +1331,7 @@ fn page_key_target_selector_outcome(
 
 fn resolve_page_title_selector(
     client: &CoreClient,
-    project_id: &str,
+    project_id: Option<&str>,
     selector: &str,
 ) -> Result<String, CliError> {
     let components = selector.split('/').collect::<Vec<_>>();
@@ -1502,7 +1395,7 @@ fn resolve_page_title_selector(
     let mut matches = Vec::new();
     for candidate in candidates {
         let content = match unwrap_library(client.library_read(
-            Some(project_id),
+            project_id,
             LibraryRead::PageContent {
                 page_id: candidate.clone(),
             },
@@ -1525,7 +1418,7 @@ fn resolve_page_title_selector(
             continue;
         }
         let ownership = unwrap_library(client.library_read(
-            Some(project_id),
+            project_id,
             LibraryRead::ResourceLocation {
                 target: LibraryRouteTarget::Page {
                     page_id: candidate.clone(),
@@ -1643,6 +1536,11 @@ impl TreeBudget {
 #[derive(Serialize, utoipa::ToSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum TreeRoot {
+    /// Top-level resources only; name one of them to see below it.
+    Library {
+        library_id: String,
+        children: Vec<BrowseChild>,
+    },
     Database {
         database_id: String,
         name: String,
@@ -1673,14 +1571,55 @@ pub(crate) enum TreeNode {
     },
 }
 
+fn library_children(
+    client: &CoreClient,
+    project_id: Option<&str>,
+    budget: &mut TreeBudget,
+) -> Result<Vec<BrowseChild>, CliError> {
+    let mut children = Vec::new();
+    let mut cursor = None;
+    loop {
+        let snapshot = unwrap_library(client.library_read(
+            project_id,
+            LibraryRead::Children {
+                parent: LibraryNavigationParent::Library,
+                cursor,
+                limit: Some(100),
+                force_include_target: None,
+            },
+        ))?;
+        budget.observe(snapshot.commit_head)?;
+        let LibraryReadValue::Children {
+            items,
+            next_cursor,
+            has_more,
+            ..
+        } = snapshot.value
+        else {
+            return Err(internal("Core returned the wrong Library child snapshot"));
+        };
+        for item in items {
+            budget.add_leaf()?;
+            children.push(BrowseChild::try_from(item)?);
+        }
+        if !has_more {
+            return Ok(children);
+        }
+        cursor = next_cursor;
+        if cursor.is_none() {
+            return Err(internal("Core Library child pagination has no cursor"));
+        }
+    }
+}
+
 fn database_tree(
     client: &CoreClient,
-    project_id: &str,
+    project_id: Option<&str>,
     database_id: &str,
     budget: &mut TreeBudget,
 ) -> Result<(String, Vec<TreeNode>), CliError> {
     let database = unwrap_database(client.database_read(
-        Some(project_id),
+        project_id,
         DatabaseRead::Database {
             target: DatabaseIdentityTarget::Database {
                 database_id: database_id.to_owned(),
@@ -1700,7 +1639,7 @@ fn database_tree(
     let mut cursor = None;
     loop {
         let window = unwrap_database(client.database_read(
-            Some(project_id),
+            project_id,
             DatabaseRead::ViewWindow {
                 search_query: None,
                 target: DatabaseViewReadTarget::View {
@@ -1736,14 +1675,14 @@ fn database_tree(
 
 fn read_page_tree_node(
     client: &CoreClient,
-    project_id: &str,
+    project_id: Option<&str>,
     page_id: &str,
     depth: usize,
     budget: &mut TreeBudget,
 ) -> Result<TreeNode, CliError> {
     budget.enter_page(page_id, depth)?;
     let content = unwrap_library(client.library_read(
-        Some(project_id),
+        project_id,
         LibraryRead::PageContent {
             page_id: page_id.to_owned(),
         },
@@ -1756,7 +1695,7 @@ fn read_page_tree_node(
     let mut children = Vec::new();
     loop {
         let snapshot = unwrap_library(client.library_read(
-            Some(project_id),
+            project_id,
             LibraryRead::Children {
                 parent: LibraryNavigationParent::Page {
                     page_id: page_id.to_owned(),
@@ -1830,6 +1769,12 @@ fn render_tree_root(root: &TreeRoot, output: &mut String) {
                 render_tree_node(page, 1, output);
             }
         }
+        TreeRoot::Library { children, .. } => {
+            output.push_str("Library\n");
+            for child in children {
+                output.push_str(&format!("  {}\n", child.label()));
+            }
+        }
         TreeRoot::Page { page } => render_tree_node(page, 0, output),
     }
 }
@@ -1859,62 +1804,48 @@ fn render_tree_node(node: &TreeNode, depth: usize, output: &mut String) {
 
 fn context(
     client: &CoreClient,
-    explicit_project: Option<&str>,
+    projects: &ProjectSelector,
     explicit_database: Option<&str>,
     explicit_page: Option<&str>,
     home: &Path,
-    cwd: &Path,
-    sources: (&'static str, &'static str),
+    profile_source: &'static str,
 ) -> Result<CommandOutput, CliError> {
-    let actor = client.actor().map_err(map_client_error)?;
-    let projects = read_all_projects(client, false)?;
-    let resolved = match resolve_project(client, projects, explicit_project, cwd) {
-        Ok(project) => Some(project),
-        Err(error)
-            if error.code == CliErrorCode::ProjectNotFound
-                && explicit_project.is_none()
-                && explicit_database.is_none()
-                && explicit_page.is_none() =>
-        {
-            None
-        }
-        Err(error) => return Err(error),
-    };
-    let readiness = if client.is_scoped_agent() {
-        "ready".to_owned()
-    } else {
-        format!("{:?}", client.health().map_err(map_client_error)?.status).to_ascii_lowercase()
-    };
     if explicit_database.is_some() && explicit_page.is_some() {
         return Err(CliError::new(
             CliErrorCode::ScopeAmbiguous,
             "context accepts only one of --database or --page",
         ));
     }
-    let primary_database_id = resolved
-        .as_ref()
-        .map(|entry| entry.project.database_id.clone());
-    let scope = resolved
-        .as_ref()
-        .map(|resolved| -> Result<ContextScope, CliError> {
-            Ok(if let Some(selector) = explicit_database {
-                ContextScope {
-                    kind: "database",
-                    id: resolve_database_selector(client, &resolved.project, selector)?,
-                }
-            } else if let Some(selector) = explicit_page {
-                ContextScope {
-                    kind: "page",
-                    id: resolve_page_scope(client, &resolved.project.id, selector)?,
-                }
-            } else {
-                ContextScope {
-                    kind: "database",
-                    id: resolved.project.database_id.clone(),
-                }
-            })
-        })
-        .transpose()?;
+    let actor = client.actor().map_err(map_client_error)?;
+    let resolved = projects.resolve(client)?;
+    let content = projects.context_in(resolved.as_ref().map(|resolved| &resolved.project));
+    let readiness = if client.is_scoped_agent() {
+        "ready".to_owned()
+    } else {
+        format!("{:?}", client.health().map_err(map_client_error)?.status).to_ascii_lowercase()
+    };
+    let scope = if let Some(selector) = explicit_database {
+        ContextScope {
+            kind: "database",
+            id: resolve_database_selector(client, &content, selector)?,
+        }
+    } else if let Some(selector) = explicit_page {
+        ContextScope {
+            kind: "page",
+            id: resolve_page_scope(client, content.project_id(), selector)?,
+        }
+    } else {
+        match content.default_scope()? {
+            Some(database_id) => ContextScope {
+                kind: "database",
+                id: database_id.to_owned(),
+            },
+            None => ContextScope {
+                kind: "library",
+                id: client.handshake.library_id.clone(),
+            },
+        }
+    };
     let background_registration = if client.is_scoped_agent() {
         "not_applicable".to_owned()
     } else {
@@ -1924,16 +1855,18 @@ fn context(
         profile: ContextProfile {
             id: client.handshake.generation.profile_id.clone(),
             library_id: client.handshake.library_id.clone(),
-            source: sources.0,
+            source: profile_source,
         },
         actor,
-        project_source: sources.1,
-        matched_by: resolved.as_ref().map(|entry| entry.matched_by),
+        project_source: projects.source(),
+        matched_by: resolved.as_ref().and_then(|entry| entry.matched_by),
         matched_root: resolved
             .as_ref()
             .and_then(|entry| entry.matched_root.clone()),
+        primary_database_id: resolved
+            .as_ref()
+            .map(|entry| entry.project.database_id.clone()),
         project: resolved.map(|entry| entry.project),
-        primary_database_id,
         scope,
         core: ContextCore {
             pid: client.handshake.generation.pid,
@@ -2040,160 +1973,6 @@ fn doctor(
     })
     .map(CommandOutput::Json)
     .map_err(internal)
-}
-
-fn resolve_project(
-    client: &CoreClient,
-    projects: Vec<ProjectWorkspaceProject>,
-    explicit: Option<&str>,
-    cwd: &Path,
-) -> Result<ResolvedProject, CliError> {
-    if let Some(selector) = explicit {
-        let matches = projects
-            .into_iter()
-            .filter(|project| project.id == selector || project.name == selector)
-            .collect::<Vec<_>>();
-        return match matches.as_slice() {
-            [] => Err(CliError::new(
-                CliErrorCode::ProjectNotFound,
-                format!("no Project matches '{selector}'"),
-            )),
-            [project] => Ok(ResolvedProject {
-                project: project.clone(),
-                matched_by: "explicit",
-                matched_root: None,
-            }),
-            _ => Err(CliError::new(
-                CliErrorCode::ProjectAmbiguous,
-                format!("multiple Projects are named '{selector}'"),
-            )),
-        };
-    }
-
-    let cwd = cwd.canonicalize().map_err(core_unavailable)?;
-    let mut source_candidates = Vec::new();
-    let mut worktree_candidates = Vec::new();
-    for project in projects {
-        if project.lifecycle == ProjectLifecycle::Archived {
-            continue;
-        }
-        for source in &project.sources {
-            let Some(path) = source.local_path() else {
-                continue;
-            };
-            add_path_candidate(&mut source_candidates, &project, &cwd, path, "source");
-        }
-        let mut after = None;
-        loop {
-            let worktrees = unwrap_workspace(client.workspace_read(
-                Some(&project.id),
-                ProjectWorkspaceRead::ManagedWorktreeWindow {
-                    project_id: Some(project.id.clone()),
-                    window: CollectionWindowRequest {
-                        after,
-                        first: Some(200),
-                    },
-                },
-            ))?;
-            let ProjectWorkspaceReadValue::ManagedWorktreeWindow { worktrees } = worktrees.value
-            else {
-                return Err(CliError::new(
-                    CliErrorCode::Internal,
-                    "Core returned the wrong managed-worktree window",
-                ));
-            };
-            for worktree in worktrees.items {
-                add_path_candidate(
-                    &mut worktree_candidates,
-                    &project,
-                    &cwd,
-                    &worktree.path,
-                    "managed_worktree",
-                );
-            }
-            after = worktrees.next_cursor;
-            if after.is_none() {
-                break;
-            }
-        }
-    }
-    let candidates = if worktree_candidates.is_empty() {
-        source_candidates
-    } else {
-        worktree_candidates
-    };
-    select_path_candidate(candidates, &cwd)
-}
-
-fn select_path_candidate(
-    candidates: Vec<ProjectCandidate>,
-    cwd: &Path,
-) -> Result<ResolvedProject, CliError> {
-    let Some(maximum) = candidates.iter().map(|candidate| candidate.depth).max() else {
-        return Err(CliError::new(
-            CliErrorCode::ProjectNotFound,
-            format!(
-                "cwd {} is not inside a Project source or managed worktree",
-                cwd.display()
-            ),
-        ));
-    };
-    let mut winners = candidates
-        .into_iter()
-        .filter(|candidate| candidate.depth == maximum)
-        .fold(BTreeMap::new(), |mut winners, candidate| {
-            winners
-                .entry(candidate.project.id.clone())
-                .or_insert(candidate);
-            winners
-        })
-        .into_values()
-        .collect::<Vec<_>>();
-    if winners.len() != 1 {
-        winners.sort_by(|left, right| left.project.id.cmp(&right.project.id));
-        return Err(CliError::new(
-            CliErrorCode::ProjectAmbiguous,
-            format!(
-                "cwd matches multiple Projects at the same root depth: {}",
-                winners
-                    .iter()
-                    .map(|candidate| candidate.project.id.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
-        ));
-    }
-    let winner = winners.pop().expect("one winner");
-    Ok(ResolvedProject {
-        project: winner.project,
-        matched_by: winner.kind,
-        matched_root: Some(winner.root),
-    })
-}
-
-fn add_path_candidate(
-    candidates: &mut Vec<ProjectCandidate>,
-    project: &ProjectWorkspaceProject,
-    cwd: &Path,
-    root: &str,
-    kind: &'static str,
-) {
-    let root = Path::new(root);
-    if !root.is_absolute() {
-        return;
-    }
-    let Ok(root) = root.canonicalize() else {
-        return;
-    };
-    if !cwd.starts_with(&root) {
-        return;
-    }
-    candidates.push(ProjectCandidate {
-        project: project.clone(),
-        root: root.to_string_lossy().into_owned(),
-        kind,
-        depth: root.components().count(),
-    });
 }
 
 fn validate_expected_profile(
@@ -2392,7 +2171,8 @@ pub(crate) struct ContextOutput {
     matched_by: Option<&'static str>,
     matched_root: Option<String>,
     primary_database_id: Option<String>,
-    scope: Option<ContextScope>,
+    /// What a command reads when it names no resource.
+    scope: ContextScope,
     core: ContextCore,
     background_registration: String,
 }
@@ -2420,72 +2200,9 @@ pub(crate) struct ContextCore {
     readiness: String,
 }
 
-#[derive(Debug)]
-struct ResolvedProject {
-    project: ProjectWorkspaceProject,
-    matched_by: &'static str,
-    matched_root: Option<String>,
-}
-
-#[derive(Clone, Debug)]
-struct ProjectCandidate {
-    project: ProjectWorkspaceProject,
-    root: String,
-    kind: &'static str,
-    depth: usize,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nodex_core_contracts::workspace::{ProjectAppearance, ProjectSource};
-    use nodex_platform::test_support::tempdir;
-
-    fn project(id: &str, name: &str, root: &Path) -> ProjectWorkspaceProject {
-        ProjectWorkspaceProject {
-            id: id.to_owned(),
-            library_id: "library".to_owned(),
-            database_id: format!("database-{id}"),
-            default_database_view_id: Some(format!("view-{id}")),
-            lifecycle: ProjectLifecycle::Active,
-            binding_revision: 1,
-            name: name.to_owned(),
-            description: String::new(),
-            appearance: ProjectAppearance::default(),
-            sources: vec![ProjectSource::Directory {
-                path: root.to_string_lossy().into_owned(),
-                order: 0,
-            }],
-            primary_workspace_root: Some(root.to_string_lossy().into_owned()),
-            pinned: false,
-            pinned_order: None,
-            created_at: "2026-07-20T00:00:00Z".to_owned(),
-            updated_at: "2026-07-20T00:00:00Z".to_owned(),
-        }
-    }
-
-    #[test]
-    fn explicit_project_selection_is_unique_by_id_or_name() {
-        let directory = tempdir().expect("root");
-        let projects = [
-            project("p1", "Docs", directory.path()),
-            project("p2", "Docs", directory.path()),
-        ];
-        assert_eq!(
-            projects
-                .iter()
-                .filter(|project| project.id == "p1" || project.name == "p1")
-                .count(),
-            1
-        );
-        assert_eq!(
-            projects
-                .iter()
-                .filter(|project| project.id == "Docs" || project.name == "Docs")
-                .count(),
-            2
-        );
-    }
 
     #[test]
     fn page_selector_order_keeps_canonical_ids_first_and_titles_last() {
@@ -2514,104 +2231,6 @@ mod tests {
 
         assert_eq!(error.code, CliErrorCode::InvalidInput);
         assert!(error.message.contains("canonical hyphenated form"));
-    }
-
-    #[test]
-    fn path_candidates_use_component_boundaries_and_longest_depth() {
-        let directory = tempdir().expect("root");
-        let root = directory.path().join("project");
-        let nested = root.join("packages/nested");
-        let cwd = nested.join("src");
-        std::fs::create_dir_all(&cwd).expect("nested cwd");
-        let cwd = cwd.canonicalize().expect("canonical cwd");
-        let root_project = project("root", "Root", &root);
-        let nested_project = project("nested", "Nested", &nested);
-        let mut candidates = Vec::new();
-        add_path_candidate(
-            &mut candidates,
-            &root_project,
-            &cwd,
-            &root.to_string_lossy(),
-            "source",
-        );
-        add_path_candidate(
-            &mut candidates,
-            &nested_project,
-            &cwd,
-            &nested.to_string_lossy(),
-            "source",
-        );
-        let selected = select_path_candidate(candidates.clone(), &cwd).expect("deepest source");
-        assert_eq!(selected.project.id, "nested");
-
-        let sibling = directory.path().join("project-other");
-        std::fs::create_dir_all(&sibling).expect("sibling");
-        let before = candidates.len();
-        add_path_candidate(
-            &mut candidates,
-            &root_project,
-            &sibling.canonicalize().unwrap(),
-            &root.to_string_lossy(),
-            "source",
-        );
-        assert_eq!(candidates.len(), before);
-    }
-
-    #[test]
-    fn managed_worktree_precedence_and_equal_depth_ambiguity_are_explicit() {
-        let directory = tempdir().expect("root");
-        let root = directory.path().join("workspace");
-        let deep_source = root.join("managed/nested");
-        let cwd = deep_source.join("src");
-        std::fs::create_dir_all(&cwd).expect("cwd");
-        let cwd = cwd.canonicalize().expect("canonical cwd");
-        let source_project = project("source", "Source", &deep_source);
-        let worktree_project = project("worktree", "Worktree", &root);
-        let mut sources = Vec::new();
-        let mut worktrees = Vec::new();
-        add_path_candidate(
-            &mut sources,
-            &source_project,
-            &cwd,
-            &deep_source.to_string_lossy(),
-            "source",
-        );
-        add_path_candidate(
-            &mut worktrees,
-            &worktree_project,
-            &cwd,
-            &root.to_string_lossy(),
-            "managed_worktree",
-        );
-        let candidates = if worktrees.is_empty() {
-            sources
-        } else {
-            worktrees
-        };
-        let selected = select_path_candidate(candidates, &cwd).expect("worktree precedence");
-        assert_eq!(selected.project.id, "worktree");
-        assert_eq!(selected.matched_by, "managed_worktree");
-
-        let second = project("worktree-2", "Worktree 2", &root);
-        let mut tied = Vec::new();
-        add_path_candidate(
-            &mut tied,
-            &worktree_project,
-            &cwd,
-            &root.to_string_lossy(),
-            "managed_worktree",
-        );
-        add_path_candidate(
-            &mut tied,
-            &second,
-            &cwd,
-            &root.to_string_lossy(),
-            "managed_worktree",
-        );
-        let error = select_path_candidate(tied, &cwd).expect_err("tie must not guess");
-        assert_eq!(error.code, CliErrorCode::ProjectAmbiguous);
-        assert!(error.message.contains("worktree"));
-        assert!(error.message.contains("worktree-2"));
     }
 
     #[test]

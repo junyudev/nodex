@@ -82,10 +82,11 @@ current context is unknown; a capabilities report is not a prerequisite.
 
 ## Agent shell connection
 
-Run `nodex context` to see the current Actor, Profile and Project. The Actor is
+Run `nodex context` to see the current Actor, Profile, Project and default scope. The Actor is
 the Agent Session and its Run when available, on behalf of a Member. An
 ordinary CLI invocation acts as the local Member. Context identifies the source of the Profile and
-Project. `--project` overrides the Host's Project default. `--expect-profile`
+Project. A chat keeps its own Project wherever its shell goes, and a chat without one works in
+the Library even from inside a Project's folder. `--project` overrides either. `--expect-profile`
 asserts an identity and reports both IDs if it differs. From a managed shell,
 selecting another Profile with `--home` or `NODEX_HOME` uses that Profile’s
 local Member connection.
@@ -167,9 +168,24 @@ the user config, then the default home. `--expect-profile ID` asserts that the
 connected Core has that identity; it does not select a directory or resolve
 a Profile name. A mismatch returns `PROFILE_MISMATCH` with the expected ID,
 actual ID, and selected home before content operations. Refresh the host
-connection context before retrying. A command that needs a Project execution context
-accepts explicit identity or resolves the longest containing managed-worktree
-or source root; ambiguous matches fail with stable candidates.
+connection context before retrying.
+
+Pages, Databases and Files belong to the Library, so a command that names its
+resources needs no Project. A Project only supplies what a command leaves out: the
+Database that an omitted scope or the word `database` means, the Database that looks up a
+View or Data Source name, and the Follow-ups that receive a message. `--project`
+selects it, then the chat's own Project. Outside a chat it is the Project whose managed
+worktree or source most closely contains the working directory; an ambiguous match
+fails with stable candidates only when the command needs a default.
+
+| Code                | Meaning                                                                                          |
+| ------------------- | ------------------------------------------------------------------------------------------------ |
+| `PROJECT_REQUIRED`  | The command left out something only a Project supplies. The message says what to name instead.   |
+| `PROJECT_NOT_FOUND` | No active Project has the ID or name given, or the chat's Project is no longer active.           |
+| `PROJECT_AMBIGUOUS` | Several Projects match. Pass a Project ID, or name the resource so the command needs no Project. |
+
+Without a Project, `tree` lists the Library's top level and `rg` asks for a Page, Database or Data
+Source; `search` finds Pages across the Library. `ls` and `tree` also accept `library`.
 
 The primary Agent read interface is `sql schema` and `sql query`: public Page
 metadata and bodies, Source values, saved View occurrences, ranked search hits,
@@ -191,9 +207,10 @@ line break and a blank line starts the next paragraph, text that forms no markup
 stays literal, and images written as `![](nodex://files/FILE_ID)` follow the
 text. Follow-ups shows a received message's headline and first three lines, so open with
 the point. Give the headline with `--title` or let Nodex label the message and name it later.
-Inside a Project's source or managed worktree, or with `--project`, the message lands in that
-Project's Follow-ups as a Page in its Database. Anywhere else it lands in the
-Library's. `--idempotency-key` makes a retry return the original receipt.
+With `--project`, from a Project's chat, or in a terminal inside a Project's source or managed
+worktree, the message lands in that Project's Follow-ups as a Page in its Database. Anywhere else,
+including a chat without a Project, it lands in the Library's. `--idempotency-key` makes a retry
+return the original receipt.
 
 `nodex inbox list [--project P | --library | --all] [--follow-ups | --snoozed] [--limit N] [--cursor C]`
 reads the current Member's mixed Inbox. The default is all Inboxes, with up to 50 rows.

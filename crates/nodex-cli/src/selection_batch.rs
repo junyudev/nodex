@@ -170,7 +170,7 @@ fn targets(selection: Selection) -> Result<Vec<ObservedTarget>, CliError> {
 }
 pub(crate) fn execute(
     client: &CoreClient,
-    project_id: &str,
+    project_id: Option<&str>,
     args: PrepareBatchArgs,
 ) -> Result<CommandOutput, CliError> {
     let prepared = args
@@ -196,14 +196,14 @@ pub(crate) fn execute(
 }
 fn load_properties(
     client: &CoreClient,
-    project_id: &str,
+    project_id: Option<&str>,
     source_id: &str,
 ) -> Result<Vec<nodex_core_contracts::database::DatabasePropertyDescriptor>, CliError> {
     let mut properties = Vec::new();
     let mut after = None;
     loop {
         let snapshot = unwrap_database(client.database_read(
-            Some(project_id),
+            project_id,
             DatabaseRead::PropertyWindow {
                 data_source_id: source_id.to_owned(),
                 window: CollectionWindowRequest {

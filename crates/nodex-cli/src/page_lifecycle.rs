@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use nodex_core_contracts::database::{
     DatabaseGroupScope, DatabaseIdentityTarget, DatabaseRead, DatabaseReadValue,
 };
@@ -7,7 +5,6 @@ use nodex_core_contracts::library::{
     LIBRARY_CONTRACT_VERSION, LibraryAgentSiblingAnchor, LibraryIntent,
     LibraryPageWriteDestination, LibraryRead, LibraryReadValue,
 };
-use nodex_core_contracts::workspace::ProjectWorkspaceProject;
 use nodex_core_contracts::{CoreErrorCode, ModuleApplyRequest, StoreEpoch};
 use nodex_core_protocol::ResponseEnvelope;
 use nodex_core_protocol::client::CoreClient;
@@ -16,14 +13,15 @@ use crate::cli::{
     BoundaryPlacement, DataSourcePlacementArgs, MutationArgs, PageCreateArgs, PageDeleteArgs,
     PageDestinationArgs, PageDuplicateArgs, PageMoveArgs,
 };
+use crate::content_context::{ContentContext, ProjectSelector};
 use crate::deeplink::{LinkedPage, page_url};
 use crate::error::{CliError, CliErrorCode};
 use crate::page_mutation::{
     MAX_BODY_INPUT_BYTES, read_content_input, validate_return_fields, validate_title,
 };
 use crate::runtime::{
-    CommandOutput, map_client_error, map_core_error, resolve_page_selector, selected_project,
-    unwrap_database, unwrap_library,
+    CommandOutput, map_client_error, map_core_error, resolve_page_selector, unwrap_database,
+    unwrap_library,
 };
 
 #[derive(serde::Serialize, utoipa::ToSchema)]
@@ -145,8 +143,7 @@ struct DeletedPages<'a> {
 
 pub(crate) fn create_page(
     client: &CoreClient,
-    explicit_project: Option<&str>,
-    cwd: &Path,
+    projects: &ProjectSelector,
     arguments: PageCreateArgs,
 ) -> Result<CommandOutput, CliError> {
     validate_return_fields(&arguments.mutation.r#return)?;
@@ -160,11 +157,11 @@ pub(crate) fn create_page(
             "Page body",
         )?
     };
-    let project = selected_project(client, explicit_project, cwd)?;
+    let context = projects.context(client)?;
     let values = arguments.values.values()?;
     let admitted = crate::retry_key::admit_with_replay(
         client,
-        Some(&project.id),
+        context.project_id(),
         "page create",
         arguments.mutation.idempotency_key.as_deref(),
         (
@@ -183,14 +180,14 @@ pub(crate) fn create_page(
         None => {
             let destination = resolve_page_destination(
                 client,
-                &project,
+                &context,
                 &arguments.parent,
                 None,
                 &arguments.data_source,
             )?;
             apply_library_intent(
                 client,
-                &project.id,
+                context.project_id(),
                 admitted.operation_id,
                 LibraryIntent::CreatePageFromText {
                     title_markdown,
@@ -244,15 +241,13 @@ pub(crate) fn create_page(
 
 pub(crate) fn move_page(
     client: &CoreClient,
-    explicit_project: Option<&str>,
-    cwd: &Path,
+    projects: &ProjectSelector,
     arguments: PageMoveArgs,
 ) -> Result<CommandOutput, CliError> {
     if let [page] = arguments.pages.as_slice() {
         return transfer_page(
             client,
-            explicit_project,
-            cwd,
+            projects,
             PageTransferRequest {
                 page: page.clone(),
                 destination: arguments.destination,
@@ -269,11 +264,11 @@ pub(crate) fn move_page(
         ));
     }
     validate_return_fields(&arguments.mutation.r#return)?;
-    let project = selected_project(client, explicit_project, cwd)?;
+    let context = projects.context(client)?;
     let anchor = placement_anchor(&arguments.destination)?;
     let admitted = crate::retry_key::admit_with_replay(
         client,
-        Some(&project.id),
+        context.project_id(),
         "page move",
         arguments.mutation.idempotency_key.as_deref(),
         (
@@ -292,18 +287,18 @@ pub(crate) fn move_page(
             let page_ids = arguments
                 .pages
                 .iter()
-                .map(|page| resolve_page_selector(client, &project.id, page))
+                .map(|page| resolve_page_selector(client, context.project_id(), page))
                 .collect::<Result<Vec<_>, _>>()?;
             let destination = resolve_page_destination(
                 client,
-                &project,
+                &context,
                 &arguments.destination.to,
                 anchor,
                 &arguments.destination.data_source,
             )?;
             apply_library_intent(
                 client,
-                &project.id,
+                context.project_id(),
                 admitted.operation_id,
                 LibraryIntent::MovePages {
                     page_ids,
@@ -340,14 +335,12 @@ pub(crate) fn move_page(
 
 pub(crate) fn duplicate_page(
     client: &CoreClient,
-    explicit_project: Option<&str>,
-    cwd: &Path,
+    projects: &ProjectSelector,
     arguments: PageDuplicateArgs,
 ) -> Result<CommandOutput, CliError> {
     transfer_page(
         client,
-        explicit_project,
-        cwd,
+        projects,
         PageTransferRequest {
             page: arguments.page,
             destination: arguments.destination,
@@ -368,8 +361,7 @@ struct PageTransferRequest {
 
 fn transfer_page(
     client: &CoreClient,
-    explicit_project: Option<&str>,
-    cwd: &Path,
+    projects: &ProjectSelector,
     request: PageTransferRequest,
 ) -> Result<CommandOutput, CliError> {
     let PageTransferRequest {
@@ -380,7 +372,7 @@ fn transfer_page(
         duplicate,
     } = request;
     validate_return_fields(&mutation.r#return)?;
-    let project = selected_project(client, explicit_project, cwd)?;
+    let context = projects.context(client)?;
     let anchor = placement_anchor(&destination_arguments)?;
     let command = if duplicate {
         "page duplicate"
@@ -389,7 +381,7 @@ fn transfer_page(
     };
     let admitted = crate::retry_key::admit_with_replay(
         client,
-        Some(&project.id),
+        context.project_id(),
         command,
         mutation.idempotency_key.as_deref(),
         (
@@ -406,10 +398,10 @@ fn transfer_page(
     let committed = match admitted.replay {
         Some(replay) => serde_json::from_value(replay.result).map_err(internal)?,
         None => {
-            let page_id = resolve_page_selector(client, &project.id, &page)?;
+            let page_id = resolve_page_selector(client, context.project_id(), &page)?;
             let destination = resolve_page_destination(
                 client,
-                &project,
+                &context,
                 &destination_arguments.to,
                 anchor,
                 &destination_arguments.data_source,
@@ -426,7 +418,7 @@ fn transfer_page(
                     expected_etag,
                 }
             };
-            apply_library_intent(client, &project.id, admitted.operation_id, intent)?
+            apply_library_intent(client, context.project_id(), admitted.operation_id, intent)?
         }
     };
     let mut result = if duplicate {
@@ -522,15 +514,14 @@ fn transfer_page(
 
 pub(crate) fn delete_page(
     client: &CoreClient,
-    explicit_project: Option<&str>,
-    cwd: &Path,
+    projects: &ProjectSelector,
     arguments: PageDeleteArgs,
 ) -> Result<CommandOutput, CliError> {
     validate_return_fields(&arguments.mutation.r#return)?;
-    let project = selected_project(client, explicit_project, cwd)?;
+    let context = projects.context(client)?;
     let admitted = crate::retry_key::admit_with_replay(
         client,
-        Some(&project.id),
+        context.project_id(),
         "page delete",
         arguments.mutation.idempotency_key.as_deref(),
         (&arguments.page, &arguments.if_match),
@@ -539,10 +530,10 @@ pub(crate) fn delete_page(
     let committed = match admitted.replay {
         Some(replay) => serde_json::from_value(replay.result).map_err(internal)?,
         None => {
-            let page_id = resolve_page_selector(client, &project.id, &arguments.page)?;
+            let page_id = resolve_page_selector(client, context.project_id(), &arguments.page)?;
             apply_library_intent(
                 client,
-                &project.id,
+                context.project_id(),
                 admitted.operation_id,
                 LibraryIntent::DeletePage {
                     page_id,
@@ -606,7 +597,7 @@ fn placement_anchor(
 
 fn apply_library_intent(
     client: &CoreClient,
-    project_id: &str,
+    project_id: Option<&str>,
     operation_id: String,
     intent: LibraryIntent,
 ) -> Result<
@@ -618,7 +609,7 @@ fn apply_library_intent(
 > {
     let response = client
         .library_apply(
-            Some(project_id),
+            project_id,
             ModuleApplyRequest {
                 contract_version: LIBRARY_CONTRACT_VERSION,
                 operation_id,
@@ -635,20 +626,20 @@ fn apply_library_intent(
 
 pub(crate) fn resolve_page_destination(
     client: &CoreClient,
-    project: &ProjectWorkspaceProject,
+    context: &ContentContext,
     selector: &str,
     at: Option<LibraryAgentSiblingAnchor>,
     placement: &DataSourcePlacementArgs,
 ) -> Result<LibraryPageWriteDestination, CliError> {
     if let Some(id) = selector.strip_prefix("data_source:@") {
         let id = stable_id(id, "Data Source owner")?;
-        let source = exact_data_source(client, &project.id, &id)?
+        let source = exact_data_source(client, context.project_id(), &id)?
             .ok_or_else(|| invalid_destination(format!("No active Data Source has ID {id:?}")))?;
         return data_source_destination(source, placement, at);
     }
     if let Some(id) = selector.strip_prefix("page:@") {
         let id = stable_id(id, "Page owner")?;
-        if !require_destination_page(client, &project.id, &id)? {
+        if !require_destination_page(client, context.project_id(), &id)? {
             return Err(invalid_destination(format!("No active Page has ID {id:?}")));
         }
         return DestinationId::Page(id).into_destination(placement, at);
@@ -659,10 +650,14 @@ pub(crate) fn resolve_page_destination(
         reject_data_source_placement(placement)?;
         return Ok(LibraryPageWriteDestination::Library { at });
     }
-    if (explicit_id.is_none() && selector == "database") || id == project.database_id {
-        return data_source_destination(primary_data_source(client, project)?, placement, at);
+    if explicit_id.is_none() && selector == "database" {
+        let database_id = context.default_database(
+            "Name the destination as library, page:PAGE_ID or data_source:SOURCE_ID, or pass --project.",
+        )?;
+        let source = active_data_source_id(client, context.project_id(), database_id)?;
+        return data_source_destination(source, placement, at);
     }
-    let exact = exact_destination(client, project, id)?;
+    let exact = exact_destination(client, context, id)?;
     if explicit_id.is_some() {
         return exact
             .ok_or_else(|| invalid_destination(format!("No destination has ID {id:?}")))?
@@ -670,8 +665,8 @@ pub(crate) fn resolve_page_destination(
     }
     let prefixed = if let Some(page) = selector.strip_prefix("page:") {
         Some(
-            resolve_page_selector(client, &project.id, page).and_then(|id| {
-                require_destination_page(client, &project.id, &id)?
+            resolve_page_selector(client, context.project_id(), page).and_then(|id| {
+                require_destination_page(client, context.project_id(), &id)?
                     .then_some(DestinationId::Page(id))
                     .ok_or_else(|| invalid_destination(format!("No active Page matches {page:?}")))
             }),
@@ -679,7 +674,7 @@ pub(crate) fn resolve_page_destination(
     } else {
         selector.strip_prefix("data_source:").map(|source| {
             let id = stable_id(source, "Data Source owner")?;
-            exact_data_source(client, &project.id, &id)?
+            exact_data_source(client, context.project_id(), &id)?
                 .map(DestinationId::DataSource)
                 .ok_or_else(|| invalid_destination(format!("No active Data Source has ID {id:?}")))
         })
@@ -694,8 +689,12 @@ pub(crate) fn resolve_page_destination(
         }
         (Some(exact), _) => exact.into_destination(placement, at),
         (None, Some(prefixed)) => prefixed?.into_destination(placement, at),
-        (None, None) => DestinationId::Page(resolve_page_selector(client, &project.id, selector)?)
-            .into_destination(placement, at),
+        (None, None) => DestinationId::Page(resolve_page_selector(
+            client,
+            context.project_id(),
+            selector,
+        )?)
+        .into_destination(placement, at),
     }
 }
 
@@ -749,11 +748,11 @@ fn data_source_destination(
 
 fn require_destination_page(
     client: &CoreClient,
-    project_id: &str,
+    project_id: Option<&str>,
     id: &str,
 ) -> Result<bool, CliError> {
     let page = unwrap_library(client.library_read(
-        Some(project_id),
+        project_id,
         LibraryRead::PageLifecyclePreflight {
             page_id: id.to_owned(),
         },
@@ -766,12 +765,12 @@ fn require_destination_page(
 
 fn exact_data_source(
     client: &CoreClient,
-    project_id: &str,
+    project_id: Option<&str>,
     id: &str,
 ) -> Result<Option<String>, CliError> {
     let source = client
         .database_read(
-            Some(project_id),
+            project_id,
             DatabaseRead::DataSource {
                 data_source_id: id.to_owned(),
             },
@@ -793,18 +792,18 @@ fn exact_data_source(
 
 fn exact_destination(
     client: &CoreClient,
-    project: &ProjectWorkspaceProject,
+    context: &ContentContext,
     id: &str,
 ) -> Result<Option<DestinationId>, CliError> {
     if id.contains('/') {
         return Ok(None);
     }
-    if require_destination_page(client, &project.id, id)? {
+    if require_destination_page(client, context.project_id(), id)? {
         return Ok(Some(DestinationId::Page(id.to_owned())));
     }
     let database = client
         .database_read(
-            Some(&project.id),
+            context.project_id(),
             DatabaseRead::Database {
                 target: DatabaseIdentityTarget::Database {
                     database_id: id.to_owned(),
@@ -819,12 +818,12 @@ fn exact_destination(
             };
             Ok(Some(DestinationId::DataSource(active_data_source_id(
                 client,
-                &project.id,
+                context.project_id(),
                 id,
             )?)))
         }
         ResponseEnvelope::Error(error) if error.code == CoreErrorCode::NotFound => {
-            Ok(exact_data_source(client, &project.id, id)?.map(DestinationId::DataSource))
+            Ok(exact_data_source(client, context.project_id(), id)?.map(DestinationId::DataSource))
         }
         ResponseEnvelope::Error(error) => Err(map_core_error(error)),
     }
@@ -865,33 +864,13 @@ fn reject_data_source_placement(placement: &DataSourcePlacementArgs) -> Result<(
     ))
 }
 
-fn primary_data_source(
-    client: &CoreClient,
-    project: &ProjectWorkspaceProject,
-) -> Result<String, CliError> {
-    let snapshot = unwrap_database(client.database_read(
-        Some(&project.id),
-        DatabaseRead::Database {
-            target: DatabaseIdentityTarget::Database {
-                database_id: project.database_id.clone(),
-            },
-        },
-    ))?;
-    let DatabaseReadValue::Database { .. } = snapshot.value else {
-        return Err(internal(
-            "Core returned the wrong primary Database snapshot",
-        ));
-    };
-    active_data_source_id(client, &project.id, &project.database_id)
-}
-
 fn active_data_source_id(
     client: &CoreClient,
-    project_id: &str,
+    project_id: Option<&str>,
     database_id: &str,
 ) -> Result<String, CliError> {
     let snapshot = unwrap_database(client.database_read(
-        Some(project_id),
+        project_id,
         DatabaseRead::DataSourceWindow {
             database_id: database_id.to_owned(),
             window: Default::default(),
@@ -993,21 +972,20 @@ pub(crate) struct PageAcceptanceResult {
 /// Acceptance acts for a Member, a person or their Agent; Core guards the review predecessor.
 pub(crate) fn accept_page(
     client: &CoreClient,
-    explicit_project: Option<&str>,
-    cwd: &Path,
+    projects: &ProjectSelector,
     arguments: crate::cli::PageAcceptArgs,
 ) -> Result<CommandOutput, CliError> {
-    let project = selected_project(client, explicit_project, cwd)?;
-    let page_id = resolve_page_selector(client, &project.id, &arguments.page)?;
+    let context = projects.context(client)?;
+    let page_id = resolve_page_selector(client, context.project_id(), &arguments.page)?;
     let response = client
         .workspace_apply(
-            Some(&project.id),
+            context.project_id(),
             ModuleApplyRequest {
                 contract_version:
                     nodex_core_contracts::workspace::PROJECT_WORKSPACE_CONTRACT_VERSION,
                 operation_id: crate::retry_key::admit(
                     client,
-                    Some(&project.id),
+                    context.project_id(),
                     "page accept",
                     arguments.idempotency_key.as_deref(),
                     &page_id,

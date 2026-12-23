@@ -17,8 +17,7 @@ use serde::Serialize;
 
 use crate::error::{CliError, CliErrorCode};
 use crate::runtime::{
-    CommandOutput, canonical_page_selector, map_client_error, map_core_error,
-    resolve_page_selector, selected_project, unwrap_library,
+    CommandOutput, map_client_error, map_core_error, resolve_page_selector, unwrap_library,
 };
 
 #[derive(Clone, Debug, PartialEq, Args)]
@@ -91,7 +90,6 @@ pub struct ImportMutationArgs {
 
 pub(crate) fn execute(
     client: &CoreClient,
-    project: Option<&str>,
     cwd: &Path,
     command: ImportCommand,
     json_output: bool,
@@ -121,7 +119,7 @@ pub(crate) fn execute(
                 text
             })
         }
-        ImportCommand::Start(arguments) => start(client, project, cwd, arguments, json_output),
+        ImportCommand::Start(arguments) => start(client, cwd, arguments, json_output),
         ImportCommand::List { limit } => {
             let LibraryReadValue::Imports { items } = read(client, LibraryRead::Imports { limit })?
             else {
@@ -152,7 +150,6 @@ pub(crate) fn execute(
 
 fn start(
     client: &CoreClient,
-    project: Option<&str>,
     cwd: &Path,
     arguments: ImportStartArgs,
     json_output: bool,
@@ -165,7 +162,6 @@ fn start(
         arguments.idempotency_key.as_deref(),
         (
             &path,
-            project,
             &arguments.to,
             &arguments.database,
             &arguments.pages,
@@ -183,7 +179,7 @@ fn start(
         let options = choices(&review.outline.root, &arguments)?;
         let destination = match arguments.to {
             Some(selector) => ImportDestination::Page {
-                page_id: destination_page(client, project, cwd, &selector)?,
+                page_id: resolve_page_selector(client, None, &selector)?,
             },
             None => ImportDestination::Library,
         };
@@ -205,33 +201,6 @@ fn start(
         }
     }
     output(&value, json_output, || summary_text(&value))
-}
-
-fn destination_page(
-    client: &CoreClient,
-    project: Option<&str>,
-    cwd: &Path,
-    selector: &str,
-) -> Result<String, CliError> {
-    if let Some(page_id) = canonical_page_selector(selector)? {
-        return Ok(page_id.to_owned());
-    }
-    if !selector.contains('/') && !selector.trim().starts_with('#') {
-        let read = read(
-            client,
-            LibraryRead::PageLifecyclePreflight {
-                page_id: selector.to_owned(),
-            },
-        )?;
-        let LibraryReadValue::PageLifecyclePreflight { value } = read else {
-            return Err(internal("Core returned the wrong Page identity preflight"));
-        };
-        if value.page.is_some_and(|page| page.lifecycle == "active") {
-            return Ok(selector.to_owned());
-        }
-    }
-    let project = selected_project(client, project, cwd)?;
-    resolve_page_selector(client, &project.id, selector)
 }
 
 fn choices(

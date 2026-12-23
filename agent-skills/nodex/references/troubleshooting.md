@@ -2,7 +2,7 @@
 
 ## CLI or Core unavailable
 
-Run `nodex context` in the current shell to verify Actor, Profile and Project.
+Run `nodex context` in the current shell to verify Actor and Profile.
 Stop the batch on its first identity or connection error. In JSON mode a
 connection refusal is available on stdout and stderr and exits nonzero.
 
@@ -21,13 +21,22 @@ Read the current binary’s parent-command `--help` to find supported operations
 then the relevant command’s help for its parameters. Use a supported operation
 or explain the missing capability.
 
-## Project missing or ambiguous
+## Project required, missing or ambiguous
 
-Use known task context, or run `nodex context` from the intended source/worktree.
-Pass the selected Project's exact ID or unique name with `--project PROJECT_ID`.
-Ask only if the intended context is unknown. Keep the selected Profile pinned
-across directory changes. Neither a Page ID nor a filesystem path grants data
-access; do not select another Project to work around a denial.
+Commands that name their Pages, Databases or Files need no Project. A chat without
+a Project is a normal place to read and edit them.
+
+- `PROJECT_REQUIRED` means the command left out something only a Project supplies.
+  Name the resource, as the message says: a Page, Database or Data Source for `rg`,
+  a destination for `page create` or `page move`, an ID instead of a View or Data Source
+  name. Use `search`, `sql query` or `tree library` to find it across the Library.
+- `PROJECT_NOT_FOUND` means no active Project has the ID or name you passed with
+  `--project`, or the chat's own Project is no longer active.
+- `PROJECT_AMBIGUOUS` means several Projects match. Pass the intended Project's exact ID.
+
+Pass `--project` when the task is about that Project, never to make an unrelated
+command run or to work around a denied access. Keep the selected Profile pinned across
+directory changes.
 
 ## Conflict or response loss
 

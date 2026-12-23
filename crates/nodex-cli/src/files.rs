@@ -14,10 +14,9 @@ use sha2::{Digest, Sha256};
 use utoipa::ToSchema;
 
 use crate::cli::{FileCommand, MutationArgs};
+use crate::content_context::{ContentContext, ProjectSelector};
 use crate::error::{CliError, CliErrorCode};
-use crate::runtime::{
-    CommandOutput, map_client_error, map_core_error, selected_project, unwrap_library,
-};
+use crate::runtime::{CommandOutput, map_client_error, map_core_error, unwrap_library};
 
 #[derive(Serialize, ToSchema)]
 pub(crate) struct FileMutationResult {
@@ -39,23 +38,19 @@ pub(crate) struct FileDownloadResult {
 
 pub(crate) struct FileSession<'a> {
     pub client: &'a CoreClient,
-    pub project_id: String,
+    pub context: ContentContext,
 }
 
 impl<'a> FileSession<'a> {
-    pub fn new(
-        client: &'a CoreClient,
-        project: Option<&str>,
-        cwd: &Path,
-    ) -> Result<Self, CliError> {
+    pub fn new(client: &'a CoreClient, projects: &ProjectSelector) -> Result<Self, CliError> {
         Ok(Self {
             client,
-            project_id: selected_project(client, project, cwd)?.id,
+            context: projects.context(client)?,
         })
     }
 
     pub fn read(&self, read: LibraryRead) -> Result<LibraryReadValue, CliError> {
-        Ok(unwrap_library(self.client.library_read(Some(&self.project_id), read))?.value)
+        Ok(unwrap_library(self.client.library_read(self.context.project_id(), read))?.value)
     }
 
     pub fn apply(
@@ -66,7 +61,7 @@ impl<'a> FileSession<'a> {
         let response = self
             .client
             .library_apply(
-                Some(&self.project_id),
+                self.context.project_id(),
                 ModuleApplyRequest {
                     contract_version: LIBRARY_CONTRACT_VERSION,
                     operation_id,
@@ -124,7 +119,7 @@ impl<'a> FileSession<'a> {
         }
         crate::retry_key::admit(
             self.client,
-            Some(&self.project_id),
+            self.context.project_id(),
             command,
             args.idempotency_key.as_deref(),
             intent,
@@ -163,7 +158,7 @@ impl<'a> FileSession<'a> {
     fn prepare_bytes(&self, operation_id: &str, bytes: &[u8]) -> Result<String, CliError> {
         self.client
             .prepare_file_blob(
-                Some(&self.project_id),
+                self.context.project_id(),
                 operation_id,
                 &self.client.handshake.store_epoch,
                 Some("file"),
@@ -189,7 +184,7 @@ impl<'a> FileSession<'a> {
         }
         let blob = self
             .client
-            .read_file_blob(Some(&self.project_id), file_id, &source, version)
+            .read_file_blob(self.context.project_id(), file_id, &source, version)
             .map_err(map_client_error)?;
         if output == Path::new("-") {
             return Ok(CommandOutput::Bytes(blob.bytes));
@@ -213,12 +208,11 @@ impl<'a> FileSession<'a> {
 
 pub(crate) fn execute(
     client: &CoreClient,
-    project: Option<&str>,
-    cwd: &Path,
+    projects: &ProjectSelector,
     command: FileCommand,
     json_output: bool,
 ) -> Result<CommandOutput, CliError> {
-    let session = FileSession::new(client, project, cwd)?;
+    let session = FileSession::new(client, projects)?;
     match command {
         FileCommand::Read(args) => session.download(
             &args.file_id,
@@ -317,7 +311,7 @@ pub(crate) fn execute(
             )?;
             let blob = client
                 .read_file_blob(
-                    Some(&session.project_id),
+                    session.context.project_id(),
                     &args.write.file_id,
                     &LibraryFileReadSource::Direct,
                     Some(args.version),
