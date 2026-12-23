@@ -539,6 +539,7 @@ function inboxMessage(pageId: string): InboxEntry {
     proposal: null,
     batch: null,
     chatSessionId: null,
+    edit: null,
     scope: LIBRARY_INBOX,
     revision: 1,
   };
@@ -2105,6 +2106,64 @@ it("reuses all start identities and uploaded refs after an unknown outcome, then
   expect(next.launchId).not.toBe(first.launchId);
   expect(next.messageId).not.toBe(first.messageId);
   expect(uploads).toBe(2);
+});
+
+it("saves an edited message once, with the photos it kept and those it already uploaded", async () => {
+  const { host, platform, runtime } = await setup();
+  const image = {
+    uri: "file://picker/photo.jpg",
+    name: "photo.jpg",
+    mimeType: "image/jpeg",
+    width: 1,
+    height: 1,
+  };
+  platform.contents.set(image.uri, Uint8Array.of(1));
+  let outcome: "unknown" | "conflict" | "saved" = "unknown";
+  let uploads = 0;
+  host.onRequest = ({ m }, reply, fail) => {
+    if (m === "files.upload.begin") return reply({ uploadId: String(++uploads) });
+    if (m === "files.upload.commit")
+      return reply({
+        ref: `nodex://files/added-${uploads}`,
+        name: image.name,
+        mimeType: image.mimeType,
+        size: 1,
+      });
+    if (m !== "inbox.edit" || outcome === "saved") return reply({});
+    if (outcome === "unknown") return fail("The change may already be saved.", true);
+    fail("This message changed after you started editing it.", false, "conflict");
+  };
+  const input = {
+    pageId: "message",
+    basis: "hash",
+    originalBody: "Before",
+    text: "After",
+    keptRefs: ["nodex://files/kept"],
+    images: [image],
+  };
+  const unknown = expect(runtime.editInbox(input)).rejects.toMatchObject({ retryable: true });
+  await tick(3_000);
+  await unknown;
+  outcome = "conflict";
+  await expect(runtime.editInbox({ ...input, images: [{ ...image }] })).rejects.toMatchObject({
+    code: "conflict",
+    retryable: false,
+  });
+  const [first, ...repeats] = params(host, "inbox.edit");
+  expect(first).toMatchObject({
+    entryId: "message",
+    basis: "hash",
+    originalBody: "Before",
+    text: "After",
+    fileRefs: ["nodex://files/kept", "nodex://files/added-1"],
+  });
+  expect(repeats).toEqual([first, first, first]);
+  // Once an answer settled it, saving again is a new edit.
+  outcome = "saved";
+  await runtime.editInbox(input);
+  const next = params(host, "inbox.edit").at(-1)!;
+  expect(next.operationId).not.toBe(first!.operationId);
+  expect(next.fileRefs).toEqual(["nodex://files/kept", "nodex://files/added-2"]);
 });
 
 it.each(["text", "pictures", "choices", "refusal"] as const)(

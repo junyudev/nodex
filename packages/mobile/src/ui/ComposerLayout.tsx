@@ -1,7 +1,12 @@
 import { useHeaderHeight } from "@react-navigation/elements";
 import { useState, type ReactNode } from "react";
 import { View } from "react-native";
-import { KeyboardAvoidingView } from "react-native-keyboard-controller";
+import {
+  KeyboardAvoidingView,
+  useReanimatedKeyboardAnimation,
+} from "react-native-keyboard-controller";
+import { interpolate, useAnimatedStyle } from "react-native-reanimated";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { LIQUID_GLASS } from "./glass";
 
@@ -16,6 +21,16 @@ export const insetPadding = ({ top, bottom }: ContentInsets) => ({
   paddingTop: top,
   paddingBottom: bottom,
 });
+
+/** A foot's bottom inset, which gives way to the keyboard so the two never leave a gap. */
+export const useFootInset = () => {
+  const insets = useSafeAreaInsets();
+  const { progress } = useReanimatedKeyboardAnimation();
+  const resting = Math.max(insets.bottom, 8);
+  return useAnimatedStyle(() => ({
+    paddingBottom: interpolate(progress.value, [0, 1], [resting, 8]),
+  }));
+};
 
 /** Roughly one Composer, so a list's first layout already rests above where it will float. */
 const INITIAL_FOOT_HEIGHT = 96;

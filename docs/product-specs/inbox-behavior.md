@@ -319,6 +319,7 @@ is rewritten, what Nodex made of the old text steps aside.
   `Edit as Page` instead.
 - Handled messages are a record of what was decided and are not edited from
   Activity.
+- The phone [edits by the same rules](./mobile-companion-behavior.md#inbox).
 
 ## Inbox and Activity
 

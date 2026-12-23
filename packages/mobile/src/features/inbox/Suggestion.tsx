@@ -5,7 +5,13 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Markdown } from "../../markdown/Markdown";
 import { useRootNavigation, type ScreenProps } from "../../navigation/types";
-import { fetchInboxEntry, onInboxChanged, useAgentCatalog, useProjects } from "../../runtime";
+import {
+  fetchInboxEntry,
+  onInboxChanged,
+  useAgentCatalog,
+  useConnection,
+  useProjects,
+} from "../../runtime";
 import { Icon } from "../../ui/icons";
 import { Button, EmptyState, Tap, Txt } from "../../ui/primitives";
 import { agentLabel } from "../pickers/agent-choice";
@@ -22,11 +28,14 @@ import { handlePassedReturnTime, useDecide } from "./use-decide";
 
 /**
  * The message as its Space has it now, showing the copy already in hand until that arrives, and
- * following it as it changes, so a decision's progress shows where it was made.
+ * following it as it changes, so a decision's progress shows where it was made. One opened while
+ * the Space was out of reach is read once it is back.
  */
 export const useInboxEntry = (pageId: string, initial: InboxEntry | undefined) => {
   const [message, setMessage] = useState<InboxEntry | null>(initial ?? null);
+  const connected = useConnection().status === "connected";
   useEffect(() => {
+    if (!connected) return undefined;
     let latest = 0;
     let open = true;
     const read = () => {
@@ -45,7 +54,7 @@ export const useInboxEntry = (pageId: string, initial: InboxEntry | undefined) =
       open = false;
       stop();
     };
-  }, [pageId]);
+  }, [pageId, connected]);
   return [message, setMessage] as const;
 };
 
@@ -56,7 +65,39 @@ const QuietLine = ({ text }: { readonly text: string }) => (
   </View>
 );
 
-const OUTDATED = "This changed after it was suggested. Review it on your desktop.";
+const OUTDATED = "This message changed after it was suggested.";
+
+/** What an outdated suggestion offers in place of its decision, which was about the old text. */
+const SuggestAgainButton = ({
+  message,
+  compact,
+  onAsked,
+}: {
+  readonly message: InboxEntry;
+  readonly compact?: boolean;
+  readonly onAsked?: () => void;
+}) => {
+  const decide = useDecide();
+  const [asking, setAsking] = useState(false);
+  return (
+    <Button
+      compact={compact}
+      icon="agent"
+      label="Suggest again"
+      disabled={asking}
+      onPress={async () => {
+        setAsking(true);
+        const asked = await decide(
+          message.id,
+          { type: "request_suggestion" },
+          "Asked for a suggestion",
+        );
+        setAsking(false);
+        if (asked) onAsked?.();
+      }}
+    />
+  );
+};
 
 /** Keep acceptance bound to the reviewed proposal. A new return time is a separate decision. */
 export function useAcceptProposal() {
@@ -202,7 +243,9 @@ export const SuggestionCard = ({ message }: { readonly message: InboxEntry }) =>
           </Txt>
           <Icon name="chevronRight" size={12} color="ink-3" />
         </View>
-        {proposal.outdated || proposalSkills(proposal).length ? null : (
+        {proposal.outdated ? (
+          <SuggestAgainButton compact message={message} />
+        ) : proposalSkills(proposal).length ? null : (
           <AcceptButton compact message={message} proposal={proposal} />
         )}
       </View>
@@ -253,7 +296,7 @@ const SuggestionDetail = ({
       </View>
       {proposal.outdated ? (
         <View className="flex-row items-start gap-1.5">
-          <Icon name="laptop" size={15} color="ink-3" />
+          <Icon name="warning" size={15} color="ink-3" />
           <Txt className="flex-1 text-sm text-ink-3">{OUTDATED}</Txt>
         </View>
       ) : null}
@@ -365,7 +408,9 @@ export const SuggestionPanel = ({ message }: { readonly message: InboxEntry }) =
   return (
     <View className="gap-4 rounded-2xl border-[0.5px] border-line p-4">
       <SuggestionDetail proposal={view.proposal} {...skills} />
-      {view.proposal.outdated ? null : (
+      {view.proposal.outdated ? (
+        <SuggestAgainButton message={message} />
+      ) : (
         <AcceptButton
           message={message}
           proposal={view.proposal}
@@ -394,6 +439,9 @@ export const SuggestionScreen = ({ route, navigation }: ScreenProps<"Suggestion"
       </View>
     );
   }
+  const close = () => {
+    if (navigation.isFocused()) navigation.goBack();
+  };
   return (
     <View>
       <ScrollView
@@ -402,17 +450,15 @@ export const SuggestionScreen = ({ route, navigation }: ScreenProps<"Suggestion"
       >
         <SuggestionDetail proposal={view.proposal} {...skills} />
       </ScrollView>
-      {view.proposal.outdated ? (
-        <View style={{ height: Math.max(insets.bottom, 16) }} />
-      ) : (
-        <View className="px-5 pt-2" style={{ paddingBottom: Math.max(insets.bottom, 16) }}>
+      <View className="px-5 pt-2" style={{ paddingBottom: Math.max(insets.bottom, 16) }}>
+        {view.proposal.outdated ? (
+          <SuggestAgainButton message={message} onAsked={close} />
+        ) : (
           <AcceptButton
             message={message}
             proposal={view.proposal}
             droppedSkillNames={skills.dropped}
-            onAccepted={() => {
-              if (navigation.isFocused()) navigation.goBack();
-            }}
+            onAccepted={close}
             onExpired={() =>
               navigation.replace("InboxSnoozePicker", {
                 pageId: message.id,
@@ -424,8 +470,8 @@ export const SuggestionScreen = ({ route, navigation }: ScreenProps<"Suggestion"
               })
             }
           />
-        </View>
-      )}
+        )}
+      </View>
     </View>
   );
 };

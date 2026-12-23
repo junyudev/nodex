@@ -253,6 +253,17 @@ export const InboxBatchSchema = z.looseObject({
   action: InboxProposalActionSchema,
 });
 export type InboxBatch = z.infer<typeof InboxBatchSchema>;
+/**
+ * A message as a Composer writes it, which an edit starts from. `basis` names the content it was
+ * read from, so an edit never overwrites a message that has changed since.
+ */
+export const InboxMessageDraftSchema = z.looseObject({
+  basis: z.string(),
+  text: z.string(),
+  /** Its images as refs `files.read` takes, in order. */
+  fileRefs: z.array(z.string()),
+});
+export type InboxMessageDraft = z.infer<typeof InboxMessageDraftSchema>;
 export const IntakeEntrySchema = z.looseObject({
   ...inboxEntry,
   rowKind: z.literal("intake"),
@@ -269,6 +280,17 @@ export const IntakeEntrySchema = z.looseObject({
   proposal: InboxProposalSchema.nullable(),
   batch: InboxBatchSchema.nullable().default(null),
   chatSessionId: z.string().nullable(),
+  /**
+   * What `inbox.edit` starts from. Only `inbox.message` carries it, and it is null for a message
+   * that is no longer the person's to rewrite.
+   */
+  edit: z
+    .discriminatedUnion("kind", [
+      z.looseObject({ kind: z.literal("available"), draft: InboxMessageDraftSchema }),
+      z.looseObject({ kind: z.literal("unavailable"), reason: z.string() }),
+    ])
+    .nullable()
+    .default(null),
 });
 export const TurnEntrySchema = z.looseObject({
   ...inboxEntry,

@@ -215,7 +215,7 @@ export class InboxApplication extends Context.Service<
     /**
      * Saves a stream rewrite and queues automatic advice, keeping the previous proposal visible.
      */
-    readonly edit: (input: InboxEditInput) => InboxMutation;
+    readonly edit: (input: InboxEditInput, operationId?: string) => InboxMutation;
     readonly confirm: (
       input: InboxConfirmInput,
       confirmedBy?: "user" | "nodex",
@@ -730,15 +730,22 @@ export const make = Effect.gen(function* () {
     };
   });
 
-  const edit = Effect.fn("InboxApplication.edit")(function* (input: InboxEditInput) {
+  const edit = Effect.fn("InboxApplication.edit")(function* (
+    input: InboxEditInput,
+    operationId?: string,
+  ) {
     const parsed = yield* parse("edit", () => InboxEditInputSchema.parse(input));
-    return yield* mutate("edit", {
-      kind: "edit_inbox_message",
-      page_id: parsed.pageId,
-      basis: inboxPageBasisToCore(parsed.basis),
-      original_body: parsed.originalBody,
-      body: parsed.body,
-    });
+    return yield* mutate(
+      "edit",
+      {
+        kind: "edit_inbox_message",
+        page_id: parsed.pageId,
+        basis: inboxPageBasisToCore(parsed.basis),
+        original_body: parsed.originalBody,
+        body: parsed.body,
+      },
+      operationId,
+    );
   });
 
   const skillInventory = yield* makeInboxSkills;

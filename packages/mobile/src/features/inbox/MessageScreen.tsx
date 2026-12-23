@@ -10,13 +10,15 @@ import {
   useNewChatPreferences,
   useProjects,
 } from "../../runtime";
+import { BarControl } from "../../ui/BarControl";
 import { formatStreamTime } from "../../ui/format";
-import { Row, RowGroup, SectionLabel, Txt, lightTap } from "../../ui/primitives";
-import { showFailure } from "../../ui/snackbar";
+import { IconButton, Row, RowGroup, SectionLabel, Txt, lightTap } from "../../ui/primitives";
+import { showFailure, showSnack } from "../../ui/snackbar";
 import { useNow } from "../../ui/use-now";
 import { agentChipLabel, effectiveAgentChoice } from "../pickers/agent-choice";
 import { EntryActions, SignatureLine } from "./InboxPane";
 import {
+  canAskForSuggestion,
   entryBrief,
   entryChatSession,
   snoozeLabel,
@@ -59,6 +61,32 @@ export const MessageScreen = ({ route, navigation }: ScreenProps<"Message">) => 
   useEffect(() => {
     clearInboxNotifications(pageId, seenSession);
   }, [pageId, seenSession]);
+
+  // The whole message brings what an edit starts from; a stream row opened early has none yet.
+  const edit = message?.rowKind === "intake" ? message.edit : null;
+  const originalBody = message?.body ?? "";
+  useEffect(() => {
+    navigation.setOptions({
+      headerRight: edit
+        ? () => (
+            <BarControl>
+              <IconButton
+                color={edit.kind === "available" ? "ink" : "ink-3"}
+                label="Edit message"
+                name="edit"
+                onPress={() => {
+                  if (edit.kind === "unavailable") {
+                    showSnack({ text: edit.reason });
+                    return;
+                  }
+                  navigation.navigate("EditMessage", { pageId, originalBody, draft: edit.draft });
+                }}
+              />
+            </BarControl>
+          )
+        : undefined,
+    });
+  }, [navigation, edit, pageId, originalBody]);
 
   if (!message) return <View className="flex-1 bg-surface" />;
 
@@ -184,7 +212,7 @@ export const MessageScreen = ({ route, navigation }: ScreenProps<"Message">) => 
             onPress={() => navigation.navigate("Chat", { sessionId: chat.sessionId })}
           />
         ) : null}
-        {message.suggestion.state === "none" && message.proposal === null ? (
+        {canAskForSuggestion(message) ? (
           <Row
             icon="agent"
             label="Ask for a suggestion"

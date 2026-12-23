@@ -14,6 +14,7 @@ import { ImageViewerScreen } from "../features/chat/ImageViewerScreen";
 import { ChatHistoryScreen } from "../features/chats/ChatHistoryScreen";
 import { useHomeState } from "../features/home/home-state";
 import { HOME_HEADER, HomeScreen } from "../features/home/HomeScreen";
+import { EditMessageScreen } from "../features/inbox/EditMessageScreen";
 import { InboxSnoozePicker } from "../features/inbox/InboxSnoozePicker";
 import { InboxViewPicker } from "../features/inbox/InboxViewPicker";
 import { MessageScreen } from "../features/inbox/MessageScreen";
@@ -166,6 +167,16 @@ export const RootNavigator = () => {
             />
             <Stack.Screen name="Chat" component={ChatScreen} />
             <Stack.Screen name="Message" component={MessageScreen} options={{ title: "" }} />
+            {/* It takes the message's place, so the words seem to become editable where they are. */}
+            <Stack.Screen
+              name="EditMessage"
+              component={EditMessageScreen}
+              options={{
+                title: "Edit message",
+                presentation: "fullScreenModal",
+                animation: "fade",
+              }}
+            />
             <Stack.Screen name="ChatItem" component={ChatItemScreen} options={{ title: "" }} />
             <Stack.Screen
               name="Suggestion"

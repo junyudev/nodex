@@ -1,19 +1,20 @@
 import { presentSessionTitle } from "@/lib/session-title-presentation";
 import { defineMessage, getIntl, type MessageDescriptor, type IntlShape } from "@/lib/i18n";
 import { CoreApiError } from "@/lib/core-api-error";
-import type {
-  ActivityRow,
-  InboxChat,
-  InboxAgentChoice,
-  InboxDispatchAction,
-  InboxEntryKind,
-  InboxAutomationDecision,
-  InboxImportantMessage,
-  InboxItem,
-  InboxPageStatus,
-  InboxProposal,
-  InboxScope,
-  NodexEntryPurpose,
+import {
+  inboxDeliveryFailed,
+  type ActivityRow,
+  type InboxChat,
+  type InboxAgentChoice,
+  type InboxDispatchAction,
+  type InboxEntryKind,
+  type InboxAutomationDecision,
+  type InboxImportantMessage,
+  type InboxItem,
+  type InboxPageStatus,
+  type InboxProposal,
+  type InboxScope,
+  type NodexEntryPurpose,
 } from "../../../shared/inbox";
 import type {
   InboxSuggestionPause,
@@ -111,14 +112,6 @@ export function inboxRowAction(
     : withChoices;
 }
 
-/** Hands the work on: to a chat, or to a run of the automation the message came from. */
-export const isWorkAction = (
-  action: InboxDispatchAction,
-): action is Extract<
-  InboxDispatchAction,
-  { type: "new_chat" | "send_to_chat" | "fork_chat" | "execute_decision" }
-> => isChatAction(action) || action.type === "execute_decision";
-
 export function isInboxItemHandled(item: InboxItem): boolean {
   return item.rowKind === "intake" && !item.waiting;
 }
@@ -129,14 +122,7 @@ export function inboxTriageModel(
   intl: IntlShape = getIntl(),
 ): InboxTriageModel {
   const proposal = item.proposal;
-  if (
-    proposal &&
-    isWorkAction(proposal.action) &&
-    (proposal.state === "failed" ||
-      (proposal.action.type === "execute_decision" &&
-        item.automationDecision?.status === "failed") ||
-      (proposal.state === "dispatching" && proposal.failureKind === "unknown"))
-  ) {
+  if (proposal && inboxDeliveryFailed(item)) {
     return {
       kind: "dispatch-failed",
       proposal,

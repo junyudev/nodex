@@ -9,6 +9,7 @@ import { toast } from "@/components/ui/toast";
 import { useState, type ReactNode } from "react";
 import {
   inboxDispatchRetryable,
+  inboxMessageOpenToEdit,
   type InboxAgentChoice,
   type InboxItem,
   type InboxProposal,
@@ -1177,14 +1178,8 @@ export function InboxTriage({
       opensChat: false,
     });
   }
-  // A delivered or failed delivery's text is settled, and a dispatch editor is already open.
-  // Nodex's own words are not the user's to rewrite.
-  const editable =
-    !manualDraft &&
-    !decided &&
-    model.kind !== "handled" &&
-    model.kind !== "dispatch-failed" &&
-    model.kind !== "answer";
+  // A decision just taken here, or being written in a dispatch editor, already has the text.
+  const editable = !manualDraft && !decided && inboxMessageOpenToEdit(item);
   return children({
     editor: null,
     opensChat: false,

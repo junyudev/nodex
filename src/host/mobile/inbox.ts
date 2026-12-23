@@ -1,9 +1,15 @@
-import { inboxActionSkills } from "../../shared/inbox";
-import type { InboxEntry, InboxProposalAction } from "@nodex/mobile-protocol";
+import { inboxActionSkills, inboxMessageOpenToEdit } from "../../shared/inbox";
+import type { InboxEntry, InboxProposalAction, IntakeEntry } from "@nodex/mobile-protocol";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import { composeMessageText, messageImageBlock } from "../../shared/message-content";
+import { fileSource, parseFileSource } from "../../shared/file-resources";
+import {
+  composeMessageEdit,
+  composeMessageText,
+  messageDraftOf,
+  messageImageBlock,
+} from "../../shared/message-content";
 import { encodeBoundedOperationId, isBoundedOperationId } from "../../shared/operation-identity";
 import { isUuidV7 } from "../../shared/uuid-v7";
 import {
@@ -15,7 +21,7 @@ import {
   type InboxProposal,
 } from "../../shared/inbox";
 import { inboxAgentChoiceOf } from "../../shared/inbox-assignment";
-import { InboxSendInputSchema } from "../../shared/schemas/inbox";
+import { InboxEditInputSchema, InboxSendInputSchema } from "../../shared/schemas/inbox";
 import { CoreAuthority } from "../../main/core-runtime/CoreAuthority";
 import { CoreModuleResponseError } from "../../main/core-client/core-client";
 import { CoreRuntimeError } from "../../main/core-runtime/CoreRuntimeError";
@@ -249,19 +255,42 @@ export const projectInboxEntry = (item: InboxItem): InboxEntry => {
           }
         : null,
     chatSessionId: item.proposal?.chat?.sessionId ?? null,
+    edit: null,
   };
 };
 
+const messageEdit = (item: InboxItem): IntakeEntry["edit"] => {
+  if (!inboxMessageOpenToEdit(item)) return null;
+  if (!item.bodyEditable || item.bodyTruncated)
+    return { kind: "unavailable", reason: "Edit this message’s Page on your desktop." };
+  const { text, fileIds } = messageDraftOf(item.body);
+  return {
+    kind: "available",
+    draft: { basis: item.basis.contentHash, text, fileRefs: fileIds.map(fileSource) },
+  };
+};
+
+/** One message whole, with what an edit of it starts from. */
+export const projectInboxMessage = (item: InboxItem): InboxEntry => {
+  const entry = projectInboxEntry(item);
+  return entry.rowKind === "intake" ? { ...entry, edit: messageEdit(item) } : entry;
+};
+
+const coreRefusal = ({ cause: failure }: InboxApplicationError) => {
+  const cause = Schema.is(CoreRuntimeError)(failure) ? failure.cause : failure;
+  return cause instanceof CoreModuleResponseError ? cause.coreError : null;
+};
+
 const reject = (error: InboxApplicationError) => {
-  const cause = Schema.is(CoreRuntimeError)(error.cause) ? error.cause.cause : error.cause;
   if (error.mayHaveCommitted)
     return unavailable("The change may already be saved. Retry to check it.");
-  if (cause instanceof CoreModuleResponseError) {
+  const refusal = coreRefusal(error);
+  if (refusal) {
     const code =
-      cause.coreError.recovery.kind === "inbox_snooze_time_passed"
+      refusal.recovery.kind === "inbox_snooze_time_passed"
         ? "inbox_snooze_time_passed"
         : "rejected";
-    return rpcError(code, cause.coreError.message, cause.coreError.retryable);
+    return rpcError(code, refusal.message, refusal.retryable);
   }
   if (error.operation === "request-suggestion" && error.cause === null)
     return rpcError("rejected", error.message);
@@ -269,18 +298,27 @@ const reject = (error: InboxApplicationError) => {
 };
 
 /** A phone sees the mapped reason; anything unexpected also reaches the Host's log. */
-const refused = <A, R>(task: Effect.Effect<A, InboxApplicationError, R>) =>
-  task.pipe(
-    Effect.tapError((error) =>
-      Effect.logWarning(`Mobile Inbox ${error.operation} failed: ${error.message}`),
-    ),
-    Effect.mapError(reject),
-  );
+const refusedAs =
+  (reason: typeof reject) =>
+  <A, R>(task: Effect.Effect<A, InboxApplicationError, R>) =>
+    task.pipe(
+      Effect.tapError((error) =>
+        Effect.logWarning(`Mobile Inbox ${error.operation} failed: ${error.message}`),
+      ),
+      Effect.mapError(reason),
+    );
+const refused = refusedAs(reject);
 
-const readFailure = (error: InboxApplicationError) => {
-  const cause = Schema.is(CoreRuntimeError)(error.cause) ? error.cause.cause : error.cause;
-  return cause instanceof CoreModuleResponseError && cause.coreError.code === "not_found"
+const readFailure = (error: InboxApplicationError) =>
+  coreRefusal(error)?.code === "not_found"
     ? missing("This Inbox message is unavailable.")
+    : reject(error);
+
+/** Core would take the edit from the message's current text; the same edit never succeeds again. */
+const editFailure = (error: InboxApplicationError) => {
+  const refusal = error.mayHaveCommitted ? null : coreRefusal(error);
+  return refusal?.retryable && (refusal.code === "conflict" || refusal.code === "revision_conflict")
+    ? rpcError("conflict", "This message changed after you started editing it.")
     : reject(error);
 };
 
@@ -357,6 +395,29 @@ export const makeMobileInbox = Effect.fn("MobileInbox.make")(function* (
       if (result.value.state === "deleted")
         return yield* Effect.fail(missing("This Inbox message was deleted."));
       return { pageId: result.value.pageId };
+    });
+
+  const edit: MobileHandlers["inbox.edit"] = (input) =>
+    Effect.gen(function* () {
+      const operationId = mobileOperationId("mobile.inbox.edit", input.operationId);
+      if (!operationId) return yield* Effect.fail(invalid("The edit identity is invalid."));
+      // The message's own images are written back even when one can no longer be read. Core refuses
+      // an original that is not the message's, so naming one there admits nothing.
+      const kept = new Set(messageDraftOf(input.originalBody).fileIds.map(fileSource));
+      const added = input.fileRefs.filter((ref) => !kept.has(ref));
+      const addedIds = yield* files.captureImages(added);
+      const idOf = new Map(added.map((ref, index) => [ref, addedIds[index]]));
+      const fileIds = input.fileRefs.flatMap((ref) => idOf.get(ref) ?? parseFileSource(ref) ?? []);
+      const parsed = InboxEditInputSchema.safeParse({
+        pageId: input.entryId,
+        basis: { pageId: input.entryId, contentHash: input.basis },
+        originalBody: input.originalBody,
+        body: composeMessageEdit(input.originalBody, input.text, fileIds),
+      });
+      if (!parsed.success)
+        return yield* Effect.fail(invalid("The Inbox message is empty or too long."));
+      yield* inbox.edit(parsed.data, operationId).pipe(refusedAs(editFailure));
+      return {};
     });
 
   const confirm = (input: Parameters<MobileHandlers["inbox.decide"]>[0], operationId: string) =>
@@ -672,10 +733,11 @@ export const makeMobileInbox = Effect.fn("MobileInbox.make")(function* (
     "inbox.message": ({ entryId: pageId }) =>
       inbox.message(pageId).pipe(
         Effect.mapError(readFailure),
-        Effect.map(({ item }) => projectInboxEntry(item)),
+        Effect.map(({ item }) => projectInboxMessage(item)),
       ),
     "inbox.turns": memberTurns(inbox),
     "inbox.capture": capture,
+    "inbox.edit": edit,
     "inbox.decide": decide,
     "inbox.undo": ({ operationId, undoToken }) => {
       const identity = mobileOperationId("mobile.inbox.undo", operationId);
