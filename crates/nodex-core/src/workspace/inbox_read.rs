@@ -648,13 +648,13 @@ pub(super) fn read_message_edit(
     })
 }
 
-/// The Page body while the stream shows it whole and it still has the message shape;
-/// otherwise the message is edited as its Page.
+/// The Page body while it is no longer than a message can be and still has the message shape;
+/// otherwise the message is edited as its Page. The stream may show only its opening.
 fn editable_body(row: &EntryRow) -> Option<String> {
     let markdown = row
         .markdown
         .as_deref()
-        .filter(|_| !row.source_body_truncated)?;
+        .filter(|markdown| markdown.len() <= MAX_AGENT_BODY_BYTES)?;
     let blocks = crate::domain::markdown::parse_markdown(markdown).ok()?;
     super::inbox::has_message_shape(&blocks)
         .then(|| crate::domain::markdown::serialize_markdown(&blocks))
@@ -967,7 +967,7 @@ fn read_item(
             page_status: row.page_status.clone(),
             title: row.title.clone(),
             title_provisional: is_provisional_title(&row.title, row.provisional_title.as_deref()),
-            body_editable: !body_truncated && editable_body(&row).is_some(),
+            body_editable: editable_body(&row).is_some(),
             body,
             body_truncated,
             submitted_at: row.submitted_at.clone(),

@@ -2841,8 +2841,9 @@ export interface components {
                  */
                 readonly body: string;
                 /**
-                 * @description The stream shows the whole body and it still has the message shape, text followed
-                 *     by images, so the user can rewrite it in place. Other bodies are edited as their Page.
+                 * @description The body still has the message shape, its images together before or after its text, and is
+                 *     no longer than a message can be, so the user can rewrite it in place even when `body` is
+                 *     only its opening. Other bodies are edited as their Page.
                  */
                 readonly body_editable: boolean;
                 readonly body_truncated: boolean;
@@ -12373,8 +12374,9 @@ export interface components {
              */
             readonly body: string;
             /**
-             * @description The stream shows the whole body and it still has the message shape, text followed
-             *     by images, so the user can rewrite it in place. Other bodies are edited as their Page.
+             * @description The body still has the message shape, its images together before or after its text, and is
+             *     no longer than a message can be, so the user can rewrite it in place even when `body` is
+             *     only its opening. Other bodies are edited as their Page.
              */
             readonly body_editable: boolean;
             readonly body_truncated: boolean;

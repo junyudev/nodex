@@ -5617,17 +5617,56 @@ fn a_message_keeps_its_images_after_its_text() {
 }
 
 #[test]
-fn a_long_message_streams_its_opening_text_and_is_edited_as_its_page() {
+fn a_long_message_streams_its_opening_text_and_is_edited_whole() {
     let workspace = seeded_workspace();
     let module = &workspace.module;
     let line = "A sentence that keeps the message long enough to pass the stream budget.";
     send(module, "long", &vec![line; 200].join("\n"));
     let long = item(module, "page:long");
     assert!(long.body_truncated);
-    assert!(!long.body_editable);
+    assert!(long.body_editable);
     // Past the budget the stream shows the opening of the message's text.
     assert!(long.body.starts_with(&format!("{line} {line}")));
     assert!(long.body.len() <= 8 * 1024 + 64);
+    let edit = |id: &str, original_body: String, body: String| {
+        module.apply(
+            &host(),
+            request(
+                id,
+                ProjectWorkspaceIntent::EditInboxMessage {
+                    page_id: "page:long".into(),
+                    basis: long.basis.clone(),
+                    original_body,
+                    body,
+                },
+            ),
+        )
+    };
+    // The opening is not the message, so an edit that started from it would drop the rest.
+    assert_eq!(
+        edit("edit:opening", long.body.clone(), "Shorter".into())
+            .unwrap_err()
+            .code,
+        CoreErrorCode::RevisionConflict
+    );
+    let rewritten = vec![line; 201].join("\n");
+    edit("edit:whole", vec![line; 200].join("\n"), rewritten.clone())
+        .expect("a long message is rewritten whole");
+    let snapshot = module
+        .read(
+            &host(),
+            ModuleReadRequest {
+                contract_version: PROJECT_WORKSPACE_CONTRACT_VERSION,
+                read: ProjectWorkspaceRead::InboxMessage {
+                    page_id: "page:long".into(),
+                },
+            },
+        )
+        .expect("read the whole message");
+    let ProjectWorkspaceReadValue::InboxMessage { item: whole } = snapshot.value else {
+        panic!("expected the message");
+    };
+    assert_eq!(whole.body, rewritten);
 }
 
 fn linked_chats(workspace: &TestWorkspace, page_id: &str) -> Vec<String> {
