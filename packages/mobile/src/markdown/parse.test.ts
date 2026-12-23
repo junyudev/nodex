@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { CONVERSATION_MARKDOWN_DIRECTIVES } from "../../../../src/shared/conversation-markdown-display";
 import { flattenNodexMarkdown, plainMarkdownText, previewMarkdown } from "./parse";
 
 describe("flattenNodexMarkdown", () => {
@@ -60,6 +61,54 @@ describe("flattenNodexMarkdown", () => {
       "```\n![a](nodex://files/a)\n```",
       "Text\n\n    ![a](nodex://files/a)",
     ])
+      expect(flattenNodexMarkdown(text)).toBe(text);
+  });
+
+  it("shows a file on the computer by name and place, since a phone cannot open it", () => {
+    for (const [written, shown] of [
+      ["[a.ts](/work/src/a.ts)", "`a.ts`"],
+      ["[a.ts](/work/src/a.ts:148)", "`a.ts` (line 148)"],
+      ["[`src/a.ts:12`](/work/src/a.ts#L12-L14)", "`src/a.ts` (lines 12-14)"],
+      ["[/work/a b/c.md](</work/a b/c.md>)", "`c.md`"],
+      ["[c.md](/work/a%20b/c.md)", "`c.md`"],
+      ["[the parser](packages/x/parse.ts:3)", "the parser (line 3)"],
+      ["[main.rs](file:///C:/work/main.rs)", "`main.rs`"],
+      ["[a.ts](a.ts:12)", "`a.ts` (line 12)"],
+      ["【F:/work/a``b.ts†L1】", "``` a``b.ts ``` (line 1)"],
+      ["\\\\[a.ts](/work/a.ts)", "\\\\`a.ts`"],
+      ["See 【F:/work/src/main.ts†L10-L12】.", "See `main.ts` (lines 10-12)."],
+      [
+        ':codex-file-citation{path="/work/a.ts" line_range_start="1" line_range_end="1"}',
+        "`a.ts` (line 1)",
+      ],
+    ])
+      expect(flattenNodexMarkdown(written!)).toBe(shown);
+  });
+
+  it("keeps links that open, and marks written as code", () => {
+    for (const text of [
+      "[docs](https://x.test/a.ts:12)",
+      "[top](#top)",
+      "[mail](mailto:a@x.test)",
+      "[notes.txt](nodex://files/a1)",
+      'Write `[a.ts](/work/a.ts)`, `:date{start="x"}` or `【F:a.ts†L1】`',
+      'Run `one\n::git-commit{cwd="/work"}\n[a.ts](/work/a.ts)` as written',
+      "\\[a.ts](/work/a.ts)",
+    ])
+      expect(flattenNodexMarkdown(text)).toBe(text);
+  });
+
+  it("hides the marks that tell the app what an Agent did", () => {
+    expect(flattenNodexMarkdown('Done.\n::git-push{cwd="/work" branch="a}b"}')).toBe("Done.\n");
+    expect(flattenNodexMarkdown('Done.\n::git-push{cwd="/wo')).toBe("Done.\n");
+    expect(flattenNodexMarkdown('::git-commit{cwd="/work"} Done.')).toBe(" Done.");
+    expect(flattenNodexMarkdown('::task-stub[Review it]{title="Review"}')).toBe("Review it");
+    for (const name of CONVERSATION_MARKDOWN_DIRECTIVES)
+      expect(flattenNodexMarkdown(`::${name}{title="x"}`), name).toBe("");
+  });
+
+  it("keeps text that only looks like a mark", () => {
+    for (const text of ['::before{content:"note"}', "std::span{1}", "a::b{c} and\n::before"])
       expect(flattenNodexMarkdown(text)).toBe(text);
   });
 
