@@ -1,0 +1,2825 @@
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/EnrichedMarkdownInternalText.kt b/android/src/main/java/com/swmansion/enriched/markdown/EnrichedMarkdownInternalText.kt
+index d71ea3bca20b5361fa01f0f96fd991e105fc49cc..a99cf2cbee1a147b4df4e3d7a09f665eb910511c 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/EnrichedMarkdownInternalText.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/EnrichedMarkdownInternalText.kt
+@@ -9,6 +9,7 @@ import android.view.MotionEvent
+ import com.swmansion.enriched.markdown.accessibility.AccessibilityLabels
+ import com.swmansion.enriched.markdown.accessibility.AccessibleMarkdownTextView
+ import com.swmansion.enriched.markdown.segments.BlockSegmentView
++import com.swmansion.enriched.markdown.spans.drawCodeBackgrounds
+ import com.swmansion.enriched.markdown.spoiler.SpoilerCapable
+ import com.swmansion.enriched.markdown.spoiler.SpoilerOverlay
+ import com.swmansion.enriched.markdown.spoiler.SpoilerOverlayDrawer
+@@ -85,6 +86,7 @@ class EnrichedMarkdownInternalText
+     }
+ 
+     override fun onDraw(canvas: Canvas) {
++      drawCodeBackgrounds(canvas)
+       super.onDraw(canvas)
+       spoilerOverlayDrawer?.draw(canvas)
+     }
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/EnrichedMarkdownText.kt b/android/src/main/java/com/swmansion/enriched/markdown/EnrichedMarkdownText.kt
+index 3e00d90629a0b4b81fce4a9e9c99bc75c4ca8022..6de673e0dfa574363a66f245a3d66cd8dce8c446 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/EnrichedMarkdownText.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/EnrichedMarkdownText.kt
+@@ -24,6 +24,7 @@ import com.swmansion.enriched.markdown.math.LatexErrorReporter
+ import com.swmansion.enriched.markdown.parser.Md4cFlags
+ import com.swmansion.enriched.markdown.parser.Parser
+ import com.swmansion.enriched.markdown.renderer.Renderer
++import com.swmansion.enriched.markdown.spans.drawCodeBackgrounds
+ import com.swmansion.enriched.markdown.spoiler.SpoilerCapable
+ import com.swmansion.enriched.markdown.spoiler.SpoilerOverlay
+ import com.swmansion.enriched.markdown.spoiler.SpoilerOverlayDrawer
+@@ -616,6 +617,7 @@ class EnrichedMarkdownText
+     }
+ 
+     override fun onDraw(canvas: Canvas) {
++      drawCodeBackgrounds(canvas)
+       super.onDraw(canvas)
+       spoilerOverlayDrawer?.draw(canvas)
+     }
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/renderer/BlockStyleContext.kt b/android/src/main/java/com/swmansion/enriched/markdown/renderer/BlockStyleContext.kt
+index c908586bf43849a831456a7512276fd3b3528f65..84e05e0292d0dcd204c7354377478bfd228f5c58 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/renderer/BlockStyleContext.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/renderer/BlockStyleContext.kt
+@@ -30,6 +30,9 @@ private data class BlockStyleEntry(
+   val headingLevel: Int,
+ )
+ 
++/** Nothing is above the text, so its first block needs no margin to set it apart. */
++const val NOTHING_ABOVE = Float.MAX_VALUE
++
+ class BlockStyleContext {
+   var currentBlockType = BlockType.NONE
+     private set
+@@ -44,12 +47,20 @@ class BlockStyleContext {
+   var listMarkerExtra = 0f
+   var ancestorMarkerOffset = 0f
+   var listItemMarkerExtra = 0f
+-  var listItemMarkerWidth: Float? = null
+   var taskItemCount = 0
++
++  /** Where the text of the list item being rendered starts, in pixels from the list's own edge. */
+   var accumulatedIndent = 0
+ 
++  /** Where the content of the list item being rendered starts. */
++  var listItemContentStart = 0
++
++  /** Starts of the list items, and of the paragraphs that follow other content inside one. */
+   val listItemStarts = mutableListOf<Int>()
+ 
++  /** The space already left above the first block; see [Renderer.renderContent]. */
++  var marginAbove = NOTHING_ABOVE
++
+   private val orderedListItemNumbers = ArrayDeque<Int>()
+ 
+   enum class ListType { UNORDERED, ORDERED }
+@@ -158,9 +169,10 @@ class BlockStyleContext {
+     listMarkerExtra = 0f
+     ancestorMarkerOffset = 0f
+     listItemMarkerExtra = 0f
+-    listItemMarkerWidth = null
+     taskItemCount = 0
+     accumulatedIndent = 0
++    listItemContentStart = 0
++    marginAbove = NOTHING_ABOVE
+     listItemStarts.clear()
+     orderedListItemNumbers.clear()
+   }
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/renderer/BlockquoteTextRenderer.kt b/android/src/main/java/com/swmansion/enriched/markdown/renderer/BlockquoteTextRenderer.kt
+index 91f4a7c27aab7a55b5d40de6f9a90aa5858eafdb..d447458e07da2fb8cce58809ed4c72d36e142034 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/renderer/BlockquoteTextRenderer.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/renderer/BlockquoteTextRenderer.kt
+@@ -26,7 +26,8 @@ class BlockquoteTextRenderer(
+     nodes: List<MarkdownASTNode>,
+     onLinkPress: ((String) -> Unit)?,
+     onLinkLongPress: ((String) -> Unit)?,
+-  ): SpannableStringBuilder = renderer.renderContent(nodes, onLinkPress, onLinkLongPress, block = this)
++    marginAbove: Float = NOTHING_ABOVE,
++  ): SpannableStringBuilder = renderer.renderContent(nodes, onLinkPress, onLinkLongPress, block = this, marginAbove = marginAbove)
+ 
+   fun push(context: BlockStyleContext) {
+     context.blockquoteDepth += 1
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/renderer/CodeBlockRenderer.kt b/android/src/main/java/com/swmansion/enriched/markdown/renderer/CodeBlockRenderer.kt
+index 4fcf57d961608ad9326925dad24e5022d35ba3ba..2257fd00a7ec895e13f7b7362c5687b084698301 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/renderer/CodeBlockRenderer.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/renderer/CodeBlockRenderer.kt
+@@ -30,10 +30,14 @@ class CodeBlockRenderer(
+     val style = config.style.codeBlockStyle
+     val context = factory.blockStyleContext
+ 
+-    applyMarginTop(builder, start, style.marginTop)
++    // List content is set tight, so a block there keeps the same small distance on both sides.
++    val inList = context.listDepth > 0
++    val marginBottom = if (inList) style.marginBottom / 2 else style.marginBottom
++    val marginTop = if (inList) maxOf(style.marginTop, marginBottom) else style.marginTop
++    applyMarginTop(builder, start, marginTop)
+ 
+     // Content starts after the potential 1-character marginTop spacer
+-    val contentStart = start + (if (style.marginTop > 0) 1 else 0)
++    val contentStart = start + (if (marginTop > 0) 1 else 0)
+ 
+     context.setCodeBlockStyle(style)
+ 
+@@ -83,7 +87,7 @@ class CodeBlockRenderer(
+     val marginStart = builder.length
+     builder.append("\n")
+     builder.setSpan(
+-      MarginBottomSpan(style.marginBottom),
++      MarginBottomSpan(marginBottom),
+       marginStart,
+       builder.length,
+       SPAN_FLAGS_EXCLUSIVE_EXCLUSIVE,
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/renderer/CodeRenderer.kt b/android/src/main/java/com/swmansion/enriched/markdown/renderer/CodeRenderer.kt
+index 0008d9bf3bbd57a5b2bee0c280f8e7de864b2591..3e1a6501a5a6031c3dadc6ccac7fcbf4ef3e78e2 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/renderer/CodeRenderer.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/renderer/CodeRenderer.kt
+@@ -19,18 +19,21 @@ class CodeRenderer(
+     if (node.children.isEmpty() || node.children.all { it.content.isEmpty() }) return
+ 
+     factory.renderWithSpan(builder, { node.children.forEach { builder.append(it.content) } }) { start, end, blockStyle ->
++      val codeSpan = CodeSpan(factory.styleCache, blockStyle)
+       builder.setSpan(
+-        CodeSpan(factory.styleCache, blockStyle),
++        codeSpan,
+         start,
+         end,
+         SPAN_FLAGS_EXCLUSIVE_EXCLUSIVE,
+       )
+       builder.setSpan(
+-        CodeBackgroundSpan(config.style),
++        CodeBackgroundSpan(config.style, codeSpan),
+         start,
+         end,
+         SPAN_FLAGS_EXCLUSIVE_EXCLUSIVE,
+       )
++      // On finished text, which holds what follows the code and every font around it.
++      factory.runAfterRender { text -> CodeSpacingLayout(text, codeSpan).apply() }
+     }
+   }
+ }
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/renderer/CodeSpacingLayout.kt b/android/src/main/java/com/swmansion/enriched/markdown/renderer/CodeSpacingLayout.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..ed5564c8d38de16ea4982140be3ba59ef2102d34
+--- /dev/null
++++ b/android/src/main/java/com/swmansion/enriched/markdown/renderer/CodeSpacingLayout.kt
+@@ -0,0 +1,143 @@
++package com.swmansion.enriched.markdown.renderer
++
++import android.content.res.Resources
++import android.text.Spannable
++import android.text.style.CharacterStyle
++import android.text.style.ReplacementSpan
++import com.swmansion.enriched.markdown.spans.CodeBackgroundSpan
++import com.swmansion.enriched.markdown.spans.CodeLetterSpacingSpan
++import com.swmansion.enriched.markdown.spans.CodeSpan
++import com.swmansion.enriched.markdown.spans.CodeTrailingRoomSpan
++import com.swmansion.enriched.markdown.utils.text.span.SPAN_FLAGS_EXCLUSIVE_EXCLUSIVE
++import java.text.BreakIterator
++import kotlin.math.abs
++import kotlin.math.max
++import kotlin.math.min
++
++/**
++ * Makes room in finished text for the padding of an inline code box, so the box never sits over the
++ * text around it. The start and end of a line need none: there the box hangs into the margin.
++ *
++ * Android cannot simply kern two characters apart. Letter spacing goes half on each side of a
++ * character, and a replacement takes any width but lets the line break on both sides of it. So a
++ * space, the usual neighbor, takes the room as letter spacing. Between words the room follows the
++ * word, replaced as far back as the line could break anyway. Punctuation has to stay with its word,
++ * so it takes twice the room as letter spacing and what precedes it gives the outer half back.
++ */
++internal class CodeSpacingLayout(
++  private val text: Spannable,
++  code: CodeSpan,
++) {
++  private val room = CodeBackgroundSpan.padding(code)
++  private val start = text.getSpanStart(code)
++  private val end = text.getSpanEnd(code)
++
++  /** The longest run kept whole, in characters. One this wide fills about 70% of the screen. */
++  private val longestWord =
++    Resources
++      .getSystem()
++      .displayMetrics
++      .run { 0.7f * min(widthPixels, heightPixels) / (code.fontSize * MONOSPACED_CHARACTER_WIDTH) }
++      .toInt()
++      .coerceAtLeast(1)
++
++  fun apply() {
++    if (start !in 0 until end || text.getSpans(start, end, ReplacementSpan::class.java).isNotEmpty()) return
++    addRoomAfter()
++    addRoomBefore()
++  }
++
++  private fun addRoomAfter() {
++    if (end >= text.length || text[end] == '\n') return
++    val next = text[end]
++    when {
++      isReplaced(end) -> addTrailingRoom(end, room)
++      next.isWhitespace() -> addLetterSpacing(end, end + 1, room)
++      next in UNPROTECTED_PUNCTUATION -> addLetterSpacing(end, end + 1, room * 2)
++      else -> addTrailingRoom(end, room)
++    }
++  }
++
++  private fun addRoomBefore() {
++    var offset = start
++    var room = room
++    while (offset > 0 && text[offset - 1] != '\n') {
++      val previous = offset - 1
++      when {
++        isReplaced(previous) -> {
++          trailingRoomEndingAt(offset)?.let { changeTrailingRoom(it, room) }
++          return
++        }
++
++        text[previous].isWhitespace() -> {
++          addLetterSpacing(previous, offset, room)
++          return
++        }
++
++        text[previous].isLetterOrDigit() || text[previous].isSurrogate() -> {
++          addTrailingRoom(offset, room)
++          return
++        }
++
++        // Punctuation between two code spans already has the room on both sides.
++        text.getSpans(previous, offset, CodeLetterSpacingSpan::class.java).isNotEmpty() -> {
++          return
++        }
++      }
++      // Half of the spacing falls before the punctuation, so what precedes it gives that back.
++      addLetterSpacing(previous, offset, room * 2)
++      offset = previous
++      room = -room
++    }
++  }
++
++  private fun addLetterSpacing(
++    from: Int,
++    to: Int,
++    room: Float,
++  ) = text.setSpan(CodeLetterSpacingSpan(room), from, to, SPAN_FLAGS_EXCLUSIVE_EXCLUSIVE)
++
++  private fun addTrailingRoom(
++    offset: Int,
++    room: Float,
++  ) = text.setSpan(CodeTrailingRoomSpan(room), wordStart(offset), offset, SPAN_FLAGS_EXCLUSIVE_EXCLUSIVE)
++
++  /** The last place before [offset] where the line may break and the text keeps one style. */
++  private fun wordStart(offset: Int): Int {
++    val from = max(text.lastIndexOf('\n', offset - 1) + 1, offset - longestWord)
++    val breaks = BreakIterator.getLineInstance().also { it.setText(text.substring(from, offset)) }
++    var start = from + max(breaks.preceding(offset - from), 0)
++    var transition = start
++    while (true) {
++      transition = text.nextSpanTransition(transition, offset, CharacterStyle::class.java)
++      if (transition >= offset) break
++      start = transition
++    }
++    return if (text[start].isLowSurrogate() && start + 1 < offset) start + 1 else start
++  }
++
++  private fun isReplaced(offset: Int): Boolean = text.getSpans(offset, offset + 1, ReplacementSpan::class.java).isNotEmpty()
++
++  private fun trailingRoomEndingAt(offset: Int): CodeTrailingRoomSpan? =
++    text.getSpans(offset - 1, offset, CodeTrailingRoomSpan::class.java).firstOrNull { text.getSpanEnd(it) == offset }
++
++  /** The text two boxes stand around, such as a comma, may take over the room the first one made. */
++  private fun changeTrailingRoom(
++    span: CodeTrailingRoomSpan,
++    change: Float,
++  ) {
++    val from = text.getSpanStart(span)
++    val to = text.getSpanEnd(span)
++    text.removeSpan(span)
++    val room = span.room + change
++    if (abs(room) >= 1f) text.setSpan(CodeTrailingRoomSpan(room), from, to, SPAN_FLAGS_EXCLUSIVE_EXCLUSIVE)
++  }
++
++  private companion object {
++    /** In ems. */
++    const val MONOSPACED_CHARACTER_WIDTH = 0.6f
++
++    /** Punctuation that must not start a line, but that only a letter before it would hold back. */
++    const val UNPROTECTED_PUNCTUATION = "：；・·…—–-~～%％"
++  }
++}
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/renderer/HeadingRenderer.kt b/android/src/main/java/com/swmansion/enriched/markdown/renderer/HeadingRenderer.kt
+index 1a8c71b1371bbabdfc2613f699a163472d3c0ecb..ad776f1c33cf95891fa38834e7e41004876cf98e 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/renderer/HeadingRenderer.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/renderer/HeadingRenderer.kt
+@@ -10,6 +10,7 @@ import com.swmansion.enriched.markdown.utils.text.span.applyLinkPillLineHeight
+ import com.swmansion.enriched.markdown.utils.text.span.applyMarginBottom
+ import com.swmansion.enriched.markdown.utils.text.span.applyMarginTop
+ import com.swmansion.enriched.markdown.utils.text.span.createLineHeightSpan
++import com.swmansion.enriched.markdown.utils.text.span.marginBottomAt
+ 
+ class HeadingRenderer(
+   private val config: RendererConfig,
+@@ -30,6 +31,7 @@ class HeadingRenderer(
+ 
+     val headingStyle = config.style.headingStyles[level]!!
+     val blockStyleContext = factory.blockStyleContext
++    val marginAbove = if (start == 0) blockStyleContext.marginAbove else marginBottomAt(builder, start)
+     blockStyleContext.setHeadingStyle(headingStyle, level)
+ 
+     try {
+@@ -73,7 +75,8 @@ class HeadingRenderer(
+         )
+       }
+ 
+-      applyMarginTop(builder, start, headingStyle.marginTop)
++      // A heading's margin takes the place of the one above it rather than adding to it.
++      applyMarginTop(builder, start, headingStyle.marginTop - marginAbove)
+       applyMarginBottom(builder, headingStyle.marginBottom)
+     }
+   }
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/renderer/LinkRenderer.kt b/android/src/main/java/com/swmansion/enriched/markdown/renderer/LinkRenderer.kt
+index 360a4362f5a7b0b30069f7795dded0d3387d521c..45d0cb24a0efa059283f4c2456472df261299152 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/renderer/LinkRenderer.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/renderer/LinkRenderer.kt
+@@ -56,7 +56,6 @@ class LinkRenderer(
+           blockStyle,
+           factory.context,
+           recognizedLink = recognizedLink,
+-          keepsCodeFont = recognizedLink && node.children.any { it.type == MarkdownASTNode.NodeType.Code },
+         ),
+         start,
+         end,
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/renderer/ListItemRenderer.kt b/android/src/main/java/com/swmansion/enriched/markdown/renderer/ListItemRenderer.kt
+index 87d1df2e3c3716eda77baae43cefac289afe9dba..9b6cd522b10b0086ab8d498b73ad809e6769e9ea 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/renderer/ListItemRenderer.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/renderer/ListItemRenderer.kt
+@@ -39,6 +39,12 @@ class ListItemRenderer(
+     val depth = styleContext.listDepth - 1
+     val listStyle = config.style.listStyle
+ 
++    // A nested list starts no further left than the text of the item that holds it, however wide
++    // that item's own marker is.
++    val parentIndent = styleContext.accumulatedIndent
++    val markerStart =
++      if (depth == 0) 0 else maxOf((depth * listStyle.marginLeft + styleContext.ancestorMarkerOffset).toInt(), parentIndent)
++
+     fun makeSpan(drawsMarker: Boolean): BaseListSpan =
+       if (isTask) {
+         TaskListSpan(
+@@ -50,9 +56,9 @@ class ListItemRenderer(
+           taskIndex = taskIndex,
+           isChecked = isChecked,
+           drawsMarker = drawsMarker,
+-          ancestorMarkerOffset = styleContext.ancestorMarkerOffset,
++          markerStart = markerStart,
+           markerExtraWidth = styleContext.listMarkerExtra,
+-          parentMarkerWidth = styleContext.listItemMarkerWidth,
++          parentIndent = parentIndent,
+         )
+       } else {
+         when (listType) {
+@@ -63,8 +69,8 @@ class ListItemRenderer(
+               factory.context,
+               factory.styleCache,
+               drawsMarker,
+-              ancestorMarkerOffset = styleContext.ancestorMarkerOffset,
+-              parentMarkerWidth = styleContext.listItemMarkerWidth,
++              markerStart = markerStart,
++              parentIndent = parentIndent,
+             )
+           }
+ 
+@@ -76,8 +82,8 @@ class ListItemRenderer(
+               factory.styleCache,
+               drawsMarker,
+               markerExtraWidth = styleContext.listMarkerExtra,
+-              ancestorMarkerOffset = styleContext.ancestorMarkerOffset,
+-              parentMarkerWidth = styleContext.listItemMarkerWidth,
++              markerStart = markerStart,
++              parentIndent = parentIndent,
+             ).apply {
+               setItemNumber(styleContext.listItemNumber)
+             }
+@@ -89,16 +95,15 @@ class ListItemRenderer(
+ 
+     val previousMarkerExtra = styleContext.listItemMarkerExtra
+     styleContext.listItemMarkerExtra = markerSpan.markerExtraWidth
+-    val previousMarkerWidth = styleContext.listItemMarkerWidth
+-    styleContext.listItemMarkerWidth = markerSpan.baselineMarkerWidth
+-    val prevIndent = styleContext.accumulatedIndent
+-    styleContext.accumulatedIndent = prevIndent + markerSpan.getLeadingMargin(false)
++    val previousContentStart = styleContext.listItemContentStart
++    styleContext.listItemContentStart = start
++    styleContext.accumulatedIndent = parentIndent + markerSpan.getLeadingMargin(false)
+     try {
+       factory.renderChildren(node, builder, onLinkPress, onLinkLongPress)
+     } finally {
+-      styleContext.accumulatedIndent = prevIndent
++      styleContext.accumulatedIndent = parentIndent
+       styleContext.listItemMarkerExtra = previousMarkerExtra
+-      styleContext.listItemMarkerWidth = previousMarkerWidth
++      styleContext.listItemContentStart = previousContentStart
+     }
+ 
+     if (builder.length == start || builder.substring(start).isBlank()) return
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/renderer/ListRenderer.kt b/android/src/main/java/com/swmansion/enriched/markdown/renderer/ListRenderer.kt
+index d88422262e15fb727d7f10289e2cfd92e54693df..ecdbc001d509e8db55284833640fe0783669c46d 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/renderer/ListRenderer.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/renderer/ListRenderer.kt
+@@ -7,8 +7,10 @@ import com.swmansion.enriched.markdown.spans.MarginBottomSpan
+ import com.swmansion.enriched.markdown.spans.OrderedListSpan
+ import com.swmansion.enriched.markdown.styles.ListStyle
+ import com.swmansion.enriched.markdown.utils.text.span.SPAN_FLAGS_EXCLUSIVE_EXCLUSIVE
++import com.swmansion.enriched.markdown.utils.text.span.SPAN_FLAGS_LINE_HEIGHT_PRIORITY
+ import com.swmansion.enriched.markdown.utils.text.span.applyLineHeightSkippingImages
+ import com.swmansion.enriched.markdown.utils.text.span.applyMarginTop
++import com.swmansion.enriched.markdown.utils.text.span.marginBottomAt
+ 
+ class ListRenderer(
+   private val config: RendererConfig,
+@@ -87,7 +89,9 @@ class ListRenderer(
+     // TODO: LineHeightSpan may also clip superscript/subscript glyphs that extend
+     // outside the normal line bounds. A similar "skip" strategy as for images may
+     // be needed here once super/subscript usage in practice is better understood.
+-    applyLineHeightSkippingImages(builder, start, builder.length, style.lineHeight)
++    //
++    // Priority flag so the blank lines that keep a code block's margins stay as thin as they are.
++    applyLineHeightSkippingImages(builder, start, builder.length, style.lineHeight, SPAN_FLAGS_LINE_HEIGHT_PRIORITY)
+ 
+     // Item spacing and external bottom margin are only handled by the root-level list
+     if (depth == 0) {
+@@ -103,9 +107,9 @@ class ListRenderer(
+     }
+   }
+ 
+-  // Inserts the vertical gap between consecutive items (including nested ones)
+-  // by spanning the newline that precedes each item start. The first item of
+-  // the root list gets no spacing above it.
++  // Inserts the vertical gap between consecutive items (including nested ones), and
++  // between the paragraphs of one item, by spanning the newline that precedes each
++  // start. The first item of the root list gets no spacing above it.
+   private fun applyItemSpacing(
+     builder: SpannableStringBuilder,
+     start: Int,
+@@ -121,8 +125,11 @@ class ListRenderer(
+         .sorted()
+ 
+     for (itemStart in itemStarts.drop(1)) {
++      // A code block already keeps its own margin there.
++      val spacing = itemSpacing - marginBottomAt(builder, itemStart)
++      if (spacing <= 0f) continue
+       builder.setSpan(
+-        ListItemSpacingSpan(itemSpacing),
++        ListItemSpacingSpan(spacing),
+         itemStart - 1,
+         itemStart,
+         SPAN_FLAGS_EXCLUSIVE_EXCLUSIVE,
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/renderer/NodeRenderer.kt b/android/src/main/java/com/swmansion/enriched/markdown/renderer/NodeRenderer.kt
+index 7381fa20c64635d6aa6bdee6214694ac9f760954..cb34a3493a10b74a110ae59945f699f6e81da651 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/renderer/NodeRenderer.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/renderer/NodeRenderer.kt
+@@ -1,8 +1,8 @@
+ package com.swmansion.enriched.markdown.renderer
+ 
+ import android.content.Context
++import android.text.Spannable
+ import android.text.SpannableStringBuilder
+-import android.text.Spanned
+ import android.text.style.MetricAffectingSpan
+ import com.swmansion.enriched.markdown.math.LatexErrorReporter
+ import com.swmansion.enriched.markdown.parser.MarkdownASTNode
+@@ -51,7 +51,7 @@ class RendererFactory(
+   )
+ 
+   private val deferredSpans = mutableListOf<DeferredSpan>()
+-  private val afterRenderActions = mutableListOf<(Spanned) -> Unit>()
++  private val afterRenderActions = mutableListOf<(Spannable) -> Unit>()
+ 
+   fun registerDeferredSpan(
+     span: MetricAffectingSpan,
+@@ -62,7 +62,7 @@ class RendererFactory(
+   }
+ 
+   /** Runs [action] on the finished text, once every block-level span is in place. */
+-  fun runAfterRender(action: (Spanned) -> Unit) {
++  fun runAfterRender(action: (Spannable) -> Unit) {
+     afterRenderActions.add(action)
+   }
+ 
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/renderer/ParagraphRenderer.kt b/android/src/main/java/com/swmansion/enriched/markdown/renderer/ParagraphRenderer.kt
+index 305acc94734996822db87cf89cb056b3ca84fa4b..06a5f37e5212120b7c2501728b30b75cb91008b5 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/renderer/ParagraphRenderer.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/renderer/ParagraphRenderer.kt
+@@ -24,6 +24,9 @@ class ParagraphRenderer(
+ 
+     // Inside a list, render tight with a single newline - lists own their item spacing.
+     if (context.listDepth > 0) {
++      if (builder.length > context.listItemContentStart && builder.last() == '\n') {
++        context.listItemStarts.add(builder.length)
++      }
+       factory.renderChildren(node, builder, onLinkPress, onLinkLongPress)
+       builder.append("\n")
+       return
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/renderer/Renderer.kt b/android/src/main/java/com/swmansion/enriched/markdown/renderer/Renderer.kt
+index ae4be043e40dde9bac309f378d05d5a065c700c7..3302bdbd9e7e7281be2f6804fd1be73b3ff5bb83 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/renderer/Renderer.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/renderer/Renderer.kt
+@@ -52,6 +52,9 @@ class Renderer {
+    * content as e.g. blockquote text without this class knowing anything
+    * block-specific. See [BlockquoteTextRenderer].
+    *
++   * [marginAbove] is the space the caller leaves above this text. A first heading asks only for what
++   * its own margin has beyond that, and for none with [NOTHING_ABOVE].
++   *
+    * The builder is returned as-is rather than frozen into a `SpannableString`:
+    * the markdown text view adopts it verbatim (see `NoCopySpannableFactory`),
+    * and converting it would cost a quadratic span copy for no benefit. Each call
+@@ -62,6 +65,7 @@ class Renderer {
+     onLinkPress: ((String) -> Unit)? = null,
+     onLinkLongPress: ((String) -> Unit)? = null,
+     block: BlockquoteTextRenderer? = null,
++    marginAbove: Float = NOTHING_ABOVE,
+   ): SpannableStringBuilder {
+     val factory =
+       requireNotNull(cachedFactory) {
+@@ -69,6 +73,7 @@ class Renderer {
+       }
+ 
+     factory.resetForNewRender()
++    factory.blockStyleContext.marginAbove = marginAbove
+     collectedImageSpans.clear()
+     lastElementMarginBottom = 0f
+ 
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/segments/BlockquoteContainerView.kt b/android/src/main/java/com/swmansion/enriched/markdown/segments/BlockquoteContainerView.kt
+index 4b0e852d2111017a5c553ca3ab90b59f261d4114..479b48d6659df1dfa10d4020a75948a899830384 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/segments/BlockquoteContainerView.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/segments/BlockquoteContainerView.kt
+@@ -18,7 +18,6 @@ import com.swmansion.enriched.markdown.EnrichedMarkdownInternalText
+ import com.swmansion.enriched.markdown.parser.MarkdownASTNode
+ import com.swmansion.enriched.markdown.styles.BlockquoteStyle
+ import com.swmansion.enriched.markdown.styles.StyleConfig
+-import com.swmansion.enriched.markdown.utils.common.BreakStrategyUtils
+ import com.swmansion.enriched.markdown.utils.common.serialization.MarkdownASTSerializer
+ import com.swmansion.enriched.markdown.views.ContextMenuPopup
+ import kotlin.math.ceil
+@@ -367,6 +366,8 @@ class BlockquoteContainerView(
+       config: StyleConfig,
+       context: Context,
+       width: Float,
++      // The strategy the quote's text views are given, so both wrap alike.
++      breakStrategy: Int,
+       wrapCursor: CodeBlockWrapCursor? = null,
+       // Slot children inside the quote report absolute origins: the quote's own
+       // origin (px, within the host content box) plus its insets.
+@@ -393,7 +394,6 @@ class BlockquoteContainerView(
+       val rendered = MarkdownSegmentRenderer.render(segments, config, context, null, null, style)
+ 
+       val fontSize = style.fontSize
+-      val breakStrategy = BreakStrategyUtils.resolveBreakStrategy(null)
+ 
+       val childrenHeight =
+         SegmentHeightMeasurer.measureSegmentsHeight(
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/segments/ContainerNodeView.kt b/android/src/main/java/com/swmansion/enriched/markdown/segments/ContainerNodeView.kt
+index 14fc20edf6ad9cc3f803f58df39631c50757dbc4..34ca1e96136118e584263ea43bcdf76efbc98a10 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/segments/ContainerNodeView.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/segments/ContainerNodeView.kt
+@@ -35,6 +35,12 @@ open class ContainerNodeView(
+ 
+   protected var trailingMarginEnabled: Boolean = false
+ 
++  init {
++    // Inline code at a line's edge and an overflowing table reach past the text column.
++    clipChildren = false
++    clipToPadding = false
++  }
++
+   // Code block views in document order, descending into nested blockquotes: the
+   // order CodeBlockWrapState indexes them in.
+   internal fun codeBlockViews(): Sequence<CodeBlockContainerView> =
+@@ -191,15 +197,6 @@ open class ContainerNodeView(
+ 
+     val contentWidth = (containerWidth - paddingLeft - paddingRight).coerceAtLeast(0)
+ 
+-    val needsOverhang =
+-      segmentViews.any { view ->
+-        view is TableContainerView &&
+-          ceil(view.tableStyle.horizontalOverflow.toDouble()).toInt() > 0
+-      }
+-    if (clipChildren == needsOverhang) {
+-      clipChildren = !needsOverhang
+-    }
+-
+     var currentY = paddingTop
+     val lastIndex = segmentViews.lastIndex
+     val widthSpec = MeasureSpec.makeMeasureSpec(contentWidth, MeasureSpec.EXACTLY)
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/segments/RenderedSegment.kt b/android/src/main/java/com/swmansion/enriched/markdown/segments/RenderedSegment.kt
+index b2ad3851207599a5d39f54c46beb1c46ff19ded3..92cd076835323fc593491df95b0a11a568292119 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/segments/RenderedSegment.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/segments/RenderedSegment.kt
+@@ -5,6 +5,7 @@ import android.text.Spannable
+ import com.swmansion.enriched.markdown.math.LatexErrorReporter
+ import com.swmansion.enriched.markdown.parser.MarkdownASTNode
+ import com.swmansion.enriched.markdown.renderer.BlockquoteTextRenderer
++import com.swmansion.enriched.markdown.renderer.NOTHING_ABOVE
+ import com.swmansion.enriched.markdown.renderer.Renderer
+ import com.swmansion.enriched.markdown.spans.ImageSpan
+ import com.swmansion.enriched.markdown.styles.BlockquoteStyle
+@@ -75,10 +76,20 @@ object MarkdownSegmentRenderer {
+     blockquoteStyle: BlockquoteStyle? = null,
+     onLatexError: LatexErrorReporter? = null,
+   ): List<RenderedSegment> =
+-    segments.map { segment ->
++    segments.mapIndexed { index, segment ->
+       when (segment) {
+         is MarkdownSegment.Text -> {
+-          renderTextSegment(segment.nodes, style, context, onLinkPress, onLinkLongPress, blockquoteStyle, onLatexError)
++          val marginAbove = if (index == 0) NOTHING_ABOVE else marginBottom(segments[index - 1], style)
++          renderTextSegment(
++            segment.nodes,
++            style,
++            context,
++            onLinkPress,
++            onLinkLongPress,
++            blockquoteStyle,
++            onLatexError,
++            marginAbove,
++          )
+         }
+ 
+         is MarkdownSegment.Table -> {
+@@ -116,6 +127,21 @@ object MarkdownSegmentRenderer {
+       }
+     }
+ 
++  /** The space a segment that is not text leaves below it. Text never follows text. */
++  private fun marginBottom(
++    segment: MarkdownSegment,
++    style: StyleConfig,
++  ): Float =
++    when (segment) {
++      is MarkdownSegment.Text -> 0f
++      is MarkdownSegment.Table -> style.tableStyle.marginBottom
++      is MarkdownSegment.Math -> style.mathStyle.marginBottom
++      is MarkdownSegment.CodeBlock -> style.codeBlockStyle.marginBottom
++      is MarkdownSegment.Blockquote -> style.blockquoteStyle.marginBottom
++      is MarkdownSegment.Video -> style.videoStyle.marginBottom
++      is MarkdownSegment.BlockSlot -> segment.kind.marginBottom(style).toFloat()
++    }
++
+   private fun renderTextSegment(
+     nodes: List<MarkdownASTNode>,
+     style: StyleConfig,
+@@ -124,15 +150,20 @@ object MarkdownSegmentRenderer {
+     onLinkLongPress: ((String) -> Unit)?,
+     blockquoteStyle: BlockquoteStyle?,
+     onLatexError: LatexErrorReporter?,
++    marginAbove: Float,
+   ): RenderedSegment.Text {
+     val renderer = Renderer().apply { configure(style, context, onLatexError) }
+-    val signature = SegmentSignature.signatureForNodes(nodes) xor SegmentSignature.TEXT_KIND_SALT
++    var signature = SegmentSignature.signatureForNodes(nodes) xor SegmentSignature.TEXT_KIND_SALT
++    // A kept view must not hold spacing meant for another place in the document.
++    if (nodes.firstOrNull()?.type == MarkdownASTNode.NodeType.Heading) {
++      signature = SegmentSignature.fnvMixString(signature, marginAbove.toString())
++    }
+ 
+     val styledText =
+       if (blockquoteStyle != null) {
+-        BlockquoteTextRenderer(blockquoteStyle).render(renderer, nodes, onLinkPress, onLinkLongPress)
++        BlockquoteTextRenderer(blockquoteStyle).render(renderer, nodes, onLinkPress, onLinkLongPress, marginAbove)
+       } else {
+-        renderer.renderContent(nodes, onLinkPress, onLinkLongPress)
++        renderer.renderContent(nodes, onLinkPress, onLinkLongPress, marginAbove = marginAbove)
+       }
+ 
+     return RenderedSegment.Text(
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/segments/SegmentHeightMeasurer.kt b/android/src/main/java/com/swmansion/enriched/markdown/segments/SegmentHeightMeasurer.kt
+index a44d084f7b46be46ad6a7e022d23b222c21911d4..a87b12f5321971be6a12fe62b19a7feb3c212016 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/segments/SegmentHeightMeasurer.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/segments/SegmentHeightMeasurer.kt
+@@ -174,6 +174,7 @@ object SegmentHeightMeasurer {
+               style,
+               context,
+               contentWidthPx,
++              breakStrategy,
+               wrapCursor,
+               slotMeasurer,
+               originXPx,
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/segments/TableContainerView.kt b/android/src/main/java/com/swmansion/enriched/markdown/segments/TableContainerView.kt
+index 9a98addf8ab46be03504654ed9e5fce0c5d51fd1..580f92c260a6e811071e9e0d1a8b77a736a168b8 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/segments/TableContainerView.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/segments/TableContainerView.kt
+@@ -27,6 +27,7 @@ import com.swmansion.enriched.markdown.parser.MarkdownASTNode.NodeType
+ import com.swmansion.enriched.markdown.renderer.Renderer
+ import com.swmansion.enriched.markdown.spans.ImageSpan
+ import com.swmansion.enriched.markdown.spans.LinkPillSpan
++import com.swmansion.enriched.markdown.spans.drawCodeBackgrounds
+ import com.swmansion.enriched.markdown.styles.StyleConfig
+ import com.swmansion.enriched.markdown.styles.TableStyle
+ import com.swmansion.enriched.markdown.utils.common.findEnrichedMarkdownAncestor
+@@ -34,6 +35,7 @@ import com.swmansion.enriched.markdown.utils.common.layout.isLayoutRTL
+ import com.swmansion.enriched.markdown.utils.common.serialization.MarkdownASTSerializer
+ import com.swmansion.enriched.markdown.utils.text.conversion.HTMLGenerator
+ import com.swmansion.enriched.markdown.utils.text.extensions.replaceMathSpansWithPlaceholders
++import com.swmansion.enriched.markdown.utils.text.span.SPAN_FLAGS_EXCLUSIVE_EXCLUSIVE_PRIORITY
+ import com.swmansion.enriched.markdown.utils.text.span.prepareWidthAwareSpans
+ import com.swmansion.enriched.markdown.utils.text.view.LinkLongPressMovementMethod
+ import com.swmansion.enriched.markdown.utils.text.view.cancelJSTouchForLinkTap
+@@ -163,7 +165,14 @@ class TableContainerView(
+         Renderer().apply { configure(styleConfig, context) }.renderContent(listOf(paragraph), onLinkPress, onLinkLongPress)
+       }.apply {
+         if (isNotEmpty()) {
+-          if (isHeader) setSpan(HeaderTypefaceSpan(styleConfig.tableHeaderTypeface ?: Typeface.DEFAULT_BOLD), 0, length, 33)
++          if (isHeader) {
++            setSpan(
++              HeaderTypefaceSpan(styleConfig.tableHeaderTypeface ?: Typeface.DEFAULT_BOLD),
++              0,
++              length,
++              SPAN_FLAGS_EXCLUSIVE_EXCLUSIVE_PRIORITY,
++            )
++          }
+           if (alignment != Layout.Alignment.ALIGN_NORMAL) setSpan(AlignmentSpan.Standard(alignment), 0, length, 33)
+         }
+       }
+@@ -432,6 +441,7 @@ class TableContainerView(
+     }
+ 
+   companion object {
++    /** Set with top priority, so it applies before the inline spans and code keeps its own font. */
+     private class HeaderTypefaceSpan(
+       private val typeface: Typeface,
+     ) : MetricAffectingSpan() {
+@@ -525,7 +535,7 @@ class TableContainerView(
+                 }
+               styledText.replaceMathSpansWithPlaceholders(context)
+               if (isHeader && styledText.isNotEmpty()) {
+-                styledText.setSpan(HeaderTypefaceSpan(headerTypeface), 0, styledText.length, 33)
++                styledText.setSpan(HeaderTypefaceSpan(headerTypeface), 0, styledText.length, SPAN_FLAGS_EXCLUSIVE_EXCLUSIVE_PRIORITY)
+               }
+               styledText
+             }
+@@ -547,6 +557,7 @@ class TableContainerView(
+ 
+     init {
+       layoutDirection = View.LAYOUT_DIRECTION_LTR
++      clipChildren = false
+     }
+ 
+     fun configure(
+@@ -586,6 +597,11 @@ class TableContainerView(
+     private val backgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+     private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+ 
++    init {
++      // The box of code that starts or ends a line reaches into the cell's padding.
++      clipChildren = false
++    }
++
+     fun configure(
+       backgroundColor: Int,
+       borderColor: Int,
+@@ -618,6 +634,11 @@ class TableContainerView(
+       importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+     }
+ 
++    override fun onDraw(canvas: Canvas) {
++      drawCodeBackgrounds(canvas)
++      super.onDraw(canvas)
++    }
++
+     override fun onTouchEvent(event: MotionEvent): Boolean {
+       val result = super.onTouchEvent(event)
+       if (event.action == MotionEvent.ACTION_DOWN) cancelJSTouchForLinkTap(event)
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/spans/BaseListSpan.kt b/android/src/main/java/com/swmansion/enriched/markdown/spans/BaseListSpan.kt
+index b17875b3f86788fa0c6f5fc6c7b28133f2338006..374d23b49b0b0bb1a1c9514748903d7fddb6d6f9 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/spans/BaseListSpan.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/spans/BaseListSpan.kt
+@@ -20,11 +20,12 @@ abstract class BaseListSpan(
+   protected val context: Context,
+   protected val styleCache: SpanStyleCache,
+   protected val blockStyle: BlockStyle,
+-  protected val marginLeft: Float,
+   protected val gapWidth: Float,
+   internal val drawsMarker: Boolean = true,
+-  internal val ancestorMarkerOffset: Float = 0f,
+-  internal val parentMarkerWidth: Float? = null,
++  /** Where the marker's column starts, from the edge of the outermost list. */
++  internal val markerStart: Int = 0,
++  /** Where the text of the item that holds this list starts; that item's own span indents by as much. */
++  internal val parentIndent: Int = 0,
+ ) : MetricAffectingSpan(),
+   LeadingMarginSpan {
+   private var cachedText: CharSequence? = null
+@@ -43,24 +44,13 @@ abstract class BaseListSpan(
+   /** How far an ordered list widened this item's column past the one short lists reserve. */
+   internal open val markerExtraWidth: Float = 0f
+ 
+-  /** This item's marker column without [markerExtraWidth]; a nested item measures its indent against it. */
+-  internal open val baselineMarkerWidth: Float get() = getMarkerWidth()
+-
+   override fun updateMeasureState(textPaint: TextPaint) = applyTextStyle(textPaint)
+ 
+   override fun updateDrawState(textPaint: TextPaint) = applyTextStyle(textPaint)
+ 
+   override fun getLeadingMargin(first: Boolean): Int {
+     val effectiveGap = gapWidth.coerceAtLeast(DEFAULT_MIN_GAP)
+-    if (depth == 0) return (getMarkerWidth() + effectiveGap).toInt()
+-
+-    // Subtract truncated absolute indents, each measured from its own item's column, so neither mixed
+-    // columns nor fractional margins accumulate rounding. The widenings are whole pixels and add unchanged.
+-    val markerWidth = baselineMarkerWidth
+-    val parentWidth = parentMarkerWidth ?: markerWidth
+-    val indent = (depth * marginLeft + markerWidth + effectiveGap).toInt()
+-    val parentIndent = ((depth - 1) * marginLeft + parentWidth + effectiveGap).toInt()
+-    return indent - parentIndent + markerExtraWidth.toInt()
++    return markerStart - parentIndent + (getMarkerWidth() + effectiveGap).toInt()
+   }
+ 
+   override fun drawLeadingMargin(
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/spans/CodeBackgroundSpan.kt b/android/src/main/java/com/swmansion/enriched/markdown/spans/CodeBackgroundSpan.kt
+index d2202e763cad981c7b82612693b227674504ffcc..4b94b22c5da12ae26b2e96557eb8e5275a71b3b3 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/spans/CodeBackgroundSpan.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/spans/CodeBackgroundSpan.kt
+@@ -2,205 +2,164 @@ package com.swmansion.enriched.markdown.spans
+ 
+ import android.content.res.Resources
+ import android.graphics.Canvas
++import android.graphics.Color
+ import android.graphics.Paint
+-import android.graphics.Path
+ import android.graphics.RectF
++import android.os.Build
++import android.text.Layout
+ import android.text.Spanned
+-import android.text.style.LineBackgroundSpan
++import android.widget.TextView
+ import com.swmansion.enriched.markdown.spoiler.isConcealedBySpoiler
+ import com.swmansion.enriched.markdown.styles.StyleConfig
+ import kotlin.math.max
+ import kotlin.math.min
+ 
++/**
++ * The box behind inline code. Every line of a wrapped span is a box of its own, closed and padded at
++ * both ends. A box is centered on its capitals and shorter than the line, so boxes on consecutive
++ * lines stay apart. [CodeSpacing] lays out the padding that falls inside a line; at a line's
++ * edge the box hangs into the margin instead, so code keeps its letters in the text column.
++ *
++ * Not a `LineBackgroundSpan`: a text view clips those to the text column, where the hanging edge
++ * would be cut off. The view draws the boxes itself, see [drawCodeBackgrounds].
++ */
+ class CodeBackgroundSpan(
+   private val styleConfig: StyleConfig,
+-) : LineBackgroundSpan {
++  private val codeSpan: CodeSpan,
++) {
+   companion object {
+-    private val CORNER_RADIUS = 4.0f * Resources.getSystem().displayMetrics.density
+-    private const val BORDER_WIDTH = 1.0f
+-
+-    private val sharedBackgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+-    private val sharedBorderPaint =
++    // The box is measured in ems of the code's own font, so it keeps its proportions in a heading,
++    // a table cell or at a larger text size.
++    private const val PADDING_EM = 0.3f
++    private const val HEIGHT_EM = 1.4f
++    private const val CORNER_RADIUS_EM = 0.32f
++
++    /** How far a box may reach past the text column. */
++    private val BLEED = 8f * Resources.getSystem().displayMetrics.density
++    private val BORDER_WIDTH = 0.5f * Resources.getSystem().displayMetrics.density
++
++    private val backgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
++    private val borderPaint =
+       Paint(Paint.ANTI_ALIAS_FLAG).apply {
+         style = Paint.Style.STROKE
+         strokeWidth = BORDER_WIDTH
+-        strokeJoin = Paint.Join.ROUND
+-        strokeCap = Paint.Cap.ROUND
+       }
+-  }
++    private val rect = RectF()
+ 
+-  // Reusable drawing objects per instance
+-  private val rect = RectF()
+-  private val path = Path()
++    fun padding(codeSpan: CodeSpan): Float = codeSpan.fontSize * PADDING_EM
++  }
+ 
+-  override fun drawBackground(
++  internal fun draw(
+     canvas: Canvas,
+-    p: Paint,
+-    left: Int,
+-    right: Int,
+-    top: Int,
+-    baseline: Int,
+-    bottom: Int,
+-    text: CharSequence,
+-    start: Int,
+-    end: Int,
+-    lineNum: Int,
++    layout: Layout,
++    text: Spanned,
+   ) {
+-    if (text !is Spanned) return
+-
+     val spanStart = text.getSpanStart(this)
+     val spanEnd = text.getSpanEnd(this)
+     if (spanStart !in 0 until spanEnd) return
+ 
+-    // The spoiler overlay only covers the text's glyph box, so a background drawn to the line's bounds
+-    // would outline the hidden code around it.
+-    if (text.isConcealedBySpoiler(maxOf(spanStart, start), minOf(spanEnd, end))) return
+-
+-    // Keep CodeSpan and this background span intact for semantic extraction. Draw only
+-    // portions outside replacement pills, including code surrounding a partially covered run.
+-    fun drawUncoveredRange(
+-      rangeStart: Int,
+-      rangeEnd: Int,
+-    ) {
+-      if (max(rangeStart, start) >= min(rangeEnd, end)) return
+-      // 1. Determine relative positioning
+-      val isFirst = rangeStart >= start
+-      val isLast = rangeEnd <= end
+-
+-      // 2. Calculate coordinates
+-      val finalBottom = adjustBottomForMargin(text, end, bottom)
+-      val leadingMargin = InlineBackgroundGeometry.leadingMarginAt(text, start)
+-      val startX =
+-        if (isFirst) {
+-          InlineBackgroundGeometry.horizontalOffset(text, start, end, rangeStart, p, leadingMargin) + left
+-        } else {
+-          left.toFloat() + leadingMargin
+-        }
+-      val endX =
+-        if (isLast) {
+-          InlineBackgroundGeometry.horizontalOffset(text, start, end, rangeEnd, p, leadingMargin) + left
+-        } else {
+-          right.toFloat()
+-        }
+-
+-      rect.set(min(startX, endX), top.toFloat(), max(startX, endX), finalBottom.toFloat())
+-
+-      // 3. Apply Style
+-      val codeStyle = styleConfig.codeStyle
+-      sharedBackgroundPaint.color = codeStyle.backgroundColor
+-      sharedBorderPaint.color = codeStyle.borderColor
+-
+-      drawShapes(canvas, isFirst, isLast)
+-    }
+-
+-    // Runs per code span, per line, per draw: only query for pills if the style can produce any.
+-    val pills = if (styleConfig.hasLinkPills) text.getSpans(spanStart, spanEnd, LinkPillSpan::class.java) else emptyArray()
+-    if (pills.isEmpty()) {
+-      drawUncoveredRange(spanStart, spanEnd)
+-      return
++    backgroundPaint.color = styleConfig.codeStyle.backgroundColor
++    borderPaint.color = styleConfig.codeStyle.borderColor
++
++    for (line in layout.getLineForOffset(spanStart)..layout.getLineForOffset(spanEnd - 1)) {
++      val start = max(spanStart, layout.getLineStart(line))
++      var end = min(spanEnd, layout.getLineEnd(line))
++      // The spaces a line wrapped at hold no text.
++      while (end > start && text[end - 1].isWhitespace()) end--
++      // The spoiler overlay only covers the glyphs, so a box would outline the hidden code around it.
++      if (start >= end || text.isConcealedBySpoiler(start, end)) continue
++      forEachRangeOutsidePills(text, start, end) { from, to -> drawBox(canvas, layout, line, from, to, text) }
+     }
+-    if (pills.size > 1) pills.sortBy { text.getSpanStart(it) }
+-    var cursor = spanStart
+-    for (pill in pills) {
+-      val coveredStart = max(spanStart, text.getSpanStart(pill))
+-      val coveredEnd = min(spanEnd, text.getSpanEnd(pill))
+-      if (coveredStart >= coveredEnd) continue
+-      if (cursor < coveredStart) drawUncoveredRange(cursor, coveredStart)
+-      cursor = max(cursor, coveredEnd)
+-    }
+-    drawUncoveredRange(cursor, spanEnd)
+   }
+ 
+-  private fun drawShapes(
++  private fun drawBox(
+     canvas: Canvas,
+-    isFirst: Boolean,
+-    isLast: Boolean,
++    layout: Layout,
++    line: Int,
++    start: Int,
++    end: Int,
++    text: Spanned,
+   ) {
+-    val radii = createRadii(isFirst, isLast)
+-
+-    path.reset()
+-    path.addRoundRect(rect, radii, Path.Direction.CW)
+-    canvas.drawPath(path, sharedBackgroundPaint)
++    val padding = padding(codeSpan)
++    val startX = layout.xOnLine(line, start) + unmeasuredRoom(text, start, layout.getLineStart(line))
++    val endX = layout.xOnLine(line, end)
++    val left = max(min(startX, endX) - padding, -BLEED)
++    val right = min(max(startX, endX) - trailingRoom(text, end) + padding, layout.width + BLEED)
++    if (left >= right) return
++
++    val height = codeSpan.fontSize * HEIGHT_EM
++    val centerY = layout.getLineBaseline(line) - codeSpan.capHeight / 2f
++    val radius = min(codeSpan.fontSize * CORNER_RADIUS_EM, (right - left) / 2f)
++    rect.set(left, centerY - height / 2f, right, centerY + height / 2f)
++    canvas.drawRoundRect(rect, radius, radius, backgroundPaint)
++    if (Color.alpha(borderPaint.color) != 0) canvas.drawRoundRect(rect, radius, radius, borderPaint)
++  }
+ 
+-    if (isFirst && isLast) {
+-      canvas.drawPath(path, sharedBorderPaint)
+-    } else {
+-      drawOpenBorders(canvas, isFirst, isLast)
+-    }
++  /**
++   * Since Android 15 text measured up to an offset leaves out the letter spacing after its last
++   * character, as if the line ended there, while the text that follows is still drawn beyond it.
++   */
++  private fun unmeasuredRoom(
++    text: Spanned,
++    start: Int,
++    lineStart: Int,
++  ): Float {
++    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM || start <= lineStart) return 0f
++    return text.getSpans(start - 1, start, CodeLetterSpacingSpan::class.java).sumOf { it.room.toDouble() }.toFloat() / 2f
+   }
+ 
+-  private fun drawOpenBorders(
+-    canvas: Canvas,
+-    isFirst: Boolean,
+-    isLast: Boolean,
++  /** The room already laid out after the text that ends at [end], as part of its width. */
++  private fun trailingRoom(
++    text: Spanned,
++    end: Int,
++  ): Float =
++    text
++      .getSpans(end - 1, end, CodeTrailingRoomSpan::class.java)
++      .firstOrNull { text.getSpanEnd(it) == end }
++      ?.room ?: 0f
++
++  /** Code keeps its spans under a pill, for semantic extraction, but the pill draws its own box. */
++  private inline fun forEachRangeOutsidePills(
++    text: Spanned,
++    start: Int,
++    end: Int,
++    draw: (from: Int, to: Int) -> Unit,
+   ) {
+-    val r = CORNER_RADIUS
+-    path.reset()
+-
+-    if (isFirst) {
+-      path.moveTo(rect.right, rect.top)
+-      path.lineTo(rect.left + r, rect.top)
+-      path.quadTo(rect.left, rect.top, rect.left, rect.top + r)
+-      path.lineTo(rect.left, rect.bottom - r)
+-      path.quadTo(rect.left, rect.bottom, rect.left + r, rect.bottom)
+-      path.lineTo(rect.right, rect.bottom)
+-    } else if (isLast) {
+-      path.moveTo(rect.left, rect.top)
+-      path.lineTo(rect.right - r, rect.top)
+-      path.quadTo(rect.right, rect.top, rect.right, rect.top + r)
+-      path.lineTo(rect.right, rect.bottom - r)
+-      path.quadTo(rect.right, rect.bottom, rect.right - r, rect.bottom)
+-      path.lineTo(rect.left, rect.bottom)
+-    } else {
+-      path.moveTo(rect.left, rect.top)
+-      path.lineTo(rect.right, rect.top)
+-      path.moveTo(rect.left, rect.bottom)
+-      path.lineTo(rect.right, rect.bottom)
++    var from = start
++    if (styleConfig.hasLinkPills) {
++      for (pill in text.getSpans(start, end, LinkPillSpan::class.java).sortedBy { text.getSpanStart(it) }) {
++        val pillStart = text.getSpanStart(pill)
++        if (from < pillStart) draw(from, min(pillStart, end))
++        from = max(from, text.getSpanEnd(pill))
++      }
+     }
+-    canvas.drawPath(path, sharedBorderPaint)
++    if (from < end) draw(from, end)
+   }
+ 
+-  private fun createRadii(
+-    isFirst: Boolean,
+-    isLast: Boolean,
+-  ) = when {
+-    isFirst && isLast -> {
+-      floatArrayOf(
+-        CORNER_RADIUS,
+-        CORNER_RADIUS,
+-        CORNER_RADIUS,
+-        CORNER_RADIUS,
+-        CORNER_RADIUS,
+-        CORNER_RADIUS,
+-        CORNER_RADIUS,
+-        CORNER_RADIUS,
+-      )
+-    }
+-
+-    isFirst -> {
+-      floatArrayOf(CORNER_RADIUS, CORNER_RADIUS, 0f, 0f, 0f, 0f, CORNER_RADIUS, CORNER_RADIUS)
+-    }
+-
+-    isLast -> {
+-      floatArrayOf(0f, 0f, CORNER_RADIUS, CORNER_RADIUS, CORNER_RADIUS, CORNER_RADIUS, 0f, 0f)
+-    }
+-
+-    else -> {
+-      floatArrayOf(0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f)
+-    }
++  /** The x of [offset], which may be the end of [line]; the layout puts that at the next line's start. */
++  private fun Layout.xOnLine(
++    line: Int,
++    offset: Int,
++  ): Float {
++    if (offset < getLineEnd(line)) return getPrimaryHorizontal(offset)
++    // getLineLeft and getLineRight count the leading margin twice before Android 10.
++    val start = getPrimaryHorizontal(getLineStart(line))
++    val rightToLeft = getParagraphDirection(line) == Layout.DIR_RIGHT_TO_LEFT
++    val margin = if (rightToLeft) width - getParagraphRight(line) else getParagraphLeft(line)
++    val extent = getLineMax(line) - margin
++    return if (rightToLeft) start - extent else start + extent
+   }
++}
+ 
+-  private fun adjustBottomForMargin(
+-    text: Spanned,
+-    lineEnd: Int,
+-    bottom: Int,
+-  ): Int {
+-    if (lineEnd <= 0 || lineEnd > text.length || text[lineEnd - 1] != '\n') return bottom
+-    val marginSpans = text.getSpans(lineEnd - 1, lineEnd, MarginBottomSpan::class.java)
+-    var adjusted = bottom
+-    for (span in marginSpans) {
+-      if (text.getSpanEnd(span) == lineEnd) adjusted -= span.marginBottom.toInt()
+-    }
+-    return adjusted
+-  }
++/** Draws the boxes of this view's inline code. Call it right before the view draws its text. */
++fun TextView.drawCodeBackgrounds(canvas: Canvas) {
++  val layout = layout ?: return
++  val text = text as? Spanned ?: return
++  val spans = text.getSpans(0, text.length, CodeBackgroundSpan::class.java)
++  if (spans.isEmpty()) return
++
++  val checkpoint = canvas.save()
++  canvas.translate(totalPaddingLeft.toFloat(), totalPaddingTop.toFloat())
++  for (span in spans) span.draw(canvas, layout, text)
++  canvas.restoreToCount(checkpoint)
+ }
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/spans/CodeSpacingSpan.kt b/android/src/main/java/com/swmansion/enriched/markdown/spans/CodeSpacingSpan.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..5d5702406a16bb14d0200257374bf481eaa70b85
+--- /dev/null
++++ b/android/src/main/java/com/swmansion/enriched/markdown/spans/CodeSpacingSpan.kt
+@@ -0,0 +1,75 @@
++package com.swmansion.enriched.markdown.spans
++
++import android.graphics.Canvas
++import android.graphics.Paint
++import android.text.Spanned
++import android.text.TextPaint
++import android.text.style.CharacterStyle
++import android.text.style.MetricAffectingSpan
++import android.text.style.ReplacementSpan
++import kotlin.math.roundToInt
++
++/** Room in a line for the padding of an inline code box. It changes how text is laid out, never what it says. */
++sealed interface CodeSpacing
++
++/**
++ * Adds [room] to the width of the one character it covers. Android puts half of it on each side, so
++ * it suits a space, whose halves look the same, or a character that needs room on both sides.
++ */
++class CodeLetterSpacingSpan(
++  val room: Float,
++) : MetricAffectingSpan(),
++  CodeSpacing {
++  override fun updateMeasureState(textPaint: TextPaint) = addRoom(textPaint)
++
++  override fun updateDrawState(textPaint: TextPaint) = addRoom(textPaint)
++
++  private fun addRoom(textPaint: TextPaint) {
++    textPaint.letterSpacing += room / (textPaint.textSize * textPaint.textScaleX)
++  }
++}
++
++/**
++ * Keeps the text it covers as it is, followed by [room], which may be negative. The line breaker sees
++ * one object in its place, which a line may break before and after but not inside.
++ */
++class CodeTrailingRoomSpan(
++  val room: Float,
++) : ReplacementSpan(),
++  CodeSpacing {
++  override fun getSize(
++    paint: Paint,
++    text: CharSequence,
++    start: Int,
++    end: Int,
++    fm: Paint.FontMetricsInt?,
++  ): Int {
++    if (fm != null) paint.getFontMetricsInt(fm)
++    return (paint.measureText(text, start, end) + room).roundToInt()
++  }
++
++  override fun draw(
++    canvas: Canvas,
++    text: CharSequence,
++    start: Int,
++    end: Int,
++    x: Float,
++    top: Int,
++    y: Int,
++    bottom: Int,
++    paint: Paint,
++  ) {
++    var baseline = y.toFloat()
++    if (paint is TextPaint) {
++      // The layout hands a replacement only the spans that change its metrics, not a link's color
++      // or a strikethrough.
++      if (text is Spanned) {
++        for (style in text.getSpans(start, end, CharacterStyle::class.java)) {
++          if (style !is MetricAffectingSpan) style.updateDrawState(paint)
++        }
++      }
++      baseline += paint.baselineShift
++    }
++    canvas.drawText(text, start, end, x, baseline, paint)
++  }
++}
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/spans/CodeSpan.kt b/android/src/main/java/com/swmansion/enriched/markdown/spans/CodeSpan.kt
+index a8c0b171ce6e162c9d039924aa2f59ec439897de..5cdedb557f72691831083ba6b082ecb4e9e8858b 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/spans/CodeSpan.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/spans/CodeSpan.kt
+@@ -1,5 +1,6 @@
+ package com.swmansion.enriched.markdown.spans
+ 
++import android.graphics.Rect
+ import android.graphics.Typeface
+ import android.text.TextPaint
+ import android.text.style.MetricAffectingSpan
+@@ -10,6 +11,19 @@ class CodeSpan(
+   private val styleCache: SpanStyleCache,
+   private val blockStyle: BlockStyle,
+ ) : MetricAffectingSpan() {
++  /**
++   * Monospaced letters run wide and tall, so code without a size of its own reads as large as the
++   * text around it at just under nine tenths of that text's size.
++   */
++  val fontSize: Float =
++    if (styleCache.codeFontSize > 0) styleCache.codeFontSize else blockStyle.fontSize * SIZE_IN_TEXT
++
++  val capHeight: Float by lazy {
++    val paint = TextPaint()
++    applyMonospacedFont(paint)
++    Rect().also { paint.getTextBounds("H", 0, 1, it) }.height().toFloat()
++  }
++
+   override fun updateDrawState(tp: TextPaint) {
+     applyMonospacedFont(tp)
+     tp.color = styleCache.codeColor
+@@ -20,7 +34,7 @@ class CodeSpan(
+   }
+ 
+   private fun applyMonospacedFont(paint: TextPaint) {
+-    paint.textSize = if (styleCache.codeFontSize > 0) styleCache.codeFontSize else blockStyle.fontSize
++    paint.textSize = fontSize
+     val preservedStyle = (paint.typeface?.style ?: 0) and (Typeface.BOLD or Typeface.ITALIC)
+     paint.typeface =
+       if (styleCache.codeFontFamily.isNotEmpty()) {
+@@ -29,4 +43,8 @@ class CodeSpan(
+         SpanStyleCache.getMonospaceTypeface(preservedStyle)
+       }
+   }
++
++  private companion object {
++    const val SIZE_IN_TEXT = 0.88f
++  }
+ }
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/spans/LinkSpan.kt b/android/src/main/java/com/swmansion/enriched/markdown/spans/LinkSpan.kt
+index ff00069cfb795e7304d4e63b6ff1395eb16a443a..2f86201263ea979e6a89bcda154a117b5becfe16 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/spans/LinkSpan.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/spans/LinkSpan.kt
+@@ -18,8 +18,6 @@ class LinkSpan(
+   private val blockStyle: BlockStyle,
+   private val context: Context,
+   val recognizedLink: Boolean = false,
+-  // A recognized code span keeps its code font unless a link or variant font is set.
+-  private val keepsCodeFont: Boolean = false,
+ ) : ClickableSpan() {
+   @Volatile
+   private var longPressTriggered = false
+@@ -48,13 +46,11 @@ class LinkSpan(
+ 
+     val variant = styleCache.resolvedVariantForUrl(url)
+ 
++    // Without a font of its own a link keeps the one its text already has: code, bold, italic.
+     val fontFamily = variant?.fontFamily?.takeIf { it.isNotEmpty() } ?: styleCache.linkFontFamily
+     if (fontFamily.isNotEmpty()) {
+       textPaint.textSize = blockStyle.fontSize
+       textPaint.applyBlockStyleFont(blockStyle.copy(fontFamily = fontFamily), context)
+-    } else if (!keepsCodeFont) {
+-      textPaint.textSize = blockStyle.fontSize
+-      textPaint.applyBlockStyleFont(blockStyle, context)
+     }
+ 
+     textPaint.color = variant?.color ?: styleCache.linkColor
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/spans/ListMarkerAnchorSpan.kt b/android/src/main/java/com/swmansion/enriched/markdown/spans/ListMarkerAnchorSpan.kt
+index 73a9da635514f47ee36ff85de6339b5460d3877d..d0d48c9a7f061d31683e0415c08740d02a0414f1 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/spans/ListMarkerAnchorSpan.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/spans/ListMarkerAnchorSpan.kt
+@@ -30,8 +30,8 @@ class ListMarkerAnchorSpan(
+     if (!first) return
+     if (text is Spanned && text.getSpanStart(this) != start) return
+ 
+-    // Pass the paragraph origin: drawMarker reconstructs its offset from depth,
+-    // matching the x its own span would receive on a plain text line.
++    // Pass the paragraph origin: a marker measures its place from the edge of the
++    // outermost list, matching the x its own span would receive on a plain text line.
+     val originX = if (dir > 0) 0 else layout?.width ?: 0
+     marker.drawMarkerAt(c, p, originX, dir, top, baseline, bottom, layout, start)
+   }
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/spans/OrderedListSpan.kt b/android/src/main/java/com/swmansion/enriched/markdown/spans/OrderedListSpan.kt
+index 02b47cc7d0c0c42d8f5f9617586a7c152b83835c..3db6c5d8e55707b439deb70db1e2c8328f6ae59f 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/spans/OrderedListSpan.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/spans/OrderedListSpan.kt
+@@ -21,8 +21,8 @@ class OrderedListSpan(
+   styleCache: SpanStyleCache,
+   drawsMarker: Boolean = true,
+   override val markerExtraWidth: Float = 0f,
+-  ancestorMarkerOffset: Float = 0f,
+-  parentMarkerWidth: Float? = null,
++  markerStart: Int = 0,
++  parentIndent: Int = 0,
+ ) : BaseListSpan(
+     depth = depth,
+     context = context,
+@@ -34,11 +34,10 @@ class OrderedListSpan(
+         fontWeight = listStyle.fontWeight,
+         color = listStyle.color,
+       ),
+-    marginLeft = listStyle.marginLeft,
+     gapWidth = listStyle.gapWidth,
+     drawsMarker = drawsMarker,
+-    ancestorMarkerOffset = ancestorMarkerOffset,
+-    parentMarkerWidth = parentMarkerWidth,
++    markerStart = markerStart,
++    parentIndent = parentIndent,
+   ) {
+   companion object {
+     private val sharedMarkerPaint = TextPaint().apply { isAntiAlias = true }
+@@ -86,8 +85,6 @@ class OrderedListSpan(
+ 
+   override fun getMarkerWidth(): Float = defaultMarkerWidth + markerExtraWidth
+ 
+-  override val baselineMarkerWidth: Float get() = defaultMarkerWidth
+-
+   var itemNumber: Int = 1
+     private set
+ 
+@@ -106,7 +103,7 @@ class OrderedListSpan(
+     val text = if (dir < 0) ".$itemNumber" else "$itemNumber."
+     val textWidth = markerPaint.measureText(text)
+ 
+-    val markerRightEdge = x + (depth * marginLeft + ancestorMarkerOffset + getMarkerWidth()) * dir
++    val markerRightEdge = x + (markerStart + getMarkerWidth()) * dir
+     val markerX = if (dir > 0) markerRightEdge - textWidth else markerRightEdge
+ 
+     canvas.drawText(text, markerX, baseline.toFloat(), markerPaint)
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/spans/TaskListSpan.kt b/android/src/main/java/com/swmansion/enriched/markdown/spans/TaskListSpan.kt
+index 24ca5d92052d0413c782e74d381196a190eeb1eb..777c6de34072a1515360b4bafe4baf0e992f32ce 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/spans/TaskListSpan.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/spans/TaskListSpan.kt
+@@ -20,9 +20,9 @@ class TaskListSpan(
+   val taskIndex: Int,
+   val isChecked: Boolean,
+   drawsMarker: Boolean = true,
+-  ancestorMarkerOffset: Float = 0f,
++  markerStart: Int = 0,
+   override val markerExtraWidth: Float = 0f,
+-  parentMarkerWidth: Float? = null,
++  parentIndent: Int = 0,
+ ) : BaseListSpan(
+     depth = depth,
+     context = context,
+@@ -34,11 +34,10 @@ class TaskListSpan(
+         fontWeight = listStyle.fontWeight,
+         color = listStyle.color,
+       ),
+-    marginLeft = listStyle.marginLeft,
+     gapWidth = listStyle.gapWidth,
+     drawsMarker = drawsMarker,
+-    ancestorMarkerOffset = ancestorMarkerOffset,
+-    parentMarkerWidth = parentMarkerWidth,
++    markerStart = markerStart,
++    parentIndent = parentIndent,
+   ) {
+   private val checkboxSize = taskStyle.checkboxSize
+   private val checkboxColumnWidth = listStyle.effectiveMarkerWidth(checkboxSize)
+@@ -66,8 +65,6 @@ class TaskListSpan(
+ 
+   override fun getMarkerWidth(): Float = markerColumnWidth
+ 
+-  override val baselineMarkerWidth: Float get() = checkboxColumnWidth
+-
+   override fun drawMarker(
+     canvas: Canvas,
+     paint: Paint,
+@@ -84,7 +81,7 @@ class TaskListSpan(
+     // Right-align the checkbox inside the reserved marker column so it hugs
+     // the gap before the text. At the default (markerColumnWidth ==
+     // checkboxSize) this is identical to the previous flush-left layout.
+-    val centerX = x + (depth * marginLeft + ancestorMarkerOffset + markerColumnWidth - checkboxSize / HALF_DIVISOR) * dir
++    val centerX = x + (markerStart + markerColumnWidth - checkboxSize / HALF_DIVISOR) * dir
+     val half = checkboxSize / HALF_DIVISOR
+     rect.set(centerX - half, centerY - half, centerX + half, centerY + half)
+ 
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/spans/UnorderedListSpan.kt b/android/src/main/java/com/swmansion/enriched/markdown/spans/UnorderedListSpan.kt
+index a7597f88a0826b9cdc9f6740fc75bd48685fc1b2..2a047800b647dd8a6d50ed8392cd03bd16d17380 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/spans/UnorderedListSpan.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/spans/UnorderedListSpan.kt
+@@ -14,8 +14,8 @@ class UnorderedListSpan(
+   context: Context,
+   styleCache: SpanStyleCache,
+   drawsMarker: Boolean = true,
+-  ancestorMarkerOffset: Float = 0f,
+-  parentMarkerWidth: Float? = null,
++  markerStart: Int = 0,
++  parentIndent: Int = 0,
+ ) : BaseListSpan(
+     depth = depth,
+     context = context,
+@@ -27,11 +27,10 @@ class UnorderedListSpan(
+         fontWeight = listStyle.fontWeight,
+         color = listStyle.color,
+       ),
+-    marginLeft = listStyle.marginLeft,
+     gapWidth = listStyle.gapWidth,
+     drawsMarker = drawsMarker,
+-    ancestorMarkerOffset = ancestorMarkerOffset,
+-    parentMarkerWidth = parentMarkerWidth,
++    markerStart = markerStart,
++    parentIndent = parentIndent,
+   ) {
+   companion object {
+     private val sharedBulletPaint =
+@@ -69,7 +68,7 @@ class UnorderedListSpan(
+     // it hugs the gap before the text — matches iOS behavior and stays
+     // visually flush-left when the column width equals the bullet radius
+     // (the default).
+-    val bulletX = x + (depth * marginLeft + ancestorMarkerOffset + markerColumnWidth) * dir
++    val bulletX = x + (markerStart + markerColumnWidth) * dir
+     val bulletY = baseline + (markerFontMetrics.ascent + markerFontMetrics.descent) / 2f
+ 
+     when (depth) {
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/utils/text/conversion/HTMLGenerator.kt b/android/src/main/java/com/swmansion/enriched/markdown/utils/text/conversion/HTMLGenerator.kt
+index b55937fd73bc5b60f20ce79ea64d92b77e5713dd..1e8cd4a22fc110ce45efc8b68ec966b2882bd431 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/utils/text/conversion/HTMLGenerator.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/utils/text/conversion/HTMLGenerator.kt
+@@ -678,7 +678,7 @@ object HTMLGenerator {
+         }
+ 
+         else -> {
+-          val segmentEnd = minOf(text.nextSpanTransition(i, end, Any::class.java), end)
++          val segmentEnd = minOf(text.nextMarkdownTransition(i, end), end)
+           val segmentText = text.subSequence(i, segmentEnd).toString()
+ 
+           if (segmentText.isNotEmpty() && segmentText != "\n") {
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/utils/text/conversion/MarkdownExtractor.kt b/android/src/main/java/com/swmansion/enriched/markdown/utils/text/conversion/MarkdownExtractor.kt
+index ec5a0347a7c62f6c8d893b189c95d099173ea911..5b8d2806a9c0771342831f47fb12edac6186ff7c 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/utils/text/conversion/MarkdownExtractor.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/utils/text/conversion/MarkdownExtractor.kt
+@@ -55,7 +55,7 @@ object MarkdownExtractor {
+ 
+     var i = start
+     while (i < end) {
+-      val nextTransition = spannable.nextSpanTransition(i, end, Any::class.java)
++      val nextTransition = spannable.nextMarkdownTransition(i, end)
+       val segmentText = spannable.subSequence(i, nextTransition).toString()
+ 
+       val handled =
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/utils/text/conversion/MarkdownTransitions.kt b/android/src/main/java/com/swmansion/enriched/markdown/utils/text/conversion/MarkdownTransitions.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..c132bc66db7e5a5bcff2cb723a0c4b6212b94773
+--- /dev/null
++++ b/android/src/main/java/com/swmansion/enriched/markdown/utils/text/conversion/MarkdownTransitions.kt
+@@ -0,0 +1,22 @@
++package com.swmansion.enriched.markdown.utils.text.conversion
++
++import android.text.Spanned
++import com.swmansion.enriched.markdown.spans.CodeSpacing
++
++/**
++ * Where the markdown of this text next changes after [start], up to [limit]. The room beside inline
++ * code only lays the text out, so its edges do not split a run in two.
++ */
++internal fun Spanned.nextMarkdownTransition(
++  start: Int,
++  limit: Int,
++): Int {
++  var next = nextSpanTransition(start, limit, Any::class.java)
++  while (next < limit && isOnlySpacingEdge(next)) next = nextSpanTransition(next, limit, Any::class.java)
++  return next
++}
++
++private fun Spanned.isOnlySpacingEdge(offset: Int): Boolean =
++  getSpans(offset, offset, Any::class.java)
++    .filter { getSpanStart(it) == offset || getSpanEnd(it) == offset }
++    .all { it is CodeSpacing }
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/utils/text/interaction/TaskListTapUtils.kt b/android/src/main/java/com/swmansion/enriched/markdown/utils/text/interaction/TaskListTapUtils.kt
+index e70b241678d97d7f7786a1ff6197ece6849cbb6b..ddf6d9bb9ea3c6ed3bec08700fdbe381faec16a7 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/utils/text/interaction/TaskListTapUtils.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/utils/text/interaction/TaskListTapUtils.kt
+@@ -131,9 +131,9 @@ object TaskListTapUtils {
+         taskIndex = targetIndex,
+         isChecked = newChecked,
+         drawsMarker = old.drawsMarker,
+-        ancestorMarkerOffset = old.ancestorMarkerOffset,
++        markerStart = old.markerStart,
+         markerExtraWidth = old.markerExtraWidth,
+-        parentMarkerWidth = old.parentMarkerWidth,
++        parentIndent = old.parentIndent,
+       )
+ 
+     // Layout draws leading margins in insertion order, and a re-added span moves to the end of it.
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/utils/text/span/BlockSpacing.kt b/android/src/main/java/com/swmansion/enriched/markdown/utils/text/span/BlockSpacing.kt
+index e5baf086f52708f28b28b9b7b8fa461df5ed01fa..36b498b73794123fdef03573a351a8cb1c6a26c3 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/utils/text/span/BlockSpacing.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/utils/text/span/BlockSpacing.kt
+@@ -123,6 +123,16 @@ fun applyMarginTop(
+   )
+ }
+ 
++/** The margin the block that ends at [offset] leaves below it. */
++fun marginBottomAt(
++  builder: SpannableStringBuilder,
++  offset: Int,
++): Float =
++  builder
++    .getSpans(offset - 1, offset, MarginBottomSpan::class.java)
++    .filter { builder.getSpanEnd(it) == offset }
++    .maxOfOrNull { it.marginBottom } ?: 0f
++
+ fun applyMarginBottom(
+   builder: SpannableStringBuilder,
+   marginBottom: Float,
+diff --git a/ios/EnrichedMarkdownText.mm b/ios/EnrichedMarkdownText.mm
+index f916b19744c62856082dbe67af62d028eeb9e340..0a4de3bd96123b48046019dc115a695c5f83c7b5 100644
+--- a/ios/EnrichedMarkdownText.mm
++++ b/ios/EnrichedMarkdownText.mm
+@@ -470,7 +470,7 @@ - (void)renderMarkdownContent:(NSString *)markdownString
+           return NO;
+ 
+         result = ENRMRenderASTNodes(ast.children, config, allowTrailingMargin, allowFontScaling, maxFontSizeMultiplier,
+-                                    lineBreakStrategy);
++                                    lineBreakStrategy, ENRMNothingAbove);
+         ENRMApplyWritingDirectionMode(result.attributedText, writingDirectionMode, resolvedLayoutDirection);
+         return YES;
+       }
+@@ -496,7 +496,7 @@ - (NSMutableAttributedString *)parseAndRenderMarkdown:(NSString *)markdownString
+ 
+   ENRMRenderResult *result =
+       ENRMRenderASTNodes(ast.children, _config, _allowTrailingMargin, _fontScaleObserver.allowFontScaling,
+-                         _maxFontSizeMultiplier, _lineBreakStrategy);
++                         _maxFontSizeMultiplier, _lineBreakStrategy, ENRMNothingAbove);
+   ENRMApplyWritingDirectionMode(result.attributedText, _writingDirectionMode, _resolvedLayoutDirection);
+ 
+   _lastElementMarginBottom = result.lastElementMarginBottom;
+diff --git a/ios/input/ENRMInputFormatter.mm b/ios/input/ENRMInputFormatter.mm
+index 237e123118b2b28d1c65532d97d8de57516feeda..6c5af70edd9a3c94aab407c00a91c2a7d281fbeb 100644
+--- a/ios/input/ENRMInputFormatter.mm
++++ b/ios/input/ENRMInputFormatter.mm
+@@ -340,7 +340,7 @@ - (void)applyBlockRanges:(NSArray<ENRMBlockRange *> *)blockRanges
+     if (applyRange.length > 0) {
+       [textStorage addAttributes:attributes range:applyRange];
+       if (paragraphStyle.minimumLineHeight > 0) {
+-        applyBaselineOffset(textStorage, applyRange);
++        applyBaselineOffset(textStorage, applyRange, nil);
+       }
+     }
+   }
+@@ -399,7 +399,7 @@ - (void)applyBaseLineHeight:(CGFloat)lineHeight
+       // Unlike applyBaselineOffset, overwrite an offset centered for a previous
+       // line height or font, and clear it when none is needed. Unlike the text renderer,
+       // the input has no block images or super/subscript offsets to preserve.
+-      CGFloat baselineOffset = calculateBaselineOffset(textStorage, paragraphRange);
++      CGFloat baselineOffset = calculateBaselineOffset(textStorage, paragraphRange, nil);
+       if (baselineOffset > 0) {
+         ENRMSetAttributeIfChanged(textStorage, NSBaselineOffsetAttributeName, @(baselineOffset), paragraphRange, nil);
+       } else {
+diff --git a/ios/input/EnrichedMarkdownTextInput.mm b/ios/input/EnrichedMarkdownTextInput.mm
+index 57100a2a770eb2f8a0bbd83cdb01a032fe6cb74b..a8e96b93eb66e2892a0999b1ec8151fa11e3d83c 100644
+--- a/ios/input/EnrichedMarkdownTextInput.mm
++++ b/ios/input/EnrichedMarkdownTextInput.mm
+@@ -693,7 +693,7 @@ - (void)updatePlaceholderText
+   NSMutableAttributedString *text = [[NSMutableAttributedString alloc] initWithString:_placeholderText ?: @""
+                                                                            attributes:attrs];
+   NSRange fullRange = NSMakeRange(0, text.length);
+-  CGFloat baselineOffset = calculateBaselineOffset(text, fullRange);
++  CGFloat baselineOffset = calculateBaselineOffset(text, fullRange, nil);
+   if (baselineOffset > 0) {
+     [text addAttribute:NSBaselineOffsetAttributeName value:@(baselineOffset) range:fullRange];
+   }
+diff --git a/ios/internals/ENRMViewFreeMeasurement.h b/ios/internals/ENRMViewFreeMeasurement.h
+index 2626b098c826ebe7889c01952c12f58b9ad86e3b..13a9a546b75e48a81705641a01bce17cdea63568 100644
+--- a/ios/internals/ENRMViewFreeMeasurement.h
++++ b/ios/internals/ENRMViewFreeMeasurement.h
+@@ -9,6 +9,7 @@
+ #import "ENRMLinkRegexProps.h"
+ #import "ENRMMarkdownParser.h"
+ #import "ENRMTextRenderer.h"
++#import "RenderContext.h"
+ #import "ENRMTextViewSetup.h"
+ #import "ENRMUTF8.h"
+ #import "ImageRequestHeaderUtils.h"
+@@ -204,7 +205,7 @@ static inline CGSize ENRMMeasureMarkdownViewFree(const PropsT &typedProps, CGFlo
+         ENRMResolveLineBreakStrategy([[NSString alloc] initWithUTF8String:typedProps.lineBreakStrategyIOS.c_str()]);
+     ENRMRenderResult *result =
+         ENRMRenderASTNodes(ast.children, config, typedProps.allowTrailingMargin, typedProps.allowFontScaling,
+-                           typedProps.maxFontSizeMultiplier, lineBreakStrategy);
++                           typedProps.maxFontSizeMultiplier, lineBreakStrategy, ENRMNothingAbove);
+     NSMutableAttributedString *text = result.attributedText;
+     if (text.length == 0) {
+       return fallback;
+diff --git a/ios/renderer/AttributedRenderer.m b/ios/renderer/AttributedRenderer.m
+index 737865d74bb27d1fd8c507dda22143f7a590e4d8..d95c09523883ff98205bd20f7d69c306f8bf1ca4 100644
+--- a/ios/renderer/AttributedRenderer.m
++++ b/ios/renderer/AttributedRenderer.m
+@@ -66,6 +66,7 @@ - (NSMutableAttributedString *)renderNodes:(NSArray<MarkdownASTNode *> *)nodes
+   // 4. Let the decorator post-process the finished string (e.g. stamp the quote's line height).
+   [block postProcess:output];
+   ENRMLinkPillsAdoptPlaceholderFonts(output);
++  ENRMSpaceFullWidthPunctuation(output);
+ 
+   // 5. Cleanup global state to prevent side effects in subsequent renders.
+   [context clearBlockStyle];
+diff --git a/ios/renderer/BlockquoteRenderer.m b/ios/renderer/BlockquoteRenderer.m
+index 5f81028d0435517988871086b8d805e7e5fed7cc..7ab38184fc1f5dd36764ab4754f14bd909d37be1 100644
+--- a/ios/renderer/BlockquoteRenderer.m
++++ b/ios/renderer/BlockquoteRenderer.m
+@@ -158,7 +158,7 @@ - (void)applyBaseBlockquoteStyle:(NSMutableAttributedString *)output
+                         }
+                         [output addAttribute:NSParagraphStyleAttributeName value:paragraphStyle range:nonListRange];
+                         applyLineHeight(output, nonListRange, lineHeight);
+-                        applyBaselineOffset(output, nonListRange);
++                        applyBaselineOffset(output, nonListRange, _config.blockquoteFont);
+                       }];
+ 
+   if (padding > 0) {
+diff --git a/ios/renderer/CodeBlockRenderer.m b/ios/renderer/CodeBlockRenderer.m
+index ab46bfe3528a2c20f1ca5a0de271acf1fe538034..41612014420f50f6ee850e84a4c3ca58f3a3a91a 100644
+--- a/ios/renderer/CodeBlockRenderer.m
++++ b/ios/renderer/CodeBlockRenderer.m
+@@ -32,6 +32,11 @@ - (void)renderNodeContent:(MarkdownASTNode *)node
+   CGFloat padding = [_config codeBlockPadding];
+   CGFloat marginTop = [_config codeBlockMarginTop];
+   CGFloat marginBottom = [_config codeBlockMarginBottom];
++  if (listIndent > 0) {
++    // List content is set tight, so the block keeps the same small distance on both sides.
++    marginBottom = marginBottom / 2;
++    marginTop = MAX(marginTop, marginBottom);
++  }
+ 
+   NSUInteger blockStart = output.length;
+   blockStart += applyBlockSpacingBefore(output, blockStart, marginTop);
+diff --git a/ios/renderer/CodeRenderer.m b/ios/renderer/CodeRenderer.m
+index d0a9b3aff298ec236c491cfcd59ad0a26e61c2c7..4e156b7ec0f161eb77ab4f7224bd034a5da88733 100644
+--- a/ios/renderer/CodeRenderer.m
++++ b/ios/renderer/CodeRenderer.m
+@@ -21,27 +21,28 @@ - (void)renderNodeContent:(MarkdownASTNode *)node
+ 
+   UIFont *blockFont = cachedFontFromBlockStyle(blockStyle, context);
+ 
+-  UIFontDescriptorSymbolicTraits traits = blockFont.fontDescriptor.symbolicTraits;
+-  UIFontWeight weight = (traits & UIFontDescriptorTraitBold) ? UIFontWeightBold : UIFontWeightRegular;
++  // Code takes the weight of the text it sits in, so it neither fades nor stands out in a heading.
++  NSDictionary *traits = [blockFont.fontDescriptor objectForKey:UIFontDescriptorTraitsAttribute];
++  UIFontWeight weight = [traits[UIFontWeightTrait] doubleValue];
+ 
+-  CGFloat codeFontSize = _config.codeFontSize > 0 ? _config.codeFontSize : blockStyle.fontSize;
+-
+-  // Both sizes above are unscaled; apply the same multiplier as the surrounding block font.
++  // Monospaced letters run wide and tall, so code without a size of its own reads as large as the
++  // text around it at just under nine tenths of that text's size. The block font is already scaled.
+   CGFloat fontScale = context.allowFontScaling ? RCTFontSizeMultiplierWithMax(context.maxFontSizeMultiplier) : 1.0;
++  CGFloat codeFontSize = _config.codeFontSize > 0 ? _config.codeFontSize * fontScale : blockFont.pointSize * 0.88;
+ 
+   NSString *codeFontFamily = _config.codeFontFamily;
+   UIFont *codeFont;
+-  if (codeFontFamily.length > 0) {
+-    NSString *weightStr = (weight == UIFontWeightBold) ? @"bold" : nil;
++  if (!ENRMIsSystemMonospace(codeFontFamily)) {
++    NSString *weightStr = (weight >= UIFontWeightSemibold) ? @"bold" : nil;
+     codeFont = [RCTFont updateFont:nil
+                         withFamily:codeFontFamily
+                               size:@(codeFontSize)
+                             weight:weightStr
+                              style:nil
+                            variant:nil
+-                   scaleMultiplier:fontScale];
++                   scaleMultiplier:1.0];
+   } else {
+-    codeFont = [UIFont monospacedSystemFontOfSize:codeFontSize * fontScale weight:weight];
++    codeFont = [UIFont monospacedSystemFontOfSize:codeFontSize weight:weight];
+   }
+ 
+   NSUInteger start = output.length;
+@@ -59,11 +60,45 @@ - (void)renderNodeContent:(MarkdownASTNode *)node
+     }
+     codeAttributes[CodeAttributeName] = @YES;
+ 
+-    // Store block line height directly for CodeBackground to use
+-    codeAttributes[@"BlockLineHeight"] = @(UIFontLineHeight(blockFont));
+-
+     [output setAttributes:codeAttributes range:range];
++    [self reserveBoxAround:range font:codeFont in:output];
++  }
++}
++
++/// Gives the box its horizontal padding as space in the line: after the character before the code, and
++/// after the code's last character. A character that ends a line keeps no visible room.
++///
++/// The system sets code apart from the ideographs beside it by an eighth of its size. Before the code it
++/// would start a wrapped line with that space, so the code turns it off by spacing its own letters and
++/// the ideograph carries it instead.
++- (void)reserveBoxAround:(NSRange)range font:(UIFont *)font in:(NSMutableAttributedString *)output
++{
++  static NSCharacterSet *ideographs;
++  static dispatch_once_t onceToken;
++  dispatch_once(&onceToken, ^{
++    NSMutableCharacterSet *set = [NSMutableCharacterSet characterSetWithRange:NSMakeRange(0x4E00, 0x5200)];
++    [set addCharactersInRange:NSMakeRange(0x3400, 0x19C0)];
++    [set addCharactersInRange:NSMakeRange(0x3041, 0xBF)];
++    ideographs = [set copy];
++  });
++
++  NSString *string = output.string;
++  CGFloat room = ENRMInlineCodePadding(font);
++  [output addAttribute:NSKernAttributeName value:@0 range:range];
++  [output addAttribute:NSKernAttributeName
++                 value:@(room)
++                 range:[string rangeOfComposedCharacterSequenceAtIndex:NSMaxRange(range) - 1]];
++
++  if (range.location == 0)
++    return;
++  NSRange before = [string rangeOfComposedCharacterSequenceAtIndex:range.location - 1];
++  unichar character = [string characterAtIndex:before.location];
++  if ([[NSCharacterSet newlineCharacterSet] characterIsMember:character])
++    return;
++  if ([ideographs characterIsMember:character]) {
++    room += font.pointSize / 8.0;
+   }
++  [output addAttribute:NSKernAttributeName value:@(room) range:before];
+ }
+ 
+ @end
+diff --git a/ios/renderer/ENRMBlockquoteTextRenderer.m b/ios/renderer/ENRMBlockquoteTextRenderer.m
+index 40d4dfc83785a265373e2b7193efed9d8cae622c..d9d49faf42413ab55e7199bf65294e62d67198ce 100644
+--- a/ios/renderer/ENRMBlockquoteTextRenderer.m
++++ b/ios/renderer/ENRMBlockquoteTextRenderer.m
+@@ -40,7 +40,7 @@ - (void)postProcess:(NSMutableAttributedString *)text
+   while (location < text.length) {
+     NSRange paragraph = [string paragraphRangeForRange:NSMakeRange(location, 0)];
+     applyLineHeight(text, paragraph, lineHeight);
+-    applyBaselineOffset(text, paragraph);
++    applyBaselineOffset(text, paragraph, _config.blockquoteFont);
+     location = NSMaxRange(paragraph);
+   }
+ }
+diff --git a/ios/renderer/HeadingRenderer.m b/ios/renderer/HeadingRenderer.m
+index b56a930751f594c9bdd6c36970252c30fb68df42..5369dc99115b1972a3225fd127403e99f8ed7e12 100644
+--- a/ios/renderer/HeadingRenderer.m
++++ b/ios/renderer/HeadingRenderer.m
+@@ -47,7 +47,7 @@ - (void)renderNodeContent:(MarkdownASTNode *)node
+ 
+   // Spacing at the very start of the document requires a spacer character (index 0 check)
+   if (start == 0) {
+-    NSUInteger offset = applyBlockSpacingBefore(output, 0, style.marginTop);
++    NSUInteger offset = applyBlockSpacingBefore(output, 0, style.marginTop - context.marginAbove);
+     contentStart += offset;
+     start += offset;
+   }
+@@ -66,11 +66,11 @@ - (void)renderNodeContent:(MarkdownASTNode *)node
+   [output addAttribute:MarkdownTypeAttributeName value:kHeadingTypes[level] range:range];
+ 
+   applyLineHeight(output, range, style.lineHeight);
+-  applyBaselineOffset(output, range);
++  applyBaselineOffset(output, range, style.font);
+   applyTextAlignment(output, range, style.textAlign);
+ 
+   // Skip marginTop for the first block — already handled by applyBlockSpacingBefore above
+-  if (contentStart != 1) {
++  if (start > 0 && contentStart != 1) {
+     NSUInteger inserted = applyParagraphSpacingBefore(output, range, style.marginTop);
+     start += inserted;
+   }
+diff --git a/ios/renderer/ListItemRenderer.m b/ios/renderer/ListItemRenderer.m
+index dd6aa247880c9208088a66b8c1d5553b49132734..c069aa602287ddf15e24a4f6a5df4cb647d4b74e 100644
+--- a/ios/renderer/ListItemRenderer.m
++++ b/ios/renderer/ListItemRenderer.m
+@@ -91,8 +91,13 @@ - (void)renderNodeContent:(MarkdownASTNode *)node
+   const CGFloat blockquoteIndent =
+       blockquoteIndentForDepth(context.blockquoteDepth, [_config blockquoteBorderWidth] + [_config blockquoteGapWidth]);
+ 
+-  const CGFloat totalIndent = blockquoteIndent + baseMarkerWidth + [_config effectiveListGapWidth] +
+-                              (nestingLevel * [_config listStyleMarginLeft]) + context.ancestorMarkerOffset;
++  // A nested list starts no further left than the text of the item that holds it, however wide that
++  // item's own marker is.
++  const CGFloat nestedStart =
++      nestingLevel > 0 ? MAX(nestingLevel * [_config listStyleMarginLeft] + context.ancestorMarkerOffset,
++                             context.accumulatedIndent - blockquoteIndent)
++                       : 0;
++  const CGFloat totalIndent = blockquoteIndent + nestedStart + baseMarkerWidth + [_config effectiveListGapWidth];
+ 
+   const NSUInteger startLocation = output.length;
+ 
+@@ -101,10 +106,13 @@ - (void)renderNodeContent:(MarkdownASTNode *)node
+   context.listItemMarkerExtra = context.listMarkerExtra;
+   const CGFloat prevIndent = context.accumulatedIndent;
+   context.accumulatedIndent = totalIndent;
++  const NSUInteger prevContentStart = context.listItemContentStart;
++  context.listItemContentStart = startLocation;
+   @try {
+     [_rendererFactory renderChildrenOfNode:node into:output context:context];
+   } @finally {
+     context.accumulatedIndent = prevIndent;
++    context.listItemContentStart = prevContentStart;
+     context.listItemMarkerExtra = prevMarkerExtra;
+   }
+ 
+@@ -157,6 +165,15 @@ - (void)renderNodeContent:(MarkdownASTNode *)node
+                       [skipRanges addObject:[NSValue valueWithRange:range]];
+                     }
+                   }];
++  // The blank lines that keep a code block's margins stay as thin as they were made.
++  [output enumerateAttribute:NSParagraphStyleAttributeName
++                     inRange:itemRange
++                     options:0
++                  usingBlock:^(NSParagraphStyle *style, NSRange range, BOOL *stop) {
++                    if (ENRMIsBlockSpacer(style)) {
++                      [skipRanges addObject:[NSValue valueWithRange:range]];
++                    }
++                  }];
+   [skipRanges sortUsingComparator:^NSComparisonResult(NSValue *a, NSValue *b) {
+     NSUInteger la = [a rangeValue].location;
+     NSUInteger lb = [b rangeValue].location;
+@@ -177,7 +194,7 @@ - (void)renderNodeContent:(MarkdownASTNode *)node
+     attributesToApply[NSParagraphStyleAttributeName] = style;
+     [output addAttributes:attributesToApply range:range];
+     if (lineHeight > 0) {
+-      applyBaselineOffset(output, range);
++      applyBaselineOffset(output, range, _config.listStyleFont);
+     }
+   };
+ 
+diff --git a/ios/renderer/ListRenderer.m b/ios/renderer/ListRenderer.m
+index 61812a7c04fce08f0a3d391cf94fd69ae6f4238f..db452cc0ed127bfee642af9f1904e7a082ab8d85 100644
+--- a/ios/renderer/ListRenderer.m
++++ b/ios/renderer/ListRenderer.m
+@@ -8,7 +8,8 @@
+ 
+ // Inserts the configured vertical gap between consecutive list items (including
+ // nested ones) by raising paragraphSpacing on the paragraph preceding each item
+-// start. The first item of the root list gets no spacing above it.
++// start, and between the paragraphs of one item. The first item of the root list
++// gets no spacing above it.
+ static void applyListItemSpacing(NSMutableAttributedString *output, RenderContext *context, NSUInteger listStart,
+                                  CGFloat itemSpacing)
+ {
+@@ -22,11 +23,13 @@ static void applyListItemSpacing(NSMutableAttributedString *output, RenderContex
+       [itemStarts addIndex:location];
+     }
+   }
++  NSUInteger firstStart = itemStarts.firstIndex;
++  [itemStarts addIndexes:context.listParagraphStarts];
++  [itemStarts removeIndexesInRange:NSMakeRange(0, listStart)];
+   if (itemStarts.count < 2)
+     return;
+ 
+   NSString *string = output.string;
+-  const NSUInteger firstStart = itemStarts.firstIndex;
+   [itemStarts enumerateIndexesUsingBlock:^(NSUInteger itemStart, BOOL *stop) {
+     if (itemStart == firstStart)
+       return;
+diff --git a/ios/renderer/ParagraphRenderer.m b/ios/renderer/ParagraphRenderer.m
+index 413182e343577df940ae6cae1bb73257542a61dd..738587b2a9d7b7ee2adf42b30695500488095de5 100644
+--- a/ios/renderer/ParagraphRenderer.m
++++ b/ios/renderer/ParagraphRenderer.m
+@@ -31,6 +31,9 @@ - (void)renderNodeContent:(MarkdownASTNode *)node
+   }
+ 
+   NSUInteger start = output.length;
++  if (context.listDepth > 0 && start > context.listItemContentStart && [output.string hasSuffix:@"\n"]) {
++    [context.listParagraphStarts addIndex:start];
++  }
+   // Paragraphs directly inside a blockquote keep their block margins so spacing
+   // between blocks matches the top-level document (a heading defaults to
+   // marginTop 0, so the gap before it comes from the preceding paragraph's
+@@ -62,7 +65,7 @@ - (void)renderNodeContent:(MarkdownASTNode *)node
+   if (!isBlockImage) {
+     applyLineHeight(output, range, _config.paragraphLineHeight);
+     if (!ENRMBlockTypeReappliesBaselineOffset(context.currentBlockType)) {
+-      applyBaselineOffset(output, range);
++      applyBaselineOffset(output, range, _config.paragraphFont);
+     }
+   }
+ 
+diff --git a/ios/renderer/RenderContext.h b/ios/renderer/RenderContext.h
+index 376b5e99ebb4ce292008a0092f88e754b404f4d1..69d4ea8a33a1c7437093e010606013b7d81873a6 100644
+--- a/ios/renderer/RenderContext.h
++++ b/ios/renderer/RenderContext.h
+@@ -33,6 +33,9 @@ typedef NS_ENUM(NSInteger, ListType) { ListTypeUnordered, ListTypeOrdered };
+ @property (nonatomic, strong) NSDictionary *cachedTextAttributes;
+ @end
+ 
++/// Nothing is above the text, so its first block needs no margin to set it apart.
++static const CGFloat ENRMNothingAbove = CGFLOAT_MAX;
++
+ @interface RenderContext : NSObject
+ @property (nonatomic, strong) NSMutableArray<NSValue *> *linkRanges;
+ @property (nonatomic, strong) NSMutableArray<NSString *> *linkURLs;
+@@ -60,6 +63,12 @@ typedef NS_ENUM(NSInteger, ListType) { ListTypeUnordered, ListTypeOrdered };
+ @property (nonatomic, assign) BOOL allowFontScaling;
+ @property (nonatomic, assign) CGFloat maxFontSizeMultiplier;
+ @property (nonatomic, assign) NSInteger taskItemCount;
++/// The space already left above the first block; see ENRMRenderASTNodes.
++@property (nonatomic, assign) CGFloat marginAbove;
++/// Where the content of the list item being rendered starts.
++@property (nonatomic, assign) NSUInteger listItemContentStart;
++/// Starts of the paragraphs that follow other content inside a list item.
++@property (nonatomic, strong) NSMutableIndexSet *listParagraphStarts;
+ @property (nonatomic, strong) NSMutableArray<id<ENRMLatexErrorReporting>> *mathReporters;
+ 
+ - (instancetype)init;
+diff --git a/ios/renderer/RenderContext.m b/ios/renderer/RenderContext.m
+index fc5e6312c722fe069ffc2ae307b312e12d1f25f6..0ff9c697c4bbd8d04a3537abe3a6344fc4bbb49f 100644
+--- a/ios/renderer/RenderContext.m
++++ b/ios/renderer/RenderContext.m
+@@ -29,6 +29,7 @@ @implementation BlockStyle
+       @"ancestorMarkerOffset",
+       @"listItemMarkerExtra",
+       @"accumulatedIndent",
++      @"listItemContentStart",
+     ];
+   });
+   return keyPaths;
+@@ -55,6 +56,7 @@ - (instancetype)init
+     _listItemDepths = [NSMutableArray array];
+     _listItemOrdered = [NSMutableArray array];
+     _mathReporters = [NSMutableArray array];
++    _listParagraphStarts = [NSMutableIndexSet indexSet];
+     _fontCache = [NSMutableDictionary dictionary];
+     _currentBlockStyle = [[BlockStyle alloc] init];
+     _allowFontScaling = YES;
+@@ -311,6 +313,7 @@ - (void)reset
+   [_listItemDepths removeAllObjects];
+   [_listItemOrdered removeAllObjects];
+   [_mathReporters removeAllObjects];
++  [_listParagraphStarts removeAllIndexes];
+   [self clearBlockStyle];
+ 
+   _blockquoteDepth = 0;
+@@ -323,6 +326,8 @@ - (void)reset
+   _listItemMarkerExtra = 0;
+   _accumulatedIndent = 0;
+   _taskItemCount = 0;
++  _marginAbove = ENRMNothingAbove;
++  _listItemContentStart = 0;
+ 
+   // Revert shared style object to baseline defaults
+   _currentBlockStyle.fontSize = 0;
+diff --git a/ios/segments/ENRMTableIOSGridView.h b/ios/segments/ENRMTableIOSGridView.h
+index bda3a64d5385666bcd57b1fd22b9dc6d18ff51b5..7ca7ec6151423eb6d22a750f6bf927580e357e98 100644
+--- a/ios/segments/ENRMTableIOSGridView.h
++++ b/ios/segments/ENRMTableIOSGridView.h
+@@ -3,6 +3,7 @@
+ #include <TargetConditionals.h>
+ #if !TARGET_OS_OSX
+ 
++#import "StyleConfig.h"
+ #import <UIKit/UIKit.h>
+ 
+ NS_ASSUME_NONNULL_BEGIN
+@@ -42,6 +43,9 @@ typedef NS_ENUM(NSInteger, ENRMTableIOSItemKind) {
+ @property (nonatomic, copy, nullable) BOOL (^hasLinkContextMenu)(NSString *url);
+ - (nullable ENRMTableIOSItemHit *)linkAtPoint:(CGPoint)point;
+ 
++/// Styles the boxes drawn behind inline code.
++@property (nonatomic, strong, nullable) StyleConfig *config;
++
+ - (void)updateWithRows:(NSArray<ENRMTableIOSRowData *> *)rows
+              columnWidths:(NSArray<NSNumber *> *)columnWidths
+                rowHeights:(NSArray<NSNumber *> *)rowHeights
+diff --git a/ios/segments/ENRMTableIOSGridView.m b/ios/segments/ENRMTableIOSGridView.m
+index 3d7bee53742d9701ad229632b31d469bed08bfa6..437b2c2129e277e4f2d702ba11fe606972f255cc 100644
+--- a/ios/segments/ENRMTableIOSGridView.m
++++ b/ios/segments/ENRMTableIOSGridView.m
+@@ -1,4 +1,5 @@
+ #import "ENRMTableIOSGridView.h"
++#import "CodeBackground.h"
+ #import "LinkTapUtils.h"
+ 
+ #if !TARGET_OS_OSX
+@@ -105,6 +106,7 @@ - (void)drawRect:(CGRect)dirtyRect
+       if (text.length > 0) {
+         CGRect textRect = CGRectMake(xOffset + _horizontalCellPadding, yOffset + _verticalCellPadding,
+                                      columnWidth - _horizontalCellPadding * 2, rowHeight - _verticalCellPadding * 2);
++        [self drawCodeBoxesForText:text inRect:textRect];
+         [text drawWithRect:textRect
+                    options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading
+                    context:nil];
+@@ -116,6 +118,34 @@ - (void)drawRect:(CGRect)dirtyRect
+   }
+ }
+ 
++/// String drawing knows nothing of inline code boxes, so a layout of the same text places them first.
++- (void)drawCodeBoxesForText:(NSAttributedString *)text inRect:(CGRect)textRect
++{
++  __block BOOL hasCode = NO;
++  [text enumerateAttribute:CodeAttributeName
++                   inRange:NSMakeRange(0, text.length)
++                   options:0
++                usingBlock:^(id value, __unused NSRange range, BOOL *stop) {
++                  hasCode = value != nil;
++                  *stop = hasCode;
++                }];
++  if (!hasCode || !self.config)
++    return;
++
++  NSTextStorage *textStorage = [[NSTextStorage alloc] initWithAttributedString:text];
++  NSLayoutManager *layoutManager = [[NSLayoutManager alloc] init];
++  NSTextContainer *textContainer = [[NSTextContainer alloc] initWithSize:CGSizeMake(textRect.size.width, CGFLOAT_MAX)];
++  textContainer.lineFragmentPadding = 0;
++  [layoutManager addTextContainer:textContainer];
++  [textStorage addLayoutManager:layoutManager];
++
++  [[[CodeBackground alloc] initWithConfig:self.config]
++      drawBackgroundsForGlyphRange:[layoutManager glyphRangeForTextContainer:textContainer]
++                     layoutManager:layoutManager
++                     textContainer:textContainer
++                           atPoint:textRect.origin];
++}
++
+ #pragma mark - Link hit-testing
+ 
+ - (BOOL)cellAtPoint:(CGPoint)point
+diff --git a/ios/segments/SegmentRenderer.m b/ios/segments/SegmentRenderer.m
+index f4fe01a8106fb822860ba73dd5442fe0ae6ceff5..bac3388af55b2adccef7af3274b047518dcb11f7 100644
+--- a/ios/segments/SegmentRenderer.m
++++ b/ios/segments/SegmentRenderer.m
+@@ -1,8 +1,10 @@
+ #import "SegmentRenderer.h"
++#import "ENRMBlockSlotSegmentView.h"
+ #import "ENRMFeatureFlags.h"
+ #import "ENRMTextRenderer.h"
+ #import "MarkdownASTNode.h"
+ #import "ParagraphStyleUtils.h"
++#import "RenderContext.h"
+ #import "RenderedMarkdownSegment.h"
+ #import "StyleConfig.h"
+ 
+@@ -112,6 +114,28 @@ static uint64_t ENRMMixImageSourceOverrides(uint64_t hash, NSArray<MarkdownASTNo
+   return segments;
+ }
+ 
++/** The space a segment that is not text leaves below it. Text never follows text. */
++static CGFloat ENRMSegmentMarginBottom(id segment, StyleConfig *config)
++{
++  if ([segment isKindOfClass:[ENRMTableSegment class]])
++    return config.tableMarginBottom;
++  if ([segment isKindOfClass:[ENRMCodeBlockSegment class]])
++    return config.codeBlockMarginBottom;
++  if ([segment isKindOfClass:[ENRMBlockquoteSegment class]])
++    return config.blockquoteMarginBottom;
++  if ([segment isKindOfClass:[ENRMBlockSlotSegment class]])
++    return ENRMBlockSlotMarginBottom(((ENRMBlockSlotSegment *)segment).kind, config);
++#if ENRICHED_MARKDOWN_MATH
++  if ([segment isKindOfClass:[ENRMMathSegment class]])
++    return config.mathMarginBottom;
++#endif
++#if ENRICHED_MARKDOWN_VIDEO
++  if ([segment isKindOfClass:[ENRMVideoSegment class]])
++    return config.videoMarginBottom;
++#endif
++  return 0;
++}
++
+ NSArray<ENRMRenderedSegment *> *ENRMRenderSegmentsFromAST(MarkdownASTNode *ast, StyleConfig *config,
+                                                           BOOL allowTrailingMargin, BOOL allowFontScaling,
+                                                           CGFloat maxFontSizeMultiplier,
+@@ -129,15 +153,21 @@ static uint64_t ENRMMixImageSourceOverrides(uint64_t hash, NSArray<MarkdownASTNo
+   static const uint64_t kBlockSlotKindSalt = 0x626C736C00000000ULL;  // "blsl"
+   NSDictionary<NSString *, ENRMImageSourceOverride *> *imageSourceOverrides = config.imageSourceOverrides;
+ 
++  CGFloat marginAbove = ENRMNothingAbove;
+   for (id segment in segments) {
+     if ([segment isKindOfClass:[ENRMTextSegment class]]) {
+       ENRMTextSegment *textSegment = (ENRMTextSegment *)segment;
+       ENRMRenderResult *rendered = blockquoteContent
+                                        ? ENRMRenderBlockquoteContentNodes(textSegment.nodes, config, allowFontScaling,
+-                                                                          maxFontSizeMultiplier, lineBreakStrategy)
++                                                                          maxFontSizeMultiplier, lineBreakStrategy, marginAbove)
+                                        : ENRMRenderASTNodes(textSegment.nodes, config, allowTrailingMargin,
+-                                                            allowFontScaling, maxFontSizeMultiplier, lineBreakStrategy);
++                                                            allowFontScaling, maxFontSizeMultiplier, lineBreakStrategy,
++                                                            marginAbove);
+       uint64_t signature = ENRMSignatureForNodes(textSegment.nodes) ^ kTextKindSalt;
++      // A kept view must not hold spacing meant for another place in the document.
++      if (textSegment.nodes.firstObject.type == MarkdownNodeTypeHeading) {
++        signature = ENRMMixString(signature, [NSString stringWithFormat:@"%g", marginAbove]);
++      }
+       if (imageSourceOverrides.count > 0) {
+         signature = ENRMMixImageSourceOverrides(signature, textSegment.nodes, imageSourceOverrides);
+       }
+@@ -195,6 +225,7 @@ static uint64_t ENRMMixImageSourceOverrides(uint64_t hash, NSArray<MarkdownASTNo
+       [renderedSegments addObject:[ENRMRenderedSegment blockSlotSegmentWithSegment:blockSlotSegment
+                                                                          signature:signature]];
+     }
++    marginAbove = ENRMSegmentMarginBottom(segment, config);
+   }
+ 
+   return renderedSegments;
+diff --git a/ios/segments/TableContainerView.m b/ios/segments/TableContainerView.m
+index f747bb3f1914f5a48a24495b742a7d4db9a24e64..2534ffd13cd19c9ea879af40363e4f9941ec328d 100644
+--- a/ios/segments/TableContainerView.m
++++ b/ios/segments/TableContainerView.m
+@@ -90,6 +90,13 @@ static NSTextAlignment ENRMTableTextAlignmentFromString(NSString *align)
+   [context applyLinkAttributesToString:attributedText];
+   [context applyImageAttributesToString:attributedText];
+ 
++  // A cell holds inline content only, so no block has given it the table's line height yet.
++  NSRange cellRange = NSMakeRange(0, attributedText.length);
++  if (cellRange.length > 0 && cellConfig.paragraphLineHeight > 0) {
++    applyLineHeight(attributedText, cellRange, cellConfig.paragraphLineHeight);
++    applyBaselineOffset(attributedText, cellRange, cellConfig.paragraphFont);
++  }
++
+   ENRMPinLineMetricsToStyledFonts(attributedText, NSMakeRange(0, attributedText.length));
+   ENRMApplyWritingDirectionMode(attributedText, writingDirectionMode, resolvedLayoutDirection);
+ 
+@@ -496,6 +503,7 @@ - (void)renderGridIOS
+   }
+ 
+   ENRMTableIOSGridView *gridView = (ENRMTableIOSGridView *)_gridContainer;
++  gridView.config = self.config;
+   [gridView updateWithRows:[rowDataArray copy]
+                columnWidths:_colWidths
+                  rowHeights:_rowHeights
+diff --git a/ios/styles/StyleConfig.mm b/ios/styles/StyleConfig.mm
+index b63d2f80af3052560dd7fe4ae9cb66c9b4fe10a8..7e3ba5f94ed907b16d39513505e21ca9a8ce9db8 100644
+--- a/ios/styles/StyleConfig.mm
++++ b/ios/styles/StyleConfig.mm
+@@ -2240,13 +2240,18 @@ - (void)setCodeBlockPadding:(CGFloat)newValue
+ - (UIFont *)codeBlockFont
+ {
+   if (_codeBlockFont.needsRecreation || !_codeBlockFont.cachedFont) {
+-    _codeBlockFont.cachedFont = [RCTFont updateFont:nil
+-                                         withFamily:_codeBlockFontFamily
+-                                               size:@(_codeBlockFontSize)
+-                                             weight:normalizedFontWeight(_codeBlockFontWeight)
+-                                              style:nil
+-                                            variant:nil
+-                                    scaleMultiplier:[self effectiveScaleMultiplierForFontSize:_codeBlockFontSize]];
++    CGFloat scale = [self effectiveScaleMultiplierForFontSize:_codeBlockFontSize];
++    _codeBlockFont.cachedFont =
++        ENRMIsSystemMonospace(_codeBlockFontFamily)
++            ? [UIFont monospacedSystemFontOfSize:_codeBlockFontSize * scale
++                                          weight:ENRMFontWeightFromString(_codeBlockFontWeight)]
++            : [RCTFont updateFont:nil
++                       withFamily:_codeBlockFontFamily
++                             size:@(_codeBlockFontSize)
++                           weight:normalizedFontWeight(_codeBlockFontWeight)
++                            style:nil
++                          variant:nil
++                  scaleMultiplier:scale];
+     _codeBlockFont.needsRecreation = NO;
+   }
+   return _codeBlockFont.cachedFont;
+diff --git a/ios/utils/CodeBackground.h b/ios/utils/CodeBackground.h
+index 17f198248d1de06b8417aa90ba3823a3ec6592b3..f090c7e1b63225c5b931f1276fd81e1b909e15bf 100644
+--- a/ios/utils/CodeBackground.h
++++ b/ios/utils/CodeBackground.h
+@@ -6,6 +6,19 @@ NS_ASSUME_NONNULL_BEGIN
+ 
+ extern NSString *const CodeAttributeName;
+ 
++/// How far an inline code box stands off its text on each side. The renderer gives the text beside
++/// the box this much room, so the box never sits over a neighboring glyph.
++CGFloat ENRMInlineCodePadding(UIFont *font);
++
++/// How far a text view draws past its text on each side. A line that starts or ends with inline code
++/// keeps its glyphs on the column, and its box hangs into this margin.
++extern const CGFloat ENRMInlineCodeBleed;
++
++/// The text with every inline code span as one run, for export. The room its box stands in, a list
++/// marker's anchor and a fallback font for characters the code font lacks all split a span, and each
++/// run would be exported as code, or as plain text, of its own.
++NSAttributedString *ENRMAttributedStringWithWholeCodeSpans(NSAttributedString *text);
++
+ @interface CodeBackground : NSObject
+ 
+ - (instancetype)initWithConfig:(StyleConfig *)config;
+diff --git a/ios/utils/CodeBackground.m b/ios/utils/CodeBackground.m
+index 6a1f00ca624b5563caba10fa9965483cc6f3aa93..7bb5f2dce992805513b2ce1b1f74622062a1422b 100644
+--- a/ios/utils/CodeBackground.m
++++ b/ios/utils/CodeBackground.m
+@@ -1,12 +1,61 @@
+ #import "CodeBackground.h"
+ #import "ENRMUIKit.h"
++#import "ListItemRenderer.h"
+ #import "RenderContext.h"
+ 
+ NSString *const CodeAttributeName = @"Code";
+ 
+-static const CGFloat kCodeBackgroundCornerRadius = 4.0;
++const CGFloat ENRMInlineCodeBleed = 8.0;
++
++// The box is measured in ems of the code's own font, so it keeps its proportions in a heading, a
++// table cell or at a larger text size.
++static const CGFloat kCodeBoxPaddingEm = 0.3;
++static const CGFloat kCodeBoxHeightEm = 1.4;
++static const CGFloat kCodeBoxCornerRadiusEm = 0.32;
+ static const CGFloat kCodeBackgroundBorderWidth = 0.5;
+ 
++CGFloat ENRMInlineCodePadding(UIFont *font)
++{
++  return font.pointSize * kCodeBoxPaddingEm;
++}
++
++/// The monospaced font of a code span, whose characters may all be shown in a fallback font.
++static UIFont *ENRMCodeFontInRange(NSAttributedString *text, NSRange range)
++{
++  __block UIFont *codeFont = nil;
++  [text enumerateAttribute:NSFontAttributeName
++                   inRange:range
++                   options:0
++                usingBlock:^(UIFont *font, NSRange fontRange, BOOL *stop) {
++                  if (font.fontDescriptor.symbolicTraits & UIFontDescriptorTraitMonoSpace) {
++                    codeFont = font;
++                    *stop = YES;
++                  }
++                }];
++  if (codeFont)
++    return codeFont;
++  UIFont *shown = [text attribute:NSFontAttributeName atIndex:range.location effectiveRange:NULL];
++  BOOL isBold = (shown.fontDescriptor.symbolicTraits & UIFontDescriptorTraitBold) != 0;
++  return [UIFont monospacedSystemFontOfSize:shown ? shown.pointSize : UIFont.systemFontSize
++                                     weight:isBold ? UIFontWeightBold : UIFontWeightRegular];
++}
++
++NSAttributedString *ENRMAttributedStringWithWholeCodeSpans(NSAttributedString *text)
++{
++  NSMutableAttributedString *result = [text mutableCopy];
++  [result removeAttribute:NSKernAttributeName range:NSMakeRange(0, result.length)];
++  [text enumerateAttribute:CodeAttributeName
++                   inRange:NSMakeRange(0, text.length)
++                   options:0
++                usingBlock:^(id code, NSRange range, BOOL *stop) {
++                  if (!code)
++                    return;
++                  [result removeAttribute:ListItemMarkerStartAttribute range:range];
++                  [result addAttribute:NSFontAttributeName value:ENRMCodeFontInRange(text, range) range:range];
++                }];
++  return result;
++}
++
+ @implementation CodeBackground {
+   StyleConfig *_config;
+ }
+@@ -52,6 +101,8 @@ - (void)drawBackgroundsForGlyphRange:(NSRange)glyphsToShow
+                        }];
+ }
+ 
++/// Every line of a wrapped span is a box of its own, closed and padded at both ends. A box is centered
++/// on its capitals and shorter than the line, so boxes on consecutive lines stay apart.
+ - (void)drawCodeBackgroundForRange:(NSRange)range
+                      layoutManager:(NSLayoutManager *)layoutManager
+                      textContainer:(NSTextContainer *)textContainer
+@@ -59,139 +110,79 @@ - (void)drawCodeBackgroundForRange:(NSRange)range
+                    backgroundColor:(RCTUIColor *)backgroundColor
+                        borderColor:(RCTUIColor *)borderColor
+ {
++  NSTextStorage *textStorage = layoutManager.textStorage;
++  UIFont *font = [textStorage attribute:NSFontAttributeName atIndex:range.location effectiveRange:NULL];
+   NSRange glyphRange = [layoutManager glyphRangeForCharacterRange:range actualCharacterRange:NULL];
+-  if (glyphRange.location == NSNotFound || glyphRange.length == 0)
++  if (!font || glyphRange.location == NSNotFound || glyphRange.length == 0)
+     return;
+ 
+-  CGFloat referenceHeight = [self findReferenceHeightForRange:range textStorage:layoutManager.textStorage];
++  const CGFloat padding = ENRMInlineCodePadding(font);
++  const CGFloat height = font.pointSize * kCodeBoxHeightEm;
++  const CGFloat minX = origin.x - ENRMInlineCodeBleed;
++  const CGFloat maxX = origin.x + textContainer.size.width + ENRMInlineCodeBleed;
+ 
+   [layoutManager
+       enumerateLineFragmentsForGlyphRange:glyphRange
+                                usingBlock:^(CGRect rect, CGRect usedRect, NSTextContainer *tc, NSRange lineRange,
+                                             BOOL *stop) {
+-                                 NSRange intersect = NSIntersectionRange(lineRange, glyphRange);
+-                                 if (intersect.length == 0)
++                                 NSRange glyphs = [self visibleGlyphsInRange:NSIntersectionRange(lineRange, glyphRange)
++                                                               layoutManager:layoutManager];
++                                 if (glyphs.length == 0)
+                                    return;
+ 
+-                                 BOOL isFirst = (intersect.location == glyphRange.location);
+-                                 BOOL isLast = (NSMaxRange(intersect) == NSMaxRange(glyphRange));
+-
+-                                 CGRect finalRect;
+-                                 if (isFirst || isLast) {
+-                                   // Precise bounds are only required for the start and end of the span
+-                                   CGRect textRect = [layoutManager boundingRectForGlyphRange:intersect
+-                                                                              inTextContainer:textContainer];
+-                                   finalRect = CGRectMake(textRect.origin.x + origin.x, textRect.origin.y + origin.y,
+-                                                          textRect.size.width, textRect.size.height);
+-
+-                                   // For multi-line, extend the first line to the right edge of the fragment
+-                                   if (isFirst && !isLast) {
+-                                     finalRect.size.width =
+-                                         (usedRect.origin.x + usedRect.size.width + origin.x) - finalRect.origin.x;
+-                                   }
+-                                 } else {
+-                                   // OPTIMIZATION: Middle lines use the usedRect of the fragment directly
+-                                   finalRect = CGRectMake(usedRect.origin.x + origin.x, usedRect.origin.y + origin.y,
+-                                                          usedRect.size.width, usedRect.size.height);
+-                                 }
+-
+-                                 // Ensure consistent height and no gaps
+-                                 if (finalRect.size.height < referenceHeight) {
+-                                   finalRect.size.height = referenceHeight;
+-                                 }
+-
+-                                 [self drawBackgroundAndBorders:finalRect
+-                                                backgroundColor:backgroundColor
+-                                                    borderColor:borderColor
+-                                                        isFirst:isFirst
+-                                                         isLast:isLast];
++                                 CGRect text = [layoutManager boundingRectForGlyphRange:glyphs
++                                                                        inTextContainer:textContainer];
++                                 // The room after the span's last glyph is part of its advance.
++                                 NSUInteger last = [layoutManager characterIndexForGlyphAtIndex:NSMaxRange(glyphs) - 1];
++                                 NSNumber *kern = [textStorage attribute:NSKernAttributeName
++                                                                 atIndex:last
++                                                          effectiveRange:NULL];
++                                 CGFloat left = MAX(minX, origin.x + CGRectGetMinX(text) - padding);
++                                 CGFloat right = MIN(maxX, origin.x + CGRectGetMaxX(text) - kern.doubleValue + padding);
++                                 CGFloat baseline = origin.y + CGRectGetMinY(rect) +
++                                                    [layoutManager locationForGlyphAtIndex:glyphs.location].y;
++                                 CGFloat centerY = baseline - font.capHeight / 2.0;
++
++                                 [self drawBox:CGRectMake(left, centerY - height / 2.0, right - left, height)
++                                         cornerRadius:font.pointSize * kCodeBoxCornerRadiusEm
++                                      backgroundColor:backgroundColor
++                                          borderColor:borderColor];
+                                }];
+ }
+ 
+-#pragma mark - Drawing Logic
++/// The glyphs of a line's part of a span without the spaces it wrapped at, which hold no text.
++- (NSRange)visibleGlyphsInRange:(NSRange)glyphRange layoutManager:(NSLayoutManager *)layoutManager
++{
++  if (glyphRange.length == 0)
++    return glyphRange;
++  NSString *string = layoutManager.textStorage.string;
++  NSCharacterSet *spaces = [NSCharacterSet whitespaceAndNewlineCharacterSet];
++  NSRange characters = [layoutManager characterRangeForGlyphRange:glyphRange actualGlyphRange:NULL];
++  NSUInteger end = NSMaxRange(characters);
++  while (end > characters.location && [spaces characterIsMember:[string characterAtIndex:end - 1]])
++    end--;
++  if (end == characters.location || end == NSMaxRange(characters))
++    return end == characters.location ? NSMakeRange(glyphRange.location, 0) : glyphRange;
++  return [layoutManager glyphRangeForCharacterRange:NSMakeRange(characters.location, end - characters.location)
++                               actualCharacterRange:NULL];
++}
+ 
+-- (void)drawBackgroundAndBorders:(CGRect)rect
+-                 backgroundColor:(RCTUIColor *)backgroundColor
+-                     borderColor:(RCTUIColor *)borderColor
+-                         isFirst:(BOOL)isFirst
+-                          isLast:(BOOL)isLast
++- (void)drawBox:(CGRect)rect
++       cornerRadius:(CGFloat)cornerRadius
++    backgroundColor:(RCTUIColor *)backgroundColor
++        borderColor:(RCTUIColor *)borderColor
+ {
+-  UIBezierPath *path = [self pathForRect:rect isFirst:isFirst isLast:isLast];
++  if (rect.size.width <= 0)
++    return;
++  UIBezierPath *path = UIBezierPathWithRoundedRect(rect, MIN(cornerRadius, rect.size.width / 2.0));
+   [backgroundColor setFill];
+   [path fill];
+ 
+   if (borderColor) {
+     [borderColor setStroke];
+-    UIBezierPath *strokePath =
+-        (isFirst && isLast) ? path : [self openBorderPathForRect:rect isFirst:isFirst isLast:isLast];
+-    strokePath.lineWidth = kCodeBackgroundBorderWidth;
+-    BezierPathSetRoundStyle(strokePath);
+-    [strokePath stroke];
+-  }
+-}
+-
+-- (UIBezierPath *)pathForRect:(CGRect)rect isFirst:(BOOL)isFirst isLast:(BOOL)isLast
+-{
+-#if !TARGET_OS_OSX
+-  UIRectCorner corners = 0;
+-  if (isFirst)
+-    corners |= (UIRectCornerTopLeft | UIRectCornerBottomLeft);
+-  if (isLast)
+-    corners |= (UIRectCornerTopRight | UIRectCornerBottomRight);
+-
+-  return [UIBezierPath bezierPathWithRoundedRect:rect
+-                               byRoundingCorners:corners
+-                                     cornerRadii:CGSizeMake(kCodeBackgroundCornerRadius, kCodeBackgroundCornerRadius)];
+-#else
+-  // NSBezierPath doesn't support per-corner rounding — use uniform corner radius
+-  CGFloat cornerRadius = (isFirst || isLast) ? kCodeBackgroundCornerRadius : 0;
+-  return UIBezierPathWithRoundedRect(rect, cornerRadius);
+-#endif
+-}
+-
+-- (UIBezierPath *)openBorderPathForRect:(CGRect)rect isFirst:(BOOL)isFirst isLast:(BOOL)isLast
+-{
+-  UIBezierPath *path = [UIBezierPath bezierPath];
+-  CGFloat r = kCodeBackgroundCornerRadius;
+-  CGFloat inset = kCodeBackgroundBorderWidth / 2.0;
+-  CGRect insetRect = CGRectInset(rect, inset, inset);
+-
+-  if (isFirst) {
+-    [path moveToPoint:CGPointMake(CGRectGetMaxX(rect), insetRect.origin.y)];
+-    BezierPathAddLine(path, CGPointMake(insetRect.origin.x + r, insetRect.origin.y));
+-    BezierPathAddQuadCurve(path, CGPointMake(insetRect.origin.x, insetRect.origin.y + r),
+-                           CGPointMake(insetRect.origin.x, insetRect.origin.y));
+-    BezierPathAddLine(path, CGPointMake(insetRect.origin.x, CGRectGetMaxY(insetRect) - r));
+-    BezierPathAddQuadCurve(path, CGPointMake(insetRect.origin.x + r, CGRectGetMaxY(insetRect)),
+-                           CGPointMake(insetRect.origin.x, CGRectGetMaxY(insetRect)));
+-    BezierPathAddLine(path, CGPointMake(CGRectGetMaxX(rect), CGRectGetMaxY(insetRect)));
+-  } else if (isLast) {
+-    [path moveToPoint:CGPointMake(rect.origin.x, insetRect.origin.y)];
+-    BezierPathAddLine(path, CGPointMake(CGRectGetMaxX(insetRect) - r, insetRect.origin.y));
+-    BezierPathAddQuadCurve(path, CGPointMake(CGRectGetMaxX(insetRect), insetRect.origin.y + r),
+-                           CGPointMake(CGRectGetMaxX(insetRect), insetRect.origin.y));
+-    BezierPathAddLine(path, CGPointMake(CGRectGetMaxX(insetRect), CGRectGetMaxY(insetRect) - r));
+-    BezierPathAddQuadCurve(path, CGPointMake(CGRectGetMaxX(insetRect) - r, CGRectGetMaxY(insetRect)),
+-                           CGPointMake(CGRectGetMaxX(insetRect), CGRectGetMaxY(insetRect)));
+-    BezierPathAddLine(path, CGPointMake(rect.origin.x, CGRectGetMaxY(insetRect)));
+-  } else {
+-    [path moveToPoint:CGPointMake(rect.origin.x, insetRect.origin.y)];
+-    BezierPathAddLine(path, CGPointMake(CGRectGetMaxX(rect), insetRect.origin.y));
+-    [path moveToPoint:CGPointMake(rect.origin.x, CGRectGetMaxY(insetRect))];
+-    BezierPathAddLine(path, CGPointMake(CGRectGetMaxX(rect), CGRectGetMaxY(insetRect)));
+-  }
+-  return path;
+-}
+-
+-#pragma mark - Helpers
+-
+-- (CGFloat)findReferenceHeightForRange:(NSRange)range textStorage:(NSTextStorage *)textStorage
+-{
+-  if (range.location == NSNotFound || range.length == 0 || !textStorage) {
+-    return [_config paragraphFontSize] * 1.2;
++    path.lineWidth = kCodeBackgroundBorderWidth;
++    [path stroke];
+   }
+-  NSNumber *lineHeightValue = [textStorage attribute:@"BlockLineHeight" atIndex:range.location effectiveRange:NULL];
+-  return lineHeightValue ? [lineHeightValue doubleValue] : ([_config paragraphFontSize] * 1.2);
+ }
+ 
+ @end
+\ No newline at end of file
+diff --git a/ios/utils/ENRMCodeBlockContent.mm b/ios/utils/ENRMCodeBlockContent.mm
+index 27f387baf0b72d759a1cbfaef143ef75cab85d9f..f0247c7bc5517030f3b91f5b27a9a08eaf896bab 100644
+--- a/ios/utils/ENRMCodeBlockContent.mm
++++ b/ios/utils/ENRMCodeBlockContent.mm
+@@ -84,7 +84,7 @@ void ENRMApplyCodeBlockTextAttributes(NSMutableAttributedString *string, NSRange
+   [string addAttribute:NSParagraphStyleAttributeName value:paragraphStyle range:range];
+ 
+   if (lineHeight > 0) {
+-    applyBaselineOffset(string, range);
++    applyBaselineOffset(string, range, nil);
+   }
+ 
+   ENRMPinLineMetricsToStyledFonts(string, range);
+diff --git a/ios/utils/ENRMTextRenderer.h b/ios/utils/ENRMTextRenderer.h
+index 6b426af76617296663e3e51393796fd85e18af9e..597e83b218d3fd2046178799a8bcb0116032203f 100644
+--- a/ios/utils/ENRMTextRenderer.h
++++ b/ios/utils/ENRMTextRenderer.h
+@@ -19,9 +19,11 @@ NS_ASSUME_NONNULL_BEGIN
+ extern "C" {
+ #endif
+ 
++// `marginAbove` is the space the block above already leaves, which a heading's own top margin
++// collapses into; pass ENRMNothingAbove when the text opens its container.
+ ENRMRenderResult *ENRMRenderASTNodes(NSArray<MarkdownASTNode *> *nodes, StyleConfig *config, BOOL allowTrailingMargin,
+                                      BOOL allowFontScaling, CGFloat maxFontSizeMultiplier,
+-                                     NSLineBreakStrategy lineBreakStrategy);
++                                     NSLineBreakStrategy lineBreakStrategy, CGFloat marginAbove);
+ 
+ // Renders a blockquote's own text content: like ENRMRenderASTNodes but with a blockquote baseline
+ // (tight paragraphs, quote font/color) and the quote's line height applied over the result. Draws
+@@ -29,7 +31,7 @@ ENRMRenderResult *ENRMRenderASTNodes(NSArray<MarkdownASTNode *> *nodes, StyleCon
+ // BlockquoteTextRenderer.
+ ENRMRenderResult *ENRMRenderBlockquoteContentNodes(NSArray<MarkdownASTNode *> *nodes, StyleConfig *config,
+                                                    BOOL allowFontScaling, CGFloat maxFontSizeMultiplier,
+-                                                   NSLineBreakStrategy lineBreakStrategy);
++                                                   NSLineBreakStrategy lineBreakStrategy, CGFloat marginAbove);
+ 
+ #ifdef __cplusplus
+ }
+diff --git a/ios/utils/ENRMTextRenderer.m b/ios/utils/ENRMTextRenderer.m
+index a65f56f9b1da5fbafaa5d5e56e3bf0e5f16fabee..1f262d35d2049ed65210b9517de92e0ca0f40d5a 100644
+--- a/ios/utils/ENRMTextRenderer.m
++++ b/ios/utils/ENRMTextRenderer.m
+@@ -12,7 +12,7 @@ @implementation ENRMRenderResult
+ static ENRMRenderResult *ENRMRenderASTNodesCore(NSArray<MarkdownASTNode *> *nodes, StyleConfig *config,
+                                                 BOOL allowTrailingMargin, BOOL allowFontScaling,
+                                                 CGFloat maxFontSizeMultiplier, NSLineBreakStrategy lineBreakStrategy,
+-                                                ENRMBlockquoteTextRenderer *block)
++                                                CGFloat marginAbove, ENRMBlockquoteTextRenderer *block)
+ {
+   AttributedRenderer *renderer = [[AttributedRenderer alloc] initWithConfig:config];
+   [renderer setAllowTrailingMargin:allowTrailingMargin];
+@@ -20,6 +20,7 @@ @implementation ENRMRenderResult
+   RenderContext *context = [RenderContext new];
+   context.allowFontScaling = allowFontScaling;
+   context.maxFontSizeMultiplier = maxFontSizeMultiplier;
++  context.marginAbove = marginAbove;
+ 
+   NSMutableAttributedString *attributedText = [renderer renderNodes:nodes context:context block:block];
+ 
+@@ -38,17 +39,17 @@ @implementation ENRMRenderResult
+ 
+ ENRMRenderResult *ENRMRenderASTNodes(NSArray<MarkdownASTNode *> *nodes, StyleConfig *config, BOOL allowTrailingMargin,
+                                      BOOL allowFontScaling, CGFloat maxFontSizeMultiplier,
+-                                     NSLineBreakStrategy lineBreakStrategy)
++                                     NSLineBreakStrategy lineBreakStrategy, CGFloat marginAbove)
+ {
+   return ENRMRenderASTNodesCore(nodes, config, allowTrailingMargin, allowFontScaling, maxFontSizeMultiplier,
+-                                lineBreakStrategy, /*block*/ nil);
++                                lineBreakStrategy, marginAbove, /*block*/ nil);
+ }
+ 
+ ENRMRenderResult *ENRMRenderBlockquoteContentNodes(NSArray<MarkdownASTNode *> *nodes, StyleConfig *config,
+                                                    BOOL allowFontScaling, CGFloat maxFontSizeMultiplier,
+-                                                   NSLineBreakStrategy lineBreakStrategy)
++                                                   NSLineBreakStrategy lineBreakStrategy, CGFloat marginAbove)
+ {
+   ENRMBlockquoteTextRenderer *block = [[ENRMBlockquoteTextRenderer alloc] initWithConfig:config];
+   return ENRMRenderASTNodesCore(nodes, config, /*allowTrailingMargin*/ NO, allowFontScaling, maxFontSizeMultiplier,
+-                                lineBreakStrategy, block);
++                                lineBreakStrategy, marginAbove, block);
+ }
+diff --git a/ios/utils/FontUtils.h b/ios/utils/FontUtils.h
+index 46224e6317a06a806595fa479559dbd3f2dbb68d..772b711b9da61046729b60a08bfbbaeed02cf5ec 100644
+--- a/ios/utils/FontUtils.h
++++ b/ios/utils/FontUtils.h
+@@ -24,6 +24,10 @@ extern CGFloat RCTFontSizeMultiplierWithMax(CGFloat maxFontSizeMultiplier);
+  *  Returns UIFontWeightRegular for unrecognised or nil input. */
+ extern UIFontWeight ENRMFontWeightFromString(NSString *_Nullable weightString);
+ 
++/** YES for a family that asks for the system's own monospaced face: "ui-monospace", as React
++ *  Native's Text accepts, or none at all. */
++extern BOOL ENRMIsSystemMonospace(NSString *_Nullable family);
++
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/ios/utils/FontUtils.m b/ios/utils/FontUtils.m
+index f2082d3a183cebe89cb5a7af9ba7b11300477bae..92cc0528ae29be2d970820ebf7ff3e53ba51705b 100644
+--- a/ios/utils/FontUtils.m
++++ b/ios/utils/FontUtils.m
+@@ -61,3 +61,8 @@ UIFontWeight ENRMFontWeightFromString(NSString *weightString)
+   }
+   return UIFontWeightRegular;
+ }
++
++BOOL ENRMIsSystemMonospace(NSString *family)
++{
++  return family.length == 0 || [family isEqualToString:@"ui-monospace"];
++}
+diff --git a/ios/utils/HTMLGenerator.m b/ios/utils/HTMLGenerator.m
+index f0018dfd28e35ea2dcf5bf2cbfc4d2776ed4e41f..4cc1048f36b2a0660626cf90a8ea57e8f8d32bd0 100644
+--- a/ios/utils/HTMLGenerator.m
++++ b/ios/utils/HTMLGenerator.m
+@@ -825,7 +825,8 @@ static void handleParagraph(NSMutableString *html, NSMutableString *inlineConten
+   if (!attributedString || attributedString.length == 0)
+     return nil;
+ 
+-  attributedString = ENRMAttributedStringByExpandingLinkPills(attributedString, NULL);
++  attributedString =
++      ENRMAttributedStringWithWholeCodeSpans(ENRMAttributedStringByExpandingLinkPills(attributedString, NULL));
+ 
+   CachedStyles *styles = cacheStyles(styleConfig);
+ 
+@@ -1009,7 +1010,8 @@ HTMLString _Nullable generateTableHTML(NSArray<NSArray<NSDictionary *> *> *rows,
+       NSTextAlignment alignment = (NSTextAlignment)[cellInfo[@"alignment"] integerValue];
+       NSAttributedString *attributedText = cellInfo[@"attributedText"];
+       if (attributedText)
+-        attributedText = ENRMAttributedStringByExpandingLinkPills(attributedText, NULL);
++        attributedText =
++            ENRMAttributedStringWithWholeCodeSpans(ENRMAttributedStringByExpandingLinkPills(attributedText, NULL));
+ 
+       NSString *htmlTag = isHeaderCell ? @"th" : @"td";
+       NSString *cellStyle = styleForCell(isHeaderCell, bodyRowIndex, styleConfig, alignment);
+diff --git a/ios/utils/MarkdownExtractor.m b/ios/utils/MarkdownExtractor.m
+index 90c84501b4d7ab30e7e370cfb17867b60a417350..831670c48cc907acc801312776bd930cba9b890d 100644
+--- a/ios/utils/MarkdownExtractor.m
++++ b/ios/utils/MarkdownExtractor.m
+@@ -130,7 +130,8 @@ static void extractFontTraits(NSDictionary *attrs, BOOL *isBold, BOOL *isItalic,
+   }
+ 
+   range.length = MIN(range.length, attributedText.length - range.location);
+-  attributedText = ENRMAttributedStringByExpandingLinkPills(attributedText, &range);
++  attributedText =
++      ENRMAttributedStringWithWholeCodeSpans(ENRMAttributedStringByExpandingLinkPills(attributedText, &range));
+ 
+   NSMutableString *result = [NSMutableString string];
+ 
+diff --git a/ios/utils/ParagraphStyleUtils.h b/ios/utils/ParagraphStyleUtils.h
+index 7d0f17e9a1ce6020b4147e3fbd9aa75be4e1c8c6..c9225f7781ed7bb7d854691fbe6e9644dfeb4a74 100644
+--- a/ios/utils/ParagraphStyleUtils.h
++++ b/ios/utils/ParagraphStyleUtils.h
+@@ -51,6 +51,8 @@ void ENRMApplyLineHeightToParagraphStyle(NSMutableParagraphStyle *style, CGFloat
+ NSMutableParagraphStyle *getOrCreateParagraphStyle(NSMutableAttributedString *output, NSUInteger index);
+ void applyParagraphSpacingAfter(NSMutableAttributedString *output, NSUInteger start, CGFloat marginBottom);
+ NSUInteger applyParagraphSpacingBefore(NSMutableAttributedString *output, NSRange range, CGFloat marginTop);
++/// YES for the thin blank line that applyBlockSpacingBefore/After insert to hold a block's margin.
++BOOL ENRMIsBlockSpacer(NSParagraphStyle *_Nullable style);
+ NSUInteger applyBlockSpacingBefore(NSMutableAttributedString *output, NSUInteger insertionPoint, CGFloat marginTop);
+ void applyBlockSpacingAfter(NSMutableAttributedString *output, CGFloat marginBottom);
+ /// `lineHeight`, raised to the largest `pill.lineHeight` among the link pills in `range`.
+@@ -77,9 +79,14 @@ void applyLineHeight(NSMutableAttributedString *output, NSRange range, CGFloat l
+ /// built through the node renderers; the two paths that assemble their own
+ /// string (table cells, code block content) call it themselves.
+ void ENRMPinLineMetricsToStyledFonts(NSMutableAttributedString *output, NSRange range);
+-CGFloat calculateBaselineOffset(NSAttributedString *output, NSRange range);
+-void applyBaselineOffset(NSMutableAttributedString *output, NSRange range);
++/// `blockFont` is the font the block sets its text in; nil when only the text's own fonts count.
++CGFloat calculateBaselineOffset(NSAttributedString *output, NSRange range, UIFont *_Nullable blockFont);
++void applyBaselineOffset(NSMutableAttributedString *output, NSRange range, UIFont *_Nullable blockFont);
+ void applyTextAlignment(NSMutableAttributedString *output, NSRange range, NSTextAlignment textAlign);
++/// Gives full-width punctuation its own width, and takes half of it back between two marks in a row.
++/// The system font would narrow the marks itself and hand the difference to the character after
++/// them, which then starts its line half a character in when a line breaks between the two.
++void ENRMSpaceFullWidthPunctuation(NSMutableAttributedString *output);
+ NSTextAlignment textAlignmentFromString(NSString *textAlign);
+ 
+ __END_DECLS
+diff --git a/ios/utils/ParagraphStyleUtils.m b/ios/utils/ParagraphStyleUtils.m
+index 11320dd30215ea0a36559121e3979ba82721abd7..e51cb374cb7fca149ea474f1be4bf9db9ff2c25d 100644
+--- a/ios/utils/ParagraphStyleUtils.m
++++ b/ios/utils/ParagraphStyleUtils.m
+@@ -225,6 +225,11 @@ NSUInteger applyParagraphSpacingBefore(NSMutableAttributedString *output, NSRang
+   return 1;
+ }
+ 
++BOOL ENRMIsBlockSpacer(NSParagraphStyle *style)
++{
++  return style != nil && style.maximumLineHeight == kBlockSpacerTemplate.maximumLineHeight;
++}
++
+ NSUInteger applyBlockSpacingBefore(NSMutableAttributedString *output, NSUInteger insertionPoint, CGFloat marginTop)
+ {
+   if (marginTop <= 0) {
+@@ -331,7 +336,7 @@ void applyLineHeight(NSMutableAttributedString *output, NSRange range, CGFloat l
+ 
+ // Calculates the offset needed to center the text within the line height. Returns 0
+ // when the range has no minimum line height or its content already fills the line.
+-CGFloat calculateBaselineOffset(NSAttributedString *output, NSRange range)
++CGFloat calculateBaselineOffset(NSAttributedString *output, NSRange range, UIFont *blockFont)
+ {
+   if (range.length == 0) {
+     return 0;
+@@ -356,6 +361,7 @@ CGFloat calculateBaselineOffset(NSAttributedString *output, NSRange range)
+ 
+   // Center on real text; on a math-only line center the math box instead of its font.
+   __block CGFloat textLineHeight = 0;
++  __block CGFloat textDescent = 0;
+ #if ENRICHED_MARKDOWN_MATH
+   __block BOOL hasMath = NO;
+ #endif
+@@ -372,9 +378,18 @@ CGFloat calculateBaselineOffset(NSAttributedString *output, NSRange range)
+                             UIFont *font = attrs[NSFontAttributeName];
+                             if (font) {
+                               textLineHeight = MAX(UIFontLineHeight(font), textLineHeight);
++                              textDescent = MAX(-font.descender, textDescent);
+                             }
+                           }];
+ 
++  // Text set smaller than its block, such as a table cell that holds only code, keeps the block's
++  // baseline and so lines up with the text beside it.
++  CGFloat missingDescent = 0;
++  if (textLineHeight > 0 && blockFont) {
++    textLineHeight = MAX(UIFontLineHeight(blockFont), textLineHeight);
++    missingDescent = MAX(0, -blockFont.descender - textDescent);
++  }
++
+   CGFloat contentLineHeight = textLineHeight;
+ #if !TARGET_OS_OSX
+   __block CGFloat pillBoxHeight = 0;
+@@ -409,15 +424,15 @@ CGFloat calculateBaselineOffset(NSAttributedString *output, NSRange range)
+     return 0;
+   }
+ 
+-  return (targetLineHeight - contentLineHeight) / 2.0;
++  return (targetLineHeight - contentLineHeight) / 2.0 + missingDescent;
+ }
+ 
+ // Centers text within its line height (see calculateBaselineOffset). Called per block over its
+ // own range so blocks can keep different line heights. Ranges that already carry a baseline offset
+ // are left untouched, keeping nesting (e.g. a blockquote wrapping list items) idempotent.
+-void applyBaselineOffset(NSMutableAttributedString *output, NSRange range)
++void applyBaselineOffset(NSMutableAttributedString *output, NSRange range, UIFont *blockFont)
+ {
+-  CGFloat baseLineOffset = calculateBaselineOffset(output, range);
++  CGFloat baseLineOffset = calculateBaselineOffset(output, range, blockFont);
+   if (baseLineOffset <= 0) {
+     return;
+   }
+@@ -444,6 +459,49 @@ void applyBaselineOffset(NSMutableAttributedString *output, NSRange range)
+                   }];
+ }
+ 
++void ENRMSpaceFullWidthPunctuation(NSMutableAttributedString *output)
++{
++  // Marks whose right half is blank, then every full-width mark.
++  static NSCharacterSet *closing;
++  static NSCharacterSet *marks;
++  static NSCharacterSet *quotes;
++  static dispatch_once_t onceToken;
++  dispatch_once(&onceToken, ^{
++    closing = [NSCharacterSet characterSetWithCharactersInString:@"，。、；：）》」』】〕〉］｝"];
++    marks = [NSCharacterSet characterSetWithCharactersInString:@"，。、；：）》」』】〕〉］｝！？（《「『【〔〈［｛"];
++    quotes = [NSCharacterSet characterSetWithCharactersInString:@"“”‘’"];
++  });
++
++  NSString *string = output.string;
++  void (^space)(NSUInteger, CGFloat) = ^(NSUInteger index, CGFloat kern) {
++    // Room for an inline code box is already set.
++    if ([output attribute:NSKernAttributeName atIndex:index effectiveRange:NULL] == nil) {
++      [output addAttribute:NSKernAttributeName value:@(kern) range:NSMakeRange(index, 1)];
++    }
++  };
++  NSRange found = [string rangeOfCharacterFromSet:marks];
++  while (found.location != NSNotFound) {
++    NSUInteger index = found.location;
++    NSUInteger next = index + 1;
++    // Both kinds of quotes are narrow, but one beside a full-width mark would still narrow it.
++    if (index > 0 && [quotes characterIsMember:[string characterAtIndex:index - 1]]) {
++      space(index - 1, 0);
++    }
++    if (next >= string.length) {
++      space(index, 0);
++      return;
++    }
++    unichar following = [string characterAtIndex:next];
++    BOOL isPair = [closing characterIsMember:[string characterAtIndex:index]] && [marks characterIsMember:following];
++    UIFont *font = [output attribute:NSFontAttributeName atIndex:index effectiveRange:NULL];
++    space(index, isPair ? -font.pointSize / 2.0 : 0);
++    if ([quotes characterIsMember:following]) {
++      space(next, 0);
++    }
++    found = [string rangeOfCharacterFromSet:marks options:0 range:NSMakeRange(next, string.length - next)];
++  }
++}
++
+ void applyTextAlignment(NSMutableAttributedString *output, NSRange range, NSTextAlignment textAlign)
+ {
+   NSMutableParagraphStyle *style = getOrCreateParagraphStyle(output, range.location);
+diff --git a/ios/views/EnrichedMarkdownInternalText.m b/ios/views/EnrichedMarkdownInternalText.m
+index 817f1909c04f037a77b883b8cf07b74cf16c6b85..628b29b81491fc0adca12e995230b4a46d023c83 100644
+--- a/ios/views/EnrichedMarkdownInternalText.m
++++ b/ios/views/EnrichedMarkdownInternalText.m
+@@ -1,4 +1,5 @@
+ #import "EnrichedMarkdownInternalText.h"
++#import "CodeBackground.h"
+ #import "ENRMAccessibilityLabels.h"
+ #import "ENRMContextMenuTextView+macOS.h"
+ #import "ENRMImageAttachment.h"
+@@ -59,6 +60,9 @@ - (void)setupTextView
+   _textView.string = @"";
+ #endif
+   ENRMConfigureMarkdownTextView(_textView);
++#if !TARGET_OS_OSX
++  _textView.textContainerInset = UIEdgeInsetsMake(0, ENRMInlineCodeBleed, 0, ENRMInlineCodeBleed);
++#endif
+ 
+   [self addSubview:_textView];
+ 
+@@ -117,7 +121,12 @@ - (CGSize)measureSize:(CGFloat)maxWidth
+ - (void)layoutSubviews
+ {
+   [super layoutSubviews];
++#if !TARGET_OS_OSX
++  // The text keeps this view's width; only what is drawn around it reaches past the sides.
++  _textView.frame = CGRectInset(self.bounds, -ENRMInlineCodeBleed, 0);
++#else
+   _textView.frame = self.bounds;
++#endif
+ 
+   [_spoilerManager updateIfNeeded];
+ }

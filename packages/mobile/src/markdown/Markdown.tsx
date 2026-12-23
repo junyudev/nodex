@@ -44,7 +44,13 @@ const resolveImageSource = ({ url }: { readonly url: string }) =>
 const HEADING_WEIGHT = Platform.OS === "ios" ? "600" : "bold";
 const BODY_SIZE = 17;
 const BODY_LINE = 25;
-const CODE_SIZE = 14.5;
+/** The space between two blocks; a heading asks for more, and that takes the place of this. */
+const BLOCK_GAP = 12;
+/**
+ * How far the box around inline code may reach past the text column, so code that starts a line
+ * keeps its letters in line with the text above. It matches the renderer's own bleed.
+ */
+const CODE_BLEED = 8;
 
 const SYNTAX = {
   dark: {
@@ -80,8 +86,8 @@ const useMarkdownStyle = (): MarkdownStyle => {
   const line = useColor("line");
   const accent = useColor("accent");
   const surface2 = useColor("surface-2");
-  const surface3 = useColor("surface-3");
   const surface = useColor("surface");
+  const fill = useColor("fill");
   const dark = useColorScheme() === "dark";
   return useMemo(() => {
     const body = {
@@ -89,18 +95,19 @@ const useMarkdownStyle = (): MarkdownStyle => {
       fontSize: BODY_SIZE,
       lineHeight: BODY_LINE,
       marginTop: 0,
-      marginBottom: 12,
+      marginBottom: BLOCK_GAP,
     };
-    const heading = (fontSize: number) => ({
+    const heading = (fontSize: number, marginTop: number, marginBottom: number) => ({
       ...body,
       fontSize,
       lineHeight: Math.round(fontSize * 1.35),
       fontWeight: HEADING_WEIGHT,
-      marginTop: 6,
+      marginTop,
+      marginBottom,
     });
     const block = {
       marginTop: 2,
-      marginBottom: 12,
+      marginBottom: BLOCK_GAP,
       borderRadius: 16,
       // A whole device pixel: half a point lands between pixels on a 3x screen and blurs away.
       borderWidth: StyleSheet.hairlineWidth,
@@ -108,31 +115,31 @@ const useMarkdownStyle = (): MarkdownStyle => {
     };
     return {
       paragraph: body,
-      h1: heading(22),
-      h2: heading(20),
-      h3: heading(18),
-      h4: heading(BODY_SIZE),
-      h5: heading(BODY_SIZE),
-      h6: heading(BODY_SIZE),
+      h1: heading(23, 26, 10),
+      h2: heading(20, 22, 8),
+      h3: heading(18, 18, 6),
+      h4: heading(BODY_SIZE, 16, 4),
+      h5: heading(BODY_SIZE, 16, 4),
+      h6: heading(BODY_SIZE, 16, 4),
       link: { color: accent, underline: false },
       strong: { fontWeight: "bold" },
       strikethrough: { color: ink3 },
       underline: { color: ink },
       spoiler: { color: ink3 },
       inlineMath: { color: ink },
-      math: { color: ink, backgroundColor: surface2 },
+      math: { color: ink, backgroundColor: "transparent" },
       taskList: { checkedColor: accent, checkmarkColor: surface, checkedTextColor: ink3 },
+      // Sized from the text it sits in, on a wash that shows on a message's color as well.
       code: {
         fontFamily: MONOSPACE,
-        fontSize: CODE_SIZE,
         color: ink,
-        backgroundColor: surface3,
+        backgroundColor: fill,
         borderColor: "transparent",
       },
       codeBlock: {
         ...block,
         fontFamily: MONOSPACE,
-        fontSize: CODE_SIZE,
+        fontSize: 14.5,
         lineHeight: 20,
         color: ink,
         backgroundColor: surface2,
@@ -147,8 +154,8 @@ const useMarkdownStyle = (): MarkdownStyle => {
         borderWidth: 2,
         gapWidth: 12,
       },
-      list: { ...body, marginBottom: 4, markerColor: ink3, bulletColor: ink3 },
-      thematicBreak: { color: line, height: 0.5, marginTop: 6, marginBottom: 12 },
+      list: { ...body, itemSpacing: 6, markerColor: ink3, bulletColor: ink3 },
+      thematicBreak: { color: line, height: 0.5, marginTop: 6, marginBottom: 18 },
       // A picture on a line of its own is a `ReplyPicture`; one in a list or table keeps this
       // native box, whole at its own shape and fitted to the same height.
       image: {
@@ -156,7 +163,7 @@ const useMarkdownStyle = (): MarkdownStyle => {
         resizeMode: "contain",
         borderRadius: 16,
         marginTop: 2,
-        marginBottom: 12,
+        marginBottom: BLOCK_GAP,
       },
       table: {
         ...block,
@@ -172,8 +179,15 @@ const useMarkdownStyle = (): MarkdownStyle => {
         rowOddBackgroundColor: "transparent",
       },
     } as MarkdownStyle;
-  }, [accent, dark, ink, ink2, ink3, line, surface, surface2, surface3]);
+  }, [accent, dark, fill, ink, ink2, ink3, line, surface, surface2]);
 };
+
+const CONTAINER = {
+  flexShrink: 1,
+  minWidth: 0,
+  marginHorizontal: -CODE_BLEED,
+  paddingHorizontal: CODE_BLEED,
+} as const;
 
 /**
  * Nodex Markdown, rendered and selected natively so a long reply streams without re-parsing on the
@@ -215,7 +229,7 @@ export const Markdown = memo(function Markdown({
   return (
     <EnrichedMarkdownText
       allowTrailingMargin={false}
-      containerStyle={{ flexShrink: 1, minWidth: 0 }}
+      containerStyle={CONTAINER}
       enableCodeBlockWrapToggle
       enableTaskListItemToggle={false}
       flavor="github"
@@ -232,7 +246,8 @@ export const Markdown = memo(function Markdown({
         : {})}
       resolveImageSource={resolveImageSource}
       selectable={selectable}
-      selectionColor={accent}
+      // iOS lightens this itself; Android paints it as given, over the text.
+      selectionColor={Platform.OS === "android" ? `${accent}40` : accent}
       selectionHandleColor={accent}
       {...(streaming
         ? {
@@ -243,6 +258,9 @@ export const Markdown = memo(function Markdown({
             } as const,
           }
         : {})}
+      // Fills each line before the next, as the desktop and iOS do. Android's default evens lines
+      // out instead, which ends Chinese ones early and moves words around while a reply streams in.
+      textBreakStrategy="simple"
     />
   );
 });
