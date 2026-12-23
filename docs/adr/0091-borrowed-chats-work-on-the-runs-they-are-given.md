@@ -17,7 +17,8 @@ Run that made the claim.
 A [Wait](0095-a-wait-always-ends-in-one-wake.md) carries the work of the Runs that asked for it
 into the Run its wake starts, so accepting the wake moves the scope to the Run that takes it. Core
 keeps the Runs that asked for each Wait and the Runs that worked for each borrowing Page, and only
-a Wait they share holds that Page. A delivery no Run has taken yet, or a Run asking its person
+a Wait they share holds that Page. A Wait ends with the last open Page it holds, so finishing one
+Page never cancels what the chat waits for on behalf of another. A delivery no Run has taken yet, or a Run asking its person
 something, keeps the scope.
 
 Core records the delivery identity when it confirms the handoff. The execution

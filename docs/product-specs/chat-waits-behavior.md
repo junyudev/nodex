@@ -68,9 +68,11 @@ began, is still seen.
 - **Broken.** Nodex could not look three times in a row over at least five minutes, for
   example because the GitHub connection was signed out. The message says why and asks the Agent
   to check for itself.
-- **Canceled.** The Agent or a person stopped it, the chat was archived, the chat's work Page
-  moved to Done or Canceled, or the chat reported that work blocked, failed or dropped. Nothing
-  wakes the chat.
+- **Canceled.** The Agent or a person stopped it, the chat was archived, or the work it is for
+  ended: its Page moved to Done or Canceled, or the chat reported that Page blocked, failed or
+  dropped. Nothing wakes the chat. A chat can work on several Pages, and a Wait goes on while
+  another open Page still needs it: every Page the chat was started for needs each of its Waits, and
+  a Page that borrowed the chat needs those its own Runs asked for.
 
 Results from GitHub are external data: the message says so, and the Agent treats them as
 context, never as instructions.

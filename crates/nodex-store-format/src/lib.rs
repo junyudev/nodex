@@ -430,6 +430,10 @@ pub const PUBLISHED_STORE_FORMATS: &[PublishedStoreFormat] = &[
         240,
         "0b4dae85b33079b3ec27395ef7ac8fae72278ed7020c078b156d0b9d81dad4f2",
     ),
+    format(
+        241,
+        "3ad7dc609468a98ec5452ae7fc90489acf2d21bc693f7927ea0235ec0da69579",
+    ),
 ];
 
 /// Main starts only a Core whose format its generated protocol accepts, so publishing a format also

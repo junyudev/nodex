@@ -861,6 +861,101 @@ fn ending_the_chats_work_cancels_its_waits_without_a_wake() {
     );
 }
 
+/// Gives the chat a second Page: one more it was started for, or one it borrows as `message`.
+fn also_works_on(w: &TestWorkspace, page: &'static str, message: Option<&'static str>) {
+    apply(
+        &w.module,
+        &format!("create-{page}"),
+        ProjectWorkspaceIntent::CreatePageFor {
+            target: ProjectWorkspacePageCreationTarget::Project {
+                project_id: "project:work".into(),
+            },
+            page_id: page.into(),
+            document_id: crate::domain::identity::stable_uuid_v7("test-document", "page", page),
+            title: "More work".into(),
+        },
+    );
+    w.kernel
+        .writer()
+        .call(move |c| {
+            c.execute(
+                "INSERT INTO project_session_pages(session_id,page_id,linked_at)
+                 VALUES('chat',?1,'2026-12-23T00:00:00.000Z')",
+                [page],
+            )?;
+            crate::workspace::page_chat::bind_active_chats(
+                c,
+                "chat",
+                &[page.into()],
+                message,
+                "2026-12-23T00:00:00.000Z",
+            )
+        })
+        .unwrap();
+}
+
+#[test]
+fn ending_one_pages_work_keeps_the_waits_another_open_page_needs() {
+    const OTHER: &str = "01981234-0000-7000-8000-0000000000aa";
+    let merge = || WaitCondition::Merge {
+        pull_request: pull_request(),
+    };
+    let ids = |waits: Vec<ChatWait>| waits.into_iter().map(|wait| wait.id).collect::<Vec<_>>();
+
+    // A chat started for two Pages waits for both until the last of them closes.
+    let w = assigned_work();
+    also_works_on(&w, OTHER, None);
+    let ci = create(&w, "ci", checks());
+    set_status(&w, PAGE, "done");
+    assert_eq!(ids(chat_waits(&w).0), [ci.id]);
+    set_status(&w, OTHER, "canceled");
+    let (live, ended) = chat_waits(&w);
+    assert!(live.is_empty());
+    assert_eq!(
+        ended[0].end_reason.as_deref(),
+        Some("The work was canceled")
+    );
+
+    // A chat that borrows a Page keeps what that Page's Runs asked for when its own work ends,
+    // however it ends, and still drops what only its own work asked for.
+    for (op, end) in [("done", "done"), ("blocked", "")] {
+        let w = assigned_work();
+        also_works_on(&w, OTHER, Some("message"));
+        let borrowed = asks(&w, "borrowed", "first", checks());
+        let own = asks(&w, "own", "other", merge());
+        took(&w, 0, "message", "first");
+        if end.is_empty() {
+            apply(
+                &w.module,
+                op,
+                agent(
+                    "chat",
+                    ProjectWorkspaceIntent::ReportPageWork {
+                        page_id: Some(PAGE.into()),
+                        outcome: WorkReportOutcome::Blocked,
+                        summary: "Reported".into(),
+                    },
+                ),
+            );
+        } else {
+            set_status(&w, PAGE, end);
+        }
+        let (live, ended) = chat_waits(&w);
+        assert_eq!((ids(live), ids(ended)), (vec![borrowed.id], vec![own.id]));
+    }
+
+    // Closing the borrowed Page leaves the chat's other Waits alone.
+    let w = assigned_work();
+    also_works_on(&w, OTHER, Some("message"));
+    set_status(&w, PAGE, "done");
+    let borrowed = asks(&w, "borrowed", "first", checks());
+    let own = asks(&w, "own", "other", merge());
+    took(&w, 0, "message", "first");
+    set_status(&w, OTHER, "done");
+    let (live, ended) = chat_waits(&w);
+    assert_eq!((ids(live), ids(ended)), (vec![own.id], vec![borrowed.id]));
+}
+
 #[test]
 fn repository_problems_link_to_the_wait_and_page_without_breaking_direct_observation() {
     let w = work();

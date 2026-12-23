@@ -1221,8 +1221,8 @@ background tools. The Host observes the condition directly while Core decides ev
 Every Wait ends by waking its chat exactly once: when the condition is met, when its deadline
 passes (overdue), or when Nodex can no longer observe it (broken). The only endings without a
 wake are cancellation by the chat's Agent or a person who may manage the chat, and the end of
-the chat's work: archiving it, its Page becoming Done or Canceled, or its report of blocked,
-failed or dropped work. A Wait is live while it waits and until its wake is accepted. A live Wait
+the work it is for: archiving the chat, or its last open Page becoming Done or Canceled or being
+reported blocked, failed or dropped. A Wait is live while it waits and until its wake is accepted. A live Wait
 keeps its chat in progress, so the Run that ended to wait neither notifies nor turns the chat
 unread. A wake that cannot reach its chat hands the chat back to its person instead, who can
 send that same wake again or dismiss it from the chat's summary.

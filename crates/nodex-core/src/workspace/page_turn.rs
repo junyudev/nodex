@@ -262,7 +262,7 @@ fn facts(connection: &Connection, ids: &[&str]) -> Result<BTreeMap<String, Facts
         BTreeMap::new()
     };
     let blockers = crate::database::work_graph::summaries(connection, ids)?;
-    let holds_page = super::waits::holds_page_sql(connection)?;
+    let wait_pages = super::waits::wait_pages_sql(connection)?;
     let mut holds = super::execution_holds::for_pages(connection, ids)?;
     // Older schema upgrades initialize Turn episodes before delivery-scoped facts exist.
     let scoped: bool = connection.query_row(
@@ -335,9 +335,9 @@ fn facts(connection: &Connection, ids: &[&str]) -> Result<BTreeMap<String, Facts
                     .get(&id)
                     .and_then(|summary| summary.blockers.first())
                     .cloned();
-                let waits = match holds_page {
-                    Some(holds_page) if active.is_some() => {
-                        super::waits::turn_waits(connection, &id, holds_page)?
+                let waits = match wait_pages {
+                    Some(wait_pages) if active.is_some() => {
+                        super::waits::turn_waits(connection, &id, wait_pages)?
                     }
                     _ => Default::default(),
                 };
