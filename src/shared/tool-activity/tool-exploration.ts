@@ -1,5 +1,5 @@
-import type { IntlShape } from "@/lib/i18n";
-import type { CodexDynamicToolCallView } from "@/lib/types";
+import type { MessageIntl } from "../i18n/messages";
+import type { CodexDynamicToolCallView } from "../types";
 import { normalizeExplorationPath, resolveExplorationPath } from "./command-actions";
 
 export type Exploration =
@@ -114,7 +114,7 @@ export function toolPhase(call: CodexDynamicToolCallView) {
   if (call.status === "failed" || call.success === false) return "failed";
   return call.completed ? "completed" : "active";
 }
-export function explorationLabel(call: CodexDynamicToolCallView, intl: IntlShape) {
+export function explorationLabel(call: CodexDynamicToolCallView, intl: MessageIntl) {
   const action = toolExploration(call);
   if (!action) return null;
   const phase = toolPhase(call);
@@ -124,7 +124,7 @@ export function explorationLabel(call: CodexDynamicToolCallView, intl: IntlShape
 export function formatExploration(
   action: Exploration,
   phase: "active" | "failed" | "completed",
-  intl: IntlShape,
+  intl: MessageIntl,
 ) {
   const m = explorationMessages;
   switch (action.type) {

@@ -1,3 +1,4 @@
+import { parseAgentRuntimeToolName } from "../../../shared/agent-runtime-tool";
 import { buildAutomationHeartbeatPrompt } from "../../../shared/automation-heartbeat";
 import { buildTurnRenderModel } from "./projection/build-turn-render-model";
 import { encodeCodexAsyncQuestionReplies } from "@nodex/agent-runtime/codex-conventions";
@@ -14,7 +15,6 @@ import {
 } from "../../../shared/agent-runtime-attachments";
 import {
   isAgentRuntimeItemHidden,
-  parseAgentRuntimeToolName,
   projectAgentRuntimeExportTurns,
   projectAgentRuntimeHookRun,
   projectAgentRuntimeItem,

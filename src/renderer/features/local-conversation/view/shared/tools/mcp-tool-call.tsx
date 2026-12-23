@@ -29,9 +29,9 @@ import {
   ThreadRichActivityHeader,
   ToolErrorDetail,
 } from "./tool-primitives";
-import { asRecord } from "./tool-call-utils";
+import { asRecord } from "../../../../../../shared/tool-activity/tool-call-utils";
 import { ToolActivityIcon, resolveMcpSourceIcon } from "./tool-call-icons";
-import { resolveMcpToolActivityLabel } from "./mcp-tool-call-labels";
+import { resolveMcpToolActivityLabel } from "../../../../../../shared/tool-activity/mcp-tool-call-labels";
 import { McpCapabilityViewFrame } from "./mcp-capability-view-frame";
 import { useThreadMcpApps } from "./mcp-apps-context";
 import { ToolCallCodePanel } from "./tool-call-inspection";

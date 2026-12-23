@@ -1,6 +1,6 @@
-import { defineMessages, getIntl, type IntlShape, type MessageDescriptor } from "@/lib/i18n";
-import type { CodexMcpToolCallView, ProtocolAppInfo } from "../../../../lib/types";
-import { resolveCodexMcpAppInfo } from "../../../../../shared/codex-mcp-tool-call";
+import { defineMessages, type MessageDescriptor, type MessageIntl } from "../i18n/messages";
+import type { CodexMcpToolCallView, ProtocolAppInfo } from "../types";
+import { resolveCodexMcpAppInfo } from "../codex-mcp-tool-call";
 import { asRecord, humanizeIdentifier, resolveScriptToolTitle } from "./tool-call-utils";
 
 const MCP_TOOL_NAME_ACRONYMS: Readonly<Record<string, string>> = {
@@ -119,9 +119,9 @@ function splitMcpIdentifierParts(value: string): string[] {
     .filter((part) => part.length > 0);
 }
 
-function sentenceCaseMcpToolParts(parts: readonly string[]): string {
+function sentenceCaseMcpToolParts(intl: MessageIntl, parts: readonly string[]): string {
   if (parts.length === 0)
-    return getIntl().formatMessage({
+    return intl.formatMessage({
       id: "conversation.mcpToolCallLabels.mcpTool",
       defaultMessage: "MCP tool",
     });
@@ -212,12 +212,12 @@ function resolveReadableMcpArgument(argumentsValue: unknown): string | null {
  * final generic label removes redundant app/server prefixes.
  */
 export function resolveMcpToolActivityLabel(input: {
-  intl?: IntlShape;
+  intl: MessageIntl;
   payload: CodexMcpToolCallView;
   resolvedApps?: readonly ProtocolAppInfo[];
   completed?: boolean;
 }): string {
-  const { payload, intl = getIntl() } = input;
+  const { payload, intl } = input;
   const resolvedApps = input.resolvedApps ?? [];
   const completed = input.completed ?? payload.completed;
   const app = resolveCodexMcpAppInfo({
@@ -270,7 +270,9 @@ export function resolveMcpToolActivityLabel(input: {
   const verb = operation ? MCP_ACTIVITY_VERBS[operation] : undefined;
   if (app && verb && intl.locale === "en-US") {
     const subject =
-      subjectParts.length > 0 ? sentenceCaseMcpToolParts(subjectParts).toLowerCase() : app.name;
+      subjectParts.length > 0
+        ? sentenceCaseMcpToolParts(intl, subjectParts).toLowerCase()
+        : app.name;
     const context = resolveReadableMcpArgument(payload.invocation.arguments);
     return intl.formatMessage(verb, {
       state: completed ? "completed" : "active",
@@ -314,5 +316,5 @@ export function resolveMcpToolActivityLabel(input: {
         context: context ? " · " + context : "",
       },
     );
-  return sentenceCaseMcpToolParts(toolParts);
+  return sentenceCaseMcpToolParts(intl, toolParts);
 }

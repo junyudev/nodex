@@ -11,7 +11,7 @@ import { resolveCodexThreadDetailLevel } from "../../../../../lib/codex-thread-s
 import { useCodexThreadSettings } from "../../../../../lib/use-codex-thread-settings";
 import { cn } from "../../../../../lib/utils";
 import { ExplorationReadLink } from "./exploration-read-link";
-import { formatExploration } from "../../../projection/tool-metadata/tool-exploration";
+import { formatExploration } from "../../../../../../shared/tool-activity/tool-exploration";
 import { CodexShimmerText } from "../codex-shimmer-text";
 import {
   AutomaticApprovalReviewRows,
@@ -22,7 +22,7 @@ import {
   isExplorationAction,
   resolveExplorationPath,
   resolveExplorationSkillPathInfo,
-} from "./command-actions";
+} from "../../../../../../shared/tool-activity/command-actions";
 import {
   ToolActivityIcon,
   resolveExplorationActionIcon,

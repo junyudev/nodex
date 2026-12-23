@@ -1,9 +1,9 @@
-import { useIntl } from "@/lib/i18n";
+import { useIntl, type IntlShape } from "@/lib/i18n";
 import type { CodexTranscriptEntry } from "../../../../../lib/types";
 import { isCodexWebSearchActivityInProgress } from "../../../../../../shared/codex-web-search";
-import { describeWebSearchAction } from "../../../web-search-display";
+import { describeWebSearchAction } from "../../../../../../shared/tool-activity/web-search-display";
 import { CodexShimmerText } from "../codex-shimmer-text";
-import { asRecord, getString } from "./tool-call-utils";
+import { asRecord, getString } from "../../../../../../shared/tool-activity/tool-call-utils";
 import { ToolActivityIcon, resolveWebSearchIcon } from "./tool-call-icons";
 import {
   ThreadActivityDetails,
@@ -39,8 +39,8 @@ function extractAction(item: CodexTranscriptEntry): unknown {
   return item.toolCall?.result;
 }
 
-export function getWebSearchSummaryDetail(item: CodexTranscriptEntry): string {
-  return describeWebSearchAction(extractAction(item), extractFallbackQuery(item)).trim();
+export function getWebSearchSummaryDetail(intl: IntlShape, item: CodexTranscriptEntry): string {
+  return describeWebSearchAction(intl, extractAction(item), extractFallbackQuery(item)).trim();
 }
 
 export function WebSearchToolCall({ item }: WebSearchToolCallProps) {
@@ -55,7 +55,7 @@ export function WebSearchToolCall({ item }: WebSearchToolCallProps) {
         id: "conversation.webSearchToolCall.searchingWeb",
         defaultMessage: "Searching the web",
       });
-  const summaryDetail = getWebSearchSummaryDetail(item);
+  const summaryDetail = getWebSearchSummaryDetail(intl, item);
   const summary = (
     <CodexShimmerText active={!completed} className="text-size-chat min-w-0 truncate">
       <span className="text-token-conversation-summary-leading group-hover:text-token-foreground">

@@ -1,4 +1,4 @@
-import { isLocalExploration } from "./tool-metadata/tool-exploration";
+import { isLocalExploration } from "../../../../shared/tool-activity/tool-exploration";
 import { getIntl } from "@/lib/i18n";
 import type {
   ThreadAgentActivityCompletedSummaryPart,
@@ -12,7 +12,7 @@ import {
 import { resolveCodexPatchSuccess } from "../../../../shared/codex-file-change";
 import { isCodexWebSearchActivityInProgress } from "../../../../shared/codex-web-search";
 import { type ThreadClassifiableActivityItem } from "./agent-activity-v2";
-import { describeWebSearchAction } from "../web-search-display";
+import { describeWebSearchAction } from "../../../../shared/tool-activity/web-search-display";
 import { isDelegatedTaskLive } from "../delegated-task-presentation";
 
 export type ThreadAgentActivityApprovalFailure = {
@@ -475,6 +475,7 @@ export function formatThreadAgentActivityGroupHeader(input: {
       });
     case "webSearch": {
       const detail = describeWebSearchAction(
+        getIntl(),
         item.entry.webSearch?.action ?? null,
         item.entry.webSearch?.query ?? "",
       ).trim();

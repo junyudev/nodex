@@ -23,7 +23,7 @@ import {
   type NodexToolActivity,
   type NodexToolActivityPart,
   type NodexToolResult,
-} from "../../../projection/tool-metadata/nodex-tool-activity";
+} from "../../../../../../shared/tool-activity/nodex-tool-activity";
 import { CodexShimmerText } from "../codex-shimmer-text";
 import { DiffStats } from "./diff-file-shared";
 import type { ToolComponentProps } from "./get-tool-component";
@@ -202,7 +202,8 @@ export function NodexToolActivitySentence({
   readonly following?: boolean;
   readonly linked?: boolean;
 }) {
-  return joinNodexActivityParts(activity.parts, following).map((segment, index) => (
+  const intl = useIntl();
+  return joinNodexActivityParts(intl, activity.parts, following).map((segment, index) => (
     <Fragment key={index}>
       {typeof segment === "string" ? (
         segment
@@ -382,7 +383,7 @@ function NodexToolActivityDetails({
 /** A Nodex tool call: what it did to what. Its result and exact call each take one more step. */
 export function NodexToolActivityRow({ item }: ToolComponentProps) {
   const call = item.dynamicToolCall!;
-  const activity = resolveNodexToolActivity(call)!;
+  const activity = resolveNodexToolActivity(useIntl(), call)!;
   const { change } = activity;
   return (
     <ThreadActivityDisclosure

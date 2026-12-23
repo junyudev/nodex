@@ -1,6 +1,9 @@
 import { activateAppLocale, getIntl, resetAppLocaleForTests } from "@/lib/i18n";
-import { isLocalExploration, toolExploration } from "./tool-metadata/tool-exploration";
-import { resolveDynamicToolFallbackLabel } from "./tool-metadata/dynamic-tool-call-utils";
+import {
+  isLocalExploration,
+  toolExploration,
+} from "../../../../shared/tool-activity/tool-exploration";
+import { resolveDynamicToolFallbackLabel } from "../../../../shared/tool-activity/dynamic-tool-label";
 import { describe, expect, test } from "vite-plus/test";
 import type { ThreadItem } from "@nodex/codex-app-server-protocol/v2";
 import type {
@@ -539,24 +542,25 @@ test("provider reads share exploration identity with commands while foreign tool
   try {
     await activateAppLocale("zh-CN");
     const intl = getIntl();
-    expect(resolveDynamicToolFallbackLabel(call, intl)).toBe("已读取 src/main.ts");
-    expect(resolveDynamicToolFallbackLabel({ ...call, completed: false }, intl)).toBe(
+    expect(resolveDynamicToolFallbackLabel(intl, call)).toBe("已读取 src/main.ts");
+    expect(resolveDynamicToolFallbackLabel(intl, { ...call, completed: false })).toBe(
       "正在读取 src/main.ts",
     );
-    expect(resolveDynamicToolFallbackLabel({ ...call, success: false }, intl)).toBe(
+    expect(resolveDynamicToolFallbackLabel(intl, { ...call, success: false })).toBe(
       "无法读取 src/main.ts",
     );
-    expect(resolveDynamicToolFallbackLabel({ ...call, namespace: "external" }, intl)).toBe(
+    expect(resolveDynamicToolFallbackLabel(intl, { ...call, namespace: "external" })).toBe(
       call.displayTitle,
     );
-    expect(resolveDynamicToolFallbackLabel({ ...call, cwd: "/rep" }, intl)).toContain(
+    expect(resolveDynamicToolFallbackLabel(intl, { ...call, cwd: "/rep" })).toContain(
       "/repo/src/main.ts",
     );
     expect(
-      resolveDynamicToolFallbackLabel(
-        { ...call, cwd: "C:/repo", arguments: { filePath: "C:\\repo\\src\\main.ts" } },
-        intl,
-      ),
+      resolveDynamicToolFallbackLabel(intl, {
+        ...call,
+        cwd: "C:/repo",
+        arguments: { filePath: "C:\\repo\\src\\main.ts" },
+      }),
     ).toBe("已读取 src/main.ts");
   } finally {
     resetAppLocaleForTests();

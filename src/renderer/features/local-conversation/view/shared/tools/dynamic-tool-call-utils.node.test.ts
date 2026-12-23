@@ -1,4 +1,6 @@
 import { describe, expect, test } from "vite-plus/test";
+import { sourceIntl } from "../../../../../../shared/i18n/source-intl";
+import { resolveDynamicToolFallbackLabel } from "../../../../../../shared/tool-activity/dynamic-tool-label";
 import { buildThreadHandoffOperation } from "../../../../../test/thread-handoff-fixture";
 import type { CodexDynamicToolCallView } from "../../../../../lib/types";
 import {
@@ -14,7 +16,6 @@ import {
   resolveCodexAppMetaThreadToolLabel,
   resolveCodexAppHandoffRenderState,
   resolveAutomationUpdateRenderState,
-  resolveDynamicToolFallbackLabel,
   resolveDynamicToolRegistryLabel,
   resolveDynamicToolLabel,
 } from "./dynamic-tool-call-utils";
@@ -34,10 +35,13 @@ function dynamicCall(overrides: Partial<CodexDynamicToolCallView> = {}): CodexDy
   };
 }
 
+const fallbackLabel = (call: CodexDynamicToolCallView) =>
+  resolveDynamicToolFallbackLabel(sourceIntl, call);
+
 describe("dynamic tool registry", () => {
   test("script activity labels use bounded authored titles, then lifecycle wording", () => {
     expect(
-      resolveDynamicToolFallbackLabel(
+      fallbackLabel(
         dynamicCall({
           namespace: "node_repl",
           tool: "js",
@@ -46,21 +50,19 @@ describe("dynamic tool registry", () => {
       ),
     ).toBe("Inspect package metadata");
     expect(
-      resolveDynamicToolFallbackLabel(
+      fallbackLabel(
         dynamicCall({
           tool: "js",
           arguments: { title: "x".repeat(100) },
         }),
       ),
     ).toBe(`${"x".repeat(79)}…`);
-    expect(
-      resolveDynamicToolFallbackLabel(dynamicCall({ tool: "js", arguments: {}, completed: false })),
-    ).toBe("Running JavaScript");
-    expect(resolveDynamicToolFallbackLabel(dynamicCall({ tool: "js", arguments: {} }))).toBe(
-      "Ran JavaScript",
+    expect(fallbackLabel(dynamicCall({ tool: "js", arguments: {}, completed: false }))).toBe(
+      "Running JavaScript",
     );
+    expect(fallbackLabel(dynamicCall({ tool: "js", arguments: {} }))).toBe("Ran JavaScript");
     expect(
-      resolveDynamicToolFallbackLabel(
+      fallbackLabel(
         dynamicCall({
           tool: "inspect",
           arguments: { title: "Input data" },
@@ -514,7 +516,7 @@ describe("dynamic tool registry", () => {
 
   test("matches Electron dynamic fallback labels for completed and active rows", () => {
     expect(
-      resolveDynamicToolFallbackLabel(
+      fallbackLabel(
         dynamicCall({
           tool: "automations_update",
           completed: true,
@@ -522,7 +524,7 @@ describe("dynamic tool registry", () => {
       ),
     ).toBe("Automation updated");
     expect(
-      resolveDynamicToolFallbackLabel(
+      fallbackLabel(
         dynamicCall({
           tool: "automations_update",
           completed: false,
@@ -530,7 +532,7 @@ describe("dynamic tool registry", () => {
       ),
     ).toBe("Updating automation");
     expect(
-      resolveDynamicToolFallbackLabel(
+      fallbackLabel(
         dynamicCall({
           tool: "read_thread_terminal",
           completed: true,
@@ -538,7 +540,7 @@ describe("dynamic tool registry", () => {
       ),
     ).toBe("Read thread terminal");
     expect(
-      resolveDynamicToolFallbackLabel(
+      fallbackLabel(
         dynamicCall({
           tool: "inspect_project_graph",
           completed: true,

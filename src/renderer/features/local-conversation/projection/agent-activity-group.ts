@@ -1,5 +1,8 @@
 import { readItemClientId } from "../../conversation-launch/outgoing-message-owner";
-import { isLocalExploration, toolExploration } from "./tool-metadata/tool-exploration";
+import {
+  isLocalExploration,
+  toolExploration,
+} from "../../../../shared/tool-activity/tool-exploration";
 import { getIntl } from "@/lib/i18n";
 import type {
   CodexCommandAction,
@@ -21,17 +24,17 @@ import {
   normalizeExplorationPath,
   resolveExplorationPath,
   resolveExplorationSkillPathInfo,
-} from "./tool-metadata/command-actions";
+} from "../../../../shared/tool-activity/command-actions";
 import {
   buildDynamicToolCallSummaryPartKey,
   resolveDynamicToolLabel,
 } from "./tool-metadata/dynamic-tool-call-utils";
-import { resolveMcpToolActivityLabel } from "./tool-metadata/mcp-tool-call-labels";
+import { resolveMcpToolActivityLabel } from "../../../../shared/tool-activity/mcp-tool-call-labels";
 import {
   isCurlWebSearchCommand,
   resolveConversationCommandText,
 } from "./tool-metadata/command-activity-classification";
-import { describeWebSearchAction } from "../web-search-display";
+import { describeWebSearchAction } from "../../../../shared/tool-activity/web-search-display";
 import {
   buildThreadAgentActivityCompletedSummaryParts,
   buildThreadAgentActivityDynamicCompletedParts,
@@ -138,7 +141,7 @@ function resolveWebSearchSummaryDetail(entry: CodexConversationItem): string {
     getTrimmedRecordString(entry.toolCall?.args, "query") ??
     getTrimmedRecordString(rawItem, "query") ??
     "";
-  return describeWebSearchAction(action, fallbackQuery).trim();
+  return describeWebSearchAction(getIntl(), action, fallbackQuery).trim();
 }
 
 /** A path as the reader knows it: relative to the command's folder when it lies inside it. */
@@ -408,6 +411,7 @@ function resolveMcpActiveSummary(
     kind: "text",
     key: payload.callId,
     label: resolveMcpToolActivityLabel({
+      intl: getIntl(),
       payload,
       resolvedApps,
       completed: false,

@@ -1,4 +1,4 @@
-import { parseAgentRuntimeToolName } from "@/features/local-conversation/agent-runtime-transcript-projection";
+import { parseAgentRuntimeToolName } from "../../../shared/agent-runtime-tool";
 
 /**
  * A tip introduces one thing at the moment a person first meets it. Most are one quiet sentence

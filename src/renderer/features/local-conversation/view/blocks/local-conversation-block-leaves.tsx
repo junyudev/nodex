@@ -126,7 +126,7 @@ import { formatThreadAgentActivityCompletedSummaryPart } from "../../projection/
 import {
   asFollowingClause,
   summarizeRepeatedNodexCalls,
-} from "../../projection/tool-metadata/nodex-tool-activity";
+} from "../../../../../shared/tool-activity/nodex-tool-activity";
 import type {
   ThreadBlockModel,
   ThreadAgentActivityCompletedSummaryPart,
@@ -467,6 +467,7 @@ function CompletedActivitySummaryText({
 }) {
   const intl = useIntl();
   const repeatedClauses = summarizeRepeatedNodexCalls(
+    intl,
     parts.flatMap((part) =>
       part.kind === "dynamicToolCall" && part.item.entry.dynamicToolCall
         ? [{ ...part.item.entry.dynamicToolCall, completed: true }]

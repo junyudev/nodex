@@ -1,9 +1,9 @@
-import { gitHubThreadLabel, parseGitHubThreadUrl } from "../../../../../shared/github-thread";
-import { defineMessages, getIntl, type MessageDescriptor } from "@/lib/i18n";
-import type { MarkdownBlock } from "../../../../../shared/nodex-markdown";
-import type { CodexDynamicToolCallView } from "../../../../lib/types";
+import { gitHubThreadLabel, parseGitHubThreadUrl } from "../github-thread";
+import { defineMessages, type MessageDescriptor, type MessageIntl } from "../i18n/messages";
+import type { MarkdownBlock } from "../nodex-markdown";
+import type { CodexDynamicToolCallView } from "../types";
 import { formatToolResultText, unwrapToolResult } from "./tool-output-envelope";
-import { parseCanonicalPageKey } from "../../../../../shared/page-key";
+import { parseCanonicalPageKey } from "../page-key";
 
 /** The kind of thing a Nodex tool acted on; rows and group headers show it as their icon. */
 export type NodexToolActivityIcon =
@@ -69,7 +69,8 @@ export type NodexToolResult =
 /** How several settled calls of this kind read together in a collapsed group. */
 export interface NodexToolActivityRepeat {
   readonly key: string;
-  readonly label: (count: number) => string;
+  /** The clause, with `{count}` for how many calls it stands for. */
+  readonly message: MessageDescriptor;
 }
 
 export interface NodexToolActivity {
@@ -169,8 +170,8 @@ const countMessages = defineMessages<Record<CountedNodexSubject, { count: number
   },
 });
 
-const plural = (count: number, noun: keyof typeof countMessages): string =>
-  getIntl().formatMessage(countMessages[noun], { count });
+const plural = (intl: MessageIntl, count: number, noun: keyof typeof countMessages): string =>
+  intl.formatMessage(countMessages[noun], { count });
 
 function quoted(value: string): string {
   const normalized = value.replace(/\s+/gu, " ").trim();
@@ -235,22 +236,26 @@ const CHINESE_TEXT = /[\u2e80-\u9fff\u3000-\u303f\uff00-\uffef“”‘’]/u;
  * The gap between two words of an assembled sentence. English always keeps a space; Chinese
  * drops it where both sides are Chinese text or full-width punctuation, as in “已更新属性：“页面””.
  */
-function wordGap(before: string | null | undefined, after: string | null | undefined): string {
-  if (!getIntl().locale.startsWith("zh")) return " ";
+function wordGap(
+  intl: MessageIntl,
+  before: string | null | undefined,
+  after: string | null | undefined,
+): string {
+  if (!intl.locale.startsWith("zh")) return " ";
   const last = before?.at(-1);
   const first = after?.at(0);
   return last && first && CHINESE_TEXT.test(last) && CHINESE_TEXT.test(first) ? "" : " ";
 }
 
 /** The sentence without live names: a known title in quotes, an unknown Page by its kind. */
-function formatActivityLabel(parts: readonly NodexToolActivityPart[]): string {
+function formatActivityLabel(intl: MessageIntl, parts: readonly NodexToolActivityPart[]): string {
   return parts
     .flatMap((part) => {
       if (part.kind === "text") return [part.text];
       if (part.title) return [quoted(part.title)];
       return part.kind === "page"
         ? [
-            getIntl().formatMessage({
+            intl.formatMessage({
               id: "conversation.nodexToolActivity.page",
               defaultMessage: "page",
             }),
@@ -258,12 +263,13 @@ function formatActivityLabel(parts: readonly NodexToolActivityPart[]): string {
         : [];
     })
     .reduce(
-      (sentence, word) => (sentence ? `${sentence}${wordGap(sentence, word)}${word}` : word),
+      (sentence, word) => (sentence ? `${sentence}${wordGap(intl, sentence, word)}${word}` : word),
       "",
     );
 }
 
 function activity(
+  intl: MessageIntl,
   call: CodexDynamicToolCallView,
   icon: NodexToolActivityIcon,
   message: MessageDescriptor,
@@ -272,14 +278,14 @@ function activity(
   values?: Record<string, string>,
 ): NodexToolActivity {
   const sentence = [
-    text(getIntl().formatMessage(message, { ...values, phase: activityPhase(call) })),
+    text(intl.formatMessage(message, { ...values, phase: activityPhase(call) })),
     ...parts,
   ];
   const change = details.change ?? null;
   return {
     icon,
     parts: sentence,
-    label: formatActivityLabel(sentence),
+    label: formatActivityLabel(intl, sentence),
     change,
     expandable: isFailed(call) || change !== null || details.expandable === true,
     repeat: details.repeat ?? null,
@@ -298,9 +304,11 @@ function resultCount(
 }
 
 const resultCountParts = (
+  intl: MessageIntl,
   count: number | null,
   noun: keyof typeof countMessages,
-): readonly NodexToolActivityPart[] => (count === null ? [] : [text(`· ${plural(count, noun)}`)]);
+): readonly NodexToolActivityPart[] =>
+  count === null ? [] : [text(`· ${plural(intl, count, noun)}`)];
 
 function contentLineCount(content: string): number {
   if (content.length === 0) return 0;
@@ -320,7 +328,10 @@ function appendPreviewLines(
   target.push(...content.split("\n", remaining).map((line) => ({ kind, text: line })));
 }
 
-function buildMarkdownChangePreview(body: UnknownRecord | null): NodexMarkdownChangePreview | null {
+function buildMarkdownChangePreview(
+  intl: MessageIntl,
+  body: UnknownRecord | null,
+): NodexMarkdownChangePreview | null {
   const kind = stringValue(body, "kind");
   if (kind === "insert" || kind === "replace") {
     const content = rawString(body, "markdown");
@@ -331,11 +342,11 @@ function buildMarkdownChangePreview(body: UnknownRecord | null): NodexMarkdownCh
     return {
       label:
         kind === "insert"
-          ? getIntl().formatMessage({
+          ? intl.formatMessage({
               id: "conversation.nodexToolActivity.addedContent",
               defaultMessage: "Added content",
             })
-          : getIntl().formatMessage({
+          : intl.formatMessage({
               id: "conversation.nodexToolActivity.replacedContent",
               defaultMessage: "Replaced content",
             }),
@@ -363,7 +374,7 @@ function buildMarkdownChangePreview(body: UnknownRecord | null): NodexMarkdownCh
     if (patchIndex > 0 && lines.length < MAX_MARKDOWN_DIFF_LINES)
       lines.push({
         kind: "separator",
-        text: getIntl().formatMessage(
+        text: intl.formatMessage(
           { id: "conversation.nodexToolActivity.editOrdinal", defaultMessage: "Edit {ordinal}" },
           { ordinal: patchIndex + 1 },
         ),
@@ -373,7 +384,7 @@ function buildMarkdownChangePreview(body: UnknownRecord | null): NodexMarkdownCh
   }
   const shownLineCount = lines.filter((line) => line.kind !== "separator").length;
   return {
-    label: plural(patches.length, "edit"),
+    label: plural(intl, patches.length, "edit"),
     additions,
     deletions,
     lines,
@@ -383,6 +394,7 @@ function buildMarkdownChangePreview(body: UnknownRecord | null): NodexMarkdownCh
 
 /** Where a Page went: a Page stays a reference, and a Data Source reads by what the reader sees. */
 function destinationParts(
+  intl: MessageIntl,
   value: unknown,
   preposition: "in" | "to",
 ): readonly NodexToolActivityPart[] {
@@ -392,7 +404,7 @@ function destinationParts(
       return preposition === "to"
         ? [
             text(
-              getIntl().formatMessage({
+              intl.formatMessage({
                 id: "conversation.nodexToolActivity.toLibrary",
                 defaultMessage: "to Library",
               }),
@@ -404,7 +416,7 @@ function destinationParts(
       return pageId
         ? [
             text(
-              getIntl().formatMessage(
+              intl.formatMessage(
                 {
                   id: "conversation.nodexToolActivity.pageDestination",
                   defaultMessage: "{direction, select, in {in} other {to}}",
@@ -419,7 +431,7 @@ function destinationParts(
     case "data_source":
       return [
         text(
-          getIntl().formatMessage(
+          intl.formatMessage(
             {
               id: "conversation.nodexToolActivity.databaseDestination",
               defaultMessage: "{direction, select, in {in a database} other {to a database}}",
@@ -444,48 +456,38 @@ function pageResult(
     : [];
 }
 
-const repeatAs = (key: string, label: (count: number) => string): NodexToolActivityRepeat => ({
+const repeatAs = (key: string, message: MessageDescriptor): NodexToolActivityRepeat => ({
   key,
-  label,
+  message,
 });
 
-const REPEAT_READ_PAGES = repeatAs("read-pages", (count) =>
-  getIntl().formatMessage(
-    { id: "conversation.nodexToolActivity.readPages", defaultMessage: "Read {count} pages" },
-    { count },
-  ),
-);
-const REPEAT_UPDATE_PAGES = repeatAs("update-pages", (count) =>
-  getIntl().formatMessage(
-    { id: "conversation.nodexToolActivity.updatedPages", defaultMessage: "Updated {count} pages" },
-    { count },
-  ),
-);
-const REPEAT_SEARCHES = repeatAs("searches", (count) =>
-  getIntl().formatMessage(
-    { id: "conversation.nodexToolActivity.ranSearches", defaultMessage: "Ran {count} searches" },
-    { count },
-  ),
-);
-const REPEAT_QUERIES = repeatAs("queries", (count) =>
-  getIntl().formatMessage(
-    { id: "conversation.nodexToolActivity.ranQueries", defaultMessage: "Ran {count} queries" },
-    { count },
-  ),
-);
-const REPEAT_READ_CHATS = repeatAs("read-chats", (count) =>
-  getIntl().formatMessage(
-    { id: "conversation.nodexToolActivity.readChats", defaultMessage: "Read {count} chats" },
-    { count },
-  ),
-);
+const REPEAT_READ_PAGES = repeatAs("read-pages", {
+  id: "conversation.nodexToolActivity.readPages",
+  defaultMessage: "Read {count} pages",
+});
+const REPEAT_UPDATE_PAGES = repeatAs("update-pages", {
+  id: "conversation.nodexToolActivity.updatedPages",
+  defaultMessage: "Updated {count} pages",
+});
+const REPEAT_SEARCHES = repeatAs("searches", {
+  id: "conversation.nodexToolActivity.ranSearches",
+  defaultMessage: "Ran {count} searches",
+});
+const REPEAT_QUERIES = repeatAs("queries", {
+  id: "conversation.nodexToolActivity.ranQueries",
+  defaultMessage: "Ran {count} queries",
+});
+const REPEAT_READ_CHATS = repeatAs("read-chats", {
+  id: "conversation.nodexToolActivity.readChats",
+  defaultMessage: "Read {count} chats",
+});
 
 const READ = {
   id: "conversation.nodexToolActivity.read",
   defaultMessage: "{phase, select, active {Reading} failed {Couldn't read} other {Read}}",
 };
 
-function resolveFetch(call: CodexDynamicToolCallView): NodexToolActivity {
+function resolveFetch(intl: MessageIntl, call: CodexDynamicToolCallView): NodexToolActivity {
   const resource = asRecord(outputData(call)?.resource);
   const id = stringValue(asRecord(call.arguments), "id") ?? stringValue(resource, "id");
   const title = inlineMarkdownText(stringValue(asRecord(resource?.title), "markdown"));
@@ -499,6 +501,7 @@ function resolveFetch(call: CodexDynamicToolCallView): NodexToolActivity {
   if (type && type !== "page") {
     const isDatabase = type === "database";
     return activity(
+      intl,
       call,
       isDatabase ? "database" : "page",
       READ,
@@ -507,11 +510,11 @@ function resolveFetch(call: CodexDynamicToolCallView): NodexToolActivity {
           title
             ? quoted(title)
             : isDatabase
-              ? getIntl().formatMessage({
+              ? intl.formatMessage({
                   id: "conversation.nodexToolActivity.database",
                   defaultMessage: "database",
                 })
-              : getIntl().formatMessage({
+              : intl.formatMessage({
                   id: "conversation.nodexToolActivity.block",
                   defaultMessage: "block",
                 }),
@@ -521,6 +524,7 @@ function resolveFetch(call: CodexDynamicToolCallView): NodexToolActivity {
     );
   }
   return activity(
+    intl,
     call,
     "page",
     READ,
@@ -528,7 +532,7 @@ function resolveFetch(call: CodexDynamicToolCallView): NodexToolActivity {
       ? [pagePart(id, title)]
       : [
           text(
-            getIntl().formatMessage({
+            intl.formatMessage({
               id: "conversation.nodexToolActivity.page",
               defaultMessage: "page",
             }),
@@ -538,7 +542,7 @@ function resolveFetch(call: CodexDynamicToolCallView): NodexToolActivity {
   );
 }
 
-function resolveSearch(call: CodexDynamicToolCallView): NodexToolActivity {
+function resolveSearch(intl: MessageIntl, call: CodexDynamicToolCallView): NodexToolActivity {
   const args = asRecord(call.arguments);
   const query = stringValue(args, "query");
   const kinds = Array.isArray(args?.kinds)
@@ -550,26 +554,27 @@ function resolveSearch(call: CodexDynamicToolCallView): NodexToolActivity {
         : [];
   const subject =
     kinds.length === 1 && kinds[0] === "block"
-      ? getIntl().formatMessage({
+      ? intl.formatMessage({
           id: "conversation.nodexToolActivity.blocks",
           defaultMessage: "blocks",
         })
       : kinds.length === 1 && kinds[0] === "page"
-        ? getIntl().formatMessage({
+        ? intl.formatMessage({
             id: "conversation.nodexToolActivity.pages",
             defaultMessage: "pages",
           })
         : kinds.length === 1 && kinds[0] === "chat"
-          ? getIntl().formatMessage({
+          ? intl.formatMessage({
               id: "conversation.nodexToolActivity.chats",
               defaultMessage: "chats",
             })
-          : getIntl().formatMessage({
+          : intl.formatMessage({
               id: "conversation.nodexToolActivity.searchSpace",
               defaultMessage: "Space",
             });
   const count = resultCount(call, outputData(call), "results");
   return activity(
+    intl,
     call,
     "search",
     {
@@ -580,7 +585,7 @@ function resolveSearch(call: CodexDynamicToolCallView): NodexToolActivity {
     [
       text(
         query
-          ? getIntl().formatMessage(
+          ? intl.formatMessage(
               {
                 id: "conversation.nodexToolActivity.searchWithin",
                 defaultMessage: "{subject} for {query}",
@@ -589,13 +594,14 @@ function resolveSearch(call: CodexDynamicToolCallView): NodexToolActivity {
             )
           : subject,
       ),
-      ...resultCountParts(count, "result"),
+      ...resultCountParts(intl, count, "result"),
     ],
     { expandable: call.completed && count !== 0, repeat: REPEAT_SEARCHES },
   );
 }
 
 function resolveQuery(
+  intl: MessageIntl,
   call: CodexDynamicToolCallView,
   noun: "view" | "data source",
 ): NodexToolActivity {
@@ -604,15 +610,16 @@ function resolveQuery(
   const count = resultCount(call, data, "rows");
   const source =
     noun === "view"
-      ? getIntl().formatMessage({
+      ? intl.formatMessage({
           id: "conversation.nodexToolActivity.view",
           defaultMessage: "view",
         })
-      : getIntl().formatMessage({
+      : intl.formatMessage({
           id: "conversation.nodexToolActivity.dataSource",
           defaultMessage: "data source",
         });
   return activity(
+    intl,
     call,
     "database",
     {
@@ -622,7 +629,7 @@ function resolveQuery(
     [
       text(
         name
-          ? getIntl().formatMessage(
+          ? intl.formatMessage(
               {
                 id: "conversation.nodexToolActivity.namedQuerySource",
                 defaultMessage: "{source} {name}",
@@ -631,13 +638,13 @@ function resolveQuery(
             )
           : source,
       ),
-      ...resultCountParts(count, "row"),
+      ...resultCountParts(intl, count, "row"),
     ],
     { expandable: call.completed && count !== 0, repeat: REPEAT_QUERIES },
   );
 }
 
-function resolveCreatePages(call: CodexDynamicToolCallView): NodexToolActivity {
+function resolveCreatePages(intl: MessageIntl, call: CodexDynamicToolCallView): NodexToolActivity {
   const args = asRecord(call.arguments);
   const drafts = asArray(args?.pages).map(asRecord);
   const results = asArray(outputData(call)?.pages).map(asRecord);
@@ -651,39 +658,41 @@ function resolveCreatePages(call: CodexDynamicToolCallView): NodexToolActivity {
         onlyTitle
           ? quoted(onlyTitle)
           : count > 1
-            ? plural(count, "page")
-            : getIntl().formatMessage({
+            ? plural(intl, count, "page")
+            : intl.formatMessage({
                 id: "conversation.nodexToolActivity.page",
                 defaultMessage: "page",
               }),
       );
   return activity(
+    intl,
     call,
     "page",
     {
       id: "conversation.nodexToolActivity.create",
       defaultMessage: "{phase, select, active {Creating} failed {Couldn't create} other {Created}}",
     },
-    [subject, ...destinationParts(args?.destination, "in")],
+    [subject, ...destinationParts(intl, args?.destination, "in")],
     { expandable: call.completed && count > 1 && results.length > 0 },
   );
 }
 
-function resolveUpdatePage(call: CodexDynamicToolCallView): NodexToolActivity {
+function resolveUpdatePage(intl: MessageIntl, call: CodexDynamicToolCallView): NodexToolActivity {
   const args = asRecord(call.arguments);
   const pageId = stringValue(args, "pageId") ?? stringValue(outputData(call), "pageId");
   const newTitle = inlineMarkdownText(stringValue(asRecord(args?.title), "markdown"));
-  const change = buildMarkdownChangePreview(asRecord(args?.body));
+  const change = buildMarkdownChangePreview(intl, asRecord(args?.body));
   const page = pageId
     ? pagePart(pageId)
     : text(
-        getIntl().formatMessage({
+        intl.formatMessage({
           id: "conversation.nodexToolActivity.page",
           defaultMessage: "page",
         }),
       );
   if (newTitle && !args?.body)
     return activity(
+      intl,
       call,
       "page",
       {
@@ -694,7 +703,7 @@ function resolveUpdatePage(call: CodexDynamicToolCallView): NodexToolActivity {
       [
         page,
         text(
-          getIntl().formatMessage(
+          intl.formatMessage(
             { id: "conversation.nodexToolActivity.renamedTo", defaultMessage: "to {name}" },
             { name: quoted(newTitle) },
           ),
@@ -702,6 +711,7 @@ function resolveUpdatePage(call: CodexDynamicToolCallView): NodexToolActivity {
       ],
     );
   return activity(
+    intl,
     call,
     "page",
     {
@@ -716,11 +726,15 @@ function resolveUpdatePage(call: CodexDynamicToolCallView): NodexToolActivity {
   );
 }
 
-function resolveAdvancedUpdatePage(call: CodexDynamicToolCallView): NodexToolActivity {
+function resolveAdvancedUpdatePage(
+  intl: MessageIntl,
+  call: CodexDynamicToolCallView,
+): NodexToolActivity {
   const args = asRecord(call.arguments);
   const pageId = stringValue(args, "pageId") ?? stringValue(outputData(call), "pageId");
   const edits = asArray(args?.edits);
   return activity(
+    intl,
     call,
     "page",
     {
@@ -731,18 +745,21 @@ function resolveAdvancedUpdatePage(call: CodexDynamicToolCallView): NodexToolAct
       pageId
         ? pagePart(pageId)
         : text(
-            getIntl().formatMessage({
+            intl.formatMessage({
               id: "conversation.nodexToolActivity.page",
               defaultMessage: "page",
             }),
           ),
-      ...(edits.length > 0 ? [text(`· ${plural(edits.length, "block change")}`)] : []),
+      ...(edits.length > 0 ? [text(`· ${plural(intl, edits.length, "block change")}`)] : []),
     ],
     { repeat: REPEAT_UPDATE_PAGES },
   );
 }
 
-function resolveSetPageProperties(call: CodexDynamicToolCallView): NodexToolActivity {
+function resolveSetPageProperties(
+  intl: MessageIntl,
+  call: CodexDynamicToolCallView,
+): NodexToolActivity {
   const updates = asArray(asRecord(call.arguments)?.updates);
   const pageIds = new Set(
     updates
@@ -751,6 +768,7 @@ function resolveSetPageProperties(call: CodexDynamicToolCallView): NodexToolActi
   );
   const pageId = pageIds.size === 1 ? pageIds.values().next().value : null;
   return activity(
+    intl,
     call,
     "page",
     {
@@ -759,7 +777,7 @@ function resolveSetPageProperties(call: CodexDynamicToolCallView): NodexToolActi
     },
     [
       text(
-        getIntl().formatMessage({
+        intl.formatMessage({
           id: "conversation.nodexToolActivity.propertiesOn",
           defaultMessage: "properties on",
         }),
@@ -768,8 +786,8 @@ function resolveSetPageProperties(call: CodexDynamicToolCallView): NodexToolActi
         ? pagePart(pageId)
         : text(
             pageIds.size > 1
-              ? plural(pageIds.size, "page")
-              : getIntl().formatMessage({
+              ? plural(intl, pageIds.size, "page")
+              : intl.formatMessage({
                   id: "conversation.nodexToolActivity.pages",
                   defaultMessage: "pages",
                 }),
@@ -778,13 +796,14 @@ function resolveSetPageProperties(call: CodexDynamicToolCallView): NodexToolActi
   );
 }
 
-function resolveMovePages(call: CodexDynamicToolCallView): NodexToolActivity {
+function resolveMovePages(intl: MessageIntl, call: CodexDynamicToolCallView): NodexToolActivity {
   const args = asRecord(call.arguments);
   const pageIds = asArray(args?.pageIds).filter(
     (value): value is string => typeof value === "string",
   );
   const only = pageIds.length === 1 ? pageIds[0]! : null;
   return activity(
+    intl,
     call,
     "page",
     {
@@ -796,22 +815,26 @@ function resolveMovePages(call: CodexDynamicToolCallView): NodexToolActivity {
         ? pagePart(only)
         : text(
             pageIds.length > 1
-              ? plural(pageIds.length, "page")
-              : getIntl().formatMessage({
+              ? plural(intl, pageIds.length, "page")
+              : intl.formatMessage({
                   id: "conversation.nodexToolActivity.pages",
                   defaultMessage: "pages",
                 }),
           ),
-      ...destinationParts(args?.destination, "to"),
+      ...destinationParts(intl, args?.destination, "to"),
     ],
     { expandable: pageIds.length > 1 },
   );
 }
 
-function resolveDuplicatePage(call: CodexDynamicToolCallView): NodexToolActivity {
+function resolveDuplicatePage(
+  intl: MessageIntl,
+  call: CodexDynamicToolCallView,
+): NodexToolActivity {
   const args = asRecord(call.arguments);
   const pageId = stringValue(outputData(call), "pageId") ?? stringValue(args, "pageId");
   return activity(
+    intl,
     call,
     "page",
     {
@@ -823,12 +846,12 @@ function resolveDuplicatePage(call: CodexDynamicToolCallView): NodexToolActivity
       pageId
         ? pagePart(pageId)
         : text(
-            getIntl().formatMessage({
+            intl.formatMessage({
               id: "conversation.nodexToolActivity.page",
               defaultMessage: "page",
             }),
           ),
-      ...destinationParts(args?.destination, "to"),
+      ...destinationParts(intl, args?.destination, "to"),
     ],
   );
 }
@@ -873,34 +896,34 @@ function chatPart(
 const chatTitleArgument = (call: CodexDynamicToolCallView) =>
   stringValue(asRecord(call.arguments), "title");
 
-function resolveSessionQueue(call: CodexDynamicToolCallView): NodexToolActivity {
+function resolveSessionQueue(intl: MessageIntl, call: CodexDynamicToolCallView): NodexToolActivity {
   switch (stringValue(asRecord(call.arguments), "action")) {
     case "edit":
-      return activity(call, "chat", {
+      return activity(intl, call, "chat", {
         id: "conversation.nodexToolActivity.editQueuedMessage",
         defaultMessage:
           "{phase, select, active {Editing queued message} failed {Couldn't edit queued message} other {Edited queued message}}",
       });
     case "remove":
-      return activity(call, "chat", {
+      return activity(intl, call, "chat", {
         id: "conversation.nodexToolActivity.removeQueuedMessage",
         defaultMessage:
           "{phase, select, active {Removing queued message} failed {Couldn't remove queued message} other {Removed queued message}}",
       });
     case "reorder":
-      return activity(call, "chat", {
+      return activity(intl, call, "chat", {
         id: "conversation.nodexToolActivity.reorderQueuedMessages",
         defaultMessage:
           "{phase, select, active {Reordering queued messages} failed {Couldn't reorder queued messages} other {Reordered queued messages}}",
       });
     case "steer":
-      return activity(call, "chat", {
+      return activity(intl, call, "chat", {
         id: "conversation.nodexToolActivity.sendQueuedMessage",
         defaultMessage:
           "{phase, select, active {Sending queued message} failed {Couldn't send queued message} other {Sent queued message}}",
       });
     default:
-      return activity(call, "chat", {
+      return activity(intl, call, "chat", {
         id: "conversation.nodexToolActivity.readMessageQueue",
         defaultMessage:
           "{phase, select, active {Reading message queue} failed {Couldn't read message queue} other {Read message queue}}",
@@ -908,19 +931,20 @@ function resolveSessionQueue(call: CodexDynamicToolCallView): NodexToolActivity 
   }
 }
 
-function resolveAutomation(call: CodexDynamicToolCallView): NodexToolActivity {
+function resolveAutomation(intl: MessageIntl, call: CodexDynamicToolCallView): NodexToolActivity {
   const args = asRecord(call.arguments);
   const name = stringValue(args, "name");
   const named = name ? [text(quoted(name))] : [];
   switch (stringValue(args, "operation")) {
     case "list":
-      return activity(call, "schedule", {
+      return activity(intl, call, "schedule", {
         id: "conversation.nodexToolActivity.listAutomations",
         defaultMessage:
           "{phase, select, active {Listing automations} failed {Couldn't list automations} other {Listed automations}}",
       });
     case "view":
       return activity(
+        intl,
         call,
         "schedule",
         {
@@ -932,6 +956,7 @@ function resolveAutomation(call: CodexDynamicToolCallView): NodexToolActivity {
       );
     case "create":
       return activity(
+        intl,
         call,
         "schedule",
         {
@@ -943,6 +968,7 @@ function resolveAutomation(call: CodexDynamicToolCallView): NodexToolActivity {
       );
     case "update":
       return activity(
+        intl,
         call,
         "schedule",
         {
@@ -954,6 +980,7 @@ function resolveAutomation(call: CodexDynamicToolCallView): NodexToolActivity {
       );
     case "delete":
       return activity(
+        intl,
         call,
         "schedule",
         {
@@ -965,6 +992,7 @@ function resolveAutomation(call: CodexDynamicToolCallView): NodexToolActivity {
       );
     case "suggested_update":
       return activity(
+        intl,
         call,
         "schedule",
         {
@@ -976,6 +1004,7 @@ function resolveAutomation(call: CodexDynamicToolCallView): NodexToolActivity {
       );
     default:
       return activity(
+        intl,
         call,
         "schedule",
         {
@@ -994,15 +1023,16 @@ function workPagePart(value: string | null, fallback: string): NodexToolActivity
   return parseCanonicalPageKey(value.toUpperCase()) ? text(value) : pagePart(value);
 }
 
-function resolveReportWork(call: CodexDynamicToolCallView): NodexToolActivity {
+function resolveReportWork(intl: MessageIntl, call: CodexDynamicToolCallView): NodexToolActivity {
   const args = asRecord(call.arguments);
   const page = workPagePart(
     stringValue(args, "pageId"),
-    getIntl().formatMessage({ id: "conversation.nodexToolActivity.work", defaultMessage: "work" }),
+    intl.formatMessage({ id: "conversation.nodexToolActivity.work", defaultMessage: "work" }),
   );
   switch (stringValue(args, "outcome")) {
     case "ready":
       return activity(
+        intl,
         call,
         "task",
         {
@@ -1012,7 +1042,7 @@ function resolveReportWork(call: CodexDynamicToolCallView): NodexToolActivity {
         [
           page,
           text(
-            getIntl().formatMessage({
+            intl.formatMessage({
               id: "conversation.nodexToolActivity.readyForReview",
               defaultMessage: "ready for review",
             }),
@@ -1022,6 +1052,7 @@ function resolveReportWork(call: CodexDynamicToolCallView): NodexToolActivity {
       );
     case "dropped":
       return activity(
+        intl,
         call,
         "task",
         {
@@ -1035,6 +1066,7 @@ function resolveReportWork(call: CodexDynamicToolCallView): NodexToolActivity {
     case "blocked":
     case "failed":
       return activity(
+        intl,
         call,
         "task",
         {
@@ -1047,6 +1079,7 @@ function resolveReportWork(call: CodexDynamicToolCallView): NodexToolActivity {
       );
     default:
       return activity(
+        intl,
         call,
         "task",
         {
@@ -1061,22 +1094,23 @@ function resolveReportWork(call: CodexDynamicToolCallView): NodexToolActivity {
 }
 
 /** A followed GitHub thread by the number its readers know it by. */
-function resolveFollowThread(call: CodexDynamicToolCallView): NodexToolActivity {
+function resolveFollowThread(intl: MessageIntl, call: CodexDynamicToolCallView): NodexToolActivity {
   const url = stringValue(asRecord(call.arguments), "url");
   const match = url?.match(/\/(pull|issues)\/(\d+)(?:[/?#]|$)/u);
   const thread = match
-    ? getIntl().formatMessage(
+    ? intl.formatMessage(
         {
           id: "conversation.nodexToolActivity.githubTarget",
           defaultMessage: "{kind, select, pull {pull request} other {issue}} #{number}",
         },
         { kind: match[1], number: match[2] },
       )
-    : getIntl().formatMessage({
+    : intl.formatMessage({
         id: "conversation.nodexToolActivity.githubThread",
         defaultMessage: "GitHub thread",
       });
   return activity(
+    intl,
     call,
     "task",
     {
@@ -1089,13 +1123,13 @@ function resolveFollowThread(call: CodexDynamicToolCallView): NodexToolActivity 
 }
 
 /** What a wait is for, in the words the chat's sidebar row and Page use, once its arguments say. */
-function waitTarget(call: CodexDynamicToolCallView): string | null {
+function waitTarget(intl: MessageIntl, call: CodexDynamicToolCallView): string | null {
   const args = asRecord(call.arguments);
   const pull = asRecord(args?.pullRequest);
   const url = stringValue(pull, "url");
   const number = url?.match(/\/pull\/(\d+)(?:[/?#]|$)/u)?.[1];
   if (pull)
-    return getIntl().formatMessage(
+    return intl.formatMessage(
       {
         id: "conversation.nodexToolActivity.waitPullRequest",
         defaultMessage:
@@ -1105,22 +1139,23 @@ function waitTarget(call: CodexDynamicToolCallView): string | null {
     );
   const at = stringValue(args, "at");
   return at
-    ? getIntl().formatMessage(
+    ? intl.formatMessage(
         { id: "conversation.nodexToolActivity.waitTime", defaultMessage: "{time, time, short}" },
         { time: Date.parse(at) },
       )
     : null;
 }
 
-function resolveWaitFor(call: CodexDynamicToolCallView): NodexToolActivity {
-  const target = waitTarget(call);
+function resolveWaitFor(intl: MessageIntl, call: CodexDynamicToolCallView): NodexToolActivity {
+  const target = waitTarget(intl, call);
   if (target === null)
-    return activity(call, "task", {
+    return activity(intl, call, "task", {
       id: "conversation.nodexToolActivity.wait",
       defaultMessage:
         "{phase, select, active {Setting up a wait} failed {Couldn't set up a wait} other {Waiting}}",
     });
   return activity(
+    intl,
     call,
     "task",
     {
@@ -1132,8 +1167,8 @@ function resolveWaitFor(call: CodexDynamicToolCallView): NodexToolActivity {
   );
 }
 
-function resolveCancelWait(call: CodexDynamicToolCallView): NodexToolActivity {
-  return activity(call, "task", {
+function resolveCancelWait(intl: MessageIntl, call: CodexDynamicToolCallView): NodexToolActivity {
+  return activity(intl, call, "task", {
     id: "conversation.nodexToolActivity.cancelWait",
     defaultMessage:
       "{phase, select, active {Stopping a wait} failed {Couldn't stop a wait} other {Stopped waiting}}",
@@ -1154,7 +1189,7 @@ function advisedTurnCount(call: CodexDynamicToolCallView): number {
 }
 
 /** The surface a tab or presentation call opens, by the name the reader knows it by. */
-function resolveOpen(call: CodexDynamicToolCallView): NodexToolActivity {
+function resolveOpen(intl: MessageIntl, call: CodexDynamicToolCallView): NodexToolActivity {
   const target = asRecord(asRecord(call.arguments)?.target);
   const open = {
     id: "conversation.nodexToolActivity.open",
@@ -1163,20 +1198,20 @@ function resolveOpen(call: CodexDynamicToolCallView): NodexToolActivity {
   const pageId = stringValue(target, "pageId");
   switch (stringValue(target, "kind")) {
     case "page":
-      return activity(call, "page", open, [
+      return activity(intl, call, "page", open, [
         pageId
           ? pagePart(pageId)
           : text(
-              getIntl().formatMessage({
+              intl.formatMessage({
                 id: "conversation.nodexToolActivity.page",
                 defaultMessage: "page",
               }),
             ),
       ]);
     case "page_file":
-      return activity(call, "page", open, [
+      return activity(intl, call, "page", open, [
         text(
-          getIntl().formatMessage({
+          intl.formatMessage({
             id: "conversation.nodexToolActivity.pageFile",
             defaultMessage: "Page file",
           }),
@@ -1184,11 +1219,11 @@ function resolveOpen(call: CodexDynamicToolCallView): NodexToolActivity {
       ]);
     case "file": {
       const path = stringValue(target, "path");
-      return activity(call, "workspace", open, [
+      return activity(intl, call, "workspace", open, [
         text(
           path
             ? path.split(/[\\/]/u).at(-1)!
-            : getIntl().formatMessage({
+            : intl.formatMessage({
                 id: "conversation.nodexToolActivity.file",
                 defaultMessage: "file",
               }),
@@ -1196,18 +1231,18 @@ function resolveOpen(call: CodexDynamicToolCallView): NodexToolActivity {
       ]);
     }
     case "view":
-      return activity(call, "database", open, [
+      return activity(intl, call, "database", open, [
         text(
-          getIntl().formatMessage({
+          intl.formatMessage({
             id: "conversation.nodexToolActivity.view",
             defaultMessage: "view",
           }),
         ),
       ]);
     case "canvas":
-      return activity(call, "workspace", open, [
+      return activity(intl, call, "workspace", open, [
         text(
-          getIntl().formatMessage({
+          intl.formatMessage({
             id: "conversation.nodexToolActivity.canvas",
             defaultMessage: "canvas",
           }),
@@ -1215,11 +1250,11 @@ function resolveOpen(call: CodexDynamicToolCallView): NodexToolActivity {
       ]);
     case "github": {
       const thread = parseGitHubThreadUrl(stringValue(target, "url") ?? "");
-      return activity(call, "workspace", open, [
+      return activity(intl, call, "workspace", open, [
         text(
           thread
             ? gitHubThreadLabel(thread.ref)
-            : getIntl().formatMessage({
+            : intl.formatMessage({
                 id: "conversation.nodexToolActivity.githubTab",
                 defaultMessage: "GitHub tab",
               }),
@@ -1227,45 +1262,45 @@ function resolveOpen(call: CodexDynamicToolCallView): NodexToolActivity {
       ]);
     }
     case "browser":
-      return activity(call, "workspace", open, [
+      return activity(intl, call, "workspace", open, [
         text(
-          getIntl().formatMessage({
+          intl.formatMessage({
             id: "conversation.nodexToolActivity.browserTab",
             defaultMessage: "browser tab",
           }),
         ),
       ]);
     case "files":
-      return activity(call, "workspace", open, [
+      return activity(intl, call, "workspace", open, [
         text(
-          getIntl().formatMessage({
+          intl.formatMessage({
             id: "conversation.nodexToolActivity.files",
             defaultMessage: "files",
           }),
         ),
       ]);
     case "review":
-      return activity(call, "workspace", open, [
+      return activity(intl, call, "workspace", open, [
         text(
-          getIntl().formatMessage({
+          intl.formatMessage({
             id: "conversation.nodexToolActivity.review",
             defaultMessage: "review",
           }),
         ),
       ]);
     case "terminal":
-      return activity(call, "terminal", open, [
+      return activity(intl, call, "terminal", open, [
         text(
-          getIntl().formatMessage({
+          intl.formatMessage({
             id: "conversation.nodexToolActivity.terminal",
             defaultMessage: "terminal",
           }),
         ),
       ]);
     default:
-      return activity(call, "workspace", open, [
+      return activity(intl, call, "workspace", open, [
         text(
-          getIntl().formatMessage({
+          intl.formatMessage({
             id: "conversation.nodexToolActivity.tab",
             defaultMessage: "tab",
           }),
@@ -1274,20 +1309,20 @@ function resolveOpen(call: CodexDynamicToolCallView): NodexToolActivity {
   }
 }
 
-type Resolver = (call: CodexDynamicToolCallView) => NodexToolActivity;
+type Resolver = (intl: MessageIntl, call: CodexDynamicToolCallView) => NodexToolActivity;
 
 /** A tool whose sentence never varies. */
 const fixed =
   (icon: NodexToolActivityIcon, message: MessageDescriptor): Resolver =>
-  (call) =>
-    activity(call, icon, message);
+  (intl, call) =>
+    activity(intl, call, icon, message);
 
 const NODEX_TOOL_ACTIVITY = {
   // Pages and Databases
   fetch: resolveFetch,
   search: resolveSearch,
-  query_database_view: (call) => resolveQuery(call, "view"),
-  query_data_source: (call) => resolveQuery(call, "data source"),
+  query_database_view: (intl, call) => resolveQuery(intl, call, "view"),
+  query_data_source: (intl, call) => resolveQuery(intl, call, "data source"),
   create_pages: resolveCreatePages,
   update_page: resolveUpdatePage,
   set_page_properties: resolveSetPageProperties,
@@ -1316,9 +1351,10 @@ const NODEX_TOOL_ACTIVITY = {
   }),
 
   // Chats
-  create_session: (call) => {
+  create_session: (intl, call) => {
     const title = chatTitleArgument(call);
     return activity(
+      intl,
       call,
       "chat",
       {
@@ -1330,8 +1366,9 @@ const NODEX_TOOL_ACTIVITY = {
       authored(call),
     );
   },
-  fork_session: (call) =>
+  fork_session: (intl, call) =>
     activity(
+      intl,
       call,
       "chat",
       {
@@ -1346,8 +1383,9 @@ const NODEX_TOOL_ACTIVITY = {
     defaultMessage:
       "{phase, select, active {Merging fork back} failed {Couldn't merge fork back} other {Merged fork back}}",
   }),
-  send_message_to_session: (call) =>
+  send_message_to_session: (intl, call) =>
     activity(
+      intl,
       call,
       "chat",
       {
@@ -1358,8 +1396,9 @@ const NODEX_TOOL_ACTIVITY = {
       chatPart(call, "argument"),
       authored(call),
     ),
-  read_session: (call) =>
+  read_session: (intl, call) =>
     activity(
+      intl,
       call,
       "chat",
       {
@@ -1370,9 +1409,10 @@ const NODEX_TOOL_ACTIVITY = {
       chatPart(call, "argument"),
       { repeat: REPEAT_READ_CHATS },
     ),
-  list_sessions: (call) => {
+  list_sessions: (intl, call) => {
     const query = stringValue(asRecord(call.arguments), "query");
     return activity(
+      intl,
       call,
       "chat",
       {
@@ -1383,7 +1423,7 @@ const NODEX_TOOL_ACTIVITY = {
       query
         ? [
             text(
-              getIntl().formatMessage(
+              intl.formatMessage(
                 {
                   id: "conversation.nodexToolActivity.matching",
                   defaultMessage: "matching {query}",
@@ -1400,9 +1440,10 @@ const NODEX_TOOL_ACTIVITY = {
     defaultMessage:
       "{phase, select, active {Listing archived chats} failed {Couldn't list archived chats} other {Listed archived chats}}",
   }),
-  search_sessions: (call) => {
+  search_sessions: (intl, call) => {
     const query = stringValue(asRecord(call.arguments), "query");
     return activity(
+      intl,
       call,
       "search",
       {
@@ -1413,7 +1454,7 @@ const NODEX_TOOL_ACTIVITY = {
       query
         ? [
             text(
-              getIntl().formatMessage(
+              intl.formatMessage(
                 { id: "conversation.nodexToolActivity.searchQuery", defaultMessage: "for {query}" },
                 { query: quoted(query) },
               ),
@@ -1422,21 +1463,22 @@ const NODEX_TOOL_ACTIVITY = {
         : [],
     );
   },
-  wait_sessions: (call) => {
+  wait_sessions: (intl, call) => {
     const targets = asArray(asRecord(call.arguments)?.targets);
     const only = targets.length === 1 ? stringValue(asRecord(targets[0]), "sessionId") : null;
     const subject = only
-      ? getIntl().formatMessage({
+      ? intl.formatMessage({
           id: "conversation.nodexToolActivity.chat",
           defaultMessage: "chat",
         })
       : targets.length > 1
-        ? plural(targets.length, "chat")
-        : getIntl().formatMessage({
+        ? plural(intl, targets.length, "chat")
+        : intl.formatMessage({
             id: "conversation.nodexToolActivity.chats",
             defaultMessage: "chats",
           });
     return activity(
+      intl,
       call,
       "chat",
       {
@@ -1449,21 +1491,22 @@ const NODEX_TOOL_ACTIVITY = {
       { subject },
     );
   },
-  session_question: (call) =>
+  session_question: (intl, call) =>
     stringValue(asRecord(call.arguments), "action") === "respond"
-      ? activity(call, "chat", {
+      ? activity(intl, call, "chat", {
           id: "conversation.nodexToolActivity.answerQuestion",
           defaultMessage:
             "{phase, select, active {Answering question} failed {Couldn't answer question} other {Answered question}}",
         })
-      : activity(call, "chat", {
+      : activity(intl, call, "chat", {
           id: "conversation.nodexToolActivity.readQuestions",
           defaultMessage:
             "{phase, select, active {Reading questions} failed {Couldn't read questions} other {Read questions}}",
         }),
   session_queue: resolveSessionQueue,
-  handoff_session: (call) =>
+  handoff_session: (intl, call) =>
     activity(
+      intl,
       call,
       "chat",
       {
@@ -1478,9 +1521,10 @@ const NODEX_TOOL_ACTIVITY = {
     defaultMessage:
       "{phase, select, active {Checking handoff status} failed {Couldn't check handoff status} other {Checked handoff status}}",
   }),
-  set_session_title: (call) => {
+  set_session_title: (intl, call) => {
     const title = chatTitleArgument(call);
     return activity(
+      intl,
       call,
       "chat",
       {
@@ -1491,7 +1535,7 @@ const NODEX_TOOL_ACTIVITY = {
       title
         ? [
             text(
-              getIntl().formatMessage(
+              intl.formatMessage(
                 { id: "conversation.nodexToolActivity.renamedTo", defaultMessage: "to {name}" },
                 { name: quoted(title) },
               ),
@@ -1500,9 +1544,10 @@ const NODEX_TOOL_ACTIVITY = {
         : [],
     );
   },
-  set_session_archived: (call) =>
+  set_session_archived: (intl, call) =>
     asRecord(call.arguments)?.archived === false
       ? activity(
+          intl,
           call,
           "chat",
           {
@@ -1513,6 +1558,7 @@ const NODEX_TOOL_ACTIVITY = {
           chatPart(call, "argument"),
         )
       : activity(
+          intl,
           call,
           "chat",
           {
@@ -1522,9 +1568,10 @@ const NODEX_TOOL_ACTIVITY = {
           },
           chatPart(call, "argument"),
         ),
-  set_session_pinned: (call) =>
+  set_session_pinned: (intl, call) =>
     asRecord(call.arguments)?.pinned === false
       ? activity(
+          intl,
           call,
           "chat",
           {
@@ -1535,6 +1582,7 @@ const NODEX_TOOL_ACTIVITY = {
           chatPart(call, "argument"),
         )
       : activity(
+          intl,
           call,
           "chat",
           {
@@ -1544,44 +1592,45 @@ const NODEX_TOOL_ACTIVITY = {
           },
           chatPart(call, "argument"),
         ),
-  set_session_snooze: (call) =>
+  set_session_snooze: (intl, call) =>
     asRecord(call.arguments)?.until === null
-      ? activity(call, "chat", {
+      ? activity(intl, call, "chat", {
           id: "conversation.nodexToolActivity.wakeChat",
           defaultMessage:
             "{phase, select, active {Waking chat} failed {Couldn't wake chat} other {Woke chat}}",
         })
-      : activity(call, "chat", {
+      : activity(intl, call, "chat", {
           id: "conversation.nodexToolActivity.snoozeChat",
           defaultMessage:
             "{phase, select, active {Snoozing chat} failed {Couldn't snooze chat} other {Snoozed chat}}",
         }),
-  set_session_settled: (call) =>
+  set_session_settled: (intl, call) =>
     asRecord(call.arguments)?.settled === false
-      ? activity(call, "chat", {
+      ? activity(intl, call, "chat", {
           id: "conversation.nodexToolActivity.reopenChat",
           defaultMessage:
             "{phase, select, active {Reopening chat} failed {Couldn't reopen chat} other {Reopened chat}}",
         })
-      : activity(call, "chat", {
+      : activity(intl, call, "chat", {
           id: "conversation.nodexToolActivity.settleChat",
           defaultMessage:
             "{phase, select, active {Settling chat} failed {Couldn't settle chat} other {Settled chat}}",
         }),
-  set_session_unread: (call) =>
+  set_session_unread: (intl, call) =>
     asRecord(call.arguments)?.unread === false
-      ? activity(call, "chat", {
+      ? activity(intl, call, "chat", {
           id: "conversation.nodexToolActivity.markChatRead",
           defaultMessage:
             "{phase, select, active {Marking chat read} failed {Couldn't mark chat read} other {Marked chat read}}",
         })
-      : activity(call, "chat", {
+      : activity(intl, call, "chat", {
           id: "conversation.nodexToolActivity.markChatUnread",
           defaultMessage:
             "{phase, select, active {Marking chat unread} failed {Couldn't mark chat unread} other {Marked chat unread}}",
         }),
-  stop_session: (call) =>
+  stop_session: (intl, call) =>
     activity(
+      intl,
       call,
       "chat",
       {
@@ -1591,8 +1640,9 @@ const NODEX_TOOL_ACTIVITY = {
       },
       chatPart(call, "argument"),
     ),
-  navigate_to_session: (call) =>
+  navigate_to_session: (intl, call) =>
     activity(
+      intl,
       call,
       "chat",
       {
@@ -1703,9 +1753,10 @@ const NODEX_TOOL_ACTIVITY = {
     defaultMessage:
       "{phase, select, active {Reordering sidebar sections} failed {Couldn't reorder sidebar sections} other {Reordered sidebar sections}}",
   }),
-  create_sidebar_section: (call) => {
+  create_sidebar_section: (intl, call) => {
     const name = stringValue(asRecord(call.arguments), "name");
     return activity(
+      intl,
       call,
       "workspace",
       {
@@ -1716,9 +1767,10 @@ const NODEX_TOOL_ACTIVITY = {
       name ? [text(quoted(name))] : [],
     );
   },
-  rename_sidebar_section: (call) => {
+  rename_sidebar_section: (intl, call) => {
     const name = stringValue(asRecord(call.arguments), "name");
     return activity(
+      intl,
       call,
       "workspace",
       {
@@ -1729,7 +1781,7 @@ const NODEX_TOOL_ACTIVITY = {
       name
         ? [
             text(
-              getIntl().formatMessage(
+              intl.formatMessage(
                 { id: "conversation.nodexToolActivity.renamedTo", defaultMessage: "to {name}" },
                 { name: quoted(name) },
               ),
@@ -1765,9 +1817,10 @@ const NODEX_TOOL_ACTIVITY = {
     defaultMessage:
       "{phase, select, active {Using a usage reset} failed {Couldn't use a usage reset} other {Used a usage reset}}",
   }),
-  uninstall_plugin: (call) => {
+  uninstall_plugin: (intl, call) => {
     const plugin = stringValue(asRecord(call.arguments), "plugin");
     return activity(
+      intl,
       call,
       "plugin",
       {
@@ -1778,11 +1831,12 @@ const NODEX_TOOL_ACTIVITY = {
       plugin ? [text(quoted(plugin))] : [],
     );
   },
-  send_to_inbox: (call) => {
+  send_to_inbox: (intl, call) => {
     // The message is a Page: once sent, the row names it as it is now, renamed or not.
     const title = chatTitleArgument(call);
     const pageId = sentInboxPageId(call);
     return activity(
+      intl,
       call,
       "inbox",
       {
@@ -1807,8 +1861,9 @@ const NODEX_TOOL_ACTIVITY = {
   }),
 
   // Page work and coordination
-  start_work: (call) =>
+  start_work: (intl, call) =>
     activity(
+      intl,
       call,
       "task",
       {
@@ -1819,7 +1874,7 @@ const NODEX_TOOL_ACTIVITY = {
       [
         workPagePart(
           stringValue(asRecord(call.arguments), "pageId"),
-          getIntl().formatMessage({
+          intl.formatMessage({
             id: "conversation.nodexToolActivity.page",
             defaultMessage: "page",
           }),
@@ -1830,8 +1885,9 @@ const NODEX_TOOL_ACTIVITY = {
   follow_thread: resolveFollowThread,
   wait_for: resolveWaitFor,
   cancel_wait: resolveCancelWait,
-  hand_back_message: (call) =>
+  hand_back_message: (intl, call) =>
     activity(
+      intl,
       call,
       "inbox",
       {
@@ -1842,8 +1898,9 @@ const NODEX_TOOL_ACTIVITY = {
       [],
       authored(call),
     ),
-  reply_to_origin: (call) =>
+  reply_to_origin: (intl, call) =>
     activity(
+      intl,
       call,
       "task",
       {
@@ -1854,7 +1911,7 @@ const NODEX_TOOL_ACTIVITY = {
       [
         workPagePart(
           stringValue(asRecord(call.arguments), "pageId"),
-          getIntl().formatMessage({
+          intl.formatMessage({
             id: "conversation.nodexToolActivity.work",
             defaultMessage: "work",
           }),
@@ -1862,12 +1919,13 @@ const NODEX_TOOL_ACTIVITY = {
       ],
       authored(call),
     ),
-  inbox_suggest: (call) => {
+  inbox_suggest: (intl, call) => {
     const count = routedMessageCount(call);
     const turns = advisedTurnCount(call);
     // A tidy advises Turns as well as messages, so it counts the rows it went through.
     if (turns > 0)
       return activity(
+        intl,
         call,
         "inbox",
         {
@@ -1875,9 +1933,10 @@ const NODEX_TOOL_ACTIVITY = {
           defaultMessage:
             "{phase, select, active {Advising on} failed {Couldn't advise on} other {Advised on}}",
         },
-        [text(plural(count + turns, "Inbox row"))],
+        [text(plural(intl, count + turns, "Inbox row"))],
       );
     return activity(
+      intl,
       call,
       "inbox",
       {
@@ -1887,8 +1946,8 @@ const NODEX_TOOL_ACTIVITY = {
       [
         text(
           count > 0
-            ? plural(count, "Inbox message")
-            : getIntl().formatMessage({
+            ? plural(intl, count, "Inbox message")
+            : intl.formatMessage({
                 id: "conversation.nodexToolActivity.inboxMessages",
                 defaultMessage: "Inbox messages",
               }),
@@ -1901,9 +1960,10 @@ const NODEX_TOOL_ACTIVITY = {
     defaultMessage:
       "{phase, select, active {Reading the Inbox} failed {Couldn't read the Inbox} other {Read the Inbox}}",
   }),
-  inbox_decide: (call) => {
+  inbox_decide: (intl, call) => {
     const count = asArray(asRecord(call.arguments)?.decisions).length;
     return activity(
+      intl,
       call,
       "inbox",
       {
@@ -1914,8 +1974,8 @@ const NODEX_TOOL_ACTIVITY = {
       [
         text(
           count > 0
-            ? plural(count, "Inbox row")
-            : getIntl().formatMessage({
+            ? plural(intl, count, "Inbox row")
+            : intl.formatMessage({
                 id: "conversation.nodexToolActivity.inboxRows",
                 defaultMessage: "Inbox rows",
               }),
@@ -1923,8 +1983,9 @@ const NODEX_TOOL_ACTIVITY = {
       ],
     );
   },
-  answer_inbox_question: (call) =>
+  answer_inbox_question: (intl, call) =>
     activity(
+      intl,
       call,
       "inbox",
       {
@@ -1940,9 +2001,10 @@ const NODEX_TOOL_ACTIVITY = {
     defaultMessage:
       "{phase, select, active {Reading automation evidence} failed {Couldn't read automation evidence} other {Read automation evidence}}",
   }),
-  automation_assessment_submit: (call) => {
+  automation_assessment_submit: (intl, call) => {
     const count = asArray(asRecord(call.arguments)?.automation_assessments).length;
     return activity(
+      intl,
       call,
       "schedule",
       {
@@ -1952,8 +2014,8 @@ const NODEX_TOOL_ACTIVITY = {
       [
         text(
           count > 0
-            ? plural(count, "automation")
-            : getIntl().formatMessage({
+            ? plural(intl, count, "automation")
+            : intl.formatMessage({
                 id: "conversation.nodexToolActivity.automations",
                 defaultMessage: "automations",
               }),
@@ -2150,9 +2212,12 @@ export function splitNodexDocumentBlocks(blocks: readonly MarkdownBlock[]): {
   return { blocks: keep(blocks), childPageIds };
 }
 
-export function resolveNodexToolActivity(call: CodexDynamicToolCallView): NodexToolActivity | null {
+export function resolveNodexToolActivity(
+  intl: MessageIntl,
+  call: CodexDynamicToolCallView,
+): NodexToolActivity | null {
   if (call.namespace !== "nodex_app" || !Object.hasOwn(NODEX_TOOL_ACTIVITY, call.tool)) return null;
-  return NODEX_TOOL_ACTIVITY[call.tool as keyof typeof NODEX_TOOL_ACTIVITY](call);
+  return NODEX_TOOL_ACTIVITY[call.tool as keyof typeof NODEX_TOOL_ACTIVITY](intl, call);
 }
 
 /** Lowercases a clause that follows another in a group summary, keeping proper nouns intact. */
@@ -2162,6 +2227,7 @@ export function asFollowingClause(sentence: string): string {
 
 /** A sentence for rendering: adjacent words stay one string so they read and wrap as prose. */
 export function joinNodexActivityParts(
+  intl: MessageIntl,
   parts: readonly NodexToolActivityPart[],
   following: boolean,
 ): ReadonlyArray<string | Exclude<NodexToolActivityPart, { kind: "text" }>> {
@@ -2177,6 +2243,7 @@ export function joinNodexActivityParts(
       index === 0
         ? ""
         : wordGap(
+            intl,
             previous?.kind === "text" ? previous.text : (previous?.title ?? null),
             part.kind === "text" ? part.text : (part.title ?? null),
           );
@@ -2198,20 +2265,22 @@ export function joinNodexActivityParts(
  * repeat form, and lone calls of a kind, keep their own sentence (undefined).
  */
 export function summarizeRepeatedNodexCalls(
+  intl: MessageIntl,
   calls: readonly CodexDynamicToolCallView[],
 ): ReadonlyMap<string, string | null> {
-  const callsByKey = new Map<string, { label: NodexToolActivityRepeat["label"]; ids: string[] }>();
+  const callsByKey = new Map<string, { message: MessageDescriptor; ids: string[] }>();
   for (const call of calls) {
-    const repeat = isFailed(call) ? null : resolveNodexToolActivity(call)?.repeat;
+    const repeat = isFailed(call) ? null : resolveNodexToolActivity(intl, call)?.repeat;
     if (!repeat) continue;
-    const group = callsByKey.get(repeat.key) ?? { label: repeat.label, ids: [] };
+    const group = callsByKey.get(repeat.key) ?? { message: repeat.message, ids: [] };
     group.ids.push(call.callId);
     callsByKey.set(repeat.key, group);
   }
   const clauses = new Map<string, string | null>();
-  for (const { label, ids } of callsByKey.values()) {
+  for (const { message, ids } of callsByKey.values()) {
     if (ids.length < 2) continue;
-    ids.forEach((id, index) => clauses.set(id, index === 0 ? label(ids.length) : null));
+    const clause = intl.formatMessage(message, { count: ids.length });
+    ids.forEach((id, index) => clauses.set(id, index === 0 ? clause : null));
   }
   return clauses;
 }

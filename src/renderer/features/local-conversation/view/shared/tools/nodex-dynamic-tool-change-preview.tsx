@@ -1,6 +1,6 @@
 import { useIntl } from "@/lib/i18n";
 import { cn } from "../../../../../lib/utils";
-import type { NodexMarkdownChangePreview } from "../../../projection/tool-metadata/nodex-tool-activity";
+import type { NodexMarkdownChangePreview } from "../../../../../../shared/tool-activity/nodex-tool-activity";
 
 /** The Markdown an Agent wrote to a Page, as the bounded diff behind its row. */
 export function NodexDynamicToolChangePreview({ change }: { change: NodexMarkdownChangePreview }) {

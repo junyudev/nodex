@@ -1,7 +1,7 @@
 import type { CodexConversationTurn, CodexConversationItem } from "../../../lib/types";
 import type { CodexCanonicalAutomaticApprovalReviewItem } from "../../../../shared/codex-conversation-state/codex-conversation-state";
 import type { MemoryCitationEntry } from "../../../../../packages/codex-app-server-protocol/src/v2/MemoryCitationEntry";
-import { resolveExplorationPath } from "./tool-metadata/command-actions";
+import { resolveExplorationPath } from "../../../../shared/tool-activity/command-actions";
 
 export interface UsedTurnSkill {
   path: string;

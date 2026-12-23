@@ -1,4 +1,4 @@
-import type { CodexCommandAction, CodexTranscriptEntry } from "../../../../lib/types";
+import type { CodexCommandAction, CodexTranscriptEntry } from "../types";
 
 export interface ExplorationSkillPathInfo {
   skillId: string;

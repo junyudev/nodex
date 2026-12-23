@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vite-plus/test";
-import { appToolCatalog } from "../../../../../shared/nodex-app-tools/catalog";
-import type { CodexDynamicToolCallView } from "../../../../lib/types";
+import { sourceIntl } from "../i18n/source-intl";
+import { appToolCatalog } from "../nodex-app-tools/catalog";
+import type { CodexDynamicToolCallView } from "../types";
 import {
   NODEX_TOOL_ACTIVITY_TOOLS,
   asFollowingClause,
@@ -40,7 +41,8 @@ function call(
 const running = { status: "inProgress", completed: false, success: null } as const;
 const failed = { status: "failed", completed: true, success: false } as const;
 
-const label = (value: CodexDynamicToolCallView) => resolveNodexToolActivity(value)?.label;
+const label = (value: CodexDynamicToolCallView) =>
+  resolveNodexToolActivity(sourceIntl, value)?.label;
 
 describe("resolveNodexToolActivity", () => {
   test("presents every tool an Agent can call", () => {
@@ -86,7 +88,7 @@ describe("resolveNodexToolActivity", () => {
     const values = [{ propertyId: "status", value: "done" }];
     const first = { pageIds: [PAGE_ID], values };
     const single = call("set_page_properties", { updates: [first] });
-    expect(resolveNodexToolActivity(single)?.parts.at(-1)).toMatchObject({
+    expect(resolveNodexToolActivity(sourceIntl, single)?.parts.at(-1)).toMatchObject({
       kind: "page",
       pageId: PAGE_ID,
     });
@@ -100,7 +102,7 @@ describe("resolveNodexToolActivity", () => {
     const args = { title: "Bridge aliases", body: "Nested scopes keep the root value." };
     const sent = call("send_to_inbox", args, { data: { operationId: "op", pageId: PAGE_ID } });
 
-    expect(resolveNodexToolActivity(sent)?.parts.at(-1)).toEqual({
+    expect(resolveNodexToolActivity(sourceIntl, sent)?.parts.at(-1)).toEqual({
       kind: "page",
       pageId: PAGE_ID,
       title: "Bridge aliases",
@@ -117,7 +119,7 @@ describe("resolveNodexToolActivity", () => {
   test("names a read by its Page and hides the transport format", () => {
     const read = call("fetch", { id: PAGE_ID, format: "markdown" });
 
-    expect(resolveNodexToolActivity(read)).toMatchObject({
+    expect(resolveNodexToolActivity(sourceIntl, read)).toMatchObject({
       icon: "page",
       parts: [
         { kind: "text", text: "Read" },
@@ -148,7 +150,7 @@ describe("resolveNodexToolActivity", () => {
       call("fetch", { id: PAGE_ID }, { data: { resource: { id: PAGE_ID, ...value } } });
 
     const database = resource({ type: "database", title: { markdown: "Tasks" } });
-    expect(resolveNodexToolActivity(database)?.icon).toBe("database");
+    expect(resolveNodexToolActivity(sourceIntl, database)?.icon).toBe("database");
     expect(label(database)).toBe("Read “Tasks”");
     expect(label(resource({ type: "database" }))).toBe("Read database");
     expect(label(resource({ type: "paragraph" }))).toBe("Read block");
@@ -183,7 +185,7 @@ describe("resolveNodexToolActivity", () => {
       { sessionId: SESSION_ID, threadId: "thread-1", content: { items: [] } },
     );
 
-    expect(resolveNodexToolActivity(read)?.parts[1]).toMatchObject({
+    expect(resolveNodexToolActivity(sourceIntl, read)?.parts[1]).toMatchObject({
       kind: "chat",
       sessionId: SESSION_ID,
       threadId: "thread-1",
@@ -231,6 +233,7 @@ describe("resolveNodexToolActivity", () => {
     expect(label(call("create_pages", one, undefined, running))).toBe("Creating “Launch plan”");
     expect(
       resolveNodexToolActivity(
+        sourceIntl,
         call("create_pages", one, { data: { pages: [{ pageId: PAGE_ID }] } }),
       )?.parts,
     ).toEqual([
@@ -258,7 +261,10 @@ describe("resolveNodexToolActivity", () => {
 
     expect(label(call("create_pages", withheld))).toBe("Created page");
     expect(
-      resolveNodexToolActivity(call("update_page", withheld, { data: { pageId: PAGE_ID } }))?.parts,
+      resolveNodexToolActivity(
+        sourceIntl,
+        call("update_page", withheld, { data: { pageId: PAGE_ID } }),
+      )?.parts,
     ).toEqual([
       { kind: "text", text: "Updated" },
       { kind: "page", pageId: PAGE_ID, title: null },
@@ -267,6 +273,7 @@ describe("resolveNodexToolActivity", () => {
 
   test("describes an edit by its effect instead of its wire format", () => {
     const update = resolveNodexToolActivity(
+      sourceIntl,
       call("update_page", {
         pageId: PAGE_ID,
         body: {
@@ -295,6 +302,7 @@ describe("resolveNodexToolActivity", () => {
     const oldMarkdown = Array.from({ length: 100 }, (_, index) => `Old ${index + 1}`).join("\n");
     const newMarkdown = Array.from({ length: 100 }, (_, index) => `New ${index + 1}`).join("\n");
     const change = resolveNodexToolActivity(
+      sourceIntl,
       call("update_page", {
         pageId: PAGE_ID,
         body: { kind: "patch", patches: [{ oldMarkdown, newMarkdown }] },
@@ -318,6 +326,7 @@ describe("resolveNodexToolActivity", () => {
   test("names one moved Page and counts several", () => {
     expect(
       resolveNodexToolActivity(
+        sourceIntl,
         call("move_pages", {
           pageIds: [PAGE_ID],
           destination: { kind: "page", pageId: PARENT_ID },
@@ -338,7 +347,8 @@ describe("resolveNodexToolActivity", () => {
 
   test("links a duplicate to the copy it made once it exists", () => {
     const args = { pageId: PAGE_ID, destination: { kind: "library" } };
-    const parts = (value: CodexDynamicToolCallView) => resolveNodexToolActivity(value)?.parts[1];
+    const parts = (value: CodexDynamicToolCallView) =>
+      resolveNodexToolActivity(sourceIntl, value)?.parts[1];
 
     expect(parts(call("duplicate_page", args, undefined, running))).toMatchObject({
       pageId: PAGE_ID,
@@ -350,13 +360,14 @@ describe("resolveNodexToolActivity", () => {
 
   test("addresses a chat by reference and opens the one a result created", () => {
     expect(
-      resolveNodexToolActivity(call("read_session", { sessionId: SESSION_ID }))?.parts,
+      resolveNodexToolActivity(sourceIntl, call("read_session", { sessionId: SESSION_ID }))?.parts,
     ).toEqual([
       { kind: "text", text: "Read chat" },
       { kind: "chat", sessionId: SESSION_ID, threadId: null, title: null },
     ]);
     expect(
       resolveNodexToolActivity(
+        sourceIntl,
         call(
           "create_session",
           { title: "Plan review", prompt: "Review", target: { type: "projectless" } },
@@ -374,6 +385,7 @@ describe("resolveNodexToolActivity", () => {
 
   test("does not offer a chat a failed call never produced", () => {
     const parts = resolveNodexToolActivity(
+      sourceIntl,
       call("fork_session", {}, { sessionId: SESSION_ID, threadId: "thread-1" }, failed),
     )?.parts;
 
@@ -387,7 +399,9 @@ describe("resolveNodexToolActivity", () => {
     expect(label(call("report_work", { outcome: "blocked", summary: "Waiting on CI" }))).toBe(
       "Reported work blocked",
     );
-    expect(resolveNodexToolActivity(call("start_work", { pageId: PAGE_ID }))?.parts).toEqual([
+    expect(
+      resolveNodexToolActivity(sourceIntl, call("start_work", { pageId: PAGE_ID }))?.parts,
+    ).toEqual([
       { kind: "text", text: "Started work on" },
       { kind: "page", pageId: PAGE_ID, title: null },
     ]);
@@ -431,16 +445,18 @@ describe("resolveNodexToolActivity", () => {
     expect(open({ kind: "review" })).toBe("Opened review");
     expect(open({ kind: "terminal" })).toBe("Opened terminal");
     expect(
-      resolveNodexToolActivity(call("open_tab", { target: { kind: "page", pageId: PAGE_ID } }))
-        ?.parts[1],
+      resolveNodexToolActivity(
+        sourceIntl,
+        call("open_tab", { target: { kind: "page", pageId: PAGE_ID } }),
+      )?.parts[1],
     ).toMatchObject({ kind: "page", pageId: PAGE_ID });
   });
 
   test("leaves tools outside the Nodex namespace to their own presentation", () => {
     expect(
-      resolveNodexToolActivity(call("fetch", {}, undefined, { namespace: "other" })),
+      resolveNodexToolActivity(sourceIntl, call("fetch", {}, undefined, { namespace: "other" })),
     ).toBeNull();
-    expect(resolveNodexToolActivity(call("unknown_tool"))).toBeNull();
+    expect(resolveNodexToolActivity(sourceIntl, call("unknown_tool"))).toBeNull();
   });
 });
 
@@ -450,6 +466,7 @@ describe("joinNodexActivityParts", () => {
   test("keeps adjacent words one string and spaces them around a reference", () => {
     expect(
       joinNodexActivityParts(
+        sourceIntl,
         [
           { kind: "text", text: "Moved" },
           page,
@@ -464,6 +481,7 @@ describe("joinNodexActivityParts", () => {
   test("lowers only the first word of a following clause", () => {
     expect(
       joinNodexActivityParts(
+        sourceIntl,
         [
           { kind: "text", text: "Read" },
           { kind: "text", text: "Library" },
@@ -476,7 +494,7 @@ describe("joinNodexActivityParts", () => {
 
 describe("what opening a row offers", () => {
   const expandable = (value: CodexDynamicToolCallView) =>
-    resolveNodexToolActivity(value)?.expandable;
+    resolveNodexToolActivity(sourceIntl, value)?.expandable;
   const withheld = { outputOmitted: true };
 
   test("opens only when a person has something to read", () => {
@@ -661,7 +679,7 @@ describe("summarizeRepeatedNodexCalls", () => {
     call("fetch", { id: callId }, undefined, { callId, ...overrides });
 
   test("folds calls of one kind into the first call's clause", () => {
-    const clauses = summarizeRepeatedNodexCalls([
+    const clauses = summarizeRepeatedNodexCalls(sourceIntl, [
       read("a"),
       call("search", { query: "x" }, undefined, { callId: "s" }),
       read("b"),
@@ -675,7 +693,7 @@ describe("summarizeRepeatedNodexCalls", () => {
   });
 
   test("leaves a lone call and a failed call their own sentence", () => {
-    const clauses = summarizeRepeatedNodexCalls([read("a"), read("b", failed)]);
+    const clauses = summarizeRepeatedNodexCalls(sourceIntl, [read("a"), read("b", failed)]);
 
     expect(clauses.size).toBe(0);
   });
