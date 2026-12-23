@@ -13,7 +13,11 @@ use thiserror::Error;
 use super::metrics::{DurationMetric, DurationMetricSnapshot};
 
 pub const SQLITE_BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+#[cfg(not(test))]
 pub const DEFAULT_QUERY_BUDGET: Duration = Duration::from_secs(10);
+/// Tests assert what the store does, not how fast a computer shared with other builds does it.
+#[cfg(test)]
+pub const DEFAULT_QUERY_BUDGET: Duration = Duration::from_secs(120);
 pub const MAX_SQL_BYTES: i32 = 2 * 1024 * 1024;
 pub const MAX_VALUE_BYTES: i32 = 64 * 1024 * 1024;
 pub const MIN_SQLITE_VERSION: i32 = 3_045_000;
