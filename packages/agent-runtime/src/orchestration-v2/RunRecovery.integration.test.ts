@@ -399,6 +399,7 @@ const failTurn = (
   emit: (event: ProviderAdapter.ProviderAdapterV2Event) => Effect.Effect<boolean>,
   turn: Turn,
   code = "serverOverloaded",
+  retryable = true,
 ) =>
   Effect.gen(function* () {
     yield* waitEvent(
@@ -426,7 +427,7 @@ const failTurn = (
       runOrdinal: turn.runOrdinal,
       failureItemOrdinal: turn.providerTurnOrdinal * 100 + 99,
       status: "failed",
-      failure: { class: "provider_error", message: "Service busy", code, retryable: true },
+      failure: { class: "provider_error", message: "Service busy", code, retryable },
       threadDisposition: "reusable",
     });
   });
@@ -1301,6 +1302,68 @@ it.effect.each(["active Run", "Stop-held queue", "Runtime restart", "provider re
         }),
       { restart: origin === "Runtime restart" },
     ),
+);
+
+it.effect("a failed message holds the queue across restart until a chosen message resumes it", () =>
+  withRecovery(({ threadId, started, emit }) =>
+    Effect.gen(function* () {
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const writer = yield* Orchestrator.OrchestratorV2;
+      const first = started[0]!;
+      for (const text of ["a", "b", "c"])
+        yield* writer.dispatch({
+          type: "message.dispatch",
+          threadId,
+          commandId: CommandId.make(`queued:${text}`),
+          messageId: MessageId.make(`queued:${text}`),
+          text,
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+      const queued = (yield* writer.getThreadProjection(threadId)).runs.slice(1);
+      yield* failTurn(emit, first, "invalid_request", false);
+      yield* waitEvent(
+        (event) =>
+          event.type === "run.updated" &&
+          event.payload.id === queued.at(-1)!.id &&
+          event.payload.queueHeld === true,
+      );
+
+      yield* reconcileRestart;
+      yield* writer.resumeQueuedRuns;
+      yield* worker.drain();
+      assert.equal(started.length, 1);
+      const held = (yield* writer.getThreadProjection(threadId)).runs;
+      assert.deepEqual(
+        held.map((run) => [run.status, run.queueHeld ?? false]),
+        [
+          ["failed", false],
+          ["queued", true],
+          ["queued", true],
+          ["queued", true],
+        ],
+      );
+
+      yield* writer.dispatch({
+        type: "queue.resume",
+        threadId,
+        commandId: CommandId.make("resume-from-b"),
+        runId: queued[1]!.id,
+      });
+      yield* worker.drain();
+      for (const count of [2, 3, 4]) {
+        assert.equal(started.length, count);
+        yield* complete(emit, started.at(-1)!);
+        yield* worker.drain();
+      }
+      assert.deepEqual(
+        started.map((turn) => turn.runId),
+        [first.runId, queued[1]!.id, queued[0]!.id, queued[2]!.id],
+      );
+    }),
+  ),
 );
 
 it.effect("restart recovery preserves a paused retry until the person resumes", () =>

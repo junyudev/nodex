@@ -878,16 +878,6 @@ const handle = (message) => {
         write({ id, error: { code: -32600, message: "`toolOutput` cannot be combined with nonempty `input`" } });
         return;
       }
-      if (
-        process.env.NODEX_FAKE_CODEX_FAIL_ONCE_PROMPT === promptText(params) &&
-        state.failedOnce !== true
-      ) {
-        state.failedOnce = true;
-        persist();
-        record("turn/start-attempt", params);
-        write({ id, error: { code: -32000, message: "Scenario delivery failure" } });
-        return;
-      }
       // Like Codex, a tool output joins the active Turn as a steer does, and the response
       // names that Turn; it starts a Turn only when the thread is idle.
       const active =
