@@ -2,7 +2,7 @@
 // Native protocol peer for an owned Electron scenario. Delegation uses the real MCP HTTP boundary.
 import fs from "node:fs";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import readline from "node:readline";
 import { execFile } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
@@ -898,6 +898,16 @@ async function answer(prompt, server, native) {
 }
 
 /** The text of a standalone tool output, as the model reads it. */
+/** A picture arrives inline or as a file on the machine this Agent runs on. */
+const pictureDigest = ({ url, path: file }) => {
+  const inline = /^data:[^;,]+;base64,(.+)$/u.exec(url ?? "")?.[1];
+  const bytes = inline
+    ? Buffer.from(inline, "base64")
+    : file && fs.existsSync(file)
+      ? fs.readFileSync(file)
+      : null;
+  return bytes && createHash("sha256").update(bytes).digest("hex");
+};
 const toolOutputText = (output) =>
   typeof output === "string"
     ? output
@@ -1410,13 +1420,10 @@ async function handleCodex(message) {
       reply({ turn });
       notify("turn/started", { threadId: params.threadId, turn });
       if (outputItem) consumeToolOutput(params.threadId, turnId, outputItem);
-      // Pictures arrive beside the text; the record keeps each one's kind and media type.
+      // Pictures arrive beside the text; the record keeps what this Agent can read of each one.
       const inputs = (params.input ?? [])
         .filter((value) => value.type !== "text")
-        .map((value) => ({
-          type: value.type,
-          mimeType: /^data:([^;,]+)/u.exec(value.url ?? "")?.[1] ?? null,
-        }));
+        .map((value) => ({ type: value.type, sha256: pictureDigest(value) }));
       record({
         event: "prompt",
         threadId: params.threadId,
