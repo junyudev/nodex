@@ -1,4 +1,9 @@
 import { createContext, useContext, type ReactNode } from "react";
+import type {
+  PageAutomationRole,
+  PageAutomationSuggestion,
+  PageAutomationTarget,
+} from "./page-automations";
 
 /** Ways other surfaces reach Automations, provided by the workbench that owns its route. */
 export interface AutomationsNavigation {
@@ -8,13 +13,13 @@ export interface AutomationsNavigation {
   readonly editTask: (automationId: string, field?: "model") => void;
   /** Opens one of a task's runs in its chat. */
   readonly openRun: (automationId: string, sessionId: string) => void;
-  /** Opens a new task that follows a Page as its runbook. */
-  readonly scheduleRunbook: (page: {
-    readonly pageId: string;
-    readonly title: string;
-    /** The Project the Page belongs to, where the new task starts. */
-    readonly projectId: string | null;
-  }) => void;
+  /** Opens a new task over the current surface, already pointed at a Page. */
+  readonly createForPage: (page: PageAutomationTarget, role: PageAutomationRole) => void;
+  /** Asks an Agent, in a new chat beside the Page, to draft a task the person then reviews. */
+  readonly suggestForPage: (
+    page: PageAutomationTarget,
+    suggestion: PageAutomationSuggestion,
+  ) => void;
 }
 
 const AutomationsNavigationContext = createContext<AutomationsNavigation | null>(null);

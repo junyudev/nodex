@@ -120,7 +120,7 @@ fn applicable(
     Ok(automations)
 }
 fn hash(automations: &[Automation]) -> Result<String, StoreError> {
-    let policy=automations.iter().map(|r|json!({"automation_id":r.automation_id,"revision":r.automation_revision,"owner":r.owner_member_id,"condition":r.condition_text,"action":r.prompt,"mode":r.mode,"trigger":r.trigger,"scope":r.scope,"project":r.project_id,"target":r.backend_binding,"model":r.model,"effort":r.reasoning_effort,"environment":r.execution_environment,"cwds":r.cwds,"runbook":r.runbook_page_id})).collect::<Vec<_>>();
+    let policy=automations.iter().map(|r|json!({"automation_id":r.automation_id,"revision":r.automation_revision,"owner":r.owner_member_id,"condition":r.condition_text,"action":r.prompt,"mode":r.mode,"trigger":r.trigger,"scope":r.scope,"project":r.project_id,"target":r.backend_binding,"model":r.model,"effort":r.reasoning_effort,"environment":r.execution_environment,"cwds":r.cwds,"runbook":r.runbook_page_id,"maintained":r.maintained_page_id})).collect::<Vec<_>>();
     Ok(crate::document::sha256(encode(&policy)?.as_bytes()))
 }
 pub(crate) fn refresh_pending(c: &Connection, library: &str) -> Result<(), StoreError> {

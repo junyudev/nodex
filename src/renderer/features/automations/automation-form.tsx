@@ -38,7 +38,7 @@ import {
   AutomationFieldTrigger,
   AutomationModeField,
   AutomationProjectField,
-  AutomationRunbookField,
+  AutomationPageField,
   AutomationScheduleFields,
   AutomationScriptFields,
   type AutomationChatOption,
@@ -717,9 +717,23 @@ export function AutomationForm({
                     </AdvancedCard>
                   ) : null}
                   <AdvancedCard>
-                    <AutomationRunbookField
-                      pageId={draft.runbookPageId}
-                      title={draft.runbookTitle}
+                    <AutomationPageField
+                      label={intl.formatMessage({
+                        id: "automations.automationForm.maintainedPage",
+                        defaultMessage: "Keeps up to date",
+                      })}
+                      page={{ pageId: draft.maintainedPageId, title: draft.maintainedPageTitle }}
+                      disabled={disabled}
+                      onChange={({ pageId, title }) =>
+                        patch({ maintainedPageId: pageId, maintainedPageTitle: title })
+                      }
+                    />
+                    <AutomationPageField
+                      label={intl.formatMessage({
+                        id: "automations.automationForm.runbook",
+                        defaultMessage: "Runbook",
+                      })}
+                      page={{ pageId: draft.runbookPageId, title: draft.runbookTitle }}
                       disabled={disabled}
                       onChange={({ pageId, title }) =>
                         patch({ runbookPageId: pageId, runbookTitle: title })

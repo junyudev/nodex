@@ -353,6 +353,7 @@ pub(super) fn apply(
                         notification_policy: None,
                         mode: None,
                         runbook_page_id: current.runbook_page_id,
+                        maintained_page_id: current.maintained_page_id,
                         name: current.name,
                         prompt: Some(current.prompt),
                         model: current.model,
@@ -1074,9 +1075,9 @@ fn insert_definition(
            agent_backend_instance_id, \
            execution_environment, local_environment_config_path, next_run_at, last_run_at, \
            created_at, updated_at, automation_revision, notification_policy, project_id, mode, runbook_page_id, owner_member_id, condition_text, timezone, jitter_salt, scope_project_id, trigger_kind, event_filter_json, \
-           script_command, script_interval_ms, script_working_directory\
+           script_command, script_interval_ms, script_working_directory, maintained_page_id\
          ) VALUES (?1, ?2, ?28, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, \
-           ?13, ?14, ?15, NULL, ?16, ?16, 1, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?29, ?30, ?31)",
+           ?13, ?14, ?15, NULL, ?16, ?16, 1, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?29, ?30, ?31, ?32)",
         params![
             automation_id,
             kind_string(definition.kind),
@@ -1112,6 +1113,7 @@ fn insert_definition(
                 .script
                 .as_ref()
                 .map(|script| script.working_directory.as_str()),
+            input.maintained_page_id,
         ],
     )?;
     Ok(())
@@ -1157,12 +1159,7 @@ fn update_definition(
     if current.status == AutomationStatus::Deleted {
         require_active_definition_capacity(connection)?;
     }
-    let definition = normalize_definition(
-        connection,
-        library_id,
-        input,
-        Some(current.notification_policy),
-    )?;
+    let definition = normalize_definition(connection, library_id, input, Some(&current))?;
     let (now_ms, committed_at) = core_now(connection)?;
     let trigger = prepare_trigger(
         connection,
@@ -1193,7 +1190,7 @@ fn update_definition(
            local_environment_config_path = ?14, next_run_at = ?15, updated_at = ?16, \
            automation_revision = automation_revision + 1, notification_policy = ?19, project_id = ?20, mode = ?21, runbook_page_id = ?22, owner_member_id=?23, condition_text=?24, timezone=?25, schedule_revision=schedule_revision+?26, scope_project_id=?27, \
            jitter_salt=?28, trigger_kind=?29, event_filter_json=?30, \
-           script_command=?31, script_interval_ms=?32, script_working_directory=?33 \
+           script_command=?31, script_interval_ms=?32, script_working_directory=?33, maintained_page_id=?34 \
          WHERE automation_id = ?17 AND automation_revision = ?18",
         params![
             kind_string(definition.kind),
@@ -1232,6 +1229,7 @@ fn update_definition(
                 .script
                 .as_ref()
                 .map(|script| script.working_directory.as_str()),
+            input.maintained_page_id,
         ],
     )?;
     if changed != 1 {
@@ -2131,18 +2129,34 @@ fn normalize_definition(
     connection: &Connection,
     library_id: &str,
     input: &AutomationInput,
-    current_notification_policy: Option<AutomationNotificationPolicy>,
+    current: Option<&Automation>,
 ) -> Result<NormalizedDefinition, StoreError> {
     if let AutomationTriggerInput::Event { filter } = &input.trigger {
         super::event_filter::validate(connection, library_id, input, filter)?;
     }
-    if let Some(page_id) = &input.runbook_page_id {
-        validate_id("runbook_page_id", page_id)?;
+    // A Page deleted after it was chosen stops the next run with its own reason. It must not also
+    // stop the person from pausing or editing the Automation.
+    for (field, page_id, chosen, refusal) in [
+        (
+            "runbook_page_id",
+            &input.runbook_page_id,
+            current.and_then(|current| current.runbook_page_id.as_ref()),
+            "The runbook must be an active Page in this Library",
+        ),
+        (
+            "maintained_page_id",
+            &input.maintained_page_id,
+            current.and_then(|current| current.maintained_page_id.as_ref()),
+            "The maintained Page must be an active Page in this Library",
+        ),
+    ] {
+        let Some(page_id) = page_id.as_ref().filter(|id| Some(*id) != chosen) else {
+            continue;
+        };
+        validate_id(field, page_id)?;
         let active: bool = connection.query_row("SELECT EXISTS(SELECT 1 FROM pages page JOIN blocks block ON block.id=page.block_id JOIN libraries library ON library.id=block.library_id WHERE page.block_id=?1 AND block.library_id=?2 AND block.lifecycle='active')", params![page_id,library_id], |row| row.get(0))?;
         if !active {
-            return Err(not_found(
-                "The runbook must be an active Page in this Library",
-            ));
+            return Err(not_found(refusal));
         }
     }
     let name = input.name.trim();
@@ -2233,7 +2247,7 @@ fn normalize_definition(
         target_session_id,
         notification_policy: input
             .notification_policy
-            .or(current_notification_policy)
+            .or(current.map(|current| current.notification_policy))
             .unwrap_or_default(),
         name: name.to_owned(),
         prompt: prompt.to_owned(),
@@ -2985,6 +2999,7 @@ mod tests {
             condition_text: None,
             mode: None,
             runbook_page_id: None,
+            maintained_page_id: None,
             kind: AutomationExecutionKind::Cron,
             project_id: Some("project:default".to_owned()),
             target_session_id: None,

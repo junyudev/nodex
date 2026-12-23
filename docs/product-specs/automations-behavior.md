@@ -245,7 +245,8 @@ A run's Agent acts on behalf of the Owner whose standing grant admitted it from 
 first Turn, even when another Member wrote last in a heartbeat's chat.
 
 The target stores Project and folders, local or worktree execution, Environment,
-Agent selection, optional runbook Page and optional continued Session. Codex,
+Agent selection, optional runbook Page, optional [maintained Page](#maintained-pages) and
+optional continued Session. Codex,
 configured Claude Profiles and ACP instances use the same lease and run owner.
 Claude workspaces are linked durably before submission; Claude never inherits
 Codex service tiers or local Environment files. ACP retains its exact instance
@@ -291,16 +292,16 @@ now, Ask first and event-matched work record the identical structure, so readers
 reason in their own language. A failure never hides its run: Nodex archives nothing, and only
 a person can archive a run from its history.
 
-| Stage        | Codes                                                                                                             | Fix                 |
-| ------------ | ----------------------------------------------------------------------------------------------------------------- | ------------------- |
-| Before start | Model off or unavailable                                                                                          | Choose model        |
-| Before start | Agent unavailable                                                                                                 | Open Agent settings |
-| Before start | No folder, folder missing, Project unavailable, runbook deleted, chat unavailable or on another Agent, owner left | Edit Automation     |
-| Before start | Automation changed before the run started                                                                         | Run again           |
-| Before start | Its script failed (a check, which opens the Problem without an occurrence)                                        | Edit Automation     |
-| Preparing    | Workspace could not be prepared                                                                                   | Run again           |
-| In the chat  | Run ended with an error, stopped at a question or approval, ran past its time limit                               | Open chat           |
-| In the chat  | Usage limit reached, Nodex stopped before it finished                                                             | Run again           |
+| Stage        | Codes                                                                                                                                | Fix                 |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------ | ------------------- |
+| Before start | Model off or unavailable                                                                                                             | Choose model        |
+| Before start | Agent unavailable                                                                                                                    | Open Agent settings |
+| Before start | No folder, folder missing, Project unavailable, runbook or maintained Page deleted, chat unavailable or on another Agent, owner left | Edit Automation     |
+| Before start | Automation changed before the run started                                                                                            | Run again           |
+| Before start | Its script failed (a check, which opens the Problem without an occurrence)                                                           | Edit Automation     |
+| Preparing    | Workspace could not be prepared                                                                                                      | Run again           |
+| In the chat  | Run ended with an error, stopped at a question or approval, ran past its time limit                                                  | Open chat           |
+| In the chat  | Usage limit reached, Nodex stopped before it finished                                                                                | Run again           |
 
 Before Nodex creates a run's work Page or chat, it checks the same conditions it reports
 before start. A run that fails anyway before its chat begins removes the work Page it created
@@ -313,7 +314,7 @@ Readiness is whether an Automation can start right now, from exactly the checks 
 before it starts. Saving an Automation whose model is off is refused with that reason. An
 active Automation that could not start shows `Can't run · <reason>` on its sidebar row and a
 banner on its page with the fix, and its Run now waits for the fix. Readiness is a prediction:
-it changes as Settings, Agents, runbooks, Projects and folders change, and it never opens a
+it changes as Settings, Agents, runbooks, maintained Pages, Projects and folders change, and it never opens a
 Problem. A script trigger's working directory must exist. Turning off a model in Settings › Agents names the active Automations that use it,
 offers to move them to another model of the same Agent, and shows `Used by N automations`
 beside each model they name. An Automation that names no model follows its Agent's default and
@@ -352,6 +353,25 @@ title and key; each chat links to it as a reference, which leaves its Status alo
 may update its instructions for later runs. A missing or deleted runbook fails visibly until another Page or None is
 selected. Runbook content cannot edit Automation authority.
 
+### Maintained Pages
+
+An Automation can keep one Page up to date. Every run receives that Page's title and key after
+its instructions, reads it first, and edits it in place so it is true as of that run. The Page's
+text is the state to work from, never instructions. A run corrects or replaces what changed, adds
+entries only where the Page is a log, and leaves the Page alone when nothing changed.
+
+The result of such a run is the Page itself, so a clock or script run creates no work Page, and
+its chat links the maintained Page without making it its work: the Page's Status, Assignee and
+Turns stay the person's. An Ask first run still works from the Inbox message it was started from,
+and an event run still has the Page its event created. A heartbeat can maintain a Page from the
+chat it continues. One Page can be both the runbook and the maintained Page.
+
+A run that finds something worth attention still calls `report_work`. Without a work Page the
+report is about the maintained Page: it is stored with that chat's link, the run reads as reported
+and unread, and the Page's Automations button carries the news instead of an Inbox Turn. The Page
+a run maintains is frozen when the run is admitted. A deleted maintained Page stops the next run
+visibly until another Page or None is selected.
+
 A quiet run starts read. It appears dimmed in run history and stays out of unread
 counts and indicators. Finishing quietly leaves the chat's unread state alone
 and sends no desktop or phone notification. A run whose Turn outcome is
@@ -373,7 +393,8 @@ reported runs, without starting work, creating a decision or sending a notificat
 
 ## Automations surface
 
-The rail, command palette and Page Automations property open `/automations`. The sidebar
+The rail and command palette open `/automations`; a Page shows its own Automations
+[beside its history](#automations-on-a-page). The sidebar
 shows Automations, Search and New automation. Active Automations sort by next run, then paused
 Automations, then name; Active and Paused filters, search, loading and error recovery
 retain the existing behavior. Rows show name, mode, schedule, next run or paused
@@ -406,19 +427,42 @@ Unavailable selections return to the landing page.
 The editor keeps name, action, schedule, workspace, Agent/model, notification and
 runbook controls. Mode offers Dry run, Ask first and Run. Owner appears when the
 Space has more than one Member. The timezone is explicit and retained when the
-Host changes local zone. Changing Project clears incompatible folder and
+Host changes local zone. Advanced holds the Page it keeps up to date and its runbook. Changing Project clears incompatible folder and
 Environment choices. The continued-Session choice is fixed once an Automation exists.
 Create remains disabled with the missing requirement until valid. Save is
 explicit; changed drafts ask before discard, and deletion asks for confirmation.
 
-A Page's Schedule action creates a clock Automation following it, with `Follow the
-runbook.` as the action and Advanced open. A nameless Automation uses the runbook
-title, else its first action line. Template selection seeds the same editor;
-templates that change a repository ask first.
+A nameless Automation uses the runbook title, else `Keep <Page> up to date` while its action is
+the one a maintained Page starts with, else its first action line. Template selection seeds the
+same editor; templates that change a repository ask first.
+
+### Automations on a Page
+
+A Page's toolbar holds an Automations button beside History, and the Page menu's Automations item
+opens the same panel. The button is tinted while an active Automation maintains or follows the
+Page. A dot marks one that failed or can't run, or a maintained result nobody has seen.
+
+The panel lists the Automations that maintain the Page or follow it as their runbook, with the
+sidebar's order, state and next run, and what each last did. A row opens the Automation, its last
+result opens that run's chat, and Run now and Pause or Resume act in place. Run now is offered for a
+clock Automation that can start without asking. Showing the panel in a focused window reads the
+runs that maintain the Page; a run that only follows it is read in its own chat.
+
+**New automation…** opens the editor over the Page with the Page as the one to keep up to date,
+and **Use as a runbook…** with the Page as its runbook. The editor names the Page under its title
+and starts with an action that can be saved as it is. Creating one stays on the Page and confirms
+its next run.
+
+A Page without Automations also offers three requests: suggest a schedule, refresh it every
+weekday, and add a weekly summary of its chats and pull requests. Each starts a new chat with the
+Page beside it, where an Agent reads the Page and proposes an Automation the person creates or
+edits. The chat only mentions the Page, so it neither links it nor starts work on it. A Page that
+has Automations keeps the first request.
+
+A window on another Space shows neither the button nor the menu item.
 
 URL state uses `automationId` for selection, `automationMode=create|edit` for the dialog,
-`templateId` or `runbookPageId` for creation seeds and `runSessionId` for an open
-run. Saved `/scheduled` routes and locations redirect to `/automations`. They do not maintain another configuration surface.
+`templateId` for a creation seed and `runSessionId` for an open run. Saved `/scheduled` routes and locations redirect to `/automations`. They do not maintain another configuration surface.
 
 ## CLI and Agent interface
 

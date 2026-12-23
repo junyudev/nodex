@@ -1416,6 +1416,9 @@ export interface components {
             /** Format: int64 */
             readonly last_run_at_ms?: number | null;
             readonly local_environment_config_path?: string | null;
+            readonly maintained_page_id?: string | null;
+            /** @description The maintained Page's current title; None without one or when the Page is no longer active. */
+            readonly maintained_page_title?: string | null;
             readonly mode: components["schemas"]["AutomationMode"];
             readonly model?: string | null;
             readonly name: string;
@@ -1613,7 +1616,7 @@ export interface components {
             readonly stage: components["schemas"]["AutomationFailureStage"];
         };
         /** @enum {string} */
-        readonly AutomationFailureCode: "model_off" | "model_unavailable" | "agent_unavailable" | "no_folder" | "folder_missing" | "project_unavailable" | "runbook_missing" | "chat_unavailable" | "chat_agent_mismatch" | "owner_unavailable" | "automation_changed" | "workspace_failed" | "turn_failed" | "usage_limited" | "needs_input" | "timed_out" | "interrupted" | "script_failed" | "unknown";
+        readonly AutomationFailureCode: "model_off" | "model_unavailable" | "agent_unavailable" | "no_folder" | "folder_missing" | "project_unavailable" | "runbook_missing" | "maintained_page_missing" | "chat_unavailable" | "chat_agent_mismatch" | "owner_unavailable" | "automation_changed" | "workspace_failed" | "turn_failed" | "usage_limited" | "needs_input" | "timed_out" | "interrupted" | "script_failed" | "unknown";
         /** @enum {string} */
         readonly AutomationFailureStage: "admission" | "preparation" | "running";
         /** @description An Ask first decision waiting in the Inbox. Later occurrences append to it. */
@@ -1701,6 +1704,11 @@ export interface components {
             readonly initial_status?: components["schemas"]["AutomationInitialStatus"] | null;
             readonly kind: components["schemas"]["AutomationExecutionKind"];
             readonly local_environment_config_path?: string | null;
+            /**
+             * @description The Page each run reads first and brings up to date in place. A run that maintains a Page
+             *     creates no work Page of its own. Absent clears it, like other optional fields.
+             */
+            readonly maintained_page_id?: string | null;
             readonly mode?: components["schemas"]["AutomationMode"] | null;
             readonly model?: string | null;
             readonly name: string;
@@ -2037,7 +2045,10 @@ export interface components {
             readonly created_at_ms: number;
             /** @description The decision this Run executes. */
             readonly dispatch_id?: string | null;
+            /** @description The Page this Run brings up to date, frozen at admission. Its Status is never the Run's. */
+            readonly maintained_page_id?: string | null;
             readonly notification_policy: components["schemas"]["AutomationNotificationPolicy"];
+            /** @description The work Page this Run owns. */
             readonly page_id?: string | null;
             /** Format: int64 */
             readonly read_at_ms?: number | null;
@@ -2395,6 +2406,9 @@ export interface components {
                 /** Format: int64 */
                 readonly last_run_at_ms?: number | null;
                 readonly local_environment_config_path?: string | null;
+                readonly maintained_page_id?: string | null;
+                /** @description The maintained Page's current title; None without one or when the Page is no longer active. */
+                readonly maintained_page_title?: string | null;
                 readonly mode: components["schemas"]["AutomationMode"];
                 readonly model?: string | null;
                 readonly name: string;
@@ -2490,7 +2504,10 @@ export interface components {
                 readonly created_at_ms: number;
                 /** @description The decision this Run executes. */
                 readonly dispatch_id?: string | null;
+                /** @description The Page this Run brings up to date, frozen at admission. Its Status is never the Run's. */
+                readonly maintained_page_id?: string | null;
                 readonly notification_policy: components["schemas"]["AutomationNotificationPolicy"];
+                /** @description The work Page this Run owns. */
                 readonly page_id?: string | null;
                 /** Format: int64 */
                 readonly read_at_ms?: number | null;

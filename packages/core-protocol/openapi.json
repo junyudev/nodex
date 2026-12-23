@@ -5840,6 +5840,19 @@
               "null"
             ]
           },
+          "maintained_page_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "maintained_page_title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The maintained Page's current title; None without one or when the Page is no longer active."
+          },
           "mode": {
             "$ref": "#/components/schemas/AutomationMode"
           },
@@ -6658,6 +6671,7 @@
           "folder_missing",
           "project_unavailable",
           "runbook_missing",
+          "maintained_page_missing",
           "chat_unavailable",
           "chat_agent_mismatch",
           "owner_unavailable",
@@ -6988,6 +7002,13 @@
               "string",
               "null"
             ]
+          },
+          "maintained_page_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The Page each run reads first and brings up to date in place. A run that maintains a Page\ncreates no work Page of its own. Absent clears it, like other optional fields."
           },
           "mode": {
             "oneOf": [
@@ -8351,6 +8372,13 @@
             ],
             "description": "The decision this Run executes."
           },
+          "maintained_page_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The Page this Run brings up to date, frozen at admission. Its Status is never the Run's."
+          },
           "notification_policy": {
             "$ref": "#/components/schemas/AutomationNotificationPolicy"
           },
@@ -8358,7 +8386,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "The work Page this Run owns."
           },
           "read_at_ms": {
             "type": [
@@ -9705,6 +9734,19 @@
                     "null"
                   ]
                 },
+                "maintained_page_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "maintained_page_title": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The maintained Page's current title; None without one or when the Page is no longer active."
+                },
                 "mode": {
                   "$ref": "#/components/schemas/AutomationMode"
                 },
@@ -10104,6 +10146,13 @@
                   ],
                   "description": "The decision this Run executes."
                 },
+                "maintained_page_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The Page this Run brings up to date, frozen at admission. Its Status is never the Run's."
+                },
                 "notification_policy": {
                   "$ref": "#/components/schemas/AutomationNotificationPolicy"
                 },
@@ -10111,7 +10160,8 @@
                   "type": [
                     "string",
                     "null"
-                  ]
+                  ],
+                  "description": "The work Page this Run owns."
                 },
                 "read_at_ms": {
                   "type": [

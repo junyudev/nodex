@@ -21,6 +21,8 @@ function makeAutomation(overrides: Partial<Automation> = {}): Automation {
     mode: "run",
     runbookPageId: null,
     runbookTitle: null,
+    maintainedPageId: null,
+    maintainedPageTitle: null,
     heldDecision: null,
     kind: "cron",
     status: "ACTIVE",
@@ -74,10 +76,10 @@ describe("codex clock Automation runtime helpers", () => {
       "Script record · TypeError in render · https://sentry.example/42",
       "stack",
     ].join("\n");
-    expect(buildAutomationRunPrompt(makeAutomation(), undefined, null, records)).toContain(
+    expect(buildAutomationRunPrompt(makeAutomation(), undefined, undefined, records)).toContain(
       `Summarize the repo.\n\n${evidence}`,
     );
-    const beat = buildAutomationHeartbeatPrompt(makeAutomation(), 0, undefined, null, records);
+    const beat = buildAutomationHeartbeatPrompt(makeAutomation(), 0, undefined, undefined, records);
     expect(parseAutomationHeartbeatPrompt(beat)?.instructions).toBe(
       `Summarize the repo.\n\n${evidence}`,
     );

@@ -46,8 +46,6 @@ export interface PageStageMenuActions {
   readonly onToggleFullWidth: () => void;
   readonly showMarkdownSource: boolean;
   readonly onToggleMarkdownSource: () => void;
-  /** Opens a new automation that follows this Page as its runbook. */
-  readonly onSchedule?: () => void;
   readonly onOpenTerminal?: () => void;
   readonly onDelete?: () => void;
 }
@@ -96,10 +94,13 @@ function ToggleItem({
  */
 export function PageStageMenu({
   actions,
+  onOpenAutomations,
   pending = false,
 }: {
   /** Absent while the Page opens: the trigger holds its place without a menu. */
   readonly actions: PageStageMenuActions | null;
+  /** Shows the Page's automations, returning their button to move focus to. */
+  readonly onOpenAutomations?: () => HTMLElement | null;
   /** The Page is still opening: the trigger is inert but keeps its resting appearance. */
   readonly pending?: boolean;
 }) {
@@ -231,9 +232,14 @@ export function PageStageMenu({
       </ToggleItem>
       <NodexDropdownSeparator />
       <PageExecutionHoldItem pageId={actions.pageId} />
-      {actions.onSchedule ? (
-        <NodexDropdownItem leftSlot={<AutomationsIcon />} onSelect={actions.onSchedule}>
-          {intl.formatMessage({ id: "board.pageMenu.schedule", defaultMessage: "Schedule" })}
+      {onOpenAutomations ? (
+        <NodexDropdownItem
+          leftSlot={<AutomationsIcon />}
+          onSelect={() => {
+            focusTargetRef.current = onOpenAutomations;
+          }}
+        >
+          {intl.formatMessage({ id: "board.pageMenu.automations", defaultMessage: "Automations" })}
         </NodexDropdownItem>
       ) : null}
       {actions.onOpenTerminal ? (

@@ -55,6 +55,8 @@ const task: Automation = {
   mode: "ask_first",
   runbookPageId: null,
   runbookTitle: null,
+  maintainedPageId: null,
+  maintainedPageTitle: null,
   heldDecision: null,
   name: "Review changes",
   prompt: "Review the repository",

@@ -12,9 +12,9 @@ describe("workbench Automations routes", () => {
       automationId: "kept",
       automationMode: "edit",
     });
-    expect(resolveAutomationsRouteState("/automations/new?runbookPageId=book")).toMatchObject({
+    expect(resolveAutomationsRouteState("/automations/new?templateId=scan")).toMatchObject({
       automationMode: "create",
-      runbookPageId: "book",
+      templateId: "scan",
     });
   });
   test("builds the Automations root without redundant params", () => {
@@ -33,9 +33,6 @@ describe("workbench Automations routes", () => {
       automationMode: "edit",
       automationField: null,
       templateId: null,
-      runbookPageId: null,
-      runbookTitle: null,
-      projectId: null,
       runSessionId: null,
     });
     expect(
@@ -45,9 +42,6 @@ describe("workbench Automations routes", () => {
       automationMode: null,
       automationField: null,
       templateId: null,
-      runbookPageId: null,
-      runbookTitle: null,
-      projectId: null,
       runSessionId: "session-1",
     });
   });
@@ -87,25 +81,5 @@ describe("workbench Automations routes", () => {
       resolveAutomationsRouteState("/automations?automationId=a&templateId=daily-bug-scan")
         .templateId,
     ).toBe(null);
-  });
-
-  test("only a new task follows a runbook Page from the route", () => {
-    const path = buildAutomationsPath({
-      automationMode: "create",
-      runbookPageId: "page-1",
-      runbookTitle: "Dependency policy",
-      projectId: "project-1",
-    });
-    expect(path).toBe(
-      "/automations?automationMode=create&runbookPageId=page-1&runbookTitle=Dependency+policy&projectId=project-1",
-    );
-    expect(resolveAutomationsRouteState(path)).toMatchObject({
-      runbookPageId: "page-1",
-      runbookTitle: "Dependency policy",
-      projectId: "project-1",
-    });
-    expect(buildAutomationsPath({ automationId: "a", runbookPageId: "page-1" })).toBe(
-      "/automations?automationId=a",
-    );
   });
 });

@@ -103,6 +103,8 @@ describe("AutomationAppTools", () => {
     mode: "run",
     runbookPageId: null,
     runbookTitle: null,
+    maintainedPageId: null,
+    maintainedPageTitle: null,
     heldDecision: null,
     id: "automation:a",
     automationRevision: 1,
@@ -455,7 +457,9 @@ describe("AutomationAppTools", () => {
   it.effect("relays exact definition commands, revision fences, and stable retry provenance", () =>
     Effect.gen(function* () {
       const calls: unknown[] = [];
+      const standingPages = { runbookPageId: "runbook", maintainedPageId: "brief" };
       const execute = yield* setup({
+        get: () => Effect.succeed({ ...item, ...standingPages }),
         create: (definition, command) =>
           Effect.gen(function* () {
             calls.push({
@@ -524,7 +528,9 @@ describe("AutomationAppTools", () => {
       assert.isString(updateId);
       assert.deepStrictEqual(calls[3], {
         operation: "update",
+        // Core clears a standing Page an update leaves out, so what the Agent did not name is kept.
         definition: {
+          ...standingPages,
           ...cron,
           id: item.id,
           status: "PAUSED",

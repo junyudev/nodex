@@ -616,6 +616,7 @@ function buildAutomationUpdateCreateInput(
     ...(typeof args.conditionText === "string" ? { conditionText: args.conditionText } : {}),
     trigger,
     runbookPageId: normalizeOptionalString(args.runbookPageId) ?? null,
+    maintainedPageId: normalizeOptionalString(args.maintainedPageId) ?? null,
   };
 
   if (kind === "heartbeat") {

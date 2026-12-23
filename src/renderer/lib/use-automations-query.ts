@@ -14,7 +14,8 @@ import {
 } from "./query-options";
 import { queryKeys } from "./query-keys";
 
-const automationsAvailable = () =>
+/** Automations run on this desktop, so another Space's window has none to show. */
+export const automationsAvailable = () =>
   typeof window !== "undefined" && Boolean(window.api) && !isRemoteSpace();
 
 /** One live subscription per query client, however many Automation reads are mounted. */

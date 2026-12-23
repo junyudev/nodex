@@ -274,7 +274,14 @@ export const makeWithCapture = (capture: AppToolAuthorityCapture) =>
         request.operation === "create"
           ? yield* application.automations.create(definition, { operationId })
           : yield* application.automations.update(
-              { ...definition, id: request.id, status: request.status },
+              {
+                // Core clears a standing Page its input leaves out; an Agent clears one with null.
+                runbookPageId: current?.runbookPageId,
+                maintainedPageId: current?.maintainedPageId,
+                ...definition,
+                id: request.id,
+                status: request.status,
+              },
               {
                 operationId,
                 expectedRevision: request.expectedRevision,

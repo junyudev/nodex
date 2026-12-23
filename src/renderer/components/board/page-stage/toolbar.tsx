@@ -1,5 +1,5 @@
 import { useIntl } from "@/lib/i18n";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { BackIcon } from "@/components/shared/icons";
 import {
   ClockArrowRotateCounterclockwise16Glyph,
@@ -8,6 +8,8 @@ import {
 import { CheckmarkMdIcon } from "@/components/shared/icons/plugin-detail-icons";
 import { ViewerButton, ViewerHeader, ViewerIconButton } from "@/components/ui/viewer-header";
 import { NodexTooltip } from "@/components/ui/tooltip";
+import { PageAutomationsControl } from "@/features/automations/page-automations-control";
+import type { PageAutomationTarget } from "@/features/automations/page-automations";
 import type { NfmEditorCommands } from "../editor/nfm-editor-commands";
 import { PageStageBreadcrumb, type PageStageLocationProps } from "./breadcrumb";
 import { PageStageInsertTools } from "./insert-tools";
@@ -28,6 +30,8 @@ interface PageStageToolbarProps {
   readonly menu: PageStageMenuActions | null;
   /** Absent while the body editor is not showing. */
   readonly editorCommands: NfmEditorCommands | null;
+  /** What an automation made here is for. Absent where the Page has no way to Automations. */
+  readonly automations?: PageAutomationTarget | null;
   /** Absent where the Page has no reachable history. */
   readonly history?: PageStageHistoryToggle | null;
   /** Copies the Page's link, resolving whether it reached the clipboard. Absent while it opens. */
@@ -79,19 +83,22 @@ function CopyLinkButton({ onCopy }: { readonly onCopy: () => Promise<boolean> })
 /**
  * The Page's floating header. The leading side holds the Page itself (where it lives and its
  * menu), then the tools that write into its body; the trailing side holds what is beside the
- * Page: its history and its link. A Page that is still opening renders the same leading controls.
+ * Page: what keeps it going, its history and its link. A Page that is still opening renders the same leading controls.
  */
 export function PageStageToolbar({
   saving,
   pending = false,
   menu,
   editorCommands,
+  automations,
   history,
   onCopyLink,
   location,
   onNavigateBack,
 }: PageStageToolbarProps) {
   const intl = useIntl();
+  const [automationsOpen, setAutomationsOpen] = useState(false);
+  const automationsButtonRef = useRef<HTMLButtonElement | null>(null);
 
   return (
     <ViewerHeader
@@ -117,7 +124,18 @@ export function PageStageToolbar({
                 </ViewerIconButton>
               ) : null}
               {location ? <PageStageBreadcrumb {...location} /> : null}
-              <PageStageMenu actions={menu} pending={pending} />
+              <PageStageMenu
+                actions={menu}
+                pending={pending}
+                onOpenAutomations={
+                  automations
+                    ? () => {
+                        setAutomationsOpen(true);
+                        return automationsButtonRef.current;
+                      }
+                    : undefined
+                }
+              />
             </>
           ),
         },
@@ -137,6 +155,18 @@ export function PageStageToolbar({
         },
       ]}
       trailing={[
+        {
+          id: "automations",
+          content: automations ? (
+            <PageAutomationsControl
+              page={automations}
+              open={automationsOpen}
+              onOpenChange={setAutomationsOpen}
+              buttonRef={automationsButtonRef}
+              disabled={pending}
+            />
+          ) : null,
+        },
         {
           id: "history",
           content: history ? (

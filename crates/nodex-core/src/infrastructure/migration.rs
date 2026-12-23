@@ -610,6 +610,11 @@ const MIGRATION_STEPS: &[MigrationStep] = &[
         to_revision: 238,
         apply: migrate_v237_to_v238,
     },
+    MigrationStep {
+        from_revision: 238,
+        to_revision: 239,
+        apply: migrate_v238_to_v239,
+    },
 ];
 
 fn resolve_migration_path(
@@ -3037,6 +3042,22 @@ fn migrate_v235_to_v236(
     Ok(())
 }
 
+/// An Automation can keep one Page up to date; existing ones keep starting their own work Pages.
+fn migrate_v238_to_v239(
+    connection: &Connection,
+    context: &MigrationContext,
+) -> Result<(), StoreError> {
+    connection.execute_batch(include_str!("../../schema/migrations/v238_to_v239.sql"))?;
+    connection.execute(
+        "INSERT INTO core_store_migration_history(source_revision,target_revision,source_schema_fingerprint,target_schema_fingerprint,backup_name,completed_at_unix_ms,evidence_json) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        params![context.source_revision, context.target_revision, context.source_schema_fingerprint,
+            context.target_schema_fingerprint, context.backup_name, context.completed_at_unix_ms,
+            json!({"schema_changed": true}).to_string()],
+    )?;
+    connection.pragma_update(None, "user_version", context.target_revision)?;
+    Ok(())
+}
+
 /// Follow-ups leave the Inbox for their own place, where Members keep them in batches.
 fn migrate_v237_to_v238(
     connection: &Connection,
@@ -4955,6 +4976,7 @@ fn rewind_inbox_turn_settlement_to_v232(connection: &Connection) -> Result<(), S
     rewind_tables(
         connection,
         &[
+            include_str!("../../tests/fixtures/rewind-v239-to-v238.sql"),
             include_str!("../../tests/fixtures/rewind-v238-to-v237.sql"),
             include_str!("../../tests/fixtures/rewind-v237-to-v236.sql"),
             include_str!("../../tests/fixtures/rewind-v235-to-v234.sql"),
@@ -5641,6 +5663,7 @@ mod tests {
             )
             .unwrap();
         with_schema_rebuild_transaction(&mut connection, |c| {
+            c.execute_batch(include_str!("../../tests/fixtures/rewind-v239-to-v238.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v238-to-v237.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v237-to-v236.sql"))?;
             c.pragma_update(None, "user_version", 235)?;
@@ -10181,6 +10204,7 @@ mod tests {
         let mut c = open_writer(&profile.path().join("nodex.db")).unwrap();
         prepare_profile_store(&mut c, profile.path()).unwrap();
         with_schema_rebuild_transaction(&mut c, |c| {
+            c.execute_batch(include_str!("../../tests/fixtures/rewind-v239-to-v238.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v238-to-v237.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v237-to-v236.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v235-to-v234.sql"))?;
@@ -10312,7 +10336,10 @@ mod tests {
                 c.execute("UPDATE inbox_entries SET suggestion_state='settled'", [])?;
                 rewind_tables(
                     c,
-                    &[include_str!("../../tests/fixtures/rewind-v238-to-v237.sql")],
+                    &[
+                        include_str!("../../tests/fixtures/rewind-v239-to-v238.sql"),
+                        include_str!("../../tests/fixtures/rewind-v238-to-v237.sql"),
+                    ],
                 )?;
                 c.pragma_update(None, "user_version", 237)?;
                 Ok(())
@@ -10372,6 +10399,7 @@ mod tests {
         let mut c = open_writer(&profile.path().join("nodex.db")).unwrap();
         prepare_profile_store(&mut c, profile.path()).unwrap();
         with_schema_rebuild_transaction(&mut c, |c| {
+            c.execute_batch(include_str!("../../tests/fixtures/rewind-v239-to-v238.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v238-to-v237.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v237-to-v236.sql"))?;
             c.pragma_update(None, "user_version", 236)?;
@@ -10521,6 +10549,7 @@ mod tests {
         let mut c = open_writer(&profile.path().join("nodex.db")).unwrap();
         prepare_profile_store(&mut c, profile.path()).unwrap();
         with_schema_rebuild_transaction(&mut c, |c| {
+            c.execute_batch(include_str!("../../tests/fixtures/rewind-v239-to-v238.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v238-to-v237.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v237-to-v236.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v235-to-v234.sql"))?;
@@ -10692,7 +10721,8 @@ mod tests {
                 (234, 235),
                 (235, 236),
                 (236, 237),
-                (237, 238)
+                (237, 238),
+                (238, 239)
             ]
         );
     }

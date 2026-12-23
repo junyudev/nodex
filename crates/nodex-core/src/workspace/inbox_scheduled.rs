@@ -493,7 +493,8 @@ pub(crate) struct PreparedRunPages {
 }
 
 /// New-chat Automation runs allocate their work Page beside the admitted Run. Ask first
-/// decisions reuse the reviewed intake Page; runbooks remain ordinary links.
+/// decisions reuse the reviewed intake Page, and a run that maintains a Page needs no other;
+/// runbooks and maintained Pages remain ordinary links.
 pub(crate) fn prepare_automation_run_pages(
     scope: &crate::infrastructure::durable_mutation::DurableMutationScope<'_>,
     context: &BoundModuleContext,
@@ -562,6 +563,9 @@ pub(crate) fn prepare_automation_run_pages(
                 run.page_id = Some(page);
                 continue;
             }
+        }
+        if run.maintained_page_id.is_some() {
+            continue;
         }
         // An unbound admission can be retried after its original Page was tombstoned.
         let attempt = format!("{dispatch}:{}", run.run_revision);
@@ -726,8 +730,8 @@ pub(crate) fn run_held_automation_now(
     Ok(())
 }
 
-/// An execution owns its work Page's active chat. Origin intake and runbook
-/// references remain context links when another slot owns their execution.
+/// An execution owns its work Page's active chat. Origin intake, runbook and maintained Page
+/// references remain context links, so a run never moves their Status.
 pub(crate) fn bind_automation_run_pages(
     connection: &Connection,
     session: &str,

@@ -82,7 +82,7 @@ export interface AutomationsSidebarNavigation {
 
 const SEARCH_FIELD_ID = "automations-sidebar-search";
 const RUN_PAGE_SIZE = 5;
-const ROW_ACTION_BUTTON_CLASS =
+export const ROW_ACTION_BUTTON_CLASS =
   "no-drag flex size-6 cursor-interaction items-center justify-center rounded-md text-token-text-tertiary hover:bg-token-foreground/5 hover:text-token-foreground data-[state=open]:bg-token-foreground/5";
 
 function TaskActionsMenu({

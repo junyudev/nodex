@@ -18,7 +18,7 @@ import {
 } from "@/components/ui/dropdown";
 import { NodexTooltip } from "@/components/ui/tooltip";
 import { useLocalEnvironmentOptions } from "@/lib/use-local-environment-queries";
-import { useLibraryCatalog } from "@/lib/use-library-navigation";
+import { useLibraryCatalog, useLibraryPath } from "@/lib/use-library-navigation";
 import type { AutomationMode, Project, WorktreeEnvironmentOption } from "@/lib/types";
 import { AUTOMATION_MODE_LABELS } from "./automation-model";
 import { formatAutomationScriptInterval } from "@/lib/automation-display";
@@ -435,20 +435,39 @@ export function AutomationModeField({
   );
 }
 
-const NO_RUNBOOK = "";
+const NO_PAGE = "";
 
-/** A Page every run follows as standing instructions, chosen from the Library's Pages. */
-export function AutomationRunbookField({
-  pageId,
-  title,
+/** A Page chosen for every run, with its title when it is known. */
+export interface AutomationStandingPage {
+  readonly pageId: string | null;
+  readonly title: string | null;
+}
+
+/** The title of a Page known only by its identity, such as one an Agent proposed. */
+function useStandingPageTitle({ pageId, title }: AutomationStandingPage): string | null {
+  const known = title?.trim() || null;
+  const path = useLibraryPath(
+    { kind: "page", pageId: pageId ?? "" },
+    pageId !== null && known === null,
+  );
+  if (known) return known;
+  const node = path.data?.nodes.find(
+    (candidate) => candidate.kind === "page" && candidate.pageId === pageId,
+  );
+  return node?.title.trim() || null;
+}
+
+/** A Page every run follows or keeps up to date, chosen from the Library's Pages. */
+export function AutomationPageField({
+  label,
+  page,
   disabled,
   onChange,
 }: {
-  pageId: string | null;
-  /** The chosen Page's title; null when only its identity is known. */
-  title: string | null;
+  label: string;
+  page: AutomationStandingPage;
   disabled: boolean;
-  onChange: (runbook: { readonly pageId: string | null; readonly title: string | null }) => void;
+  onChange: (page: AutomationStandingPage) => void;
 }) {
   const intl = useIntl();
   const [query, setQuery] = useState("");
@@ -457,6 +476,10 @@ export function AutomationRunbookField({
     kinds: ["page"],
     lifecycle: "active",
     limit: 20,
+  });
+  const none = intl.formatMessage({
+    id: "automations.automationFields.none",
+    defaultMessage: "None",
   });
   const pageOptions: NodexOptionPickerOption[] = (catalog.data?.items ?? []).flatMap((entry) =>
     entry.target.kind === "page"
@@ -475,35 +498,21 @@ export function AutomationRunbookField({
       : [],
   );
   const shownTitle =
-    title?.trim() ||
+    useStandingPageTitle(page) ??
     intl.formatMessage({
       id: "automations.automationFields.chosenPage",
       defaultMessage: "Chosen Page",
     });
-  if (pageId !== null && !pageOptions.some((option) => option.value === pageId)) {
-    pageOptions.unshift({ value: pageId, label: shownTitle });
+  if (page.pageId !== null && !pageOptions.some((option) => option.value === page.pageId)) {
+    pageOptions.unshift({ value: page.pageId, label: shownTitle });
   }
   return (
-    <AutomationFieldRow
-      label={intl.formatMessage({
-        id: "automations.automationFields.runbook",
-        defaultMessage: "Runbook",
-      })}
-    >
+    <AutomationFieldRow label={label}>
       <NodexOptionPicker
-        value={pageId ?? NO_RUNBOOK}
-        options={[
-          {
-            value: NO_RUNBOOK,
-            label: intl.formatMessage({
-              id: "automations.automationFields.none",
-              defaultMessage: "None",
-            }),
-          },
-          ...pageOptions,
-        ]}
+        value={page.pageId ?? NO_PAGE}
+        options={[{ value: NO_PAGE, label: none }, ...pageOptions]}
         onValueChange={(value) => {
-          if (value === NO_RUNBOOK) {
+          if (value === NO_PAGE) {
             onChange({ pageId: null, title: null });
             return;
           }
@@ -513,10 +522,7 @@ export function AutomationRunbookField({
             title: typeof option?.label === "string" ? option.label : null,
           });
         }}
-        title={intl.formatMessage({
-          id: "automations.automationFields.runbook",
-          defaultMessage: "Runbook",
-        })}
+        title={label}
         align="end"
         side="bottom"
         contentWidth="workspace"
@@ -524,23 +530,18 @@ export function AutomationRunbookField({
         search="filter"
         filterOptions={false}
         onSearchChange={setQuery}
-        searchPlaceholder="Search pages"
-        searchAriaLabel="Search pages"
+        searchPlaceholder={intl.formatMessage({
+          id: "automations.automationFields.searchPages",
+          defaultMessage: "Search pages",
+        })}
+        searchAriaLabel={intl.formatMessage({
+          id: "automations.automationFields.searchPages",
+          defaultMessage: "Search pages",
+        })}
         disabled={disabled}
         triggerButton={
-          <AutomationFieldTrigger
-            ariaLabel={intl.formatMessage({
-              id: "automations.automationFields.runbook",
-              defaultMessage: "Runbook",
-            })}
-            disabled={disabled}
-          >
-            {pageId === null
-              ? intl.formatMessage({
-                  id: "automations.automationFields.none",
-                  defaultMessage: "None",
-                })
-              : shownTitle}
+          <AutomationFieldTrigger ariaLabel={label} disabled={disabled}>
+            {page.pageId === null ? none : shownTitle}
           </AutomationFieldTrigger>
         }
       />

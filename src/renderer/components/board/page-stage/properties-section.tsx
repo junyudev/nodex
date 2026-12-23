@@ -54,7 +54,6 @@ import type { PageStageController } from "./use-page-stage-controller";
 import type { PageStageRelatedChat } from "./types";
 import { PageFilesRow } from "./page-files-row";
 import { usePageFilesDialog } from "./page-files-dialog";
-import { PageAutomationsRow } from "./automations-row";
 import { PageStatusTurn } from "./status-turn";
 import { PageWorkspaceRow } from "./page-workspace-row";
 import { PageAssigneeRow, PageOwnerRow } from "./assignee-row";
@@ -818,7 +817,6 @@ export function PageStagePropertiesSection({ controller }: PageStagePropertiesSe
       ) : null}
       {rows.filter((row) => isShown(row.key)).map(propertyRow)}
       <PageWorkspaceRow pageId={pageId} />
-      <PageAutomationsRow pageId={pageId} />
 
       <PageOwnerRow
         pageWork={page.pageWork}

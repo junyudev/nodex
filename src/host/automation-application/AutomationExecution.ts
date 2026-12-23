@@ -286,7 +286,7 @@ export const live: Layer.Layer<
         const heartbeat = messageId.startsWith("automation:heartbeat:");
         const report = heartbeat
           ? null
-          : yield* readAutomationReport(core, run.pageId, sessionId, outcome.startedAt);
+          : yield* readAutomationReport(core, run, sessionId, outcome.startedAt);
         const item =
           report === null && outcome.finalAssistantItemId
             ? yield* application.item({ sessionId, itemId: outcome.finalAssistantItemId })
@@ -451,7 +451,7 @@ export const live: Layer.Layer<
         return yield* holdingChat(
           sessionId,
           Effect.gen(function* () {
-            const { selected, agentSelection, runbook, target, params } = yield* prepared;
+            const { selected, agentSelection, pages, target, params } = yield* prepared;
             if (!target) return yield* fail("chat_unavailable");
             // The clock or the script alone sets a heartbeat's cadence. Launch waits only for
             // the chat to be free; only a person's admission bypasses its foreground requirement.
@@ -498,7 +498,7 @@ export const live: Layer.Layer<
                         definition,
                         context.now,
                         instructions,
-                        runbook,
+                        pages,
                         context.scriptRecords,
                       ),
                       modelSelection: selected,
@@ -542,7 +542,7 @@ export const live: Layer.Layer<
               context.deadlineMs,
             );
           }
-          const { selected, agentSelection, runbook, params } = yield* prepared;
+          const { selected, agentSelection, pages, params } = yield* prepared;
           if (
             !(yield* automation.runs.begin({
               runId,
@@ -584,7 +584,7 @@ export const live: Layer.Layer<
                 text: buildAutomationRunPrompt(
                   definition,
                   instructions,
-                  runbook,
+                  pages,
                   context.scriptRecords,
                 ),
               },

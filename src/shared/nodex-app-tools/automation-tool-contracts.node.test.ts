@@ -23,6 +23,7 @@ describe("automation projection", () => {
     notificationPolicy: "when_reported",
     mode: "run",
     runbookPageId: "runbook-page",
+    maintainedPageId: "brief-page",
   } as const;
   function nativeResult(value: Record<string, unknown>): McpItem["result"] {
     const result = z
@@ -127,6 +128,7 @@ describe("automation projection", () => {
               trigger: { kind: "clock", rrule: "FREQ=WEEKLY", timezone: "UTC", nextRunAt: null },
               mode: "ask_first",
               runbookPageId: "runbook-page",
+              maintainedPageId: "brief-page",
             },
           }),
         }),
@@ -138,6 +140,7 @@ describe("automation projection", () => {
           trigger: { kind: "clock", rrule: "FREQ=WEEKLY", timezone: "UTC", nextRunAt: null },
           mode: "ask_first",
           runbookPageId: "runbook-page",
+          maintainedPageId: "brief-page",
         },
       });
       expect(projected?.proposal).toBeUndefined();

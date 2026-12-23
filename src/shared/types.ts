@@ -2337,6 +2337,10 @@ export interface Automation {
   runbookPageId: string | null;
   /** The runbook Page's current title; null without a runbook or when the Page is gone. */
   runbookTitle: string | null;
+  /** The Page each run brings up to date in place, instead of starting a work Page of its own. */
+  maintainedPageId: string | null;
+  /** The maintained Page's current title; null without one or when the Page is gone. */
+  maintainedPageTitle: string | null;
   heldDecision: AutomationHeldDecision | null;
   name: string;
   prompt: string;
@@ -2511,6 +2515,7 @@ export interface AutomationCreateInput {
   ownerMemberId?: string;
   conditionText?: string;
   runbookPageId?: string | null;
+  maintainedPageId?: string | null;
   name: string;
   prompt?: string | null;
   model?: string | null;
@@ -3513,6 +3518,7 @@ export interface AutomationUpdateView {
       trigger: AutomationTrigger;
       mode?: AutomationMode;
       runbookPageId?: string | null;
+      maintainedPageId?: string | null;
     } | null;
   } | null;
 }

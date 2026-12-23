@@ -1,4 +1,4 @@
-import { FormattedMessage, useIntl } from "@/lib/i18n";
+import { FormattedMessage, defineMessages, useIntl, type IntlShape } from "@/lib/i18n";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
@@ -31,7 +31,8 @@ import {
 } from "@/components/workbench/workbench-automation-templates";
 import type { AutomationChatOption } from "./automation-fields";
 import { AutomationForm } from "./automation-form";
-import { deriveAutomationName } from "./automation-model";
+import { deriveAutomationName, formatStandingPages } from "./automation-model";
+import type { PageAutomationRole, PageAutomationTarget } from "./page-automations";
 import { seedWorkbenchAutomationProject } from "@/components/workbench/workbench-automation-project-options";
 import type { Automations } from "./use-automations";
 
@@ -39,10 +40,8 @@ export type AutomationDialogRequest =
   | {
       readonly kind: "create";
       readonly template: WorkbenchAutomationTemplate | null;
-      /** A Page the new task follows as its runbook, and its title when it was chosen. */
-      readonly runbook?: { readonly pageId: string; readonly title: string | null } | null;
-      /** The Project the new task starts in. */
-      readonly projectId?: string | null;
+      /** The Page the new task was started from, and what it is to that task. */
+      readonly page?: (PageAutomationTarget & { readonly role: PageAutomationRole }) | null;
     }
   | {
       readonly kind: "edit";
@@ -51,10 +50,19 @@ export type AutomationDialogRequest =
       readonly field?: "model" | null;
     };
 
-/** A task created from a Page starts by following it; its instructions can add to that. */
-const RUNBOOK_INSTRUCTIONS = "Follow the runbook.";
+/** A task created from a Page can be saved as it opens; its instructions can add to these. */
+const PAGE_INSTRUCTIONS = defineMessages({
+  maintained: {
+    id: "automations.automationDialog.maintainedInstructions",
+    defaultMessage: "Refresh this Page: update what has gone stale and leave the rest as it is.",
+  },
+  runbook: {
+    id: "automations.automationDialog.runbookInstructions",
+    defaultMessage: "Follow the runbook.",
+  },
+});
 
-interface AutomationDialogProps {
+export interface AutomationDialogProps {
   readonly request: AutomationDialogRequest | null;
   readonly tasks: Automations;
   readonly projects: readonly Project[];
@@ -77,33 +85,54 @@ const SECONDARY_PILL_CLASS = cn(
 function initialDraft(
   request: AutomationDialogRequest,
   projects: readonly Project[],
+  intl: IntlShape,
 ): WorkbenchAutomationDraft {
   if (request.kind === "edit") return createWorkbenchAutomationDraft({ automation: request.task });
   const template = request.template
     ? createWorkbenchAutomationDraftFromTemplate(request.template)
     : createWorkbenchAutomationDraft();
+  const { page } = request;
+  if (!page) return template;
   const project = seedWorkbenchAutomationProject(
-    projects.find((candidate) => candidate.id === request.projectId),
+    projects.find((candidate) => candidate.id === page.projectId),
   );
-  const draft = project ? { ...template, ...project } : template;
-  return request.runbook
-    ? {
-        ...draft,
-        runbookPageId: request.runbook.pageId,
-        runbookTitle: request.runbook.title,
-        prompt: draft.prompt || RUNBOOK_INSTRUCTIONS,
-      }
-    : draft;
+  return {
+    ...template,
+    ...project,
+    ...(page.role === "maintained"
+      ? { maintainedPageId: page.pageId, maintainedPageTitle: page.title }
+      : { runbookPageId: page.pageId, runbookTitle: page.title }),
+    prompt: template.prompt || intl.formatMessage(PAGE_INSTRUCTIONS[page.role]),
+  };
 }
 
-/** A new task without a name is named after its runbook when it has one, else its instructions. */
+/**
+ * A new task without a name is named after its runbook when it has one, or the Page it keeps up
+ * to date while its instructions say no more than that, else after its instructions.
+ */
 function draftToSave(
   request: AutomationDialogRequest,
   draft: WorkbenchAutomationDraft,
+  intl: IntlShape,
 ): WorkbenchAutomationDraft {
   if (request.kind === "edit" || draft.name.trim()) return draft;
   const runbookTitle = draft.runbookPageId ? draft.runbookTitle?.trim() : null;
-  return { ...draft, name: runbookTitle || deriveAutomationName(draft.prompt) };
+  if (runbookTitle) return { ...draft, name: runbookTitle };
+  const maintainedTitle = draft.maintainedPageId ? draft.maintainedPageTitle?.trim() : null;
+  const onlyMaintains = draft.prompt.trim() === intl.formatMessage(PAGE_INSTRUCTIONS.maintained);
+  return {
+    ...draft,
+    name:
+      maintainedTitle && onlyMaintains
+        ? intl.formatMessage(
+            {
+              id: "automations.automationDialog.maintainedName",
+              defaultMessage: "Keep {title} up to date",
+            },
+            { title: maintainedTitle },
+          )
+        : deriveAutomationName(draft.prompt),
+  };
 }
 
 function AutomationEditor({
@@ -127,7 +156,7 @@ function AutomationEditor({
 }) {
   const intl = useIntl();
   const localMember = useLocalMember();
-  const [baseline] = useState(() => initialDraft(request, projects));
+  const [baseline] = useState(() => initialDraft(request, projects, intl));
   const [draft, setDraft] = useState(baseline);
   const [saving, setSaving] = useState(false);
   const editedTask = request.kind === "edit" ? request.task : null;
@@ -135,7 +164,7 @@ function AutomationEditor({
     ? (tasks.tasks.find((task) => task.id === editedTask.id) ?? editedTask)
     : null;
   const readOnly = liveTask?.mode === "run" && liveTask.ownerMemberId !== localMember.data?.id;
-  const submitted = draftToSave(request, draft);
+  const submitted = draftToSave(request, draft, intl);
   const validation = validateWorkbenchAutomationDraft(submitted);
   const dirty = editedTask
     ? isWorkbenchAutomationDraftDirty({ draft, existing: editedTask })
@@ -184,6 +213,7 @@ function AutomationEditor({
   };
 
   const paused = liveTask?.status === "PAUSED";
+  const about = formatStandingPages(draft, intl).join(" · ");
   return (
     <form
       className="flex max-h-[min(85dvh,52rem)] min-h-0 flex-col gap-5 p-5"
@@ -192,17 +222,22 @@ function AutomationEditor({
         void submit();
       }}
     >
-      <NodexDialogTitle className="shrink-0 pe-8 !text-lg !leading-[26px] !font-[590] !tracking-normal">
-        {request.kind === "edit"
-          ? intl.formatMessage({
-              id: "automations.automationDialog.editAutomation",
-              defaultMessage: "Edit automation",
-            })
-          : intl.formatMessage({
-              id: "automations.automationDialog.newAutomation",
-              defaultMessage: "New automation",
-            })}
-      </NodexDialogTitle>
+      <div className="shrink-0 pe-8">
+        <NodexDialogTitle className="!text-lg !leading-[26px] !font-[590] !tracking-normal">
+          {request.kind === "edit"
+            ? intl.formatMessage({
+                id: "automations.automationDialog.editAutomation",
+                defaultMessage: "Edit automation",
+              })
+            : intl.formatMessage({
+                id: "automations.automationDialog.newAutomation",
+                defaultMessage: "New automation",
+              })}
+        </NodexDialogTitle>
+        {about ? (
+          <NodexDialogDescription className="truncate">{about}</NodexDialogDescription>
+        ) : null}
+      </div>
       <div className="hide-scrollbar -mx-1 min-h-0 flex-auto overflow-y-auto px-1">
         <AutomationForm
           showName={request.kind === "edit"}
@@ -215,8 +250,6 @@ function AutomationEditor({
           readOnly={readOnly}
           nameInputRef={nameInputRef}
           instructionsRef={instructionsRef}
-          // A task started from a Page shows the runbook it follows, with its Project and Agent.
-          advancedInitiallyOpen={request.kind === "create" && Boolean(request.runbook)}
           focusField={request.kind === "edit" ? (request.field ?? null) : null}
           onSubmit={() => void submit()}
           onOpenLocalEnvironmentsSettings={onOpenLocalEnvironmentsSettings}
@@ -323,8 +356,8 @@ function DiscardChangesDialog({
 }
 
 /**
- * Creates or edits an automation over the Automations page. Closing with unsaved changes asks
- * before discarding them.
+ * Creates or edits an automation over the surface it was asked for on. Closing with unsaved
+ * changes asks before discarding them.
  */
 export function AutomationDialog({ request, onClose, ...editorProps }: AutomationDialogProps) {
   const [dirty, setDirty] = useState(false);
@@ -336,7 +369,7 @@ export function AutomationDialog({ request, onClose, ...editorProps }: Automatio
       ? null
       : request.kind === "edit"
         ? `edit:${request.task.id}`
-        : `create:${request.template?.id ?? ""}`;
+        : `create:${request.template?.id ?? ""}:${request.page?.role ?? ""}:${request.page?.pageId ?? ""}`;
   const requestClose = () => {
     if (dirty) {
       setConfirmingDiscard(true);

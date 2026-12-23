@@ -22,9 +22,19 @@ pub(crate) fn normalize(failure: &AutomationFailure) -> Result<AutomationFailure
         Unknown => failure.stage,
         WorkspaceFailed => Preparation,
         TurnFailed | UsageLimited | NeedsInput | TimedOut | Interrupted => Running,
-        ModelOff | ModelUnavailable | AgentUnavailable | NoFolder | FolderMissing
-        | ProjectUnavailable | RunbookMissing | ChatUnavailable | ChatAgentMismatch
-        | OwnerUnavailable | AutomationChanged | ScriptFailed => Admission,
+        ModelOff
+        | ModelUnavailable
+        | AgentUnavailable
+        | NoFolder
+        | FolderMissing
+        | ProjectUnavailable
+        | RunbookMissing
+        | MaintainedPageMissing
+        | ChatUnavailable
+        | ChatAgentMismatch
+        | OwnerUnavailable
+        | AutomationChanged
+        | ScriptFailed => Admission,
     };
     if stage != failure.stage
         || failure.params.iter().any(|(key, value)| {
@@ -68,6 +78,7 @@ pub(crate) fn reason(failure: &AutomationFailure) -> String {
             param("project", "")
         ),
         RunbookMissing => "Its runbook was deleted".into(),
+        MaintainedPageMissing => "The Page it keeps up to date was deleted".into(),
         ChatUnavailable => "The chat it continues is archived or deleted".into(),
         ChatAgentMismatch => format!("A heartbeat runs on its chat’s Agent, {agent}"),
         OwnerUnavailable => "Its Owner is no longer in this Space".into(),

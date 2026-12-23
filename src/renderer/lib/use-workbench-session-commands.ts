@@ -93,11 +93,14 @@ import type {
 import type { CodexBackgroundTerminalProcessRow } from "./codex-background-terminal-processes";
 import { buildPagePromptContext, loadPagePromptContext } from "./page-prompt-context";
 import { usePageChatSender } from "./use-page-chat-sender";
+import { toastFailure } from "./failure-toast";
+import { libraryContentRoute } from "../../shared/content-routing-context";
 import {
   type OpenPageInChatInput,
   type OpenPageInNewChatInput,
   type SendPageToChatInput,
   type ShowPagesInChatInput,
+  type StartPageChatInput,
 } from "./page-chat-actions";
 import { handOffPageChat } from "./page-chat-runtime";
 import { relatePageChat } from "./page-chat-cache";
@@ -842,6 +845,32 @@ export function useWorkbenchSessionCommands({
       });
     },
     [pageChatSender],
+  );
+
+  /** Starts a chat about a Page and goes to it, with the Page beside it to follow what it proposes. */
+  const startPageChat = useCallback(
+    async (input: StartPageChatInput): Promise<void> => {
+      const { pageId, projectId, titleSnapshot } = input;
+      try {
+        const { sessionId } = await pageChatSender.startChat({
+          pageId,
+          routingContext: libraryContentRoute,
+          projectId,
+          promptInput: { text: input.prompt },
+          startsWork: false,
+        });
+        await openPageInChat({ sessionId, page: { pageId, titleSnapshot } });
+      } catch (error) {
+        toastFailure(
+          getIntl().formatMessage({
+            id: "lib.useWorkbenchSessionCommands.toast.chatNotStarted",
+            defaultMessage: "Couldn’t start the chat",
+          }),
+          error,
+        );
+      }
+    },
+    [openPageInChat, pageChatSender],
   );
 
   /** The New chat press still landing, which a second press can turn into choosing a Project. */
@@ -1961,6 +1990,7 @@ export function useWorkbenchSessionCommands({
     openPageInChat,
     showPagesInChat,
     sendPageToChat,
+    startPageChat,
     startNewChatInProject,
     pressNewChat,
     chooseNewChatProject,

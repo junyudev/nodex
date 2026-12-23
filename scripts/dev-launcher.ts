@@ -47,6 +47,7 @@ import type { IsolatedRunFailure } from "./isolated-run/IsolatedRun";
 import { getScenario } from "./scenarios/registry";
 import { INBOX_TRIAGE_SCENARIO_ID } from "./scenarios/scenarios/inbox-triage";
 import { materializeDevelopmentSeed } from "./scenarios/harness/development-seed";
+import { AUTOMATIONS_RUN_HISTORY_SCENARIO_ID } from "./scenarios/scenarios/automations-run-history";
 import { RELEASE_CAPTURE_SCENARIO_ID } from "./scenarios/scenarios/nodex-coordination";
 import { CLAUDE_WORKFLOW_SCENARIO_ID } from "./scenarios/scenarios/agent-claude-workflow-run";
 import { CROSS_PROVIDER_SCENARIO_ID } from "./scenarios/scenarios/agent-cross-provider-delegation";
@@ -350,6 +351,7 @@ export const createDevLaunchPlan = (input: {
     scenarioId === FLEET_SCENARIO_ID ||
     scenarioId === CROSS_PROVIDER_SCENARIO_ID ||
     scenarioId === CLAUDE_WORKFLOW_SCENARIO_ID ||
+    scenarioId === AUTOMATIONS_RUN_HISTORY_SCENARIO_ID ||
     scenarioId === RELEASE_CAPTURE_SCENARIO_ID;
   const environment: NodeJS.ProcessEnv = {
     ...electronApplicationEnvironment(withoutAgentShell(input.environment)),

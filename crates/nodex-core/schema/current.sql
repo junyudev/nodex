@@ -5378,6 +5378,7 @@ CREATE TABLE automations (
   script_command TEXT CHECK (script_command IS NULL OR length(trim(script_command)) BETWEEN 1 AND 8192),
   script_interval_ms INTEGER CHECK (script_interval_ms IS NULL OR script_interval_ms BETWEEN 30000 AND 86400000),
   script_working_directory TEXT CHECK (script_working_directory IS NULL OR length(script_working_directory) BETWEEN 1 AND 16384),
+  maintained_page_id TEXT,
   CHECK (
     (trigger_kind = 'clock' AND rrule IS NOT NULL AND timezone IS NOT NULL
       AND jitter_salt IS NOT NULL AND event_filter_json IS NULL AND script_command IS NULL)
@@ -5433,6 +5434,7 @@ CREATE TABLE automation_execution_runs (
   run_revision INTEGER NOT NULL DEFAULT 1 CHECK (run_revision >= 1),
   admission_hash TEXT NOT NULL CHECK (length(admission_hash) = 64 AND admission_hash NOT GLOB '*[^0-9a-f]*'),
   dispatch_id TEXT,
+  maintained_page_id TEXT REFERENCES pages(block_id) ON DELETE SET NULL,
   CHECK (length(run_id) BETWEEN 1 AND 512 AND run_id = trim(run_id)),
   CHECK (session_id IS NULL OR (length(session_id) BETWEEN 1 AND 512 AND session_id = trim(session_id))),
   CHECK (state <> 'quiet' OR read_at IS NOT NULL),
@@ -6410,4 +6412,4 @@ BEGIN
   INSERT INTO page_turn_dirty SELECT page_id FROM page_active_chats WHERE session_id = OLD.session_id ON CONFLICT DO NOTHING;
 END;
 
-PRAGMA user_version=238;
+PRAGMA user_version=239;

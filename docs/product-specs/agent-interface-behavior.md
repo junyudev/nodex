@@ -179,9 +179,10 @@ target lifecycle are checked again on every retry. See
 An Agent's direct writes carry the authority of the Member it acts for; its instructions
 default new Automations to Ask first and choose Run only when the person asked for unattended
 runs. `suggested_create` and `suggested_update` produce editable review proposals for a change
-only another Member may make. They do not save an Automation until its Owner submits the editor. Suggested updates retain the
+only another Member may make, or one the person asked to review first. They do not save an Automation until its Owner submits the editor. Suggested updates retain the
 observed definition revision, so a concurrent edit cannot be silently overwritten.
-Omitted notification policy preserves the saved preference; explicit null clears it.
+Omitted notification policy preserves the saved preference; explicit null clears it. An update that
+omits `runbookPageId` or `maintainedPageId` keeps that Page, and null clears it.
 
 `read_session_terminal` reads bounded output belonging to the calling Session or
 Thread, including retained exited terminals. Multiple terminals return candidates

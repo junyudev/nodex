@@ -25,6 +25,7 @@ fn same_execution_context(a: &Automation, b: &Automation) -> bool {
         && a.execution_environment == b.execution_environment
         && a.local_environment_config_path == b.local_environment_config_path
         && a.runbook_page_id == b.runbook_page_id
+        && a.maintained_page_id == b.maintained_page_id
         && a.service_tier == b.service_tier
 }
 fn effective_mode(automations: &[&Automation], conflicting: bool) -> AutomationMode {
@@ -299,13 +300,18 @@ fn start(
     )?;
     let automation: Automation =
         serde_json::from_str(&frozen).map_err(|_| invalid("Invalid frozen Automation"))?;
-    let brief = match &automation.runbook_page_id {
-        Some(id) => format!(
-            "{}\n\nRead and follow the runbook Page {id}. You may update it with durable findings.",
-            action.body
-        ),
-        None => action.body.clone(),
-    };
+    let mut brief = action.body.clone();
+    if let Some(id) = &automation.runbook_page_id {
+        brief.push_str(&format!(
+            "\n\nRead and follow the runbook Page {id}. You may update it with durable findings."
+        ));
+    }
+    if let Some(id) = &automation.maintained_page_id {
+        brief.push_str(&format!(
+            "\n\nThis work also keeps the Page {id} up to date. Read it first, then edit it in place: \
+             correct or replace what is no longer true and leave what people wrote."
+        ));
+    }
     let mut effects = super::super::page_work::prepare_start(
         c,
         context,
@@ -326,10 +332,13 @@ fn start(
         "run",
         &json!([automation.automation_id, dispatch, 0]),
     );
-    c.execute("INSERT INTO automation_execution_runs(run_id,automation_id,dispatch_id,page_id,session_id,message_id,agent_selection_json,notification_policy,source_cwd,state,created_at,updated_at,admission_hash)
-      SELECT ?1,?2,?3,page_id,session_id,message_id,selection_json,?4,?5,'starting',CAST(unixepoch(created_at,'subsec')*1000 AS INTEGER),CAST(unixepoch(created_at,'subsec')*1000 AS INTEGER),?6 FROM page_work_launches WHERE launch_id=?7",
-      params![execution_id,automation.automation_id,dispatch,automation.notification_policy.as_str(),automation.cwds.first(),crate::document::sha256(launch.as_bytes()),launch])?;
-    if let Some(id) = automation.runbook_page_id {
+    c.execute("INSERT INTO automation_execution_runs(run_id,automation_id,dispatch_id,page_id,session_id,message_id,agent_selection_json,notification_policy,source_cwd,state,created_at,updated_at,admission_hash,maintained_page_id)
+      SELECT ?1,?2,?3,page_id,session_id,message_id,selection_json,?4,?5,'starting',CAST(unixepoch(created_at,'subsec')*1000 AS INTEGER),CAST(unixepoch(created_at,'subsec')*1000 AS INTEGER),?6,?8 FROM page_work_launches WHERE launch_id=?7",
+      params![execution_id,automation.automation_id,dispatch,automation.notification_policy.as_str(),automation.cwds.first(),crate::document::sha256(launch.as_bytes()),launch,automation.maintained_page_id])?;
+    for id in [automation.runbook_page_id, automation.maintained_page_id]
+        .into_iter()
+        .flatten()
+    {
         super::super::page_chat::validate_initial_page_ids(c, library, std::slice::from_ref(&id))?;
         super::super::page_chat::link_pages(c, &session, std::slice::from_ref(&id), now)?;
         effects.page_ids.push(id);

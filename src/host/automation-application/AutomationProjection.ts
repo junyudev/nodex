@@ -80,6 +80,8 @@ export const projectAutomation = (definition: CoreAutomation): Automation => {
     trigger: projectAutomationTrigger(definition.trigger),
     runbookPageId: definition.runbook_page_id ?? null,
     runbookTitle: definition.runbook_title ?? null,
+    maintainedPageId: definition.maintained_page_id ?? null,
+    maintainedPageTitle: definition.maintained_page_title ?? null,
     heldDecision: definition.held_decision
       ? {
           dispatchId: definition.held_decision.dispatch_id,
@@ -125,6 +127,7 @@ const projectOccurrenceRun = (run: Core.AutomationOccurrenceRun): AutomationOccu
 
 export const projectAutomationRun = (run: CoreAutomationRun) => ({
   ...projectOccurrenceRun(run),
+  maintainedPageId: run.maintained_page_id ?? null,
   agentSelection: run.agent_selection ?? null,
   automationId: run.automation_id,
   sessionTitle: run.session_title ?? null,
@@ -221,6 +224,7 @@ export const toCoreAutomationInput = (input: AutomationCreateInput): CoreAutomat
     condition_text: input.conditionText ?? null,
     trigger: toCoreAutomationTrigger(input.trigger),
     runbook_page_id: input.runbookPageId ?? null,
+    maintained_page_id: input.maintainedPageId ?? null,
     project_id: input.projectId ?? null,
     target_session_id: input.targetSessionId ?? null,
     notification_policy: input.notificationPolicy ?? null,

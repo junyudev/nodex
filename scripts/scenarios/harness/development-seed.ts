@@ -10,6 +10,7 @@ import { waitForCoreRuntimeRemoval } from "../profile/isolated-profile";
 import { materializeScenario } from "../seed/scenario-seed";
 import { materializeSeededSourceFolder } from "../seed/source-folder";
 import { showProjectAsBoard } from "../seed/project-views";
+import { AUTOMATIONS_RUN_HISTORY_SCENARIO_ID } from "../scenarios/automations-run-history";
 import { RELEASE_CAPTURE_SCENARIO_ID } from "../scenarios/nodex-coordination";
 import { CLAUDE_WORKFLOW_SCENARIO_ID } from "../scenarios/agent-claude-workflow-run";
 import { FLEET_SCENARIO_ID } from "../scenarios/agents-fleet";
@@ -93,16 +94,20 @@ export const materializeDevelopmentSeed = async (input: {
       clock: input.runtimeClock,
     });
   }
-  if (input.scenarioId === RELEASE_CAPTURE_SCENARIO_ID) {
+  const isCapture = input.scenarioId === RELEASE_CAPTURE_SCENARIO_ID;
+  if (isCapture || input.scenarioId === AUTOMATIONS_RUN_HISTORY_SCENARIO_ID) {
     const { prepareScenarioCodexAppServerRuntimeSync } =
       await import("../runtime/agent-runtime-fixture");
-    const { seedCoordinationNativeExecution } = await import("../runtime/coordination-native-seed");
     const root = path.join(path.dirname(input.nodexHome), "scripted-agent-runtime");
     prepareScenarioCodexAppServerRuntimeSync(
       root,
       path.resolve("scripts/scenarios/runtime/cross-provider-peer.mjs"),
     );
-    await seedCoordinationNativeExecution(root, manifest);
+    if (isCapture) {
+      const { seedCoordinationNativeExecution } =
+        await import("../runtime/coordination-native-seed");
+      await seedCoordinationNativeExecution(root, manifest);
+    }
   }
   return manifest;
 };

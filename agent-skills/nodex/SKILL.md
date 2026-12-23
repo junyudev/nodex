@@ -92,6 +92,10 @@ review. Preserve scope, Owner, trigger and exact Agent binding in proposals.
 Ask first decision; confirm a waiting decision only when the person asked you to. Reuse
 its idempotency key to retry the same dispatch.
 
+To keep a Page up to date, set `maintained_page_id` to it: each run reads that Page first, edits it
+in place and creates no work Page. Set `runbook_page_id` for a Page of standing instructions to
+follow. Write what a maintaining run should check, which parts it updates and what it leaves alone.
+
 ## Tidy the Inbox on request
 
 Use `inbox_read` or `nodex inbox list` to see the person's messages and Turns.

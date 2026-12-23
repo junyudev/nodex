@@ -37,6 +37,30 @@ export const AUTOMATION_MODE_LABELS: Readonly<Record<AutomationMode, MessageDesc
   run: defineMessage({ id: "automations.automationModel.run", defaultMessage: "Run" }),
 };
 
+/** What a run is about: the Page it keeps up to date and the runbook it follows. */
+export function formatStandingPages(
+  { maintainedPageTitle, runbookTitle }: Pick<Automation, "maintainedPageTitle" | "runbookTitle">,
+  intl: IntlShape,
+): readonly string[] {
+  return [
+    maintainedPageTitle
+      ? intl.formatMessage(
+          {
+            id: "automations.automationModel.maintains",
+            defaultMessage: "Keeps {title} up to date",
+          },
+          { title: maintainedPageTitle },
+        )
+      : null,
+    runbookTitle
+      ? intl.formatMessage(
+          { id: "automations.automationModel.follows", defaultMessage: "Follows {title}" },
+          { title: runbookTitle },
+        )
+      : null,
+  ].filter((text) => text !== null);
+}
+
 /** Which task states the Automations sidebar lists. */
 export interface AutomationStatusFilter {
   readonly active: boolean;
@@ -326,6 +350,10 @@ const CANT_RUN_REASONS = defineMessages({
     defaultMessage: "Project unavailable",
   },
   runbook: { id: "automations.automationModel.cantRunRunbook", defaultMessage: "runbook deleted" },
+  maintainedPage: {
+    id: "automations.automationModel.cantRunMaintainedPage",
+    defaultMessage: "maintained Page deleted",
+  },
   chat: { id: "automations.automationModel.cantRunChat", defaultMessage: "chat unavailable" },
   owner: { id: "automations.automationModel.cantRunOwner", defaultMessage: "owner left" },
   other: { id: "automations.automationModel.cantRunOther", defaultMessage: "needs a fix" },
@@ -346,6 +374,8 @@ function cantRunReason(failure: AutomationFailure): MessageDescriptor {
       return CANT_RUN_REASONS.project;
     case "runbook_missing":
       return CANT_RUN_REASONS.runbook;
+    case "maintained_page_missing":
+      return CANT_RUN_REASONS.maintainedPage;
     case "chat_unavailable":
     case "chat_agent_mismatch":
       return CANT_RUN_REASONS.chat;

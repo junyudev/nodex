@@ -6275,6 +6275,7 @@ mod scheduled {
             notification_policy: None,
             mode: Some(AutomationMode::AskFirst),
             runbook_page_id: None,
+            maintained_page_id: None,
             name: "Daily report".into(),
             prompt: Some("Prepare the report".into()),
             model: None,
@@ -8015,6 +8016,194 @@ mod scheduled {
         }
     }
 
+    /// Moves a Page into the Database that holds `sibling`, where it gets a Status.
+    fn place_beside(workspace: &TestWorkspace, page_id: &str, sibling: &str) {
+        crate::database::DatabaseModule::new("profile-1", "library-1", &workspace.kernel)
+            .apply(
+                &host(),
+                ModuleApplyRequest {
+                    contract_version: DATABASE_CONTRACT_VERSION,
+                    operation_id: format!("place-{page_id}"),
+                    store_epoch: StoreEpoch("epoch-1".into()),
+                    intent: vec![DatabaseIntent::TransferPage {
+                        page_id: page_id.into(),
+                        expected_parent_revision: 1,
+                        expected_active_membership_revision: 0,
+                        target:
+                            nodex_core_contracts::database::DatabaseTransferTarget::DataSource {
+                                data_source_id: page_parent(workspace, sibling),
+                            },
+                    }],
+                },
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn a_run_that_maintains_a_page_reports_there_without_a_work_page_or_a_status_change() {
+        let workspace = seeded_workspace();
+        send(
+            &workspace.module,
+            "sibling",
+            "Gives the maintained Page a Status",
+        );
+        for page in ["page:brief", "page:runbook"] {
+            super::super::test_support::create_library_page(&workspace, page, PROJECT);
+        }
+        place_beside(&workspace, "page:brief", "page:sibling");
+        let status = status_of(&workspace, "page:brief");
+        assert!(status.is_some());
+        let mut input = task_input();
+        input.mode = Some(AutomationMode::Run);
+        input.model = Some("model:chosen".into());
+        input.runbook_page_id = Some("page:runbook".into());
+        input.maintained_page_id = Some("page:brief".into());
+        let created = automation(
+            &workspace,
+            "create",
+            AutomationIntent::CreateAutomation {
+                automation_id: "task".into(),
+                automation: input.clone(),
+            },
+        );
+        let definition = &created.committed.value.automations[0];
+        assert_eq!(
+            definition.maintained_page_title.as_deref(),
+            Some("page:brief")
+        );
+        automation(
+            &workspace,
+            "run-now",
+            AutomationIntent::DispatchNow {
+                automation_id: "task".into(),
+            },
+        );
+        let lease = claim(&workspace, "claim-execution");
+        // The Page a run maintains was frozen with its decision.
+        input.maintained_page_id = None;
+        automation(
+            &workspace,
+            "edit",
+            AutomationIntent::UpdateAutomation {
+                automation_id: "task".into(),
+                expected_revision: created.committed.value.automations[0].automation_revision,
+                status: AutomationStatus::Active,
+                automation: input.clone(),
+            },
+        );
+        let pages = count(&workspace, "SELECT count(*) FROM pages");
+        let begun = automation(
+            &workspace,
+            "begin",
+            AutomationIntent::BeginRun {
+                agent_selection: None,
+                message_id: None,
+                notification_policy: Default::default(),
+                run_id: "run:task".into(),
+                automation_id: "task".into(),
+                dispatch_id: Some(lease.dispatch_id),
+                session_id: None,
+                session_title: None,
+                source_cwd: None,
+            },
+        );
+        let run = &begun.committed.value.runs[0];
+        assert_eq!(run.page_id, None);
+        assert_eq!(run.maintained_page_id.as_deref(), Some("page:brief"));
+        assert_eq!(count(&workspace, "SELECT count(*) FROM pages"), pages);
+        create_session_thread(
+            &workspace.module,
+            "execution",
+            "session:task",
+            "thread:task",
+            None,
+            1,
+        );
+        automation(
+            &workspace,
+            "bind",
+            AutomationIntent::BindRunSession {
+                run_id: "run:task".into(),
+                session_id: "session:task".into(),
+                expected_revision: run.run_revision,
+            },
+        );
+        super::super::test_support::apply(
+            &workspace.module,
+            "admit-report",
+            ProjectWorkspaceIntent::AdmitTurnAuthority {
+                thread_id: "thread:task".into(),
+                turn_id: "turn:report".into(),
+                root_thread_id: "thread:task".into(),
+                actor_project_id: None,
+            },
+        );
+        // It names no Page: the chat also links the runbook, and only the maintained Page is its own.
+        apply_host(
+            &workspace.module,
+            "report",
+            ProjectWorkspaceIntent::AgentCommand {
+                provenance: Box::new(AgentTurnProvenance {
+                    profile_id: "profile-1".into(),
+                    authority: ProjectWorkspaceTurnAuthority {
+                        thread_id: "thread:task".into(),
+                        turn_id: "turn:report".into(),
+                        root_thread_id: "thread:task".into(),
+                        actor_project_id: None,
+                        library_id: "library-1".into(),
+                        store_epoch: "epoch-1".into(),
+                        runtime: None,
+                    },
+                }),
+                intent: Box::new(ProjectWorkspaceIntent::ReportPageWork {
+                    page_id: None,
+                    outcome: nodex_core_contracts::workspace::WorkReportOutcome::Ready,
+                    summary: "Two releases slipped".into(),
+                }),
+            },
+        );
+        assert_eq!(
+            count(
+                &workspace,
+                "SELECT count(*) FROM project_session_pages WHERE session_id='session:task'
+                   AND page_id='page:brief' AND report_summary='Two releases slipped'"
+            ),
+            1
+        );
+        assert_eq!(status_of(&workspace, "page:brief"), status);
+        assert_eq!(
+            count(&workspace, "SELECT count(*) FROM page_active_chats"),
+            0
+        );
+
+        // Losing the Page later leaves the Automation editable; choosing a missing one does not.
+        input.maintained_page_id = Some("page:brief".into());
+        let restored = automation(
+            &workspace,
+            "restore",
+            AutomationIntent::UpdateAutomation {
+                automation_id: "task".into(),
+                expected_revision: 2,
+                status: AutomationStatus::Active,
+                automation: input,
+            },
+        );
+        change_message_lifecycle(&workspace, "page:brief", "delete");
+        let paused = automation(
+            &workspace,
+            "pause",
+            AutomationIntent::SetAutomationStatus {
+                automation_id: "task".into(),
+                expected_revision: restored.committed.value.automations[0].automation_revision,
+                status: AutomationStatus::Paused,
+            },
+        );
+        let paused = &paused.committed.value.automations[0];
+        assert_eq!(paused.status, AutomationStatus::Paused);
+        assert_eq!(paused.maintained_page_id.as_deref(), Some("page:brief"));
+        assert_eq!(paused.maintained_page_title, None);
+    }
+
     #[test]
     fn run_session_links_the_message_and_runbook_and_attributes_reports_to_the_task() {
         let workspace = seeded_workspace();
@@ -8022,26 +8211,7 @@ mod scheduled {
         let mut input = task_input();
         input.runbook_page_id = Some("page:runbook".into());
         setup(&workspace, input);
-        let source = page_parent(&workspace, "page:firing");
-        crate::database::DatabaseModule::new("profile-1", "library-1", &workspace.kernel)
-            .apply(
-                &host(),
-                ModuleApplyRequest {
-                    contract_version: DATABASE_CONTRACT_VERSION,
-                    operation_id: "place-runbook".into(),
-                    store_epoch: StoreEpoch("epoch-1".into()),
-                    intent: vec![DatabaseIntent::TransferPage {
-                        page_id: "page:runbook".into(),
-                        expected_parent_revision: 1,
-                        expected_active_membership_revision: 0,
-                        target:
-                            nodex_core_contracts::database::DatabaseTransferTarget::DataSource {
-                                data_source_id: source,
-                            },
-                    }],
-                },
-            )
-            .unwrap();
+        place_beside(&workspace, "page:runbook", "page:firing");
         let runbook_status = status_of(&workspace, "page:runbook");
         assert_eq!(runbook_status.as_deref(), Some("triage"));
 

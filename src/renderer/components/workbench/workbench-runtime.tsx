@@ -202,6 +202,8 @@ import {
   AutomationsNavigationProvider,
   type AutomationsNavigation,
 } from "@/features/automations/automations-navigation";
+import { buildPageAutomationSuggestionPrompt } from "@/features/automations/page-automations";
+import type { PageAutomationRequest } from "@/features/automations/page-automation-dialog";
 import { useAttentionViewTip } from "@/features/tips/attention-view-tip";
 import { TipsNavigationProvider, type TipsNavigation } from "@/features/tips/tips-navigation";
 import type {
@@ -584,6 +586,10 @@ import type { CodexBackgroundTerminalProcessThreadRef } from "@/lib/codex-backgr
 import { primaryCanvasBlockId } from "../../../shared/block-documents";
 import { followWorkingChats } from "../../features/local-conversation/working-conversations";
 import { findKnownChat } from "../../lib/known-chat";
+
+const PageAutomationDialog = lazy(async () => ({
+  default: (await import("@/features/automations/page-automation-dialog")).PageAutomationDialog,
+}));
 
 /** The Inbox composer and its dictation load with the first capture, not with the Workbench. */
 const InboxQuickCapture = lazy(async () => ({
@@ -1821,6 +1827,7 @@ export function WorkbenchRuntime({
     [activeSession, updateComposerOverlay],
   );
   const automations = useAutomations();
+  const [pageAutomation, setPageAutomation] = useState<PageAutomationRequest | null>(null);
   const {
     applySnapshot: applySidebarThreadSnapshot,
     model: sidebarThreadModel,
@@ -3805,15 +3812,14 @@ export function WorkbenchRuntime({
         buildAutomationsPath({ automationId, automationMode: "edit", automationField: field }),
       ),
     openRun: openAutomationRun,
-    scheduleRunbook: ({ pageId, title, projectId }) =>
-      navigateAutomations(
-        buildAutomationsPath({
-          automationMode: "create",
-          runbookPageId: pageId,
-          runbookTitle: title,
-          projectId,
-        }),
-      ),
+    createForPage: (page, role) => setPageAutomation({ ...page, role }),
+    suggestForPage: (page, suggestion) =>
+      void sessionCommands.startPageChat({
+        projectId: page.projectId,
+        pageId: page.pageId,
+        titleSnapshot: page.title,
+        prompt: buildPageAutomationSuggestionPrompt(suggestion, page, intl),
+      }),
   };
   // A tip leads to the Inbox of where the person is, as the Inbox shortcut does.
   const tipsNavigation: TipsNavigation = { openInbox: captureInbox };
@@ -7091,6 +7097,22 @@ export function WorkbenchRuntime({
                         windowSessionId={windowSessionId}
                         onClose={() => setInboxQuickCapture(null)}
                         onOpenInbox={openInboxScope}
+                      />
+                    </Suspense>
+                  ) : null}
+                  {pageAutomation ? (
+                    <Suspense fallback={null}>
+                      <PageAutomationDialog
+                        page={pageAutomation}
+                        tasks={automations}
+                        projects={projects}
+                        chats={automationChatOptions}
+                        onClose={() => setPageAutomation(null)}
+                        onOpenTask={(task) => automationsNavigation.openTask(task.id)}
+                        onOpenLocalEnvironmentsSettings={(input) => {
+                          setPageAutomation(null);
+                          openLocalEnvironmentsSettings(input);
+                        }}
                       />
                     </Suspense>
                   ) : null}

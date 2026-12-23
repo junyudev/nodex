@@ -9394,10 +9394,11 @@ mod tests {
                     operation_id: "agent-copy-automatic".into(),
                     intent: LibraryIntent::DuplicatePage {
                         source_page_id: "page:a".into(),
-                        destination:
+                        destination: Some(
                             nodex_core_contracts::library::LibraryPageWriteDestination::Library {
                                 at: None,
                             },
+                        ),
                     },
                 },
             )

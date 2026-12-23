@@ -1,13 +1,10 @@
 import {
-  runbookInstructions,
   scriptRecordEvidence,
-  type AutomationRunbook,
+  standingPageInstructions,
   type AutomationScriptRecordEvidence,
+  type AutomationStandingPages,
 } from "../shared/automation-heartbeat";
-export {
-  buildAutomationHeartbeatPrompt,
-  type AutomationRunbook,
-} from "../shared/automation-heartbeat";
+export { buildAutomationHeartbeatPrompt } from "../shared/automation-heartbeat";
 import type { Automation } from "../shared/types";
 
 export function buildCodexProjectlessThreadInstructions(input: {
@@ -38,7 +35,7 @@ export function buildCodexProjectlessThreadInstructions(input: {
 export function buildAutomationRunPrompt(
   automation: Pick<Automation, "id" | "name" | "prompt" | "lastRunAt">,
   instructions = automation.prompt,
-  runbook?: AutomationRunbook | null,
+  pages?: AutomationStandingPages,
   records?: readonly AutomationScriptRecordEvidence[],
 ): string {
   const lastRun =
@@ -50,7 +47,7 @@ export function buildAutomationRunPrompt(
     `Last run: ${lastRun}`,
     "",
     instructions,
-    ...runbookInstructions(runbook),
+    ...standingPageInstructions(pages),
     ...scriptRecordEvidence(records),
     "",
     AUTOMATION_REPORT_INSTRUCTIONS,

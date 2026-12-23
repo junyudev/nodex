@@ -560,7 +560,7 @@ fn collections_drop_workflow_and_restore_stages_without_rewriting_manual_order()
             id,
             LibraryIntent::DuplicatePage {
                 source_page_id: page_id.into(),
-                destination: destination(source),
+                destination: Some(destination(source)),
             },
         )
         .unwrap()
@@ -674,7 +674,7 @@ fn collections_drop_workflow_and_restore_stages_without_rewriting_manual_order()
         "collection:copy-stale-prerequisite",
         LibraryIntent::DuplicatePage {
             source_page_id: waiting.page_id.clone(),
-            destination: destination(SOURCE_ID),
+            destination: Some(destination(SOURCE_ID)),
         },
     )
     .unwrap_err();

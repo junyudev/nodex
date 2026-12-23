@@ -228,6 +228,8 @@ it.effect(
         mode: "ask_first",
         runbook_page_id: "runbook",
         runbook_title: "Team runbook",
+        maintained_page_id: "brief",
+        maintained_page_title: "Release brief",
         held_decision: {
           dispatch_id: "dispatch",
           page_id: "inbox-page",
@@ -308,6 +310,8 @@ it.effect(
       });
       assert.equal(claim?.definition.runbookPageId, "runbook");
       assert.equal(claim?.definition.runbookTitle, "Team runbook");
+      assert.equal(claim?.definition.maintainedPageId, "brief");
+      assert.equal(claim?.definition.maintainedPageTitle, "Release brief");
       assert.equal(claim?.definition.heldDecision?.missedCount, 1);
       const updated = yield* application.automations
         .update(
@@ -457,6 +461,7 @@ it.effect("replays complete Definition replacements with the original revision a
             condition_text: null,
             trigger: { ...clockTrigger, timezone: null },
             runbook_page_id: null,
+            maintained_page_id: null,
             name: "Replacement",
             prompt: null,
             model: null,
