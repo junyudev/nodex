@@ -21,6 +21,7 @@ import {
   ArrowUturnLeft20Glyph,
   Link20Glyph,
   Brain16Glyph,
+  SquareOnSquare20Glyph,
 } from "../../src/renderer/components/shared/icons/outline-glyphs";
 import {
   UpArrowIcon,
@@ -32,6 +33,9 @@ import {
   SlashReasoningIcon,
   WorktreeStatusIcon,
   QueuedFollowUpIcon,
+  PageIcon,
+  BoardIcon,
+  PluginsIcon,
 } from "../../src/renderer/components/shared/icons/app-icons";
 import {
   EllipsisIcon,
@@ -54,7 +58,12 @@ import {
   OpenAIIcon,
   OpenCodeIcon,
 } from "../../src/renderer/components/shared/icons/provider-icons";
-import { AppActivityIcon } from "../../src/renderer/components/shared/icons/activity-icons";
+import {
+  AppActivityIcon,
+  PencilActivityIcon,
+  ReadingActivityIcon,
+  SkillIcon,
+} from "../../src/renderer/components/shared/icons/activity-icons";
 import {
   ImportantIcon,
   ImportantFilledIcon,
@@ -90,6 +99,14 @@ export const MOBILE_ICON_COMPONENTS = {
   globe: { Globe20Glyph },
   list: { ListBullet20Glyph },
   tool: { AppActivityIcon },
+  // What an Agent's step did or acted on, as the desktop marks it in a transcript.
+  read: { ReadingActivityIcon },
+  edit: { PencilActivityIcon },
+  skill: { SkillIcon },
+  page: { PageIcon },
+  database: { BoardIcon },
+  plugin: { PluginsIcon },
+  copy: { SquareOnSquare20Glyph },
   // The desktop /model command uses this cube; its composer model trigger is text-only.
   agent: { SlashModelIcon },
   photo: { Photo20Glyph },

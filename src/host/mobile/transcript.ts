@@ -32,7 +32,9 @@ import { makeSessionObservation } from "../../main/agent-runtime/AgentRuntimeSes
 import { makeNativeSessionHistory } from "../../main/app-tools/NativeSessionHistory";
 import type { SessionSourceContent } from "../../main/app-tools/SessionHistoryRead";
 import { DatabaseNotifierRuntime } from "../../main/host-runtime/DatabaseNotifierRuntime";
+import { LibraryModule } from "../../main/library-application/LibraryModule";
 import { ProjectWorkspace } from "../../main/project-application/ProjectWorkspace";
+import { libraryContentRoute } from "../../shared/content-routing-context";
 import { UserPresence } from "../UserPresence";
 import type { makeMobileChatCommands } from "./chat-commands";
 import {
@@ -45,6 +47,7 @@ import {
   type MobileHandlers,
   type PushMobileEvent,
 } from "./rpc";
+import { makeStepNaming, type StepNames } from "./step-names";
 import {
   WINDOW_ITEMS,
   chatItemId,
@@ -92,7 +95,15 @@ const projectQueued = (projection: AgentSnapshot["projection"]) =>
       .map((run) => run.userMessageId),
   );
 
-const nativeItem = (sessionId: string, content: SessionSourceContent): ChatItem => {
+/** The folder a connected conversation works in, which the paths its steps name are read from. */
+const nativeFolder = (row: ProjectSession): string | null =>
+  row.thread?.managedWorktreePath ?? row.thread?.cwd ?? null;
+
+const nativeItem = (
+  sessionId: string,
+  content: SessionSourceContent,
+  steps: { readonly folder: string | null; readonly names: StepNames },
+): ChatItem => {
   const { itemId, sourceThreadId, runId, updatedAt } = content.reference;
   if (content.nextTextOffset === null) {
     return projectNativeItem(
@@ -100,6 +111,7 @@ const nativeItem = (sessionId: string, content: SessionSourceContent): ChatItem 
       sourceThreadId,
       runId,
       JSON.parse(content.text) as ThreadItem,
+      steps,
     );
   }
   return {
@@ -129,12 +141,42 @@ export const makeMobileTranscript = Effect.fn("MobileTranscript.make")(function*
       : null;
   const database = yield* DatabaseNotifierRuntime;
   const projects = yield* ProjectWorkspace;
+  const library = yield* LibraryModule;
   const presence = yield* UserPresence;
 
   /** Names Agents by their models; a chat still reads while the catalog is unavailable. */
   const catalog = runtime.catalog().pipe(Effect.orElseSucceed(() => []));
 
-  const nativeWindow = (row: ProjectSession, cursor?: string) =>
+  /** The folder a chat runs in; without it, its steps name files by the end of their paths. */
+  const runtimeFolder = (sessionId: string) =>
+    runtime.inspect({ sessionId }).pipe(
+      Effect.map(({ thread }) => thread.worktreePath),
+      Effect.orElseSucceed(() => null),
+    );
+
+  /** What a step calls a Page or chat it acted on, as the phone's Member may read it. */
+  const stepNaming = () =>
+    makeStepNaming((reference) =>
+      reference.kind === "page"
+        ? library
+            .resolvePageTarget({
+              routingContext: libraryContentRoute,
+              targetPageId: reference.pageId,
+            })
+            .pipe(
+              Effect.map((target) =>
+                target?.status === "available" ? target.page.title.trim() || "Untitled" : null,
+              ),
+              Effect.orElseSucceed(() => null),
+            )
+        : chats.session(reference.sessionId).pipe(
+            Effect.map((row) => row.displayTitle),
+            Effect.orElseSucceed(() => null),
+          ),
+    );
+  type Naming = ReturnType<typeof stepNaming>;
+
+  const nativeWindow = (row: ProjectSession, named: Naming, cursor?: string) =>
     Effect.gen(function* () {
       if (!row.thread || row.thread.backendBinding.driver !== "codex")
         return { items: [], historyCursor: null };
@@ -160,10 +202,20 @@ export const makeMobileTranscript = Effect.fn("MobileTranscript.make")(function*
               : transcriptUnavailable(),
           ),
         );
-      const rows = page.items.flatMap(({ after, initialContent }) =>
-        after && initialContent
-          ? [{ cursor: after, item: nativeItem(row.id, initialContent) }]
-          : [],
+      const folder = nativeFolder(row);
+      const rows = yield* named((names) =>
+        page.items.flatMap(({ after, initialContent }) =>
+          after
+            ? [
+                {
+                  cursor: after,
+                  item: initialContent
+                    ? nativeItem(row.id, initialContent, { folder, names })
+                    : null,
+                },
+              ]
+            : [],
+        ),
       );
       return transcriptWindow(rows, page.nextCursor !== null);
     });
@@ -192,6 +244,7 @@ export const makeMobileTranscript = Effect.fn("MobileTranscript.make")(function*
   const snapshot = Effect.fn("MobileTranscript.snapshot")(function* (
     row: ProjectSession,
     projectName: string | null,
+    named: Naming,
   ) {
     const sessionId = row.id;
     if (!row.executionRef) {
@@ -217,7 +270,7 @@ export const makeMobileTranscript = Effect.fn("MobileTranscript.make")(function*
             ...stewardship(row),
             start,
           },
-          ...(yield* nativeWindow(row)),
+          ...(yield* nativeWindow(row, named)),
         },
         sequence: null,
         historyRevision: null,
@@ -236,18 +289,18 @@ export const makeMobileTranscript = Effect.fn("MobileTranscript.make")(function*
     const queued = projectQueued(projection);
     const activeRunId =
       projection.runs.findLast((run) => isForegroundRunStatus(run.status))?.id ?? null;
-    const newest = [...projection.visibleTurnItems]
-      .reverse()
-      .flatMap(({ item, sourceItemId, sourceThreadId }) => {
-        const projected = projectRuntimeItem(sessionId, item, sourceThreadId, sourceItemId, {
+    const newest = yield* named((names) =>
+      [...projection.visibleTurnItems].reverse().map(({ item, sourceItemId, sourceThreadId }) => ({
+        item: projectRuntimeItem(sessionId, item, sourceThreadId, sourceItemId, {
           queued: item.type === "user_message" && queued.has(item.messageId),
           activeRunId,
           providers,
-        });
-        return projected
-          ? [{ item: projected, cursor: chatItemId(sourceThreadId, sourceItemId) }]
-          : [];
-      });
+          cwd: projection.thread.worktreePath,
+          names,
+        }),
+        cursor: chatItemId(sourceThreadId, sourceItemId),
+      })),
+    );
     return {
       value: {
         sessionId,
@@ -292,117 +345,138 @@ export const makeMobileTranscript = Effect.fn("MobileTranscript.make")(function*
     } satisfies Read;
   });
 
-  const history: MobileHandlers["chat.history"] = ({ sessionId, cursor }) =>
-    Effect.gen(function* () {
-      if (cursor.length > 12000)
-        return yield* Effect.fail(invalid("The transcript cursor is invalid."));
-      const row = yield* chats.session(sessionId);
-      if (!row.executionRef) return yield* nativeWindow(row, cursor);
-      const anchor = parseChatItemId(cursor);
-      if (!anchor || anchor[2] !== null)
-        return yield* Effect.fail(invalid("The transcript cursor is invalid."));
-      const [sourceThreadId, sourceItemId] = anchor;
-      const page = yield* runtime
-        .timeline({
-          sessionId,
-          beforeItem: { sourceThreadId, sourceItemId },
-          order: "newest_first",
-          view: "activity",
-          limit: WINDOW_ITEMS,
-        })
-        .pipe(Effect.mapError(transcriptUnavailable));
-      if (!page.anchorFound)
-        return yield* Effect.fail(
-          rpcError("conflict", "Open the chat again to refresh its history."),
-        );
-      const providers = yield* catalog;
-      const rows = yield* Effect.forEach(
-        page.items,
-        (row) =>
-          runtime
-            .item({
+  const history =
+    (named: Naming): MobileHandlers["chat.history"] =>
+    ({ sessionId, cursor }) =>
+      Effect.gen(function* () {
+        if (cursor.length > 12000)
+          return yield* Effect.fail(invalid("The transcript cursor is invalid."));
+        const row = yield* chats.session(sessionId);
+        if (!row.executionRef) return yield* nativeWindow(row, named, cursor);
+        const anchor = parseChatItemId(cursor);
+        if (!anchor || anchor[2] !== null)
+          return yield* Effect.fail(invalid("The transcript cursor is invalid."));
+        const providers = yield* catalog;
+        const cwd = yield* runtimeFolder(sessionId);
+        let [sourceThreadId, sourceItemId] = anchor;
+        let more = true;
+        const rows: { item: ChatItem | null; cursor: string }[] = [];
+        // A page can hold nothing the phone shows, and an answer without items would end its history.
+        while (more && !rows.some(({ item }) => item !== null)) {
+          const page = yield* runtime
+            .timeline({
               sessionId,
-              itemId: row.sourceItemId,
-              sourceThreadId: row.sourceThreadId,
+              beforeItem: { sourceThreadId, sourceItemId },
+              order: "newest_first",
+              view: "activity",
+              limit: WINDOW_ITEMS,
             })
-            .pipe(
-              Effect.mapError(transcriptUnavailable),
-              Effect.map((found) => {
-                const item =
-                  found &&
-                  projectRuntimeItem(sessionId, found, row.sourceThreadId, row.sourceItemId, {
-                    providers,
-                  });
-                return item
-                  ? { item, cursor: chatItemId(row.sourceThreadId, row.sourceItemId) }
-                  : null;
-              }),
-            ),
-        { concurrency: 3 },
-      );
-      return transcriptWindow(
-        rows.filter((row) => row !== null),
-        page.hasMore,
-      );
-    });
-
-  const item: MobileHandlers["chat.item"] = ({ sessionId, itemId }) =>
-    Effect.gen(function* () {
-      const identity = parseChatItemId(itemId);
-      if (!identity) return yield* Effect.fail(itemMissing());
-      const row = yield* chats.session(sessionId);
-      const [sourceThreadId, sourceItemId, runId] = identity;
-      const selected = yield* Effect.gen(function* () {
-        if (row.executionRef) {
-          if (runId !== null) return yield* Effect.fail(itemMissing());
-          const found = yield* runtime
-            .item({ sessionId, sourceThreadId, itemId: sourceItemId, full: true })
-            .pipe(Effect.mapError(itemMissing));
-          if (!found) return yield* Effect.fail(itemMissing());
-          const projected = projectRuntimeItem(sessionId, found, sourceThreadId, sourceItemId, {
-            providers: yield* catalog,
-          });
-          if (!projected) return yield* Effect.fail(itemMissing());
-          const taskId = liveOutputTask(found);
-          if (taskId === null) return projected;
-          const live = yield* runtime
-            .backgroundOutput({ sessionId, threadId: found.threadId, taskId })
-            .pipe(Effect.orElseSucceed(() => null));
-          return withLiveOutput(projected, live);
-        }
-        if (
-          !runId ||
-          !row.thread ||
-          row.thread.threadId !== sourceThreadId ||
-          row.thread.backendBinding.driver !== "codex"
-        )
-          return yield* Effect.fail(itemMissing());
-        if (!resolveNative)
-          return yield* Effect.fail(
-            capabilityUnavailable("This connected conversation is unavailable on this Host."),
+            .pipe(Effect.mapError(transcriptUnavailable));
+          if (!page.anchorFound)
+            return yield* Effect.fail(
+              rpcError("conflict", "Open the chat again to refresh its history."),
+            );
+          const found = yield* Effect.forEach(
+            page.items,
+            (row) =>
+              runtime
+                .item({ sessionId, itemId: row.sourceItemId, sourceThreadId: row.sourceThreadId })
+                .pipe(
+                  Effect.mapError(transcriptUnavailable),
+                  Effect.map((item) => ({ ...row, item })),
+                ),
+            { concurrency: 3 },
           );
-        const native = yield* resolveNative(sourceThreadId, row.thread.executionHostId).pipe(
-          Effect.mapError(itemMissing),
-        );
-        const { entry } = yield* native
-          .readItem({
-            itemId: sourceItemId,
-            sourceThreadId,
-            runId,
-          })
-          .pipe(Effect.mapError(itemMissing));
-        return projectNativeItem(sessionId, sourceThreadId, runId, entry.item);
+          rows.push(
+            ...(yield* named((names) =>
+              found.map((row) => ({
+                item:
+                  row.item &&
+                  projectRuntimeItem(sessionId, row.item, row.sourceThreadId, row.sourceItemId, {
+                    providers,
+                    cwd,
+                    names,
+                  }),
+                cursor: chatItemId(row.sourceThreadId, row.sourceItemId),
+              })),
+            )),
+          );
+          const oldest = page.items.at(-1);
+          more = page.hasMore && oldest !== undefined;
+          if (oldest) ({ sourceThreadId, sourceItemId } = oldest);
+        }
+        return transcriptWindow(rows, more);
       });
-      if (Buffer.byteLength(JSON.stringify(selected)) > MOBILE_MAX_MESSAGE_BYTES - 256)
-        return yield* Effect.fail(itemTooLarge());
-      return selected;
-    });
+
+  const item =
+    (named: Naming): MobileHandlers["chat.item"] =>
+    ({ sessionId, itemId }) =>
+      Effect.gen(function* () {
+        const identity = parseChatItemId(itemId);
+        if (!identity) return yield* Effect.fail(itemMissing());
+        const row = yield* chats.session(sessionId);
+        const [sourceThreadId, sourceItemId, runId] = identity;
+        const selected = yield* Effect.gen(function* () {
+          if (row.executionRef) {
+            if (runId !== null) return yield* Effect.fail(itemMissing());
+            const found = yield* runtime
+              .item({ sessionId, sourceThreadId, itemId: sourceItemId, full: true })
+              .pipe(Effect.mapError(itemMissing));
+            if (!found) return yield* Effect.fail(itemMissing());
+            const providers = yield* catalog;
+            const cwd = yield* runtimeFolder(sessionId);
+            const projected = yield* named((names) =>
+              projectRuntimeItem(sessionId, found, sourceThreadId, sourceItemId, {
+                providers,
+                cwd,
+                names,
+              }),
+            );
+            if (!projected) return yield* Effect.fail(itemMissing());
+            const taskId = liveOutputTask(found);
+            if (taskId === null) return projected;
+            const live = yield* runtime
+              .backgroundOutput({ sessionId, threadId: found.threadId, taskId })
+              .pipe(Effect.orElseSucceed(() => null));
+            return withLiveOutput(projected, live);
+          }
+          if (
+            !runId ||
+            !row.thread ||
+            row.thread.threadId !== sourceThreadId ||
+            row.thread.backendBinding.driver !== "codex"
+          )
+            return yield* Effect.fail(itemMissing());
+          if (!resolveNative)
+            return yield* Effect.fail(
+              capabilityUnavailable("This connected conversation is unavailable on this Host."),
+            );
+          const native = yield* resolveNative(sourceThreadId, row.thread.executionHostId).pipe(
+            Effect.mapError(itemMissing),
+          );
+          const { entry } = yield* native
+            .readItem({
+              itemId: sourceItemId,
+              sourceThreadId,
+              runId,
+            })
+            .pipe(Effect.mapError(itemMissing));
+          const folder = nativeFolder(row);
+          return yield* named((names) =>
+            projectNativeItem(sessionId, sourceThreadId, runId, entry.item, { folder, names }),
+          );
+        });
+        if (Buffer.byteLength(JSON.stringify(selected)) > MOBILE_MAX_MESSAGE_BYTES - 256)
+          return yield* Effect.fail(itemTooLarge());
+        return selected;
+      });
 
   return (push: PushMobileEvent) =>
     Effect.gen(function* () {
       const observation = yield* HostInvocation;
       const member = yield* PhoneMember;
       const owner = yield* Scope.Scope;
+      const named = stepNaming();
       type Watched = { scope: Scope.Closeable; current: Read };
       const watching = new Map<string, Watched>();
       // A chat opened again must supersede any events still queued from its previous watch.
@@ -430,7 +504,7 @@ export const makeMobileTranscript = Effect.fn("MobileTranscript.make")(function*
                 .getProject(row.projectId)
                 .pipe(Effect.mapError(transcriptUnavailable)))?.name ?? null)
             : null;
-          const loaded = yield* snapshot(row, projectName);
+          const loaded = yield* snapshot(row, projectName, named);
           return Effect.gen(function* () {
             const scope = yield* Scope.fork(owner);
             const current: Read = {
@@ -476,7 +550,7 @@ export const makeMobileTranscript = Effect.fn("MobileTranscript.make")(function*
                   Effect.gen(function* () {
                     if (watching.get(sessionId) !== watched) return;
                     const session = yield* chats.session(sessionId);
-                    const next = yield* snapshot(session, projectName);
+                    const next = yield* snapshot(session, projectName, named);
                     yield* apply(next, reset);
                   }),
                 )
@@ -557,8 +631,8 @@ export const makeMobileTranscript = Effect.fn("MobileTranscript.make")(function*
         handlers: {
           "chat.open": open,
           "chat.close": ({ sessionId }) => close(sessionId).pipe(Effect.as({})),
-          "chat.history": history,
-          "chat.item": item,
+          "chat.history": history(named),
+          "chat.item": item(named),
         } satisfies Pick<MobileHandlers, "chat.open" | "chat.close" | "chat.history" | "chat.item">,
       };
     });

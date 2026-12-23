@@ -21,6 +21,7 @@ import { AgentRuntimeSupervisor } from "../../main/agent-runtime/AgentRuntimeSup
 import { CodexNativeThreadLookup } from "../../main/codex-application/CodexNativeThreadLookup";
 import { CodexGateway } from "../../main/codex-runtime/CodexGateway";
 import { DatabaseNotifierRuntime } from "../../main/host-runtime/DatabaseNotifierRuntime";
+import { LibraryModule } from "../../main/library-application/LibraryModule";
 import { ProjectWorkspace } from "../../main/project-application/ProjectWorkspace";
 import { parseAttachmentRef } from "./files";
 import { UserPresence } from "../UserPresence";
@@ -44,7 +45,10 @@ import { DEFAULT_INBOX_SETTINGS, resolveInboxModel } from "../../shared/inbox";
 describe("transcript", () => {
   /** This host writes paths the way a POSIX test machine does. */
   const makeMobileTranscript = (chats: Parameters<typeof makeTranscriptOnHost>[0]) =>
-    makeTranscriptOnHost(chats).pipe(Effect.provide(testLayer()));
+    makeTranscriptOnHost(chats).pipe(
+      Effect.provide(testLayer()),
+      Effect.provideService(LibraryModule, {} as LibraryModule["Service"]),
+    );
 
   /** Records which chats the phone holds in front of its Member. */
   const recordingPresence = (views: string[]) =>
@@ -349,6 +353,7 @@ describe("transcript", () => {
         Effect.provideService(AgentRuntimeApplication, {
           catalog: () => Effect.succeed([]),
           resolveTarget: () => Effect.never,
+          inspect: () => Effect.succeed({ thread: { worktreePath: null } }),
           item: () => Effect.sync(() => current),
           backgroundOutput: (input: unknown) =>
             Effect.suspend(() => {
@@ -411,6 +416,82 @@ describe("transcript", () => {
     }),
   );
 
+  it.effect("older history reads past pages that hold nothing the phone shows", () =>
+    Effect.gen(function* () {
+      const sessionId = "session";
+      const at = "2026-11-08T04:32:02.000Z";
+      const record = (id: string, rest: Record<string, unknown>) =>
+        ({
+          id,
+          threadId: "thread",
+          runId: "run",
+          status: "completed",
+          title: null,
+          startedAt: at,
+          completedAt: at,
+          updatedAt: at,
+          ...rest,
+        }) as unknown as AgentTurnItem;
+      const row = (sourceItemId: string) => ({ sourceItemId, sourceThreadId: "thread" });
+      const asked: string[] = [];
+      const makeTranscript = yield* makeMobileTranscript({
+        session: () =>
+          Effect.succeed({
+            id: sessionId,
+            projectId: null,
+            displayTitle: "Delegation",
+            executionRef: { runtimeId: "runtime", threadId: "thread" },
+          } as ProjectSession),
+      }).pipe(
+        Effect.provideService(DatabaseNotifierRuntime, {
+          projectSessionInvalidations: Stream.never,
+        } as unknown as DatabaseNotifierRuntime["Service"]),
+        Effect.provideService(AgentRuntimeApplication, {
+          catalog: () => Effect.succeed([]),
+          resolveTarget: () => Effect.never,
+          inspect: () => Effect.succeed({ thread: { worktreePath: null } }),
+          timeline: ({ beforeItem }: { beforeItem: { sourceItemId: string } }) =>
+            Effect.sync(() => {
+              asked.push(beforeItem.sourceItemId);
+              return beforeItem.sourceItemId === "newest"
+                ? { items: [row("wait-2"), row("wait-1")], hasMore: true, anchorFound: true }
+                : { items: [row("reply")], hasMore: true, anchorFound: true };
+            }),
+          item: ({ itemId }: { itemId: string }) =>
+            Effect.succeed(
+              itemId === "reply"
+                ? record(itemId, { type: "assistant_message", text: "Done", streaming: false })
+                : record(itemId, {
+                    type: "dynamic_tool",
+                    toolName: "mcp__nodex_app__task_wait",
+                    input: {},
+                  }),
+            ),
+        } as unknown as AgentRuntimeApplication["Service"]),
+        Effect.provideService(AgentRuntimeSessionActivity, {
+          read: Effect.succeed({ items: [] }),
+          activityChanges: Stream.never,
+        } as unknown as AgentRuntimeSessionActivity["Service"]),
+        Effect.provideService(AgentRuntimeSupervisor, {} as AgentRuntimeSupervisor["Service"]),
+        Effect.provideService(CodexNativeThreadLookup, {} as CodexNativeThreadLookup["Service"]),
+        Effect.provideService(CodexGateway, {} as CodexGateway["Service"]),
+        Effect.provideService(UserPresence, recordingPresence([])),
+        Effect.provideService(ProjectWorkspace, {} as ProjectWorkspace["Service"]),
+      );
+      const transcript = yield* makeTranscript(() => Effect.void);
+
+      const older = yield* transcript.handlers["chat.history"]({
+        sessionId,
+        cursor: chatItemId("thread", "newest"),
+      });
+      expect(asked).toEqual(["newest", "wait-1"]);
+      expect(older).toMatchObject({
+        items: [{ kind: "assistant", text: "Done" }],
+        historyCursor: chatItemId("thread", "reply"),
+      });
+    }),
+  );
+
   it.effect(
     "a step that returned a full-size screenshot opens on the phone, its picture apart",
     () =>
@@ -435,6 +516,7 @@ describe("transcript", () => {
           Effect.provideService(AgentRuntimeApplication, {
             catalog: () => Effect.succeed([]),
             resolveTarget: () => Effect.never,
+            inspect: () => Effect.succeed({ thread: { worktreePath: null } }),
             item: (input: unknown) =>
               Effect.sync(() => {
                 reads.push(input);
@@ -449,7 +531,7 @@ describe("transcript", () => {
                   parentItemId: null,
                   ordinal: 0,
                   status: "completed",
-                  title: "Take a screenshot",
+                  title: "Browser · Screenshot",
                   startedAt: at,
                   completedAt: at,
                   updatedAt: at,
@@ -496,7 +578,7 @@ describe("transcript", () => {
         ]);
         expect(step).toMatchObject({
           kind: "activity",
-          title: "Take a screenshot",
+          title: "Browser · Screenshot",
           output: "Captured the page.",
         });
         if (step.kind !== "activity") throw new Error("Expected a step");

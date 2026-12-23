@@ -67,7 +67,7 @@ describe("transcriptRows", () => {
       idle,
     );
     expect(rows.map((row) => row.type)).toEqual(["user", "work", "assistant"]);
-    expect(rows[1]).toMatchObject({ id: "work:t1", title: "2 steps", running: false });
+    expect(rows[1]).toMatchObject({ id: "work:t1", title: "Ran commands", running: false });
   });
 
   it("keeps the row identity when the transcript takes over a local message", () => {
@@ -156,7 +156,7 @@ describe("transcriptRows", () => {
     );
     expect(rows).toMatchObject([
       { type: "user" },
-      { type: "work", running: false, title: "1 step" },
+      { type: "work", running: false, title: "Run command" },
     ]);
   });
 });
@@ -171,28 +171,13 @@ describe("workTitle", () => {
     ).toBe("Constructing fallback PNG");
   });
 
-  it("counts finished steps", () => {
-    expect(workTitle([activity("a")])).toBe("1 step");
-    expect(workTitle([activity("a"), activity("b")])).toBe("2 steps");
+  it("reads one step as itself, and several as what they did", () => {
+    expect(workTitle([activity("a", "done", "Ran npm test")])).toBe("Ran npm test");
+    expect(workTitle([activity("a"), activity("b")])).toBe("Ran commands");
     expect(workTitle([thinking("t")])).toBe("Thought");
-  });
-
-  it("counts inspections as viewed images even when a picture is unavailable", () => {
-    const viewed: ReturnType<typeof activity> = {
-      ...activity("a", "done", "Viewed chart.png"),
-      category: "image",
-      imageAction: "view",
-      unavailableImages: [{ name: "chart.png", reason: "Its original file is missing." }],
-    };
-    const generated: ReturnType<typeof activity> = {
-      ...activity("b", "done", "Generated image"),
-      category: "image",
-      imageAction: "generate",
-    };
-    expect(workTitle([viewed])).toBe("Viewed 1 image");
-    expect(workTitle([viewed, { ...viewed, id: "c" }, generated, activity("d")])).toBe(
-      "Viewed 2 images · 2 steps",
-    );
+    expect(workTitle([thinking("t", false, "**Checking the build**")])).toBe("Checking the build");
+    // Thinking around one step does not hide what the step did behind its kind alone.
+    expect(workTitle([thinking("t"), activity("a")])).toBe("Ran a command");
   });
 });
 

@@ -17,7 +17,7 @@ import {
   type LocalImage,
 } from "../../runtime";
 import { BarControl } from "../../ui/BarControl";
-import { Icon, type IconName } from "../../ui/icons";
+import { Icon } from "../../ui/icons";
 import { BottomAnchoredList } from "../../ui/BottomAnchoredList";
 import { ComposerLayout } from "../../ui/ComposerLayout";
 import { FloatingNote } from "../../ui/FloatingNote";
@@ -30,30 +30,12 @@ import { EffortPills } from "../pickers/EffortPills";
 import { useChatAgent } from "../pickers/use-chat-agent";
 import { useChatSettlement } from "./chat-settlement";
 import { setArchived } from "./chat-archive";
-import { ChatGallery, ImageStrip, UnavailablePictures, useOpenPicture } from "./ChatImages";
-import { galleryImages, workImagePreview } from "./chat-images";
+import { ChatGallery, UnavailablePictures, useOpenPicture } from "./ChatImages";
 import { RequestCard } from "./RequestCard";
 import { UserRow, type RetryActions } from "./UserRow";
-import { stepTitle, transcriptRows, type TranscriptRow } from "./transcript-rows";
+import { transcriptRows, type TranscriptRow } from "./transcript-rows";
+import { WorkRow } from "./WorkRow";
 
-const CATEGORY_ICONS: Readonly<
-  Record<Extract<ChatItem, { kind: "activity" }>["category"], IconName>
-> = {
-  command: "terminal",
-  file: "file",
-  image: "photo",
-  search: "search",
-  web: "globe",
-  tool: "tool",
-  agent: "agent",
-  plan: "list",
-  other: "tool",
-};
-
-/** A step's picture in an opened run of work. */
-const STEP_THUMBNAIL = 48;
-const WORK_THUMBNAIL = (STEP_THUMBNAIL * 3) / 4;
-const STEP_ICON = 15;
 const EMPTY_ITEMS: readonly ChatItem[] = [];
 
 const AssistantRow = memo(function AssistantRow({
@@ -93,108 +75,6 @@ const NoticeRow = ({ item }: { readonly item: Extract<ChatItem, { kind: "notice"
     <Txt className="flex-1 text-sm text-ink-2">{item.text}</Txt>
   </View>
 );
-
-const WorkStep = ({
-  item,
-  sessionId,
-}: {
-  readonly item: Extract<ChatItem, { kind: "activity" | "thinking" }>;
-  readonly sessionId: string;
-}) => {
-  const navigation = useRootNavigation();
-  const thinking = item.kind === "thinking";
-  const failed = item.kind === "activity" && item.status === "failed";
-  return (
-    <View className="py-1">
-      <Tap
-        className="flex-row items-start gap-2"
-        onPress={() => navigation.navigate("ChatItem", { sessionId, itemId: item.id })}
-      >
-        <Icon
-          name={failed ? "warning" : thinking ? "thought" : CATEGORY_ICONS[item.category]}
-          size={STEP_ICON}
-          color={failed ? "danger" : "ink-3"}
-        />
-        <Txt className="flex-1 text-sm text-ink-2" numberOfLines={thinking ? 3 : 2}>
-          {stepTitle(item)}
-        </Txt>
-      </Tap>
-      {/* Beside the step rather than inside it, so each picture is its own control. */}
-      {thinking ? null : (
-        <>
-          <ImageStrip
-            className="mt-1.5"
-            images={galleryImages(item.images)}
-            size={STEP_THUMBNAIL}
-            style={{ marginLeft: STEP_ICON + 8 }}
-          />
-          <UnavailablePictures
-            className="mt-1.5"
-            pictures={item.unavailableImages}
-            style={{ marginLeft: STEP_ICON + 8 }}
-          />
-        </>
-      )}
-    </View>
-  );
-};
-
-const WorkRow = ({
-  row,
-  sessionId,
-}: {
-  readonly row: Extract<TranscriptRow, { type: "work" }>;
-  readonly sessionId: string;
-}) => {
-  const [open, setOpen] = useState(false);
-  const { thumbnails, remaining } = workImagePreview(open ? [] : row.images);
-  const toggle = () => setOpen((value) => !value);
-  return (
-    <View className="px-4 pt-4">
-      <View className="flex-row items-center">
-        <Tap
-          accessibilityState={{ expanded: open }}
-          accessibilityHint={remaining > 0 ? `${remaining} more pictures` : undefined}
-          className="min-w-0 flex-1 flex-row items-center gap-1.5 self-stretch pr-2"
-          onPress={toggle}
-        >
-          {row.running ? <Spinner size="small" /> : <Icon name="check" size={15} color="ink-3" />}
-          <Txt className="shrink text-sm text-ink-3" numberOfLines={1}>
-            {row.title}
-            {row.failedCount > 0 ? ` · ${row.failedCount} failed` : ""}
-          </Txt>
-          <Icon name={open ? "chevronDown" : "chevronRight"} size={13} color="ink-3" />
-        </Tap>
-        <ImageStrip
-          className="min-h-11 flex-nowrap items-center"
-          images={thumbnails}
-          size={WORK_THUMBNAIL}
-          sequence={row.images}
-        />
-        {remaining > 0 ? (
-          <Tap
-            accessible={false}
-            accessibilityElementsHidden
-            importantForAccessibility="no-hide-descendants"
-            className="justify-center self-stretch pl-2"
-            onPress={toggle}
-          >
-            <Txt className="text-xs text-ink-3" numberOfLines={1}>
-              +{remaining}
-            </Txt>
-          </Tap>
-        ) : null}
-      </View>
-      {open ? (
-        <View className="mt-1 border-l-[0.5px] border-line pl-3">
-          {row.items.map((item) => (
-            <WorkStep key={item.id} item={item} sessionId={sessionId} />
-          ))}
-        </View>
-      ) : null}
-    </View>
-  );
-};
 
 /**
  * The moment notifications matter is while something is running, so that is where they are offered,

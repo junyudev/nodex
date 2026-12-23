@@ -143,6 +143,18 @@ describe("ChatItemSchema", () => {
     ).toMatchObject({ kind: "activity", images: [], unavailableImages: [] });
   });
 
+  it("shows a kind of step this phone does not know yet by its title", () => {
+    const step = ChatItemSchema.parse({
+      ...activity,
+      category: "tool",
+      title: "Tuned the engine",
+      action: { type: "tune", engine: "v8" },
+      outputFormat: "hologram",
+    });
+    expect(step).toMatchObject({ kind: "activity", title: "Tuned the engine" });
+    expect(step).toMatchObject({ action: undefined, outputFormat: undefined });
+  });
+
   it.each([
     ["view", "Viewed chart.png"],
     ["generate", "Generated image"],

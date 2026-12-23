@@ -198,16 +198,22 @@ export const Markdown = memo(function Markdown({
   actions,
   selectable = true,
   streaming = false,
+  webPictures = "shown",
 }: {
   readonly text: string;
   readonly actions?: MarkdownActions;
   readonly selectable?: boolean;
   /** The text is still arriving, so a half-written table or code block shows as it grows. */
   readonly streaming?: boolean;
+  /**
+   * `linked` for words a tool or web page wrote: a picture on the web would tell its server that
+   * someone is reading, so it stays a link until it is tapped.
+   */
+  readonly webPictures?: "shown" | "linked";
 }) {
   const style = useMarkdownStyle();
   const accent = useColor("accent");
-  const markdown = useMemo(() => flattenNodexMarkdown(text), [text]);
+  const markdown = useMemo(() => flattenNodexMarkdown(text, { webPictures }), [text, webPictures]);
   // The renderers stay the same while the text streams, so a shown picture is not drawn again.
   const openImage = useRef(actions?.onOpenImage);
   useEffect(() => {

@@ -132,12 +132,25 @@ const addressAt = (text: string, index: number): string | null => {
   return ADDRESS.exec(text)?.[0] ?? null;
 };
 
+/** A Markdown picture, with its alt text and address. */
+export const MARKDOWN_IMAGE =
+  /!\[([^\]\n]*)\]\(\s*<?([^\s<>()]+)>?(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)/gu;
+
+const PICTURE_HERE = new RegExp(MARKDOWN_IMAGE.source, "uy");
+const pictureAt = (text: string, index: number) => {
+  PICTURE_HERE.lastIndex = index;
+  const match = PICTURE_HERE.exec(text);
+  return match ? { alt: match[1] ?? "", url: match[2] ?? "", length: match[0].length } : null;
+};
+const WEB_ADDRESS = /^(?:https?:)?\/\//iu;
+
 /**
  * Nodex reads math only between two or more dollars, so a single dollar is text, as in `$HOME`,
  * `$i` or `$5`. The phone's renderer would also read math between single dollars, so each one
- * outside code is escaped. Code spans and addresses keep their text exactly.
+ * outside code is escaped. Code spans and addresses keep their text exactly. A picture on the web
+ * can become a link here, while one that comes from the host still shows.
  */
-const escapeSingleDollars = (prose: string): string => {
+const escapeSingleDollars = (prose: string, linkWebPictures: boolean): string => {
   let out = "";
   let index = 0;
   while (index < prose.length) {
@@ -147,6 +160,18 @@ const escapeSingleDollars = (prose: string): string => {
     else if (char === "`") {
       const ticks = runLength(prose, index);
       end = codeSpanEnd(prose, index + ticks, ticks) ?? index + ticks;
+    } else if (char === "!" && linkWebPictures && prose[end] === "[") {
+      const picture = pictureAt(prose, index);
+      if (picture && !WEB_ADDRESS.test(picture.url)) end = index + picture.length;
+      else {
+        // Without its mark a picture is a link by its description; inside a link it is only words.
+        const words = picture?.alt || "Picture";
+        const linked = picture && out.endsWith("[") && prose[index + picture.length] === "]";
+        if (linked) out += words;
+        else if (picture) out += `[${words}](${picture.url})`;
+        index = picture ? index + picture.length : end;
+        continue;
+      }
     } else if (char === ":") {
       SKILL_MENTION.lastIndex = index;
       const match = SKILL_MENTION.exec(prose);
@@ -176,10 +201,6 @@ const escapeSingleDollars = (prose: string): string => {
   return out;
 };
 
-/** A Markdown picture, with its alt text and address. */
-export const MARKDOWN_IMAGE =
-  /!\[([^\]\n]*)\]\(\s*<?([^\s<>()]+)>?(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)/gu;
-
 /** The pictures of a line that holds nothing else, or none when the line has text too. */
 const linePictures = (line: string): readonly string[] =>
   /^ {0,3}!\[/u.exec(line) && line.replace(MARKDOWN_IMAGE, "").trim() === ""
@@ -192,11 +213,16 @@ const linePictures = (line: string): readonly string[] =>
  * written. A picture on a line of its own is a paragraph of its own, so it shows across the reply
  * instead of as a glyph in the text beside it.
  */
-export const flattenNodexMarkdown = (text: string): string => {
+export const flattenNodexMarkdown = (
+  text: string,
+  { webPictures = "shown" }: { readonly webPictures?: "shown" | "linked" } = {},
+): string => {
+  const linkWebPictures = webPictures === "linked";
   const out: string[] = [];
   let prose: string[] = [];
   const settle = () => {
-    if (prose.length > 0) out.push(escapeSingleDollars(rewriteMarks(prose.join("\n"))));
+    if (prose.length > 0)
+      out.push(escapeSingleDollars(rewriteMarks(prose.join("\n")), linkWebPictures));
     prose = [];
   };
   const literal = (line: string) => {
@@ -244,7 +270,7 @@ export const flattenNodexMarkdown = (text: string): string => {
       settle();
       for (const picture of pictures) {
         if (out.length > 0 && out.at(-1)?.trim() !== "") out.push("");
-        out.push(escapeSingleDollars(picture));
+        out.push(escapeSingleDollars(picture, linkWebPictures));
       }
       afterPicture = true;
       continue;

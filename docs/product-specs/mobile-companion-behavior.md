@@ -273,10 +273,22 @@ reviews and blocked reports still need their own decision. See [Settle](./inbox-
 - If the desktop restarts during a Run, the phone reconnects on its own and the chat shows that the
   turn resumed, followed by what the Agent writes from there.
 - The transcript follows the Run live. Tool steps and reasoning collapse to one line per stretch of
-  work. The line names the step in progress or counts the images viewed and any other steps. A
-  thought reads by its latest heading or the start of its words, without Markdown marks. Opening a
-  step shows its full output. A command still running shows the end of what it has written so far
-  and keeps following it while open until it ends.
+  work. The line names the step in progress, the only step there was, or what the stretch did in the
+  desktop's words, such as `Edited files, ran commands`, with how many steps failed. Several steps
+  unfold beneath their line; an only step opens at a tap.
+- Every step says what it did, by the rules the desktop names it with: the command it ran, the files
+  it read, searched or edited with the lines each edit added and removed, what it looked up on the
+  web, the Page or chat a Nodex tool acted on by the name it has now, or the integration it called. A command that only read
+  or searched reads as that. Paths read from the chat's folder. A plan reads as how much of it is
+  done and never as work under way, a proposed plan reads as a reply, and calls another row already
+  accounts for are left out. A thought reads by its latest heading or the start of its words, without
+  Markdown marks.
+- An opened step shows how it ended and how long it took, then what it was given and what came back,
+  laid out for its kind: a command and its output, each edited file's diff, the pages a search
+  found, a plan's checklist, a subagent's task and result, or a tool's arguments and answer. A
+  command, its output and a tool's answer can be copied. A very large diff shows its first lines and
+  offers the rest, and one too large for the phone keeps its counts. A command still running shows
+  the end of what it has written so far and keeps following it while open until it ends.
 - Approvals and questions are pinned above the Composer, so they cannot scroll out of reach. An
   approval shows exactly what is being approved and the choices that Run offers; a long one scrolls
   and can be opened further. Answering from a
@@ -326,7 +338,8 @@ reviews and blocked reports still need their own decision. See [Settle](./inbox-
   opens the chat's pictures full screen at that one, oldest first, where a swipe moves through the rest.
   In the viewer, a pinch zooms about the fingers and a double tap zooms in where it lands or back
   out, the same on iPhone and Android; a zoomed picture pans to its edges instead of moving to the
-  next. A picture never travels inside a step's output.
+  next. A picture never travels inside a step's output, and one on the web that a step's text
+  names shows as a link, so opening a step never loads it.
 - A chat's photos, files and pictures download from its host the way a team desktop reads them, as
   the reader's own Member. A Device or Member withdrawn partway through a download reads no more of
   it.
