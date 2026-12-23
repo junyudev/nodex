@@ -480,6 +480,52 @@ export const UnavailablePictureSchema = z.looseObject({
 });
 export type UnavailablePicture = z.infer<typeof UnavailablePictureSchema>;
 
+/** One file a step changed. Its line counts are null when the host could not measure them. */
+export const EditedFileSchema = z.looseObject({
+  /** Within the chat's folder when the file is inside it. */
+  path: z.string(),
+  /** Where a moved file came from. */
+  previousPath: z.string().nullable(),
+  change: z.enum(["add", "edit", "delete", "move"]),
+  additions: z.number().int().nullable(),
+  deletions: z.number().int().nullable(),
+  /** Unified diff hunks, read with `chat.item`; null in a window, or when too large to show. */
+  diff: z.string().nullable(),
+});
+export type EditedFile = z.infer<typeof EditedFileSchema>;
+
+/** What a step did, where its title and category alone cannot say it. */
+export const StepActionSchema = z.discriminatedUnion("type", [
+  z.looseObject({
+    type: z.literal("command"),
+    /** The command on one line, as its row shows it; `detail` holds it as it ran. */
+    line: z.string(),
+    exitCode: z.number().int().nullable(),
+  }),
+  z.looseObject({
+    type: z.literal("explore"),
+    /** What was looked through, in order: a file, a folder's list, a search, or a Skill to load. */
+    subjects: z.array(z.enum(["read", "list", "search", "skill"])).min(1),
+  }),
+  z.looseObject({
+    type: z.literal("edit"),
+    /** A transcript window names the first files of a very large edit; `chat.item` names them all. */
+    files: z.array(EditedFileSchema),
+    /** What the whole edit added and removed, or null when the host measured none of it. */
+    lines: z.looseObject({ additions: z.number().int(), deletions: z.number().int() }).nullable(),
+  }),
+  z.looseObject({
+    type: z.literal("tool"),
+    /** The integration it belongs to; null for the Agent's own tools and Nodex's. */
+    source: z.string().nullable(),
+    /** The kind of thing a Nodex tool acted on, such as `page` or `chat`, for its icon. */
+    subject: z.string().nullable(),
+    /** How several of these read together, with `{count}` for how many: `Read {count} pages`. */
+    repeat: z.string().nullable(),
+  }),
+]);
+export type StepAction = z.infer<typeof StepActionSchema>;
+
 export const ChatItemSchema = z.discriminatedUnion("kind", [
   z.looseObject({
     kind: z.literal("user"),
@@ -527,11 +573,18 @@ export const ChatItemSchema = z.discriminatedUnion("kind", [
       "other",
     ]),
     imageAction: z.enum(["view", "generate"]).optional(),
+    /** A kind of step this phone does not know yet reads by its title and category. */
+    action: StepActionSchema.optional().catch(undefined),
+    /** What the step did, as a sentence that needs nothing beside it. */
     title: z.string(),
+    /** What it was given: a command, a path, a query, a prompt or a tool's arguments. */
     detail: z.string().nullable(),
     status: z.enum(["running", "done", "failed", "declined"]),
-    /** A bounded excerpt; `chat.item` returns the rest. */
+    durationMs: z.number().nonnegative().nullable().optional(),
+    /** What came back, as a bounded excerpt; `chat.item` returns the rest. */
     output: z.string().nullable(),
+    /** How `output` reads best; plain text when absent. */
+    outputFormat: z.enum(["text", "markdown"]).optional().catch(undefined),
     outputTruncated: z.boolean(),
     /**
      * Pictures the step showed, read through `files.read`: the copy of a picture an Agent viewed

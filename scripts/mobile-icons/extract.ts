@@ -57,7 +57,8 @@ function number(element: Element, attribute: string, fallback?: number): number 
 function validateAttributes(element: Element, extra: readonly string[] = []) {
   const allowed = [...PRESENTATION, ...(GEOMETRY[element.tagName] ?? []), ...extra];
   for (const { name } of Array.from(element.attributes)) {
-    if (allowed.includes(name) || name === "class" || name.startsWith("aria-")) continue;
+    // Names and hooks draw nothing here, such as the one that mirrors a glyph right to left.
+    if (allowed.includes(name) || name === "class" || /^(?:aria|data)-/u.test(name)) continue;
     throw new Error(`Unsupported ${name} on <${element.tagName}>`);
   }
 }

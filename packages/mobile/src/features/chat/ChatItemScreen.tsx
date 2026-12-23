@@ -2,13 +2,13 @@ import type { ChatItem } from "@nodex/mobile-protocol";
 import { useEffect, useState } from "react";
 import { ScrollView, View, useWindowDimensions } from "react-native";
 
-import { Markdown } from "../../markdown/Markdown";
-import type { GalleryImage, ScreenProps } from "../../navigation/types";
+import { Markdown, type MarkdownActions } from "../../markdown/Markdown";
+import { useRootNavigation, type GalleryImage, type ScreenProps } from "../../navigation/types";
 import { fetchChatItem, useChat } from "../../runtime";
-import { Icon } from "../../ui/icons";
-import { EmptyState, Mono, Txt } from "../../ui/primitives";
+import { EmptyState, Txt } from "../../ui/primitives";
 import { ChatGallery, ImageStrip, UnavailablePictures, useOpenPicture } from "./ChatImages";
 import { galleryImages, thumbnailSize, withItem } from "./chat-images";
+import { StepDetail } from "./StepDetail";
 import { isRunningStep } from "./transcript-rows";
 
 /** The screen's padding, `p-4`, which the pictures fit inside. */
@@ -23,46 +23,31 @@ const StepImages = ({ images }: { readonly images: readonly GalleryImage[] }) =>
 };
 
 const ItemBody = ({ item }: { readonly item: ChatItem }) => {
+  const navigation = useRootNavigation();
   const openPicture = useOpenPicture();
+  const actions: MarkdownActions = {
+    onOpenChat: (sessionId) => navigation.push("Chat", { sessionId }),
+    onOpenImage: ({ url, alt }) => openPicture({ ref: url, name: alt || "Picture" }),
+  };
   switch (item.kind) {
     case "activity":
       return (
-        <View className="gap-3">
-          <View className="flex-row items-center gap-1.5">
-            {item.status === "failed" ? <Icon name="warning" size={16} color="danger" /> : null}
-            <Txt selectable className="flex-1 font-medium">
-              {item.title}
-            </Txt>
-          </View>
-          {item.status === "failed" ? (
-            <Txt className="text-sm text-danger">This step failed.</Txt>
-          ) : null}
-          {item.detail ? (
-            <Mono selectable className="text-[13px] leading-[19px] text-ink-2">
-              {item.detail}
-            </Mono>
-          ) : null}
-          <StepImages images={galleryImages(item.images)} />
-          <UnavailablePictures pictures={item.unavailableImages} />
-          {item.output ? (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-              <Mono selectable className="text-[13px] leading-[19px]">
-                {item.outputTruncated ? `…\n${item.output}` : item.output}
-              </Mono>
-            </ScrollView>
-          ) : null}
-        </View>
+        <StepDetail
+          item={item}
+          actions={actions}
+          pictures={
+            <>
+              <StepImages images={galleryImages(item.images)} />
+              <UnavailablePictures pictures={item.unavailableImages} />
+            </>
+          }
+        />
       );
     case "assistant":
     case "thinking":
       return (
         <View className="gap-3">
-          <Markdown
-            text={item.text}
-            actions={{
-              onOpenImage: ({ url, alt }) => openPicture({ ref: url, name: alt || "Picture" }),
-            }}
-          />
+          <Markdown text={item.text} actions={actions} />
           {item.kind === "assistant" ? (
             <UnavailablePictures pictures={item.unavailableImages} />
           ) : null}

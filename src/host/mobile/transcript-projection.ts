@@ -11,8 +11,15 @@ import {
   resolveAgentApprovalOptions,
   splitAgentApprovalOptions,
 } from "../../shared/agent-approval-options";
+import { projectAgentRuntimeFileChanges } from "../../shared/agent-runtime-file-changes";
+import { projectAgentRuntimeSubagentDisplay } from "../../shared/agent-runtime-subagent-display";
+import {
+  isAgentRuntimeToolHidden,
+  parseAgentRuntimeToolName,
+} from "../../shared/agent-runtime-tool";
 import { getDisplayCommand } from "../../shared/codex-command-execution";
-import { readWebSearchSources } from "../../shared/codex-web-search";
+import { projectCodexMcpToolCall } from "../../shared/codex-mcp-tool-call";
+import type { CodexDynamicToolCallView, ProtocolMcpToolCallItem } from "../../shared/types";
 import type { ThreadItem } from "@nodex/codex-app-server-protocol/v2";
 import type {
   ChatActivity,
@@ -28,6 +35,21 @@ import type { AgentRuntimeSessionActivity } from "../../shared/agent-runtime-api
 import { mobileAgentModel, type MobileProviders } from "./agent-model";
 import { attachmentRef } from "./files";
 import {
+  phaseStatus,
+  presentAgentCall,
+  presentCommand,
+  presentEdit,
+  presentMcpTool,
+  presentPlan,
+  presentSubagentActivity,
+  presentTool,
+  presentWebSearch,
+  terminalText,
+  type StepPhase,
+  type StepPresentation,
+} from "./step-presentation";
+import { noStepNames, type StepNames } from "./step-names";
+import {
   codexAnswerModerationNotice,
   codexAnswerModerationText,
   codexAnswerModerationWithholdsText,
@@ -36,6 +58,10 @@ import {
 
 const TEXT_BYTES = 64 * 1024;
 const OUTPUT_BYTES = 4 * 1024;
+/** What a step was given, in a window; its title already says it on a line. */
+const DETAIL_BYTES = 1024;
+/** The files an edit names in a window. An edit of more is a bulk change its counts sum up. */
+const WINDOW_EDITED_FILES = 100;
 const WINDOW_BYTES = 256 * 1024;
 export const WINDOW_ITEMS = 80;
 /** A tool returns one screenshot or a few frames; the Runtime keeps no more than this. */
@@ -170,18 +196,69 @@ const withAnswerModerationNote = (
 ): string =>
   moderation?.kind === "helpline" ? `${text}\n\n_${codexAnswerModerationText(moderation)}_` : text;
 
-const activityStatus = (status: string): Activity["status"] => {
+const stepPhase = (status: string): StepPhase => {
   if (["running", "waiting", "pending", "inProgress", "in_progress"].includes(status))
     return "running";
-  if (["cancelled", "interrupted", "declined"].includes(status)) return "declined";
-  if (status === "failed") return "failed";
+  if (status === "cancelled" || status === "interrupted") return "stopped";
+  if (status === "declined" || status === "failed") return status;
   return "done";
 };
+const activityStatus = (status: string): Activity["status"] => phaseStatus(stepPhase(status));
+
+/** The state a tool's presentation reads, where a step a person ended reads as one that failed. */
+const toolStatus = (phase: StepPhase) =>
+  phase === "running" ? "inProgress" : phase === "done" ? "completed" : "failed";
+
+const toolCall = (
+  call: Pick<CodexDynamicToolCallView, "callId" | "namespace" | "tool"> & {
+    readonly input: unknown;
+    /** The result's blocks, or the digest a transcript keeps in its place. */
+    readonly result: unknown;
+    readonly title?: string | null;
+    readonly outputOmitted?: boolean;
+  },
+  phase: StepPhase,
+  cwd: string | null,
+): CodexDynamicToolCallView => ({
+  callId: call.callId,
+  namespace: call.namespace,
+  tool: call.tool,
+  arguments: (call.input ?? null) as CodexDynamicToolCallView["arguments"],
+  displayTitle: call.title ?? null,
+  ...(cwd ? { cwd } : {}),
+  ...(call.outputOmitted ? { outputOmitted: true } : {}),
+  status: toolStatus(phase),
+  success: phase === "running" ? null : phase === "done",
+  completed: phase !== "running",
+  contentItems:
+    call.result == null
+      ? null
+      : (Array.isArray(call.result) ? call.result : [call.result]).map((block: unknown) => ({
+          type: "inputText",
+          text: textOf(block) ?? json(block) ?? "",
+        })),
+});
+
+/** An integration's call, under way for as long as its own status says so. */
+const mcpCall = (item: ProtocolMcpToolCallItem) => projectCodexMcpToolCall(item, "inProgress");
+
+const elapsed = (startedAt: string | null, completedAt: string | null): number | null =>
+  startedAt === null || completedAt === null
+    ? null
+    : Math.max(0, Date.parse(completedAt) - Date.parse(startedAt));
 
 const generationTitle = (status: Activity["status"]): string => {
   if (status === "running") return "Generating image";
   if (status === "done") return GENERATED_IMAGE;
   return "Couldn't generate image";
+};
+
+const utf8Head = (text: string, limit: number): string => {
+  const bytes = Buffer.from(text);
+  if (bytes.length <= limit) return text;
+  let end = limit;
+  while (end > 0 && (bytes[end]! & 0xc0) === 0x80) end--;
+  return `${bytes.toString("utf8", 0, end)}…`;
 };
 
 export const utf8Tail = (text: string, limit: number): { text: string; truncated: boolean } => {
@@ -289,7 +366,16 @@ export const runtimeItemProjector =
       queued = false,
       activeRunId = null,
       providers = [],
-    }: { queued?: boolean; activeRunId?: string | null; providers?: MobileProviders } = {},
+      cwd = null,
+      names = noStepNames,
+    }: {
+      queued?: boolean;
+      activeRunId?: string | null;
+      providers?: MobileProviders;
+      /** The folder the chat works in, which its steps' paths are read from. */
+      cwd?: string | null;
+      names?: StepNames;
+    } = {},
   ): ChatItem | null => {
     // The record can keep this flag on a message its interrupted run never finished.
     const arriving = (flag: boolean) => flag && item.runId === activeRunId;
@@ -297,25 +383,21 @@ export const runtimeItemProjector =
       id: chatItemId(sourceThreadId, sourceItemId),
       at: item.startedAt ?? item.updatedAt,
     };
-    const work = (
+    const phase = stepPhase(item.status);
+    const step = (
       category: Activity["category"],
-      title: string,
-      detail: string | null = null,
-      output: string | null = null,
-      outputTruncated = false,
-      images: Activity["images"] = [],
-      imageAction?: Activity["imageAction"],
+      presentation: StepPresentation,
+      extra: Partial<Pick<Activity, "images" | "imageAction" | "outputTruncated">> = {},
     ): Activity => ({
       ...base,
       kind: "activity",
       category,
-      title,
-      detail,
-      output,
-      outputTruncated,
-      status: activityStatus(item.status),
-      images,
-      ...(imageAction ? { imageAction } : {}),
+      status: phaseStatus(phase),
+      durationMs: elapsed(item.startedAt, item.completedAt),
+      images: [],
+      outputTruncated: false,
+      ...presentation,
+      ...extra,
       unavailableImages: missingCopies(item),
     });
     const notice = (text: string, tone: "info" | "warning" | "danger" = "info"): ChatItem => ({
@@ -405,41 +487,90 @@ export const runtimeItemProjector =
           truncated: false,
         };
       case "command_execution":
-        return work(
+        if (item.noticeCode)
+          return notice(item.title ?? item.input, item.noticeCode === "failed" ? "danger" : "info");
+        return step(
           "command",
-          item.title ?? "Run command",
-          item.input,
-          item.output ?? null,
-          item.outputOmitted,
+          presentCommand({
+            command: item.input,
+            actions: item.commandActions?.map((action) => ({ ...action })),
+            cwd,
+            phase,
+            exitCode: item.exitCode ?? null,
+            output: item.output ?? null,
+          }),
+          { outputTruncated: item.outputOmitted ?? false },
         );
       case "file_change":
-        return work(
+        return step(
           "file",
-          item.title ?? item.fileName,
-          item.fileName,
-          item.diffStr ?? json(item.changes),
-          item.outputOmitted,
+          presentEdit({
+            changes: projectAgentRuntimeFileChanges(item),
+            cwd,
+            phase,
+            failure: phase === "failed" ? (item.diffStr ?? null) : null,
+          }),
+          { outputTruncated: item.outputOmitted ?? false },
         );
-      case "file_search":
-        return work("search", "Search files", item.pattern ?? null, json(item.results));
+      case "file_search": {
+        const results = item.results?.map(({ fileName, line, preview }) =>
+          [line === undefined ? fileName : `${fileName}:${line}`, preview?.trim()]
+            .filter(Boolean)
+            .join("  "),
+        );
+        return step(
+          "search",
+          presentTool(
+            toolCall(
+              {
+                callId: item.id,
+                namespace: null,
+                tool: "search",
+                input: { pattern: item.pattern, path: item.directory },
+                result: null,
+              },
+              phase,
+              cwd,
+            ),
+            { cwd, phase, output: results?.join("\n") || null, names },
+          ),
+        );
+      }
       case "web_search":
-        return work("web", "Search the web", item.patterns?.join(", ") ?? null, json(item.results));
+        return step(
+          "web",
+          presentWebSearch({
+            query: item.patterns?.join(" ") ?? "",
+            action: item.action ?? null,
+            results: item.results ?? null,
+            phase,
+          }),
+        );
       case "dynamic_tool": {
-        const output = toolOutput(item.output ?? item.mcpToolCall?.result);
+        if (isAgentRuntimeToolHidden(item)) return null;
+        const mcp = item.mcpToolCall;
+        const result = (item.outputOmitted ? null : mcp?.result?.content) ?? item.output;
+        const output = item.outputOmitted ? null : toolOutput(item.output ?? mcp?.result);
+        const outputTruncated = item.outputOmitted ?? false;
         const kept = files(
           (item.attachments ?? []).filter((file) => file.type === "image").slice(0, STEP_IMAGES),
         );
         if (item.toolName === "imageGeneration") {
-          const status = activityStatus(item.status);
+          const status = phaseStatus(phase);
           const prompt = isRecord(item.input) ? item.input.prompt : null;
-          return work(
+          return step(
             "image",
-            generationTitle(status),
-            typeof prompt === "string" ? prompt : null,
-            output,
-            item.outputOmitted,
-            status === "done" ? kept.map((image) => ({ ...image, name: GENERATED_IMAGE })) : [],
-            "generate",
+            {
+              title: generationTitle(status),
+              detail: typeof prompt === "string" ? prompt : null,
+              output,
+            },
+            {
+              outputTruncated,
+              images:
+                status === "done" ? kept.map((image) => ({ ...image, name: GENERATED_IMAGE })) : [],
+              imageAction: "generate",
+            },
           );
         }
         const inspected =
@@ -447,48 +578,88 @@ export const runtimeItemProjector =
           (item.toolName === "imageView" || item.viewedImagePath !== undefined) &&
           (kept.length > 0 || Boolean(item.unavailableImages?.length));
         if (inspected) {
-          return work(
+          return step(
             "image",
-            viewedImageTitle(
-              kept[0]?.name ||
-                imageBasename(item.viewedImagePath) ||
-                item.unavailableImages?.[0]?.name ||
-                null,
-            ),
-            item.viewedImagePath ?? null,
-            output,
-            item.outputOmitted,
-            kept,
-            "view",
+            {
+              title: viewedImageTitle(
+                kept[0]?.name ||
+                  imageBasename(item.viewedImagePath) ||
+                  item.unavailableImages?.[0]?.name ||
+                  null,
+              ),
+              detail: item.viewedImagePath ?? null,
+              output,
+            },
+            { outputTruncated, images: kept, imageAction: "view" },
           );
         }
-        return work(
+        const { namespace, tool } = parseAgentRuntimeToolName(item.toolName);
+        const extra = { outputTruncated, images: stepImages(item, kept) };
+        // An Automation edit is a Nodex tool the desktop shows as the integration call it is.
+        if (mcp && (namespace !== "nodex_app" || tool === "automations_update"))
+          return step(
+            "tool",
+            presentMcpTool(
+              mcpCall({ ...(mcp as ProtocolMcpToolCallItem), status: toolStatus(phase) }),
+              {
+                appName: mcp.appContext?.appName ?? null,
+                output: output ?? mcp.error?.message ?? null,
+              },
+            ),
+            extra,
+          );
+        return step(
           "tool",
-          item.title ?? item.toolName ?? "Tool",
-          null,
-          output,
-          item.outputOmitted,
-          stepImages(item, kept),
+          presentTool(
+            toolCall(
+              {
+                callId: item.id,
+                namespace,
+                tool,
+                input: item.input,
+                result,
+                title: item.title,
+                outputOmitted: item.outputOmitted,
+              },
+              phase,
+              cwd,
+            ),
+            { cwd, phase, output, names },
+          ),
+          extra,
         );
       }
-      case "subagent":
-        return work(
-          "agent",
-          item.title ?? "Delegate work",
-          item.prompt,
-          item.result ?? item.progress ?? null,
-        );
-      case "thread_created":
-        return work("agent", item.title ?? "Start an agent", item.targetModel);
+      case "subagent": {
+        const prompt = item.prompt.trim();
+        const { displayName } = projectAgentRuntimeSubagentDisplay(item);
+        const [progress, result] = [item.progress?.trim(), item.result?.trim()];
+        return step("agent", {
+          title: displayName ?? chatProgress(prompt.split("\n", 1)[0]) ?? "Delegated task",
+          detail: prompt || null,
+          output: (phase === "running" ? progress || result : result || progress) || null,
+          outputFormat: "markdown",
+        });
+      }
+      case "thread_created": {
+        const model = mobileAgentModel(providers, item.targetProviderInstanceId, item.targetModel);
+        return step("agent", {
+          title: item.title ?? `Started a chat on ${model?.name ?? item.targetModel}`,
+          detail: null,
+          output: null,
+        });
+      }
       case "proposed_plan":
-        return work("plan", "Plan", null, item.markdown);
+        // A plan is written to be read, as a reply is.
+        return {
+          ...base,
+          kind: "assistant",
+          text: item.markdown,
+          streaming: arriving(item.streaming),
+          truncated: false,
+          unavailableImages: [],
+        };
       case "todo_list":
-        return work(
-          "plan",
-          "Plan",
-          item.explanation ?? null,
-          item.steps.map((step) => step.text).join("\n"),
-        );
+        return step("plan", presentPlan(item.steps, item.explanation ?? null));
       case "error":
         return notice(item.failure.message, "danger");
       case "system_notice":
@@ -533,31 +704,54 @@ export const projectNativeItem = (
   threadId: string,
   runId: string | null,
   item: ThreadItem,
+  { folder = null, names = noStepNames }: { folder?: string | null; names?: StepNames } = {},
 ): ChatItem => {
   const base = {
     id: chatItemId(threadId, item.id, runId),
     at: new Date(item.startedAtMs ?? item.completedAtMs ?? 0).toISOString(),
   };
   const pictures = nativePictures(sessionId, threadId, runId, item);
-  const work = (
+  const phase = stepPhase("status" in item ? item.status : "completed");
+  const durationMs =
+    ("durationMs" in item ? item.durationMs : null) ??
+    (item.startedAtMs != null && item.completedAtMs != null
+      ? Math.max(0, item.completedAtMs - item.startedAtMs)
+      : null);
+  const step = (
     category: Activity["category"],
-    title: string,
-    detail: string | null,
-    output: string | null,
-    status = "completed",
+    presentation: StepPresentation,
     imageAction?: Activity["imageAction"],
   ): Activity => ({
     ...base,
     kind: "activity",
     category,
-    title,
-    detail,
-    output,
+    status: phaseStatus(phase),
+    durationMs,
     outputTruncated: false,
-    status: activityStatus(status),
+    ...presentation,
     ...(imageAction ? { imageAction } : {}),
     ...pictures,
   });
+  const tool = (
+    call: { readonly namespace: string | null; readonly tool: string; readonly input: unknown },
+    result: unknown,
+    said = phase,
+  ) => {
+    const { namespace, tool: name } = parseAgentRuntimeToolName(
+      call.namespace ? `${call.namespace}.${call.tool}` : call.tool,
+    );
+    return step(
+      "tool",
+      presentTool(
+        toolCall(
+          { callId: item.id, namespace, tool: name, input: call.input, result },
+          said,
+          folder,
+        ),
+        { cwd: folder, phase: said, output: toolOutput(result), names },
+      ),
+    );
+  };
   switch (item.type) {
     case "userMessage":
       return {
@@ -593,53 +787,72 @@ export const projectNativeItem = (
         truncated: false,
       };
     case "commandExecution":
-      return work("command", "Run command", item.command, item.aggregatedOutput, item.status);
+      return step(
+        "command",
+        presentCommand({
+          command: item.command,
+          actions: item.commandActions,
+          cwd: folder ?? item.cwd,
+          phase,
+          exitCode: item.exitCode,
+          output: item.aggregatedOutput,
+        }),
+      );
     case "fileChange":
-      return work("file", "Edit files", null, json(item.changes), item.status);
-    case "webSearch": {
-      const sources = readWebSearchSources(item.results);
-      return work("web", "Search the web", item.query, sources.length ? json(sources) : null);
-    }
+      return step("file", presentEdit({ changes: item.changes, cwd: folder, phase }));
+    case "webSearch":
+      return step(
+        "web",
+        presentWebSearch({ query: item.query, action: item.action, results: item.results, phase }),
+      );
     case "mcpToolCall":
-      return work(
+      return step(
         "tool",
-        item.tool,
-        item.server,
-        toolOutput(item.result) ?? json(item.error),
-        item.status,
+        presentMcpTool(mcpCall(item), {
+          appName: item.appContext?.appName ?? null,
+          output: toolOutput(item.result) ?? item.error?.message ?? null,
+        }),
       );
     case "dynamicToolCall":
-      return work("tool", item.tool, item.namespace, toolOutput(item.contentItems), item.status);
+      return tool(
+        { namespace: item.namespace, tool: item.tool, input: item.arguments },
+        item.contentItems,
+      );
     case "functionCallOutput":
-      return work("tool", item.name, item.namespace, toolOutput(item.output));
+      return tool({ namespace: item.namespace, tool: item.name, input: null }, item.output);
     case "imageView":
-      return work(
+      return step(
         "image",
-        viewedImageTitle(imageBasename(item.path)),
-        isInlineImage(item.path) ? null : item.path,
-        null,
-        "completed",
+        {
+          title: viewedImageTitle(imageBasename(item.path)),
+          detail: isInlineImage(item.path) ? null : item.path,
+          output: null,
+        },
         "view",
       );
     case "imageGeneration": {
-      const status = item.failure ? "failed" : item.status;
-      return work(
+      const status = item.failure ? "failed" : activityStatus(item.status);
+      return step(
         "image",
-        generationTitle(activityStatus(status)),
-        item.revisedPrompt,
-        null,
-        status,
+        { title: generationTitle(status), detail: item.revisedPrompt, output: null, status },
         "generate",
       );
     }
     case "plan":
-      return work("plan", "Plan", null, item.text);
+      return {
+        ...base,
+        kind: "assistant",
+        text: item.text,
+        streaming: false,
+        truncated: false,
+        unavailableImages: [],
+      };
     case "subAgentActivity":
-      return work("agent", "Agent activity", item.model, null);
+      return step("agent", presentSubagentActivity(item));
     case "collabAgentToolCall":
-      return work("agent", item.tool, item.prompt, json(item.agentsStates), item.status);
+      return step("agent", presentAgentCall(item, phase));
     default:
-      return work("other", "Activity", null, null);
+      return step("other", { title: "Activity", detail: null, output: null });
   }
 };
 
@@ -658,7 +871,7 @@ export const withLiveOutput = (
   live: { readonly text: string; readonly truncated: boolean } | null,
 ): ChatItem => {
   if (item.kind !== "activity" || item.status !== "running" || live === null) return item;
-  const { text, truncated } = utf8Tail(live.text, TEXT_BYTES);
+  const { text, truncated } = utf8Tail(terminalText(live.text), TEXT_BYTES);
   return { ...item, output: text, outputTruncated: live.truncated || truncated };
 };
 
@@ -674,33 +887,50 @@ export const boundChatItem = (item: ChatItem): ChatItem => {
   const { text, truncated } = utf8Tail(item.output ?? "", OUTPUT_BYTES);
   return {
     ...item,
+    ...(item.action?.type === "edit"
+      ? {
+          action: {
+            ...item.action,
+            files: item.action.files
+              .slice(0, WINDOW_EDITED_FILES)
+              .map((file) => ({ ...file, diff: null })),
+          },
+        }
+      : {}),
     images: item.images.slice(0, WINDOW_STEP_IMAGES),
-    title: utf8Tail(item.title, 512).text,
-    detail: item.detail === null ? null : utf8Tail(item.detail, OUTPUT_BYTES).text,
+    title: utf8Head(item.title, 1024),
+    detail: item.detail === null ? null : utf8Head(item.detail, DETAIL_BYTES),
     output: item.output === null ? null : text,
     outputTruncated: item.outputTruncated || truncated,
   };
 };
 
-/** The source yields newest first. The last kept row is the exclusive anchor for older items. */
+/**
+ * The source yields newest first. The last row read is the exclusive anchor for older items, whether
+ * the phone shows that row or, with no item, leaves it out.
+ */
 export const transcriptWindow = (
-  newest: readonly { item: ChatItem; cursor: string }[],
+  newest: readonly { item: ChatItem | null; cursor: string }[],
   more: boolean,
 ) => {
   const items: ChatItem[] = [];
   let bytes = 0;
   let anchor: string | null = null;
+  let full = false;
   for (const row of newest) {
-    const item = boundChatItem(row.item);
-    const size = Buffer.byteLength(JSON.stringify(item));
-    if (items.length > 0 && (items.length >= WINDOW_ITEMS || bytes + size > WINDOW_BYTES)) break;
-    bytes += size;
-    items.push(item);
+    if (row.item) {
+      const item = boundChatItem(row.item);
+      const size = Buffer.byteLength(JSON.stringify(item));
+      full = items.length > 0 && (items.length >= WINDOW_ITEMS || bytes + size > WINDOW_BYTES);
+      if (full) break;
+      bytes += size;
+      items.push(item);
+    }
     anchor = row.cursor;
   }
   return {
     items: items.reverse(),
-    historyCursor: more || items.length < newest.length ? anchor : null,
+    historyCursor: more || full ? anchor : null,
   };
 };
 

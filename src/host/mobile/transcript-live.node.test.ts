@@ -27,6 +27,7 @@ import { CoreModules } from "../../main/core-runtime/CoreModules";
 import { DatabaseNotifierRuntime } from "../../main/host-runtime/DatabaseNotifierRuntime";
 import { ProjectRuntimeLifecycleRuntime } from "../../main/host-runtime/ProjectRuntimeLifecycleRuntime";
 import { acquireAgentRuntimeProcess } from "../../main/platform/node/AgentRuntimeProcess";
+import { LibraryModule } from "../../main/library-application/LibraryModule";
 import { ProjectWorkspace } from "../../main/project-application/ProjectWorkspace";
 import { HostInvocation } from "../HostInvocation";
 import { PhoneRequests } from "./PhoneRequests";
@@ -144,6 +145,7 @@ it.live(
           Effect.provideService(CodexGitProbe, makeGitProbe({ environment: process.env })),
           Effect.provideService(CoreModules, core as never),
           Effect.provideService(ProjectWorkspace, {} as never),
+          Effect.provideService(LibraryModule, {} as never),
           Effect.provideService(ProjectRuntimeLifecycleRuntime, {
             runExclusive: (_id, use) => use,
           }),
@@ -245,6 +247,7 @@ it.live(
             projectSessionInvalidations: Stream.never,
           } as unknown as DatabaseNotifierRuntime["Service"]),
           Effect.provideService(ProjectWorkspace, {} as never),
+          Effect.provideService(LibraryModule, {} as never),
           Effect.provideService(UserPresence, {
             showOnPhone: () => Effect.void,
           } as unknown as UserPresence["Service"]),

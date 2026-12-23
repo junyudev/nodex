@@ -34,6 +34,9 @@ export type NodexToolActivityPart =
       readonly title: string | null;
     };
 
+/** A Page or chat an activity names. */
+export type NodexToolActivityReference = Exclude<NodexToolActivityPart, { kind: "text" }>;
+
 export interface NodexMarkdownDiffLine {
   readonly kind: "added" | "removed" | "separator";
   readonly text: string;
@@ -267,6 +270,19 @@ function formatActivityLabel(intl: MessageIntl, parts: readonly NodexToolActivit
       "",
     );
 }
+
+/** The sentence with the names a surface has read for the Pages and chats in it. */
+export const nameNodexActivity = (
+  intl: MessageIntl,
+  { parts }: Pick<NodexToolActivity, "parts">,
+  nameOf: (reference: NodexToolActivityReference) => string | null,
+): string =>
+  formatActivityLabel(
+    intl,
+    parts.map((part) =>
+      part.kind === "text" ? part : { ...part, title: nameOf(part) ?? part.title },
+    ),
+  );
 
 function activity(
   intl: MessageIntl,
@@ -2230,8 +2246,8 @@ export function joinNodexActivityParts(
   intl: MessageIntl,
   parts: readonly NodexToolActivityPart[],
   following: boolean,
-): ReadonlyArray<string | Exclude<NodexToolActivityPart, { kind: "text" }>> {
-  const segments: Array<string | Exclude<NodexToolActivityPart, { kind: "text" }>> = [];
+): ReadonlyArray<string | NodexToolActivityReference> {
+  const segments: Array<string | NodexToolActivityReference> = [];
   const appendProse = (words: string) => {
     const previous = segments.at(-1);
     if (typeof previous === "string") segments[segments.length - 1] = `${previous}${words}`;

@@ -54,6 +54,20 @@ describe("flattenNodexMarkdown", () => {
     );
   });
 
+  it("links a web picture rather than loading it, where a tool or a web page wrote the words", () => {
+    for (const [written, shown] of [
+      ["![chart](https://x.test/a.png)", "[chart](https://x.test/a.png)"],
+      ['See ![](https://x.test/a.png "t") now', "See [Picture](https://x.test/a.png) now"],
+      ["![a](https://x.test/a_(1).png)", "[a](https://x.test/a_(1).png)"],
+      ["![a][ref]\n\n[ref]: https://x.test/a.png", "[a][ref]\n\n[ref]: https://x.test/a.png"],
+      ["[![build](https://x.test/b.svg)](https://x.test)", "[build](https://x.test)"],
+      // One the host keeps loads no address, and code keeps its text.
+      ["![a](nodex://files/a)", "![a](nodex://files/a)"],
+      ["`![a](https://x.test/a.png)`", "`![a](https://x.test/a.png)`"],
+    ] as const)
+      expect(flattenNodexMarkdown(written, { webPictures: "linked" })).toBe(shown);
+  });
+
   it("leaves a picture in running text, in a list or in code where it is", () => {
     for (const text of [
       "See ![a](nodex://files/a) here",

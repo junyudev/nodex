@@ -37,6 +37,7 @@
       --color-danger-soft: #fbecea;
       --color-warning: #9d610e;
       --color-success: #277644;
+      --color-success-soft: #e6f4ea;
     }
 
     @variant dark {
@@ -59,6 +60,7 @@
       --color-danger-soft: #3a1f1c;
       --color-warning: #e3b34f;
       --color-success: #6bc67f;
+      --color-success-soft: #17301f;
     }
   }
 }

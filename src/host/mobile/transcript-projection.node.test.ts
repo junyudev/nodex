@@ -1,7 +1,10 @@
 import type { AgentSnapshot, AgentTurnItem } from "@nodex/agent-runtime/contracts";
 import type { ThreadItem } from "@nodex/codex-app-server-protocol/v2";
 import type { ChatItem, ChatSnapshot } from "@nodex/mobile-protocol";
+import { it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
 import { describe, expect, test } from "vitest";
+import { makeStepNaming } from "./step-names";
 import {
   approvalOptions,
   boundChatItem,
@@ -71,23 +74,6 @@ const snapshot = (items: ChatItem[]): ChatSnapshot => ({
 });
 
 describe("Mobile transcript", () => {
-  test("includes sources in a native web search's activity output", () => {
-    const item = projectNativeItem("session", "thread", "turn", {
-      type: "webSearch",
-      id: "search",
-      query: "release notes",
-      action: null,
-      results: [
-        { type: "text_result", url: "https://example.com/release", title: "Release notes" },
-        { url: "https://example.com/preview", snippet: "Page contents" },
-      ],
-    });
-    expect(item).toMatchObject({ kind: "activity", category: "web", detail: "release notes" });
-    expect(item.kind === "activity" && JSON.parse(item.output ?? "null")).toEqual([
-      { url: "https://example.com/release", title: "Release notes", label: "example.com/release" },
-    ]);
-  });
-
   test.each([
     [{ ...base, type: "command_execution", input: "echo hi", output: "hi" }, "command"],
     [{ ...base, type: "file_change", fileName: "a.md", diffStr: "+ added" }, "file"],
@@ -112,7 +98,12 @@ describe("Mobile transcript", () => {
       "agent",
     ],
     [
-      { ...base, type: "proposed_plan", planId: "plan", markdown: "Steps", streaming: false },
+      {
+        ...base,
+        type: "todo_list",
+        planId: "plan",
+        steps: [{ id: "a", text: "A", status: "running" }],
+      },
       "plan",
     ],
   ] as const)("projects a work category", (item, category) => {
@@ -174,6 +165,10 @@ describe("Mobile transcript", () => {
     expect(small.items[0]?.id).toBe("79");
     expect(small.items.at(-1)?.id).toBe("0");
     expect(small.historyCursor).toBe("79");
+    // Steps the phone leaves out still lead to what came before them.
+    const hidden = rows.map(({ cursor }) => ({ item: null, cursor }));
+    expect(transcriptWindow(hidden, true)).toEqual({ items: [], historyCursor: "99" });
+    expect(transcriptWindow(hidden, false)).toEqual({ items: [], historyCursor: null });
     const large = transcriptWindow(
       rows.map((row) => ({
         ...row,
@@ -246,6 +241,366 @@ describe("Mobile transcript", () => {
   });
 });
 
+describe("what a step says it did", () => {
+  const cwd = "/work/repo";
+  const step = (item: Record<string, unknown>) => {
+    const projected = projectRuntimeItem(
+      "chat",
+      { ...base, ...item } as AgentTurnItem,
+      undefined,
+      undefined,
+      { cwd },
+    );
+    if (projected?.kind !== "activity") throw new Error("Expected a step");
+    return projected;
+  };
+  const command = (input: string, rest: Record<string, unknown> = {}) =>
+    step({ type: "command_execution", input, ...rest });
+  const tool = (toolName: string, input: unknown, rest: Record<string, unknown> = {}) =>
+    step({ type: "dynamic_tool", toolName, input, ...rest });
+
+  test("a command is named by what ran, on one line, and kept whole in its detail", () => {
+    const script = `cd ${cwd} && vp test run \\\n  --config config/vitest.ts`;
+    expect(command(script, { exitCode: 0 })).toMatchObject({
+      title: "Ran vp test run \\ --config config/vitest.ts",
+      detail: script,
+      action: { type: "command", line: "vp test run \\ --config config/vitest.ts", exitCode: 0 },
+    });
+    // The shell a provider wraps a command in is not what the Agent ran.
+    expect(command("/bin/zsh -lc 'git status'").title).toBe("Ran git status");
+    // Another folder changes what the command means, so it stays.
+    expect(command("cd /elsewhere && ls").title).toBe("Ran cd /elsewhere && ls");
+  });
+
+  test.each([
+    ["running", {}, "Running npm test", "running"],
+    ["completed", { exitCode: 1 }, "Command failed (npm test)", "failed"],
+    ["failed", {}, "Command failed (npm test)", "failed"],
+    ["interrupted", {}, "Stopped npm test", "declined"],
+  ])("a %s command says how it went", (status, rest, title, shown) => {
+    expect(command("npm test", { status, ...rest })).toMatchObject({ title, status: shown });
+  });
+
+  test("a command that only looked around reads as what it looked at", () => {
+    const commandActions = [
+      { type: "read", command: "sed a.ts", name: "a.ts", path: "src/a.ts" },
+      { type: "read", command: "sed a.ts", name: "a.ts", path: "src/a.ts" },
+      { type: "search", command: "rg x", query: "x", path: `${cwd}/docs` },
+      { type: "listFiles", command: "ls", path: "/other/place/for/files" },
+    ];
+    expect(command("sed a.ts; rg x docs", { commandActions })).toMatchObject({
+      title: "Read a.ts, searched for x in docs, listed files in …/for/files",
+      detail: "sed a.ts; rg x docs",
+      action: { type: "explore", subjects: ["read", "read", "search", "list"] },
+    });
+    expect(
+      command("cat a.ts && npm test", {
+        commandActions: [commandActions[0], { type: "unknown", command: "npm test" }],
+      }).title,
+    ).toBe("Ran cat a.ts && npm test");
+  });
+
+  test("a Skill an Agent reads is named as the Skill", () => {
+    const path = `${cwd}/.agents/skills/design-guidelines/SKILL.md`;
+    expect(
+      command(`cat ${path}`, {
+        commandActions: [{ type: "read", command: `cat ${path}`, name: "SKILL.md", path }],
+      }),
+    ).toMatchObject({
+      title: "Loaded the Design Guidelines Skill",
+      action: { type: "explore", subjects: ["skill"] },
+    });
+  });
+
+  test("what a command wrote reads as its terminal left it", () => {
+    const item = command("build", { output: "\u001b[32mok\u001b[0m\r\n10%\r50%\r100%\ndone" });
+    expect(item.output).toBe("ok\n100%\ndone");
+  });
+
+  test("an edit names its files and measures them, with diffs only in the opened step", () => {
+    const item = step({
+      type: "file_change",
+      fileName: "a.ts",
+      changes: [
+        { operation: "add", path: `${cwd}/src/new.ts`, diff: "one\ntwo\n" },
+        {
+          operation: "modify",
+          path: "src/a.ts",
+          diff: "--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-x\n+y",
+          additions: 1,
+          deletions: 1,
+        },
+      ],
+    });
+    expect(item).toMatchObject({
+      title: "Edited 2 files",
+      output: null,
+      action: {
+        type: "edit",
+        files: [
+          { path: "src/new.ts", change: "add", additions: 2, deletions: 0, diff: "+one\n+two" },
+          { path: "src/a.ts", change: "edit", additions: 1, diff: "@@ -1 +1 @@\n-x\n+y" },
+        ],
+        lines: { additions: 3, deletions: 1 },
+      },
+    });
+    // A folder at the root of a disk is one a path can be inside too.
+    const atRoot = projectRuntimeItem(
+      "chat",
+      {
+        ...base,
+        type: "file_change",
+        fileName: "a.ts",
+        changes: [{ operation: "add", path: "/src/a.ts", diff: "one" }],
+      } as unknown as AgentTurnItem,
+      undefined,
+      undefined,
+      { cwd: "/" },
+    );
+    expect(atRoot).toMatchObject({ action: { files: [{ path: "src/a.ts" }] } });
+    const bounded = boundChatItem(item);
+    expect(bounded).toMatchObject({
+      action: {
+        files: [
+          { additions: 2, diff: null },
+          { additions: 1, diff: null },
+        ],
+      },
+    });
+  });
+
+  test.each([
+    [{ operation: "add", path: "src/a.ts" }, "completed", "Created a.ts"],
+    [{ operation: "delete", path: "src/a.ts" }, "completed", "Deleted a.ts"],
+    [{ operation: "modify", path: "src/a.ts" }, "running", "Editing a.ts"],
+    [{ operation: "modify", path: "src/a.ts" }, "cancelled", "Didn't edit a.ts"],
+    [
+      { operation: "move", oldPath: "src/a.ts", path: "src/b.ts" },
+      "completed",
+      "Moved a.ts to b.ts",
+    ],
+    [
+      { operation: "move", oldPath: "src/a.ts", path: "lib/a.ts" },
+      "completed",
+      "Moved a.ts to lib",
+    ],
+  ])("one file's change says what happened to it: %o", (change, status, title) => {
+    expect(step({ type: "file_change", fileName: "a.ts", status, changes: [change] }).title).toBe(
+      title,
+    );
+  });
+
+  test("a failed edit says why instead of showing a diff it never made", () => {
+    expect(
+      step({
+        type: "file_change",
+        fileName: "src/a.ts",
+        status: "failed",
+        diffStr: "String to replace not found",
+      }),
+    ).toMatchObject({
+      title: "Couldn't edit a.ts",
+      output: "String to replace not found",
+      action: { files: [{ path: "src/a.ts", diff: null }] },
+    });
+  });
+
+  test("a web search lists the pages it found, and a page read by its address is named", () => {
+    const results = [
+      { type: "text_result", url: "https://example.com/release", title: "Release [notes]" },
+      { url: "https://example.com/preview", snippet: "Page contents" },
+    ];
+    expect(step({ type: "web_search", patterns: ["release notes"], results })).toMatchObject({
+      title: "Searched the web for release notes",
+      output: "- [Release \\[notes\\]](<https://example.com/release>) · example.com",
+      outputFormat: "markdown",
+    });
+    expect(
+      step({
+        type: "web_search",
+        patterns: ["https://www.example.com/docs/"],
+        results: [{ snippet: "Page contents" }],
+      }),
+    ).toMatchObject({ title: "Read example.com/docs", output: "Page contents" });
+    expect(
+      projectNativeItem("session", "thread", "turn", {
+        type: "webSearch",
+        id: "search",
+        query: "release notes",
+        action: null,
+        results,
+      }),
+    ).toMatchObject({ category: "web", title: "Searched the web for release notes" });
+  });
+
+  test("a plan counts what is done and is never itself under way", () => {
+    expect(
+      step({
+        type: "todo_list",
+        status: "running",
+        steps: [
+          { id: "a", text: "Explore", status: "completed" },
+          { id: "b", text: "Build", status: "running" },
+          { id: "c", text: "Check", status: "pending" },
+        ],
+      }),
+    ).toMatchObject({
+      title: "Plan · 1 of 3 done",
+      status: "done",
+      output: "- [x] Explore\n- [ ] **Build**\n- [ ] Check",
+    });
+  });
+
+  test("a proposed plan reads as the reply it is", () => {
+    const plan = { ...base, type: "proposed_plan", planId: "plan", markdown: "## Steps" } as const;
+    expect(projectRuntimeItem("chat", { ...plan, streaming: false })).toMatchObject({
+      kind: "assistant",
+      text: "## Steps",
+    });
+  });
+
+  test("an Agent's own reading tools are named by what they looked at", () => {
+    expect(tool("Read", { file_path: `${cwd}/src/a.ts` }, { output: "text" })).toMatchObject({
+      category: "search",
+      title: "Read a.ts",
+      detail: `${cwd}/src/a.ts`,
+      output: "text",
+      action: { type: "explore", subjects: ["read"] },
+    });
+    expect(tool("Grep", { pattern: "foo", path: `${cwd}/src` }).title).toBe(
+      "Searched for foo in src",
+    );
+  });
+
+  test("a Nodex tool says what it did, and opens on the text it read", () => {
+    const output = {
+      resource: { type: "page", id: "page-1", title: { markdown: "Release plan" } },
+      content: { format: "markdown", markdown: "# Ship it" },
+    };
+    const read = { output: [{ type: "text", text: JSON.stringify(output) }] };
+    expect(tool("mcp__nodex_app__fetch", { id: "page-1" }, read)).toMatchObject({
+      title: "Read “Release plan”",
+      output: "# Ship it",
+      outputFormat: "markdown",
+      action: { type: "tool", source: null, subject: "page", repeat: "Read {count} pages" },
+    });
+  });
+
+  it.effect("a Page a step acted on goes by the name it has now, read once for every step", () =>
+    Effect.gen(function* () {
+      const names: Record<string, string> = { "page-1": "Release plan" };
+      const reads: string[] = [];
+      const named = makeStepNaming((reference) =>
+        Effect.sync(() => {
+          const id = reference.kind === "page" ? reference.pageId : reference.sessionId;
+          reads.push(id);
+          return names[id] ?? null;
+        }),
+      );
+      const update = (pageId: string) =>
+        named((known) =>
+          projectRuntimeItem(
+            "chat",
+            {
+              ...base,
+              type: "dynamic_tool",
+              toolName: "mcp__nodex_app__update_page",
+              input: { pageId, body: { kind: "replace", markdown: "Done" } },
+            } as AgentTurnItem,
+            undefined,
+            undefined,
+            { names: known },
+          ),
+        );
+      expect(yield* update("page-1")).toMatchObject({ title: "Updated “Release plan”" });
+      // A Page its Member cannot read is never named by its identity.
+      expect(yield* update("page-2")).toMatchObject({ title: "Updated page" });
+      expect(yield* update("page-1")).toMatchObject({ title: "Updated “Release plan”" });
+      expect(reads).toEqual(["page-1", "page-2"]);
+    }),
+  );
+
+  test("calls another row already accounts for are left out", () => {
+    const call = (toolName: string, status = "completed") =>
+      projectRuntimeItem("chat", {
+        ...base,
+        type: "dynamic_tool",
+        toolName,
+        input: {},
+        status,
+      } as AgentTurnItem);
+    expect(call("mcp__nodex_app__task_wait")).toBeNull();
+    expect(call("mcp__nodex_app__delegate_task")).toBeNull();
+    expect(call("mcp__nodex_app__delegate_task", "failed")).not.toBeNull();
+  });
+
+  test("an integration's call leads with the integration", () => {
+    const mcpToolCall = {
+      type: "mcpToolCall",
+      id: "call",
+      server: "linear",
+      tool: "list_issues",
+      status: "completed",
+      arguments: { query: "login bug" },
+      result: { content: [{ type: "text", text: "[]" }] },
+      error: null,
+    };
+    expect(tool("mcp__linear__list_issues", { query: "login bug" }, { mcpToolCall })).toMatchObject(
+      {
+        title: "Linear · List issues · login bug",
+        detail: '{\n  "query": "login bug"\n}',
+        action: { type: "tool", source: "Linear" },
+      },
+    );
+    expect(
+      projectNativeItem("session", "thread", "turn", {
+        ...mcpToolCall,
+        environmentId: null,
+        appContext: null,
+        mcpAppUi: null,
+        pluginId: null,
+        readOnlyHint: null,
+        durationMs: 1200,
+      } as ThreadItem),
+    ).toMatchObject({ title: "Linear · List issues · login bug", durationMs: 1200 });
+  });
+
+  test("an integration's call reads as under way until it ends", () => {
+    const run = (status: string, reported: string) =>
+      tool(
+        "mcp__node_repl__js",
+        { code: "1" },
+        {
+          status,
+          mcpToolCall: {
+            type: "mcpToolCall",
+            id: "call",
+            server: "node_repl",
+            tool: "js",
+            status: reported,
+            arguments: { code: "1" },
+            result: null,
+            error: null,
+          },
+        },
+      ).title;
+    expect(run("running", "inProgress")).toBe("Running JavaScript");
+    expect(run("completed", "completed")).toBe("Ran JavaScript");
+  });
+
+  test("a preparation notice is not a command anyone ran", () => {
+    expect(
+      projectRuntimeItem("chat", {
+        ...base,
+        type: "command_execution",
+        title: "Preparing the worktree",
+        input: "worktree",
+        noticeCode: "worktree",
+      }),
+    ).toMatchObject({ kind: "notice", tone: "info", text: "Preparing the worktree" });
+  });
+});
+
 describe("a step's pictures", () => {
   const PNG =
     "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEElEQVR4nGPQzrkJRwzEcQBLchcBrdrRDQAAAABJRU5ErkJggg==";
@@ -296,7 +651,7 @@ describe("a step's pictures", () => {
         resultImages: returned(1),
       }),
     );
-    expect(step).toMatchObject({ category: "tool", title: "screenshot" });
+    expect(step).toMatchObject({ category: "tool", title: "Browser · Screenshot" });
     expect(step.output).toBe("Captured the page.");
     expect(step.images).toEqual([
       { ref: expect.any(String), name: "Tool output", mimeType: "image/png", size: null },
@@ -451,10 +806,7 @@ describe("a step's pictures", () => {
         },
       }),
     );
-    expect(JSON.parse(step.output ?? "null")).toEqual({
-      content: [{ type: "image" }],
-      structuredContent: { width: 4 },
-    });
+    expect(JSON.parse(step.output ?? "null")).toEqual({ width: 4 });
     // The attachment owner reads only an MCP result or a list of blocks, so none is offered.
     expect(step.images).toEqual([]);
   });
@@ -530,7 +882,7 @@ describe("a connected conversation's pictures", () => {
     if (returned.kind !== "activity") throw new Error("A tool call is a step");
     expect(returned).toMatchObject({
       category: "tool",
-      title: "screenshot",
+      title: "Browser · Screenshot",
       images: [{ name: "Tool output" }],
     });
     expect(returned.output).toBe("Captured.");

@@ -4,8 +4,9 @@ import { plainMarkdownText } from "../../markdown/parse";
 import type { GalleryImage } from "../../navigation/types";
 import type { ChatOutboxEntry } from "../../runtime";
 import { chatGallery } from "./chat-images";
+import { workSummary } from "./steps";
 
-type WorkItem = Extract<ChatItem, { kind: "activity" | "thinking" }>;
+export type WorkItem = Extract<ChatItem, { kind: "activity" | "thinking" }>;
 
 export type TranscriptRow =
   | {
@@ -32,6 +33,8 @@ export type TranscriptRow =
       readonly images: readonly GalleryImage[];
       readonly running: boolean;
       readonly failedCount: number;
+      /** The step the line names: the one under way, or the only one there is. */
+      readonly current: WorkItem | null;
       readonly title: string;
     }
   | { readonly type: "working"; readonly id: "working" };
@@ -77,23 +80,22 @@ export const stepTitle = (item: WorkItem): string =>
     : (thoughtHeading(item.text) ??
       (plainMarkdownText(item.text.slice(0, THOUGHT_EXCERPT_SOURCE)) || "Thought"));
 
-/** One line for a run of work: what it is doing now, or how much it did. */
+const headline = (item: WorkItem): string =>
+  item.kind === "activity"
+    ? item.title
+    : (thoughtHeading(item.text) ?? (item.streaming ? "Thinking" : "Thought"));
+
+/** The step a run of work is known by while it is under way, or when it is all there was. */
+const currentStep = (items: readonly WorkItem[], live: boolean): WorkItem | null =>
+  (live ? items.findLast(isItemRunning) : undefined) ??
+  (items.length === 1 ? (items[0] ?? null) : null);
+
+/** One line for a run of work: what it is doing now, the one thing it did, or all it did. */
 export const workTitle = (items: readonly WorkItem[], live = true): string => {
-  const running = live ? items.findLast(isItemRunning) : undefined;
-  if (running)
-    return running.kind === "activity"
-      ? running.title
-      : (thoughtHeading(running.text) ?? "Thinking");
+  const current = currentStep(items, live);
+  if (current) return headline(current);
   const steps = items.filter((item) => item.kind === "activity");
-  if (steps.length === 0) return "Thought";
-  const viewed = steps.filter((item) => item.imageAction === "view").length;
-  const other = steps.length - viewed;
-  return [
-    viewed > 0 ? `Viewed ${viewed} ${viewed === 1 ? "image" : "images"}` : null,
-    other > 0 ? `${other} ${other === 1 ? "step" : "steps"}` : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  return steps.length === 0 ? "Thought" : workSummary(steps);
 };
 
 /**
@@ -121,6 +123,7 @@ export const transcriptRows = (
       running: live && work.some(isItemRunning),
       failedCount: work.filter((item) => item.kind === "activity" && item.status === "failed")
         .length,
+      current: currentStep(work, live),
       title: workTitle(work, live),
     });
     work = [];

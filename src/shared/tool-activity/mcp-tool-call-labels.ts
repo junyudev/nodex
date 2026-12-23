@@ -189,7 +189,8 @@ function stripMcpAppPrefix(toolName: string, app: ProtocolAppInfo | null): strin
   return stripped.length > 0 ? stripped : toolParts;
 }
 
-function resolveReadableMcpArgument(argumentsValue: unknown): string | null {
+/** The one argument that says what a call was about, when it is short enough to read in a label. */
+export function resolveReadableMcpArgument(argumentsValue: unknown): string | null {
   const record = asRecord(argumentsValue);
   if (!record) return null;
 
