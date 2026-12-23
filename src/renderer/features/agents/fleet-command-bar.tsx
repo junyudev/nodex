@@ -349,7 +349,9 @@ export function FleetCommandBar({
             type="button"
             className={cn(
               ACTION,
-              stopArmed ? "bg-danger text-white ring-transparent hover:bg-danger" : "text-danger",
+              stopArmed
+                ? "bg-(--color-background-danger-solid) text-(--color-text-danger-solid) ring-transparent hover:bg-(--color-background-danger-solid-hover)"
+                : "text-danger",
             )}
             onClick={() => (stopArmed ? confirmStop() : onArmStop())}
           >

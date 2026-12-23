@@ -698,7 +698,7 @@ const TILE_SURFACE: Record<FleetUnit["state"], string> = {
     "bg-[color-mix(in_srgb,var(--fleet-accent)_11%,var(--color-token-main-surface-primary))] ring-[color-mix(in_srgb,var(--fleet-accent)_50%,transparent)] shadow-[0_0_22px_-10px_var(--fleet-accent)]",
   waiting: "bg-token-main-surface-primary ring-1 ring-(--color-text-warning)",
   completed: "bg-transparent ring-token-border",
-  failed: "bg-transparent ring-danger/50",
+  failed: "bg-transparent ring-(--color-text-danger)/50",
   stopped: "bg-transparent ring-token-border",
 };
 const PIP_SURFACE: Record<FleetUnit["state"], string> = {
@@ -706,7 +706,7 @@ const PIP_SURFACE: Record<FleetUnit["state"], string> = {
     "bg-[color-mix(in_srgb,var(--fleet-accent)_62%,var(--color-token-main-surface-primary))]",
   waiting: "bg-(--color-background-warning-solid)",
   completed: "bg-token-foreground/[0.06]",
-  failed: "bg-danger",
+  failed: "bg-(--color-background-danger-solid)",
   stopped: "bg-token-foreground/[0.06]",
 };
 
@@ -932,7 +932,7 @@ const CELL_SURFACE: Record<FleetCell["state"], string> = {
   running:
     "bg-[color-mix(in_srgb,var(--fleet-accent)_70%,var(--color-token-main-surface-primary))]",
   completed: "bg-token-foreground/10",
-  failed: "bg-danger",
+  failed: "bg-(--color-background-danger-solid)",
   stopped: "bg-token-foreground/[0.06]",
   queued: "bg-transparent ring-[0.5px] ring-token-foreground/25 ring-inset",
 };

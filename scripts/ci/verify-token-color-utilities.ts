@@ -36,12 +36,12 @@ async function main(): Promise<void> {
   const missing = validate(usages);
   for (const usage of missing) {
     console.error(
-      `${usage.path}:${usage.line}:${usage.column} Undefined token color utility: ${usage.candidate}`,
+      `${usage.path}:${usage.line}:${usage.column} Undefined color utility: ${usage.candidate}`,
     );
   }
   if (missing.length > 0) {
     throw new Error(
-      `${missing.length} token color usages generate no CSS. Define the color in theme-token-bridge.css or use an existing utility.`,
+      `${missing.length} color usages generate no CSS. Define the color in theme-token-bridge.css or use an existing utility.`,
     );
   }
   console.log(
