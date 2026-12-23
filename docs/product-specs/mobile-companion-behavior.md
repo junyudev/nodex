@@ -260,7 +260,9 @@ reviews and blocked reports still need their own decision. See [Settle](./inbox-
   from the end, a control returns to the newest, and sending always does. The Inbox stream behaves the
   same way.
 - A message reads as its desktop shows it: formatted the same way, with a Page or chat it mentions
-  shown by name rather than as a link's address.
+  shown by name rather than as a link's address. A file on the computer, which a phone cannot open,
+  shows its name and lines as text instead of a link. The marks an Agent writes to tell the app what
+  it did are not shown.
 - A message you send appears in the chat at once and stays there until it is delivered. A brief
   gap in the connection is waited out. If the message could not be sent, or the phone could not
   confirm that it was, the message says so with the reason and offers Retry and Delete. Retry

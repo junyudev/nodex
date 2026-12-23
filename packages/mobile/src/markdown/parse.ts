@@ -1,3 +1,5 @@
+import { fileMention, isFileTarget } from "./file-mention";
+
 const readAttributes = (source: string): Readonly<Record<string, string>> => {
   const attributes: Record<string, string> = {};
   for (const match of source.matchAll(/([\w-]+)="((?:[^"\\]|\\.)*)"/gu)) {
@@ -7,21 +9,96 @@ const readAttributes = (source: string): Readonly<Record<string, string>> => {
   return attributes;
 };
 
-const rewriteDirectives = (line: string): string =>
-  line
-    .replace(/:attachment\{([^}]*)\}/gu, (_, body: string) => {
-      const { name, source } = readAttributes(body);
-      if (!source) return name ?? "";
-      return `[${(name ?? "Attachment").replace(/[[\]]/gu, "\\$&")}](${source})`;
-    })
-    .replace(/:date\{([^}]*)\}/gu, (_, body: string) => {
-      const { start, end } = readAttributes(body);
+// A code span or an escaped character comes first, so a mark written inside one stays as it is. Then
+// `:name[words]{attributes}`, with a second colon on a line of its own; a reply still arriving may end
+// inside one. No bracket holds another, so a line of unclosed ones is still read in one pass.
+const MARK =
+  /(?<!`)(`+)(?!`)[\s\S]*?[^`]\1(?!`)|\\[\s\S]|(?<!:)(?:(?<=^[ \t]*):)?:([a-z][a-z-]*)(?:\[([^[\]\n]*)\])?\{((?:"(?:[^"\\\n]|\\.)*(?:"|$)|[^"}\n])*)(?:\}|$)|<nodex:\/\/(pages|sessions)\/([^>\s]+)>|【(?:F:)?([^\n【】]+?)†L(\d+)(?:-L(\d+))?】|(!?)\[((?:\\.|[^[\]\\\n])+)\]\(((?:[^()\n]|\([^()\n]*\))+)\)/gmu;
+
+/**
+ * Marks that tell the app what the Agent did, or ask it for a view no phone has. A phone shows the
+ * words of one, if it has any, and never the mark. Any other name is text, as it is on a desktop.
+ */
+const UNSHOWN_MARKS: ReadonlySet<string> = new Set([
+  "archive-thread",
+  "artifact-template",
+  "code-comment",
+  "codex-followup",
+  "codex-inline-vis",
+  "codex-live-vis",
+  "codex-realtime-inline",
+  "codex-resource",
+  "created-thread",
+  "git-commit",
+  "git-create-branch",
+  "git-create-pr",
+  "git-push",
+  "git-stage",
+  "github-details",
+  "inbox-item",
+  "page-preview",
+  "pr-auto-fix-progress",
+  "task-stub",
+  "thread-purpose-changed",
+  "writing",
+]);
+
+const directive = (name: string, words: string | undefined, body: string): string | null => {
+  const attributes = readAttributes(body);
+  switch (name) {
+    case "attachment": {
+      const { name: file, source } = attributes;
+      if (!source) return file ?? "";
+      return `[${(file ?? "Attachment").replace(/[[\]]/gu, "\\$&")}](${source})`;
+    }
+    case "date": {
+      const { start, end } = attributes;
       return end ? `${start ?? ""} – ${end}` : (start ?? "");
-    })
-    .replace(/:agent-config\{[^}]*\}/gu, "")
-    .replace(/:span\[([^\]]*)\]\{[^}]*\}/gu, "$1")
-    .replace(/<nodex:\/\/pages\/([^>\s]+)>/gu, "[Page](nodex://pages/$1)")
-    .replace(/<nodex:\/\/sessions\/([^>\s]+)>/gu, "[Chat](nodex://sessions/$1)");
+    }
+    case "codex-file-citation": {
+      const { path, line_range_start: line, line_range_end: endLine } = attributes;
+      if (!path) return "";
+      return fileMention(line ? `${path}:${line}${endLine ? `-${endLine}` : ""}` : path);
+    }
+    case "agent-config":
+      return "";
+    case "span":
+      return words ?? "";
+    default:
+      return UNSHOWN_MARKS.has(name) ? (words ?? "") : null;
+  }
+};
+
+/** Rewrites a paragraph's lines together, since a code span can continue onto the next one. */
+const rewriteMarks = (prose: string): string =>
+  prose.replace(
+    MARK,
+    (
+      raw: string,
+      _ticks: string | undefined,
+      name: string | undefined,
+      words: string | undefined,
+      body: string | undefined,
+      kind: string | undefined,
+      id: string | undefined,
+      cited: string | undefined,
+      from: string | undefined,
+      to: string | undefined,
+      picture: string | undefined,
+      label: string | undefined,
+      destination: string | undefined,
+    ) => {
+      if (name) return directive(name, words, body ?? "") ?? raw;
+      if (kind) return `[${kind === "pages" ? "Page" : "Chat"}](nodex://${kind}/${id})`;
+      if (cited) return fileMention(`${cited.trim()}:${from}${to ? `-${to}` : ""}`);
+      if (!label || !destination || picture) return raw;
+      const target = destination
+        .trim()
+        .replace(/\s+(?:"[^"]*"|'[^']*')$/u, "")
+        .replace(/^<(.*)>$/u, "$1");
+      return isFileTarget(target) ? fileMention(target, label) : raw;
+    },
+  );
 
 const runLength = (text: string, start: number): number => {
   let end = start;
@@ -117,10 +194,9 @@ const linePictures = (line: string): readonly string[] =>
  */
 export const flattenNodexMarkdown = (text: string): string => {
   const out: string[] = [];
-  // A paragraph's lines are escaped together, since a code span can continue onto the next line.
   let prose: string[] = [];
   const settle = () => {
-    if (prose.length > 0) out.push(escapeSingleDollars(prose.join("\n")));
+    if (prose.length > 0) out.push(escapeSingleDollars(rewriteMarks(prose.join("\n"))));
     prose = [];
   };
   const literal = (line: string) => {
@@ -183,7 +259,7 @@ export const flattenNodexMarkdown = (text: string): string => {
       prose.length === 0 &&
       (indentedCode || out.length === 0 || out.at(-1)?.trim() === "");
     if (indentedCode) literal(dedented);
-    else prose.push(rewriteDirectives(dedented));
+    else prose.push(dedented);
   }
   settle();
   return out.join("\n");
