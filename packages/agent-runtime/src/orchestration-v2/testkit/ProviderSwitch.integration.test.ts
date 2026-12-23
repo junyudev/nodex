@@ -15,6 +15,7 @@ import {
   type OrchestrationV2ProviderSession,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurnTokenUsage,
+  type OrchestrationV2Run,
   ProjectId,
   RunId,
   ProviderInstanceId,
@@ -2318,6 +2319,101 @@ describe("orchestration v2 provider switching", () => {
                   cwd,
                 },
               },
+              registry,
+            ),
+          ),
+        );
+      }),
+    ),
+  );
+
+  it.live("describes a refused queued message once to the message that follows it", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const cwd = yield* checkpointWorkspace("refused-queued-start");
+        const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const refuseStarts = yield* Ref.make(0);
+        const holdFirstTurn = yield* Deferred.make<void>();
+        const releaseFirstTurn = yield* Deferred.make<void>();
+        const registry = ProviderAdapterRegistry.layerFromAdapters([
+          makeTestAdapter({
+            instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+            driver: CLAUDE_DRIVER,
+            capabilities: ClaudeProviderCapabilitiesV2,
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            responseByRunOrdinal: {},
+            capturedTurns,
+            refuseStarts,
+            holdFirstTurn,
+            releaseFirstTurn,
+          }),
+        ]);
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const send = (ordinal: number) =>
+            orchestrator.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make(`refused-queued:${ordinal}`),
+              threadId,
+              messageId: MessageId.make(`refused-queued:${ordinal}`),
+              createdBy: "user",
+              creationSource: "web",
+              text: `Request ${ordinal}`,
+              attachments: [],
+              modelSelection: CLAUDE_MODEL_SELECTION,
+              dispatchMode: {
+                type: ordinal === 1 ? "start_immediately" : "queue_after_active",
+              },
+            });
+          const waitRun = (ordinal: number, reached: (run: OrchestrationV2Run) => boolean) =>
+            orchestrator.streamStoredEvents.pipe(
+              Stream.filter(
+                ({ event }) =>
+                  event.type === "run.updated" &&
+                  event.payload.ordinal === ordinal &&
+                  reached(event.payload),
+              ),
+              Stream.runHead,
+            );
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("refused-queued:create"),
+            threadId,
+            projectId,
+            createdBy: "user",
+            creationSource: "web",
+            title: "Refused queued start",
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+          });
+          yield* send(1);
+          yield* Deferred.await(holdFirstTurn);
+          yield* send(2);
+          yield* send(3);
+          yield* Ref.set(refuseStarts, 1);
+          yield* Deferred.succeed(releaseFirstTurn, undefined);
+          yield* waitRun(3, (run) => run.queueHeld === true);
+          yield* orchestrator.dispatch({
+            type: "queue.resume",
+            commandId: CommandId.make("refused-queued:resume"),
+            threadId,
+          });
+          yield* waitRun(3, (run) => run.status === "completed");
+          yield* worker.drain();
+
+          const turns = yield* Ref.get(capturedTurns);
+          assert.equal(turns.length, 2);
+          const text = turns[1]!.text;
+          assert.include(text, "Request 2");
+          assert.lengthOf(text.match(/Covered app runs: 2-2\./gu) ?? [], 1);
+        }).pipe(
+          Effect.provide(
+            ProviderReplayHarness.layerWithRegistry(
+              { name: "refused-queued-start", runtimePolicyOverride: { cwd } },
               registry,
             ),
           ),

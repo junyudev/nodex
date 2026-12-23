@@ -1466,8 +1466,13 @@ export const layer: Layer.Layer<
               turnItemRunIds: [run.contextRecovery.failedRunId],
               turnItemTypes: ["user_message", "error"],
             })).turnItems.map((item) => item.id);
+      // A prepared handoff may already carry a missed request. Recording it again would repeat
+      // its coverage; items that handoff omitted for budget can still be recovered here.
+      const carriedItemIds = effectiveHandoffs.flatMap(
+        (handoff) => handoff.history?.messages.map((message) => message.itemId) ?? [],
+      );
       const retryHistoryInput = {
-        excludeItemIds: retainedRequestItems,
+        excludeItemIds: [...new Set([...retainedRequestItems, ...carriedItemIds])],
         scope: "local" as const,
         threadId: input.threadId,
         runOrdinalTo: run.ordinal - 1,
@@ -1504,10 +1509,7 @@ export const layer: Layer.Layer<
               }),
             });
       const deliveryItemIds = [
-        ...new Set([
-          ...effectiveHandoffs.flatMap((h) => h.history?.messages.map((m) => m.itemId) ?? []),
-          ...missedHistory.history.messages.map((m) => m.itemId),
-        ]),
+        ...new Set([...carriedItemIds, ...missedHistory.history.messages.map((m) => m.itemId)]),
       ];
       const deliveredItemIds = new Set(
         nativeId === undefined || deliveryItemIds.length === 0
