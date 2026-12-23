@@ -146,6 +146,8 @@ pub enum HostOperation {
     InboxRequestSuggestion,
     InboxStopSuggestion,
     InboxRetryDispatch,
+    /// A Member's move on one of their Turns: an answer or reply, Accept, Start, Snooze or Settle.
+    InboxDecideTurn,
     /// Chats the Member may read that match a query, ranked by the host and bounded.
     ChatSearch,
     /// Those chats matched by their message history, bounded and best effort.

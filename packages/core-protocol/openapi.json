@@ -22542,6 +22542,7 @@
           "inbox_request_suggestion",
           "inbox_stop_suggestion",
           "inbox_retry_dispatch",
+          "inbox_decide_turn",
           "chat_search",
           "chat_search_messages"
         ]
