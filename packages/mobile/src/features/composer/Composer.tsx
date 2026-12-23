@@ -1,17 +1,15 @@
-import { Image } from "expo-image";
-import * as ImagePicker from "expo-image-picker";
 import { useState, type ReactNode } from "react";
-import { Alert, ScrollView, View } from "react-native";
-import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
-import Animated, { interpolate, useAnimatedStyle } from "react-native-reanimated";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { View } from "react-native";
+import Animated from "react-native-reanimated";
 
 import { useHosts, type LocalImage } from "../../runtime";
 import { cn } from "../../ui/cn";
+import { useFootInset } from "../../ui/ComposerLayout";
 import { Glass } from "../../ui/glass";
 import { Icon } from "../../ui/icons";
-import { Chip, Field, IconButton, Tap, lightTap } from "../../ui/primitives";
+import { Field, IconButton, Tap, lightTap } from "../../ui/primitives";
 import { showFailure, showSnack } from "../../ui/snackbar";
+import { AttachChips, AttachedImage, AttachmentStrip, type PickImages } from "./attachments";
 import { primaryControl } from "./primary-control";
 import { composerDraftKey, useDraft, useHomeState } from "../home/home-state";
 
@@ -20,41 +18,9 @@ type SubmitDraft = (
   images: readonly LocalImage[],
 ) => void | boolean | Promise<boolean>;
 
-const assetToImage = (asset: ImagePicker.ImagePickerAsset, index: number): LocalImage => ({
-  uri: asset.uri,
-  name: asset.fileName ?? `photo-${Date.now()}-${index}.jpg`,
-  mimeType: asset.mimeType ?? "image/jpeg",
-  width: asset.width,
-  height: asset.height,
-});
-
-const pickFromLibrary = async (): Promise<readonly LocalImage[]> => {
-  const result = await ImagePicker.launchImageLibraryAsync({
-    mediaTypes: ["images"],
-    allowsMultipleSelection: true,
-    selectionLimit: 6,
-    quality: 1,
-  });
-  return result.canceled ? [] : result.assets.map(assetToImage);
-};
-
-const takePhoto = async (): Promise<readonly LocalImage[]> => {
-  const permission = await ImagePicker.requestCameraPermissionsAsync();
-  if (!permission.granted) {
-    Alert.alert(
-      "Camera access is off",
-      "Allow Nodex to use the camera in Settings to take a photo.",
-    );
-    return [];
-  }
-  const result = await ImagePicker.launchCameraAsync({ mediaTypes: ["images"], quality: 1 });
-  return result.canceled ? [] : result.assets.map(assetToImage);
-};
-
 /**
  * The floating Composer of every surface. At rest it is one line of glass. While in use it opens to
- * text above a row of controls, which is also where `chips` say where this goes. Its bottom inset
- * gives way to the keyboard so the two never leave a gap.
+ * text above a row of controls, which is also where `chips` say where this goes.
  */
 export const Composer = ({
   draftKey: composerKey,
@@ -112,12 +78,7 @@ export const Composer = ({
   const clearDraft = useHomeState((state) => state.clearDraft);
   const [attaching, setAttaching] = useState(false);
   const [focused, setFocused] = useState(false);
-  const insets = useSafeAreaInsets();
-  const { progress } = useReanimatedKeyboardAnimation();
-  const restingInset = Math.max(insets.bottom, 8);
-  const inset = useAnimatedStyle(() => ({
-    paddingBottom: interpolate(progress.value, [0, 1], [restingInset, 8]),
-  }));
+  const inset = useFootInset();
 
   const hasContent = draft.text.trim().length > 0 || draft.images.length > 0;
   const control = primaryControl({
@@ -132,7 +93,7 @@ export const Composer = ({
   const stopReason = control.kind === "stop" ? control.unavailableReason : null;
   const open = attaching || (chips !== undefined && (focused || hasContent || chipsPinned));
 
-  const addImages = async (pick: () => Promise<readonly LocalImage[]>) => {
+  const addImages = async (pick: PickImages) => {
     setAttaching(false);
     const images = await pick();
     if (images.length > 0) setDraft(draftKey, { images: [...draft.images, ...images] });
@@ -218,36 +179,20 @@ export const Composer = ({
     <Animated.View style={inset} className="px-4" pointerEvents="box-none">
       <Glass radius={25}>
         {draft.images.length > 0 ? (
-          <ScrollView
-            horizontal
-            keyboardShouldPersistTaps="handled"
-            showsHorizontalScrollIndicator={false}
-            contentContainerClassName="gap-1.5 px-2.5 pt-2.5"
-          >
+          <AttachmentStrip className="gap-1.5 px-2.5 pt-2.5">
             {draft.images.map((image) => (
-              <View key={image.uri}>
-                <Image
-                  source={{ uri: image.uri }}
-                  accessibilityLabel={image.name}
-                  contentFit="cover"
-                  transition={0}
-                  style={{ width: 64, height: 64, borderRadius: 14 }}
-                />
-                <Tap
-                  accessibilityLabel={`Remove ${image.name}`}
-                  hitSlop={8}
-                  className="absolute right-1 top-1 h-5 w-5 items-center justify-center rounded-full bg-ink"
-                  onPress={() =>
-                    setDraft(draftKey, {
-                      images: draft.images.filter((candidate) => candidate.uri !== image.uri),
-                    })
-                  }
-                >
-                  <Icon name="close" size={12} color="surface" />
-                </Tap>
-              </View>
+              <AttachedImage
+                key={image.uri}
+                uri={image.uri}
+                name={image.name}
+                onRemove={() =>
+                  setDraft(draftKey, {
+                    images: draft.images.filter((candidate) => candidate.uri !== image.uri),
+                  })
+                }
+              />
             ))}
-          </ScrollView>
+          </AttachmentStrip>
         ) : null}
         {/* The field keeps its place in the tree as the controls move, so it never loses focus. */}
         <View className="flex-row items-end p-[5px]">
@@ -278,14 +223,7 @@ export const Composer = ({
               )}
             >
               {attaching ? (
-                <>
-                  <Chip
-                    icon="photo"
-                    label="Photos"
-                    onPress={() => void addImages(pickFromLibrary)}
-                  />
-                  <Chip icon="camera" label="Camera" onPress={() => void addImages(takePhoto)} />
-                </>
+                <AttachChips onPick={(pick) => void addImages(pick)} />
               ) : (
                 (choices ?? chips)
               )}

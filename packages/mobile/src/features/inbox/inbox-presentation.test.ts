@@ -58,6 +58,7 @@ const message = (
   source: { kind: "user", label: null },
   important: false,
   batch: null,
+  edit: null,
   waiting: true,
   status: "triage",
   kind: null,
@@ -82,11 +83,21 @@ describe("suggestionView", () => {
     }
   });
 
-  it("keeps an open suggestion on offer while newer advice runs", () => {
-    const open = proposal({ outdated: true });
-    expect(
-      suggestionView(message({ proposal: open, suggestion: { state: "pending", error: null } })),
-    ).toEqual({ kind: "offer", proposal: open });
+  it("keeps a suggestion on offer while newer advice runs, unless an edit outdated it", () => {
+    const open = proposal();
+    const outdated = proposal({ outdated: true });
+    const refreshing = { state: "pending", error: null } as const;
+    expect(suggestionView(message({ proposal: open, suggestion: refreshing }))).toEqual({
+      kind: "offer",
+      proposal: open,
+    });
+    expect(suggestionView(message({ proposal: outdated, suggestion: refreshing }))).toEqual({
+      kind: "thinking",
+    });
+    expect(suggestionView(message({ proposal: outdated }))).toEqual({
+      kind: "offer",
+      proposal: outdated,
+    });
   });
 
   it("reports a failed suggestion with its reason", () => {

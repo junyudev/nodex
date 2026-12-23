@@ -45,6 +45,8 @@ export const retryCapture = (captureId: string) => getRuntime().outbox.retryCapt
 export const discardCapture = (captureId: string) => getRuntime().outbox.discardCapture(captureId);
 export const decideInbox = (pageId: string, decision: InboxDecision) =>
   getRuntime().decideInbox(pageId, decision);
+export const editInbox = (input: Parameters<MobileRuntime["editInbox"]>[0]) =>
+  getRuntime().editInbox(input);
 export const undoInbox = (undoToken: string) => getRuntime().undoInbox(undoToken);
 export const fetchInboxEntry = (pageId: string) => getRuntime().fetchInboxEntry(pageId);
 /** Calls back whenever the connected Space says its Inbox may have changed. */

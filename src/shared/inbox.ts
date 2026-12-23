@@ -324,6 +324,37 @@ export const inboxDispatchRetryable = (
   proposal.failureKind === "unavailable" ||
   (proposal.action.type === "execute_decision" && proposal.failureKind !== "unknown");
 
+/** Whether a decision's delivery failed, or may have failed, after it was confirmed. */
+export const inboxDeliveryFailed = ({
+  proposal,
+  automationDecision,
+}: Pick<InboxItem, "proposal" | "automationDecision">): boolean => {
+  if (!proposal) return false;
+  switch (proposal.action.type) {
+    case "new_chat":
+    case "send_to_chat":
+    case "fork_chat":
+    case "execute_decision":
+      return (
+        proposal.state === "failed" ||
+        (proposal.action.type === "execute_decision" && automationDecision?.status === "failed") ||
+        (proposal.state === "dispatching" && proposal.failureKind === "unknown")
+      );
+    default:
+      return false;
+  }
+};
+
+/**
+ * Whether the person may still rewrite a message: it waits for a decision, its text has not gone
+ * out with one, and it is not Nodex's own words.
+ */
+export const inboxMessageOpenToEdit = (item: InboxItem): boolean =>
+  item.rowKind === "intake" &&
+  item.waiting &&
+  item.source.kind !== "nodex" &&
+  !inboxDeliveryFailed(item);
+
 /** The message Page's current workflow Status option and display name. */
 export interface InboxPageStatus {
   readonly id: string;
@@ -405,7 +436,7 @@ export interface InboxItem {
   readonly titleProvisional: boolean;
   readonly body: string;
   readonly bodyTruncated: boolean;
-  /** Whether the bounded stream contains the whole editable body. */
+  /** Whether the body still reads as a message, so it can be rewritten without opening its Page. */
   readonly bodyEditable: boolean;
   readonly submittedAt: string;
   readonly source: InboxSource;

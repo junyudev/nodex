@@ -163,8 +163,9 @@ Space's computer works with stays at its foot.
 - An intake row with routing advice offers one decision labeled by what it does, such as `Start chat`.
   Accepting authorizes the suggestion the phone is showing; a suggestion that changed since then is
   refused rather than applied. A suggestion to set a message aside shows its return time or
-  `Someday`. If that time has passed, the phone offers a new choice. A message edited after its
-  suggestion was written is reviewed on the desktop. See [Inbox Behavior](./inbox-behavior.md).
+  `Someday`. If that time has passed, the phone offers a new choice. A suggestion whose message was
+  edited since offers `Suggest again` in place of its decision, and gives way to the new advice while
+  that is written. See [Inbox Behavior](./inbox-behavior.md).
 - Tapping a suggestion opens all of it in a sheet, with the same decision: what accepting will do, the
   prompt a chat would receive, what the suggestion adds of its own, why it was made, who wrote it, and
   the Agent it chose. Plans include every Page, its Project and prerequisites.
@@ -177,6 +178,14 @@ Space's computer works with stays at its foot.
   Duplicate times appear once. Decisions that can be undone offer `Undo` for a few seconds.
   At the end of the Inbox or a chat, the newest message and its actions stay above the Undo prompt.
   On a team Space, its host starts the chat with your authority, even while your laptop is closed.
+- The pencil on an open message rewrites it while it still waits, under the desktop's
+  [rules for editing](./inbox-behavior.md#editing-a-message): its words become editable in place, its
+  photos can be removed and new ones added, and the check saves. Leaving with changes asks before
+  discarding them. Saving needs the Space, unlike capture, because it replaces what the Space holds:
+  a save that fails says why and keeps what was written, and saving again never applies it twice. If
+  the message changed or was handled elsewhere meanwhile, the editor says so, shows the current text
+  and does not save over it. A message that no longer has the message shape keeps a dimmed pencil,
+  which says to edit its Page on the desktop.
 - A chat started from a message opens once its host has started it. Until then the message shows
   it starting. If it cannot start, the message keeps its reason in the Inbox, on every Device:
   `Retry` appears only when its Space would accept it, such as a host that could not run it; a

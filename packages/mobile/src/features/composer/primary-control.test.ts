@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { draftText } from "./draft-text";
 import { primaryControl } from "./primary-control";
 
 const reason = "Only the person who started this, or a Space Owner, can stop it.";
@@ -34,5 +35,14 @@ describe("primaryControl", () => {
       kind: "send",
       ready: false,
     });
+  });
+});
+
+describe("draftText", () => {
+  it("drops the blank space around a draft but not an opening code indent", () => {
+    expect(draftText("\n  \n  /compact now \n")).toBe("/compact now");
+    expect(draftText("\n    const a = 1;\n    a;\n")).toBe("    const a = 1;\n    a;");
+    expect(draftText("\tindented")).toBe("\tindented");
+    expect(draftText(" \n    \n")).toBe("");
   });
 });

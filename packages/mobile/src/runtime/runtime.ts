@@ -23,7 +23,7 @@ import { makeChats } from "./chats";
 import { Connection, makeConnection } from "./connection";
 import { Files, imageUpload, makeFileCache } from "./files";
 import { Lists, makeLists, type ChatListInput, type InboxFilter } from "./lists";
-import { mintId, outcomeUnknown, retryOperation } from "./operations";
+import { mintId, retryOperation } from "./operations";
 import { makeNotifications, type DeliveredNotificationTarget } from "./notifications";
 import { Outbox, makeOutbox } from "./outbox";
 import {
@@ -36,6 +36,7 @@ import {
 import { createProjection, type Projection } from "./projection";
 import { RpcClient, makeRpcClient, RpcFailure, disconnected } from "./rpc-client";
 import { readStored } from "./storage";
+import { makeSubmissions } from "./submissions";
 import { makeUsage } from "./usage";
 
 type Preferences = {
@@ -44,25 +45,19 @@ type Preferences = {
   location: "local" | "worktree";
 };
 type StartChatInput = Preferences & { text: string; images: readonly LocalImage[] };
-type StartAttempt = {
-  key: string;
-  input: StartChatInput;
-  sessionId: string;
-  launchId: string;
-  messageId: string;
-  upload: ReturnType<typeof imageUpload>;
-  running: boolean;
+/** A rewrite of an Inbox message, from the `edit` it was read with. */
+type EditInboxInput = {
+  pageId: string;
+  basis: string;
+  originalBody: string;
+  text: string;
+  /** The message's own images it keeps; `images` follow them. */
+  keptRefs: readonly string[];
+  images: readonly LocalImage[];
 };
 
-function startContentKey({ text, images, projectId, agent, location }: StartChatInput) {
-  return JSON.stringify([
-    text,
-    images.map(({ uri, name, mimeType, width, height }) => [uri, name, mimeType, width, height]),
-    projectId,
-    agent && [agent.providerInstanceId, agent.model, agent.reasoningEffort],
-    location,
-  ]);
-}
+const imageContent = (images: readonly LocalImage[]) =>
+  images.map(({ uri, name, mimeType, width, height }) => [uri, name, mimeType, width, height]);
 
 const defaultPreferences: Preferences = { projectId: null, agent: null, location: "local" };
 const preferencesKey = (hostId: string) => `nodex.mobile.preferences.v1:${hostId}`;
@@ -83,7 +78,16 @@ const makeApplication = Effect.gen(function* () {
   const notifications = yield* makeNotifications.pipe(withConnection);
   const usage = yield* makeUsage.pipe(withConnection);
   const preferences = new Map<string | null, Projection<Preferences>>();
-  const startAttempts = new Map<string, StartAttempt>();
+  const starts = makeSubmissions<{
+    sessionId: string;
+    launchId: string;
+    messageId: string;
+    upload: ReturnType<typeof imageUpload>;
+  }>("A chat is already starting.");
+  const edits = makeSubmissions<{
+    operationId: string;
+    upload: ReturnType<typeof imageUpload>;
+  }>("This message is still being saved.");
   function getPreferences(hostId: string | null) {
     const existing = preferences.get(hostId);
     if (existing) return existing;
@@ -132,7 +136,8 @@ const makeApplication = Effect.gen(function* () {
       yield* files.forgetHost(hostId);
       yield* chats.forgetHost(hostId);
       yield* usage.forgetHost(hostId);
-      startAttempts.delete(hostId);
+      starts.forgetHost(hostId);
+      edits.forgetHost(hostId);
       preferences.delete(hostId);
       platform.storage.remove(preferencesKey(hostId));
     }),
@@ -153,59 +158,61 @@ const makeApplication = Effect.gen(function* () {
     }),
     fetchInboxEntry: (pageId: string) =>
       retryOperation(connection, () => rpc.request("inbox.message", { entryId: pageId })),
-    startChat: Effect.fnUntraced(function* (input: StartChatInput) {
+    editInbox: Effect.fnUntraced(function* (input: EditInboxInput) {
       const hostId = (yield* connection.requireLink).hello.host.id;
-      const previous = startAttempts.get(hostId);
-      if (previous?.running)
-        return yield* Effect.fail(new RpcFailure("conflict", "A chat is already starting.", false));
-      const key = startContentKey(input);
-      const attempt =
-        previous?.key === key
-          ? previous
-          : {
-              key,
-              input,
-              sessionId: mintId(platform),
-              launchId: mintId(platform),
-              messageId: mintId(platform),
-              upload: imageUpload(input.images),
-              running: false,
-            };
-      attempt.running = true;
-      startAttempts.set(hostId, attempt);
-      const { text, projectId, agent, location } = attempt.input;
-      const outcome = yield* files
-        .withImageUploads(attempt.upload, (fileRefs) =>
-          rpc.request("chats.start", {
-            sessionId: attempt.sessionId,
-            launchId: attempt.launchId,
-            messageId: attempt.messageId,
-            projectId,
-            agent,
-            location,
-            text,
-            fileRefs,
-          }),
-        )
-        .pipe(
-          Effect.onInterrupt(() =>
-            Effect.sync(() => {
-              attempt.running = false;
+      const { pageId, basis, originalBody, text, keptRefs, images } = input;
+      yield* edits.submit(
+        { hostId, slot: pageId },
+        [basis, text, keptRefs, imageContent(images)],
+        () => ({ operationId: mintId(platform), upload: imageUpload(images) }),
+        ({ operationId, upload }) =>
+          files.withImageUploads(upload, (addedRefs) =>
+            rpc.request("inbox.edit", {
+              operationId,
+              entryId: pageId,
+              basis,
+              originalBody,
+              text,
+              fileRefs: [...keptRefs, ...addedRefs],
             }),
           ),
-          Effect.result,
-        );
-      attempt.running = false;
-      if (
-        startAttempts.get(hostId) === attempt &&
-        (outcome._tag === "Success" || !outcomeUnknown(outcome.failure))
-      )
-        startAttempts.delete(hostId);
-      if (outcome._tag === "Failure") return yield* Effect.fail(outcome.failure);
+      );
+      if (connection.activeHostId() === hostId) yield* lists.invalidate(["inbox"]);
+    }),
+    startChat: Effect.fnUntraced(function* (input: StartChatInput) {
+      const hostId = (yield* connection.requireLink).hello.host.id;
+      const { text, images, projectId, agent, location } = input;
+      const { sessionId } = yield* starts.submit(
+        { hostId },
+        [
+          text,
+          imageContent(images),
+          projectId,
+          agent && [agent.providerInstanceId, agent.model, agent.reasoningEffort],
+          location,
+        ],
+        () => ({
+          sessionId: mintId(platform),
+          launchId: mintId(platform),
+          messageId: mintId(platform),
+          upload: imageUpload(images),
+        }),
+        ({ upload, ...identities }) =>
+          files.withImageUploads(upload, (fileRefs) =>
+            rpc.request("chats.start", {
+              ...identities,
+              projectId,
+              agent,
+              location,
+              text,
+              fileRefs,
+            }),
+          ),
+      );
       if (connection.hosts.getState().hosts.some((host) => host.hostId === hostId))
         yield* storePreferences(hostId, { projectId, agent, location }).pipe(Effect.ignore);
       if (connection.activeHostId() === hostId) yield* lists.invalidate(["chats"]);
-      return { sessionId: outcome.success.sessionId };
+      return { sessionId };
     }),
     fetchChatItem: (sessionId: string, itemId: string) =>
       retryOperation(connection, () => rpc.request("chat.item", { sessionId, itemId })),
@@ -445,6 +452,7 @@ export function createMobileRuntime(
       promise(app.decideInbox(pageId, decision)),
     undoInbox: (undoToken: string) => promise(app.undoInbox(undoToken)),
     fetchInboxEntry: (pageId: string) => promise(app.fetchInboxEntry(pageId)),
+    editInbox: (input: Parameters<typeof app.editInbox>[0]) => promise(app.editInbox(input)),
     startChat: (input: Parameters<typeof app.startChat>[0]) => promise(app.startChat(input)),
     fetchChatItem: (sessionId: string, itemId: string) =>
       promise(app.fetchChatItem(sessionId, itemId)),

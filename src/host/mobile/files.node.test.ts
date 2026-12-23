@@ -983,6 +983,114 @@ describe("inbox-over-core", () => {
     }),
   );
 
+  it.effect("rewrites a waiting message from the phone, once, from the text it was read with", () =>
+    Effect.gen(function* () {
+      const { inbox, client } = yield* inboxOverRealCore();
+      const checked: string[][] = [];
+      const handlers = yield* makeMobileInbox({
+        captureImages: (refs) =>
+          Effect.sync(() => {
+            checked.push([...refs]);
+            return refs.flatMap((ref) => parseFileSource(ref) ?? []);
+          }),
+      }).pipe(
+        Effect.provide(profileFiles),
+        Effect.provideService(WorkApplication, {
+          startWork: () => Effect.die("An edit does not start work"),
+          acceptWork: () => Effect.die("An edit does not accept work"),
+        }),
+        Effect.provideService(InboxApplication, inbox),
+        Effect.provideService(CoreAuthority, {
+          identity: {
+            profileId: client.handshake.generation.profile_id,
+            libraryId: client.handshake.library_id,
+            storeEpoch: client.handshake.store_epoch,
+          },
+        } as CoreAuthority["Service"]),
+      );
+      const read = (entryId: string) =>
+        handlers["inbox.message"]({ entryId }).pipe(
+          Effect.map((entry) => {
+            if (entry.rowKind !== "intake") throw new Error("Expected a message");
+            return entry;
+          }),
+        );
+      const draftOf = ({ edit }: Effect.Success<ReturnType<typeof read>>) => {
+        if (edit?.kind !== "available") throw new Error("Expected an editable message");
+        return edit.draft;
+      };
+      const [kept, dropped, added] = yield* Effect.forEach(
+        ["kept", "dropped", "added"] as const,
+        (name) =>
+          Effect.promise(async () => {
+            const operationId = createUuidV7();
+            const fileId = createUuidV7();
+            const prepared = await client.prepareFileBlob({
+              operationId,
+              bytes: new TextEncoder().encode(name),
+            });
+            await client.libraryApply({
+              operationId,
+              intent: {
+                kind: "apply_file_change",
+                change: {
+                  kind: "create",
+                  file_id: fileId,
+                  default_name: `${name}.png`,
+                  mime_type: "image/png",
+                  prepared_blob_receipt_id: prepared.receipt_id,
+                },
+                turn_id: null,
+              },
+            });
+            return fileId;
+          }),
+      );
+      if (!kept || !dropped || !added) throw new Error("Expected three Files");
+      // Longer than the stream shows, so the edit must start from the whole message.
+      const long = "A long thought. ".repeat(1_000).trim();
+      const { pageId } = yield* captureInbox(
+        inbox,
+        `![The kept one](${fileSource(kept)})\n\n${inboxBody(long, [dropped])}`,
+      );
+      const original = yield* read(pageId);
+      const draft = draftOf(original);
+      expect(draft).toMatchObject({ text: long, fileRefs: [kept, dropped].map(fileSource) });
+
+      const input = {
+        operationId: createUuidV7(),
+        entryId: pageId,
+        basis: draft.basis,
+        originalBody: original.body,
+        text: "A shorter thought\nin two lines",
+        fileRefs: [kept, added].map(fileSource),
+      };
+      expect(yield* handlers["inbox.edit"](input)).toEqual({});
+      // The answer was lost, so the phone asks again with the same identity.
+      expect(yield* handlers["inbox.edit"](input)).toEqual({});
+      // Only what the edit adds is checked as an upload; the message's own images are its already.
+      expect(checked).toEqual([[fileSource(added)], [fileSource(added)]]);
+      const edited = yield* read(pageId);
+      expect(edited.title).toBe("A shorter thought");
+      expect(draftOf(edited)).toMatchObject({ text: input.text, fileRefs: input.fileRefs });
+      expect(edited.body).toContain(`![The kept one](${fileSource(kept)})`);
+
+      const refusal = (change: Partial<typeof input>) =>
+        Effect.flip(handlers["inbox.edit"]({ ...input, operationId: createUuidV7(), ...change }));
+      expect(yield* refusal({ text: "From the text before" })).toMatchObject({
+        code: "conflict",
+        retryable: false,
+      });
+      expect(yield* refusal({ text: " ", fileRefs: [] })).toMatchObject({ code: "invalid_params" });
+
+      yield* inbox.keep({ pageIds: [pageId] });
+      expect((yield* read(pageId)).edit).toBeNull();
+      expect(
+        yield* refusal({ basis: draftOf(edited).basis, originalBody: edited.body }),
+      ).toMatchObject({ code: "rejected", retryable: false });
+    }),
+  );
+
   it.effect(
     "freezes the phone's offered effort through Inbox start_chat and guards decision replay",
     () =>

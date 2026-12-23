@@ -1,4 +1,4 @@
-import type { ChatShelf, InboxEntry } from "@nodex/mobile-protocol";
+import type { ChatShelf, InboxEntry, InboxMessageDraft } from "@nodex/mobile-protocol";
 import { createNavigationContainerRef, useNavigation } from "@react-navigation/native";
 import type {
   NativeStackNavigationProp,
@@ -21,6 +21,12 @@ export type RootStack = {
     readonly openChat?: string;
     /** The Project chosen for a chat started from this message, or null for none. */
     readonly projectId?: string | null;
+  };
+  /** The message being rewritten, as the `edit` it was read with. It stays what a save replaces. */
+  EditMessage: {
+    readonly pageId: string;
+    readonly originalBody: string;
+    readonly draft: InboxMessageDraft;
   };
   InboxViewPicker: undefined;
   InboxSnoozePicker: {

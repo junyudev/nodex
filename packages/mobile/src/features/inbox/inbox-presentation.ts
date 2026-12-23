@@ -148,8 +148,9 @@ export type SuggestionView =
 
 /**
  * What a stream row says about a message's advice. A suggestion that can still be confirmed stays
- * on offer while fresh advice runs, since the person may want the earlier one. A delivery whose
- * arrival is unconfirmed is no longer in progress: it waits for the person to check its chat.
+ * on offer while fresh advice runs, since the person may want the earlier one; one an edit outdated
+ * gives way to it. A delivery whose arrival is unconfirmed is no longer in progress: it waits for
+ * the person to check its chat.
  */
 export const suggestionView = (message: InboxEntry): SuggestionView => {
   if (message.rowKind !== "intake") return { kind: "none" };
@@ -169,12 +170,32 @@ export const suggestionView = (message: InboxEntry): SuggestionView => {
       retry: proposal.retryable,
     };
   }
-  if (proposal?.state === "open") return { kind: "offer", proposal };
-  if (suggestion.state === "waiting" || suggestion.state === "pending") return { kind: "thinking" };
+  const advising = suggestion.state === "waiting" || suggestion.state === "pending";
+  const replaced = proposal?.outdated && (advising || suggestion.state === "failed");
+  if (proposal?.state === "open" && !replaced) return { kind: "offer", proposal };
+  if (advising) return { kind: "thinking" };
   if (suggestion.state === "failed") {
     return { kind: "failed", message: suggestion.error ?? "No suggestion could be made." };
   }
   return { kind: "none" };
+};
+
+/** Whether the person can ask for advice: the message waits, and has none that still applies. */
+export const canAskForSuggestion = (message: InboxEntry): boolean => {
+  if (message.rowKind !== "intake" || !message.waiting) return false;
+  const { kind } = suggestionView(message);
+  return kind === "none" || kind === "failed";
+};
+
+/** Why an edit started from `basis` can no longer be saved, as far as this phone has heard. */
+export const editObstacle = (
+  message: InboxEntry | null,
+  basis: string,
+): "changed" | "handled" | null => {
+  if (message?.rowKind !== "intake") return null;
+  if (message.edit?.kind === "available")
+    return message.edit.draft.basis === basis ? null : "changed";
+  return message.edit ? "changed" : "handled";
 };
 
 /** The Page Status shown beside an intake message in Handled. */

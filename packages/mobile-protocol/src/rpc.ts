@@ -86,6 +86,20 @@ export const mobileMethods = {
     }),
     z.looseObject({ pageId: z.string() }),
   ),
+  /** Rewrites a waiting message; refused with `conflict` when it changed since it was read. */
+  "inbox.edit": define(
+    z.looseObject({
+      operationId: z.string(),
+      entryId: z.string(),
+      /** The `basis` and `body` the edit started from. */
+      basis: z.string(),
+      originalBody: z.string(),
+      text: z.string(),
+      /** The message's own images it keeps, and refs returned by `files.upload.commit`. */
+      fileRefs: z.array(z.string()),
+    }),
+    empty,
+  ),
   "inbox.decide": define(
     z.looseObject({
       operationId: z.string(),
