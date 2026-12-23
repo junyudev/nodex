@@ -2,7 +2,7 @@ import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { chmod, stat, mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { createServer } from "node:net";
 import electron from "electron";
@@ -613,13 +613,11 @@ test("a joined desktop starts host work, answers its question and accepts it acr
         await page.screenshot({ path: path.join(screenshots, "04b-reply.png") });
         // An image from this desktop reaches the host's Agent as this Member's Library File.
         const desktopShot = path.join(root, "desktop-shot.png");
-        await writeFile(
-          desktopShot,
-          Buffer.from(
-            "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEElEQVR4nGPQzrkJRwzEcQBLchcBrdrRDQAAAABJRU5ErkJggg==",
-            "base64",
-          ),
+        const desktopShotBytes = Buffer.from(
+          "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEElEQVR4nGPQzrkJRwzEcQBLchcBrdrRDQAAAABJRU5ErkJggg==",
+          "base64",
         );
+        await writeFile(desktopShot, desktopShotBytes);
         const imageText = `Look at my screenshot for ${created.page_id}`;
         await invokeIpc(page, "agent-runtime:session:message", {
           sessionId: turn.activeChat.session_id,
@@ -640,7 +638,12 @@ test("a joined desktop starts host work, answers its question and accepts it acr
               )?.inputs,
             { timeout: 30_000 },
           )
-          .toEqual([{ type: "image", mimeType: "image/png" }]);
+          .toEqual([
+            {
+              type: "localImage",
+              sha256: createHash("sha256").update(desktopShotBytes).digest("hex"),
+            },
+          ]);
         // A picture in the hosted chat is read from the host as this Member and drawn as locally.
         await invokeIpc(page, "agent-runtime:session:message", {
           sessionId: turn.activeChat.session_id,
