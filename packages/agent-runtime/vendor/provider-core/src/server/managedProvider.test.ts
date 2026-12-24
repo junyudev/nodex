@@ -365,6 +365,60 @@ describe("makeManagedServerProvider", () => {
     ).pipe(Effect.provide(layerAlwaysRunTest)),
   );
 
+  it.effect("keeps the plan the service last named until it names one again", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const signedInAs = (auth: Partial<ServerProvider["auth"]>): ServerProvider => ({
+          ...refreshedSnapshot,
+          auth: {
+            status: "authenticated",
+            type: "chatgpt",
+            email: "ada@example.test",
+            label: "ChatGPT Free",
+            ...auth,
+          },
+        });
+        const next = yield* Ref.make(signedInAs({ plan: "plus", label: "ChatGPT Plus" }));
+        const provider = yield* makeManagedServerProvider<TestSettings>({
+          resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+          getSettings: Effect.succeed({ enabled: true }),
+          streamSettings: Stream.empty,
+          haveSettingsChanged: () => false,
+          initialSnapshot: () => Effect.succeed(initialSnapshot),
+          checkProvider: Ref.get(next),
+          refreshOnInterval: false,
+        });
+        const planAfter = (snapshot: ServerProvider) =>
+          Ref.set(next, snapshot).pipe(
+            Effect.andThen(provider.refresh),
+            Effect.map(({ auth }) => [auth.plan, auth.label]),
+          );
+        yield* provider.awaitChecked;
+        // The local sign-in still names the plan it was issued under.
+        assert.deepStrictEqual(yield* planAfter(signedInAs({})), ["plus", "ChatGPT Plus"]);
+        assert.deepStrictEqual(
+          yield* planAfter(signedInAs({ plan: "free", label: "ChatGPT Free" })),
+          ["free", "ChatGPT Free"],
+        );
+        assert.deepStrictEqual(yield* planAfter(signedInAs({ email: "grace@example.test" })), [
+          undefined,
+          "ChatGPT Free",
+        ]);
+        // One address can belong to several workspaces, each with its own plan.
+        const inTeam = { plan: "team", label: "ChatGPT Team", workspaceId: "team" };
+        yield* planAfter(signedInAs(inTeam));
+        assert.deepStrictEqual(yield* planAfter(signedInAs({ workspaceId: "team" })), [
+          "team",
+          "ChatGPT Team",
+        ]);
+        assert.deepStrictEqual(yield* planAfter(signedInAs({ workspaceId: "personal" })), [
+          undefined,
+          "ChatGPT Free",
+        ]);
+      }),
+    ).pipe(Effect.provide(layerAlwaysRunTest)),
+  );
+
   it.effect("disables periodic provider refreshes when the explicit interval is zero", () =>
     Effect.scoped(
       Effect.gen(function* () {

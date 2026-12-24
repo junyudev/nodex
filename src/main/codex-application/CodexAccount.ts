@@ -29,6 +29,8 @@ import {
   parseAccountIdentity,
   parseRateLimitResetCreditsSummary,
   parseRateLimitsSnapshot,
+  withLastNamedPlan,
+  withReportedPlan,
   type AccountRateLimitState,
 } from "./CodexAccountState";
 
@@ -42,7 +44,15 @@ export interface CodexAccountOptions {
   readonly refreshOnStart?: boolean;
   readonly meterEnabled?: boolean;
   readonly meterEnabledChanges?: Stream.Stream<boolean>;
+  /**
+   * Whether someone is at a Nodex window. Plans and credits are bought in a browser, so coming back
+   * from one reads the account's usage again instead of waiting for the next poll.
+   */
+  readonly atWindow?: Stream.Stream<boolean>;
 }
+
+/** Coming back to Nodex this soon after a reading shows that reading. */
+const RETURN_READ_FLOOR_MILLIS = 10_000;
 
 export class CodexAccountInputError extends Schema.TaggedError<CodexAccountInputError>()(
   "CodexAccountInputError",
@@ -127,7 +137,10 @@ export const live = (
           .pipe(Effect.orElseSucceed(() => null));
         if (response === null) return { ...kept, rateLimitsReadFailed: true };
         return {
-          rateLimits: parseRateLimitsSnapshot(response.rateLimits ?? null),
+          rateLimits: withLastNamedPlan(
+            parseRateLimitsSnapshot(response.rateLimits ?? null),
+            kept.rateLimits,
+          ),
           rateLimitResetCredits: parseRateLimitResetCreditsSummary(
             response.rateLimitResetCredits ?? null,
           ),
@@ -167,14 +180,15 @@ export const live = (
         if (currentGeneration !== generation) return yield* SubscriptionRef.get(snapshot);
         const next = yield* SubscriptionRef.updateAndGet(
           snapshot,
-          (current): CodexAccountSnapshot => ({
-            ...current,
-            status: "ready",
-            account,
-            requiresOpenAiAuth: Boolean(response.requiresOpenaiAuth),
-            pendingLogin: current.pendingLogin ?? null,
-            ...rateLimitState,
-          }),
+          (current): CodexAccountSnapshot =>
+            withReportedPlan({
+              ...current,
+              status: "ready",
+              account,
+              requiresOpenAiAuth: Boolean(response.requiresOpenaiAuth),
+              pendingLogin: current.pendingLogin ?? null,
+              ...rateLimitState,
+            }),
         );
         yield* Effect.logInfo("Read Codex account snapshot").pipe(
           Effect.annotateLogs({
@@ -221,7 +235,7 @@ export const live = (
           keptRateLimitState(yield* SubscriptionRef.get(snapshot)),
         );
         return yield* SubscriptionRef.modify(snapshot, (current) => {
-          const next = { ...current, ...rateLimitState };
+          const next = withReportedPlan({ ...current, ...rateLimitState });
           return [next, next];
         });
       }).pipe(refreshLock.withPermits(1));
@@ -239,6 +253,22 @@ export const live = (
       }).pipe(Effect.ignore);
       yield* Effect.repeat(pollOnce, Schedule.spaced(options.pollInterval)).pipe(Effect.forkScoped);
 
+      if (options.atWindow)
+        yield* options.atWindow.pipe(
+          Stream.changes,
+          // Being there already is not coming back; the poll above reads the first time.
+          Stream.drop(1),
+          Stream.filter((atWindow) => atWindow),
+          Stream.runForEach(() =>
+            Effect.gen(function* () {
+              const { rateLimitsUpdatedAt } = yield* SubscriptionRef.get(snapshot);
+              const age = (yield* Clock.currentTimeMillis) - (rateLimitsUpdatedAt ?? 0);
+              if (age >= RETURN_READ_FLOOR_MILLIS) yield* pollOnce;
+            }),
+          ),
+          Effect.forkScoped({ startImmediately: true }),
+        );
+
       yield* gateway.events.pipe(
         Stream.filter(
           (event) => event.kind === "notification" && event.hostId === gateway.localHostId,
@@ -251,12 +281,14 @@ export const live = (
             if (!update) return Effect.void;
             return Clock.currentTimeMillis.pipe(
               Effect.flatMap((now) =>
-                SubscriptionRef.update(snapshot, (current) => ({
-                  ...current,
-                  rateLimits: mergeRateLimitsUpdate(current.rateLimits, update),
-                  rateLimitsUpdatedAt: now,
-                  rateLimitsReadFailed: false,
-                })),
+                SubscriptionRef.update(snapshot, (current) =>
+                  withReportedPlan({
+                    ...current,
+                    rateLimits: mergeRateLimitsUpdate(current.rateLimits, update),
+                    rateLimitsUpdatedAt: now,
+                    rateLimitsReadFailed: false,
+                  }),
+                ),
               ),
             );
           }

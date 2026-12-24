@@ -521,6 +521,74 @@ describe("CodexAccount", () => {
     ).pipe(Effect.provide(TestClock.layer())),
   );
 
+  it.effect("shows a plan bought in the browser as soon as the person is back at a window", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const atWindow = yield* SubscriptionRef.make(true);
+        const state: { plan: string | null; usageReads: number } = { plan: "free", usageReads: 0 };
+        const gateway = {
+          localHostId: "local",
+          events: Stream.empty,
+          connectionChanges: () => Stream.empty,
+          awaitReady: () => Effect.void,
+          requestLocal: (method: string) =>
+            Effect.sync(() => {
+              // The saved sign-in keeps naming the plan it was issued under.
+              if (method === "account/read")
+                return {
+                  account: { type: "chatgpt", email: "agent@example.com", planType: "free" },
+                  requiresOpenaiAuth: false,
+                };
+              state.usageReads += 1;
+              return { rateLimits: { limitId: "codex", planType: state.plan } };
+            }),
+        } as unknown as CodexGateway["Service"];
+        const context = yield* Layer.buildWithScope(
+          accountLive({
+            pollInterval: "1 hour",
+            atWindow: SubscriptionRef.changes(atWindow),
+          }).pipe(
+            Layer.provide(
+              Layer.merge(Layer.succeed(CodexGateway, gateway), executionHostAuthStateLive),
+            ),
+          ),
+          yield* Scope.Scope,
+        );
+        const account = Context.get(context, CodexAccount);
+        const plan = SubscriptionRef.get(account.snapshot).pipe(
+          Effect.map(({ account }) => (account?.type === "chatgpt" ? account.planType : null)),
+        );
+        const leaveAndReturnAfter = (away: "5 seconds" | "1 minute") =>
+          Effect.gen(function* () {
+            yield* SubscriptionRef.set(atWindow, false);
+            yield* TestClock.adjust(away);
+            yield* SubscriptionRef.set(atWindow, true);
+            yield* TestClock.adjust("0 seconds");
+          });
+        yield* TestClock.setTime(1_000_000);
+        yield* account.refresh;
+        assert.strictEqual(yield* plan, "free");
+        assert.strictEqual(state.usageReads, 1);
+
+        state.plan = "plus";
+        yield* leaveAndReturnAfter("1 minute");
+        assert.strictEqual(yield* plan, "plus");
+        assert.strictEqual(state.usageReads, 2);
+        // A glance elsewhere reads nothing, and re-reading the sign-in never brings the old plan back.
+        yield* leaveAndReturnAfter("5 seconds");
+        assert.strictEqual(state.usageReads, 2);
+        yield* account.refresh;
+        assert.strictEqual(yield* plan, "plus");
+        // Neither does an answer that names no plan.
+        for (const unnamed of [null, "unknown"]) {
+          state.plan = unnamed;
+          yield* account.refresh;
+          assert.strictEqual(yield* plan, "plus");
+        }
+      }),
+    ),
+  );
+
   it.effect(
     "keeps the last usage reading through a failed read and folds sparse updates into it",
     () =>

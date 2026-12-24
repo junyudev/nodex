@@ -203,6 +203,29 @@ the Agent keeps its ready state and is asked again within 30 seconds, and only a
 reported. Scheduled checks never start a stopped Agent Runtime or keep one running; its Agents are
 checked when it next starts.
 
+An account's plan decides which models Codex offers, and the plan can change in a browser. The
+usage service names the plan the account has now; the local sign-in repeats the plan it was issued
+under, which can be days old. Codex's account and its catalog row take the plan from the usage
+service, and keep the last one it named for the same account until it answers again. Coming back
+to a Nodex window reads Codex usage again unless that happened within the last ten seconds. When
+the plan it names differs from the one the saved catalog was read under, Nodex reads Codex's
+models again without being asked, starting the Agent Runtime when it is stopped. That includes a
+plan bought while Nodex was closed. If Codex cannot be reached, or still answers for the old plan,
+Nodex asks again after 30 seconds and up to four more times, waiting twice as long each time.
+Hiding the Codex usage meter pauses these usage reads, so the next check of Codex finds the new
+models instead.
+
+Codex can publish account readiness before its model, skills and usage reads finish. The initial
+catalog uses known model choices where available. `modelsProvisional: true` identifies the
+fallback inventory until Codex returns a usable model catalog. With no model choices yet, the
+account result is published as a warning while models load. Observers see that row at once. A
+standard catalog read with no known choices waits for the current model reads, including after
+sign-in. A first message or conversation import can then use the Agent's model choices. An
+unavailable model list keeps known choices, a failed skills read leaves skills empty, and a
+usage failure preserves the account result. Catalog and usage updates leave the Agent's checked
+identity intact. Checking an Agent again, on request or on schedule, keeps its confirmed row up
+until the whole answer is in, as long as its account, version and settings are the same.
+
 ## API keys
 
 A person can connect a model provider with their own API key: DeepSeek, Kimi, GLM and MiniMax, or
