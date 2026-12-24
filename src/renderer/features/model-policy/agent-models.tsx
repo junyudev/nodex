@@ -1,8 +1,8 @@
 import { defineMessages, FormattedMessage, useIntl } from "@/lib/i18n";
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { AgentProviderIcon, NodexLogoMarkIcon } from "@/components/shared/icons";
+import { AgentProviderIcon, NodexLogoMarkIcon, RefreshIcon } from "@/components/shared/icons";
 import { agentDefinition } from "../../../shared/agents/registry";
-import { NodexSwitch } from "@/components/ui/button";
+import { NodexIconButton, NodexSwitch } from "@/components/ui/button";
 import { NodexOptionPicker, NodexSettingsDropdownTrigger } from "@/components/ui/dropdown";
 import {
   NodexDialog,
@@ -39,6 +39,9 @@ import { buildAutomationModelUpdate } from "@/features/automations/automation-ca
 import { cn } from "@/lib/utils";
 import { formatAgentCreditMultiplier } from "@/lib/agent-model-selection";
 import { refreshWorkBuddyCatalog } from "@/lib/agent-catalog-refresh";
+import { formatTimeAgo } from "@/lib/elapsed-time";
+import { useRefreshAgentModels } from "@/lib/use-agent-runtime-providers";
+import { useMinuteNow } from "@/lib/use-minute-now";
 import { useSetPersistedAtom } from "@/lib/maitai";
 import {
   agentRuntimeNewChatChoiceAtom,
@@ -1017,6 +1020,45 @@ const DEFAULT_MODEL_MESSAGES = defineMessages({
   recommended: { id: "modelPolicy.defaultModel.recommended", defaultMessage: "Recommended" },
 });
 
+/** When this Agent's account last said which models it offers, and asking it again now. */
+function ModelsFreshness({ provider }: { readonly provider: CatalogProvider }) {
+  const intl = useIntl();
+  const now = useMinuteNow();
+  const { mutate: refresh, isPending } = useRefreshAgentModels(provider.instanceId);
+  // A list the last check could not read again has no honest time to show.
+  const unanswered =
+    provider.checkPending || provider.modelsProvisional || provider.status === "error";
+  const checkedAt = unanswered ? NaN : Date.parse(provider.checkedAt);
+  return (
+    <span className="flex items-center gap-1">
+      {Number.isNaN(checkedAt) ? null : (
+        <span className="text-xs text-token-description-foreground tabular-nums">
+          {now - checkedAt < 60_000
+            ? intl.formatMessage({
+                id: "modelPolicy.agentModels.checkedNow",
+                defaultMessage: "Checked just now",
+              })
+            : intl.formatMessage(
+                { id: "modelPolicy.agentModels.checked", defaultMessage: "Checked {when}" },
+                { when: formatTimeAgo(intl, checkedAt, now) },
+              )}
+        </span>
+      )}
+      <NodexIconButton
+        size="xs"
+        ariaLabel={intl.formatMessage({
+          id: "components.agentModelPicker.refresh",
+          defaultMessage: "Refresh models",
+        })}
+        icon={RefreshIcon}
+        className={cn(isPending && "[&_svg]:animate-spin")}
+        disabled={isPending}
+        onClick={() => refresh()}
+      />
+    </span>
+  );
+}
+
 /**
  * An Agent instance's models inside its card: its default model, then one row saying which are
  * on, opening to the list with its whole-list moves beside the row's Hide. Absent until the Agent
@@ -1057,7 +1099,13 @@ export function InstanceModels({
           if (open && isWorkBuddy(provider) && provider.auth.status === "authenticated")
             refreshWorkBuddyCatalog([instanceId]);
         }}
-        actions={expanded ? <ProviderModelActions provider={provider} /> : null}
+        actions={
+          <>
+            {/* Credits and API keys are checked where they are set up, not per Agent account. */}
+            {provider.source === "nodex" ? null : <ModelsFreshness provider={provider} />}
+            {expanded ? <ProviderModelActions provider={provider} /> : null}
+          </>
+        }
       >
         <div className="pb-2">
           <ProviderModelGrid provider={provider} />

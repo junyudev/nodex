@@ -1,7 +1,9 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { useNodexSettingsDisclosures } from "@/components/ui/settings";
+import { toast } from "@/components/ui/toast";
 import { NodexTooltipProvider } from "@/components/ui/tooltip";
+import { agentRuntimeRuntime } from "@/lib/agent-runtime-runtime";
 import { NODEX_MODELS_ANCHOR } from "@/lib/agent-settings-navigation";
 import { createMaitaiStore, MaitaiProvider } from "@/lib/maitai";
 import { updateAutomation } from "@/lib/automations-runtime";
@@ -301,6 +303,41 @@ test("an Agent's models open from one row that counts what is on", async () => {
   });
   await toggle("GPT-5.6 Sol");
   expect(lastPolicy()?.exceptions).toEqual(['["codex","gpt-5.6-sol"]']);
+});
+
+test("asking an Agent for its models again says when the answer never came", async () => {
+  const reads: unknown[] = [];
+  let answer: Record<string, unknown> = { status: "ready" };
+  vi.spyOn(agentRuntimeRuntime, "catalog").mockImplementation(async (input) => {
+    reads.push(input);
+    return [{ instanceId: "codex", ...answer }] as never;
+  });
+  const failed = vi.spyOn(toast, "danger").mockReturnValue(undefined as never);
+  renderModels(<InstanceModels instanceId="codex" />);
+  const refresh = async () => {
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Refresh models" }));
+      await Promise.resolve();
+    });
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Refresh models" })).toHaveProperty(
+        "disabled",
+        false,
+      ),
+    );
+  };
+  await refresh();
+  expect(reads).toEqual([{ instanceIds: ["codex"], refresh: true, waitForChecks: true }]);
+  expect(failed).not.toHaveBeenCalled();
+  // The Agent answered, but kept its earlier list.
+  answer = { status: "warning", modelsProvisional: true };
+  await refresh();
+  expect(failed).toHaveBeenCalledOnce();
+});
+
+test("models paid for through Nodex are not refreshed per Agent", () => {
+  renderModels(<InstanceModels instanceId="nodex_codex_a" />);
+  expect(screen.queryByRole("button", { name: "Refresh models" })).toBeNull();
 });
 
 test("an Agent without advertised models has no models row", () => {

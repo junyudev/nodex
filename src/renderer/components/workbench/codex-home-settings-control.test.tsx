@@ -7,7 +7,7 @@ import { render } from "../../test/dom";
 import { openSection } from "./agent-instance-settings.test-fixtures";
 import {
   CodexAgentSettingsSection,
-  codexHomeSummary,
+  codexSummary,
   type CodexHomeSettingsRuntime,
 } from "./codex-home-settings-control";
 import type { CodexSetupImportRuntime } from "./codex-setup-import-control";
@@ -170,23 +170,31 @@ it("keeps the folders locked until they load, and loads them again on request", 
   expect(update).not.toHaveBeenCalled();
 });
 
-describe("codexHomeSummary", () => {
-  it("names the folders Codex runs from in a few words", () => {
-    expect(codexHomeSummary(null)).toBeNull();
-    expect(codexHomeSummary(nativeHome)).toBe("Default setup");
-    expect(codexHomeSummary({ ...nativeHome, source: "settings" })).toBe("Custom home");
-    expect(codexHomeSummary({ ...nativeHome, activeAccountHomePath: "/user/personal" })).toBe(
+describe("codexSummary", () => {
+  const plus = { type: "chatgpt", email: "ada@example.test", planType: "plus" } as const;
+
+  it("names the account's plan, and folders only when they are not the usual ones", () => {
+    expect(codexSummary(null, null)).toBeNull();
+    expect(codexSummary(null, plus)).toBe("ChatGPT Plus");
+    expect(codexSummary(nativeHome, plus)).toBe("ChatGPT Plus");
+    expect(codexSummary({ ...nativeHome, source: "settings" }, plus)).toBe(
+      "ChatGPT Plus · Custom home",
+    );
+    expect(codexSummary({ ...nativeHome, source: "settings", restartRequired: true }, plus)).toBe(
+      "Restart to apply",
+    );
+  });
+
+  it("names the folders alone while no account is known", () => {
+    expect(codexSummary(nativeHome, null)).toBe("Default setup");
+    expect(codexSummary({ ...nativeHome, activeAccountHomePath: "/user/personal" }, null)).toBe(
       "Separate account",
     );
     expect(
-      codexHomeSummary({
-        ...nativeHome,
-        source: "environment",
-        activeAccountHomePath: "/user/personal",
-      }),
+      codexSummary(
+        { ...nativeHome, source: "environment", activeAccountHomePath: "/user/personal" },
+        null,
+      ),
     ).toBe("Custom home · separate account");
-    expect(codexHomeSummary({ ...nativeHome, source: "settings", restartRequired: true })).toBe(
-      "Restart to apply",
-    );
   });
 });

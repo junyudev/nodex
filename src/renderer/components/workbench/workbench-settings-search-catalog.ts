@@ -945,6 +945,7 @@ export const settingsMessages = defineMessages({
     defaultMessage:
       "Subagents can hand work to other Agents and start chats. Off, only the Agent you talk to can. A chat can change this in its Subagents tab.",
   },
+  codexAccount: { id: "settings.codex.account", defaultMessage: "Account" },
   codexSpeed: { id: "settings.codex.speed", defaultMessage: "Speed" },
   codexTheSpeedNewCodexChatsStart: {
     id: "settings.codex.theSpeedNewCodexChatsStart",
@@ -1604,6 +1605,10 @@ const otherAgentSearchGroups = {
     anchor: "codex",
     title: "Codex",
     entries: [
+      entry(settingsMessages.codexAccount, undefined, ["ChatGPT", "plan", "subscription"]),
+      entry(settingsMessages.modelsTitle, undefined, [
+        { id: "components.agentModelPicker.refresh", defaultMessage: "Refresh models" },
+      ]),
       entry(settingsMessages.codexSpeed, settingsMessages.codexTheSpeedNewCodexChatsStart, [
         "Service tier",
         settingsMessages.codexStandard,

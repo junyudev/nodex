@@ -6,6 +6,8 @@ import { settingsMessages } from "./workbench-settings-search-catalog";
 import { getIntl, useIntl } from "@/lib/i18n";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
 import { useState } from "react";
+import type { CodexAccountIdentity } from "../../../shared/types";
+import { formatChatGptPlan } from "../../../shared/usage-readings";
 import type {
   CodexHomeSettingsSnapshot,
   CodexHomeSettingsUpdateInput,
@@ -39,12 +41,37 @@ const defaultRuntime: CodexHomeSettingsRuntime = {
   update: updateCodexHomeSettings,
 };
 
-/** What the collapsed Codex section says about the folders Codex runs from. */
-export function codexHomeSummary(
+/** What pays for Codex: the ChatGPT plan its account is on, or an API key. */
+const codexAccountPlan = (account: CodexAccountIdentity, intl = getIntl()): string =>
+  account.type === "chatgpt"
+    ? formatChatGptPlan(account.planType)
+    : intl.formatMessage({
+        id: "firstRun.firstRunAgentsStep.openAIAPIKey",
+        defaultMessage: "OpenAI API key",
+      });
+
+/** What the collapsed Codex section says: the account's plan, and folders that are not the usual. */
+export function codexSummary(
   settings: CodexHomeSettingsSnapshot | null,
+  account: CodexAccountIdentity | null,
   intl = getIntl(),
 ): string | null {
-  if (!settings) return null;
+  const plan = account && codexAccountPlan(account, intl);
+  if (!settings) return plan;
+  const folders = codexFoldersSummary(settings, intl);
+  if (settings.restartRequired || !plan)
+    return (
+      folders ??
+      intl.formatMessage({
+        id: "settings.codex.defaultSetup",
+        defaultMessage: "Default setup",
+      })
+    );
+  return folders ? `${plan} · ${folders}` : plan;
+}
+
+/** The folders Codex runs from, or null for the usual ones. */
+function codexFoldersSummary(settings: CodexHomeSettingsSnapshot, intl = getIntl()): string | null {
   if (settings.restartRequired)
     return intl.formatMessage({
       id: "settings.codex.restartToApply",
@@ -67,10 +94,7 @@ export function codexHomeSummary(
         id: "settings.codex.separateAccount",
         defaultMessage: "Separate account",
       })
-    : intl.formatMessage({
-        id: "settings.codex.defaultSetup",
-        defaultMessage: "Default setup",
-      });
+    : null;
 }
 
 function InUsePath({ path }: { readonly path: string | null | undefined }) {
@@ -85,12 +109,13 @@ function InUsePath({ path }: { readonly path: string | null | undefined }) {
 }
 
 /**
- * Settings > Agents > Codex: the speed new Codex chats start with, the native home and account
- * Codex runs from, and setup import.
+ * Settings > Agents > Codex: its account and plan, the speed new Codex chats start with, its
+ * models, the native home and account Codex runs from, and setup import.
  */
 export function CodexAgentSettingsSection({
   open,
   disclosure,
+  account = null,
   unavailable,
   setupAction,
   runtime = defaultRuntime,
@@ -99,6 +124,8 @@ export function CodexAgentSettingsSection({
 }: {
   readonly open: boolean;
   readonly disclosure: NodexSettingsDisclosureState;
+  /** The signed-in account, once it is known. */
+  readonly account?: CodexAccountIdentity | null;
   readonly unavailable?: string;
   readonly setupAction?: { readonly label: string; readonly run: () => void } | null;
   readonly runtime?: CodexHomeSettingsRuntime;
@@ -170,7 +197,7 @@ export function CodexAgentSettingsSection({
               id: "settings.codex.couldntLoad",
               defaultMessage: "Couldn't load",
             })
-          : (unavailable ?? codexHomeSummary(settings, intl))
+          : (unavailable ?? codexSummary(settings, account, intl))
       }
       disclosure={disclosure}
     >
@@ -179,6 +206,19 @@ export function CodexAgentSettingsSection({
           <NodexButton size="toolbar" variant="secondary" onClick={setupAction.run}>
             {setupAction.label}
           </NodexButton>
+        </NodexSettingsRow>
+      ) : null}
+      {account ? (
+        <NodexSettingsRow label={intl.formatMessage(settingsMessages.codexAccount)}>
+          <span className="min-w-0 truncate text-sm text-token-text-secondary">
+            {codexAccountPlan(account, intl)}
+            {account.type === "chatgpt" && account.email ? (
+              <>
+                {" · "}
+                <bdi>{account.email}</bdi>
+              </>
+            ) : null}
+          </span>
         </NodexSettingsRow>
       ) : null}
       <NodexSettingsRow

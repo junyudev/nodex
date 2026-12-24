@@ -173,6 +173,12 @@ instance. The renderer joins roots to product Session IDs using the shared activ
 Activity and policy changes refresh the credit work across windows. An incomplete activity
 snapshot must not be treated as a complete list of affected chats.
 
+The Models row of each Agent that people install or sign in to says when that Agent last listed
+its models, such as `Checked 2 hours ago`, beside a `Refresh models` button that asks the Agent
+again and settles once its list has been read. The time is absent while the first check runs and
+while the list is one the Agent could not confirm. A refresh that never reached the models says so
+and leaves the known list in place.
+
 ## Native limits
 
 ACP Agents use the model selected for the chat. Native model controls are reserved for

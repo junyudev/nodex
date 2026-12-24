@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { formatTimeAgo } from "@/lib/elapsed-time";
 import { useLinkOpeningSettings } from "@/lib/link-opening-settings";
 import { settingsMessages } from "./workbench-settings-search-catalog";
 import { defineMessage, useIntl } from "@/lib/i18n";
@@ -27,11 +28,6 @@ const discoveryLabels = {
   }),
   mentions: defineMessage({ id: "settings.github.mentions", defaultMessage: "Mentions" }),
 } as const;
-const elapsedUnits = [
-  { unit: "minute", size: 60_000, limit: 3_600_000 },
-  { unit: "hour", size: 3_600_000, limit: 86_400_000 },
-  { unit: "day", size: 86_400_000, limit: Infinity },
-] as const;
 /** One repository's polling health, relative to the Host's clock when it was read. */
 function RepositoryHealthText({
   health,
@@ -41,13 +37,7 @@ function RepositoryHealthText({
   readAtMs: number;
 }) {
   const intl = useIntl();
-  const when = (atMs: number) => {
-    const elapsed = Math.max(0, readAtMs - atMs);
-    const unit = elapsedUnits.find((entry) => elapsed < entry.limit) ?? elapsedUnits[2];
-    return elapsed < 60_000
-      ? intl.formatRelativeTime(0, "second", { numeric: "auto" })
-      : intl.formatRelativeTime(-Math.floor(elapsed / unit.size), unit.unit, { numeric: "auto" });
-  };
+  const when = (atMs: number) => formatTimeAgo(intl, atMs, readAtMs);
   const { lastSuccessAtMs, consecutiveFailures, problem } = health;
   if (consecutiveFailures > 0)
     return (

@@ -1,9 +1,9 @@
 import { subscribeProviderComponentReadiness } from "@/features/app-components/use-app-components";
 import { getIntl } from "@/lib/i18n";
-import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { toast } from "@/components/ui/toast";
-import { subscribeAgentCatalogRefresh } from "./agent-catalog-refresh";
+import { publishAgentCatalogRefresh, subscribeAgentCatalogRefresh } from "./agent-catalog-refresh";
 import { agentRuntimeRuntime } from "./agent-runtime-runtime";
 import { readableIpcError } from "./ipc-error-message";
 import { queryKeys } from "./query-keys";
@@ -60,4 +60,32 @@ export function useRefreshAgentRuntimeProviders() {
           ),
         ),
       );
+}
+
+/**
+ * Asks one Agent which models its account offers now, and settles once it has answered. An answer
+ * that never reached its models is a failure: the list shown may be out of date.
+ */
+export function useRefreshAgentModels(instanceId: string) {
+  return useMutation({
+    mutationFn: async () => {
+      const providers = await agentRuntimeRuntime.catalog({
+        instanceIds: [instanceId],
+        refresh: true,
+        waitForChecks: true,
+      });
+      const provider = providers.find((entry) => entry.instanceId === instanceId);
+      if (!provider || provider.status === "error" || provider.modelsProvisional)
+        throw new Error(provider?.status === "error" ? provider.message : "");
+    },
+    onError: (error) =>
+      toast.danger(
+        getIntl().formatMessage({
+          id: "lib.useRefreshAgentModels.failed",
+          defaultMessage: "Couldn’t refresh models. This list may be out of date.",
+        }),
+        { description: readableIpcError(error, "") || undefined },
+      ),
+    onSettled: publishAgentCatalogRefresh,
+  });
 }
