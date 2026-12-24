@@ -270,7 +270,7 @@ export interface AgentRuntimeApplicationOptions {
   };
   /**
    * Runs `effect` only while execution already runs, holding it until the effect settles; null
-   * when it is stopped. It never starts execution.
+   * when it is stopped. It neither starts execution nor keeps it from stopping once idle.
    */
   readonly whileRunning?: <A, E, R>(
     effect: Effect.Effect<A, E, R>,
@@ -6366,6 +6366,10 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
         "catalog",
         Effect.gen(function* () {
           const named = input.instanceIds;
+          if (!input.refresh) {
+            const live = yield* liveCatalog(input);
+            if (live) return live;
+          }
           const known =
             input.refresh || !options.providerCatalog
               ? null

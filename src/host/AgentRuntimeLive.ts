@@ -505,16 +505,7 @@ const supervisor = Layer.effectContext(
       predictionChanges: Stream.fromPubSub(predictionChanges),
       providerCatalog,
       whileRunning: (effect) =>
-        Deferred.await(ready).pipe(
-          Effect.flatMap((runtime) =>
-            runtime.retained(
-              Effect.gen(function* () {
-                if ((yield* runtime.connectionState).status !== "ready") return null;
-                return yield* effect;
-              }),
-            ),
-          ),
-        ),
+        Deferred.await(ready).pipe(Effect.flatMap((runtime) => runtime.whileRunning(effect))),
       projectless: {
         engineProjectId: `nodex:projectless:${core.identity.profileId}`,
         workspaceRoot: projectlessWorkspaceRoot,
