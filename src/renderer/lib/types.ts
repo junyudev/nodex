@@ -121,6 +121,7 @@ export type {
   CodexStepImage,
   CodexUnavailableImage,
   CodexUserAttachment,
+  CodexUserRecordingAttachment,
   CodexUserImageAttachment,
   CodexPersonality,
   AutomationAttention,

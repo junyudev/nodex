@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
 import {
+  AudioInputAttachmentSource,
   CHAT_IMAGE_MAX_BYTES,
   ChatAttachmentId,
+  ChatAudioInput,
   ChatFileAttachment,
   ChatFileImageOriginal,
   ChatImageAttachment,
@@ -32,6 +34,7 @@ const ImportChatAttachmentResource = Schema.Struct({
   mimeType: ChatFileAttachment.fields.mimeType,
   sizeBytes: Schema.Int,
   source: Schema.String,
+  audioInput: Schema.optionalKey(ChatAudioInput),
   width: ChatImageAttachment.fields.width,
   height: ChatImageAttachment.fields.height,
   original: Schema.optionalKey(
@@ -157,7 +160,7 @@ export const importChatAttachments = Effect.fn("Runtime.importChatAttachments")(
     (resource, index) =>
       Effect.scoped(
         Effect.gen(function* () {
-          const { type, name, mimeType, sizeBytes, width, height, original } = resource;
+          const { type, name, mimeType, sizeBytes, width, height, original, audioInput } = resource;
           const copy = yield* stageAttachmentFile(fs, path, attachmentsDir, resource);
           const kept =
             original?.kind === "kept"
@@ -200,7 +203,13 @@ export const importChatAttachments = Effect.fn("Runtime.importChatAttachments")(
                   ...(height === undefined ? {} : { height }),
                   ...(originalDescriptor === undefined ? {} : { original: originalDescriptor }),
                 }
-              : { ...descriptor, type }
+              : {
+                  ...descriptor,
+                  type,
+                  ...(audioInput === undefined
+                    ? {}
+                    : { source: AudioInputAttachmentSource.make(audioInput) }),
+                }
           ) satisfies ChatAttachment;
           const copyPath = resolveAttachmentPath({ attachmentsDir, attachment })!;
           if (kept !== undefined && attachment.type === "image") {

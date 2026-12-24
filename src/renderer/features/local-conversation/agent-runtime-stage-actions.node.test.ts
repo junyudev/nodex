@@ -1,3 +1,4 @@
+import type { CodexLiveFileAttachment } from "../../../shared/types";
 import { composerDraftIntents } from "@/lib/composer-draft-intents";
 import { describe, expect, it, vi } from "vite-plus/test";
 import type { AgentRuntimeConversationOwnerSnapshot } from "./agent-runtime-conversation-owner";
@@ -54,6 +55,7 @@ function fixture() {
       if (!entry) throw new Error("Queued message missing");
       return { text: entry.prompt, images: [] };
     },
+    readMessageAudio: vi.fn(async (): Promise<CodexLiveFileAttachment[]> => []),
     readSentMessage: vi.fn(async (runId: string) => ({
       message: {
         id: `message:${runId}`,
@@ -606,6 +608,7 @@ describe("Agent Runtime stage commands", () => {
         previousQueuePage: async () => {},
         queueBoundary: () => null,
         readQueuedInput: async () => ({ text: "Compare these" }),
+        readMessageAudio: async () => [],
         readSentMessage: async () => {
           throw new Error("Only queued messages are edited here");
         },

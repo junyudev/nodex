@@ -116,6 +116,7 @@ import {
   isImageResource,
   make as makeMessageResources,
   type MessageResources,
+  MessageResourceError,
 } from "./AgentRuntimeMessageResources";
 import type { FitPromptImage } from "../agent-backend/AgentImageFitting";
 import { splitCodexPromptAgentConfigLines } from "../../shared/codex-prompt-preparation";
@@ -562,8 +563,8 @@ const hasImageInputs = (message: AgentRuntimeMessage) =>
   message.attachments?.some((attachment) => attachment.type === "image") === true;
 const hasResourceImages = (resources?: MessageResources) =>
   resources?.some(isImageResource) === true;
-const imageRefusal = (message: string) =>
-  new AgentRuntimeApplicationError({ operation: "images", message, admissionRejected: true });
+const resourceRefusal = (operation: "files" | "images", message: string) =>
+  new AgentRuntimeApplicationError({ operation, message, admissionRejected: true });
 /** A fork reads as its source conversation; an untitled source gets a neutral name. */
 export const forkTitle = (sourceTitle: string | null) => {
   const trimmed = sourceTitle?.trim() ?? "";
@@ -1445,10 +1446,18 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
     function* (message: AgentRuntimeMessage, resources: MessageResources) {
       const prepared = yield* messageResources
         .prepareImages(resources, message.images ?? [])
-        .pipe(Effect.mapError((error) => imageRefusal(error.message)));
+        .pipe(Effect.mapError((error) => resourceRefusal("images", error.message)));
       const supplied = yield* messageResources.materializeFiles(prepared.resources);
       const uploads = message.uploads?.length
-        ? yield* messageResources.localFiles(message.uploads)
+        ? yield* messageResources
+            .localFiles(message.uploads)
+            .pipe(
+              Effect.mapError((error) =>
+                error instanceof MessageResourceError
+                  ? resourceRefusal("files", error.message)
+                  : error,
+              ),
+            )
         : [];
       // Supplied resources keep their order. Locally picked files precede Composer images.
       return [...supplied, ...uploads, ...prepared.images];

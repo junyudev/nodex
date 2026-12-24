@@ -1,4 +1,5 @@
 import {
+  audioInputModels,
   ProviderDriverKind,
   TextGenerationError,
   type CodexSettings,
@@ -235,6 +236,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
   // Launch settings resolve per session from the signed-in token. The registry
   // already wraps openSession in withAccess, so resolve without re-entering it.
   const orchestrationAdapter = yield* createCodexAdapterV2(input, {
+    audioModels: snapshot.getSnapshot.pipe(Effect.map(({ models }) => audioInputModels(models))),
     onUsageLimits: (update) => snapshot.applyUsageLimits(update),
     resolveRuntime: runtime.resolve,
     resolveSandboxRuntime: runtime.auth.controller.withAccess!(runtime.resolve),

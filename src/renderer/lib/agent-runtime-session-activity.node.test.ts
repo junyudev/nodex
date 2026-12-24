@@ -1,3 +1,4 @@
+import { audioInputLinks, audioInputMimeType } from "../../shared/audio-input";
 import { describe, expect, test, it, vi, afterEach, beforeEach } from "vite-plus/test";
 import {
   initialAgentApprovalTypingGuard,
@@ -108,7 +109,7 @@ describe("permission modes", () => {
 
 describe("agent runtime prompt", () => {
   const image = "data:image/png;base64,aW1hZ2U=";
-  const model = (inputModalities?: ("text" | "image")[]) => ({
+  const model = (inputModalities?: ("text" | "image" | "audio")[]) => ({
     slug: "model",
     name: "Model",
     isCustom: false,
@@ -232,6 +233,52 @@ describe("agent runtime prompt", () => {
           vi.fn(),
         ),
       ).resolves.toEqual({ text });
+    });
+    it("sends whole local clips to a model that hears audio, and any model keeps a dictation", async () => {
+      const file = (path: string, fields = {}) => ({ label: path, path, fsPath: path, ...fields });
+      const input = {
+        kind: "codex" as const,
+        text: "Hello",
+        promptInput: {
+          text: "Hello",
+          fileAttachments: [
+            file("/c/dictation.webm", { dictation: { durationMs: 1_200 } }),
+            file("/c/memo.mp3"),
+            file("/c/notes.md"),
+            file("/c/away.mp3", { hostId: "devbox" }),
+          ],
+          addedFiles: [file("/c/memo.mp3")],
+        },
+      };
+      const hearing = await prepareAgentRuntimeMessage(
+        { ...input, model: model(["text", "audio"]) },
+        vi.fn(),
+      );
+      expect(hearing.uploads).toEqual([
+        {
+          name: "/c/dictation.webm",
+          path: "/c/dictation.webm",
+          audio: { dictation: { durationMs: 1_200 } },
+        },
+        { name: "/c/memo.mp3", path: "/c/memo.mp3", audio: {} },
+      ]);
+      const reading = await prepareAgentRuntimeMessage(
+        { ...input, model: model(["text"]) },
+        vi.fn(),
+      );
+      expect(reading.uploads).toEqual(hearing.uploads?.slice(0, 1));
+      expect(reading.text).toBe(hearing.text);
+    });
+    it("tells clips that share a name apart by their links", () => {
+      const first = "[take.wav](/c/a (1)/take.wav)";
+      const second = "[take.wav](/c/b/take.wav)";
+      const names = ["take.wav", "take.wav", "take.wav"];
+      expect(audioInputLinks(`${first} and ${first}, ${second}`, names)).toEqual([
+        first,
+        second,
+        null,
+      ]);
+      expect(audioInputMimeType("/c/note.constructor")).toBeNull();
     });
     it("distinguishes explicit text-only from unreported capability", () => {
       expect(agentRuntimeImageInputSupport(undefined)).toBe("unknown");

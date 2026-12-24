@@ -416,12 +416,17 @@ export interface ConversationProviderPresentation {
   readonly interruptUnavailableReason?: string | null;
   /** Explains unsupported or not-yet-known image capability for the selected model. */
   readonly imageInputUnavailableReason?: string | null;
+  /** Whether the selected model hears audio itself. */
+  readonly audioInputSupported?: boolean;
   /** Queue editing uses the Agent and model already captured by that message. */
-  readonly imageInputForSelection?: (
+  readonly inputForSelection?: (
     selection: NonNullable<
       import("../../../shared/agent-runtime-api").AgentRuntimeMessage["modelSelection"]
     >,
-  ) => { readonly supported: boolean; readonly unavailableReason: string | null };
+  ) => {
+    readonly images: { readonly supported: boolean; readonly unavailableReason: string | null };
+    readonly audioSupported: boolean;
+  };
   readonly skills?: readonly CodexComposerSkill[];
   readonly skillsLoading?: boolean;
   readonly refreshSkills?: () => Promise<void>;
@@ -511,13 +516,15 @@ export interface ThreadStageRouteInput {
  * A sent message rewritten. The conversation rewinds to just before it and continues from what
  * this describes, so it is the whole message: its text, and `images`, every image attached to it,
  * in order. A sent image keeps its transcript source; an empty list sends none. Images written
- * into `message` are numbered after these and travel after them.
+ * into `message` are numbered after these and travel after them. `recordings` names the sent
+ * dictations it keeps.
  */
 export interface UserTurnEdit {
   readonly threadId: string;
   readonly turnId: string;
   readonly message: string;
   readonly images: readonly import("../../../shared/types").CodexPromptImageInput[];
+  readonly recordings?: readonly string[];
 }
 
 export interface ThreadStageActions {

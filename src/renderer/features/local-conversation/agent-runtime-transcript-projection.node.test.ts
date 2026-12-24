@@ -785,6 +785,37 @@ describe("Runtime imported images", () => {
     },
   );
 
+  test("shows an opening message's dictation as its recording, and no other file", () => {
+    const file = (id: string, source?: object) => ({
+      type: "file" as const,
+      id,
+      name: `${id}.webm`,
+      mimeType: "audio/webm",
+      sizeBytes: 12,
+      ...(source ? { source: { _tag: "audio-input" as const, ...source } } : {}),
+    });
+    const item = message({
+      runId: null,
+      attachments: [
+        file("dictation", { dictation: { durationMs: 1_200 } }),
+        file("memo", {}),
+        file("other"),
+      ],
+    });
+    expect(exportHistory([item])[0]?.items[0]?.userAttachments).toEqual([
+      {
+        type: "recording",
+        id: "dictation",
+        source: buildAgentRuntimeAttachmentSource({
+          sourceThreadId: item.threadId,
+          itemId: item.id,
+          attachmentId: "dictation",
+        }),
+        durationMs: 1_200,
+      },
+    ]);
+  });
+
   test.each([true, false])(
     "only addresses a separate original for a fitted opening image (%s)",
     (fitted) => {

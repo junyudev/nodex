@@ -99,10 +99,14 @@ export class DesktopToolRuntime extends Context.Service<
       DesktopToolRuntimeError
     >;
     readonly desktopTools: Effect.Effect<HostDesktopTools | null, DesktopToolRuntimeError>;
-    /** A null home uses Profile tools with a user-owned Codex configuration. */
+    /**
+     * A null home uses Profile tools with a user-owned Codex configuration. The tools can record
+     * and return audio for `audioModels`, the home's models that hear it.
+     */
     readonly threadConfig: (
       cwd?: string | null,
       home?: DesktopToolCodexHome | null,
+      audioModels?: readonly string[],
     ) => Effect.Effect<ThreadConfig | null, DesktopToolRuntimeError>;
   }
 >()("nodex/main/host-runtime/DesktopToolRuntime") {}
@@ -355,6 +359,7 @@ const make = (options: DesktopToolRuntimeLayerOptions) =>
     const threadConfig = Effect.fnUntraced(function* (
       cwd?: string | null,
       home?: DesktopToolCodexHome | null,
+      audioModels: readonly string[] = [],
     ) {
       if (isWslWorkspacePath(cwd) || (!home && options.codexDesktopToolsCompatible?.() === false))
         return DISABLED_DESKTOP_TOOL_REPL_CONFIG;
@@ -380,6 +385,7 @@ const make = (options: DesktopToolRuntimeLayerOptions) =>
             windows: options.windows,
             codexHome: options.codexHome,
             disabledDesktopPluginIds,
+            audioModels,
             computerUsePluginReady: () => !enablePlugins || current.computerUsePluginReady,
             computerUseRuntime: () => current.computerUse,
             runtimeStateHome: options.runtimeStateHome,

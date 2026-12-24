@@ -229,7 +229,7 @@ describe("BrowserUseThreadConfigBuilder", () => {
   test("builds Computer Use config independently of Browser backend availability", async () => {
     const { browserRuntime, bundleRoot } = await makeVerifiedRuntime();
     const runtimeStateHome = "/tmp/nodex-agent";
-    const builder = new BrowserUseThreadConfigBuilder({
+    const options: ConstructorParameters<typeof BrowserUseThreadConfigBuilder>[0] = {
       codexHome: path.resolve("/tmp/native-codex-home"),
       availableBackends: () => [],
       browserRuntime,
@@ -242,7 +242,8 @@ describe("BrowserUseThreadConfigBuilder", () => {
         status: "available",
       }),
       runtimeStateHome,
-    });
+    };
+    const builder = new BrowserUseThreadConfigBuilder(options);
 
     const config = await builder.build();
     const nodeRepl = config?.["mcp_servers.node_repl"] as {
@@ -279,6 +280,19 @@ describe("BrowserUseThreadConfigBuilder", () => {
       ].join(path.delimiter),
       SKY_CUA_SERVICE_PATH: "/tmp/nodex-agent/computer-use/Codex Computer Use.app",
       SKY_CUA_SERVICE_NATIVE_PIPE_PATH: computerUseNativePipePath(runtimeStateHome),
+    });
+    expect(nodeRepl.env).toMatchObject({ NODE_REPL_ENABLE_AUDIO: "0", SKY_ENABLE_AUDIO: "0" });
+    // Only the models that hear audio may record this computer's sound.
+    const hearing = (
+      await new BrowserUseThreadConfigBuilder({
+        ...options,
+        audioModels: ["model-b", "model-a"],
+      }).build()
+    )?.["mcp_servers.node_repl"] as typeof nodeRepl;
+    expect(hearing.env).toMatchObject({
+      NODE_REPL_ENABLE_AUDIO: "1",
+      SKY_ENABLE_AUDIO: "1",
+      SKY_AUDIO_MODEL_ALLOWLIST: '["model-a","model-b"]',
     });
     expect(nodeRepl.env?.BROWSER_USE_AVAILABLE_BACKENDS).toBe("");
     expect(nodeRepl.env?.NODE_REPL_TRUSTED_SERVICES).toBe(

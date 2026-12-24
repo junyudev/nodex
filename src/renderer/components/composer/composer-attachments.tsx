@@ -16,7 +16,7 @@ export function ComposerAttachments({ children }: { readonly children?: ReactNod
 export function ComposerAttachmentStrip({ children }: { readonly children: ReactNode }) {
   return (
     <div className="hide-scrollbar w-full overflow-x-auto p-px">
-      <div className="flex min-w-max items-end gap-2">{children}</div>
+      <div className="flex min-w-max items-center gap-2">{children}</div>
     </div>
   );
 }

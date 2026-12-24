@@ -45,6 +45,7 @@ import {
   DictationSessionController,
   MAXIMUM_DICTATION_DURATION_MS,
   type DictationControllerPorts,
+  type DictationRecording,
   type DictationRecovery,
   type DictationSessionSnapshot,
 } from "@/features/dictation/dictation-session-controller";
@@ -84,6 +85,13 @@ export interface ComposerDictationController {
   readonly appendRecoveredText: () => Promise<void>;
 }
 
+/** Takes recognized words, and the recording behind them when there is one to send along. */
+type DictationTranscriptHandler = (
+  text: string,
+  signal?: AbortSignal,
+  recording?: DictationRecording,
+) => void | Promise<void>;
+
 interface UseComposerDictationInput {
   readonly enabled: boolean;
   readonly microphoneBusy?: boolean;
@@ -96,9 +104,9 @@ interface UseComposerDictationInput {
   };
   readonly transcript: NonNullable<DictationControllerPorts["transcript"]>;
   readonly getLanguage?: () => Promise<string | undefined>;
-  readonly onTranscriptInsert: (text: string, signal?: AbortSignal) => void | Promise<void>;
-  readonly onTranscriptSend: (text: string, signal?: AbortSignal) => void | Promise<void>;
-  readonly onTranscriptAppend: (text: string) => void | Promise<void>;
+  readonly onTranscriptInsert: DictationTranscriptHandler;
+  readonly onTranscriptSend: DictationTranscriptHandler;
+  readonly onTranscriptAppend: DictationTranscriptHandler;
   readonly onStartError: (error: DictationError) => void;
   readonly onTranscribeError: (error: DictationError) => void;
   readonly onUnsupported: () => void;
@@ -352,12 +360,12 @@ function createComposerDictationOwner(
       if (!dismissedRecovery) publishRecovery(recovery);
     },
     completion: {
-      apply: async ({ sessionId, action, transcript, append, signal }) => {
+      apply: async ({ sessionId, action, transcript, append, signal, recording }) => {
         const completionId = `${sessionId}:${append ? "append" : action}`;
         if (appliedCompletionIds.has(completionId)) return;
         const completion = completionCallbacks ?? callbacks;
         if (append) {
-          await completion.onTranscriptAppend(transcript);
+          await completion.onTranscriptAppend(transcript, signal, recording);
           appliedCompletionIds.add(completionId);
           dismissedRecovery = true;
           publishRecovery(null);
@@ -367,7 +375,7 @@ function createComposerDictationOwner(
         if (completionSessionId) {
           const apply =
             action === "send" ? completion.onTranscriptSend : completion.onTranscriptInsert;
-          await apply(transcript, signal);
+          await apply(transcript, signal, recording);
           if (signal.aborted) return;
           appliedCompletionIds.add(completionId);
           globalCompletionReported = true;
@@ -382,11 +390,11 @@ function createComposerDictationOwner(
           return;
         }
         if (action === "send") {
-          await completion.onTranscriptSend(transcript, signal);
+          await completion.onTranscriptSend(transcript, signal, recording);
           appliedCompletionIds.add(completionId);
           return;
         }
-        await completion.onTranscriptInsert(transcript, signal);
+        await completion.onTranscriptInsert(transcript, signal, recording);
         appliedCompletionIds.add(completionId);
       },
     },
@@ -520,7 +528,7 @@ function createComposerDictationOwner(
     },
     appendRecoveredText: async (recovery: DictationRecovery | null) => {
       if (recovery?.phase !== "recovered" || !recovery.text) return;
-      await callbacks.onTranscriptAppend(recovery.text);
+      await callbacks.onTranscriptAppend(recovery.text, undefined, recovery.recording);
       dismissedRecovery = true;
       publishRecovery(null);
     },

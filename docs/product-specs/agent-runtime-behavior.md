@@ -1337,6 +1337,16 @@ conversation still has background work. A delegated task's Stop cancels it the w
 delegating Agent would: its conversation stops, the tasks it delegated stop, and its pending
 result is no longer delivered.
 
+A model that hears audio receives attached WAV, MP3, M4A, WebM and OGG clips as audio. This applies
+to whole files on this computer in chats that run here; the model's advertised inputs decide, after
+any Agent config in the message, and again when the message reaches the Agent, because a waiting
+message can move to another model. Each clip is sent once with the Runtime's own copy, so moving the
+original changes nothing. The message still names an attached file by its path, for tools that work
+on it. A dictation is never named, because its words are already the message. Other models get the
+path alone. A clip may be up to 37.5 MiB: a larger, empty or unreadable one says so on its attachment
+and holds the message back until it is resolved. Editing a sent or queued message keeps the clips its
+words still link to and the dictations that were not removed, whichever model answers.
+
 An image inspection is a `dynamic_tool` step with `viewedImagePath`. When Codex `view_image`,
 Claude Code `Read` or an ACP file read completes, Nodex keeps a copy of the supported image.
 It uses the provider's returned bytes when available and otherwise reads the named file in the

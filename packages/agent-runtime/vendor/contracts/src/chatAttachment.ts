@@ -184,6 +184,19 @@ export type ChatImageAttachment = typeof ChatImageAttachment.Type;
 export const PastedTextAttachmentSource = Schema.TaggedStruct("pasted-text", {});
 export type PastedTextAttachmentSource = typeof PastedTextAttachmentSource.Type;
 
+/** Audio the model hears itself. A dictation is the recording behind words already in the message. */
+export const ChatAudioInput = Schema.Struct({
+  dictation: Schema.optionalKey(Schema.Struct({ durationMs: NonNegativeInt })),
+});
+export type ChatAudioInput = typeof ChatAudioInput.Type;
+export const AudioInputAttachmentSource = Schema.TaggedStruct("audio-input", ChatAudioInput.fields);
+export type AudioInputAttachmentSource = typeof AudioInputAttachmentSource.Type;
+
+export const ChatFileAttachmentSource = Schema.Union([
+  PastedTextAttachmentSource,
+  AudioInputAttachmentSource,
+]);
+
 export const ChatFileAttachment = Schema.Struct({
   type: Schema.Literal("file"),
   id: ChatAttachmentId,
@@ -193,10 +206,11 @@ export const ChatFileAttachment = Schema.Struct({
     Schema.isGreaterThanOrEqualTo(1),
     Schema.isLessThanOrEqualTo(PROVIDER_SEND_TURN_MAX_FILE_BYTES),
   ),
-  /** Clipboard text folded by a client. Providers keep these path-only so the
-      agent can inspect the file selectively instead of eagerly spending the
-      same context the fold is intended to preserve. */
-  source: Schema.optional(PastedTextAttachmentSource),
+  /** What the file stands for. Providers keep clipboard text folded by a client
+      path-only so the agent can inspect the file selectively instead of eagerly
+      spending the same context the fold is intended to preserve. Audio input is
+      sent as audio to a model that hears it. */
+  source: Schema.optional(ChatFileAttachmentSource),
 });
 export type ChatFileAttachment = typeof ChatFileAttachment.Type;
 

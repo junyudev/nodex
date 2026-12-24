@@ -31,6 +31,24 @@ describe("agent prompt", () => {
   const prepareAgentPrompt = async (...input: Parameters<typeof prepareAgentMessage>) =>
     (await prepareAgentMessage(...input)).text;
 
+  it("never names a dictation or a file the words already name", async () => {
+    const file = (label: string) => ({ label, path: `/c/${label}`, fsPath: `/c/${label}` });
+    expect(
+      await prepareAgentPrompt(
+        "Hello",
+        {
+          text: "Hello",
+          fileAttachments: [
+            { ...file("dictation.webm"), dictation: { durationMs: 1_200 } },
+            { ...file("stored.mp3"), inText: true },
+            file("memo.mp3"),
+          ],
+        },
+        vi.fn(),
+      ),
+    ).toBe("Hello\n\n[memo.mp3](/c/memo.mp3)");
+  });
+
   it("preserves document ordering, pasted text, local files and skills without duplicating mentions", async () => {
     const read = vi.fn(async () => "Full temporary paste contents");
     const temporary = { label: "Paste", path: "/temp/paste.txt", fsPath: "/temp/paste.txt" };

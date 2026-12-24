@@ -53,12 +53,14 @@ import type {
   AgentRuntimeQueuePage,
   AgentRuntimeRunMessage,
 } from "../../../shared/agent-runtime-api";
+import { audioInputLinks, storedAudioInput } from "../../../shared/audio-input";
 import { AGENT_RUNTIME_CONTROL_EVENT_TYPES } from "../../../shared/agent-runtime-api";
 import type {
   CodexConversationChildMembership,
   CodexConversationServerRequest,
   CodexConversationSnapshot,
   CodexCanonicalItem,
+  CodexLiveFileAttachment,
   CodexPromptInput,
 } from "../../../shared/types";
 import {
@@ -572,11 +574,13 @@ export class AgentRuntimeConversationOwner {
       message.threadId,
       row.userItemId ?? queuedMessageAttachmentAddress(row.userMessageId),
     );
+    const files = await this.readMessageAudio(message, () => true);
     if (!this.#queuePage?.entries.some((entry) => entry.runId === runId))
       throw new Error("This queued message is no longer available");
     return {
       text: message.text,
       images,
+      ...(files.length ? { fileAttachments: files } : {}),
       ...readRuntimeThreadTextSelections(message.context),
     };
   };
@@ -612,6 +616,48 @@ export class AgentRuntimeConversationOwner {
       });
     }
     return { message, images };
+  };
+  /**
+   * The clips a message was sent with, read from its own stored copies. Its words already name
+   * an attached file, so only the clip itself is attached again.
+   */
+  readonly readMessageAudio = async (
+    message: Pick<NonNullable<AgentRuntimeRunMessage>, "id" | "threadId" | "attachments" | "text">,
+    keeps: (clip: {
+      readonly id: string;
+      /** Its link in the words, or null for a dictation, whose words are the message. */
+      readonly link: string | null;
+    }) => boolean,
+  ): Promise<CodexLiveFileAttachment[]> => {
+    const files: CodexLiveFileAttachment[] = [];
+    const clips = message.attachments.flatMap((attachment) => {
+      const audio = storedAudioInput(attachment);
+      return audio ? [{ id: attachment.id, name: attachment.name, audio }] : [];
+    });
+    const named = clips.filter(({ audio }) => !audio.dictation);
+    const links = audioInputLinks(
+      message.text,
+      named.map(({ name }) => name),
+    );
+    for (const clip of clips) {
+      const { id, name, audio } = clip;
+      if (!keeps({ id, link: links[named.indexOf(clip)] ?? null })) continue;
+      const source = await this.#transport.attachment({
+        ...this.#target,
+        sourceThreadId: message.threadId,
+        itemId: queuedMessageAttachmentAddress(message.id),
+        attachmentId: id,
+      });
+      if (!source || !("path" in source))
+        throw new Error("A recording in this message is no longer available");
+      files.push({
+        label: name,
+        path: source.path,
+        fsPath: source.path,
+        ...(audio.dictation ? { dictation: { ...audio.dictation } } : { inText: true }),
+      });
+    }
+    return files;
   };
   async #resolveMessageImages(
     message: NonNullable<AgentRuntimeRunMessage>,

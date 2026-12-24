@@ -30,7 +30,9 @@ import type {
   CodexUnavailableImage,
   CodexUserAttachment,
   CodexUserImageAttachment,
+  CodexUserRecordingAttachment,
 } from "@/lib/types";
+import { RecordingPill } from "@/components/conversation-media/recording-pill";
 import { cn } from "@/lib/utils";
 
 import { ImagePreviewDialog, type ImageSequence } from "@/features/user-attachment-image-editor";
@@ -447,20 +449,32 @@ function EditableUserImage({
 }
 
 /**
- * The images of a message being rewritten, shown as a Composer shows a draft's: they open in the
- * message's viewer and can be removed. One that cannot be read says so, and can still go.
+ * The images and dictations of a message being rewritten, shown as a Composer shows a draft's:
+ * they open or play in place and can be removed. One that cannot be read says so, and can still go.
  */
-export function UserMessageEditImageRow({
+export function UserMessageEditAttachmentRow({
   images,
+  recordings,
   onRemove,
+  onRemoveRecording,
 }: {
   images: readonly CodexUserImageAttachment[];
+  recordings: readonly CodexUserRecordingAttachment[];
   onRemove: (attachmentId: string) => void;
+  onRemoveRecording: (attachmentId: string) => void;
 }) {
   const intl = useIntl();
-  if (images.length === 0) return null;
+  if (images.length === 0 && recordings.length === 0) return null;
   return (
     <ComposerAttachmentStrip>
+      {recordings.map((recording) => (
+        <RecordingPill
+          key={recording.id}
+          source={recording.source}
+          durationMs={recording.durationMs}
+          onRemove={() => onRemoveRecording(recording.id)}
+        />
+      ))}
       {images.map((image, index) => (
         <EditableUserImage
           key={image.id}
@@ -682,9 +696,15 @@ export function UserAttachmentStrip({
       data-user-attachment-strip="true"
     >
       {attachments.map((attachment, index) => {
-        const key = preserveMessageIdentity ? `${attachment.type}:${index}` : attachment.id;
+        // Delivery can move an attachment among other kinds, but not among its own.
+        const position = attachments
+          .slice(0, index)
+          .filter(({ type }) => type === attachment.type).length;
+        const key = preserveMessageIdentity ? `${attachment.type}:${position}` : attachment.id;
         return attachment.type === "file" ? (
           <UserFileAttachmentChip key={key} attachment={attachment} />
+        ) : attachment.type === "recording" ? (
+          <RecordingPill key={key} source={attachment.source} durationMs={attachment.durationMs} />
         ) : (
           <UserImageAttachment
             key={key}

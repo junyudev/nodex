@@ -1223,7 +1223,7 @@ export function UserMessageBubble({
   );
 
   const submitEdit = useCallback(
-    async (edit: Pick<UserTurnEdit, "message" | "images">) => {
+    async (edit: Pick<UserTurnEdit, "message" | "images" | "recordings">) => {
       if (!onEditUserTurn || block.turnId === null) return;
       await onEditUserTurn({ threadId: block.entry.threadId, turnId: block.turnId, ...edit });
       setEditDraft(null);
@@ -1287,10 +1287,10 @@ export function UserMessageBubble({
       >
         <NfmImagePlaceholderContext value={renderUserImageReference}>
           <UserAttachmentStrip
-            // While the message is rewritten its images sit in the form, where they can change.
+            // While the message is rewritten, what can change sits in the form.
             attachments={
               isEditing
-                ? attachments.filter((attachment) => attachment.type !== "image")
+                ? attachments.filter((attachment) => attachment.type === "file")
                 : attachments
             }
             unavailableImages={block.entry.unavailableImages ?? []}

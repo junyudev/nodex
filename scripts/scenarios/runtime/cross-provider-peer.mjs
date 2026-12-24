@@ -1200,7 +1200,7 @@ async function handleCodex(message) {
               { reasoningEffort: "xhigh", description: "Extra High" },
             ],
             defaultReasoningEffort: "medium",
-            inputModalities: ["text", "image"],
+            inputModalities: ["text", "image", "audio"],
             isDefault: true,
           },
         ],

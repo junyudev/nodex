@@ -4,6 +4,7 @@ import type {
   CodexPromptImageInput,
   CodexUserAttachment,
   CodexUserImageAttachment,
+  CodexUserRecordingAttachment,
 } from "@/lib/types";
 import {
   buildComposerImagePromptInputs,
@@ -17,6 +18,8 @@ export interface UserTurnEditDraft {
   readonly sentImages: readonly CodexUserImageAttachment[];
   /** Images added since, which already carry what they need to be sent. */
   readonly addedImages: readonly ComposerImageAttachment[];
+  /** The dictations it was sent with that it still keeps. */
+  readonly recordings: readonly CodexUserRecordingAttachment[];
 }
 
 export function openUserTurnEditDraft(
@@ -29,6 +32,9 @@ export function openUserTurnEditDraft(
       (attachment): attachment is CodexUserImageAttachment => attachment.type === "image",
     ),
     addedImages: [],
+    recordings: attachments.filter(
+      (attachment): attachment is CodexUserRecordingAttachment => attachment.type === "recording",
+    ),
   };
 }
 
@@ -53,6 +59,7 @@ export function removeUserTurnEditImage(draft: UserTurnEditDraft, id: string): U
   const index = userTurnEditDraftImages(draft).findIndex((image) => image.id === id);
   if (index < 0) return draft;
   return {
+    ...draft,
     text: removeImagePlaceholder(draft.text, index + 1),
     sentImages: draft.sentImages.filter((image) => image.id !== id),
     addedImages: draft.addedImages.filter((image) => image.id !== id),

@@ -252,6 +252,7 @@ const hostRequestSchema = z.discriminatedUnion("operation", [
       .object({ rootThreadId: z.string().min(1), directsWork: z.boolean() })
       .strict()
       .optional(),
+    audioModels: z.array(z.string().min(1)).optional(),
     identity: hostIdentitySchema.extend({
       threadId: z.string().min(1),
       providerInstanceId: z.string().min(1),

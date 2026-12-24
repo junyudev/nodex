@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { createServer } from "node:http";
 import { WebSocketServer } from "ws";
@@ -229,7 +229,12 @@ test("streams, cancels and inserts dictation regardless of the remote streaming 
     const harness = await ElectronScenarioHarness.create({
       label: `dictation-composer-${mode}`,
       executablePath: launcher,
-      environment: { NODEX_FAKE_CODEX_CHATGPT_BASE_URL: service.backendUrl },
+      environment: {
+        NODEX_FAKE_CODEX_CHATGPT_BASE_URL: service.backendUrl,
+        NODEX_FAKE_CODEX_STATE_PATH: ".fake-codex/state.json",
+        NODEX_FAKE_CODEX_LOG_PATH: ".fake-codex/requests.jsonl",
+        NODEX_FAKE_CODEX_INPUT_MODALITIES: "text,image,audio",
+      },
     }).catch(async (error: unknown) => {
       await service.close();
       throw error;
@@ -282,6 +287,10 @@ test("streams, cancels and inserts dictation regardless of the remote streaming 
       await page.getByRole("button", { name: "New chat", exact: true }).first().click();
       const composer = page.locator('[data-codex-composer="true"][aria-label="Do anything"]');
       await expect(composer).toBeVisible();
+      // Only a model known to hear audio gets the recording, so its catalog must have arrived.
+      await expect(page.getByRole("button", { name: "Select model" }).first()).toContainText(
+        "GPT-5.5",
+      );
       await composer.pressSequentially(draft);
       await expect(composer).toHaveText(draft);
       await page.getByRole("button", { name: "Dictate", exact: true }).click();
@@ -350,6 +359,40 @@ test("streams, cancels and inserts dictation regardless of the remote streaming 
         ),
       );
       await page.screenshot({ path: testInfo.outputPath(`${mode}-completed.png`), fullPage: true });
+
+      // A model that hears audio gets the recording beside its words, and the message keeps it.
+      const pill = page.locator("[data-recording-pill]");
+      await expect(pill).toHaveCount(1);
+      await pill.getByRole("button", { name: "Play dictation", exact: true }).click();
+      await expect(
+        pill.getByRole("button", { name: "Pause dictation", exact: true }),
+      ).toBeVisible();
+      await composer.press("Enter");
+      const sent = page.locator("[data-user-attachment-strip] [data-recording-pill]");
+      await expect(sent).toBeVisible();
+      await expect(pill).toHaveCount(1);
+      const sentInput = () =>
+        readFile(path.join(harness.profile.runRoot, ".fake-codex/requests.jsonl"), "utf8").then(
+          (log) =>
+            log
+              .trim()
+              .split("\n")
+              .map((line) => JSON.parse(line) as { method: string; params: { input?: unknown } })
+              .find(({ method }) => method === "turn/start")?.params.input,
+          () => undefined,
+        );
+      await expect
+        .poll(sentInput)
+        .toEqual([
+          expect.objectContaining({ type: "text", text: `${draft} ${streamingTranscript}` }),
+          { type: "localAudio", path: expect.stringMatching(/attachments.*\.(webm|m4a)$/u) },
+        ]);
+      await sent.getByRole("button", { name: "Play dictation", exact: true }).click();
+      await expect(
+        sent.getByRole("button", { name: "Pause dictation", exact: true }),
+      ).toBeVisible();
+      await page.mouse.move(20, 20);
+      await page.screenshot({ path: testInfo.outputPath(`${mode}-sent.png`), fullPage: true });
     } finally {
       try {
         const cancel = harness.page.getByRole("button", { name: "Cancel dictation", exact: true });

@@ -17,6 +17,7 @@ const textDraft = (text: string): UserTurnEditDraft => ({
   text,
   sentImages: [],
   addedImages: [],
+  recordings: [],
 });
 
 function mountEditState() {

@@ -1,3 +1,4 @@
+import { AUDIO_INPUT_MAX_BYTES } from "../../shared/audio-input";
 import { CodexGitProbe, make as makeGitProbe } from "../codex-application/CodexGitProbe";
 import { CoreRequestClass } from "../core-runtime/CoreRequestClass";
 import { HostInvocation } from "../../host/HostInvocation";
@@ -7060,6 +7061,43 @@ it.effect("copies selected audio and documents into the launched Thread as file 
       message?.attachments.map(({ name }) => name),
       files.map(({ name }) => name),
     );
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("keeps a dictation marked as audio input and refuses a clip it could not hear", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "nodex-chat-audio-fixture-" });
+    const clip = { name: "dictation.webm", path: join(root, "dictation.webm") };
+    yield* fs.writeFileString(clip.path, "fixture");
+    const audio = { dictation: { durationMs: 1_200 } };
+    const fixture = setup();
+    const owner = yield* fixture.owner;
+    yield* owner.launch({
+      ...launch,
+      message: { messageId: "dictated", text: "Hello", uploads: [{ ...clip, audio }] },
+    });
+    const imports = () => fixture.calls.filter(({ method }) => method === "attachments.import");
+    const input = imports()[0]!.input as AgentRuntimeOperations["attachments.import"]["input"];
+    assert.deepEqual(
+      input.attachments.map(({ mimeType, audioInput }) => ({ mimeType, audioInput })),
+      [{ mimeType: "audio/webm", audioInput: audio }],
+    );
+    for (const [size, reason] of [
+      [AUDIO_INPUT_MAX_BYTES + 1, "too large to send"],
+      [0, "Couldn’t read dictation.webm"],
+    ] as const) {
+      yield* fs.truncate(clip.path, size);
+      const refused = yield* owner
+        .sendMessage({
+          sessionId: launch.sessionId,
+          mode: "auto",
+          message: { messageId: `size-${size}`, text: "Hello", uploads: [{ ...clip, audio: {} }] },
+        })
+        .pipe(Effect.flip);
+      assert.include(refused.message, reason);
+    }
+    assert.lengthOf(imports(), 1);
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 

@@ -74,6 +74,7 @@ import type {
   CodexImportedMarkdownImage,
   CodexItemStatus,
   CodexUnavailableImage,
+  CodexUserRecordingAttachment,
 } from "../types";
 import type { ConversationRecovery } from "../conversation-recovery";
 import { settleCodexProviderRecovery } from "./codex-provider-recovery";
@@ -514,6 +515,8 @@ export type CodexCanonicalUserMessageItem = Extract<ThreadItem, { type: "userMes
   readonly unavailableImages?: readonly CodexUnavailableImage[];
   /** Separate original sources keyed by the stored image sources in the message. */
   readonly imageOriginals?: Readonly<Record<string, string>>;
+  /** The recordings its dictated words were sent with. */
+  readonly recordings?: readonly CodexUserRecordingAttachment[];
 };
 
 /** Imported replies render owned copies in place of their original Markdown image files. */
