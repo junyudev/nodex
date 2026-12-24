@@ -61,8 +61,8 @@ import { materializeReplayTranscriptRuntimeInstructions } from "./ReplayRuntimeI
  * count actual stored payload bytes and projection rows without timing the writer.
  */
 const TRANSCRIPT_BASELINE = {
-  reasoning: { frames: 336, bytes: 288_846 },
-  assistant: { frames: 93, bytes: 95_417 },
+  reasoning: { frames: 336, bytes: 288_848 },
+  assistant: { frames: 93, bytes: 95_418 },
 } as const;
 const WHOLE_EVENT_BASELINE = {
   reasoning: { frames: 336, bytes: 21_837_337 },

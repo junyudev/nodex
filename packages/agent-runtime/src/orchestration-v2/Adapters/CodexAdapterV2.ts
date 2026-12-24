@@ -415,7 +415,9 @@ export const CodexProviderCapabilitiesV2 = {
   },
   planning: {
     emitsPlanUpdated: true,
-    emitsTodoList: true,
+    // Codex keeps `update_plan` off unless asked, and that list can neither state a goal nor follow a
+    // delegated task, so Nodex gives the Agent `update_steps`.
+    emitsTodoList: false,
     emitsProposedPlan: true,
     supportsStructuredQuestions: true,
     planDeltasHaveItemIds: true,
@@ -1659,10 +1661,11 @@ export class CodexAppServerClientFactory extends Context.Service<
 
 /**
  * Config overrides sent with every `thread/start`, `thread/resume` and `thread/fork`.
- * Codex 0.152 made the `update_plan` checklist tool opt-in; Nodex renders it as the
- * todo list. Codex layers these above the user's and project's `config.toml`.
+ * Codex Agents list their steps with `update_steps`; the `update_plan` checklist stays off even
+ * where a `config.toml` turns it on, so one Turn has one list. Codex layers these above the
+ * user's and project's `config.toml`.
  */
-export const CODEX_THREAD_CONFIG = { "tools.update_plan.enabled": true } as const;
+export const CODEX_THREAD_CONFIG = { "tools.update_plan.enabled": false } as const;
 
 export function codexThreadRuntimeParams(input: {
   readonly mcpSession: McpProviderSession.McpProviderSessionConfig | undefined;
