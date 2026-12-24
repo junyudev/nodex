@@ -476,6 +476,7 @@ export function DbViewSessionTab({
   }, [conditionalColorPreview, databaseViewId, resolvedEffectivePresentation]);
   const debouncedSearchQuery = useDebouncedValue(searchQuery.trim(), 120);
   const boardSearchQuery = effectivePresentation?.layout === "board" ? debouncedSearchQuery : "";
+  const calendarLayout = effectivePresentation?.layout === "calendar";
   const setBoardSearchQuery = runtime.setSearchQuery;
   useEffect(() => {
     setBoardSearchQuery(boardSearchQuery);
@@ -962,26 +963,30 @@ export function DbViewSessionTab({
               <DatabaseViewRuleToolbarControls
                 controller={rulesController}
                 properties={databaseView.query.properties}
+                sortable={!calendarLayout}
               />
-              <NodexIconButton
-                icon={SlidersHorizontal}
-                size="sm"
-                active={settingsRouteStack?.at(-1)?.kind === "view_display"}
-                ariaLabel={intl.formatMessage({
-                  id: "workbench.workbenchDbViewPanel.displayOptions",
-                  defaultMessage: "Display options",
-                })}
-                title={intl.formatMessage({
-                  id: "workbench.workbenchDbViewPanel.displayOptions",
-                  defaultMessage: "Display options",
-                })}
-                onClick={() =>
-                  openSettings({
-                    kind: "view_display",
-                    viewId: parseDatabaseViewId(databaseView.databaseViewId),
-                  })
-                }
-              />
+              {/* A calendar carries its own choices beside its days. */}
+              {calendarLayout ? null : (
+                <NodexIconButton
+                  icon={SlidersHorizontal}
+                  size="sm"
+                  active={settingsRouteStack?.at(-1)?.kind === "view_display"}
+                  ariaLabel={intl.formatMessage({
+                    id: "workbench.workbenchDbViewPanel.displayOptions",
+                    defaultMessage: "Display options",
+                  })}
+                  title={intl.formatMessage({
+                    id: "workbench.workbenchDbViewPanel.displayOptions",
+                    defaultMessage: "Display options",
+                  })}
+                  onClick={() =>
+                    openSettings({
+                      kind: "view_display",
+                      viewId: parseDatabaseViewId(databaseView.databaseViewId),
+                    })
+                  }
+                />
+              )}
             </>
           ) : null,
         }}

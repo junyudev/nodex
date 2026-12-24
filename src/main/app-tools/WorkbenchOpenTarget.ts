@@ -116,7 +116,7 @@ export const make = Effect.gen(function* () {
         titleSnapshot: description.title.slice(0, 2_000),
       };
     }
-    if (sceneOwner.kind === "library" || sceneOwner.kind === "inbox") return null;
+    if (sceneOwner.kind !== "session" && sceneOwner.kind !== "project") return null;
     const runtimeId = createHash("sha256")
       .update(
         JSON.stringify([nodexAgentAuthorityFingerprint(authority), sceneOwner, input.operationId]),

@@ -1,5 +1,4 @@
 import { deletePage } from "@/lib/page-delete-command";
-import { completePageOccurrence, skipPageOccurrence } from "@/lib/page-occurrence-runtime";
 import { workbenchPageEditorKey } from "@/lib/workbench-page-editor-key";
 import { usePageExecutionContext } from "@/lib/use-page-execution-context";
 import type { OpenPageInNewChatInput } from "@/lib/page-chat-actions";
@@ -346,47 +345,6 @@ export function WorkbenchPageSurface({
             },
           );
         }
-      }}
-      onCompleteOccurrence={async (targetPageId, occurrenceStart) => {
-        const result = await completePageOccurrence(
-          null,
-          {
-            operationId: createUuidV7(),
-            createdPageId: createUuidV7(),
-            pageId: targetPageId,
-            occurrenceStart,
-          },
-          surfaceId,
-        );
-        if (!result.success)
-          throw new Error(
-            result.error ??
-              intl.formatMessage({
-                id: "lib.useBoard.completeFailed",
-                defaultMessage: "Failed to complete occurrence",
-              }),
-          );
-        await refreshProperties();
-      }}
-      onSkipOccurrence={async (targetPageId, occurrenceStart) => {
-        const result = await skipPageOccurrence(
-          null,
-          {
-            operationId: createUuidV7(),
-            pageId: targetPageId,
-            occurrenceStart,
-          },
-          surfaceId,
-        );
-        if (!result.success)
-          throw new Error(
-            result.error ??
-              intl.formatMessage({
-                id: "lib.useBoard.skipFailed",
-                defaultMessage: "Failed to skip occurrence",
-              }),
-          );
-        await refreshProperties();
       }}
     />
   );

@@ -42,6 +42,7 @@ import {
   removeWorkbenchScene,
   replaceWorkbenchWindowSnapshot,
   selectWorkbenchHome,
+  selectWorkbenchCalendar,
   selectWorkbenchInbox,
   selectWorkbenchLibrary,
   selectWorkbenchProject,
@@ -426,6 +427,7 @@ function createWorkbenchWindowOwner(scope: ScopeHandle, initialSnapshot?: Workbe
       updateWindow((state) => selectWorkbenchProject(state, projectId)),
     selectLibrary: () => updateWindow(selectWorkbenchLibrary),
     selectInbox: () => updateWindow(selectWorkbenchInbox),
+    selectCalendar: () => updateWindow(selectWorkbenchCalendar),
     selectHome: () => navigateWindow(selectWorkbenchHome),
     setHomeScope: (homeScope: HomeScope) =>
       updateWindow((state) => {

@@ -278,6 +278,7 @@ import {
 } from "@/lib/workbench-ui-scopes";
 import {
   collectWorkbenchScenePresentedPageIds,
+  CALENDAR_SCENE_OWNER,
   INBOX_SCENE_OWNER,
   CUSTOMIZE_SCENE_OWNER,
   activateWorkbenchSceneSurface,
@@ -498,6 +499,7 @@ import { useLibraryCreateCommands } from "../library/library-new-menu";
 import type { PageChatCommands } from "@/lib/use-page-linked-chats";
 import type { PanelDestination } from "./panel-destination-picker-model";
 import {
+  CalendarHome,
   DbViewSessionTab,
   FirstRunOverlay,
   InboxRoute,
@@ -514,7 +516,7 @@ import {
   type WorkbenchNewTabOwnerContext,
   type WorkbenchNewTabPlacement,
 } from "@/lib/workbench-new-tab-port";
-import { inboxPagePeek, resolveSessionPanelActiveTabId } from "@/lib/workbench-panel-placement";
+import { homePagePeek, resolveSessionPanelActiveTabId } from "@/lib/workbench-panel-placement";
 import { formatToggleFullViewShortcutLabel } from "@/lib/workbench-command-shortcuts";
 import {
   oppositeWorkbenchPanelSide,
@@ -991,9 +993,11 @@ export function WorkbenchRuntime({
       ? LIBRARY_SCENE_OWNER
       : sceneLocation.kind === "inbox"
         ? INBOX_SCENE_OWNER
-        : customizeLocation
-          ? CUSTOMIZE_SCENE_OWNER
-          : null;
+        : sceneLocation.kind === "calendar"
+          ? CALENDAR_SCENE_OWNER
+          : customizeLocation
+            ? CUSTOMIZE_SCENE_OWNER
+            : null;
   const singletonSceneKey = singletonSceneOwner ? makeWorkbenchSceneKey(singletonSceneOwner) : null;
   const activeSingletonScene =
     singletonSceneOwner && singletonSceneKey
@@ -2467,6 +2471,25 @@ export function WorkbenchRuntime({
     [closePendingWorktreeRoute, setAutomationsPath, setSettingsPath],
   );
 
+  // Choosing Calendar shows the calendar itself, even when a Page beside it filled the Scene.
+  const openCalendar = useCallback(async () => {
+    const focus = beginWorkbenchFocus();
+    closePendingWorktreeRoute();
+    setSettingsPath(null);
+    const home =
+      workbenchWindow.scenesByOwnerKey[makeWorkbenchSceneKey(CALENDAR_SCENE_OWNER)]?.primary;
+    if (!home) workbenchWindow.selectCalendar();
+    else
+      await executeSceneCommand(
+        CALENDAR_SCENE_OWNER,
+        { kind: "activate_tab", tabId: home.id },
+        { location: { kind: "calendar" } },
+      );
+    // Its letters and arrows work from the start, without a click into it first.
+    if (workbenchWindow.owner.read().windowState.location.kind === "calendar")
+      workbenchWindow.focusLanding.request({ kind: "calendar" }, focus);
+  }, [closePendingWorktreeRoute, executeSceneCommand, setSettingsPath, workbenchWindow]);
+
   const openInsights = useCallback(() => {
     closePendingWorktreeRoute();
     setSettingsPath(null);
@@ -2744,7 +2767,9 @@ export function WorkbenchRuntime({
           ? LIBRARY_SCENE_OWNER
           : workbenchWindow.location.kind === "inbox"
             ? INBOX_SCENE_OWNER
-            : null;
+            : workbenchWindow.location.kind === "calendar"
+              ? CALENDAR_SCENE_OWNER
+              : null;
 
   useRegisterFileLocationNavigator(presentLibraryTarget);
 
@@ -3304,7 +3329,7 @@ export function WorkbenchRuntime({
           linkWindowOwner.read().windowState.location,
         );
         const owner =
-          location.kind === "library" || location.kind === "inbox"
+          location.kind === "library" || location.kind === "inbox" || location.kind === "calendar"
             ? location
             : linkBrowserOwner(location);
         if (!owner) return null;
@@ -3661,7 +3686,7 @@ export function WorkbenchRuntime({
         options.context ?? { hostId: "local", projectId: destination.projectId },
         options.title,
       ),
-      target: { panelId: "right", placement: inboxPagePeek(home.id).placement },
+      target: { panelId: "right", placement: homePagePeek(home.id).placement },
       mode,
       navigation: "background",
       isCurrent,
@@ -3898,6 +3923,7 @@ export function WorkbenchRuntime({
     if (location.kind === "session") return { kind: "session", sessionId: location.sessionId };
     if (location.kind === "library") return LIBRARY_SCENE_OWNER;
     if (location.kind === "inbox") return INBOX_SCENE_OWNER;
+    if (location.kind === "calendar") return CALENDAR_SCENE_OWNER;
     if (location.kind === "customize") return CUSTOMIZE_SCENE_OWNER;
     return null;
   };
@@ -4784,6 +4810,7 @@ export function WorkbenchRuntime({
     },
     openCommandPalette,
     goToPages: workbenchWindow.selectLibrary,
+    goToCalendar: () => void openCalendar(),
     goToInsights: openInsights,
     goToSettled: openSettledChats,
     goToSettings: openSettings,
@@ -5398,6 +5425,7 @@ export function WorkbenchRuntime({
     (workbenchWindow.location.kind === "project" ||
       workbenchWindow.location.kind === "library" ||
       workbenchWindow.location.kind === "inbox" ||
+      workbenchWindow.location.kind === "calendar" ||
       workbenchWindow.location.kind === "customize" ||
       (workbenchWindow.location.kind === "session" &&
         (sidePanelOpen || rightPanelFullView) &&
@@ -5733,7 +5761,7 @@ export function WorkbenchRuntime({
                 : (automationId) => navigateAutomations(buildAutomationsPath({ automationId }))
             }
             onOpenPage={(pageId) => {
-              const peek = inboxPagePeek(surface.id);
+              const peek = homePagePeek(surface.id);
               void openProjectScenePage(projectId, pageId, "Page", {
                 placement: peek.placement,
                 openMode: peek.mode,
@@ -6187,7 +6215,7 @@ export function WorkbenchRuntime({
                 {
                   owner: librarySceneOwner,
                   targetPanelId: context.panelId,
-                  ...inboxPagePeek(surface.id),
+                  ...homePagePeek(surface.id),
                 },
               )
             }
@@ -6200,6 +6228,23 @@ export function WorkbenchRuntime({
         </NodexReferenceSourceProvider>
       );
     }
+
+    if (surface.kind === "calendar")
+      return (
+        <CalendarHome
+          onOpenPage={(pageId, titleSnapshot) =>
+            void presentLibraryTarget(
+              { kind: "page", pageId },
+              {
+                owner: librarySceneOwner,
+                titleSnapshot,
+                targetPanelId: context.panelId,
+                ...homePagePeek(surface.id),
+              },
+            )
+          }
+        />
+      );
 
     if (surface.kind === "db_view") {
       if (surface.config.target.kind === "project-default") {
@@ -6719,8 +6764,8 @@ export function WorkbenchRuntime({
           routeKey: `/${singletonSceneKey}`,
           kind: customizeLocation
             ? "customize"
-            : singletonSceneOwner?.kind === "inbox"
-              ? "inbox"
+            : singletonSceneOwner?.kind === "inbox" || singletonSceneOwner?.kind === "calendar"
+              ? singletonSceneOwner.kind
               : "library",
         }}
         selected
@@ -7301,6 +7346,7 @@ export function WorkbenchRuntime({
                             }
                             onHome={workbenchWindow.selectHome}
                             onSpace={workbenchWindow.selectLibrary}
+                            onCalendar={() => void openCalendar()}
                             onAutomations={() => openAutomations()}
                             onInsights={openInsights}
                             onCustomize={() =>

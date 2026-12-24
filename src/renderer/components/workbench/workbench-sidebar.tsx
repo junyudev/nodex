@@ -9,6 +9,7 @@ import {
   AutomationsSidebar,
   type AutomationsSidebarNavigation,
 } from "@/features/automations/automations-sidebar";
+import { CalendarSidebar } from "@/features/schedule/home/calendar-sidebar";
 import { CustomizeSidebar } from "@/features/plugins/view/customize-sidebar";
 import type { CustomizeNavigation } from "@/features/plugins/customize-navigation";
 import type { WorkbenchPrimaryDestination } from "../../../shared/workbench-layout";
@@ -87,6 +88,15 @@ export function WorkbenchSidebar({
       : body;
     if (sidebarDestination === "space")
       return <WorkbenchSpaceSidebar body={placedBody} {...placement} />;
+    if (sidebarDestination === "calendar")
+      return (
+        <CalendarSidebar
+          width={placedBody.width}
+          getWindowZoom={placedBody.getWindowZoom}
+          onResizeWidth={placedBody.onResizeWidth}
+          {...placement}
+        />
+      );
     if (sidebarDestination === "automations")
       return (
         <AutomationsSidebar

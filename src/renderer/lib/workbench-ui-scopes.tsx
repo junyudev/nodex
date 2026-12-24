@@ -39,6 +39,7 @@ export interface RouteScopeDescriptor {
     | "insights"
     | "settled"
     | "inbox"
+    | "calendar"
     | "settings"
     | "library"
     | "pending-worktree";

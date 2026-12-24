@@ -710,7 +710,12 @@ function validateSceneSurfaceRequest(
       }),
     };
   }
-  if (input.owner.kind !== "library" && input.owner.kind !== "inbox") return null;
+  if (
+    input.owner.kind !== "library" &&
+    input.owner.kind !== "inbox" &&
+    input.owner.kind !== "calendar"
+  )
+    return null;
   if (
     input.request.kind === "files" &&
     input.request.config.projectId === null &&

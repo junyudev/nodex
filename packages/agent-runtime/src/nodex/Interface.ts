@@ -680,6 +680,10 @@ export interface AgentRuntimeOperations
     readonly input: import("../orchestration-v2/RecentRootRuns.ts").RecentRootRunsInput;
     readonly output: import("../orchestration-v2/RecentRootRuns.ts").RecentRootRunsPage;
   };
+  readonly "execution.runs-between": {
+    readonly input: import("../orchestration-v2/RootRunsBetween.ts").RootRunsBetweenInput;
+    readonly output: readonly import("../orchestration-v2/RootRunsBetween.ts").FinishedRootRun[];
+  };
   readonly "execution.workspace-in-use": {
     readonly input: { readonly path: string };
     readonly output: { readonly inUse: boolean };

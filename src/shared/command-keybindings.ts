@@ -979,6 +979,19 @@ export const CODEX_COMMAND_REGISTRY = [
     commandMenuGroupKey: "navigation",
   }),
   command(
+    "goToCalendar",
+    "Go to Calendar",
+    "Open Calendar",
+    241.2,
+    "app",
+    SURFACE_SHORTCUT,
+    ["G C"],
+    {
+      allowsSequences: true,
+      commandMenuGroupKey: "navigation",
+    },
+  ),
+  command(
     "goToInsights",
     "Go to Insights",
     "Open Insights",
@@ -1612,6 +1625,10 @@ const COMMAND_TITLE_MESSAGES = defineMessages({
     id: "command.goToPages.title",
     defaultMessage: "Go to Space",
   },
+  goToCalendar: {
+    id: "command.goToCalendar.title",
+    defaultMessage: "Go to Calendar",
+  },
   goToInsights: {
     id: "command.goToInsights.title",
     defaultMessage: "Go to Insights",
@@ -1940,6 +1957,10 @@ const COMMAND_DESCRIPTION_MESSAGES = defineMessages({
   goToPages: {
     id: "command.goToPages.description",
     defaultMessage: "Open Space",
+  },
+  goToCalendar: {
+    id: "command.goToCalendar.description",
+    defaultMessage: "Open Calendar",
   },
   goToInsights: {
     id: "command.goToInsights.description",
