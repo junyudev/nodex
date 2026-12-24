@@ -42,7 +42,7 @@ const ready: ServerProvider = {
 };
 
 // Nodex never reports client activity, so no provider-status background demand exists.
-const hostWithoutDemand = Layer.succeed(
+const hostWithNobodyThere = Layer.succeed(
   ProviderHost.ProviderHost,
   ProviderHost.ProviderHost.of({
     paths: {
@@ -58,7 +58,7 @@ const hostWithoutDemand = Layer.succeed(
       changes: Stream.empty,
       subscribe: Effect.succeed(Stream.empty),
     },
-    shouldRunBackgroundWork: () => Effect.succeed(false),
+    awaitSomeoneAtWindow: Effect.never,
     resolveAttachmentPath: () => null,
     resolveSeparateOriginalPath: () => null,
     credentials: () => Effect.die("unused"),
@@ -96,7 +96,9 @@ const advance = (duration: Duration.Input) =>
 const run = <A, E>(
   effect: Effect.Effect<A, E, ProviderHost.ProviderHost | import("effect/Scope").Scope>,
 ) =>
-  Effect.scoped(effect).pipe(Effect.provide(Layer.mergeAll(hostWithoutDemand, TestClock.layer())));
+  Effect.scoped(effect).pipe(
+    Effect.provide(Layer.mergeAll(hostWithNobodyThere, TestClock.layer())),
+  );
 
 describe("provider check recovery", () => {
   it.effect("retries a check that ended without an answer, then follows the health interval", () =>

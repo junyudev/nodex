@@ -1015,6 +1015,29 @@ const supervisor = Layer.effectContext(
       ),
       Effect.forkScoped({ startImmediately: true }),
     );
+    // Agents are checked on a schedule only while someone is there to see the answer.
+    yield* Stream.zipLatest(
+      presence.atWindow,
+      runtime.connectionChanges.pipe(
+        // A process that stopped answering may have missed the last report, so it hears it again.
+        Stream.map((state) => (state.status === "ready" ? state.generation : null)),
+        Stream.changes,
+        Stream.filter((generation) => generation !== null),
+      ),
+    ).pipe(
+      Stream.runForEach(([atWindow]) =>
+        runtime
+          .whileRunning(runtime.request("host-presence.report", { atWindow }))
+          .pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Agent checks could not learn whether someone is there").pipe(
+                Effect.annotateLogs({ cause }),
+              ),
+            ),
+          ),
+      ),
+      Effect.forkScoped,
+    );
     yield* settings.modelPolicyChanges.pipe(
       Stream.drop(1),
       Stream.runForEach(() =>

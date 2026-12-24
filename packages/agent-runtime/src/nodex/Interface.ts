@@ -809,7 +809,10 @@ export interface AgentRuntimeOperations
       readonly instanceIds?: ReadonlyArray<string>;
       /** Await an account usage read for each named instance during an explicit refresh. */
       readonly readUsage?: boolean;
-      /** Observe the current catalog without waiting for its initial checks. */
+      /**
+       * `false` observes the current catalog without waiting for its initial checks. `true` makes a
+       * refresh of named instances answer only once their model lists were read again too.
+       */
       readonly waitForChecks?: boolean;
     };
     readonly output: ReadonlyArray<AgentWire<ServerProvider>>;
@@ -852,6 +855,14 @@ export interface AgentRuntimeOperations
       readonly instanceId: string;
       readonly model: string;
     }[];
+  };
+  /**
+   * Whether someone is at a Nodex window of this Host now. Periodic Agent checks wait for them;
+   * until the first report nobody is there.
+   */
+  readonly "host-presence.report": {
+    readonly input: { readonly atWindow: boolean };
+    readonly output: null;
   };
   /**
    * Start every reply waiting on these accounts' usage limits now, as when a limit resets early

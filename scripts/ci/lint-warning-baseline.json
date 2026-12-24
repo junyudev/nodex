@@ -1,7 +1,4 @@
 {
-  "packages/agent-runtime/src/background/HostPowerMonitor.test.ts": {
-    "nodex(no-polling-loop-in-tests)": 1
-  },
   "packages/agent-runtime/src/mcp/TaskToolkit.integration.test.ts": {
     "nodex(no-polling-loop-in-tests)": 1
   },

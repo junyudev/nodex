@@ -38,7 +38,7 @@ describe("application test ownership", () => {
     ["packages/landing/src/download-cta.jsdom.test.ts", "renderer", "default"],
     ["packages/effect-codex-app-server/src/client.test.ts", "effect-codex", "default"],
     ["packages/agent-runtime/src/nodex/Authority.test.ts", "agent-runtime", "default"],
-    ["packages/agent-runtime/vendor/contracts/src/background.test.ts", "agent-runtime", "default"],
+    ["packages/agent-runtime/vendor/contracts/src/baseSchemas.test.ts", "agent-runtime", "default"],
     [
       "packages/agent-runtime/vendor/shared/src/orchestrationV2PendingBackgroundWork.test.ts",
       "agent-runtime",

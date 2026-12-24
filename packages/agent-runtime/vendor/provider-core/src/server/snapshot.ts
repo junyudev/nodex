@@ -18,6 +18,8 @@ export interface ManagedServerProvider {
    * provider has no known model choices. Starts no probe of its own.
    */
   readonly awaitChecked: Effect.Effect<void>;
+  /** Waits until the current check has read its models, even when earlier choices are known. */
+  readonly awaitModels: Effect.Effect<void>;
   readonly refresh: Effect.Effect<ServerProvider>;
   readonly streamChanges: Stream.Stream<ServerProvider>;
   /**

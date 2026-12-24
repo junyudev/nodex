@@ -233,6 +233,7 @@ describe("UserPresence", () => {
       Effect.provideService(SystemActivity, {
         sample: Effect.sync(() => sample),
         locks: Stream.fromPubSub(locks),
+        windowInFront: Stream.never,
       }),
     );
     return {

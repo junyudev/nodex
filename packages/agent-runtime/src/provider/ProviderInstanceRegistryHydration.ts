@@ -45,7 +45,7 @@ import * as ProviderOrchestrationAdapterInfrastructure from "./ProviderOrchestra
 import * as AcpRegistrySupport from "@nodex/provider-acp-registry/server/AcpRegistrySupport";
 import * as ProviderHostLive from "./ProviderHostLive.ts";
 import type * as ProviderHost from "@nodex/provider-core/server/ProviderHost";
-import type * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import type * as HostPresence from "./HostPresence.ts";
 import type * as ServerConfig from "../config.ts";
 
 type ProviderInstanceRegistryHydrationEnv =
@@ -57,7 +57,7 @@ type ProviderInstanceRegistryHydrationEnv =
     >
   | Settings.ServerSettingsService
   // Requirements of the `ProviderHost.ProviderHost` the drivers receive.
-  | BackgroundPolicy.BackgroundPolicy
+  | HostPresence.HostPresence
   | ServerConfig.ServerConfig;
 
 /**

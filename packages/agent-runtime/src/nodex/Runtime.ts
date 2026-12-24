@@ -19,8 +19,6 @@ import * as ServerConfig from "../config.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
-import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as ProjectEnrichment from "../project/ProjectEnrichmentService.ts";
@@ -29,6 +27,7 @@ import * as RepositoryIdentity from "../project/RepositoryIdentityResolver.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import * as HostPresence from "../provider/HostPresence.ts";
 import * as ProviderHost from "../provider/ProviderHostLive.ts";
 import * as ProviderInstances from "../provider/ProviderInstanceRegistry.ts";
 import { pendingProviderModels } from "../provider/PendingProviderModels.ts";
@@ -127,11 +126,6 @@ const layerSettings = Layer.effect(
     );
   }),
 ).pipe(Layer.provide(layerStoredSettings), Layer.provideMerge(Sqlite.layerConfig));
-const layerPower = Layer.effect(HostPowerMonitor.HostPowerMonitor, HostPowerMonitor.make());
-const layerBackground = BackgroundPolicy.layer.pipe(
-  Layer.provide(layerPower),
-  Layer.provide(layerSettings),
-);
 const layerProjectEnrichment = ProjectEnrichment.layer.pipe(
   Layer.provide(ProjectFavicon.layer.pipe(Layer.provide(WorkspacePaths.layer))),
   Layer.provide(RepositoryIdentity.layer),
@@ -236,7 +230,7 @@ const layerAdmittedEngine = (
       Layer.provideMerge(ProviderRegistry.layer),
       Layer.provideMerge(layerInstances),
       Layer.provideMerge(layerProviderInfrastructure),
-      Layer.provideMerge(layerBackground),
+      Layer.provideMerge(HostPresence.layer),
       Layer.provideMerge(layerSettings),
       Layer.provideMerge(layerPolicy),
     )

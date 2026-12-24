@@ -136,6 +136,7 @@ const harness = Effect.fn("harness")(function* (options: {
       isOnPhone: options.onPhone ?? (() => false),
       showOnPhone: () => Effect.void,
       attendanceSince: () => options.attendance,
+      atWindow: Stream.never,
     }),
     Effect.provideService(AgentRuntimeApplication, {
       read: () =>

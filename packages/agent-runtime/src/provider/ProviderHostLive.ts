@@ -15,9 +15,9 @@ import { keepViewedImage } from "../orchestration-v2/viewedImageCopy.ts";
 
 import { resolveAttachmentPath, resolveSeparateOriginalPath } from "../attachmentStore.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as HostPresence from "./HostPresence.ts";
 import * as ProviderCredentialStore from "./ProviderCredentialStore.ts";
 
 export const layer = Layer.effect(
@@ -25,7 +25,7 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
-    const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
+    const presence = yield* HostPresence.HostPresence;
     const secrets = yield* ServerSecretStore.ServerSecretStore;
     const crypto = yield* Crypto.Crypto;
     const keepPicture = keepViewedImage({
@@ -47,7 +47,7 @@ export const layer = Layer.effect(
         changes: serverSettings.streamChanges,
         subscribe: serverSettings.subscribeChanges,
       },
-      shouldRunBackgroundWork: backgroundPolicy.shouldRunScopeWork,
+      awaitSomeoneAtWindow: presence.awaitSomeoneAtWindow,
       resolveAttachmentPath: (attachment) =>
         resolveAttachmentPath({ attachmentsDir: config.attachmentsDir, attachment }),
       resolveSeparateOriginalPath: (attachment) =>

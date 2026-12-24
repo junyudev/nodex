@@ -1,6 +1,6 @@
 /**
  * A `ProviderHost.ProviderHost` for driver and adapter tests. Its directories live in a
- * scoped temp directory, settings are fixed, and background work always runs
+ * scoped temp directory, settings are fixed, and someone is at a Nodex window
  * unless the test says otherwise.
  *
  * @module provider-testing/TestProviderHost
@@ -21,8 +21,8 @@ export interface TestProviderHostOptions {
   readonly cwd?: string;
   /** Initial settings. A test changes them through `TestProviderHostSettings`. */
   readonly settings?: ServerSettings;
-  /** Whether background work such as status probes may run. Defaults to `true`. */
-  readonly runBackgroundWork?: boolean;
+  /** Whether someone is at a Nodex window, as periodic checks require. Defaults to `true`. */
+  readonly someoneAtWindow?: boolean;
 }
 
 /** Lets a test change the settings its `layer` reports. */
@@ -67,7 +67,7 @@ export const layer = (
           changes: Stream.empty,
           subscribe: Effect.succeed(Stream.empty),
         },
-        shouldRunBackgroundWork: () => Effect.succeed(options.runBackgroundWork ?? true),
+        awaitSomeoneAtWindow: options.someoneAtWindow === false ? Effect.never : Effect.void,
         // Tests store attachments flat under the attachments directory by id.
         resolveAttachmentPath: (attachment) => path.join(attachmentsDir, attachment.id),
         resolveSeparateOriginalPath: () => null,

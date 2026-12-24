@@ -43,6 +43,41 @@ interface ProviderSnapshotState {
   readonly modelReads: Deferred.Deferred<void> | undefined;
 }
 
+/** How a check the schedule started treats an answer that says nothing certain. */
+interface ScheduledCheck {
+  /** Keeps ready state and confirms with a recheck before reporting a failure. */
+  readonly deferFailure: boolean;
+}
+
+interface CheckOptions {
+  readonly forceRefresh?: boolean;
+  /** Nobody asked for this check, so it publishes once, after its optional reads. */
+  readonly scheduled?: ScheduledCheck;
+}
+
+/** The check could not learn whether the provider, or the models it offers, changed. */
+const isUnansweredCheck = (snapshot: ServerProvider): boolean =>
+  (snapshot.status === "error" && snapshot.auth.status !== "unauthenticated") ||
+  snapshot.modelsProvisional === true;
+
+/**
+ * Whether the first answer of a check only repeats what a settled snapshot already says. The
+ * snapshot's confirmed models then stay up until the same check has read them again.
+ */
+const repeatsSettled = (previous: ServerProvider, next: ServerProvider): boolean =>
+  previous.enabled &&
+  next.enabled &&
+  previous.status === "ready" &&
+  previous.checkPending !== true &&
+  previous.modelsProvisional !== true &&
+  next.status !== "error" &&
+  next.installed === previous.installed &&
+  next.version === previous.version &&
+  next.auth.status === previous.auth.status &&
+  next.auth.type === previous.auth.type &&
+  next.auth.email?.toLowerCase() === previous.auth.email?.toLowerCase() &&
+  (next.auth.workspaceId === undefined || next.auth.workspaceId === previous.auth.workspaceId);
+
 function withUsageLimits(
   snapshot: ServerProvider,
   usageLimits: ServerProvider["usageLimits"],
@@ -84,7 +119,6 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   }) => Effect.Effect<void>;
   readonly refreshInterval?: Duration.Input;
   readonly refreshOnInterval?: boolean;
-  readonly deferFailedPeriodicChecks?: boolean;
   readonly checkProviderOnSettingsChange?: (previous: Settings, next: Settings) => boolean;
 }): Effect.fn.Return<
   ManagedServerProvider,
@@ -197,7 +231,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
 
   const applySnapshotBase = Effect.fn("applySnapshot")(function* (
     nextSettings: Settings,
-    options?: { readonly forceRefresh?: boolean; readonly deferFailure?: boolean },
+    options?: CheckOptions,
   ) {
     const forceRefresh = options?.forceRefresh === true;
     const previousSettings = yield* Ref.get(settingsRef);
@@ -227,16 +261,14 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     return yield* Effect.gen(function* () {
       const checked = yield* input.checkProvider.pipe(
         Effect.provideService(Scope.Scope, checkScope),
-        Effect.provideService(DeferringFailedCheck, options?.deferFailure === true),
+        Effect.provideService(DeferringFailedCheck, options?.scheduled?.deferFailure === true),
       );
-      const [probedSnapshot, complete] =
-        "complete" in checked ? [checked.snapshot, checked.complete] : [checked, undefined];
-      if (
-        options?.deferFailure &&
-        !complete &&
-        probedSnapshot.status === "error" &&
-        probedSnapshot.auth.status !== "unauthenticated"
-      ) {
+      const [probedSnapshot, complete] = !("complete" in checked)
+        ? [checked, undefined]
+        : options?.scheduled
+          ? [yield* checked.complete, undefined]
+          : [checked.snapshot, checked.complete];
+      if (options?.scheduled?.deferFailure && isUnansweredCheck(probedSnapshot)) {
         const { snapshot } = yield* Ref.get(snapshotStateRef);
         if (snapshot.enabled && snapshot.status === "ready") {
           yield* Ref.set(recheckPendingRef, true);
@@ -247,10 +279,25 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       }
       yield* Ref.set(recheckPendingRef, false);
       const modelReads = complete && probedSnapshot.enabled ? modelReadsDone : undefined;
-      const { snapshot: nextSnapshot, generation: nextGeneration } = yield* Ref.modify(
+      const sameSettings = !input.haveSettingsChanged(previousSettings, nextSettings);
+      const {
+        snapshot: nextSnapshot,
+        generation: nextGeneration,
+        news,
+      } = yield* Ref.modify(
         snapshotStateRef,
-        (state) => {
+        (
+          state,
+        ): readonly [
+          { readonly snapshot: ServerProvider; readonly generation: number; readonly news: boolean },
+          ProviderSnapshotState,
+        ] => {
           const generation = state.enrichmentGeneration + 1;
+          if (modelReads && sameSettings && repeatsSettled(state.snapshot, probedSnapshot))
+            return [
+              { snapshot: state.snapshot, generation, news: false },
+              { ...state, enrichmentGeneration: generation, modelReads },
+            ];
           // A failed read keeps the last good limits only for the same account,
           // and they keep the workspace they were read for.
           const previous = state.snapshot.auth;
@@ -289,13 +336,13 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
             usageLimits,
           );
           return [
-            { snapshot, generation },
+            { snapshot, generation, news: true },
             { snapshot, enrichmentGeneration: generation, modelReads },
-          ] as const;
+          ];
         },
       );
       yield* Ref.set(settingsRef, nextSettings);
-      yield* PubSub.publish(changesPubSub, nextSnapshot);
+      if (news) yield* PubSub.publish(changesPubSub, nextSnapshot);
       yield* Queue.offer(scheduleChanges, undefined);
       if (!modelReads) yield* Scope.close(checkScope, Exit.void);
       yield* restartSnapshotEnrichment(
@@ -320,7 +367,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       ),
     );
   });
-  const applySnapshot = (nextSettings: Settings, options?: { readonly forceRefresh?: boolean; readonly deferFailure?: boolean }) =>
+  const applySnapshot = (nextSettings: Settings, options?: CheckOptions) =>
     refreshSemaphore.withPermits(1)(applySnapshotBase(nextSettings, options));
 
   /**
@@ -354,14 +401,17 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     return yield* applySnapshot(nextSettings, { forceRefresh: true });
   });
 
-  const hasProviderStatusDemand = Effect.gen(function* () {
-    const state = yield* Ref.get(snapshotStateRef);
-    const instanceId = state.snapshot.instanceId;
-    const [genericDemand, instanceDemand] = yield* Effect.all([
-      host.shouldRunBackgroundWork({ type: "provider-status" }),
-      host.shouldRunBackgroundWork({ type: "provider-status", instanceId }),
-    ]);
-    return genericDemand || instanceDemand;
+  /** A scheduled check has nothing to add once another check ran while it waited its turn. */
+  const checkOnSchedule = Effect.fn("checkOnSchedule")(function* (scheduled: ScheduledCheck) {
+    const { enrichmentGeneration } = yield* Ref.get(snapshotStateRef);
+    const nextSettings = yield* input.getSettings;
+    yield* refreshSemaphore.withPermits(1)(
+      Effect.gen(function* () {
+        const state = yield* Ref.get(snapshotStateRef);
+        if (state.enrichmentGeneration !== enrichmentGeneration) return;
+        yield* applySnapshotBase(nextSettings, { forceRefresh: true, scheduled });
+      }),
+    );
   });
 
   const getRefreshInterval =
@@ -395,14 +445,16 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
 
   // A check that ended without an answer (an unreachable service, a timeout) says nothing about
   // the provider's configuration, so it is retried on a short backoff until a check settles, even
-  // without background demand. Settled providers follow the health interval and its demand rule;
-  // a zero interval disables both.
+  // with nobody there. A settled provider is checked again once an interval has passed and someone
+  // is at a Nodex window: at once when they return to one after longer. Any other check finishing
+  // meanwhile starts the interval over. A zero interval disables both.
   const recoveryAttemptsRef = yield* Ref.make(0);
   yield* Effect.forever(
     Effect.gen(function* () {
       const refreshInterval = yield* getRefreshInterval;
       const intervalMs = Duration.toMillis(Duration.fromInputUnsafe(refreshInterval));
       const { snapshot } = yield* Ref.get(snapshotStateRef);
+      const periodic = input.refreshOnInterval !== false && intervalMs > 0;
       const recovering = intervalMs > 0 && isUnsettledProviderFailure(snapshot);
       const attempts = recovering
         ? yield* Ref.get(recoveryAttemptsRef)
@@ -413,21 +465,26 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           ? 60_000
           : recovering
             ? Math.min(UNSETTLED_CHECK_RETRY_INITIAL_MS * 2 ** attempts, intervalMs)
-            : rechecking ? Math.min(30_000, intervalMs) : intervalMs;
-      // @effect-diagnostics-next-line raceFirstWithSleepToTimeout:off - races the interval against a settings-change signal, not a timeout
-      const intervalElapsed = yield* Effect.raceFirst(
-        Effect.sleep(Duration.millis(delayMs)).pipe(Effect.as(true)),
+            : rechecking
+              ? Math.min(30_000, intervalMs)
+              : intervalMs;
+      const due = Effect.sleep(Duration.millis(delayMs)).pipe(
+        Effect.andThen(
+          periodic && !recovering && !rechecking ? host.awaitSomeoneAtWindow : Effect.void,
+        ),
+        Effect.as(true),
+      );
+      const isDue = yield* Effect.raceFirst(
+        due,
         Queue.take(scheduleChanges).pipe(Effect.as(false)),
       );
-      if (!intervalElapsed) return;
+      if (!isDue) return;
       if (recovering) {
         yield* Ref.update(recoveryAttemptsRef, (count) => count + 1);
         yield* refreshSnapshot();
         return;
       }
-      if (input.refreshOnInterval !== false && intervalMs > 0 && (rechecking || (yield* hasProviderStatusDemand))) {
-        yield* applySnapshot(yield* input.getSettings, { forceRefresh: true, deferFailure: input.deferFailedPeriodicChecks === true && !rechecking });
-      }
+      if (periodic) yield* checkOnSchedule({ deferFailure: !rechecking });
     }).pipe(Effect.ignoreCause({ log: true })),
   ).pipe(Effect.forkScoped);
 
@@ -438,21 +495,26 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     Effect.forkScoped,
   );
 
-  const awaitChecked = Effect.gen(function* () {
-    yield* Deferred.await(initialCheck);
-    while (true) {
-      const { snapshot, modelReads } = yield* Ref.get(snapshotStateRef);
-      if (snapshot.models.length > 0 || !modelReads) return;
-      yield* Deferred.await(modelReads);
-      // A refresh may have replaced this check while we were waiting.
-      if ((yield* Ref.get(snapshotStateRef)).modelReads === modelReads) return;
-    }
-  });
+  /** Waits for the current check's model reads, or until `enough` holds without them. */
+  const awaitModelReads = (enough: (snapshot: ServerProvider) => boolean) =>
+    Effect.gen(function* () {
+      while (true) {
+        const { snapshot, modelReads } = yield* Ref.get(snapshotStateRef);
+        if (enough(snapshot) || !modelReads) return;
+        yield* Deferred.await(modelReads);
+        // A refresh may have replaced this check while we were waiting.
+        if ((yield* Ref.get(snapshotStateRef)).modelReads === modelReads) return;
+      }
+    });
+  const awaitChecked = Deferred.await(initialCheck).pipe(
+    Effect.andThen(awaitModelReads((snapshot) => snapshot.models.length > 0)),
+  );
 
   return {
     resolveMaintenance: input.resolveMaintenance,
     getSnapshot: Ref.get(snapshotStateRef).pipe(Effect.map((state) => state.snapshot)),
     awaitChecked,
+    awaitModels: awaitModelReads(() => false),
     refresh: refreshSnapshot().pipe(Effect.tapError(Effect.logError), Effect.orDie),
     applyUsageLimits,
     get streamChanges() {

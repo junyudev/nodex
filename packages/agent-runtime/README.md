@@ -94,8 +94,11 @@ instance envelope. Each instance owns an isolated profile beneath the Runtime ho
 managed executable is shared through immutable releases and process leases.
 
 `providers.read` reports status, account, capabilities, models and subscription usage limits;
-`refresh: true` rechecks named instances. `providers.models.refresh` discovers native models,
-then refreshes status. `providers.skills.read` returns native and Host-delivered skills.
+`refresh: true` rechecks named instances, and with `waitForChecks: true` it answers once their
+model lists were read again too. `providers.models.refresh` discovers native models, then refreshes
+status. `host-presence.report` tells the Runtime whether someone is at one of the Host's windows;
+[scheduled checks](../../docs/product-specs/agent-backend-behavior.md#agent-readiness) wait for
+them, and until the first report nobody is there. `providers.skills.read` returns native and Host-delivered skills.
 `providers.usage.scan` reads billed requests for a configured scan-capable provider in the
 half-open `[sinceMs, untilMs)` window, returning source coverage and records for Host Insights.
 

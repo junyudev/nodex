@@ -194,15 +194,14 @@ executable and a confirmed sign-out have their own outcomes. An installed Agent 
 Transient errors retry with backoff while the Agent Runtime runs. Saved catalogs may carry model
 choices across a restart without reporting a transient error as current.
 
-Codex can publish account readiness before its model, skills and usage reads finish. The initial
-catalog uses known model choices where available. `modelsProvisional: true` identifies the
-fallback inventory until Codex returns a usable model catalog. With no model choices yet, the
-account result is published as a warning while models load. Observers see that row at once. A
-standard catalog read with no known choices waits for the current model reads, including after
-sign-in. A first message or conversation import can then use the Agent's model choices. An
-unavailable model list keeps known choices, a failed skills read leaves skills empty, and a
-usage failure preserves the account result. Catalog and usage updates leave the Agent's checked
-identity intact.
+While the Agent Runtime runs, each enabled Agent is checked again five minutes after its last
+check, as long as someone is at a Nodex window: one of its windows has the keyboard and the screen
+is unlocked. With nobody there the check waits, and runs at once when they return. Any other check
+starts the five minutes over. A scheduled check publishes once, with its models, skills and usage
+already read, so rows never pass through a loading state nobody asked for. When it gets no answer
+the Agent keeps its ready state and is asked again within 30 seconds, and only a second miss is
+reported. Scheduled checks never start a stopped Agent Runtime or keep one running; its Agents are
+checked when it next starts.
 
 ## API keys
 

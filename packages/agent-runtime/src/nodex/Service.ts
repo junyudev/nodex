@@ -155,6 +155,7 @@ import { rollbackThread } from "./Rollback.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import * as IdAllocator from "@nodex/provider-core/server/IdAllocator";
 import * as Providers from "../provider/ProviderRegistry.ts";
+import { HostPresence } from "../provider/HostPresence.ts";
 import { ProviderInstanceRegistry } from "../provider/ProviderInstanceRegistry.ts";
 import * as Configuration from "../config.ts";
 import * as ProviderConfiguration from "./ProviderConfiguration.ts";
@@ -477,6 +478,7 @@ const AgentRequest = Schema.Union([
     }),
   ),
   request("models.running-credit", Schema.Struct({})),
+  request("host-presence.report", Schema.Struct({ atWindow: Schema.Boolean })),
   request(
     "usage-waits.continue",
     Schema.Struct({ providerInstanceIds: Schema.Array(Schema.NonEmptyString) }),
@@ -1095,6 +1097,7 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
   const identity = yield* readIdentity;
   const effectOutbox = yield* EffectOutboxV2;
   const providers = yield* Providers.ProviderRegistry;
+  const presence = yield* HostPresence;
   yield* providers.streamChanges.pipe(
     Stream.runForEach(() => notify({ type: "providers.changed" })),
     Effect.forkScoped,
@@ -1270,6 +1273,7 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
                 providers.refreshInstance(instanceId as ProviderInstanceId, {
                   fresh: true,
                   readUsage: readUsage === true,
+                  awaitModels: waitForChecks === true,
                 }),
               { concurrency: "unbounded", discard: true },
             ).pipe(Effect.andThen(providers.getProviders))
@@ -1669,6 +1673,9 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
         yield* modelPolicy.assert(input.input.modelSelection, origin);
         return null;
       }
+      case "host-presence.report":
+        yield* presence.report(input.input.atWindow);
+        return null;
       case "usage-waits.continue": {
         yield* continueUsageLimitWaits({
           sql,

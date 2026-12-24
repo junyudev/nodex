@@ -74,6 +74,7 @@ const instanceOf = (
         ),
       getSnapshot: Ref.get(current),
       awaitChecked,
+      awaitModels: Effect.void,
       refresh: Ref.get(current),
       // The result must be read even when no change notification arrives.
       streamChanges: Stream.empty,
@@ -179,16 +180,21 @@ it.effect("a fresh refresh of one Agent checks it again from scratch and leaves 
           refresh: record(`${provider.instanceId}:check`).pipe(Effect.as(provider)),
         },
         invalidateCaches: record(`${provider.instanceId}:invalidate`),
+        refreshUsage: record(`${provider.instanceId}:usage`),
       } satisfies ProviderInstance;
     };
     yield* Effect.gen(function* () {
       const registry = yield* ProviderRegistry.ProviderRegistry;
       yield* registry.getCheckedProviders;
       yield* registry.refreshInstance(claudeChecked.instanceId, { fresh: true });
-      assert.deepStrictEqual(yield* Ref.get(steps), [
-        "claude-default:invalidate",
-        "claude-default:check",
-      ]);
+      const checkedAgain = ["claude-default:invalidate", "claude-default:check"];
+      assert.deepStrictEqual(yield* Ref.getAndSet(steps, []), checkedAgain);
+      // Usage alone is a cheaper read, but it cannot answer for the models.
+      const usage = { fresh: true, readUsage: true };
+      yield* registry.refreshInstance(claudeChecked.instanceId, usage);
+      assert.deepStrictEqual(yield* Ref.getAndSet(steps, []), ["claude-default:usage"]);
+      yield* registry.refreshInstance(claudeChecked.instanceId, { ...usage, awaitModels: true });
+      assert.deepStrictEqual(yield* Ref.get(steps), checkedAgain);
     }).pipe(
       Effect.provide(registryOf([instrumented(checked), instrumented(claudeChecked)])),
       Effect.scoped,

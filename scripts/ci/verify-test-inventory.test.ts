@@ -11,12 +11,12 @@ describe("actual test inventory", () => {
         "packages/new-package/behavior.spec.ts",
         "src/a.ts",
         "scripts/fixtures/tooling/invalid.test.ts",
-        "packages/agent-runtime/vendor/contracts/src/background.test.ts",
+        "packages/agent-runtime/vendor/contracts/src/baseSchemas.test.ts",
       ]),
     ).toEqual([
       file,
       "packages/new-package/behavior.spec.ts",
-      "packages/agent-runtime/vendor/contracts/src/background.test.ts",
+      "packages/agent-runtime/vendor/contracts/src/baseSchemas.test.ts",
     ]);
   });
   test("accepts one discovered owner", () => {
@@ -55,7 +55,7 @@ describe("actual test inventory", () => {
     ).toThrow("expected browser:nightly");
   });
   test("requires vendor collection and keeps live contracts outside the default tier", () => {
-    const vendor = "packages/agent-runtime/vendor/contracts/src/background.test.ts";
+    const vendor = "packages/agent-runtime/vendor/contracts/src/baseSchemas.test.ts";
     const live =
       "packages/agent-runtime/vendor/provider-opencode/src/server/v2/OpenCode2Server.live.test.ts";
     expect(() => verifyTestInventory([vendor], [])).toThrow("discovered []");

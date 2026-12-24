@@ -19,8 +19,7 @@ import { FetchHttpClient } from "effect/http";
 import { describe } from "vite-plus/test";
 
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
-import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
-import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
+import * as HostPresence from "../provider/HostPresence.ts";
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as AntigravityInstallation from "../provider/AntigravityInstallation.ts";
@@ -85,10 +84,6 @@ const layerServerSettings = ServerSettings.layerTest({
     },
   },
 });
-const layerBackgroundPolicy = BackgroundPolicy.layer.pipe(
-  Layer.provide(Layer.effect(HostPowerMonitor.HostPowerMonitor, HostPowerMonitor.make())),
-  Layer.provide(layerServerSettings),
-);
 const layerProviderInstanceRegistry = ProviderInstanceRegistryHydration.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -134,7 +129,7 @@ const layerLive = RuntimeLayer.layer.pipe(
   Layer.provide(layerServerSettings),
   Layer.provide(layerProviderInstanceRegistry),
   Layer.provide(ResetCreditCoordinator.layer),
-  Layer.provide(layerBackgroundPolicy),
+  Layer.provide(HostPresence.layer),
   Layer.provide(ProviderTurnStartServiceTestkit.layer),
   Layer.provide(layerPlatformTest),
   Layer.provide(McpProviderSessions.layer),
