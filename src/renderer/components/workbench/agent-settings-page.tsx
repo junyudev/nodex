@@ -9,6 +9,7 @@ import {
   useAppComponents,
 } from "@/features/app-components/use-app-components";
 import { APP_COMPONENTS_SETTINGS_ANCHOR } from "@/features/app-components/app-components-settings-section";
+import { useLocalConversationAccount } from "@/features/local-conversation/local-conversation-store";
 import { useWorkbenchWindowOwner } from "@/lib/use-workbench-window-state";
 import { useId, useState } from "react";
 import { buildSettingsAnchorPath, buildSettingsPath } from "./workbench-settings-routes";
@@ -65,6 +66,7 @@ export function AgentSettingsPage({
       ? NODEX_MODELS_ANCHOR
       : agentSettingsKindForAnchor(settingsAnchor),
   );
+  const codexAccount = useLocalConversationAccount();
   const filtering = query.trim() !== "";
   return (
     <SettingsPageSurface
@@ -113,6 +115,7 @@ export function AgentSettingsPage({
                   key={anchor}
                   open={open}
                   disclosure={state}
+                  account={codexAccount?.account}
                   unavailable={
                     setup?.title ??
                     ((!component || externalUnavailable) && codex?.componentUnavailableReason

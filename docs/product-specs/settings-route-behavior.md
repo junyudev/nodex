@@ -139,7 +139,8 @@ The Antigravity backend uses the `antigravity` Agents anchor for search, Manage 
 first-run setup navigation. Its profile contract is described in
 [Configuration](../CONFIGURATION.md#antigravity-instances).
 
-Agents > Codex owns the speed new Codex chats start with, and Copy setup. Setup migration is separate from conversation import and targets
+Agents > Codex opens with the account Codex runs on: its ChatGPT plan and address, or `OpenAI API key`.
+The closed card's summary names the plan too. The card owns the speed new Codex chats start with, and Copy setup. Setup migration is separate from conversation import and targets
 shared Codex configuration.
 
 General is grouped by what a setting affects, in this order: App ([display language](localization-behavior.md), window restore, Terminal shell and **Open at login**,

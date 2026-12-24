@@ -1,4 +1,4 @@
-import { getIntl } from "@/lib/i18n";
+import { getIntl, type IntlShape } from "@/lib/i18n";
 export function formatElapsedSince(updatedAtMs: number, nowMs: number): string {
   const elapsedSeconds = Math.max(Math.floor((nowMs - updatedAtMs) / 1_000), 0);
 
@@ -72,4 +72,23 @@ export function getNextElapsedTimeUpdateDelay(updatedAtMs: number, nowMs: number
   }
 
   return Math.min(Math.max(updatedAtMs + nextElapsedMs - nowMs, 1), MAX_TIMEOUT_MS);
+}
+
+const AGO_UNITS = [
+  { unit: "minute", size: MINUTE_MS, limit: HOUR_MS },
+  { unit: "hour", size: HOUR_MS, limit: DAY_MS },
+  { unit: "day", size: DAY_MS, limit: Infinity },
+] as const;
+
+/** Says inside a sentence how long ago something happened, such as "5 minutes ago" or "now". */
+export function formatTimeAgo(
+  intl: Pick<IntlShape, "formatRelativeTime">,
+  atMs: number,
+  nowMs: number,
+): string {
+  const elapsedMs = Math.max(0, nowMs - atMs);
+  const { unit, size } = AGO_UNITS.find(({ limit }) => elapsedMs < limit) ?? AGO_UNITS[2];
+  return elapsedMs < MINUTE_MS
+    ? intl.formatRelativeTime(0, "second", { numeric: "auto" })
+    : intl.formatRelativeTime(-Math.floor(elapsedMs / size), unit, { numeric: "auto" });
 }

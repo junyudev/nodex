@@ -40,20 +40,11 @@ import { useNfmPromptSendAnchor } from "./nfm-prompt-send-anchor";
 import { resolveNfmSendToThreadTitle } from "./nfm-send-to-thread-menu-model";
 import { useThreadMentionRuntime } from "./thread-mention-chip";
 import { useNodexReferenceRouter } from "@/lib/nodex-reference-router";
+import { useMinuteNow } from "@/lib/use-minute-now";
 import { useEditorReferenceSource } from "@/components/nodex-reference/editor-reference-source";
 
 function keepEditorSelection(event: MouseEvent<HTMLElement>) {
   if (event.button === 0) event.preventDefault();
-}
-
-/** A minute clock for relative send times, shared by nothing else and stopped on unmount. */
-function useMinuteNow(): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
-    return () => window.clearInterval(timer);
-  }, []);
-  return now;
 }
 
 function PromptMarker({
