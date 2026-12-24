@@ -613,6 +613,43 @@ it.effect(
     }).pipe(Effect.scoped),
 );
 
+it.effect("work that only follows a running process never postpones its idle stop", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    const supervisor = yield* idleSupervisor(f, []);
+    yield* supervisor.get();
+    yield* TestClock.adjust("2 minutes");
+    yield* supervisor.whileRunning(supervisor.request("runtime.identity", {}).pipe(Effect.exit));
+    assert.deepEqual(f.requests, ["runtime.identity"]);
+    yield* TestClock.adjust("1 minute");
+    assert.isTrue(yield* released(f, 0));
+  }).pipe(Effect.scoped),
+);
+
+it.effect("work that only follows a running process never takes a stopping one for it", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    // What a process reports as it closes sets off readers that follow it.
+    const whileClosing = yield* Deferred.make<string | null>();
+    const supervisor: Effect.Success<ReturnType<typeof idleSupervisor>> = yield* idleSupervisor(
+      {
+        ...f,
+        acquire: Effect.addFinalizer(() =>
+          Effect.suspend(() => supervisor.whileRunning(Effect.succeed("ran"))).pipe(
+            Effect.flatMap((result) => Deferred.succeed(whileClosing, result)),
+          ),
+        ).pipe(Effect.andThen(f.acquire)),
+      },
+      [],
+    );
+    yield* supervisor.get();
+    assert.equal(yield* supervisor.whileRunning(Effect.succeed("ran")), "ran");
+    yield* TestClock.adjust("3 minutes");
+    assert.isNull(yield* Deferred.await(whileClosing));
+    assert.isNull(yield* supervisor.whileRunning(Effect.succeed("ran")));
+  }).pipe(Effect.scoped),
+);
+
 it.effect("records quiescence on quit only when the process is quiet and reports no work", () =>
   Effect.gen(function* () {
     for (const live of [false, true]) {

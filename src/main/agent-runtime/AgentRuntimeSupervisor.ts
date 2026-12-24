@@ -111,6 +111,14 @@ const classifyStartFailure = (
   };
 };
 
+/**
+ * True for work that only follows a process that runs anyway, such as re-reading a catalog it just
+ * reported. Such work holds the process while it reads, and never postpones its idle stop.
+ */
+const Observing = Context.Reference<boolean>("nodex/main/agent-runtime/AgentRuntimeObserving", {
+  defaultValue: () => false,
+});
+
 interface Usage {
   /** Requests, Host calls and retained observers currently using the process. */
   readonly busy: number;
@@ -157,11 +165,13 @@ export const make = Effect.fn("AgentRuntimeSupervisor.make")(function* <Requirem
   const publish = (next: AgentRuntimeConnectionState) => SubscriptionRef.set(connectionState, next);
 
   const use = (write: number) => (delta: number) =>
-    SubscriptionRef.update(usage, (current) => ({
-      busy: current.busy + delta,
-      writes: current.writes + write * delta,
-      epoch: current.epoch + 1,
-    }));
+    Effect.flatMap(Observing, (observing) =>
+      SubscriptionRef.update(usage, (current) => ({
+        busy: current.busy + delta,
+        writes: current.writes + write * delta,
+        epoch: current.epoch + (observing ? 0 : 1),
+      })),
+    );
   const enter = use(0)(1);
   const leave = use(0)(-1);
   const tracked = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -178,10 +188,11 @@ export const make = Effect.fn("AgentRuntimeSupervisor.make")(function* <Requirem
     );
   /** Keeps the current or next generation from idling out while the caller's Scope is open. */
   const retain = Effect.acquireRelease(enter, () => leave).pipe(Effect.asVoid);
-  const touch = SubscriptionRef.update(usage, (current) => ({
-    ...current,
-    epoch: current.epoch + 1,
-  }));
+  const touch = Effect.flatMap(Observing, (observing) =>
+    observing
+      ? Effect.void
+      : SubscriptionRef.update(usage, (current) => ({ ...current, epoch: current.epoch + 1 })),
+  );
   const usageOf = (connection: AgentRuntimeProcessConnection): AgentRuntimeProcessConnection => ({
     identity: connection.identity,
     terminated: connection.terminated,
@@ -565,6 +576,19 @@ export const make = Effect.fn("AgentRuntimeSupervisor.make")(function* <Requirem
     retain,
     /** Holds the process for the duration of `operation` without starting it. */
     retained: <A, E, R>(operation: Effect.Effect<A, E, R>) => tracked(operation),
+    /**
+     * Runs work that only follows a running process, holding it meanwhile; null when none runs. It
+     * neither starts one nor postpones its idle stop. A process that began to stop runs no more,
+     * even while its connection state has yet to say so.
+     */
+    whileRunning: <A, E, R>(operation: Effect.Effect<A, E, R>) =>
+      tracked(
+        Effect.gen(function* () {
+          const { status } = yield* SubscriptionRef.get(connectionState);
+          if (status !== "ready" || !(yield* Ref.get(state)).current) return null;
+          return yield* operation;
+        }),
+      ).pipe(Effect.provideService(Observing, true)),
     /** Holds the process like `retained` for a product write that may leave new work. */
     writing,
     inspect: Ref.get(state).pipe(
