@@ -24,6 +24,7 @@ pub mod migration;
 pub(crate) mod migration_progress;
 pub mod module_receipts;
 pub(crate) mod operational_journal;
+mod page_schedule_migration;
 pub(crate) mod prepared_blobs;
 pub mod projection_impact;
 pub(crate) mod projection_requirement_extractor;

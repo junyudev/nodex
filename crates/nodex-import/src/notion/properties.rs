@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use chrono::{DateTime, NaiveDate, NaiveDateTime, SecondsFormat};
+use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, SecondsFormat};
 use nodex_markdown::links::encode_component;
 
 use crate::{
@@ -111,15 +111,7 @@ impl Schema {
                             many,
                         })
                 }
-                Kind::Created | Kind::Updated => Some(PlanPropertySchema::Datetime),
-                Kind::Date
-                    if samples.iter().any(|(_, field)| {
-                        date(&field.text, false).is_some_and(|text| text.contains('T'))
-                    }) =>
-                {
-                    Some(PlanPropertySchema::Datetime)
-                }
-                Kind::Date => Some(PlanPropertySchema::Date),
+                Kind::Created | Kind::Updated | Kind::Date => Some(PlanPropertySchema::Date),
                 Kind::Number => Some(PlanPropertySchema::Number),
                 Kind::Checkbox => Some(PlanPropertySchema::Checkbox),
                 Kind::Select => Some(PlanPropertySchema::Select),
@@ -213,7 +205,7 @@ fn infer(name: &str, samples: &[(&Node, &Field)]) -> Kind {
     if all(samples, |text| number(text).is_some()) {
         return Kind::Number;
     }
-    if all(samples, |text| date(text, false).is_some()) {
+    if all(samples, |text| date(text).is_some()) {
         return Kind::Date;
     }
     Kind::Text
@@ -318,10 +310,19 @@ pub(super) fn number(value: &str) -> Option<f64> {
         .then(|| if scaled { value / 100.0 } else { value })
 }
 
-pub(super) fn date(value: &str, time: bool) -> Option<String> {
+/// A day, an instant, or a time written without its zone.
+enum Moment {
+    Day(NaiveDate),
+    Clock(NaiveDateTime),
+    Instant(String),
+}
+
+fn moment(value: &str) -> Option<Moment> {
     let value = value.trim();
     if let Ok(date) = DateTime::parse_from_rfc3339(value) {
-        return Some(date.to_rfc3339_opts(SecondsFormat::AutoSi, true));
+        return Some(Moment::Instant(
+            date.to_rfc3339_opts(SecondsFormat::AutoSi, true),
+        ));
     }
     for format in [
         "%Y-%m-%dT%H:%M:%S",
@@ -330,21 +331,59 @@ pub(super) fn date(value: &str, time: bool) -> Option<String> {
         "%B %d, %Y %H:%M",
     ] {
         if let Ok(date) = NaiveDateTime::parse_from_str(value, format) {
-            return Some(date.and_utc().to_rfc3339_opts(SecondsFormat::Secs, true));
+            return Some(Moment::Clock(date));
         }
     }
-    for format in ["%Y-%m-%d", "%B %d, %Y", "%b %d, %Y"] {
-        if let Ok(date) = NaiveDate::parse_from_str(value, format) {
-            return Some(if time {
-                date.and_hms_opt(0, 0, 0)?
-                    .and_utc()
-                    .to_rfc3339_opts(SecondsFormat::Secs, true)
-            } else {
-                date.to_string()
-            });
+    ["%Y-%m-%d", "%B %d, %Y", "%b %d, %Y"]
+        .iter()
+        .find_map(|format| NaiveDate::parse_from_str(value, format).ok())
+        .map(Moment::Day)
+}
+
+/// A Date Property value. A time without its zone keeps meaning the reader's own clock.
+pub(super) fn date(value: &str) -> Option<String> {
+    let clock = |at: NaiveDateTime| at.format("%Y-%m-%dT%H:%M").to_string();
+    let (start, end) = match value.split_once('→') {
+        Some((start, end)) => (start, Some(end.trim())),
+        None => (value, None),
+    };
+    let start = moment(start)?;
+    let Some(end) = end else {
+        return Some(match start {
+            Moment::Day(day) => day.to_string(),
+            Moment::Clock(at) => clock(at),
+            Moment::Instant(at) => at,
+        });
+    };
+    // An end on the same day is written as its time alone.
+    let time = ["%I:%M %p", "%H:%M"]
+        .iter()
+        .find_map(|format| NaiveTime::parse_from_str(end, format).ok());
+    match (start, moment(end), time) {
+        (Moment::Day(start), Some(Moment::Day(end)), _) if end >= start => {
+            Some(format!("{start}/{end}"))
         }
+        (Moment::Clock(start), Some(Moment::Clock(end)), _) if end > start => {
+            Some(format!("{}/{}", clock(start), clock(end)))
+        }
+        (Moment::Clock(start), None, Some(time)) if time > start.time() => Some(format!(
+            "{}/{}",
+            clock(start),
+            clock(start.date().and_time(time))
+        )),
+        (Moment::Instant(start), Some(Moment::Instant(end)), _) => Some(format!("{start}/{end}")),
+        _ => None,
     }
-    None
+}
+
+/// When something happened, as an instant. A time without its zone counts as UTC.
+pub(super) fn instant(value: &str) -> Option<String> {
+    let at = match moment(value)? {
+        Moment::Day(day) => day.and_time(NaiveTime::MIN),
+        Moment::Clock(at) => at,
+        Moment::Instant(at) => return Some(at),
+    };
+    Some(at.and_utc().to_rfc3339_opts(SecondsFormat::Secs, true))
 }
 
 pub(super) fn relation_targets<'a>(
@@ -435,12 +474,7 @@ impl Column {
                 }
                 _ => None,
             },
-            PlanPropertySchema::Date => date(raw, false)
-                .filter(|date| !date.contains('T'))
-                .map(|value| PlanPropertyValue::Date { value }),
-            PlanPropertySchema::Datetime => {
-                date(raw, true).map(|value| PlanPropertyValue::Datetime { value })
-            }
+            PlanPropertySchema::Date => date(raw).map(|value| PlanPropertyValue::Date { value }),
             PlanPropertySchema::Select => option_names(field, false)
                 .first()
                 .and_then(|name| property.options.iter().find(|option| option.name == *name))

@@ -169,17 +169,6 @@ const committed = (outcome: Partial<AutomationApplyResult["outcome"]>): Automati
   },
 });
 
-const noOp = (outcome: Partial<AutomationApplyResult["outcome"]>): AutomationApplyResult => {
-  const result = committed(outcome);
-  if (result.status !== "committed") throw new Error("Committed fixture is invalid");
-  const { commit: _, ...rest } = result;
-  return {
-    ...rest,
-    status: "no_op",
-    observed: { store_epoch: "epoch:observed", commit_head: 13 },
-  };
-};
-
 const routingIndex = () => {
   const runs = new Map<string, string>();
   return AutomationRoutingIndex.of({
@@ -759,58 +748,6 @@ it.effect(
     }),
 );
 
-it.effect("routes occurrence mutations through the exact Project scope", () =>
-  Effect.gen(function* () {
-    const calls: Array<{ readonly projectId: string | null | undefined; readonly input: unknown }> =
-      [];
-    const application = yield* make.pipe(
-      Effect.provideService(
-        CoreModules,
-        coreModules({
-          read: () => Effect.die("An occurrence mutation must not read first"),
-          apply: (input, _options, projectId) => {
-            calls.push({ projectId, input });
-            return Effect.succeed(
-              noOp({
-                page_occurrence_mutation: {
-                  operation_id: "occurrence:skip:1",
-                  duplicate: true,
-                  success: true,
-                  created_page_id: null,
-                },
-              }),
-            );
-          },
-        }),
-      ),
-      Effect.provideService(AutomationRoutingIndex, routingIndex()),
-    );
-
-    const skipped = yield* application.occurrences.skip("project:one", {
-      operationId: "occurrence:skip:1",
-      pageId: "page:planning",
-      occurrenceStart: new Date("2026-07-20T01:00:00.000Z"),
-    });
-    assert.deepEqual(skipped, {
-      success: true,
-      commitCursor: { storeEpoch: "epoch:observed", commitSeq: 13 },
-    });
-    assert.deepEqual(calls, [
-      {
-        projectId: "project:one",
-        input: {
-          operationId: "occurrence:skip:1",
-          intent: {
-            kind: "skip_page_occurrence",
-            page_id: "page:planning",
-            occurrence_start_ms: Date.parse("2026-07-20T01:00:00.000Z"),
-          },
-        },
-      },
-    ]);
-  }),
-);
-
 it.effect("reads Automation attention and claims Reminders without a Project binding", () =>
   Effect.gen(function* () {
     const calls: Array<{
@@ -845,11 +782,9 @@ it.effect("reads Automation attention and claims Reminders without a Project bin
                 reminder_leases: [
                   {
                     lease_id: "reminder:1",
-                    project_id: "project:one",
-                    receipt_project_id: "project:owner",
                     page_id: "page:planning",
-                    occurrence_start_ms: 200,
-                    reminder_offset_minutes: 30,
+                    occurrence_key: "2026-12-24",
+                    slot: { start: "2026-12-24T14:00", length: 60 },
                     due_at_ms: 170,
                     title: "Planning session",
                     claimed_at_ms: 171,
@@ -859,7 +794,6 @@ it.effect("reads Automation attention and claims Reminders without a Project bin
                     settled_at_ms: null,
                     retry_at_ms: null,
                     reason_code: null,
-                    snooze_id: null,
                   },
                 ],
               }),
@@ -885,8 +819,9 @@ it.effect("reads Automation attention and claims Reminders without a Project bin
     const reminders = yield* application.reminders.claimDue("reminders:due", 12, 120_000);
     assert.deepInclude(reminders[0]!, {
       leaseId: "reminder:1",
-      projectId: "project:one",
       pageId: "page:planning",
+      occurrenceKey: "2026-12-24",
+      slot: { start: "2026-12-24T14:00", length: 60 },
     });
     assert.deepEqual(calls, [
       { kind: "read", projectId: undefined },

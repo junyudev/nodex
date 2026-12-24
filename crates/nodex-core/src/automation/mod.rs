@@ -6,12 +6,6 @@ pub(crate) mod event_filter;
 pub(crate) mod failure;
 pub(crate) mod firing;
 mod mutation;
-mod occurrence;
-mod occurrence_mutation;
-pub(crate) use occurrence::{
-    validate_recurrence_input, validate_reminders_input, validate_timezone_input,
-};
-pub(crate) use occurrence_mutation::refresh_scheduled_index;
 mod read;
 mod reminder;
 mod run;
@@ -29,7 +23,6 @@ use nodex_core_contracts::{
     StoreEpoch,
 };
 use rusqlite::OptionalExtension;
-use std::path::PathBuf;
 
 use crate::infrastructure::sqlite::{StoreError, StoreErrorCode};
 use crate::infrastructure::store::SqliteStoreKernel;
@@ -46,7 +39,6 @@ pub struct AutomationModule {
     library_id: String,
     readers: Option<StoreReaders>,
     writer: Option<StoreWriter>,
-    assets_root: Option<PathBuf>,
 }
 
 impl AutomationModule {
@@ -60,13 +52,6 @@ impl AutomationModule {
             library_id: library_id.into(),
             readers: Some(kernel.readers()),
             writer: Some(kernel.writer()),
-            assets_root: Some(
-                kernel
-                    .database_path()
-                    .parent()
-                    .expect("Profile database has a parent")
-                    .join("assets"),
-            ),
         }
     }
 
@@ -128,18 +113,8 @@ impl AutomationModule {
         let Some(writer) = &self.writer else {
             return Err(unavailable("Automation Module has no durable store"));
         };
-        let Some(assets_root) = &self.assets_root else {
-            return Err(unavailable("Automation Module has no managed asset root"));
-        };
-        mutation::apply(
-            writer,
-            &self.profile_id,
-            &self.library_id,
-            context,
-            request,
-            assets_root,
-        )
-        .map_err(core_error)
+        mutation::apply(writer, &self.profile_id, &self.library_id, context, request)
+            .map_err(core_error)
     }
 
     pub fn has_due_background_work(&self, now_ms: i64) -> Result<bool, CoreError> {
@@ -154,7 +129,6 @@ impl AutomationModule {
         readers
             .read_default(move |connection| {
                 assert_identity(connection, &profile_id, &library_id)?;
-                let now_iso = occurrence::timestamp_to_iso(now_ms)?;
                 connection
                     .query_row(
                         "SELECT EXISTS( \
@@ -173,9 +147,9 @@ impl AutomationModule {
                              WHERE status = 'claimed' AND expires_at_ms > ?1 \
                            UNION ALL \
                            SELECT 1 FROM reminder_snoozes \
-                             WHERE consumed_at IS NULL AND due_at <= ?2 \
+                             WHERE consumed_at_ms IS NULL AND due_at_ms <= ?1 \
                            LIMIT 1)",
-                        rusqlite::params![now_ms, now_iso],
+                        [now_ms],
                         |row| row.get::<_, bool>(0),
                     )
                     .map_err(Into::into)
@@ -203,7 +177,6 @@ impl Default for AutomationModule {
             library_id: "probe-library".to_owned(),
             readers: None,
             writer: None,
-            assets_root: None,
         }
     }
 }

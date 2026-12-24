@@ -23,7 +23,7 @@ import type { PageStageMetadataMutationResult, PageStageProps } from "./types";
 export interface PageStagePropertyControls {
   readonly pageId: string | null;
   readonly properties: readonly PageStageDataSourceProperty[];
-  /** Source Properties and the composite Schedule row, in Page-layout order. */
+  /** Source Properties, in Page-layout order. */
   readonly rows: readonly PageStagePropertyRow[];
   readonly semanticValues: ReturnType<typeof pageStageSemanticValues> | null;
   readonly options: Readonly<Record<string, readonly DatabasePropertyOption[]>>;
@@ -357,7 +357,7 @@ export function usePageStageProperties(input: {
     return {
       pageId: pageModel?.page.id ?? null,
       properties,
-      rows: pageStagePropertyRows(properties, semantic),
+      rows: pageStagePropertyRows(properties),
       semanticValues: semantic ? pageStageSemanticValues(semantic) : null,
       options,
       optionRegistryStates,

@@ -127,6 +127,8 @@ interface DatabaseViewRulesBarProps {
 interface DatabaseViewRuleToolbarControlsProps {
   readonly controller: DatabaseViewRulesController;
   readonly properties: readonly DataSourcePropertyRecordV2[];
+  /** A calendar orders Pages by time, so there is nothing to sort. */
+  readonly sortable?: boolean;
 }
 
 const EMPTY_OPTIONS: Readonly<Record<string, readonly DatabasePropertyOption[]>> = {};
@@ -1079,6 +1081,7 @@ function SortPropertyPicker({
 export function DatabaseViewRuleToolbarControls({
   controller,
   properties,
+  sortable = true,
 }: DatabaseViewRuleToolbarControlsProps) {
   const intl = useIntl();
   const filterPickerOpen =
@@ -1114,35 +1117,37 @@ export function DatabaseViewRuleToolbarControls({
           <FilterPropertyPicker controller={controller} properties={properties} />
         </NodexPopoverContent>
       </NodexPopover>
-      <NodexPopover
-        open={sortPickerOpen}
-        onOpenChange={(open) => controller.setPopoverOpen({ kind: "create_sort" }, open)}
-      >
-        <NodexPopoverTrigger>
-          <NodexIconButton
-            icon={ArrowUpDown}
-            size="sm"
-            active={databaseViewRulesHaveVisibleSorts(controller.rules) || sortPickerOpen}
-            ariaLabel={intl.formatMessage({
-              id: "database.databaseViewRulesBar.sortView",
-              defaultMessage: "Sort View",
-            })}
-            aria-expanded={sortPickerOpen}
-            aria-haspopup="dialog"
-            title={intl.formatMessage({
-              id: "database.databaseViewRulesBar.sort",
-              defaultMessage: "Sort",
-            })}
-            onClick={(event: BaseUiMouseEvent) => {
-              event.preventBaseUIHandler?.();
-              controller.invokeSortToolbar();
-            }}
-          />
-        </NodexPopoverTrigger>
-        <NodexPopoverContent className="w-72 p-0" align="start">
-          <SortPropertyPicker controller={controller} properties={properties} />
-        </NodexPopoverContent>
-      </NodexPopover>
+      {sortable ? (
+        <NodexPopover
+          open={sortPickerOpen}
+          onOpenChange={(open) => controller.setPopoverOpen({ kind: "create_sort" }, open)}
+        >
+          <NodexPopoverTrigger>
+            <NodexIconButton
+              icon={ArrowUpDown}
+              size="sm"
+              active={databaseViewRulesHaveVisibleSorts(controller.rules) || sortPickerOpen}
+              ariaLabel={intl.formatMessage({
+                id: "database.databaseViewRulesBar.sortView",
+                defaultMessage: "Sort View",
+              })}
+              aria-expanded={sortPickerOpen}
+              aria-haspopup="dialog"
+              title={intl.formatMessage({
+                id: "database.databaseViewRulesBar.sort",
+                defaultMessage: "Sort",
+              })}
+              onClick={(event: BaseUiMouseEvent) => {
+                event.preventBaseUIHandler?.();
+                controller.invokeSortToolbar();
+              }}
+            />
+          </NodexPopoverTrigger>
+          <NodexPopoverContent className="w-72 p-0" align="start">
+            <SortPropertyPicker controller={controller} properties={properties} />
+          </NodexPopoverContent>
+        </NodexPopover>
+      ) : null}
     </>
   );
 }

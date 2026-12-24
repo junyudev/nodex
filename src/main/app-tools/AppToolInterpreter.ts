@@ -41,6 +41,7 @@ import { make as makeWorkTools } from "./WorkAppTools";
 import { make as makeInboxTools } from "./InboxAppTools";
 
 import { make as makeAutomationTools } from "./AutomationAppTools";
+import { make as makeScheduleTools } from "./ScheduleAppTools";
 import { make as makeWorkbenchTools } from "./WorkbenchAppTools";
 import { workbenchObservationSchemas } from "../../shared/nodex-app-tools/workbench-observation-schemas";
 import { workbenchControlSchemas } from "../../shared/nodex-app-tools/workbench-control-schemas";
@@ -90,6 +91,7 @@ export const make = Effect.gen(function* () {
   const sessionHandoffTools = yield* makeSessionHandoffTools;
   const handoffStatusTools = yield* makeHandoffStatusTools;
   const automationTools = yield* makeAutomationTools;
+  const scheduleTools = yield* makeScheduleTools;
   const workbenchTools = yield* makeWorkbenchTools;
   return Effect.fn("AppToolInterpreter.execute")(function* (
     input: AppToolInvocation,
@@ -138,6 +140,8 @@ export const make = Effect.gen(function* () {
       input.name !== "handoff_session" &&
       input.name !== "get_handoff_status" &&
       input.name !== "automations_update" &&
+      input.name !== "read_calendar" &&
+      input.name !== "schedule_pages" &&
       input.name !== "read_session_terminal" &&
       input.name !== "uninstall_plugin" &&
       Object.keys(input.arguments).length !== 0
@@ -161,6 +165,8 @@ export const make = Effect.gen(function* () {
     if (isSessionObservation) return yield* sessionTools(input);
     if (isWorkbenchTool) return yield* workbenchTools(input);
     if (input.name === "automations_update") return yield* automationTools(input);
+    if (input.name === "read_calendar" || input.name === "schedule_pages")
+      return yield* scheduleTools(input);
     if (input.name === "handoff_session") return yield* sessionHandoffTools(input);
     if (input.name === "get_handoff_status") return yield* handoffStatusTools(input);
     if (

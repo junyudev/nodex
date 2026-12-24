@@ -1,0 +1,1 @@
+A page's schedule now holds as many times as the work needs. Split a page into sittings, repeat it on the weekdays or monthly dates you choose, and finish, move or skip one time without touching the rest. Times follow your own clock wherever you travel, or stay in the time zone you pin them to, and a page set to start automatically waits for its time.

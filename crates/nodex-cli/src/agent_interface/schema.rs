@@ -133,6 +133,9 @@ pub(super) fn result(path: &[&str]) -> Value {
             document::<crate::page_mutation::SemanticMutationResult>()
         }
         ["page", "accept"] => document::<crate::page_lifecycle::PageAcceptanceResult>(),
+        ["page", "schedule", "show"] => document::<crate::page_schedule::PageScheduleResult>(),
+        ["page", "schedule", _] => document::<crate::page_schedule::PageScheduleReceipt>(),
+        ["calendar"] => document::<nodex_core_contracts::schedule::Calendar>(),
         ["page", "create"] => document::<crate::page_lifecycle::PageCreationResult>(),
         ["page", "move"] => document::<crate::page_lifecycle::PageMoveOutput>(),
         ["page", "duplicate"] => document::<crate::page_lifecycle::PageCopyResult>(),

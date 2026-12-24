@@ -37,6 +37,7 @@ const viewConfigV6 = () => ({
       showDescription: true,
     },
     conditionalColors: [],
+    calendar: { placeBy: "schedule" },
   },
 });
 

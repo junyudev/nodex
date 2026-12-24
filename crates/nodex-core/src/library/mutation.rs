@@ -91,6 +91,7 @@ pub(super) struct MutationEffects {
     pub(super) structural_edit: Option<nodex_core_contracts::library::LibraryStructuralEditResult>,
     pub(super) page_lifecycle: Option<LibraryPageLifecycleMutationReceipt>,
     pub(super) block_property_mutation: Option<LibraryBlockPropertyMutationReceipt>,
+    pub(super) page_schedules: Vec<nodex_core_contracts::schedule::PageScheduleCommit>,
     pub(super) agent_page_copy: Option<nodex_core_contracts::library::LibraryAgentPageCopyResult>,
     pub(super) agent_create_pages:
         Option<nodex_core_contracts::library::LibraryAgentCreatePagesResult>,
@@ -297,6 +298,7 @@ pub(super) fn apply(
                     markdown,
                     destination,
                     values,
+                    schedule,
                 } => {
                     super::page_write_semantic::create_page(
                         transaction,
@@ -309,6 +311,7 @@ pub(super) fn apply(
                         markdown,
                         destination,
                         values,
+                        schedule.as_ref(),
                     )
                 }
                 LibraryIntent::CreateDatabase {
@@ -521,6 +524,72 @@ pub(super) fn apply(
                     *expected_metadata_revision,
                     true,
                 ),
+                LibraryIntent::ChangePageSchedules {
+                    zone,
+                    edits,
+                    provenance,
+                } => {
+                    let acting = provenance
+                        .as_deref()
+                        .map(|turn| super::agent_execution::acting_turn(transaction, context, turn))
+                        .transpose()?;
+                    super::page_schedule_mutation::apply(
+                        transaction,
+                        acting.as_ref().unwrap_or(context),
+                        &store_epoch,
+                        &request.operation_id,
+                        &request_hash,
+                        zone.as_deref(),
+                        super::page_schedule_mutation::ScheduleRequest::Change(edits),
+                    )
+                }
+                LibraryIntent::RestorePageSchedules { zone, snapshots } => {
+                    super::page_schedule_mutation::apply(
+                        transaction,
+                        context,
+                        &store_epoch,
+                        &request.operation_id,
+                        &request_hash,
+                        zone.as_deref(),
+                        super::page_schedule_mutation::ScheduleRequest::Restore(snapshots),
+                    )
+                }
+                LibraryIntent::PutCalendarSubscription { subscription_id, url, name } => {
+                    super::calendar_subscription_mutation::apply(
+                        transaction,
+                        context,
+                        &store_epoch,
+                        &request.operation_id,
+                        &request_hash,
+                        subscription_id,
+                        super::calendar_subscription_mutation::SubscriptionRequest::Put {
+                            url,
+                            name: name.as_deref(),
+                        },
+                    )
+                }
+                LibraryIntent::RemoveCalendarSubscription { subscription_id } => {
+                    super::calendar_subscription_mutation::apply(
+                        transaction,
+                        context,
+                        &store_epoch,
+                        &request.operation_id,
+                        &request_hash,
+                        subscription_id,
+                        super::calendar_subscription_mutation::SubscriptionRequest::Remove,
+                    )
+                }
+                LibraryIntent::RecordCalendarFeed { subscription_id, answer } => {
+                    super::calendar_subscription_mutation::apply(
+                        transaction,
+                        context,
+                        &store_epoch,
+                        &request.operation_id,
+                        &request_hash,
+                        subscription_id,
+                        super::calendar_subscription_mutation::SubscriptionRequest::Record(answer),
+                    )
+                }
                 LibraryIntent::ApplyPageLifecycle { mutation } => {
                     super::page_lifecycle_mutation::apply(
                         transaction,
@@ -967,6 +1036,7 @@ fn move_block(
                 context,
                 operation_id,
                 MutationEffects {
+                    page_schedules: Vec::new(),
                     page_file_entries: Vec::new(),
                     file_revisions: BTreeMap::new(),
                     file_mutation: Default::default(),
@@ -1172,6 +1242,7 @@ fn change_resource_lifecycle(
                 context,
                 operation_id,
                 MutationEffects {
+                    page_schedules: Vec::new(),
                     page_file_entries: Vec::new(),
                     file_revisions: BTreeMap::new(),
                     file_mutation: Default::default(),
@@ -1947,6 +2018,7 @@ fn create_database(
                 context,
                 operation_id,
                 MutationEffects {
+                    page_schedules: Vec::new(),
                     page_file_entries: Vec::new(),
                     file_revisions: BTreeMap::new(),
                     file_mutation: Default::default(),
@@ -3263,6 +3335,7 @@ fn assemble_mutation_result(
             structural_edit: effects.structural_edit,
             page_lifecycle: effects.page_lifecycle,
             block_property_mutation: effects.block_property_mutation,
+            page_schedules: effects.page_schedules,
             agent_page_copy: effects.agent_page_copy,
             agent_create_pages: effects.agent_create_pages,
             agent_move_pages: effects.agent_move_pages,
@@ -3578,10 +3651,6 @@ pub(super) fn ensure_default_page_intrinsic_properties(
         ("run.baseBranch", "string", "null"),
         ("run.worktreePath", "string", "null"),
         ("run.environmentPath", "string", "null"),
-        ("schedule.isAllDay", "boolean", "false"),
-        ("schedule.timezone", "string", "null"),
-        ("recurrence.config", "json", "null"),
-        ("reminders.config", "json", "[]"),
     ];
     for (key, value_type, value_json) in DEFAULTS {
         connection.execute(
@@ -3809,6 +3878,7 @@ pub(super) fn execute_page_create(
         })
         .transpose()?;
     Ok(MutationEffects {
+        page_schedules: Vec::new(),
         page_file_entries: Vec::new(),
         file_revisions: BTreeMap::new(),
         file_mutation: Default::default(),
@@ -4731,7 +4801,7 @@ mod tests {
                 assert_eq!(
                     intrinsic,
                     (
-                        10,
+                        6,
                         "\"localProject\"".to_owned(),
                         "localProject".to_owned(),
                     )
@@ -4828,7 +4898,7 @@ mod tests {
                         1,
                         1,
                         6,
-                        9,
+                        7,
                         1,
                         1,
                         "Part of".to_owned(),
@@ -5503,6 +5573,7 @@ mod tests {
         let row = apply(
             "cycle:row",
             LibraryIntent::CreatePageFromText {
+                schedule: None,
                 values: Vec::new(),
                 title_markdown: "Row destination".to_owned(),
                 markdown: "Row contents.".to_owned(),
@@ -6611,11 +6682,13 @@ mod tests {
                     destination: LibraryAgentPageDestination::Library { at: None },
                     pages: vec![
                         LibraryAgentCreatePageDraft {
+                            schedule: None,
                             title_markdown: "First batch Page".to_owned(),
                             markdown: "First body".to_owned(),
                             values: Vec::new(),
                         },
                         LibraryAgentCreatePageDraft {
+                            schedule: None,
                             title_markdown: second.to_owned(),
                             markdown: "Second body".to_owned(),
                             values: Vec::new(),
@@ -6692,6 +6765,7 @@ mod tests {
                     operation_id: format!("create:search:{key}"),
                     store_epoch: StoreEpoch("epoch-1".to_owned()),
                     intent: LibraryIntent::CreatePageFromText {
+                        schedule: None,
                         values: Vec::new(),
                         title_markdown: title.to_owned(),
                         markdown: markdown.to_owned(),
@@ -7180,6 +7254,7 @@ Prefix **bold**suffix.",
                     operation_id: "create:search-handbook".to_owned(),
                     store_epoch: StoreEpoch("epoch-1".to_owned()),
                     intent: LibraryIntent::CreatePageFromText {
+                        schedule: None,
                         values: Vec::new(),
                         title_markdown: "Operations Handbook".to_owned(),
                         markdown: "Review walcheckpoint before deploying.".to_owned(),
@@ -7239,6 +7314,7 @@ Prefix **bold**suffix.",
             operation_id: "native-cli:create-page".to_owned(),
             store_epoch: StoreEpoch("epoch-1".to_owned()),
             intent: LibraryIntent::CreatePageFromText {
+                schedule: None,
                 values: Vec::new(),
                 title_markdown: "Native **Page**".to_owned(),
                 markdown: body.to_owned(),
@@ -7763,6 +7839,7 @@ Prefix **bold**suffix.",
             operation_id: "native-cli:create-data-source-page".to_owned(),
             store_epoch: StoreEpoch("epoch-1".to_owned()),
             intent: LibraryIntent::CreatePageFromText {
+                schedule: None,
                 values: Vec::new(),
                 title_markdown: "Database **Page**".to_owned(),
                 markdown: body.to_owned(),
@@ -7926,6 +8003,7 @@ Prefix **bold**suffix.",
                     operation_id: "native-cli:create-search-page".to_owned(),
                     store_epoch: StoreEpoch("epoch-1".to_owned()),
                     intent: LibraryIntent::CreatePageFromText {
+                        schedule: None,
                         values: Vec::new(),
                         title_markdown: "Search **Page**".to_owned(),
                         markdown: "## Runtime\n\nCore starts on demand.".to_owned(),
@@ -8337,6 +8415,7 @@ Prefix **bold**suffix.",
             apply(
                 &format!("create:{}", title.replace(' ', "-")),
                 LibraryIntent::CreatePageFromText {
+                    schedule: None,
                     values: Vec::new(),
                     title_markdown: title.to_owned(),
                     markdown: "Holder\n\nAfter".to_owned(),
@@ -8453,6 +8532,7 @@ Prefix **bold**suffix.",
             operation_id: operation_id.to_owned(),
             store_epoch: StoreEpoch("epoch-1".to_owned()),
             intent: LibraryIntent::CreatePageFromText {
+                schedule: None,
                 values: Vec::new(),
                 title_markdown: title.to_owned(),
                 markdown: "## Body\n\nDurable content.".to_owned(),

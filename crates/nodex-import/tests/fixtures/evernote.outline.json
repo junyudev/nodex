@@ -31,11 +31,11 @@
             },
             {
               "name": "Created",
-              "kind": "datetime"
+              "kind": "date"
             },
             {
               "name": "Updated",
-              "kind": "datetime"
+              "kind": "date"
             }
           ]
         },
@@ -63,11 +63,11 @@
             },
             {
               "name": "Created",
-              "kind": "datetime"
+              "kind": "date"
             },
             {
               "name": "Updated",
-              "kind": "datetime"
+              "kind": "date"
             },
             {
               "name": "Author",

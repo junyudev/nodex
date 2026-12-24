@@ -65,8 +65,9 @@ identities and terminal results before removing the Scheduled tables. There is
 one writable Automation model and one execution path. Existing deep links redirect to
 Automations; CLI and Agent interfaces use Automation contracts.
 
-A Page's recurrence and reminders continue to schedule human work. They do not
-start Agent work.
+A Page's schedule plans one Page. It never grants permission to start Agent work;
+[ADR 0098](0098-a-page-is-on-the-calendar-when-it-has-a-time.md) lets it hold back a
+Page that already has that permission.
 
 ## Event Automations
 

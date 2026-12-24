@@ -23,6 +23,7 @@ getrandom.workspace = true
 hex.workspace = true
 regex.workspace = true
 rrule.workspace = true
+flate2.workspace = true
 rusqlite = { workspace = true, features = ["functions"] }
 serde.workspace = true
 utoipa.workspace = true

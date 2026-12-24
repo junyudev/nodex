@@ -1,13 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
 import {
-  dataSourceCalendarDateKey,
-  datetimeDraftFromIso,
-  formatLocalDateAsIso,
-  isCanonicalDataSourceDateTime,
-  localDateTimeToIso,
-  parseIsoDateToLocalDate,
-} from "./data-source-property-date";
-import {
   DATA_SOURCE_PROPERTY_OPTION_PALETTE,
   canCreateDataSourcePropertyOption,
   defaultDataSourcePropertyOptionColor,
@@ -36,65 +28,22 @@ import {
 } from "./data-source-relation-runtime";
 import { readRelationValuePreview } from "./data-source-relation-value";
 import { collectRequiredPropertyOptionIds } from "./database-option-registry-requirements";
-import { formatDatabaseDate, formatDatabaseNumber } from "./database-property-display-format";
-
-describe("Data Source Property dates", () => {
-  test("round-trips calendar dates through local components without UTC drift", () => {
-    const parsed = parseIsoDateToLocalDate("2026-08-04");
-    expect(parsed).not.toBeNull();
-    expect(formatLocalDateAsIso(parsed!)).toBe("2026-08-04");
-  });
-
-  test("rejects normalized-looking but impossible dates", () => {
-    expect(parseIsoDateToLocalDate("2026-02-29")).toBeNull();
-    expect(parseIsoDateToLocalDate("2026-2-04")).toBeNull();
-  });
-
-  test("preserves four-digit years below 100", () => {
-    expect(formatLocalDateAsIso(parseIsoDateToLocalDate("0099-08-04")!)).toBe("0099-08-04");
-  });
-
-  test("round-trips a local datetime through canonical ISO", () => {
-    const iso = localDateTimeToIso("2026-08-04", "13:45");
-    expect(iso).not.toBeNull();
-    expect(datetimeDraftFromIso(iso!)).toEqual({ date: "2026-08-04", time: "13:45" });
-  });
-
-  test("rejects invalid time and DST-normalized local values", () => {
-    expect(localDateTimeToIso("2026-08-04", "24:00")).toBeNull();
-    expect(localDateTimeToIso("invalid", "09:00")).toBeNull();
-    expect(datetimeDraftFromIso("2026-08-04")).toBeNull();
-  });
-
-  test("accepts every canonical UTC precision supported by Core", () => {
-    for (const value of [
-      "2026-08-04T13:45:00Z",
-      "2026-08-04T13:45:00.1Z",
-      "2026-08-04T13:45:00.123456789Z",
-    ]) {
-      expect(isCanonicalDataSourceDateTime(value)).toBe(true);
-      expect(datetimeDraftFromIso(value)).not.toBeNull();
-    }
-    for (const value of [
-      "2026-08-04",
-      "2026-08-04T13:45:00+00:00",
-      "2026-02-29T13:45:00Z",
-      "2026-08-04T24:00:00Z",
-      "2026-08-04T13:45:00.1234567890Z",
-    ]) {
-      expect(isCanonicalDataSourceDateTime(value)).toBe(false);
-      expect(datetimeDraftFromIso(value)).toBeNull();
-    }
-  });
-
-  test("groups datetimes by the same local date shown in the editor", () => {
-    const value = localDateTimeToIso("2026-08-04", "00:30");
-    expect(value).not.toBeNull();
-    expect(dataSourceCalendarDateKey(value, "datetime")).toBe("2026-08-04");
-    expect(dataSourceCalendarDateKey("2026-08-04", "date")).toBe("2026-08-04");
-    expect(dataSourceCalendarDateKey("2026-02-29", "date")).toBeNull();
-  });
-});
+import {
+  formatDatabaseDate,
+  formatDatabaseDateValue,
+  formatDatabaseNumber,
+} from "./database-property-display-format";
+import {
+  dateValueText,
+  endingOn,
+  parseDateValue,
+  placedValue,
+  startingOn,
+  withEnd,
+  withTime,
+  type DateValue,
+} from "../../shared/date-value";
+import { timedSlot, wallMinutes } from "../../shared/page-schedule";
 
 describe("data source property options", () => {
   const options = [
@@ -158,18 +107,18 @@ describe("Data Source Property presentation role", () => {
     expect(
       resolveDataSourcePropertyPresentationRole({
         propertyId: "due_date",
-        valueType: "datetime",
+        valueType: "text",
       }),
-    ).toEqual({ kind: "typed", valueType: "datetime" });
+    ).toEqual({ kind: "typed", valueType: "text" });
   });
 
-  test("groups both schedule endpoints under one presentation role", () => {
+  test("recognizes the schedule every Page has", () => {
     expect(
       resolveDataSourcePropertyPresentationRole({
-        propertyId: "scheduled_end",
-        valueType: "datetime",
+        propertyId: "schedule",
+        valueType: "date",
       }),
-    ).toEqual({ kind: "schedule_boundary" });
+    ).toEqual({ kind: "schedule" });
   });
 });
 
@@ -740,5 +689,82 @@ describe("Database Property display formats", () => {
         locale: "en-US",
       }),
     ).toContain("17:05");
+  });
+
+  test("says where a date starts and ends, and a shared day once", () => {
+    const text = (value: string) =>
+      formatDatabaseDateValue({
+        value: parseDateValue(value)!,
+        dateFormat: "year_month_day",
+        timeFormat: "twenty_four_hour",
+        locale: "en-GB",
+      });
+    expect(text("2026-08-04")).toBe("2026-08-04");
+    expect(text("2026-08-04/2026-08-06")).toBe("2026-08-04 → 2026-08-06");
+    expect(text("2026-08-04T09:00")).toBe("2026-08-04 09:00");
+    expect(text("2026-08-04T09:00/2026-08-04T10:30")).toBe("2026-08-04 09:00 → 10:30");
+    expect(text("2026-08-04T22:00/2026-08-05T01:00")).toBe("2026-08-04 22:00 → 2026-08-05 01:00");
+  });
+});
+
+describe("Date Property values", () => {
+  const read = (text: string): DateValue => parseDateValue(text)!;
+  const instant = (text: string) => dateValueText(withoutEnd(text));
+  const withoutEnd = (text: string): DateValue => ({
+    slot: timedSlot(wallMinutes(text), 30),
+    ended: false,
+  });
+
+  test("reads what it writes, whatever the reader's clock", () => {
+    for (const text of ["2026-08-04", "0099-08-04", "2026-08-04/2026-08-06"])
+      expect(dateValueText(read(text))).toBe(text);
+    const start = instant("2026-08-04T09:30");
+    expect(read(start)).toEqual(read("2026-08-04T09:30"));
+    const range = `${start}/${instant("2026-08-05T01:00")}`;
+    expect(read(range)).toEqual(read("2026-08-04T09:30/2026-08-05T01:00"));
+    expect(dateValueText(read(range))).toBe(range);
+    expect(read("2026-08-04T13:45:00.123456789Z").ended).toBe(false);
+    expect(read("2026-08-04T13:45:00+08:00")).toEqual(read("2026-08-04T05:45:00Z"));
+  });
+
+  test("refuses text that names no date", () => {
+    for (const text of [
+      "",
+      "2026-02-29",
+      "2026-8-04",
+      "2026-08-04T24:00",
+      "2026-08-04T24:00:00Z",
+      "2026-02-29T13:45:00Z",
+      "2026-08-06/2026-08-04",
+      "2026-08-04/2026-08-05T09:00",
+      "2026-08-04/2026-08-05/2026-08-06",
+    ])
+      expect(parseDateValue(text)).toBeNull();
+    expect(parseDateValue(null)).toBeNull();
+  });
+
+  test("moves, stretches and trims without losing the rest of the value", () => {
+    const night = read("2026-08-04T22:00/2026-08-05T01:00");
+    const day = (text: string) => wallMinutes(text) / 1440;
+    expect(startingOn(night, day("2026-08-10"))).toEqual(read("2026-08-10T22:00/2026-08-11T01:00"));
+    expect(endingOn(night, day("2026-08-06"))).toEqual(read("2026-08-04T22:00/2026-08-06T01:00"));
+    expect(endingOn(night, day("2026-08-04"))).toBeNull();
+    expect(withEnd(night, false)).toEqual(read("2026-08-04T22:00"));
+    expect(withTime(night, null)).toEqual(read("2026-08-04/2026-08-05"));
+    expect(withTime(read("2026-08-04/2026-08-05"), wallMinutes("2026-08-04T09:00"))).toEqual(
+      read("2026-08-04T09:00/2026-08-05T10:00"),
+    );
+    // Ends at midnight: the day before is its last.
+    const evening = read("2026-08-04T22:00/2026-08-05T00:00");
+    expect(withTime(evening, null)).toEqual({ ...read("2026-08-04"), ended: false });
+  });
+
+  test("a moment dragged elsewhere stays one until it is given a length", () => {
+    const moment = read("2026-08-04T09:00");
+    const slot = timedSlot(wallMinutes("2026-08-05T11:00"), 30);
+    expect(placedValue(slot, moment)).toEqual({ slot, ended: false });
+    expect(placedValue({ ...slot, length: 45 }, moment).ended).toBe(true);
+    expect(placedValue(slot, null).ended).toBe(true);
+    expect(placedValue({ start: "2026-08-05", length: 1 }, moment).ended).toBe(false);
   });
 });

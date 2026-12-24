@@ -47,15 +47,14 @@ const MAX_DISPLAY_PROPERTIES: usize = 64;
 const MAX_ROWS_BY_ID: usize = 100;
 const MAX_LIST_PROJECTION_MODELS: usize = 100_000;
 const SUMMARY_COLUMN_COUNT: usize = 29;
-const COMPATIBILITY_CARD_PROPERTY_IDS: [&str; 8] = [
+const COMPATIBILITY_CARD_PROPERTY_IDS: [&str; 7] = [
     "status",
     "priority",
     "estimate",
     "tags",
     "due_date",
-    "scheduled_start",
-    "scheduled_end",
-    "assignee",
+    super::page_fields::SCHEDULE,
+    super::page_fields::ASSIGNEE,
 ];
 
 #[derive(Clone)]
@@ -823,7 +822,7 @@ fn list_group_values(
     .map_err(|_| invalid("Database List group memberships cannot be encoded"))?;
     let mut values = BTreeMap::new();
     for property_id in property_ids {
-        if super::page_work_fields::is_page_work_field(property_id) {
+        if super::page_fields::is_built_in(property_id) {
             let expression = group_expression(
                 &ViewGroup {
                     property_id: property_id.to_owned(),
@@ -3170,6 +3169,57 @@ fn resolve_view(
     Ok(view)
 }
 
+/// What a calendar needs from a View: which Pages it shows and where it places them.
+pub(crate) struct CalendarView {
+    pub data_source_id: String,
+    pub page_ids: Vec<String>,
+    pub place_by: String,
+    pub color_by: Option<String>,
+}
+
+pub(crate) fn calendar_view(
+    connection: &Connection,
+    library_id: &str,
+    view_id: &str,
+    preferences_override: Option<&DatabaseViewPreferencesOverrideInput>,
+) -> Result<CalendarView, StoreError> {
+    let mut view = resolve_saved_view(connection, library_id, view_id)?;
+    if let Some(preferences) = preferences_override {
+        apply_definition_override(&mut view.config, preferences)?;
+    }
+    refresh_effective_presentation(connection, &mut view)?;
+    super::relation::validate_view_filter_read_access(
+        connection,
+        library_id,
+        None,
+        &view.data_source_id,
+        &super::view_contract::effective_filter(&view.config.rules),
+    )?;
+    // The visible period already bounds finished work, so only hiding it all still applies.
+    let completion = &mut view.config.presentation.completion;
+    if completion.range != ViewCompletedRange::None {
+        completion.range = ViewCompletedRange::All;
+    }
+    let page_ids = query_sorted_rows(
+        connection,
+        &view,
+        None,
+        &BTreeSet::new(),
+        None,
+        MAX_LIST_PROJECTION_MODELS,
+        SortedRowRead::BoardKeys,
+        None,
+        |row, _| row.get::<_, String>(0),
+    )?;
+    let calendar = view.config.presentation.calendar;
+    Ok(CalendarView {
+        data_source_id: view.data_source_id,
+        page_ids,
+        place_by: calendar.place_by,
+        color_by: calendar.color_by,
+    })
+}
+
 // Apply personal overrides before canonicalization so sparse display rules keep
 // the same field and Source order as a complete effective presentation.
 fn resolve_saved_view(
@@ -3255,11 +3305,7 @@ fn resolve_saved_view(
                 if let Some(group) = &config.presentation.group {
                     validate_property_id(&group.property_id)?;
                 }
-                let layout = match layout.as_str() {
-                    "board" => ViewLayout::Board,
-                    "list" => ViewLayout::List,
-                    _ => return Err(corrupt("Database View default layout is unsupported")),
-                };
+                let layout = super::view_contract::parse_layout(&layout).map_err(corrupt)?;
                 Ok(ResolvedView {
                     database_id,
                     data_source_id,
@@ -3359,6 +3405,7 @@ fn resolve_data_source_query(
             },
             display: empty_layout,
             conditional_colors: Vec::new(),
+            calendar: Default::default(),
         },
     };
     super::mutation::validate_view_definition(
@@ -3400,7 +3447,7 @@ fn resolve_agent_projection_property_ids(
         )?
         .query_map([data_source_id], |row| row.get::<_, String>(0))?
         .collect::<rusqlite::Result<BTreeSet<_>>>()?;
-    active.extend(super::page_work_fields::IDS.map(str::to_owned));
+    active.extend(super::page_fields::IDS.map(str::to_owned));
     if active
         .iter()
         .any(|property_id| !super::property_semantics::is_canonical_property_id(property_id))
@@ -3469,12 +3516,16 @@ fn refresh_effective_presentation(
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    for id in super::page_work_fields::IDS {
-        let (_, rank_key) = super::page_work_fields::presentation(id)
-            .ok_or_else(|| corrupt("Page work field has no presentation"))?;
-        ranked.push((rank_key.to_owned(), id.to_owned(), "assignment".to_owned()));
+    for id in super::page_fields::IDS {
+        let (_, rank_key) = super::page_fields::presentation(id)
+            .ok_or_else(|| corrupt("Built-in field has no presentation"))?;
+        ranked.push((
+            rank_key.to_owned(),
+            id.to_owned(),
+            super::property_semantics::value_type(&super::page_fields::schema(id)).to_owned(),
+        ));
     }
-    // Property reads list Owner and Assignee by their ranks too, so an observed
+    // Property reads list the built-in fields by their ranks too, so an observed
     // View's property order is the order every reader derives.
     ranked.sort();
     let properties = ranked
@@ -4085,12 +4136,12 @@ fn grouped_property_reads(
             });
         };
         if !view.search_has_exact_heads()
-            || super::page_work_fields::is_page_work_field(group.property_id.as_str())
+            || super::page_fields::is_built_in(group.property_id.as_str())
         {
             let key = group_expression(group, parameters)?;
             let list_value = if !list_values {
                 "NULL".into()
-            } else if super::page_work_fields::is_page_work_field(group.property_id.as_str()) {
+            } else if super::page_fields::is_built_in(group.property_id.as_str()) {
                 format!("json_quote({key})")
             } else {
                 canonical_property_value_json_expression(&group.property_id, parameters)?
@@ -4134,7 +4185,7 @@ fn group_expression(
 }
 
 fn group_key_expression(property_id: &str, raw_json: &str) -> String {
-    if super::page_work_fields::is_page_work_field(property_id) {
+    if super::page_fields::is_assignment(property_id) {
         return format!(
             "CASE json_extract({raw_json},'$.kind') WHEN 'member' THEN 'member:' || json_extract({raw_json},'$.member_id') WHEN 'agent' THEN 'agent:' || json_array(json_extract({raw_json},'$.instance_id'),json_extract({raw_json},'$.model')) END"
         );
@@ -4311,8 +4362,10 @@ fn sort_components(
             ViewSortField::Created => "model.created_at".to_owned(),
             ViewSortField::Property { property_id } => {
                 let raw_json = canonical_property_value_json_expression(property_id, parameters)?;
-                if super::page_work_fields::is_page_work_field(property_id.as_str()) {
+                if super::page_fields::is_assignment(property_id) {
                     assignment_display_expression(&raw_json)
+                } else if property_id == super::page_fields::SCHEDULE {
+                    format!("nodex_date_order(json_extract({raw_json}, '$'))")
                 } else {
                     format!("json_extract({raw_json}, '$')")
                 }
@@ -4432,7 +4485,7 @@ fn compile_filter(
                 ),
             );
             let expected_scalar = format!("json_extract({expected}, '$')");
-            if super::page_work_fields::is_page_work_field(property_id.as_str()) {
+            if super::page_fields::is_assignment(property_id) {
                 let equal = format!(
                     "(json_extract({raw_json},'$.kind') IS json_extract({expected},'$.kind') AND json_extract({raw_json},'$.member_id') IS json_extract({expected},'$.member_id') AND json_extract({raw_json},'$.instance_id') IS json_extract({expected},'$.instance_id') AND json_extract({raw_json},'$.model') IS json_extract({expected},'$.model') AND json_extract({raw_json},'$.effort') IS json_extract({expected},'$.effort'))"
                 );
@@ -4470,14 +4523,12 @@ fn compile_filter(
                 | FilterOperator::TextIs
                 | FilterOperator::NumberEquals
                 | FilterOperator::CheckboxIs
-                | FilterOperator::SelectIs
-                | FilterOperator::DateIs => equals,
+                | FilterOperator::SelectIs => equals,
                 FilterOperator::NotEquals
                 | FilterOperator::TextIsNot
                 | FilterOperator::NumberDoesNotEqual
                 | FilterOperator::CheckboxIsNot
-                | FilterOperator::SelectIsNot
-                | FilterOperator::DateIsNot => format!("NOT {equals}"),
+                | FilterOperator::SelectIsNot => format!("NOT {equals}"),
                 FilterOperator::Contains | FilterOperator::TextContains => text_contains,
                 FilterOperator::NotContains | FilterOperator::TextDoesNotContain => {
                     format!("NOT {text_contains}")
@@ -4505,28 +4556,15 @@ fn compile_filter(
                 FilterOperator::MultiSelectContains => array_contains_any,
                 FilterOperator::MultiSelectDoesNotContain => format!("NOT {array_contains_any}"),
                 FilterOperator::MultiSelectContainsAll => array_contains_all,
-                FilterOperator::DateBefore => format!("({current} < {expected_scalar})"),
-                FilterOperator::DateAfter => format!("({current} > {expected_scalar})"),
-                FilterOperator::DateOnOrBefore => format!("({current} <= {expected_scalar})"),
-                FilterOperator::DateOnOrAfter => format!("({current} >= {expected_scalar})"),
-                FilterOperator::DateWithin => format!(
-                    "({current} >= json_extract({expected}, '$.start') \
-                      AND {current} <= json_extract({expected}, '$.end'))"
-                ),
-                FilterOperator::DateRelativeTo => {
-                    let (direction, count, unit) = relative_date_parts(expected_value)?;
-                    let sign = if direction == "past" { "-" } else { "+" };
-                    let modifier =
-                        bind(parameters, SqlValue::Text(format!("{sign}{count} {unit}")));
-                    if direction == "past" {
-                        format!(
-                            "({current} >= datetime('now', {modifier}) AND {current} <= datetime('now'))"
-                        )
-                    } else {
-                        format!(
-                            "({current} >= datetime('now') AND {current} <= datetime('now', {modifier}))"
-                        )
-                    }
+                FilterOperator::DateIs
+                | FilterOperator::DateIsNot
+                | FilterOperator::DateBefore
+                | FilterOperator::DateAfter
+                | FilterOperator::DateOnOrBefore
+                | FilterOperator::DateOnOrAfter
+                | FilterOperator::DateWithin
+                | FilterOperator::DateRelativeTo => {
+                    compile_date_filter(operator, &current, expected_value, parameters)?
                 }
                 FilterOperator::RelationContains => relation_contains,
                 FilterOperator::RelationDoesNotContain => format!("NOT {relation_contains}"),
@@ -4535,6 +4573,61 @@ fn compile_filter(
             Ok(expression)
         }
     }
+}
+
+/// Dates compare as the days they touch; see [`super::date_value`].
+fn compile_date_filter(
+    operator: &FilterOperator,
+    current: &str,
+    expected: &Value,
+    parameters: &mut Vec<SqlValue>,
+) -> Result<String, StoreError> {
+    let zone = crate::schedule::time::machine_zone();
+    let day = |value: Option<&Value>| {
+        value
+            .and_then(Value::as_str)
+            .ok_or_else(|| invalid("Date filter value is invalid"))
+            .and_then(super::date_value::DateValue::parse)
+    };
+    let (first, last) = match operator {
+        FilterOperator::DateWithin => (
+            day(expected.get("start"))?.first_day(zone),
+            day(expected.get("end"))?.last_day(zone),
+        ),
+        FilterOperator::DateRelativeTo => {
+            let (direction, count, unit) = relative_date_parts(expected)?;
+            super::date_value::relative_days(direction == "past", count, unit)
+        }
+        _ => {
+            let value = day(Some(expected))?;
+            (value.first_day(zone), value.last_day(zone))
+        }
+    };
+    let mut bind_day = |day| {
+        bind(
+            parameters,
+            SqlValue::Text(crate::schedule::time::format_day(day)),
+        )
+    };
+    let (first, last) = (bind_day(first), bind_day(last));
+    let ends_before = format!("COALESCE(nodex_date_last({current}) < {first}, 0)");
+    let begins_after = format!("COALESCE(nodex_date_first({current}) > {last}, 0)");
+    let touches = format!(
+        "COALESCE(nodex_date_first({current}) <= {last} \
+          AND nodex_date_last({current}) >= {first}, 0)"
+    );
+    Ok(match operator {
+        FilterOperator::DateBefore => ends_before,
+        FilterOperator::DateAfter => begins_after,
+        FilterOperator::DateOnOrBefore => {
+            format!("COALESCE(nodex_date_first({current}) <= {last}, 0)")
+        }
+        FilterOperator::DateOnOrAfter => {
+            format!("COALESCE(nodex_date_last({current}) >= {first}, 0)")
+        }
+        FilterOperator::DateIsNot => format!("NOT {touches}"),
+        _ => touches,
+    })
 }
 
 fn relative_date_parts(value: &Value) -> Result<(&str, u64, &str), StoreError> {
@@ -4643,8 +4736,8 @@ fn canonical_property_value_json_expression(
     property_id: &str,
     parameters: &mut Vec<SqlValue>,
 ) -> Result<String, StoreError> {
-    if let Some(expression) = super::page_work_fields::value_sql(property_id) {
-        return Ok(expression.to_owned());
+    if let Some(expression) = super::page_fields::value_sql(property_id) {
+        return Ok(expression);
     }
     validate_property_id(property_id)?;
     let property = bind(parameters, SqlValue::Text(property_id.to_owned()));

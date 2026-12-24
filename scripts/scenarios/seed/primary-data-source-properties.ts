@@ -80,7 +80,7 @@ export const ensurePrimaryDataSourcePropertyCount = async (
     { kind: "text" },
     { kind: "number", format: { kind: "plain" } },
     { kind: "checkbox" },
-    { kind: "date", dateFormat: "full" },
+    { kind: "date", dateFormat: "full", timeFormat: "twelve_hour" },
   ] as const satisfies readonly DatabasePropertySchemaV2[];
   let schemaRevision = initial.descriptor.dataSource.schemaRevision;
   let commitSeq = initial.snapshot.commitSeq;

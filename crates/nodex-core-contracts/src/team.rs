@@ -70,6 +70,7 @@ pub struct SpaceIdentity {
 pub enum HostOperation {
     Activity,
     AgentsMap,
+    AgentWork,
     Connection,
     Providers,
     SessionRead,

@@ -299,27 +299,13 @@ fn validate_current_document_projections(connection: &Connection) -> Result<(), 
               OR canvas_head.generation <> document.generation \
               OR canvas_head.projected_head_seq <> document.head_seq \
               OR projection.projected_seq > canvas_head.projected_head_seq \
-              OR target.library_id <> projection.library_id) + \
-           (SELECT count(*) FROM scheduled_page_index projection \
-            LEFT JOIN blocks block \
-              ON block.id = projection.page_block_id \
-             AND block.library_id = projection.library_id \
-            LEFT JOIN pages page \
-              ON page.block_id = projection.page_block_id \
-             AND page.library_id = projection.library_id \
-            LEFT JOIN block_documents ownership \
-              ON ownership.block_id = page.block_id \
-             AND ownership.document_id = page.document_id \
-             AND ownership.library_id = page.library_id \
-            WHERE block.id IS NULL OR block.type <> 'page' OR page.block_id IS NULL \
-              OR ownership.block_id IS NULL OR block.lifecycle <> projection.lifecycle \
-              OR block.metadata_revision <> projection.source_metadata_revision)",
+              OR target.library_id <> projection.library_id)",
         [],
         |row| row.get(0),
     )?;
     expect_zero(
         invalid_secondary_sources,
-        "stale Document secondary or scheduled Page projections",
+        "stale Document secondary projections",
     )
 }
 
@@ -1367,34 +1353,7 @@ mod tests {
                      WHERE page_block_id = 'page:p'",
                     [],
                 )?;
-                connection.execute(
-                    "INSERT INTO scheduled_page_index( \
-                       page_block_id, library_id, lifecycle, recurrence_json, reminders_json, \
-                       source_metadata_revision, updated_at \
-                     ) VALUES ('page:p', 'library:p', 'active', 'null', '[]', 1, ?1)",
-                    [NOW],
-                )?;
                 validate_current_store(connection)?;
-
-                let schedule_trigger_sql = connection.query_row(
-                    "SELECT sql FROM sqlite_schema \
-                     WHERE type = 'trigger' AND name = 'scheduled_page_index_require_page_update'",
-                    [],
-                    |row| row.get::<_, String>(0),
-                )?;
-                connection.execute_batch(
-                    "DROP TRIGGER scheduled_page_index_require_page_update;",
-                )?;
-                connection.execute(
-                    "UPDATE scheduled_page_index SET source_metadata_revision = 2 \
-                     WHERE page_block_id = 'page:p'",
-                    [],
-                )?;
-                connection.execute_batch(&schedule_trigger_sql)?;
-                let error = validate_current_store(connection)
-                    .expect_err("stale scheduled Page projection must fail readiness");
-                assert_eq!(error.code, StoreErrorCode::StoreCorrupt);
-                assert!(error.message.contains("scheduled Page projections"));
                 Ok(())
             })
             .expect("projection validation fixture");

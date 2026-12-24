@@ -1,23 +1,23 @@
+//! Delivers schedule reminders. An occurrence has one delivery mark: a reminder is due when
+//! its time has come and is later than the last one delivered. So moving an occurrence before
+//! its reminder reminds once, moving it later reminds again, and a computer that was asleep
+//! hears only the latest of several missed reminders.
 use std::collections::BTreeMap;
 
 use nodex_core_contracts::BoundModuleContext;
 use nodex_core_contracts::automation::{
     AutomationDueWorkPlan, AutomationIntent, ReminderLease, ReminderLeaseStatus, ReminderSnooze,
 };
-use nodex_core_contracts::collection::{
-    CollectionWindow, CollectionWindowAuthority, CollectionWindowRequest,
-};
+use nodex_core_contracts::library::PageAssignee;
 use rusqlite::{Connection, OptionalExtension, params};
 use sha2::{Digest, Sha256};
 
-use crate::infrastructure::collection_window::{WindowCandidate, assemble, normalize_request};
-use crate::infrastructure::cursor::{
-    self, CollectionCursorSubject, CursorDirection, KeysetCoordinate, KeysetValue,
-};
 use crate::infrastructure::sqlite::{StoreError, StoreErrorCode};
+use crate::schedule::plan::Schedule;
+use crate::schedule::{store, time};
 
-const CATCH_UP_WINDOW_MS: i64 = 7 * 24 * 60 * 60 * 1_000;
-const LOOK_AHEAD_WINDOW_MS: i64 = 24 * 60 * 60 * 1_000;
+/// Older reminders say nothing useful; the missed work itself stays visible on the calendar.
+const CATCH_UP_MS: i64 = 24 * 60 * 60 * 1_000;
 const MAX_CLAIM_LIMIT: u32 = 100;
 const MIN_LEASE_DURATION_MS: u64 = 1_000;
 const MAX_LEASE_DURATION_MS: u64 = 24 * 60 * 60 * 1_000;
@@ -35,295 +35,51 @@ pub(super) struct ReminderMutationEffects {
 }
 
 #[derive(Clone)]
-struct ReminderCandidate {
-    project_id: String,
-    receipt_project_id: String,
+struct Candidate {
     page_id: String,
-    occurrence_start_ms: i64,
-    reminder_offset_minutes: i32,
+    occurrence_key: String,
+    slot: nodex_core_contracts::schedule::ScheduleSlot,
     due_at_ms: i64,
-    title: String,
-    snooze_id: Option<i64>,
+    /// Which delivery attempt a claim would make.
+    attempt: u32,
 }
 
-type ReminderCoordinate = (String, i64, i32);
-type ReminderCandidates = BTreeMap<ReminderCoordinate, ReminderCandidate>;
-
-impl ReminderCandidate {
-    fn coordinate(&self) -> ReminderCoordinate {
-        (
-            self.page_id.clone(),
-            self.occurrence_start_ms,
-            self.reminder_offset_minutes,
-        )
-    }
+#[derive(Default)]
+struct DueWork {
+    /// The latest due reminder of each occurrence, oldest first.
+    due: Vec<Candidate>,
+    next_at_ms: Option<i64>,
 }
 
 pub(super) fn plan_due_work(
     connection: &Connection,
     library_id: &str,
+    context: &BoundModuleContext,
 ) -> Result<AutomationDueWorkPlan, StoreError> {
     let (now_ms, _) = core_now(connection)?;
-    let mut candidates = collect_regular_candidates(connection, library_id, now_ms)?;
-    collect_snooze_candidates(connection, library_id, now_ms, &mut candidates, false)?;
-    let first = candidates.into_values().min_by(|left, right| {
-        left.due_at_ms
-            .cmp(&right.due_at_ms)
-            .then_with(|| left.page_id.cmp(&right.page_id))
-            .then_with(|| left.occurrence_start_ms.cmp(&right.occurrence_start_ms))
-            .then_with(|| {
-                left.reminder_offset_minutes
-                    .cmp(&right.reminder_offset_minutes)
-            })
-    });
-    if let Some(candidate) = first {
-        let token = Sha256::digest(
-            format!(
-                "reminders:{}:{}:{}:{}",
-                candidate.page_id,
-                candidate.occurrence_start_ms,
-                candidate.reminder_offset_minutes,
-                candidate.due_at_ms
-            )
-            .as_bytes(),
-        );
-        return Ok(AutomationDueWorkPlan {
-            due_now: true,
-            next_wake_at_ms: Some(candidate.due_at_ms),
-            work_token: Some(format!("reminder-due:{}", hex_digest(&token))),
-        });
-    }
-    let next_snooze = connection.query_row(
-        "SELECT MIN(CAST(unixepoch(due_at, 'subsec') * 1000 AS INTEGER)) \
-         FROM reminder_snoozes WHERE library_id = ?1 AND consumed_at IS NULL \
-           AND due_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
-        [library_id],
-        |row| row.get::<_, Option<i64>>(0),
-    )?;
+    let work = collect(connection, library_id, context, now_ms)?;
     Ok(AutomationDueWorkPlan {
-        due_now: false,
-        next_wake_at_ms: next_snooze,
-        work_token: None,
+        due_now: !work.due.is_empty(),
+        next_wake_at_ms: work
+            .due
+            .first()
+            .map(|candidate| candidate.due_at_ms)
+            .or(work.next_at_ms),
+        work_token: work.due.first().map(work_token),
     })
 }
 
-fn validate_reminder_work_token(
-    connection: &Connection,
-    library_id: &str,
-    work_token: &str,
-) -> Result<(), StoreError> {
-    let current = plan_due_work(connection, library_id)?;
-    if current.due_now && current.work_token.as_deref() == Some(work_token) {
-        return Ok(());
-    }
-    Err(StoreError::new(
-        StoreErrorCode::Conflict,
-        "Reminder due-work token is stale; plan due work again",
-        true,
-    ))
-}
-
-pub(super) fn read_lease_window(
-    connection: &Connection,
-    library_id: &str,
-    commit_head: i64,
-    project_id: Option<&str>,
-    include_settled: bool,
-    request: &CollectionWindowRequest,
-) -> Result<CollectionWindow<ReminderLease>, StoreError> {
-    let normalized = normalize_request(request)?;
-    let fingerprint =
-        cursor::query_fingerprint(&("reminder_leases_v1", project_id, include_settled))?;
-    let subject = CollectionCursorSubject {
-        kind: "reminder_leases",
-        library_id,
-        query_fingerprint: &fingerprint,
-    };
-    let after = normalized
-        .after
-        .map(|encoded| cursor::decode(connection, encoded, subject))
-        .transpose()?
-        .map(|(direction, coordinate)| {
-            if direction != CursorDirection::Forward || coordinate.values.len() != 2 {
-                return Err(invalid("Reminder lease cursor is incompatible"));
-            }
-            let [
-                KeysetValue::Integer { value: due_at_ms },
-                KeysetValue::Integer { value: attempt },
-            ] = coordinate.values.as_slice()
-            else {
-                return Err(invalid("Reminder lease cursor coordinate is invalid"));
-            };
-            Ok((*due_at_ms, *attempt, coordinate.stable_id))
-        })
-        .transpose()?;
-    let mut statement = connection.prepare(
-        "SELECT lease_id, project_id, receipt_project_id, page_id, occurrence_start_ms, \
-           reminder_offset_minutes, due_at_ms, title, snooze_id, attempt, status, \
-           claimed_at_ms, expires_at_ms, settled_at_ms, retry_at_ms, reason_code \
-         FROM core_reminder_leases \
-         WHERE library_id = ?1 AND (?2 IS NULL OR project_id = ?2) \
-           AND (?3 OR status = 'claimed') \
-           AND (?4 IS NULL OR due_at_ms < ?4 \
-             OR (due_at_ms = ?4 AND attempt < ?5) \
-             OR (due_at_ms = ?4 AND attempt = ?5 AND lease_id < ?6)) \
-         ORDER BY due_at_ms DESC, attempt DESC, lease_id DESC LIMIT ?7",
-    )?;
-    let rows = statement
-        .query_map(
-            params![
-                library_id,
-                project_id,
-                include_settled,
-                after.as_ref().map(|value| value.0),
-                after.as_ref().map(|value| value.1),
-                after.as_ref().map(|value| value.2.as_str()),
-                i64::try_from(normalized.first + 1)
-                    .map_err(|_| invalid("Reminder lease window size is invalid"))?,
-            ],
-            lease_from_row,
-        )?
-        .collect::<rusqlite::Result<Vec<_>>>()?
-        .into_iter()
-        .map(validate_lease)
-        .collect::<Result<Vec<_>, _>>()?;
-    let candidates = rows.into_iter().map(|item| WindowCandidate {
-        coordinate: KeysetCoordinate {
-            values: vec![
-                KeysetValue::Integer {
-                    value: item.due_at_ms,
-                },
-                KeysetValue::Integer {
-                    value: i64::from(item.attempt),
-                },
-            ],
-            stable_id: item.lease_id.clone(),
-        },
-        item,
-    });
-    assemble(
-        candidates,
-        normalized.first,
-        CollectionWindowAuthority {
-            projection_revision: commit_head,
-        },
-        |coordinate| {
-            cursor::mint(
-                connection,
-                subject,
-                CursorDirection::Forward,
-                coordinate.clone(),
-            )
-        },
-    )
-}
-
-pub(super) fn read_snooze_window(
-    connection: &Connection,
-    library_id: &str,
-    commit_head: i64,
-    project_id: Option<&str>,
-    include_consumed: bool,
-    request: &CollectionWindowRequest,
-) -> Result<CollectionWindow<ReminderSnooze>, StoreError> {
-    let normalized = normalize_request(request)?;
-    let fingerprint =
-        cursor::query_fingerprint(&("reminder_snoozes_v1", project_id, include_consumed))?;
-    let subject = CollectionCursorSubject {
-        kind: "reminder_snoozes",
-        library_id,
-        query_fingerprint: &fingerprint,
-    };
-    let after = normalized
-        .after
-        .map(|encoded| cursor::decode(connection, encoded, subject))
-        .transpose()?
-        .map(|(direction, coordinate)| {
-            if direction != CursorDirection::Forward || coordinate.values.len() != 1 {
-                return Err(invalid("Reminder snooze cursor is incompatible"));
-            }
-            let [KeysetValue::Text { value: due_at }] = coordinate.values.as_slice() else {
-                return Err(invalid("Reminder snooze cursor coordinate is invalid"));
-            };
-            let snooze_id = coordinate
-                .stable_id
-                .parse::<i64>()
-                .map_err(|_| invalid("Reminder snooze cursor identity is invalid"))?;
-            Ok((due_at.clone(), snooze_id))
-        })
-        .transpose()?;
-    let mut statement = connection.prepare(
-        "SELECT id, project_id, page_id, occurrence_start, due_at, created_at, consumed_at \
-         FROM reminder_snoozes \
-         WHERE library_id = ?1 AND (?2 IS NULL OR project_id = ?2) \
-           AND (?3 OR consumed_at IS NULL) \
-           AND (?4 IS NULL OR due_at < ?4 OR (due_at = ?4 AND id < ?5)) \
-         ORDER BY due_at DESC, id DESC LIMIT ?6",
-    )?;
-    let rows = statement
-        .query_map(
-            params![
-                library_id,
-                project_id,
-                include_consumed,
-                after.as_ref().map(|value| value.0.as_str()),
-                after.as_ref().map(|value| value.1),
-                i64::try_from(normalized.first + 1)
-                    .map_err(|_| invalid("Reminder snooze window size is invalid"))?,
-            ],
-            |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, String>(4)?,
-                    row.get::<_, String>(5)?,
-                    row.get::<_, Option<String>>(6)?,
-                ))
-            },
-        )?
-        .collect::<rusqlite::Result<Vec<_>>>()?
-        .into_iter()
-        .map(
-            |(id, project_id, page_id, occurrence, due, created, consumed)| {
-                Ok(ReminderSnooze {
-                    snooze_id: id,
-                    project_id,
-                    page_id,
-                    occurrence_start_ms: parse_timestamp(&occurrence)?,
-                    due_at_ms: parse_timestamp(&due)?,
-                    created_at_ms: parse_timestamp(&created)?,
-                    consumed_at_ms: consumed.as_deref().map(parse_timestamp).transpose()?,
-                })
-            },
+/// Hosts name their claim after this token, so every attempt needs its own. With the same
+/// token, a retry would replay the receipt of the attempt that failed.
+fn work_token(candidate: &Candidate) -> String {
+    let digest = Sha256::digest(
+        format!(
+            "reminders:{}:{}:{}:{}",
+            candidate.page_id, candidate.occurrence_key, candidate.due_at_ms, candidate.attempt
         )
-        .collect::<Result<Vec<_>, StoreError>>()?;
-    let candidates = rows.into_iter().map(|item| WindowCandidate {
-        coordinate: KeysetCoordinate {
-            values: vec![KeysetValue::Text {
-                value: timestamp_to_iso(item.due_at_ms)
-                    .expect("validated reminder snooze timestamp"),
-            }],
-            stable_id: item.snooze_id.to_string(),
-        },
-        item,
-    });
-    assemble(
-        candidates,
-        normalized.first,
-        CollectionWindowAuthority {
-            projection_revision: commit_head,
-        },
-        |coordinate| {
-            cursor::mint(
-                connection,
-                subject,
-                CursorDirection::Forward,
-                coordinate.clone(),
-            )
-        },
-    )
+        .as_bytes(),
+    );
+    format!("reminder-due:{}", hex_digest(&digest))
 }
 
 pub(super) fn apply(
@@ -336,30 +92,28 @@ pub(super) fn apply(
     match intent {
         AutomationIntent::SnoozeReminder {
             page_id,
-            occurrence_start_ms,
+            occurrence_key,
             snooze_minutes,
         } => snooze(
             connection,
             library_id,
-            context,
             page_id,
-            *occurrence_start_ms,
+            occurrence_key,
             *snooze_minutes,
         ),
         AutomationIntent::ClaimDueReminders {
             work_token,
             limit,
             lease_duration_ms,
-        } => {
-            validate_reminder_work_token(connection, library_id, work_token)?;
-            claim_due(
-                connection,
-                library_id,
-                operation_id,
-                *limit,
-                *lease_duration_ms,
-            )
-        }
+        } => claim_due(
+            connection,
+            library_id,
+            context,
+            operation_id,
+            work_token,
+            *limit,
+            *lease_duration_ms,
+        ),
         AutomationIntent::CompleteReminderLease { lease_id } => {
             settle(connection, lease_id, None, None)
         }
@@ -375,67 +129,50 @@ pub(super) fn apply(
 fn snooze(
     connection: &Connection,
     library_id: &str,
-    context: &BoundModuleContext,
     page_id: &str,
-    occurrence_start_ms: i64,
+    occurrence_key: &str,
     snooze_minutes: u32,
 ) -> Result<ReminderMutationEffects, StoreError> {
-    if occurrence_start_ms < 0 || page_id.trim().is_empty() {
-        return Err(invalid("Reminder snooze coordinate is invalid"));
-    }
-    let project_id = context
-        .project_id
-        .as_ref()
-        .map(|value| value.0.as_str())
-        .ok_or_else(|| unauthorized("Reminder snooze requires a bound Project"))?;
-    let active = connection
-        .query_row(
-            "SELECT 1 FROM projects WHERE id = ?1 AND library_id = ?2 AND lifecycle = 'active'",
-            params![project_id, library_id],
-            |_| Ok(()),
-        )
-        .optional()?
-        .is_some();
-    if !active {
-        return Err(unauthorized(
-            "Reminder snooze requires an active bound Project",
+    crate::library::require_page_read_access(connection, library_id, page_id)?;
+    if store::load(connection, page_id)?
+        .and_then(|stored| stored.schedule.find(occurrence_key))
+        .is_none()
+    {
+        return Err(not_found(
+            "This occurrence is no longer on the Page's schedule",
         ));
     }
-    crate::library::require_page_read_access(connection, library_id, page_id)?;
-    if snooze_minutes > MAX_SNOOZE_MINUTES {
+    if !(1..=MAX_SNOOZE_MINUTES).contains(&snooze_minutes) {
         return Err(invalid("Reminder snooze duration exceeds its bound"));
     }
     let (now_ms, committed_at) = core_now(connection)?;
-    let minutes = i64::from(snooze_minutes.max(1));
-    let due_at_ms = now_ms
-        .checked_add(
-            minutes
-                .checked_mul(60_000)
-                .ok_or_else(|| invalid("Reminder snooze duration exceeds the timestamp range"))?,
-        )
-        .ok_or_else(|| invalid("Reminder snooze time exceeds the timestamp range"))?;
-    connection.execute(
-        "INSERT INTO reminder_snoozes( \
-           project_id, library_id, page_id, occurrence_start, due_at, created_at, consumed_at \
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL)",
+    let snooze = connection.query_row(
+        "INSERT INTO reminder_snoozes(library_id, page_id, occurrence_key, due_at_ms, created_at_ms) \
+         VALUES (?1, ?2, ?3, ?4, ?5) \
+         RETURNING id, page_id, occurrence_key, due_at_ms, created_at_ms",
         params![
-            project_id,
             library_id,
             page_id,
-            timestamp_to_iso(occurrence_start_ms)?,
-            timestamp_to_iso(due_at_ms)?,
-            timestamp_to_iso(now_ms)?,
+            occurrence_key,
+            now_ms + i64::from(snooze_minutes) * 60_000,
+            now_ms
         ],
+        |row| {
+            Ok(ReminderSnooze {
+                snooze_id: row.get(0)?,
+                page_id: row.get(1)?,
+                occurrence_key: row.get(2)?,
+                due_at_ms: row.get(3)?,
+                created_at_ms: row.get(4)?,
+            })
+        },
     )?;
-    let snooze_id = connection.last_insert_rowid();
-    let snooze = read_snooze(connection, snooze_id)?
-        .ok_or_else(|| corrupt("Created reminder snooze is unavailable"))?;
     Ok(ReminderMutationEffects {
         operation_kind: "snooze_reminder",
         leases: Vec::new(),
-        snoozes: vec![snooze],
         lease_ids: Vec::new(),
-        snooze_ids: vec![snooze_id],
+        snooze_ids: vec![snooze.snooze_id],
+        snoozes: vec![snooze],
         committed_at,
     })
 }
@@ -443,7 +180,9 @@ fn snooze(
 fn claim_due(
     connection: &Connection,
     library_id: &str,
+    context: &BoundModuleContext,
     operation_id: &str,
+    token: &str,
     limit: u32,
     lease_duration_ms: u64,
 ) -> Result<ReminderMutationEffects, StoreError> {
@@ -454,246 +193,232 @@ fn claim_due(
         return Err(invalid("Reminder lease duration is invalid"));
     }
     let (now_ms, committed_at) = core_now(connection)?;
+    let work = collect(connection, library_id, context, now_ms)?;
+    if work.due.first().map(work_token).as_deref() != Some(token) {
+        return Err(StoreError::new(
+            StoreErrorCode::Conflict,
+            "Reminder due-work token is stale; plan due work again",
+            true,
+        ));
+    }
     let expires_at_ms = now_ms
-        .checked_add(
-            i64::try_from(lease_duration_ms)
-                .map_err(|_| invalid("Reminder lease duration exceeds the timestamp range"))?,
-        )
-        .ok_or_else(|| invalid("Reminder lease expiry exceeds the timestamp range"))?;
-    let expired_ids = expire_claims(connection, now_ms)?;
-    let mut candidates = collect_regular_candidates(connection, library_id, now_ms)?;
-    let consumed_snooze_ids =
-        collect_snooze_candidates(connection, library_id, now_ms, &mut candidates, true)?;
-    let mut candidates = candidates.into_values().collect::<Vec<_>>();
-    candidates.sort_by(|left, right| {
-        left.due_at_ms
-            .cmp(&right.due_at_ms)
-            .then_with(|| left.page_id.cmp(&right.page_id))
-            .then_with(|| left.occurrence_start_ms.cmp(&right.occurrence_start_ms))
-            .then_with(|| {
-                left.reminder_offset_minutes
-                    .cmp(&right.reminder_offset_minutes)
-            })
-    });
-
+        + i64::try_from(lease_duration_ms)
+            .map_err(|_| invalid("Reminder lease duration exceeds the timestamp range"))?;
+    let mut lease_ids = expire_claims(connection, now_ms)?;
     let mut leases = Vec::new();
-    let mut affected_ids = expired_ids;
-    for candidate in candidates {
-        if leases.len() >= limit as usize {
-            break;
-        }
-        if coordinate_is_blocked(connection, library_id, &candidate, now_ms)? {
-            continue;
-        }
-        let attempt: i64 = connection.query_row(
-            "SELECT COALESCE(max(attempt), 0) + 1 FROM core_reminder_leases \
-             WHERE library_id = ?1 AND page_id = ?2 AND occurrence_start_ms = ?3 \
-               AND reminder_offset_minutes = ?4",
-            params![
-                library_id,
-                candidate.page_id,
-                candidate.occurrence_start_ms,
-                candidate.reminder_offset_minutes,
-            ],
-            |row| row.get(0),
-        )?;
-        let attempt = u32::try_from(attempt)
-            .map_err(|_| corrupt("Reminder lease attempt exceeds its bound"))?;
-        let lease_id = lease_id(operation_id, &candidate, attempt);
+    for candidate in work.due.iter().take(limit as usize) {
+        let lease_id = lease_id(operation_id, candidate);
         connection.execute(
-            "INSERT INTO core_reminder_leases( \
-               lease_id, project_id, receipt_project_id, library_id, page_id, occurrence_start_ms, \
-               reminder_offset_minutes, due_at_ms, title, snooze_id, attempt, status, \
-               claimed_at_ms, expires_at_ms, settled_at_ms, retry_at_ms, reason_code \
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 'claimed', \
-               ?12, ?13, NULL, NULL, NULL)",
+            "INSERT INTO core_reminder_leases(lease_id, library_id, page_id, occurrence_key, \
+               start_local, length, due_at_ms, title, attempt, status, claimed_at_ms, expires_at_ms) \
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, substr(model.title, 1, 4096), ?8, 'claimed', ?9, ?10 \
+             FROM page_read_model model WHERE model.page_block_id = ?3",
             params![
                 lease_id,
-                candidate.project_id,
-                candidate.receipt_project_id,
                 library_id,
                 candidate.page_id,
-                candidate.occurrence_start_ms,
-                candidate.reminder_offset_minutes,
+                candidate.occurrence_key,
+                candidate.slot.start,
+                candidate.slot.length,
                 candidate.due_at_ms,
-                candidate.title,
-                candidate.snooze_id,
-                attempt,
+                candidate.attempt,
                 now_ms,
                 expires_at_ms,
             ],
         )?;
-        let lease = read_lease(connection, &lease_id)?
-            .ok_or_else(|| corrupt("Claimed reminder lease is unavailable"))?;
-        affected_ids.push(lease_id);
-        leases.push(lease);
+        leases.push(
+            read_lease(connection, &lease_id)?
+                .ok_or_else(|| corrupt("Claimed reminder lease is unavailable"))?,
+        );
+        lease_ids.push(lease_id);
     }
-    affected_ids.sort();
-    affected_ids.dedup();
-    let consumed_snoozes = consumed_snooze_ids
-        .iter()
-        .map(|snooze_id| {
-            read_snooze(connection, *snooze_id)?
-                .ok_or_else(|| corrupt("Consumed reminder snooze is unavailable"))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    lease_ids.sort();
+    lease_ids.dedup();
     Ok(ReminderMutationEffects {
         operation_kind: "claim_due_reminders",
         leases,
-        snoozes: consumed_snoozes,
-        lease_ids: affected_ids,
-        snooze_ids: consumed_snooze_ids,
+        snoozes: Vec::new(),
+        lease_ids,
+        snooze_ids: Vec::new(),
         committed_at,
     })
 }
 
-fn collect_regular_candidates(
+/// Every reminder of the requesting Member that is due or comes next.
+fn collect(
     connection: &Connection,
     library_id: &str,
+    context: &BoundModuleContext,
     now_ms: i64,
-) -> Result<ReminderCandidates, StoreError> {
-    let window_start = now_ms
-        .checked_sub(CATCH_UP_WINDOW_MS)
-        .ok_or_else(|| corrupt("Reminder catch-up window exceeds the timestamp range"))?;
-    let window_end = now_ms
-        .checked_add(LOOK_AHEAD_WINDOW_MS)
-        .ok_or_else(|| corrupt("Reminder look-ahead window exceeds the timestamp range"))?;
-    let projects = {
-        let mut statement = connection.prepare(
-            "SELECT id FROM projects WHERE library_id = ?1 AND lifecycle = 'active' ORDER BY id",
-        )?;
-        statement
-            .query_map([library_id], |row| row.get::<_, String>(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?
-    };
-    let mut global = BTreeMap::new();
-    for project_id in projects {
-        let occurrences = super::occurrence::read_occurrences_for_reminders(
-            connection,
-            library_id,
-            &project_id,
-            window_start,
-            window_end,
-        )?;
-        let mut by_occurrence = BTreeMap::<(String, i64), ReminderCandidate>::new();
-        for occurrence in occurrences {
-            let receipt_project_id = project_id.clone();
-            for reminder in &occurrence.reminders {
-                let due_at_ms = occurrence
-                    .occurrence_start_ms
-                    .checked_sub(i64::from(reminder.offset_minutes) * 60_000)
-                    .ok_or_else(|| corrupt("Reminder due time exceeds the timestamp range"))?;
-                if due_at_ms > now_ms || due_at_ms < window_start {
-                    continue;
-                }
-                if receipt_exists(
-                    connection,
-                    library_id,
-                    &occurrence.page_id,
-                    occurrence.occurrence_start_ms,
-                    reminder.offset_minutes,
-                )? {
-                    continue;
-                }
-                let candidate = ReminderCandidate {
-                    project_id: project_id.clone(),
-                    receipt_project_id: receipt_project_id.clone(),
-                    page_id: occurrence.page_id.clone(),
-                    occurrence_start_ms: occurrence.occurrence_start_ms,
-                    reminder_offset_minutes: reminder.offset_minutes,
-                    due_at_ms,
-                    title: occurrence.title.clone(),
-                    snooze_id: None,
-                };
-                let key = (occurrence.page_id.clone(), occurrence.occurrence_start_ms);
-                let current = by_occurrence.get(&key);
-                if current.is_none_or(|current| candidate.due_at_ms > current.due_at_ms) {
-                    by_occurrence.insert(key, candidate);
-                }
-            }
-        }
-        for candidate in by_occurrence.into_values() {
-            let coordinate = candidate.coordinate();
-            global.entry(coordinate).or_insert(candidate);
-        }
-    }
-    Ok(global)
-}
-
-fn collect_snooze_candidates(
-    connection: &Connection,
-    library_id: &str,
-    now_ms: i64,
-    candidates: &mut ReminderCandidates,
-    consume_receipted: bool,
-) -> Result<Vec<i64>, StoreError> {
-    let now_iso = timestamp_to_iso(now_ms)?;
-    let rows = {
-        let mut statement = connection.prepare(
-            "SELECT snooze.id, snooze.project_id, snooze.page_id, \
-               snooze.occurrence_start, snooze.due_at \
-             FROM reminder_snoozes snooze \
-             JOIN projects project ON project.id = snooze.project_id \
-               AND project.library_id = ?1 AND project.lifecycle = 'active' \
-             WHERE snooze.library_id = ?1 AND snooze.consumed_at IS NULL \
-               AND snooze.due_at <= ?2 \
-             ORDER BY snooze.due_at, snooze.id",
-        )?;
-        statement
-            .query_map(params![library_id, now_iso], |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, String>(4)?,
-                ))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?
-    };
-    let mut consumed_ids = Vec::new();
-    for (snooze_id, project_id, page_id, occurrence, due) in rows {
-        match crate::library::require_page_read_access(connection, library_id, &page_id) {
-            Ok(()) => {}
-            Err(error)
-                if matches!(
-                    error.code,
-                    StoreErrorCode::NotFound | StoreErrorCode::Unauthorized
-                ) =>
-            {
-                continue;
-            }
-            Err(error) => return Err(error),
-        }
-        let occurrence_start_ms = parse_timestamp(&occurrence)?;
-        let due_at_ms = parse_timestamp(&due)?;
-        let title = super::occurrence::read_current_page_title(connection, &page_id)?;
-        let receipt_project_id = project_id.clone();
-        if receipt_exists(connection, library_id, &page_id, occurrence_start_ms, -1)? {
-            if consume_receipted {
-                connection.execute(
-                    "UPDATE reminder_snoozes SET consumed_at = ?1 WHERE id = ?2",
-                    params![now_iso, snooze_id],
-                )?;
-                consumed_ids.push(snooze_id);
-            }
+) -> Result<DueWork, StoreError> {
+    let machine = time::machine_zone();
+    let now = chrono::DateTime::from_timestamp_millis(now_ms)
+        .ok_or_else(|| corrupt("The Core clock is outside the calendar"))?;
+    let member = crate::infrastructure::actors::requesting_member(connection, context)?;
+    let snoozes = pending_snoozes(connection, library_id)?;
+    let mut work = DueWork::default();
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT schedule.page_id, \
+           schedule.reminders_json <> '[]' \
+             OR EXISTS(SELECT 1 FROM reminder_snoozes snooze \
+               WHERE snooze.page_id = schedule.page_id AND snooze.consumed_at_ms IS NULL), \
+           {closed}, \
+           (SELECT work.value_json FROM block_properties work \
+             WHERE work.block_id = schedule.page_id AND work.property_key = 'work') \
+         FROM page_schedules schedule \
+         JOIN blocks block ON block.id = schedule.page_id AND block.lifecycle = 'active' \
+         WHERE schedule.library_id = ?1 \
+           AND (schedule.last_day IS NULL OR schedule.last_day >= ?2) \
+         ORDER BY schedule.page_id",
+        closed = store::closed_sql("schedule.page_id"),
+    ))?;
+    let since = time::format_day(time::add_days(now.date_naive(), -3));
+    let rows = statement
+        .query_map(params![library_id, since], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, bool>(1)?,
+                row.get::<_, bool>(2)?,
+                row.get::<_, Option<String>>(3)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for (page_id, reminds, closed, page_work) in rows {
+        if !reminds || closed || !belongs_to(page_work.as_deref(), &member)? {
             continue;
         }
-        let candidate = ReminderCandidate {
-            project_id,
-            receipt_project_id,
-            page_id,
-            occurrence_start_ms,
-            reminder_offset_minutes: -1,
-            due_at_ms,
-            title,
-            snooze_id: Some(snooze_id),
+        let Some(stored) = store::load(connection, &page_id)? else {
+            continue;
         };
-        candidates
-            .entry(candidate.coordinate())
-            .or_insert(candidate);
+        let schedule = &stored.schedule;
+        let clock = schedule.clock(machine);
+        let today = time::local(clock, now).date();
+        let ahead = i64::from(schedule.reminders.last().copied().unwrap_or(0)) / (24 * 60) + 2;
+        for item in schedule.between(
+            time::add_days(today, -2),
+            time::add_days(today, ahead),
+            false,
+        ) {
+            if item.done {
+                continue;
+            }
+            let key = (page_id.clone(), item.key.clone());
+            let delivered = delivered_at(connection, &page_id, &item.key)?;
+            let mut due = None::<i64>;
+            let times = schedule
+                .reminders
+                .iter()
+                .map(|minutes| {
+                    Schedule::reminder_due(item.slot, *minutes, clock).timestamp_millis()
+                })
+                .chain(snoozes.get(&key).into_iter().flatten().copied());
+            for at in times {
+                if delivered.is_some_and(|delivered| at <= delivered) {
+                    continue;
+                }
+                if at > now_ms {
+                    work.next_at_ms = Some(work.next_at_ms.map_or(at, |next| next.min(at)));
+                } else if at >= now_ms - CATCH_UP_MS {
+                    due = Some(due.map_or(at, |due| due.max(at)));
+                }
+            }
+            if let Some(due_at_ms) = due
+                && let Some(attempt) = next_attempt(connection, &page_id, &item.key, now_ms)?
+            {
+                work.due.push(Candidate {
+                    page_id: page_id.clone(),
+                    occurrence_key: item.key,
+                    slot: item.slot.between(clock, machine).contract(),
+                    due_at_ms,
+                    attempt,
+                });
+            }
+        }
     }
-    Ok(consumed_ids)
+    work.due.sort_by(|a, b| {
+        (a.due_at_ms, &a.page_id, &a.occurrence_key).cmp(&(
+            b.due_at_ms,
+            &b.page_id,
+            &b.occurrence_key,
+        ))
+    });
+    Ok(work)
+}
+
+/// A schedule reminds whoever does the work: the assigned Member, or the owner of work that
+/// is unassigned or handed to an Agent.
+fn belongs_to(page_work: Option<&str>, member: &str) -> Result<bool, StoreError> {
+    let Some(value) = page_work
+        .map(serde_json::from_str::<serde_json::Value>)
+        .transpose()
+        .map_err(|_| corrupt("Stored Page work is invalid"))?
+        .filter(|value| !value.is_null())
+    else {
+        return Ok(true);
+    };
+    let work = crate::library::parse_page_work(&value)?;
+    Ok(match work.assignee {
+        Some(PageAssignee::Member { member_id }) => member_id == member,
+        _ => work.owner == member,
+    })
+}
+
+fn pending_snoozes(
+    connection: &Connection,
+    library_id: &str,
+) -> Result<BTreeMap<(String, String), Vec<i64>>, StoreError> {
+    let mut snoozes = BTreeMap::<_, Vec<i64>>::new();
+    let mut statement = connection.prepare_cached(
+        "SELECT page_id, occurrence_key, due_at_ms FROM reminder_snoozes \
+         WHERE library_id = ?1 AND consumed_at_ms IS NULL",
+    )?;
+    for row in statement.query_map([library_id], |row| {
+        Ok(((row.get(0)?, row.get(1)?), row.get(2)?))
+    })? {
+        let (key, due) = row?;
+        snoozes.entry(key).or_default().push(due);
+    }
+    Ok(snoozes)
+}
+
+fn delivered_at(
+    connection: &Connection,
+    page_id: &str,
+    occurrence_key: &str,
+) -> Result<Option<i64>, StoreError> {
+    Ok(connection
+        .prepare_cached(
+            "SELECT delivered_at_ms FROM reminder_receipts \
+             WHERE page_id = ?1 AND occurrence_key = ?2",
+        )?
+        .query_row(params![page_id, occurrence_key], |row| row.get(0))
+        .optional()?)
+}
+
+/// The attempt that may start now, or nothing while an earlier one is claimed or waits to
+/// be retried.
+fn next_attempt(
+    connection: &Connection,
+    page_id: &str,
+    occurrence_key: &str,
+    now_ms: i64,
+) -> Result<Option<u32>, StoreError> {
+    let last = connection
+        .prepare_cached(
+            "SELECT attempt, CASE status WHEN 'claimed' THEN expires_at_ms > ?3 \
+               WHEN 'failed' THEN COALESCE(retry_at_ms, 0) > ?3 ELSE 0 END \
+             FROM core_reminder_leases WHERE page_id = ?1 AND occurrence_key = ?2 \
+             ORDER BY attempt DESC LIMIT 1",
+        )?
+        .query_row(params![page_id, occurrence_key, now_ms], |row| {
+            Ok((row.get::<_, u32>(0)?, row.get::<_, bool>(1)?))
+        })
+        .optional()?;
+    Ok(match last {
+        None => Some(1),
+        Some((_, true)) => None,
+        Some((attempt, false)) => Some(attempt.saturating_add(1)),
+    })
 }
 
 fn settle(
@@ -704,11 +429,6 @@ fn settle(
 ) -> Result<ReminderMutationEffects, StoreError> {
     let lease = read_lease(connection, lease_id)?
         .ok_or_else(|| not_found("Reminder lease is unavailable"))?;
-    let library_id = connection.query_row(
-        "SELECT library_id FROM core_reminder_leases WHERE lease_id = ?1",
-        [lease_id],
-        |row| row.get::<_, String>(0),
-    )?;
     if lease.status != ReminderLeaseStatus::Claimed {
         return Err(conflict("Reminder lease is already settled"));
     }
@@ -725,59 +445,38 @@ fn settle(
     if lease.expires_at_ms <= now_ms {
         return Err(conflict("Reminder lease expired before settlement"));
     }
-    let consumed_snooze_ids = if !failed && lease.reminder_offset_minutes == -1 {
-        let occurrence_start = timestamp_to_iso(lease.occurrence_start_ms)?;
-        let now = timestamp_to_iso(now_ms)?;
-        let mut statement = connection.prepare(
-            "SELECT id FROM reminder_snoozes \
-             WHERE page_id = ?1 AND occurrence_start = ?2 AND consumed_at IS NULL \
-               AND due_at <= ?3 ORDER BY id",
-        )?;
-        statement
-            .query_map(params![lease.page_id, occurrence_start, now], |row| {
-                row.get::<_, i64>(0)
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?
-    } else {
-        Vec::new()
-    };
-    let retry_at_ms = failed
-        .then(|| {
+    let retry_at_ms = if failed {
+        Some(
             now_ms
-                .checked_add(
-                    i64::try_from(delay)
-                        .map_err(|_| invalid("Reminder retry delay exceeds the timestamp range"))?,
-                )
-                .ok_or_else(|| invalid("Reminder retry time exceeds the timestamp range"))
-        })
-        .transpose()?;
-    if !failed {
+                + i64::try_from(delay)
+                    .map_err(|_| invalid("Reminder retry delay exceeds the timestamp range"))?,
+        )
+    } else {
         connection.execute(
-            "INSERT OR IGNORE INTO reminder_receipts( \
-               project_id, library_id, page_id, occurrence_start, reminder_offset_minutes, delivered_at \
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![
-                lease.receipt_project_id,
-                library_id,
-                lease.page_id,
-                timestamp_to_iso(lease.occurrence_start_ms)?,
-                lease.reminder_offset_minutes,
-                timestamp_to_iso(now_ms)?,
-            ],
+            "INSERT INTO reminder_receipts(page_id, library_id, occurrence_key, delivered_at_ms) \
+             SELECT page_id, library_id, occurrence_key, ?2 FROM core_reminder_leases \
+             WHERE lease_id = ?1 \
+             ON CONFLICT(page_id, occurrence_key) DO UPDATE \
+               SET delivered_at_ms = excluded.delivered_at_ms",
+            params![lease_id, now_ms],
         )?;
-        if lease.reminder_offset_minutes == -1 {
-            connection.execute(
-                "UPDATE reminder_snoozes SET consumed_at = ?1 \
-                 WHERE page_id = ?2 AND occurrence_start = ?3 AND consumed_at IS NULL \
-                   AND due_at <= ?1",
-                params![
-                    timestamp_to_iso(now_ms)?,
-                    lease.page_id,
-                    timestamp_to_iso(lease.occurrence_start_ms)?,
-                ],
-            )?;
-        }
-    }
+        None
+    };
+    let snooze_ids = if failed {
+        Vec::new()
+    } else {
+        connection
+            .prepare_cached(
+                "UPDATE reminder_snoozes SET consumed_at_ms = ?3 \
+                 WHERE page_id = ?1 AND occurrence_key = ?2 AND consumed_at_ms IS NULL \
+                   AND due_at_ms <= ?3 RETURNING id",
+            )?
+            .query_map(
+                params![lease.page_id, lease.occurrence_key, now_ms],
+                |row| row.get(0),
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+    };
     connection.execute(
         "UPDATE core_reminder_leases SET status = ?1, settled_at_ms = ?2, \
            retry_at_ms = ?3, reason_code = ?4 WHERE lease_id = ?5 AND status = 'claimed'",
@@ -791,13 +490,6 @@ fn settle(
     )?;
     let stored = read_lease(connection, lease_id)?
         .ok_or_else(|| corrupt("Settled reminder lease is unavailable"))?;
-    let snoozes = consumed_snooze_ids
-        .iter()
-        .map(|snooze_id| {
-            read_snooze(connection, *snooze_id)?
-                .ok_or_else(|| corrupt("Consumed reminder snooze is unavailable"))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
     Ok(ReminderMutationEffects {
         operation_kind: if failed {
             "fail_reminder_lease"
@@ -805,127 +497,22 @@ fn settle(
             "complete_reminder_lease"
         },
         leases: vec![stored],
-        snoozes,
+        snoozes: Vec::new(),
         lease_ids: vec![lease_id.to_owned()],
-        snooze_ids: consumed_snooze_ids,
+        snooze_ids,
         committed_at,
     })
 }
 
 fn expire_claims(connection: &Connection, now_ms: i64) -> Result<Vec<String>, StoreError> {
-    let ids = {
-        let mut statement = connection.prepare(
-            "SELECT lease_id FROM core_reminder_leases \
-             WHERE status = 'claimed' AND expires_at_ms <= ?1 ORDER BY lease_id",
-        )?;
-        statement
-            .query_map([now_ms], |row| row.get::<_, String>(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?
-    };
-    connection.execute(
-        "UPDATE core_reminder_leases SET status = 'failed', settled_at_ms = ?1, \
-           retry_at_ms = ?1, reason_code = 'lease_expired' \
-         WHERE status = 'claimed' AND expires_at_ms <= ?1",
-        [now_ms],
-    )?;
-    Ok(ids)
-}
-
-fn coordinate_is_blocked(
-    connection: &Connection,
-    library_id: &str,
-    candidate: &ReminderCandidate,
-    now_ms: i64,
-) -> Result<bool, StoreError> {
-    let row = connection
-        .query_row(
-            "SELECT status, retry_at_ms, expires_at_ms FROM core_reminder_leases \
-             WHERE library_id = ?1 AND page_id = ?2 AND occurrence_start_ms = ?3 \
-               AND reminder_offset_minutes = ?4 \
-             ORDER BY attempt DESC LIMIT 1",
-            params![
-                library_id,
-                candidate.page_id,
-                candidate.occurrence_start_ms,
-                candidate.reminder_offset_minutes,
-            ],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, Option<i64>>(1)?,
-                    row.get::<_, i64>(2)?,
-                ))
-            },
-        )
-        .optional()?;
-    Ok(match row {
-        None => false,
-        Some((status, _, expires_at_ms)) if status == "claimed" => expires_at_ms > now_ms,
-        Some((status, _, _)) if status == "completed" => true,
-        Some((_, Some(retry_at_ms), _)) => retry_at_ms > now_ms,
-        Some((_, None, _)) => false,
-    })
-}
-
-fn receipt_exists(
-    connection: &Connection,
-    library_id: &str,
-    page_id: &str,
-    occurrence_start_ms: i64,
-    offset_minutes: i32,
-) -> Result<bool, StoreError> {
     Ok(connection
-        .query_row(
-            "SELECT 1 FROM reminder_receipts WHERE library_id = ?1 AND page_id = ?2 \
-               AND occurrence_start = ?3 AND reminder_offset_minutes = ?4",
-            params![
-                library_id,
-                page_id,
-                timestamp_to_iso(occurrence_start_ms)?,
-                offset_minutes,
-            ],
-            |_| Ok(()),
-        )
-        .optional()?
-        .is_some())
-}
-
-fn read_snooze(
-    connection: &Connection,
-    snooze_id: i64,
-) -> Result<Option<ReminderSnooze>, StoreError> {
-    connection
-        .query_row(
-            "SELECT id, project_id, page_id, occurrence_start, due_at, created_at, consumed_at \
-             FROM reminder_snoozes WHERE id = ?1",
-            [snooze_id],
-            |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, String>(4)?,
-                    row.get::<_, String>(5)?,
-                    row.get::<_, Option<String>>(6)?,
-                ))
-            },
-        )
-        .optional()?
-        .map(
-            |(id, project_id, page_id, occurrence, due, created, consumed)| {
-                Ok(ReminderSnooze {
-                    snooze_id: id,
-                    project_id,
-                    page_id,
-                    occurrence_start_ms: parse_timestamp(&occurrence)?,
-                    due_at_ms: parse_timestamp(&due)?,
-                    created_at_ms: parse_timestamp(&created)?,
-                    consumed_at_ms: consumed.as_deref().map(parse_timestamp).transpose()?,
-                })
-            },
-        )
-        .transpose()
+        .prepare_cached(
+            "UPDATE core_reminder_leases SET status = 'failed', settled_at_ms = ?1, \
+               retry_at_ms = ?1, reason_code = 'lease_expired' \
+             WHERE status = 'claimed' AND expires_at_ms <= ?1 RETURNING lease_id",
+        )?
+        .query_map([now_ms], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
 fn read_lease(
@@ -934,76 +521,46 @@ fn read_lease(
 ) -> Result<Option<ReminderLease>, StoreError> {
     connection
         .query_row(
-            "SELECT lease_id, project_id, receipt_project_id, page_id, occurrence_start_ms, \
-               reminder_offset_minutes, due_at_ms, title, snooze_id, attempt, status, \
-               claimed_at_ms, expires_at_ms, settled_at_ms, retry_at_ms, reason_code \
+            "SELECT lease_id, page_id, occurrence_key, start_local, length, due_at_ms, title, \
+               attempt, status, claimed_at_ms, expires_at_ms, settled_at_ms, retry_at_ms, \
+               reason_code \
              FROM core_reminder_leases WHERE lease_id = ?1",
             [lease_id],
-            lease_from_row,
+            |row| {
+                Ok((
+                    row.get::<_, String>(8)?,
+                    ReminderLease {
+                        lease_id: row.get(0)?,
+                        page_id: row.get(1)?,
+                        occurrence_key: row.get(2)?,
+                        slot: nodex_core_contracts::schedule::ScheduleSlot {
+                            start: row.get(3)?,
+                            length: row.get(4)?,
+                        },
+                        due_at_ms: row.get(5)?,
+                        title: row.get(6)?,
+                        attempt: row.get(7)?,
+                        status: ReminderLeaseStatus::Claimed,
+                        claimed_at_ms: row.get(9)?,
+                        expires_at_ms: row.get(10)?,
+                        settled_at_ms: row.get(11)?,
+                        retry_at_ms: row.get(12)?,
+                        reason_code: row.get(13)?,
+                    },
+                ))
+            },
         )
         .optional()?
-        .map(validate_lease)
+        .map(|(status, mut lease)| {
+            lease.status = match status.as_str() {
+                "claimed" => ReminderLeaseStatus::Claimed,
+                "completed" => ReminderLeaseStatus::Completed,
+                "failed" => ReminderLeaseStatus::Failed,
+                _ => return Err(corrupt("Reminder lease status is invalid")),
+            };
+            Ok(lease)
+        })
         .transpose()
-}
-
-fn lease_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ReminderLease> {
-    let attempt = u32::try_from(row.get::<_, i64>(9)?).map_err(|_| {
-        rusqlite::Error::FromSqlConversionFailure(
-            9,
-            rusqlite::types::Type::Integer,
-            "Reminder lease attempt is invalid".into(),
-        )
-    })?;
-    Ok(ReminderLease {
-        lease_id: row.get(0)?,
-        project_id: row.get(1)?,
-        receipt_project_id: row.get(2)?,
-        page_id: row.get(3)?,
-        occurrence_start_ms: row.get(4)?,
-        reminder_offset_minutes: row.get(5)?,
-        due_at_ms: row.get(6)?,
-        title: row.get(7)?,
-        snooze_id: row.get(8)?,
-        attempt,
-        status: parse_status(&row.get::<_, String>(10)?).map_err(|message| {
-            rusqlite::Error::FromSqlConversionFailure(
-                10,
-                rusqlite::types::Type::Text,
-                message.into(),
-            )
-        })?,
-        claimed_at_ms: row.get(11)?,
-        expires_at_ms: row.get(12)?,
-        settled_at_ms: row.get(13)?,
-        retry_at_ms: row.get(14)?,
-        reason_code: row.get(15)?,
-    })
-}
-
-fn validate_lease(lease: ReminderLease) -> Result<ReminderLease, StoreError> {
-    if lease.lease_id.is_empty()
-        || lease.project_id.is_empty()
-        || lease.receipt_project_id.is_empty()
-        || lease.page_id.is_empty()
-        || lease.occurrence_start_ms < 0
-        || lease.due_at_ms < 0
-        || lease.attempt == 0
-        || lease.claimed_at_ms < 0
-        || lease.expires_at_ms <= lease.claimed_at_ms
-    {
-        return Err(corrupt("Stored reminder lease is invalid"));
-    }
-    Ok(lease)
-}
-
-fn parse_status(value: &str) -> Result<ReminderLeaseStatus, String> {
-    match value {
-        "claimed" => Ok(ReminderLeaseStatus::Claimed),
-        "completed" => Ok(ReminderLeaseStatus::Completed),
-        "failed" => Ok(ReminderLeaseStatus::Failed),
-        "cancelled" => Ok(ReminderLeaseStatus::Cancelled),
-        _ => Err("Reminder lease status is invalid".to_owned()),
-    }
 }
 
 fn core_now(connection: &Connection) -> Result<(i64, String), StoreError> {
@@ -1017,24 +574,11 @@ fn core_now(connection: &Connection) -> Result<(i64, String), StoreError> {
         .map_err(Into::into)
 }
 
-fn timestamp_to_iso(timestamp_ms: i64) -> Result<String, StoreError> {
-    super::occurrence::timestamp_to_iso(timestamp_ms)
-}
-
-fn parse_timestamp(value: &str) -> Result<i64, StoreError> {
-    chrono::DateTime::parse_from_rfc3339(value)
-        .map(|value| value.timestamp_millis())
-        .map_err(|_| corrupt("Reminder timestamp is invalid"))
-}
-
-fn lease_id(operation_id: &str, candidate: &ReminderCandidate, attempt: u32) -> String {
+fn lease_id(operation_id: &str, candidate: &Candidate) -> String {
     let digest = Sha256::digest(
         format!(
-            "{operation_id}:{}:{}:{}:{}:{attempt}",
-            candidate.receipt_project_id,
-            candidate.page_id,
-            candidate.occurrence_start_ms,
-            candidate.reminder_offset_minutes,
+            "{operation_id}:{}:{}:{}",
+            candidate.page_id, candidate.occurrence_key, candidate.attempt,
         )
         .as_bytes(),
     );
@@ -1061,10 +605,6 @@ fn normalize_reason_code(value: &str) -> Result<String, StoreError> {
 
 fn invalid(message: &str) -> StoreError {
     StoreError::new(StoreErrorCode::InvalidInput, message, false)
-}
-
-fn unauthorized(message: &str) -> StoreError {
-    StoreError::new(StoreErrorCode::Unauthorized, message, false)
 }
 
 fn not_found(message: &str) -> StoreError {

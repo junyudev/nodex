@@ -21,6 +21,7 @@ const config: DatabaseViewConfigV6 = {
   },
   presentation: {
     conditionalColors: [],
+    calendar: { placeBy: "schedule" },
     group: null,
     subgroup: null,
     groupDirection: "asc",

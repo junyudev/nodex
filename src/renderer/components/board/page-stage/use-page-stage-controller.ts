@@ -11,11 +11,6 @@ import {
 import type { PageInput } from "@/lib/types";
 import type { PageStagePageModel, PageStageCorePage } from "@/lib/page-stage-page";
 import {
-  hasPageStageScheduleCapability,
-  pageStageSemanticValues,
-} from "@/lib/page-stage-properties";
-import { useScheduleState, type PageScheduleSource } from "@/lib/use-schedule-state";
-import {
   projectIdFromContentRoutingContext,
   type ContentRoutingContext,
 } from "../../../../shared/content-routing-context";
@@ -46,9 +41,6 @@ interface UsePageStageControllerResult {
   relatedChatCandidates: NonNullable<PageStageProps["relatedChatCandidates"]>;
   hasRelatedChatsRow: boolean;
   currentSessionId: string | null;
-  schedule: ReturnType<typeof useScheduleState>;
-  schedulePage: PageScheduleSource | null;
-  canCompleteOccurrence: boolean;
   onCreateRelatedChat?: () => Promise<void> | void;
   onLinkRelatedChat?: (sessionId: string) => Promise<void>;
   onOpenPage?: PageStageProps["onOpenPage"];
@@ -169,8 +161,6 @@ export function usePageStageController(
     contentRoutingContext,
     onUpdate,
     onDelete,
-    onCompleteOccurrence,
-    onSkipOccurrence,
     relatedChats = [],
     relatedChatsLoading = false,
     relatedChatsError = null,
@@ -191,14 +181,6 @@ export function usePageStageController(
       ? projectIdFromContentRoutingContext(contentRoutingContext)
       : props.executionProjectId;
   const page = pageModel?.page ?? null;
-  const databaseSemantic =
-    pageModel?.databaseContext.kind === "member"
-      ? pageModel.databaseContext.semanticProperties
-      : null;
-  const databaseProperties = databaseSemantic ? pageStageSemanticValues(databaseSemantic) : null;
-  const scheduleCapability = databaseSemantic
-    ? hasPageStageScheduleCapability(databaseSemantic)
-    : false;
   const persistDocument = dependencies.persistDocument;
   const persistViewport = dependencies.persistViewport;
 
@@ -268,17 +250,6 @@ export function usePageStageController(
       .finally(endSaving);
   };
 
-  const schedulePage =
-    page && databaseProperties && scheduleCapability ? { ...page, ...databaseProperties } : null;
-  const schedule = useScheduleState({
-    page: schedulePage,
-    saveProperty,
-    onCompleteOccurrence: scheduleCapability ? onCompleteOccurrence : undefined,
-    onSkipOccurrence: scheduleCapability ? onSkipOccurrence : undefined,
-  });
-  const applyRecurrenceState = schedule.applyRecurrenceState;
-  const applyScheduleState = schedule.applyScheduleState;
-
   const metadataSourceVersion = readPageStageMetadataSourceVersion(pageModel);
   if (
     !arePageStageMetadataSourceVersionsEqual(appliedMetadataSourceVersion, metadataSourceVersion)
@@ -286,10 +257,6 @@ export function usePageStageController(
     setAppliedMetadataSourceVersion(metadataSourceVersion);
     if (page) {
       setTitle(page.title);
-      if (schedulePage) {
-        applyScheduleState(schedulePage);
-        applyRecurrenceState(schedulePage);
-      }
     }
   }
 
@@ -420,9 +387,6 @@ export function usePageStageController(
     relatedChatCandidates,
     hasRelatedChatsRow,
     currentSessionId: sessionId,
-    schedule,
-    schedulePage,
-    canCompleteOccurrence: databaseSemantic?.status != null,
     onCreateRelatedChat,
     onLinkRelatedChat,
     onOpenPage: props.onOpenPage,

@@ -626,8 +626,7 @@ fn page_evidence(
         data_source_id: terminal_data_source,
         schedule_revision: connection
             .query_row(
-                "SELECT source_metadata_revision FROM scheduled_page_index \
-                 WHERE page_block_id = ?1 AND lifecycle = 'active'",
+                "SELECT revision FROM page_schedules WHERE page_id = ?1",
                 [page_id],
                 |row| row.get::<_, i64>(0),
             )

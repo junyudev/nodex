@@ -26,6 +26,21 @@ pub(crate) fn validate_execution(
     )
 }
 
+/// The context of the Agent turn a Host carries a command for.
+pub(super) fn acting_turn(
+    connection: &Connection,
+    context: &BoundModuleContext,
+    provenance: &AgentTurnProvenance,
+) -> Result<BoundModuleContext, StoreError> {
+    validate_transport_context(context, provenance)?;
+    crate::workspace::validate_persisted_turn_authority(
+        connection,
+        &context.library_id.0,
+        provenance,
+    )?;
+    crate::infrastructure::actors::verified_turn(connection, context, provenance)
+}
+
 pub(super) fn validate_transport_context(
     context: &BoundModuleContext,
     provenance: &AgentTurnProvenance,

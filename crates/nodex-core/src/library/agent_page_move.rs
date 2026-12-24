@@ -461,6 +461,7 @@ fn apply_and_seal_move(
         context,
         operation_id,
         MutationEffects {
+            page_schedules: Vec::new(),
             page_file_entries: Vec::new(),
             file_revisions: BTreeMap::new(),
             file_mutation: Default::default(),

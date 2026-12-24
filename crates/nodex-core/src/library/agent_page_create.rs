@@ -428,6 +428,7 @@ pub(super) fn execute_create_pages(
                         &agent_context,
                         &operation_id,
                         MutationEffects {
+                            page_schedules: Vec::new(),
                             page_file_entries: Vec::new(),
                             file_revisions: BTreeMap::new(),
                             file_mutation: Default::default(),
@@ -636,6 +637,7 @@ pub(super) fn create_native_pages(
                 context,
                 operation_id,
                 MutationEffects {
+                    page_schedules: Vec::new(),
                     page_file_entries: Vec::new(),
                     file_revisions: BTreeMap::new(),
                     file_mutation: Default::default(),
@@ -733,7 +735,7 @@ fn apply_pages(
             super::block_transfer::read_library_anchor(connection, library_id, block_id)
         })
         .transpose()?;
-    for page in &mut preflight.pages {
+    for (page, draft) in preflight.pages.iter_mut().zip(&request.pages) {
         let document_id = page.document_id.clone();
         let staged = super::block_transfer::stage_prepared_fresh_page_in_library(
             connection,
@@ -861,6 +863,16 @@ fn apply_pages(
                     placement.parent_revision,
                 );
             }
+        }
+        if let Some(schedule) = &draft.schedule {
+            crate::schedule::begin_page_schedule(
+                connection,
+                library_id,
+                &page.page_id,
+                &page.page_operation_id,
+                schedule,
+                &now,
+            )?;
         }
         let etags = request
             .include_etags

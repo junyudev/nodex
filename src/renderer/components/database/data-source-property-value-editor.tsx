@@ -17,6 +17,11 @@ import {
 } from "../../../shared/database-identities";
 import type { DatabaseJsonValue } from "../../../shared/database-kernel";
 import { resolveDataSourcePropertyPresentationRole } from "@/lib/data-source-property-presentation-role";
+import {
+  PageScheduleEditorLoader,
+  ScheduleFieldValue,
+} from "@/features/schedule/schedule-property";
+import { isDayOnly, parseDateValue } from "../../../shared/date-value";
 import { defaultDataSourcePropertyOptionColor } from "@/lib/data-source-property-options";
 import { formatDatabaseNumber } from "@/lib/database-property-display-format";
 import { RelationPropertyEditor } from "./relation-property-editor";
@@ -276,6 +281,20 @@ export function DataSourcePropertyValueEditor({
   ) : null;
   if (property.valueType === "assignment")
     return <PageAssigneeLabel assignee={parsePageAssignee(value ?? null)} />;
+  // The field summarizes the Page's schedule, which is edited as a whole wherever it shows.
+  if (role.kind === "schedule" && relationSourcePageId)
+    return overlayHost === "embedded" ? (
+      <PageScheduleEditorLoader
+        pageId={relationSourcePageId}
+        onClose={onOverlayRequestClose ?? (() => undefined)}
+      />
+    ) : (
+      <ScheduleFieldValue
+        pageId={relationSourcePageId}
+        slot={parseDateValue(value)?.slot ?? null}
+        icon={valueTriggerIcon}
+      />
+    );
   if (property.valueType === "relation") {
     return (
       <RelationPropertyEditor
@@ -498,23 +517,18 @@ export function DataSourcePropertyValueEditor({
       </span>
     );
   }
-  if (property.valueType === "date" || property.valueType === "datetime") {
+  if (property.valueType === "date") {
     const editor = (
       <DatePropertyEditor
         label={displayName}
-        mode={property.valueType}
+        dayOnly={isDayOnly(property.propertyId)}
         value={scalarString(value) || null}
         revision={revision}
         disabled={disabled || pending}
         presentation={presentation}
-        dateFormat={
-          property.schema.kind === "date" || property.schema.kind === "datetime"
-            ? property.schema.dateFormat
-            : "full"
-        }
-        timeFormat={
-          property.schema.kind === "datetime" ? property.schema.timeFormat : "twelve_hour"
-        }
+        {...(property.schema.kind === "date"
+          ? { dateFormat: property.schema.dateFormat, timeFormat: property.schema.timeFormat }
+          : {})}
         triggerIcon={
           presentation === "list" || presentation === "board" ? valueTriggerIcon : undefined
         }

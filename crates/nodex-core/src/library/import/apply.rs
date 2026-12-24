@@ -340,7 +340,7 @@ fn row_value(value: &PlanValue) -> PageCopyValueDraft {
         PlanValue::Property { property_id, value } => {
             use nodex_import::PlanPropertyValue::*;
             let value = match value {
-                Text { value } | Date { value } | Datetime { value } => json!(value),
+                Text { value } | Date { value } => json!(value),
                 Number { value } => json!(value),
                 Checkbox { value } => json!(value),
                 Select { option_id } => json!(option_id),

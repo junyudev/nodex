@@ -516,6 +516,21 @@ Every byte request verifies that the connected credential still matches the cred
 authorized it. Only bounded image and video responses from GitHub's attachment CDN are served.
 CDN requests omit credentials, and URLs signed during resolution stay in the Host.
 
+## Calendar subscriptions
+
+A calendar's private iCal address is a credential: whoever has it can read that calendar. Core
+stores it with the subscription and returns subscriptions, their addresses and their events only to
+the Member who made them, or to an Agent acting for that Member. Other Members, Remote and local, see
+neither, and a cloned Profile drops every subscription. Logs and error messages name a subscription
+by its identity, never by its address.
+
+Core accepts HTTPS addresses only, and only the Host reads them. It sends no cookies, credentials or
+account information, and stops at a fixed size and time. The answer goes to Core's parser and nowhere
+else, so an address that is not a calendar yields a category of failure, never its content. Core parses the feed as data: it keeps names,
+times, places and one original link per event, never markup or attachments, and bounds how many events a
+feed may produce. Event text is content written by strangers. It never starts work or changes a Page,
+and only the person's own choice makes a Page from an event.
+
 ## Agent CLI attribution
 
 A provider shell resolves the Host-managed `nodex` command at invocation time.

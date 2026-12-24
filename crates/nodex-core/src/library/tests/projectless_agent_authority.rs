@@ -193,6 +193,7 @@ fn projectless_agent_authority_creates_copies_and_moves_pages_with_exact_receipt
     let create = LibraryAgentCreatePagesRequest {
         destination: LibraryAgentPageDestination::Library { at: None },
         pages: vec![LibraryAgentCreatePageDraft {
+            schedule: None,
             title_markdown: "Created".into(),
             markdown: "Body".into(),
             values: vec![],

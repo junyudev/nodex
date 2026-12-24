@@ -13,10 +13,7 @@ impl RemoteAdmission for AutomationRead {
             | Self::Leases { .. }
             | Self::Run { .. }
             | Self::Runs { .. }
-            | Self::AutomationAttention
-            | Self::Occurrences { .. }
-            | Self::ReminderLeases { .. }
-            | Self::ReminderSnoozes { .. } => true,
+            | Self::AutomationAttention => true,
             Self::AutomationExecutionAdmission { .. }
             | Self::ScriptTriggers
             | Self::AgentAutomations { .. }
@@ -53,10 +50,7 @@ impl RemoteAdmission for AutomationIntent {
             | Self::SnoozeReminder { .. }
             | Self::ClaimDueReminders { .. }
             | Self::CompleteReminderLease { .. }
-            | Self::FailReminderLease { .. }
-            | Self::CompletePageOccurrence { .. }
-            | Self::SkipPageOccurrence { .. }
-            | Self::UpdatePageOccurrence { .. } => false,
+            | Self::FailReminderLease { .. } => false,
         }
     }
 }

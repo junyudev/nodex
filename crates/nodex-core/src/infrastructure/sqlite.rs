@@ -278,7 +278,7 @@ pub fn configure_writer(connection: &Connection) -> Result<(), StoreError> {
     connection.pragma_update(None, "synchronous", "NORMAL")?;
     connection.pragma_update(None, "wal_autocheckpoint", 1_000)?;
     apply_runtime_limits(connection)?;
-    Ok(())
+    register_date_functions(connection)
 }
 
 pub fn configure_reader(connection: &Connection) -> Result<(), StoreError> {
@@ -293,7 +293,13 @@ pub fn configure_reader(connection: &Connection) -> Result<(), StoreError> {
         FunctionFlags::SQLITE_DETERMINISTIC | FunctionFlags::SQLITE_DIRECTONLY,
         |context| Ok(nodex_search_kernel::fold(&context.get::<String>(0)?)),
     )?;
-    Ok(())
+    register_date_functions(connection)
+}
+
+/// Writers validate the same View filters readers run.
+fn register_date_functions(connection: &Connection) -> Result<(), StoreError> {
+    crate::database::date_value::register(connection)?;
+    crate::schedule::store::register(connection)
 }
 
 pub fn verify_sqlite_runtime(connection: &Connection) -> Result<(), StoreError> {

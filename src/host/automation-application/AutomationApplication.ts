@@ -15,9 +15,6 @@ import type {
   AutomationCreateInput,
   AutomationDeleteResponse,
   AutomationUpdateInput,
-  PageOccurrenceActionInput,
-  PageOccurrenceCompleteInput,
-  PageOccurrenceMutationResult,
 } from "../../shared/types";
 import { asciiSlug } from "../../shared/ascii-name";
 import type { AutomationScriptRecordEvidence } from "../../shared/automation-heartbeat";
@@ -31,6 +28,7 @@ import type {
   AutomationIntent,
   AutomationReadSnapshot,
 } from "../../main/core-client/types";
+import type { ScheduleSlot } from "../../shared/page-schedule";
 import { AutomationRoutingIndex } from "../../main/core-runtime/AutomationRoutingIndex";
 import { CoreModules } from "../../main/core-runtime/CoreModules";
 import { CoreApplicationAgent } from "../../main/core-runtime/CoreApplicationAgent";
@@ -39,7 +37,6 @@ import {
   createOperationId,
 } from "../../main/core-runtime/operation-identity";
 import {
-  finiteDateMilliseconds,
   projectAutomation,
   projectAutomationAttention,
   projectAutomationOccurrence,
@@ -114,10 +111,10 @@ export interface AutomationRunMutationInput {
 
 export interface AutomationReminderClaim {
   readonly leaseId: string;
-  readonly projectId: string;
   readonly pageId: string;
-  readonly occurrenceStart: number;
-  readonly reminderOffsetMinutes: number;
+  readonly occurrenceKey: string;
+  /** Where the occurrence is on this computer's clock. */
+  readonly slot: ScheduleSlot;
   readonly dueAt: number;
   readonly title: string;
   readonly attempt: number;
@@ -233,22 +230,10 @@ export interface AutomationRuns {
   ) => AutomationEffect<AutomationRun | null>;
 }
 
-export interface AutomationOccurrences {
-  readonly complete: (
-    projectId: string | undefined,
-    input: PageOccurrenceCompleteInput,
-  ) => AutomationEffect<PageOccurrenceMutationResult>;
-  readonly skip: (
-    projectId: string | undefined,
-    input: PageOccurrenceActionInput,
-  ) => AutomationEffect<PageOccurrenceMutationResult>;
-}
-
 export interface AutomationReminders {
   readonly snooze: (input: {
-    readonly projectId: string;
     readonly pageId: string;
-    readonly occurrenceStart: string;
+    readonly occurrenceKey: string;
     readonly snoozeMinutes: number;
   }) => AutomationEffect<void>;
   readonly planDue: AutomationEffect<AutomationDueWork>;
@@ -270,7 +255,6 @@ export class AutomationApplication extends Context.Service<
   {
     readonly automations: Automations;
     readonly runs: AutomationRuns;
-    readonly occurrences: AutomationOccurrences;
     readonly reminders: AutomationReminders;
   }
 >()("nodex/main/automation-application/AutomationApplication") {}
@@ -734,46 +718,6 @@ export const make: Effect.Effect<
     return yield* requireRun(operation, committed, runId);
   });
 
-  const applyPageOccurrence = Effect.fn("AutomationApplication.occurrences.apply")(function* (
-    operation: string,
-    projectId: string | undefined,
-    operationIdentity: string,
-    intent: Extract<
-      AutomationIntent,
-      {
-        readonly kind: "complete_page_occurrence" | "skip_page_occurrence";
-      }
-    >,
-  ) {
-    const committed = yield* apply(
-      operation,
-      { operationId: operationIdentity, intent },
-      projectId,
-    );
-    const result = committed.outcome.page_occurrence_mutation;
-    if (!result) {
-      return yield* error(
-        operation,
-        new Error("Core Automation commit omitted its occurrence result"),
-        projectId,
-      );
-    }
-    if (!result.success) {
-      return { success: false as const, error: result.error ?? "Occurrence update failed" };
-    }
-    const commitCursor =
-      committed.status === "committed"
-        ? {
-            storeEpoch: committed.commit.store_epoch,
-            commitSeq: committed.commit.commit_seq,
-          }
-        : {
-            storeEpoch: committed.observed.store_epoch,
-            commitSeq: committed.observed.commit_head,
-          };
-    return { success: true as const, commitCursor };
-  });
-
   const bindRunSession = Effect.fn("AutomationApplication.runs.bindSession")(function* (input: {
     readonly runId: string;
     readonly sessionId: string;
@@ -811,42 +755,6 @@ export const make: Effect.Effect<
       { runIds: [runId] },
     );
     return committed.outcome.deleted_run_ids.includes(runId);
-  });
-
-  const snoozeReminder = Effect.fn("AutomationApplication.reminders.snooze")(function* (input: {
-    readonly projectId: string;
-    readonly pageId: string;
-    readonly occurrenceStart: string;
-    readonly snoozeMinutes: number;
-  }) {
-    const occurrenceStartMs = new Date(input.occurrenceStart).getTime();
-    if (!Number.isFinite(occurrenceStartMs)) {
-      return yield* error(
-        "reminders.snooze",
-        new Error("Reminder occurrence start is invalid"),
-        input.projectId,
-      );
-    }
-    if (!Number.isSafeInteger(input.snoozeMinutes) || input.snoozeMinutes < 1) {
-      return yield* error(
-        "reminders.snooze",
-        new Error("Reminder snooze duration is invalid"),
-        input.projectId,
-      );
-    }
-    yield* apply(
-      "reminders.snooze",
-      {
-        operationId: operationId(`snooze-reminder:${input.pageId}`),
-        intent: {
-          kind: "snooze_reminder",
-          page_id: input.pageId,
-          occurrence_start_ms: occurrenceStartMs,
-          snooze_minutes: input.snoozeMinutes,
-        },
-      },
-      input.projectId,
-    );
   });
 
   return AutomationApplication.of({
@@ -1025,39 +933,17 @@ export const make: Effect.Effect<
         })).pipe(Effect.map((run) => (run ? projectAutomationRun(run) : null))),
       delete: deleteRun,
     },
-    occurrences: {
-      complete: (projectId, input) =>
-        evaluate(
-          "occurrences.complete.input",
-          () => finiteDateMilliseconds(input.occurrenceStart, "occurrence start"),
-          projectId,
-        ).pipe(
-          Effect.flatMap((occurrenceStart) =>
-            applyPageOccurrence("occurrences.complete", projectId, input.operationId, {
-              kind: "complete_page_occurrence",
-              page_id: input.pageId,
-              occurrence_start_ms: occurrenceStart,
-              created_page_id: input.createdPageId,
-            }),
-          ),
-        ),
-      skip: (projectId, input) =>
-        evaluate(
-          "occurrences.skip.input",
-          () => finiteDateMilliseconds(input.occurrenceStart, "occurrence start"),
-          projectId,
-        ).pipe(
-          Effect.flatMap((occurrenceStart) =>
-            applyPageOccurrence("occurrences.skip", projectId, input.operationId, {
-              kind: "skip_page_occurrence",
-              page_id: input.pageId,
-              occurrence_start_ms: occurrenceStart,
-            }),
-          ),
-        ),
-    },
     reminders: {
-      snooze: snoozeReminder,
+      snooze: (input) =>
+        apply("reminders.snooze", {
+          operationId: operationId(`snooze-reminder:${input.pageId}`),
+          intent: {
+            kind: "snooze_reminder",
+            page_id: input.pageId,
+            occurrence_key: input.occurrenceKey,
+            snooze_minutes: input.snoozeMinutes,
+          },
+        }).pipe(Effect.asVoid),
       planDue: readDueWork("reminders"),
       claimDue: (workToken, limit, leaseDurationMs) =>
         apply("reminders.claimDue", {
@@ -1075,10 +961,9 @@ export const make: Effect.Effect<
           Effect.map((committed) =>
             committed.outcome.reminder_leases.map((lease) => ({
               leaseId: lease.lease_id,
-              projectId: lease.project_id,
               pageId: lease.page_id,
-              occurrenceStart: lease.occurrence_start_ms,
-              reminderOffsetMinutes: lease.reminder_offset_minutes,
+              occurrenceKey: lease.occurrence_key,
+              slot: lease.slot,
               dueAt: lease.due_at_ms,
               title: lease.title,
               attempt: lease.attempt,

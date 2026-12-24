@@ -781,7 +781,7 @@ fn report_keeps_its_fact_when_the_status_source_is_unavailable() {
 fn compound_page_metadata_status_edits_also_fence_work_reports() {
     use nodex_core_contracts::library::*;
     let w = stage_fixture();
-    let revision=w.kernel.readers().read_default(|c|Ok(c.query_row("SELECT COALESCE((SELECT revision FROM block_properties WHERE block_id=?1 AND property_key='schedule.isAllDay'),0)",[STAGE_PAGE],|r|r.get::<_,i64>(0))?)).unwrap();
+    let revision=w.kernel.readers().read_default(|c|Ok(c.query_row("SELECT COALESCE((SELECT revision FROM block_properties WHERE block_id=?1 AND property_key='run.baseBranch'),0)",[STAGE_PAGE],|r|r.get::<_,i64>(0))?)).unwrap();
     let intent = LibraryIntent::ApplyPageMetadataProperties {
         database_intents: vec![stage_edit(&w, "doing")],
         intrinsic_mutation: Box::new(LibraryBlockPropertyMutation {
@@ -789,9 +789,9 @@ fn compound_page_metadata_status_edits_also_fence_work_reports() {
             client_session_id: None,
             fields: vec![LibraryBlockPropertyFieldMutation::IntrinsicSet {
                 block_id: STAGE_PAGE.into(),
-                property_key: "schedule.isAllDay".into(),
+                property_key: "run.baseBranch".into(),
                 expected_revision: revision,
-                value: serde_json::json!(false),
+                value: serde_json::json!("main"),
             }],
         }),
     };

@@ -7,7 +7,7 @@ export type DataSourcePropertyPresentationRole =
   | { readonly kind: "estimate" }
   | { readonly kind: "tags" }
   | { readonly kind: "due_date" }
-  | { readonly kind: "schedule_boundary" }
+  | { readonly kind: "schedule" }
   | { readonly kind: "assignee" }
   | { readonly kind: "typed"; readonly valueType: DatabasePropertyValueType };
 
@@ -22,11 +22,9 @@ export const resolveDataSourcePropertyPresentationRole = (input: {
     case "estimate":
     case "tags":
     case "due_date":
+    case "schedule":
     case "assignee":
       return { kind: builtIn };
-    case "scheduled_start":
-    case "scheduled_end":
-      return { kind: "schedule_boundary" };
     case "owner":
     case "task_parent":
     case "blocked_by":

@@ -616,7 +616,7 @@ fn property_display_value(
                 value.to_string()
             })
         }
-        "text" | "date" | "datetime" => Some(
+        "text" | "date" => Some(
             value
                 .as_str()
                 .ok_or_else(|| corrupt("Page search textual Property value is invalid"))?

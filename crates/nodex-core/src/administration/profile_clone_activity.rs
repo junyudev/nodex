@@ -145,12 +145,12 @@ fn settle(connection: &Connection) -> Result<(), StoreError> {
         WHERE lifecycle IN ('preparing','cleanup_requested');
         -- Keep calendar recurrence, but clear copied delivery schedules and Push
         -- credentials. A notification or retry can outlive its original timer.
-        UPDATE block_properties SET value_json='[]', revision=revision+1
-        WHERE property_key='reminders.config' AND json_array_length(value_json)>0;
-        UPDATE scheduled_page_index SET reminders_json='[]' WHERE json_array_length(reminders_json)>0;
-        UPDATE recurrence_exceptions SET override_reminders_json='[]' WHERE override_reminders_json IS NOT NULL;
-        UPDATE reminder_snoozes SET consumed_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
-        WHERE consumed_at IS NULL;
+        UPDATE page_schedules SET reminders_json='[]' WHERE json_array_length(reminders_json)>0;
+        -- A subscribed address can be private, and a copy has no reason to ask it again.
+        DELETE FROM calendar_subscriptions;
+        UPDATE reminder_snoozes
+        SET consumed_at_ms=MAX(created_at_ms,CAST(unixepoch('subsec')*1000 AS INTEGER))
+        WHERE consumed_at_ms IS NULL;
         UPDATE core_reminder_leases
         SET status='cancelled', retry_at_ms=NULL, reason_code='profile_clone',
             settled_at_ms=MAX(claimed_at_ms,CAST(unixepoch('subsec')*1000 AS INTEGER))

@@ -428,6 +428,7 @@ mod tests {
 }
 
 pub mod remote_admission;
+pub mod schedule;
 pub mod sources;
 pub mod team;
 pub mod waits;

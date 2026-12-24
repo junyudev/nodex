@@ -41,6 +41,7 @@ export const NODEX_DAY_PICKER_CLASS_NAMES = {
 
 export function NodexDateCalendar({
   selected,
+  rangeEnd,
   month,
   onMonthChange,
   onSelect,
@@ -49,9 +50,12 @@ export function NodexDateCalendar({
   minDate,
 }: {
   readonly selected?: Date;
+  /** The last day of a range that starts at `selected`. */
+  readonly rangeEnd?: Date;
   readonly month: Date;
   readonly onMonthChange: (month: Date) => void;
-  readonly onSelect: (date: Date | undefined) => void;
+  /** `undefined` when the selected day is chosen again; `day` is always the one pressed. */
+  readonly onSelect: (date: Date | undefined, day: Date) => void;
   readonly onToday: () => void;
   readonly disabled?: boolean;
   /** The earliest day that can be chosen; earlier days and months are out of reach. */
@@ -73,7 +77,16 @@ export function NodexDateCalendar({
         selected={selected}
         month={month}
         onMonthChange={onMonthChange}
-        onSelect={onSelect}
+        onSelect={(date, day) => onSelect(date, day)}
+        modifiers={
+          selected && rangeEnd && rangeEnd > selected
+            ? { rangeMiddle: { after: selected, before: rangeEnd }, rangeEnd }
+            : undefined
+        }
+        modifiersClassNames={{
+          rangeMiddle: NODEX_DAY_PICKER_CLASS_NAMES[SelectionState.range_middle],
+          rangeEnd: NODEX_DAY_PICKER_CLASS_NAMES[SelectionState.range_end],
+        }}
         disabled={disabled || (minDate ? { before: minDate } : undefined)}
         startMonth={minDate}
         showOutsideDays
