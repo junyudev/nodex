@@ -30,6 +30,21 @@ export const DATABASE_PAGE_PROPERTY_OUTLINED_TOKEN_CLASS_NAME = [
   "bg-transparent ring-[0.5px] ring-inset ring-token-border",
 ].join(" ");
 
+/**
+ * The colors of dense chips, from the surface they lie on, which a host names with
+ * `--database-property-chip-surface`.
+ */
+export const DATABASE_PROPERTY_CHIP_THEME_CLASS_NAME = [
+  "[--database-property-chip-border:var(--color-token-border)]",
+  "[--database-property-chip-background:var(--database-property-chip-surface)]",
+  "[--database-property-chip-hover-background:color-mix(in_srgb,var(--color-token-foreground)_5%,var(--database-property-chip-surface))]",
+  "[--database-property-chip-hover-border:var(--color-token-border-heavy)]",
+  "[--database-property-chip-hover-text:var(--color-token-text-primary)]",
+  "[--database-property-icon-muted:var(--color-token-description-foreground)]",
+  "[--database-property-chip-text:var(--color-token-text-secondary)]",
+  "[--database-property-chip-focus:var(--color-token-focus-border)]",
+].join(" ");
+
 /** Dense chips keep their host surface opaque and strengthen on direct hover. */
 export const DATABASE_PROPERTY_VALUE_CHIP_CLASS_NAME = [
   "inline-flex h-6 min-h-6 max-w-[290px] items-center gap-1.5 overflow-hidden rounded-[48px] border-[0.5px]",

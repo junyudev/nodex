@@ -1,9 +1,7 @@
 import { deletePage } from "@/lib/page-delete-command";
 import { completePageOccurrence, skipPageOccurrence } from "@/lib/page-occurrence-runtime";
 import { workbenchPageEditorKey } from "@/lib/workbench-page-editor-key";
-import { usePublishCanonicalPageTitle } from "@/lib/page-title-projection-context";
 import { usePageExecutionContext } from "@/lib/use-page-execution-context";
-import { ownedBlockDocumentQueryOptions } from "@/lib/owned-block-document-query";
 import type { OpenPageInNewChatInput } from "@/lib/page-chat-actions";
 import type { Project } from "@/lib/types";
 import type { MutableRefObject, RefObject } from "react";
@@ -16,32 +14,14 @@ import type { WorkbenchSceneOwner } from "../../../shared/workbench-scene";
 import { useWorkbenchPageSearchReveal } from "@/lib/workbench-surface-reveal";
 import type { OpenPageInNewWindowHandler } from "@/lib/workbench-shell-operations";
 import type { WorkbenchSurfaceRelativePlacement } from "@/lib/workbench-panel-placement";
-import { useMemo } from "react";
 import { useConsumePageTitleFocus } from "@/lib/page-title-focus-intent";
-import { hashKey, useQuery, useQueryClient } from "@tanstack/react-query";
-import { createUuidV7 } from "../../../shared/uuid-v7";
 
 import { PageStage } from "./workbench-page-stage";
 import { PageStageLoadingFrame } from "../board/page-stage/frame";
-import { type ReadyPageBlockDocumentDescriptor } from "../../lib/owned-block-document";
-import {
-  projectPageDetailToStageModel,
-  type PageStageMetadataMutationResult,
-} from "../../lib/page-stage-page";
-import { usePageDetailPresentation } from "../../lib/page-detail-presentation";
+import { usePageStageResource } from "@/lib/use-page-stage-resource";
 import type { DatabaseId } from "../../../shared/database-identities";
-import { queryKeys } from "../../lib/query-keys";
-import { invalidateExactQuery } from "../../lib/query-invalidation";
-import { useProjectionRegistration } from "../../lib/projection-invalidation-context";
 import { libraryContentRoute } from "../../../shared/content-routing-context";
-import {
-  pageDetailDataDependencies,
-  pageDetailDocumentDependencies,
-} from "../../lib/page-detail-projection-dependencies";
-import {
-  libraryPageDetailQueryOptions,
-  LibraryPageDetailReadError,
-} from "../../lib/library-page-detail-query";
+import { LibraryPageDetailReadError } from "../../lib/library-page-detail-query";
 import { useApplicationPending } from "@/bootstrap/application-surface";
 import { useApplyLibraryOperation } from "@/lib/use-library-navigation";
 import { usePageLinkedChats, type PageChatCommands } from "@/lib/use-page-linked-chats";
@@ -141,89 +121,15 @@ export function WorkbenchPageSurface({
     ...chatCommands,
     onAddToChatComposer: besideChat?.onAddToChatComposer,
   });
-  const queryClient = useQueryClient();
   const { mutation: libraryOperation } = useApplyLibraryOperation();
   const linkedChats = usePageLinkedChats(pageId, { enabled: pageChats !== undefined });
-  const detailQueryKey = useMemo(() => queryKeys.library.pageDetail(pageId), [pageId]);
-  const detail = useQuery(libraryPageDetailQueryOptions(pageId));
-  const documentOptions = ownedBlockDocumentQueryOptions({
-    routingContext: libraryContentRoute,
-    ownerBlockId: pageId,
+  const resource = usePageStageResource(pageId, {
+    clientSessionId: surfaceId,
+    executionProjectId: execution.executionProjectId,
   });
-  const documentQueryKey = documentOptions.queryKey;
-  const document = useQuery(documentOptions);
-  usePublishCanonicalPageTitle(
-    detail.data?.libraryId ?? null,
-    detail.data?.page.pageId ?? null,
-    detail.data?.page.title ?? null,
-    detail.data
-      ? {
-          generation: detail.data.page.documentGeneration,
-          headSeq: detail.data.page.documentHeadSeq,
-        }
-      : undefined,
-  );
-  // The Stage shows its own metadata edits at once; the detail read confirms them.
-  const presentation = usePageDetailPresentation(pageId, detail.data);
-  const presentedDetail = presentation.detail;
-  const stagePage = useMemo(() => {
-    if (!presentedDetail) return null;
-    return projectPageDetailToStageModel(presentedDetail);
-  }, [presentedDetail]);
+  const { detail, document, descriptor, page: stagePage } = resource;
   // A Page created a moment ago opens ready to be named; reopening one never moves focus.
   const focusTitle = useConsumePageTitleFocus(pageId, Boolean(stagePage && document.data));
-
-  const authority = detail.data;
-  const getCursor = () => {
-    const currentDetail = queryClient.getQueryData<typeof authority>(detailQueryKey);
-    const currentDocument =
-      queryClient.getQueryData<ReadyPageBlockDocumentDescriptor>(documentQueryKey);
-    if (!currentDetail || !currentDocument || currentDetail.libraryId !== currentDocument.libraryId)
-      return null;
-    if (
-      currentDetail.storeEpoch !== currentDocument.storeEpoch ||
-      currentDetail.page.documentGeneration !== currentDocument.generation ||
-      currentDetail.page.documentHeadSeq !== currentDocument.headSeq
-    )
-      return null;
-    return {
-      storeEpoch: currentDetail.storeEpoch,
-      commitSeq: currentDetail.commitSeq,
-    };
-  };
-  useProjectionRegistration(
-    authority
-      ? {
-          scope: { kind: "library", libraryId: authority.libraryId },
-          consumerKey: hashKey(["projection", detailQueryKey]),
-          getDependencies: () => {
-            const currentDetail = queryClient.getQueryData<typeof authority>(detailQueryKey);
-            return pageDetailDataDependencies(currentDetail ?? null, pageId);
-          },
-          getCursor,
-          invalidate: async () => {
-            await invalidateExactQuery(queryClient, detailQueryKey);
-          },
-        }
-      : null,
-  );
-  useProjectionRegistration(
-    authority
-      ? {
-          scope: { kind: "library", libraryId: authority.libraryId },
-          consumerKey: hashKey(["projection", documentQueryKey]),
-          getDependencies: () =>
-            pageDetailDocumentDependencies(
-              queryClient.getQueryData<typeof authority>(detailQueryKey) ?? null,
-              pageId,
-            ),
-          getCursor,
-          invalidate: async () => {
-            await invalidateExactQuery(queryClient, documentQueryKey);
-          },
-        }
-      : null,
-  );
 
   useApplicationPending(isActivePanelTab && detail.isPending);
   if (detail.isPending)
@@ -283,17 +189,6 @@ export function WorkbenchPageSurface({
     );
   }
 
-  const descriptor =
-    document.data?.libraryId === detail.data.libraryId &&
-    document.data?.storeEpoch === detail.data.storeEpoch
-      ? document.data
-      : null;
-  const refreshProperties = () => invalidateExactQuery(queryClient, detailQueryKey);
-  // A commit's projection refreshes the detail; an edit Core refused reads what it has instead.
-  const refreshUnlessUpdated = (result: PageStageMetadataMutationResult) => {
-    if (result.status !== "updated") void refreshProperties();
-    return result;
-  };
   const openBeside = { kind: "same-group", sourceSurfaceId: surfaceId } as const;
   return (
     <PageStage
@@ -317,9 +212,7 @@ export function WorkbenchPageSurface({
           ? {
               kind: "yjs",
               descriptor,
-              reload: async () => {
-                await queryClient.resetQueries({ queryKey: documentQueryKey, exact: true });
-              },
+              reload: resource.reloadDocument,
             }
           : null
       }
@@ -423,28 +316,9 @@ export function WorkbenchPageSurface({
             }
           : undefined
       }
-      onUpdate={async (targetPageId, patch) =>
-        refreshUnlessUpdated(
-          await presentation.store.updateMetadata({
-            executionProjectId: execution.executionProjectId,
-            pageId: targetPageId,
-            operationId: createUuidV7(),
-            clientSessionId: surfaceId,
-            patch,
-          }),
-        )
-      }
-      onUpdateProperty={async (targetPageId, propertyId, edit) =>
-        refreshUnlessUpdated(
-          await presentation.store.editProperty({
-            pageId: targetPageId,
-            propertyId,
-            edit,
-            operationId: createUuidV7(),
-          }),
-        )
-      }
-      onRefreshProperties={refreshProperties}
+      onUpdate={resource.updateMetadata}
+      onUpdateProperty={resource.updateProperty}
+      onRefreshProperties={resource.refreshProperties}
       onDelete={async (targetPageId) => {
         try {
           await deletePage({

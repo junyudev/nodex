@@ -10,6 +10,91 @@ import { pageStagePropertyDropdownValue } from "./property-value-styles";
 import { cn } from "@/lib/utils";
 import { PageAssigneeLabel } from "@/components/database/page-assignee-label";
 
+/** Chooses who works on a Page: a Member, or an Agent and whether it starts by itself. */
+export function PageAssigneePicker({
+  pageWork,
+  openOnMount = false,
+  className,
+  onChange,
+}: {
+  readonly pageWork: PageWork;
+  readonly openOnMount?: boolean;
+  /** How the value reads where it stands: a row's plain value, or a chip. */
+  readonly className: string;
+  readonly onChange: (work: PageWork) => void;
+}) {
+  const intl = useIntl();
+  const agents = useInboxAgents();
+  const members = useMembers();
+  const assignment = pageWork.assignee;
+  const agent = assignment?.kind === "agent" ? assignment : null;
+  return (
+    <InboxAgentPicker
+      openOnMount={openOnMount}
+      agents={agents}
+      purpose="chat"
+      scope="page"
+      value={
+        agent
+          ? {
+              instanceId: agent.instance_id,
+              model: agent.model,
+              reasoningEffort: agent.effort ?? null,
+              serviceTier: null,
+            }
+          : agents.settings.chatAgent
+      }
+      people={{
+        members: members.data ?? [],
+        value: assignment?.kind === "member" ? assignment.member_id : agent ? undefined : null,
+        choose: (memberId) =>
+          onChange(
+            withPageAssignee(pageWork, memberId ? { kind: "member", member_id: memberId } : null),
+          ),
+      }}
+      onChange={(next) => {
+        if (next.model)
+          onChange(
+            withPageAssignee(pageWork, {
+              kind: "agent",
+              instance_id: next.instanceId,
+              model: next.model,
+              effort: next.reasoningEffort,
+            }),
+          );
+      }}
+      // Only an Agent Assignee can start automatically.
+      toggles={
+        agent
+          ? [
+              {
+                label: intl.formatMessage({
+                  id: "board.assigneeRow.startAutomatically",
+                  defaultMessage: "Start automatically",
+                }),
+                checked: pageWork.auto_start,
+                change: (auto_start) => onChange({ ...pageWork, auto_start }),
+              },
+            ]
+          : undefined
+      }
+      trigger={
+        <NodexDropdownButtonTrigger
+          size="xs"
+          chrome="transparent"
+          className={cn("max-w-full", className)}
+          aria-label={intl.formatMessage({
+            id: "board.assigneeRow.chooseAssignee",
+            defaultMessage: "Choose Assignee",
+          })}
+        >
+          <PageAssigneeLabel assignee={assignment ?? null} />
+        </NodexDropdownButtonTrigger>
+      }
+    />
+  );
+}
+
 export function PageAssigneeRow({
   pageWork,
   openOnMount = false,
@@ -20,16 +105,12 @@ export function PageAssigneeRow({
   readonly onChange: (work: PageWork) => void;
 }) {
   const intl = useIntl();
-
-  const agents = useInboxAgents();
-  const members = useMembers();
   const [openAssigneeOnMount, setOpenAssigneeOnMount] = useState(openOnMount && pageWork !== null);
   if (!pageWork) {
     if (openAssigneeOnMount) setOpenAssigneeOnMount(false);
     return null;
   }
   const assignment = pageWork.assignee;
-  const agent = assignment?.kind === "agent" ? assignment : null;
   return (
     <PageStagePropertyRow
       icon={<AssigneeIcon />}
@@ -37,73 +118,13 @@ export function PageAssigneeRow({
       data-page-stage-assignee={assignment?.kind ?? "none"}
     >
       <div className="flex min-h-7 min-w-0 flex-1 items-center gap-1.5">
-        <InboxAgentPicker
+        <PageAssigneePicker
+          pageWork={pageWork}
           openOnMount={openAssigneeOnMount}
-          agents={agents}
-          purpose="chat"
-          scope="page"
-          value={
-            agent
-              ? {
-                  instanceId: agent.instance_id,
-                  model: agent.model,
-                  reasoningEffort: agent.effort ?? null,
-                  serviceTier: null,
-                }
-              : agents.settings.chatAgent
-          }
-          people={{
-            members: members.data ?? [],
-            value: assignment?.kind === "member" ? assignment.member_id : agent ? undefined : null,
-            choose: (memberId) =>
-              onChange(
-                withPageAssignee(
-                  pageWork,
-                  memberId ? { kind: "member", member_id: memberId } : null,
-                ),
-              ),
-          }}
-          onChange={(next) => {
-            if (next.model)
-              onChange(
-                withPageAssignee(pageWork, {
-                  kind: "agent",
-                  instance_id: next.instanceId,
-                  model: next.model,
-                  effort: next.reasoningEffort,
-                }),
-              );
-          }}
-          // Only an Agent Assignee can start automatically.
-          toggles={
-            agent
-              ? [
-                  {
-                    label: intl.formatMessage({
-                      id: "board.assigneeRow.startAutomatically",
-                      defaultMessage: "Start automatically",
-                    }),
-                    checked: pageWork.auto_start,
-                    change: (auto_start) => onChange({ ...pageWork, auto_start }),
-                  },
-                ]
-              : undefined
-          }
-          trigger={
-            <NodexDropdownButtonTrigger
-              size="xs"
-              chrome="transparent"
-              className={cn(pageStagePropertyDropdownValue, "max-w-full")}
-              aria-label={intl.formatMessage({
-                id: "board.assigneeRow.chooseAssignee",
-                defaultMessage: "Choose Assignee",
-              })}
-            >
-              <PageAssigneeLabel assignee={assignment ?? null} />
-            </NodexDropdownButtonTrigger>
-          }
+          className={pageStagePropertyDropdownValue}
+          onChange={onChange}
         />
-        {agent && pageWork.auto_start ? (
+        {assignment?.kind === "agent" && pageWork.auto_start ? (
           <span className="shrink-0 text-xs text-token-description-foreground">
             {intl.formatMessage({
               id: "board.assigneeRow.autoStart",

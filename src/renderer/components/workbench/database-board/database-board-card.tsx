@@ -23,6 +23,7 @@ import type {
 } from "@/components/database/data-source-property-editor-binding";
 import type { DataSourcePagePropertyMenuSource } from "@/components/database/data-source-page-property-menu-source";
 import { PropertyEditorFeedback } from "@/components/database/property-editor-feedback";
+import { DATABASE_PROPERTY_CHIP_THEME_CLASS_NAME } from "@/components/database/property-value-chip";
 import { readDatabasePropertyOptions } from "@/lib/database-view-authoring";
 import {
   databaseViewConditionalColorBackground,
@@ -448,15 +449,8 @@ export function DatabaseBoardCard(props: DatabaseBoardCardProps) {
         <div
           className={cn(
             "mx-2 min-w-0 pb-2",
-            "[--database-property-chip-border:var(--color-token-border)]",
-            "[--database-property-chip-background:var(--card)]",
-            "[--database-property-chip-hover-background:color-mix(in_srgb,var(--color-token-foreground)_5%,var(--card))]",
-            "[--database-property-chip-hover-border:var(--color-token-border-heavy)]",
-            "[--database-property-chip-hover-text:var(--color-token-text-primary)]",
             "[--database-property-chip-surface:var(--card)]",
-            "[--database-property-icon-muted:var(--color-token-description-foreground)]",
-            "[--database-property-chip-text:var(--color-token-text-secondary)]",
-            "[--database-property-chip-focus:var(--color-token-focus-border)]",
+            DATABASE_PROPERTY_CHIP_THEME_CLASS_NAME,
           )}
         >
           {propertySlots.length > 0 || workState || pullRequest ? (
