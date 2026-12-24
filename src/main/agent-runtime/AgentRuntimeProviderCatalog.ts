@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -117,3 +118,45 @@ export const make = Effect.fn("AgentRuntimeProviderCatalog.make")(function* (opt
         ),
   };
 });
+
+/**
+ * Keeps the models an Agent offers in step with its account's plan, which decides them. The kept
+ * catalog names the plan it was read under, so a plan bought since then, even while Nodex was
+ * closed, reads it again. An answer that still describes the old plan is asked for again, less
+ * and less often; after that the regular checks and the next launch take over.
+ */
+export const followAccountPlan = <E>(options: {
+  readonly instanceId: string;
+  /** The plan the account has now, or null while nothing names it. */
+  readonly plans: Stream.Stream<string | null>;
+  readonly kept: Effect.Effect<Providers | null>;
+  /** Asks the Agent which models its account offers, and keeps the answer. */
+  readonly read: Effect.Effect<Providers, E>;
+}): Effect.Effect<void> => {
+  const outdated = (providers: Providers | null, plan: string) => {
+    const row = providers?.find(({ instanceId }) => instanceId === options.instanceId);
+    return row?.enabled === true && (row.auth.plan !== plan || row.modelsProvisional === true);
+  };
+  const follow = (plan: string) =>
+    Effect.gen(function* () {
+      // Nothing kept means the next read asks the Agent anyway.
+      if (!outdated(yield* options.kept, plan)) return;
+      if (outdated(yield* options.read, plan))
+        return yield* Effect.fail("The answer still describes another plan");
+    }).pipe(
+      Effect.retry({ schedule: Schedule.exponential("30 seconds"), times: 5 }),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("An Agent's models could not be read for its account's new plan").pipe(
+          Effect.annotateLogs({ instanceId: options.instanceId, cause }),
+        ),
+      ),
+    );
+  return options.plans.pipe(
+    Stream.changes,
+    // A newer plan, or signing out, ends the attempts for the one before it.
+    Stream.switchMap((plan) =>
+      plan === null ? Stream.empty : Stream.fromEffectDrain(follow(plan)),
+    ),
+    Stream.runDrain,
+  );
+};

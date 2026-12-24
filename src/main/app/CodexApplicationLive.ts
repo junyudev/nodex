@@ -250,6 +250,15 @@ const foundations = Layer.mergeAll(
 const transport = runtime.pipe(Layer.provideMerge(localLaunch), Layer.provideMerge(foundations));
 const kernel = pendingRequests.pipe(Layer.provideMerge(transport));
 
+const events = Layer.effect(CodexApplicationEventHub, makeCodexApplicationEventHub);
+const rendererPresentation = Layer.effect(
+  CodexRendererPresentationRegistry,
+  makeCodexRendererPresentationRegistry,
+);
+const userPresence = userPresenceLive.pipe(
+  Layer.provideMerge(Layer.mergeAll(events, rendererPresentation)),
+);
+
 const account = Layer.unwrap(
   Effect.gen(function* () {
     const settings = yield* ApplicationSettings;
@@ -266,9 +275,10 @@ const account = Layer.unwrap(
       meterEnabledChanges: settings.usageMeterSettingsChanges.pipe(
         Stream.map((value) => value.codex),
       ),
+      atWindow: (yield* UserPresence).atWindow,
     });
   }),
-).pipe(Layer.provideMerge(kernel));
+).pipe(Layer.provide(userPresence), Layer.provideMerge(kernel));
 const nativePlugins = Layer.unwrap(
   Effect.gen(function* () {
     const codex = yield* CodexPlatform;
@@ -281,24 +291,16 @@ const catalog = Layer.unwrap(
     return composerCatalogLive({ runtimeStateHome: codex.runtimeStateHome });
   }),
 ).pipe(Layer.provideMerge(nativePlugins));
-const events = Layer.effect(CodexApplicationEventHub, makeCodexApplicationEventHub);
 const connection = codexConnectionLive.pipe(Layer.provideMerge(Layer.mergeAll(kernel, events)));
 const tools = codexToolRuntimeLive({
   supportsChatGptApps: CODEX_INTEGRATION_CAPABILITIES.chatGptApps,
 }).pipe(Layer.provideMerge(Layer.merge(kernel, account)));
 
-const rendererPresentation = Layer.effect(
-  CodexRendererPresentationRegistry,
-  makeCodexRendererPresentationRegistry,
-);
 const readState = Layer.effect(CodexThreadReadState, makeCodexThreadReadState).pipe(
   Layer.provideMerge(Layer.mergeAll(events, kernel)),
 );
 const mainManagers = Layer.effect(CodexMainConversationManagers, makeMainConversationManagers).pipe(
   Layer.provideMerge(readState),
-);
-const userPresence = userPresenceLive.pipe(
-  Layer.provideMerge(Layer.mergeAll(events, rendererPresentation)),
 );
 const userInputAutoResolution = Layer.effect(
   CodexUserInputAutoResolution,

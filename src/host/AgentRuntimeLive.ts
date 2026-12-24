@@ -40,6 +40,7 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Schedule from "effect/Schedule";
 import { make as makePageWorkspaces } from "../main/agent-backend/PageWorkspaceApplication";
 import * as FileSystem from "effect/FileSystem";
@@ -73,7 +74,10 @@ import {
   isAgentProviderVariable,
   scrubHostAgentEnvironment,
 } from "./HostAgentPolicy";
-import { make as makeProviderCatalog } from "../main/agent-runtime/AgentRuntimeProviderCatalog";
+import {
+  followAccountPlan,
+  make as makeProviderCatalog,
+} from "../main/agent-runtime/AgentRuntimeProviderCatalog";
 import {
   AgentRuntimeSubscriptionUsage,
   make as makeSubscriptionUsage,
@@ -137,6 +141,7 @@ import {
 import { HostDiagnostics } from "./HostDiagnostics";
 import { codexAccountHistoryEnvironment } from "../main/platform/node/CodexAccountHome";
 import { CodexAccount } from "../main/codex-application/CodexAccount";
+import { reportedPlan } from "../main/codex-application/CodexAccountState";
 import { canonicalNativeSessionHome } from "../main/platform/node/NativeSessionCatalogPaths";
 import { shellQuote } from "../main/platform/node/NodexCliShell";
 import {
@@ -1180,6 +1185,20 @@ const supervisor = Layer.effectContext(
         ),
         Effect.forkScoped,
       );
+    if (codexAccount)
+      yield* followAccountPlan({
+        instanceId: CODEX_BINDING.instanceId,
+        plans: SubscriptionRef.changes(codexAccount.snapshot).pipe(Stream.map(reportedPlan)),
+        kept: keptProviderCatalog.saved,
+        read: product
+          .catalog({
+            instanceIds: [CODEX_BINDING.instanceId],
+            refresh: true,
+            waitForChecks: true,
+          })
+          // Only a whole catalog is kept for when execution is stopped.
+          .pipe(Effect.tap(() => product.catalogWhileRunning({}))),
+      }).pipe(Effect.forkScoped);
     // Managed worktree listing and retention learn about Agent chats from here on.
     yield* (yield* AgentChatWorktrees).register(product.worktreeChats);
     yield* Stream.mergeAll(

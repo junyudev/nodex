@@ -171,6 +171,15 @@ export function codexPlanLabel(planType: string | null | undefined): string | un
   }
 }
 
+/**
+ * The plan the usage service names. It is current, while `account/read` repeats the plan the saved
+ * sign-in was issued under, which can be days old after an upgrade.
+ */
+const codexReportedPlan = (snapshot: {
+  readonly planType?: string | null | undefined;
+}): string | undefined =>
+  snapshot.planType && snapshot.planType !== "unknown" ? snapshot.planType : undefined;
+
 function codexAccountEmail(account: CodexSchema.V2GetAccountResponse["account"]) {
   if (!account || account.type !== "chatgpt") return undefined;
   return account.email;
@@ -964,6 +973,9 @@ export const prepareCodexProviderStatus = Effect.fn("prepareCodexProviderStatus"
             });
     const workspaceId =
       rateLimits && "accountId" in rateLimits ? rateLimits.accountId?.trim() : undefined;
+    const plan =
+      rateLimits && "snapshot" in rateLimits ? codexReportedPlan(rateLimits.snapshot) : undefined;
+    const planLabel = codexPlanLabel(plan);
     const draft = build(
       {
         ...ready,
@@ -975,7 +987,12 @@ export const prepareCodexProviderStatus = Effect.fn("prepareCodexProviderStatus"
                 : "Codex couldn’t read its skills.",
             }
           : {}),
-        auth: workspaceId && !auth.workspaceId ? { ...auth, workspaceId } : auth,
+        auth: {
+          ...auth,
+          ...(plan ? { plan } : {}),
+          ...(planLabel ? { label: planLabel } : {}),
+          ...(workspaceId && !auth.workspaceId ? { workspaceId } : {}),
+        },
         ...(usageLimits ? { usageLimits } : {}),
       },
       catalog ? appendCustomCodexModels(catalog, customModels) : fallback,

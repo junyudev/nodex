@@ -60,6 +60,12 @@ const isUnansweredCheck = (snapshot: ServerProvider): boolean =>
   (snapshot.status === "error" && snapshot.auth.status !== "unauthenticated") ||
   snapshot.modelsProvisional === true;
 
+/** What was read for a workspace, or for none, says nothing about the other one now named. */
+const namesOtherWorkspace = (
+  next: ServerProvider["auth"],
+  previous: ServerProvider["auth"],
+): boolean => next.workspaceId !== undefined && next.workspaceId !== previous.workspaceId;
+
 /**
  * Whether the first answer of a check only repeats what a settled snapshot already says. The
  * snapshot's confirmed models then stay up until the same check has read them again.
@@ -76,7 +82,7 @@ const repeatsSettled = (previous: ServerProvider, next: ServerProvider): boolean
   next.auth.status === previous.auth.status &&
   next.auth.type === previous.auth.type &&
   next.auth.email?.toLowerCase() === previous.auth.email?.toLowerCase() &&
-  (next.auth.workspaceId === undefined || next.auth.workspaceId === previous.auth.workspaceId);
+  !namesOtherWorkspace(next.auth, previous.auth);
 
 function withUsageLimits(
   snapshot: ServerProvider,
@@ -87,6 +93,25 @@ function withUsageLimits(
   }
   const { usageLimits: _previous, ...rest } = snapshot;
   return usageLimits ? { ...rest, usageLimits } : rest;
+}
+
+/**
+ * The service names the plan an account has now; a local sign-in only names the plan it was issued
+ * under. A check that has not read the service keeps what it last said about the same account.
+ */
+function withKnownPlan(
+  auth: ServerProvider["auth"],
+  previous: ServerProvider["auth"],
+): ServerProvider["auth"] {
+  if (auth.plan !== undefined || previous.plan === undefined) return auth;
+  if (auth.status !== "authenticated" || auth.type !== previous.type) return auth;
+  if (!auth.email || auth.email.toLowerCase() !== previous.email?.toLowerCase()) return auth;
+  if (namesOtherWorkspace(auth, previous)) return auth;
+  return {
+    ...auth,
+    plan: previous.plan,
+    ...(previous.label === undefined ? {} : { label: previous.label }),
+  };
 }
 
 /** A check can retain ready state while its scheduler confirms a transient failure. */
@@ -169,10 +194,13 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
               })
             : state.snapshot.usageLimits;
       const workspaceId = state.snapshot.auth.workspaceId;
+      const auth = withKnownPlan(nextSnapshot.auth, state.snapshot.auth);
       const merged = withUsageLimits(
-        usageLimits !== nextSnapshot.usageLimits && workspaceId && !nextSnapshot.auth.workspaceId
-          ? { ...nextSnapshot, auth: { ...nextSnapshot.auth, workspaceId } }
-          : nextSnapshot,
+        usageLimits !== nextSnapshot.usageLimits && workspaceId && !auth.workspaceId
+          ? { ...nextSnapshot, auth: { ...auth, workspaceId } }
+          : auth === nextSnapshot.auth
+            ? nextSnapshot
+            : { ...nextSnapshot, auth },
         usageLimits,
       );
       if (Equal.equals(state.snapshot, merged)) {
@@ -303,11 +331,9 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           const previous = state.snapshot.auth;
           const differs = (a: string | undefined, b: string | undefined) =>
             a !== undefined && b !== undefined && a !== b;
-          // Limits read without a workspace cannot be attributed to a new one.
           const switchedAccount =
             differs(probedSnapshot.auth.email?.toLowerCase(), previous.email?.toLowerCase()) ||
-            (probedSnapshot.auth.workspaceId !== undefined &&
-              probedSnapshot.auth.workspaceId !== previous.workspaceId);
+            namesOtherWorkspace(probedSnapshot.auth, previous);
           const usageLimits = switchedAccount
             ? probedSnapshot.usageLimits
             : complete && probedSnapshot.usageLimits === undefined
@@ -325,13 +351,12 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
             (probedSnapshot.version !== null && probedSnapshot.version === state.snapshot.version
               ? state.snapshot.versionAdvisory
               : undefined);
+          const auth = withKnownPlan(probedSnapshot.auth, previous);
           const snapshot = withUsageLimits(
             {
               ...probedSnapshot,
               ...(versionAdvisory ? { versionAdvisory } : {}),
-              ...(workspaceId && !probedSnapshot.auth.workspaceId
-                ? { auth: { ...probedSnapshot.auth, workspaceId } }
-                : {}),
+              auth: workspaceId && !auth.workspaceId ? { ...auth, workspaceId } : auth,
             },
             usageLimits,
           );

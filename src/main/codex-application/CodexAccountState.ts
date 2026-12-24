@@ -28,6 +28,34 @@ export const signedOutAccountSnapshot = (
   requiresOpenAiAuth: true,
 });
 
+const namedPlan = (limits: CodexRateLimitsSnapshot | null | undefined): string | null =>
+  limits?.planType && limits.planType !== "unknown" ? limits.planType : null;
+
+/** An answer that names no plan says nothing about it, so the plan last named for it stands. */
+export const withLastNamedPlan = (
+  limits: CodexRateLimitsSnapshot | null,
+  previous: CodexRateLimitsSnapshot | null | undefined,
+): CodexRateLimitsSnapshot | null => {
+  const planType = namedPlan(limits) ?? namedPlan(previous);
+  return limits && planType ? { ...limits, planType } : limits;
+};
+
+/**
+ * The plan the usage service names for the account now, or null when it names none. `account/read`
+ * repeats the plan the saved sign-in was issued under, which can be days old after an upgrade.
+ */
+export const reportedPlan = (snapshot: CodexAccountSnapshot): string | null =>
+  snapshot.account?.type === "chatgpt" ? namedPlan(snapshot.rateLimits) : null;
+
+/** States the account under the plan the usage service names, when it names one. */
+export const withReportedPlan = (snapshot: CodexAccountSnapshot): CodexAccountSnapshot => {
+  const planType = reportedPlan(snapshot);
+  const { account } = snapshot;
+  if (account?.type !== "chatgpt" || planType === null || planType === account.planType)
+    return snapshot;
+  return { ...snapshot, account: { ...account, planType } };
+};
+
 /** Everything a usage read decides about the account, including when it last succeeded. */
 export type AccountRateLimitState = Pick<
   CodexAccountSnapshot,
@@ -54,14 +82,17 @@ export function mergeRateLimitsUpdate(
   if (!update) return previous ?? null;
   if (!previous) return update;
   if (update.limitId && previous.limitId && update.limitId !== previous.limitId) return previous;
-  return {
-    limitId: previous.limitId ?? update.limitId,
-    limitName: update.limitName ?? previous.limitName,
-    primary: update.primary ?? previous.primary,
-    secondary: update.secondary ?? previous.secondary,
-    credits: update.credits ?? previous.credits,
-    planType: update.planType ?? previous.planType,
-  };
+  return withLastNamedPlan(
+    {
+      limitId: previous.limitId ?? update.limitId,
+      limitName: update.limitName ?? previous.limitName,
+      primary: update.primary ?? previous.primary,
+      secondary: update.secondary ?? previous.secondary,
+      credits: update.credits ?? previous.credits,
+      planType: update.planType,
+    },
+    previous,
+  );
 }
 
 const normalizeTimestamp = (value: unknown): number => {

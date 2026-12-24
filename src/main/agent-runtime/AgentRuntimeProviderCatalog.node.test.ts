@@ -4,7 +4,9 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { AgentRuntimeOperations } from "@nodex/agent-runtime/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import { make } from "./AgentRuntimeProviderCatalog";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as TestClock from "effect/testing/TestClock";
+import { followAccountPlan, make } from "./AgentRuntimeProviderCatalog";
 
 const providers = [
   { instanceId: "codex", driver: "codex", models: [{ slug: "model-a", name: "Model A" }] },
@@ -73,4 +75,57 @@ it.effect("keeps a live account failure out of the stopped catalog", () =>
     assert.isUndefined(saved?.message);
     assert.deepStrictEqual(saved?.models, codex?.models);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("reads an account's models again until they describe the plan it has now", () =>
+  Effect.gen(function* () {
+    const readUnder = (plan: string, row: object = {}) =>
+      [
+        { ...providers[0], enabled: true, auth: { status: "authenticated", plan }, ...row },
+      ] as unknown as typeof providers;
+    const plan = yield* SubscriptionRef.make<string | null>(null);
+    const agent = { kept: readUnder("free"), answer: readUnder("free"), reachable: false };
+    let reads = 0;
+    yield* followAccountPlan({
+      instanceId: "codex",
+      plans: SubscriptionRef.changes(plan),
+      kept: Effect.sync(() => agent.kept),
+      read: Effect.suspend(() => {
+        reads += 1;
+        if (!agent.reachable) return Effect.fail("offline");
+        agent.kept = agent.answer;
+        return Effect.succeed(agent.answer);
+      }),
+    }).pipe(Effect.forkScoped({ startImmediately: true }));
+    const nowOn = (next: string | null) =>
+      SubscriptionRef.set(plan, next).pipe(Effect.andThen(TestClock.adjust("0 seconds")));
+
+    // The kept models already describe this plan.
+    yield* nowOn("free");
+    assert.strictEqual(reads, 0);
+    // The upgrade is noticed while Codex is out of reach, then while it still lists the old plan.
+    yield* nowOn("plus");
+    assert.strictEqual(reads, 1);
+    agent.reachable = true;
+    yield* TestClock.adjust("30 seconds");
+    assert.strictEqual(reads, 2);
+    agent.answer = readUnder("plus", { modelsProvisional: true });
+    yield* TestClock.adjust("1 minute");
+    assert.strictEqual(reads, 3);
+    agent.answer = readUnder("plus");
+    yield* TestClock.adjust("2 minutes");
+    assert.strictEqual(reads, 4);
+    yield* TestClock.adjust("1 hour");
+    assert.strictEqual(reads, 4);
+    // Signing out ends the attempts; an account nobody answers for is not asked forever.
+    agent.reachable = false;
+    yield* nowOn("pro");
+    assert.strictEqual(reads, 5);
+    yield* nowOn(null);
+    yield* TestClock.adjust("1 hour");
+    assert.strictEqual(reads, 5);
+    yield* nowOn("pro");
+    yield* TestClock.adjust("1 day");
+    assert.strictEqual(reads, 11);
+  }).pipe(Effect.scoped),
 );
