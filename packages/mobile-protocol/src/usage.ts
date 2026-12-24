@@ -1,5 +1,12 @@
 import { z } from "zod";
 
+import {
+  resolveUsageSeverity,
+  type UsageRingGauge,
+  type UsageRingHalf,
+  type UsageRingLevel,
+} from "./usage-ring";
+
 /**
  * What an account has left, as a computer last read it from the provider, and what a meter shows
  * of that now. The desktop's rail and a phone draw their rings from the same rules, so one reading
@@ -21,6 +28,11 @@ export interface UsageWindowReading {
   readonly durationMins: number | null;
   /** Account windows limit every request; model windows limit only that model's requests. */
   readonly scope: "account" | "model";
+  /**
+   * The quota this window measures, when an account has several that each limit only their own
+   * models, as Antigravity's groups do; absent when all its windows measure one.
+   */
+  readonly quota?: string | undefined;
 }
 
 /** A positive balance, or an account whose credits never run out. */
@@ -50,11 +62,6 @@ export interface UsageLevels {
   readonly credits: UsageCredits | null;
   /** A prepaid balance the account spends from; null when it has none. */
   readonly balance: UsageBalance | null;
-  /**
-   * Each account window limits only its own models' requests, as Antigravity's quota groups do,
-   * so a shorter window never holds back a longer one.
-   */
-  readonly separateQuotas?: true | undefined;
 }
 
 /** One account's levels as a Host sends them to its owner's phone. */
@@ -72,6 +79,7 @@ export const UsageAccountSchema = z.looseObject({
       resetsAt: z.number().nullable(),
       durationMins: z.number().nullable(),
       scope: z.enum(["account", "model"]),
+      quota: z.string().optional(),
     }),
   ),
   observedAt: z.number().nullable(),
@@ -85,7 +93,6 @@ export const UsageAccountSchema = z.looseObject({
       severity: UsageSeveritySchema.optional(),
     })
     .nullable(),
-  separateQuotas: z.literal(true).optional(),
 });
 export type UsageAccount = z.infer<typeof UsageAccountSchema>;
 
@@ -106,6 +113,11 @@ export interface UsageBalanceView extends UsageBalance {
   readonly severity: UsageSeverity;
 }
 
+export interface UsageHalves {
+  readonly short: UsageWindowView;
+  readonly long: UsageWindowView;
+}
+
 export interface UsageView<Reading extends UsageLevels = UsageLevels> {
   readonly reading: Reading;
   /**
@@ -117,13 +129,13 @@ export interface UsageView<Reading extends UsageLevels = UsageLevels> {
   readonly binding: MeasuredUsageWindowView | null;
   /** The balance and how loudly it should speak; null without one. */
   readonly balance: UsageBalanceView | null;
-  /** What the meter's ring draws: the binding window, else the balance since its last top-up. */
+  /** What a ring without halves draws: the binding window, else the balance since its last top-up. */
   readonly level: { readonly remainingPercent: number; readonly severity: UsageSeverity } | null;
   /**
-   * The account's longest window while a shorter one runs out first: the shorter window holds
-   * back the rest of this one's headroom until it resets, so the ring draws that rest faint.
+   * The two windows the ring's halves show: the longest of the quota that runs out first, and the
+   * shorter one with the least left. Null when that quota has only one window of known length.
    */
-  readonly heldBack: MeasuredUsageWindowView | null;
+  readonly halves: UsageHalves | null;
   readonly windows: readonly UsageWindowView[];
   /** The reading is old enough that use elsewhere on the account may have moved it. */
   readonly stale: boolean;
@@ -138,13 +150,6 @@ export const USAGE_READING_STALE_AFTER_MS = 30 * 60_000;
 
 export function getRemainingRateLimitPercent(usedPercent: number): number {
   return Math.max(0, Math.min(100, Math.round(100 - usedPercent)));
-}
-
-export function resolveUsageSeverity(remainingPercent: number): UsageSeverity {
-  if (remainingPercent <= 0) return "exhausted";
-  if (remainingPercent <= 15) return "critical";
-  if (remainingPercent <= 35) return "low";
-  return "normal";
 }
 
 /**
@@ -165,21 +170,59 @@ function compareWindows(left: UsageWindowReading, right: UsageWindowReading): nu
   return (left.durationMins ?? Infinity) - (right.durationMins ?? Infinity);
 }
 
-/** The longest account window with more left than the binding one, which is shorter. */
-function heldBackWindow(
-  accountWide: readonly MeasuredUsageWindowView[],
-  binding: MeasuredUsageWindowView | null,
-): MeasuredUsageWindowView | null {
-  if (binding === null || binding.durationMins === null) return null;
-  const bindingMins = binding.durationMins;
-  const longest = accountWide.reduce<MeasuredUsageWindowView | null>(
-    (longest, window) =>
-      window.durationMins !== null && window.durationMins > (longest?.durationMins ?? bindingMins)
+/** The window to show of several alike: the one with the least left, or one nobody has read since. */
+function leastLeft(windows: readonly UsageWindowView[]): UsageWindowView | null {
+  return windows.reduce<UsageWindowView | null>(
+    (least, window) =>
+      least === null ||
+      (window.state === "measured" &&
+        (least.state === "elapsed" || window.remainingPercent < least.remainingPercent))
         ? window
-        : longest,
+        : least,
     null,
   );
-  return longest && longest.remainingPercent > binding.remainingPercent ? longest : null;
+}
+
+function windowHalves(
+  windows: readonly UsageWindowView[],
+  binding: MeasuredUsageWindowView | null,
+): UsageHalves | null {
+  if (binding?.scope !== "account" || binding.durationMins === null) return null;
+  const quota = windows.filter(
+    (window) =>
+      window.scope === "account" && window.quota === binding.quota && window.durationMins !== null,
+  );
+  const lengthOf = (window: UsageWindowView) => window.durationMins ?? 0;
+  const longest = Math.max(...quota.map(lengthOf));
+  const short = leastLeft(quota.filter((window) => lengthOf(window) < longest));
+  const long = leastLeft(quota.filter((window) => lengthOf(window) === longest));
+  return short && long ? { short, long } : null;
+}
+
+/** Which half of the account's ring shows this window; null when the ring leaves it out. */
+export function usageRingHalf(
+  { halves }: Pick<UsageView, "halves">,
+  window: UsageWindowView,
+): UsageRingHalf | null {
+  if (halves?.short.id === window.id) return "short";
+  return halves?.long.id === window.id ? "long" : null;
+}
+
+/**
+ * Whether people are waiting for this window's reset, so it is counted down: the window is used up,
+ * or it is the ring's short one and runs out before the long one.
+ */
+export function isUsageWindowAwaited(
+  { halves }: Pick<UsageView, "halves">,
+  window: UsageWindowView,
+): boolean {
+  if (window.state === "elapsed") return false;
+  if (window.severity === "exhausted") return true;
+  return (
+    halves?.short.id === window.id &&
+    halves.long.state === "measured" &&
+    window.remainingPercent < halves.long.remainingPercent
+  );
 }
 
 export function describeUsageMeter<Reading extends UsageLevels>(
@@ -232,7 +275,7 @@ export function describeUsageMeter<Reading extends UsageLevels>(
             severity: balance.severity,
           }
         : null,
-    heldBack: reading.separateQuotas ? null : heldBackWindow(accountWide, binding),
+    halves: windowHalves(windows, binding),
     windows,
     stale,
     nextChangeAt: upcoming.length > 0 ? Math.min(...upcoming) : null,
@@ -240,44 +283,34 @@ export function describeUsageMeter<Reading extends UsageLevels>(
   };
 }
 
-/**
- * What lies under a ring's arc: `solid` below a measured level, `dotted` where nobody knows the
- * level, `spent` once a window is used up, and `credits` while credits carry the account past it.
- */
-export type UsageRingTrack = "solid" | "dotted" | "spent" | "credits";
-
 export interface UsageRing {
-  readonly track: UsageRingTrack;
-  /** The level from the top clockwise, faded once the reading is stale. */
-  readonly arc: {
-    readonly percent: number;
-    readonly severity: UsageSeverity;
-    readonly faded: boolean;
-  } | null;
-  /**
-   * How far beyond the arc a longer window reaches: headroom the arc's window holds back until it
-   * resets. A used-up window paints this stretch, which is what it blocks, instead of the track.
-   */
-  readonly heldBack: {
-    readonly percent: number;
-    readonly tone: UsageSeverity | "spent" | "credits";
-  } | null;
+  readonly gauge: UsageRingGauge;
+  /** The reading is stale, so the levels fade. */
+  readonly faded: boolean;
   /** The latest read failed, whatever the ring still shows. */
   readonly alert: boolean;
 }
 
 /** One meter's ring, for whichever screen draws it. */
 export function describeUsageRing(view: UsageView): UsageRing {
-  const { level, heldBack } = view;
-  const usedUp = view.creditsInUse ? "credits" : level?.severity === "exhausted" ? "spent" : null;
+  const { level, halves } = view;
+  const show = (remainingPercent: number, severity: UsageSeverity): UsageRingLevel => ({
+    percent: remainingPercent,
+    tone: severity === "exhausted" && view.creditsInUse ? "credits" : severity,
+  });
+  const half = (window: UsageWindowView): UsageRingLevel =>
+    window.state === "elapsed" ? "unknown" : show(window.remainingPercent, window.severity);
   return {
-    track: view.status === "unread" ? "dotted" : heldBack ? "solid" : (usedUp ?? "solid"),
-    arc: level
-      ? { percent: level.remainingPercent, severity: level.severity, faded: view.stale }
-      : null,
-    heldBack: heldBack
-      ? { percent: heldBack.remainingPercent, tone: usedUp ?? heldBack.severity }
-      : null,
+    gauge: halves
+      ? { kind: "halves", short: half(halves.short), long: half(halves.long) }
+      : {
+          kind: "whole",
+          level:
+            view.status === "unread"
+              ? "unknown"
+              : level && show(level.remainingPercent, level.severity),
+        },
+    faded: view.stale,
     alert: view.reading.readFailed,
   };
 }

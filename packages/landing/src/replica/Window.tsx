@@ -1,5 +1,11 @@
 import { AnimatePresence, animate, motion, useMotionValue, useTransform } from "motion/react";
 import { useEffect, type ReactNode } from "react";
+import {
+  drawUsageRing,
+  resolveUsageSeverity,
+  USAGE_RING_VIEW_BOX,
+  type UsageRingLevel,
+} from "@nodex/mobile-protocol/usage-ring";
 import { useReplicaCopy } from "./copy";
 import {
   AntigravityMark,
@@ -22,9 +28,10 @@ import {
   SidebarSearchIcon,
 } from "./icons";
 import {
-  WEEKLY_LEFT,
+  USAGE_LEFT,
   type AgentChoice,
   type MeteredProvider,
+  type PlanLeft,
   type ProviderKind,
   type UsageLeft,
 } from "../demos/lumen";
@@ -47,7 +54,6 @@ export interface SideGroup {
   readonly width: number;
   readonly children: ReactNode;
 }
-const RING_CIRCUMFERENCE = 2 * Math.PI * 12;
 
 /**
  * Shared desktop chrome: titlebar, navigation rail, contextual sidebar and the content frame. The
@@ -146,7 +152,7 @@ export function AppWindow({
         </span>
       </div>
       <div className="relative flex min-h-0 flex-1 pr-[3.28px] pb-[3.28px]">
-        {rail ? <Rail usage={usage ?? WEEKLY_LEFT} focused={focusedUsage} /> : null}
+        {rail ? <Rail usage={usage ?? USAGE_LEFT} focused={focusedUsage} /> : null}
         <div className="relative flex min-w-0 flex-1 overflow-hidden rounded-[9.84px] [corner-shape:superellipse(1.5)] shadow-[0_0_0_0.41px_var(--app-line),0_3.28px_13.12px_#0000000d]">
           {sidebar ? (
             <aside
@@ -260,63 +266,60 @@ function Rail({
 /** The rail's meters, in the app's order; an API key connection that reports usage has its own. */
 const RAIL_METERS: readonly MeteredProvider[] = ["deepseek", "antigravity", "claude", "codex"];
 
+const RING_TONE = {
+  ink: "var(--app-fg)",
+  low: "var(--usage-low)",
+  critical: "var(--usage-critical)",
+} as const;
+
+const ringLevel = (left: number): UsageRingLevel => {
+  const percent = Math.round(left * 100);
+  return { percent, tone: resolveUsageSeverity(percent) };
+};
+
 /**
- * UsageRingGlyph geometry and severity thresholds from workbench-rail-usage-meter.tsx. An Agent
- * that reports no usage, `left` null, draws a dotted track and no arc.
+ * The app's usage ring: a plan's five-hour window on the left and its week on the right, or one
+ * whole ring for a balance. An Agent that reports no usage, `left` null, draws a dotted track.
  */
 export function UsageRing({
   left,
   kind,
   className = "size-[19.68px]",
 }: {
-  readonly left: number | null;
+  readonly left: PlanLeft | number | null;
   readonly kind: ProviderKind;
   readonly className?: string;
 }) {
-  const reported = left !== null;
-  const remaining = Math.max(0, Math.min(1, left ?? 0));
-  const exhausted = remaining === 0;
-  const tone =
-    remaining <= 0.15
-      ? "var(--usage-critical)"
-      : remaining <= 0.35
-        ? "var(--usage-low)"
-        : "currentColor";
+  const strokes = drawUsageRing(
+    left !== null && typeof left === "object"
+      ? { kind: "halves", short: ringLevel(left.fiveHour), long: ringLevel(left.weekly) }
+      : { kind: "whole", level: left === null ? "unknown" : ringLevel(left) },
+  );
   return (
     <span className={cx("relative inline-flex shrink-0 items-center justify-center", className)}>
       <svg
-        viewBox="0 0 28 28"
-        className="absolute inset-0 size-full -rotate-90 overflow-visible"
+        viewBox={USAGE_RING_VIEW_BOX}
+        className="absolute inset-0 size-full overflow-visible"
         fill="none"
         aria-hidden="true"
       >
-        <circle
-          cx="14"
-          cy="14"
-          r="12"
-          strokeWidth="2.25"
-          strokeLinecap="round"
-          stroke={exhausted && reported ? tone : "currentColor"}
-          strokeOpacity={exhausted && reported ? 0.45 : reported ? 0.16 : 0.4}
-          strokeDasharray={reported ? undefined : "0.01 3.75"}
-        />
-        {remaining > 0 ? (
-          <circle
-            cx="14"
-            cy="14"
-            r="12"
-            strokeWidth="2.25"
+        {strokes.map((stroke) => (
+          <path
+            key={`${stroke.part}:${stroke.half}`}
+            d={stroke.path}
+            strokeWidth={stroke.width}
             strokeLinecap="round"
-            stroke={tone}
-            strokeDasharray={RING_CIRCUMFERENCE.toFixed(3)}
-            strokeDashoffset={(RING_CIRCUMFERENCE * (1 - remaining)).toFixed(3)}
-            className="transition-[stroke-dashoffset,stroke,stroke-opacity] duration-500 ease-out motion-reduce:transition-none"
+            stroke={RING_TONE[stroke.tone]}
+            strokeOpacity={stroke.opacity}
+            strokeDasharray={stroke.dash?.join(" ")}
+            strokeDashoffset={stroke.dashOffset}
+            className="transition-[stroke-dasharray,stroke-dashoffset,stroke,stroke-opacity] duration-500 ease-out motion-reduce:transition-none"
           />
-        ) : null}
+        ))}
       </svg>
       <ProviderMark
         kind={kind}
-        className={cx("size-[9.84px] fill-current", !reported && "opacity-60")}
+        className={cx("size-[9.84px] fill-current", left === null && "opacity-60")}
       />
     </span>
   );

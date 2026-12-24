@@ -157,7 +157,7 @@ function RailUsagePlaceholder({
         <span className="inline-flex text-(--sidebar-foreground-tertiary)">
           <UsageRingGlyph
             provider={provider}
-            track="dotted"
+            gauge={{ kind: "whole", level: "unknown" }}
             pulse={loading || retrying}
             alert={!loading}
           />
@@ -243,12 +243,7 @@ function RailCodexInstall({
         <span className="inline-flex text-(--sidebar-foreground-tertiary)">
           <UsageRingGlyph
             provider={CODEX_BINDING.driver}
-            track="dotted"
-            arc={
-              progress === null
-                ? null
-                : { percent: progress * 100, severity: "normal", faded: false }
-            }
+            gauge={{ kind: "progress", percent: (progress ?? 0) * 100 }}
             pulse={status.kind === "queued" || status.kind === "installing" || retrying}
             alert={stopped}
           />
@@ -633,7 +628,7 @@ export function WorkbenchRailAccountControls({
                 data-rail-account-state="signedOut"
                 className={WORKBENCH_RAIL_BUTTON_CLASS}
               >
-                <UsageRingGlyph provider={CODEX_BINDING.driver} track="open" />
+                <UsageRingGlyph provider={CODEX_BINDING.driver} gauge={{ kind: "open" }} />
               </NodexButton>
             }
             onChatGptLogin={() => void handleChatGptLogin()}

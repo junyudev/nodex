@@ -6,7 +6,7 @@ import { useUsage } from "../../runtime";
 import { cn } from "../../ui/cn";
 import { EmptyState, Txt } from "../../ui/primitives";
 import { useNow } from "../../ui/use-now";
-import { UsageRing } from "./UsageRing";
+import { UsageHalfMark, UsageRing } from "./UsageRing";
 import {
   usageAccountLine,
   usageLines,
@@ -22,6 +22,13 @@ const TEXT: Readonly<Record<UsageTone, string>> = {
   faint: "text-ink-3",
 };
 
+const HALF_TONE = {
+  ink: "ink",
+  warning: "low",
+  danger: "critical",
+  faint: "ink",
+} as const satisfies Readonly<Record<UsageTone, string>>;
+
 /** What is left, full when nothing is spent, and colored only once it runs low. */
 const LevelBar = ({
   bar,
@@ -33,7 +40,11 @@ const LevelBar = ({
   <View
     className={cn(
       "h-1 overflow-hidden rounded-full",
-      bar !== "unknown" && bar.severity === "exhausted" ? "bg-danger/25" : "bg-fill",
+      bar === "unknown" || bar.severity === "normal"
+        ? "bg-fill"
+        : bar.severity === "low"
+          ? "bg-warning/25"
+          : "bg-danger/25",
     )}
   >
     {bar === "unknown" ? null : (
@@ -56,6 +67,11 @@ const LevelBar = ({
 const Line = ({ line, faded }: { readonly line: UsageLine; readonly faded: boolean }) => (
   <View accessible className="gap-1.5">
     <View className="flex-row items-baseline gap-2">
+      {line.half === undefined ? null : (
+        <View className="self-center">
+          <UsageHalfMark half={line.half} tone={HALF_TONE[line.tone]} />
+        </View>
+      )}
       <Txt className="text-sm">{line.label}</Txt>
       <Txt
         className={cn(

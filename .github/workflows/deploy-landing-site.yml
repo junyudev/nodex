@@ -6,6 +6,7 @@ on:
       - main
     paths:
       - "packages/landing/**"
+      - "packages/mobile-protocol/src/usage-ring.ts"
       - "src/renderer/assets/subagent-avatars/**"
       - "src/shared/release-download.ts"
       - ".github/workflows/deploy-landing-site.yml"

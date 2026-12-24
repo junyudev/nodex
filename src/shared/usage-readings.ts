@@ -229,6 +229,7 @@ export function runtimeUsageReading(
       resetsAt: epochMs(window.resetsAt),
       durationMins: window.windowDurationMins ?? null,
       scope,
+      ...(meter?.separateQuotas ? { quota: window.id.replace(/-(?:5h|weekly)$/, "") } : {}),
     };
   });
   const accountIdentity =
@@ -260,7 +261,6 @@ export function runtimeUsageReading(
             : null,
         }
       : null,
-    ...(meter?.separateQuotas ? { separateQuotas: true } : {}),
   };
 }
 

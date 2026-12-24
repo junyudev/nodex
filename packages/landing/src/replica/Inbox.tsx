@@ -9,6 +9,7 @@ import {
   type Dispatch,
   type InboxMessage,
   type ProviderKind,
+  type PlanLeft,
   type UsageLeft,
 } from "../demos/lumen";
 import { AgentLabel, UsageRing, cx } from "./Window";
@@ -311,7 +312,7 @@ export function InboxAllClear({
   const guide: readonly {
     readonly kind: ProviderKind;
     readonly title: string;
-    readonly left: number | null;
+    readonly left: PlanLeft | number | null;
     readonly note?: string;
     /** A prepaid balance reads the amount left rather than a share. */
     readonly balance?: string;
@@ -379,7 +380,12 @@ export function InboxAllClear({
                         ? copy.amountLeft(entry.balance)
                         : entry.left === null
                           ? copy.notReported
-                          : copy.budgetLeft(Math.round(entry.left * 100))}
+                          : copy.budgetLeft(
+                              Math.round(
+                                (typeof entry.left === "object" ? entry.left.weekly : entry.left) *
+                                  100,
+                              ),
+                            )}
                     </span>
                   </span>
                   {entry.note ? <span className="text-app-muted">{entry.note}</span> : null}

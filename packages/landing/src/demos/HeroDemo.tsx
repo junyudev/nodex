@@ -47,7 +47,7 @@ import {
   COLD_START_FILES,
   lumen,
   MODEL_CATALOG,
-  WEEKLY_LEFT,
+  USAGE_LEFT,
   type AgentChoice,
   type InboxMessage,
 } from "./lumen";
@@ -643,7 +643,7 @@ function InboxStream({
             ))}
           </AnimatePresence>
           <AnimatePresence>
-            {clear ? <InboxAllClear usage={WEEKLY_LEFT} suggestedBy={AGENTS.solHigh} /> : null}
+            {clear ? <InboxAllClear usage={USAGE_LEFT} suggestedBy={AGENTS.solHigh} /> : null}
           </AnimatePresence>
         </div>
         <div className="mt-3 w-full max-w-[640px]">{composer}</div>

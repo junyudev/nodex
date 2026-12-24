@@ -5,7 +5,8 @@
   "description": "Bounded phone RPC, stream, Device-link and sealed notification contracts for a Space",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./usage-ring": "./src/usage-ring.ts"
   },
   "scripts": {
     "typecheck": "tsc-rs --project tsconfig.json --noEmit"

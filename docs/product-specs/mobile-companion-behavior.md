@@ -121,7 +121,7 @@ Space's computer works with stays at its foot.
 
 - The menu's foot shows one ring per account the desktop's rail meters, in the rail's order from its
   foot up: Nodex credits, Codex, other subscriptions, then API keys. A ring means what it means
-  [on the rail](workbench-shell.md): the same level, colors, held-back headroom, dimming and amber
+  [on the rail](workbench-shell.md): the same halves, levels, colors, dimming and amber
   dot. An account whose meter is turned off in the desktop's settings, one billed by use, and one
   not signed in have none; without any ring the foot is gone.
 - Tapping the rings opens a sheet with every account behind them: its plan and address, each window

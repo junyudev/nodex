@@ -68,7 +68,10 @@ export interface AgentUsageMeter {
   readonly preference: string;
   readonly label: string;
   readonly accountWindows?: readonly string[];
-  /** Each window limits only its own models, so a shorter one never holds back a longer one. */
+  /**
+   * The account has several quotas that each limit only their own models. A window's id names its
+   * quota before its length: `gemini-5h` and `gemini-weekly` measure one quota.
+   */
   readonly separateQuotas?: true;
   readonly keepWindowLabels?: true;
   readonly accountTypes?: readonly string[];

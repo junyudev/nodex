@@ -1,7 +1,10 @@
 import {
   formatUsagePlan,
+  isUsageWindowAwaited,
+  usageRingHalf,
   type UsageAccount,
   type UsageBalance,
+  type UsageRingHalf,
   type UsageSeverity,
   type UsageView,
   type UsageWindowView,
@@ -18,6 +21,8 @@ export type UsageTone = "ink" | "warning" | "danger" | "faint";
 export interface UsageLine {
   readonly key: string;
   readonly label: string;
+  /** The half of the ring that shows it, null for neither; absent when the ring has no halves. */
+  readonly half?: UsageRingHalf | null;
   readonly note: string | null;
   readonly noteTone?: "warning";
   readonly value: string;
@@ -59,10 +64,12 @@ export const formatUsageAmount = ({
 
 const windowLine = (window: UsageWindowView, view: AccountView, now: number): UsageLine => {
   const { id: key, label, resetsAt } = window;
+  const half = view.halves ? { half: usageRingHalf(view, window) } : {};
   if (window.state === "elapsed") {
     return {
       key,
       label,
+      ...half,
       note: resetsAt === null ? null : `Reset ${formatMoment(resetsAt, now)}`,
       value: "Not read since",
       tone: "faint",
@@ -71,10 +78,11 @@ const windowLine = (window: UsageWindowView, view: AccountView, now: number): Us
   }
   const usedUp = window.severity === "exhausted";
   // A wait is counted down; a reset nobody is waiting for is only named.
-  const waited = usedUp || (view.heldBack !== null && window.id === view.binding?.id);
+  const waited = isUsageWindowAwaited(view, window);
   return {
     key,
     label,
+    ...half,
     note:
       resetsAt === null
         ? null
@@ -149,12 +157,24 @@ export const usageReadLine = (
     : null;
 };
 
+const windowSummary = (window: UsageWindowView): string =>
+  window.state === "elapsed"
+    ? `${window.label} window reset since last read`
+    : window.severity === "exhausted"
+      ? `${window.label} limit reached`
+      : `${window.remainingPercent}% left in ${window.label} window`;
+
 /** What a ring says, for someone who hears it instead. */
-export const usageSummary = ({ reading: { title }, binding, balance }: AccountView): string => {
+export const usageSummary = ({
+  reading: { title },
+  binding,
+  halves,
+  balance,
+}: AccountView): string => {
   if (binding)
-    return binding.severity === "exhausted"
-      ? `${title}, ${binding.label} limit reached`
-      : `${title}, ${binding.remainingPercent}% left in ${binding.label} window`;
+    return [title, ...(halves ? [halves.short, halves.long] : [binding]).map(windowSummary)].join(
+      ", ",
+    );
   if (balance)
     return balance.severity === "exhausted"
       ? `${title}, balance used up`

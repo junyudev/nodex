@@ -7,7 +7,7 @@ import { NodexButton } from "@/components/ui/button";
 import { NodexHoverCard } from "@/components/ui/hover-card";
 import { UsageMeterCard, UsageRingGlyph } from "@/components/workbench/workbench-rail-usage-meter";
 import { useClockAt } from "@/lib/use-clock-at";
-import { describeUsageMeterLabel, type UsageSeverity } from "@/lib/usage-meter";
+import { describeUsageMeterLabel, describeUsageRing, type UsageSeverity } from "@/lib/usage-meter";
 import { cn } from "@/lib/utils";
 import { inboxAgentLine, type InboxAgentPresentation } from "./inbox-agent-model";
 import {
@@ -105,26 +105,17 @@ function BudgetRing({
   readonly nowMs: number;
 }) {
   const intl = useIntl();
-  const { budget, usage } = model;
+  const { usage } = model;
   const mark = (
     <AgentInstanceIcon
       binding={{ driver: model.kind, instanceId: model.instanceId }}
       className="fill-current"
     />
   );
-  const track =
-    budget.kind === "spent"
-      ? "spent"
-      : budget.kind === "left" || budget.kind === "balance"
-        ? "solid"
-        : "dotted";
+  const ring = <UsageRingGlyph provider={model.kind} mark={mark} {...describeUsageRing(usage)} />;
   // An Agent that reports neither windows nor a balance has no card to show.
   if (usage.windows.length === 0 && !usage.balance)
-    return (
-      <span className="inline-flex shrink-0 text-token-foreground">
-        <UsageRingGlyph provider={model.kind} mark={mark} track={track} />
-      </span>
-    );
+    return <span className="inline-flex shrink-0 text-token-foreground">{ring}</span>;
   return (
     <NodexHoverCard
       ariaLabel={intl.formatMessage(
@@ -142,26 +133,7 @@ function BudgetRing({
         aria-label={describeUsageMeterLabel(usage, nowMs)}
         className="cursor-interaction inline-flex shrink-0 rounded-full text-token-foreground outline-none focus-visible:ring-2 focus-visible:ring-token-focus-border"
       >
-        <UsageRingGlyph
-          provider={model.kind}
-          mark={mark}
-          track={track}
-          arc={
-            budget.kind === "left"
-              ? {
-                  percent: budget.percent,
-                  severity: budget.severity,
-                  faded: budget.readAgo !== null,
-                }
-              : budget.kind === "balance" && usage.level
-                ? {
-                    percent: usage.level.remainingPercent,
-                    severity: usage.level.severity,
-                    faded: usage.stale,
-                  }
-                : null
-          }
-        />
+        {ring}
       </button>
     </NodexHoverCard>
   );

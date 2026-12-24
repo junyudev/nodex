@@ -8,6 +8,11 @@ import {
   describeUsageMeter,
   describeUsageMeterLabel,
   describeUsageRing,
+  drawUsageRing,
+  drawUsageRingHalfMark,
+  isUsageWindowAwaited,
+  usageRingHalf,
+  USAGE_RING_VIEW_BOX,
   describeUsageProvenance,
   formatRateLimitResetLabel,
   formatUsageCountdown,
@@ -20,45 +25,34 @@ import {
   type UsageMeterView,
   type UsageProvider,
   type UsageReading,
-  type UsageRing as UsageRingView,
-  type UsageRingTrack,
+  type UsageRingGauge,
+  type UsageRingStroke,
   type UsageSeverity,
   type UsageWindowView,
 } from "@/lib/usage-meter";
 import { useClockAt } from "@/lib/use-clock-at";
 import { cn } from "@/lib/utils";
 
-const RING_RADIUS = 12;
-const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
-/** Held-back headroom sits between the track (0.16) and a dimmed reading's arc (0.4). */
-const HELD_BACK_OPACITY = 0.38;
-
-/**
- * The open track: the ring with a 70° gap at the lower right, where a plus offers to sign in.
- * The SVG is turned a quarter left so arcs start at the top; 135° here is the lower right.
- */
-const OPEN_GAP_CENTER = 135;
-const OPEN_GAP_HALF = 35;
-const ringPoint = (degrees: number) => {
-  const radians = (degrees * Math.PI) / 180;
-  return [14 + RING_RADIUS * Math.cos(radians), 14 + RING_RADIUS * Math.sin(radians)] as const;
-};
-const OPEN_TRACK_PATH = (() => {
-  const [startX, startY] = ringPoint(OPEN_GAP_CENTER + OPEN_GAP_HALF);
-  const [endX, endY] = ringPoint(OPEN_GAP_CENTER - OPEN_GAP_HALF);
-  return `M ${startX.toFixed(3)} ${startY.toFixed(3)} A ${RING_RADIUS} ${RING_RADIUS} 0 1 1 ${endX.toFixed(3)} ${endY.toFixed(3)}`;
-})();
-const OPEN_PLUS_PATH = (() => {
-  const [x, y] = ringPoint(OPEN_GAP_CENTER);
-  const arm = 3.2;
-  return `M ${(x - arm).toFixed(3)} ${y.toFixed(3)} H ${(x + arm).toFixed(3)} M ${x.toFixed(3)} ${(y - arm).toFixed(3)} V ${(y + arm).toFixed(3)}`;
-})();
-
 const SEVERITY_TONE: Readonly<Record<UsageSeverity, string>> = {
   normal: "currentColor",
   low: "var(--yellow-text)",
   critical: "var(--red-text)",
   exhausted: "var(--red-text)",
+};
+
+const SEVERITY_RING_TONE: Readonly<Record<UsageSeverity, UsageRingStroke["tone"]>> = {
+  normal: "ink",
+  low: "low",
+  critical: "critical",
+  exhausted: "critical",
+};
+
+/** A bar's track is its own color made faint, as the ring's is. */
+const LEVEL_BAR_TRACK: Readonly<Record<UsageSeverity, string>> = {
+  normal: "bg-token-foreground/12",
+  low: "bg-(--yellow-text)/24",
+  critical: "bg-(--red-text)/24",
+  exhausted: "bg-(--red-text)/24",
 };
 
 const SEVERITY_TEXT: Readonly<Record<UsageSeverity, string | undefined>> = {
@@ -68,29 +62,46 @@ const SEVERITY_TEXT: Readonly<Record<UsageSeverity, string | undefined>> = {
   exhausted: "text-(--red-text)",
 };
 
-/** `open` is this desktop's own: an account not signed in yet. */
-type RailRingTrack = UsageRingTrack | "open";
-
-const clampPercent = (percent: number) => Math.max(0, Math.min(100, percent));
-
-/**
- * Dashes one stretch of the ring, from `from` to `to` percent clockwise from the top. A full ring
- * is a plain circle: a dash's round caps would overlap at the top.
- */
-function ringSegment(from: number, to: number) {
-  if (from <= 0 && to >= 100) return {};
-  return {
-    strokeDasharray: `${((RING_CIRCUMFERENCE * (to - from)) / 100).toFixed(3)} ${RING_CIRCUMFERENCE.toFixed(3)}`,
-    strokeDashoffset: ((-RING_CIRCUMFERENCE * from) / 100).toFixed(3),
-  };
-}
-
-const RING_TRACK_PAINT: Readonly<Record<UsageRingTrack, { stroke: string; opacity: number }>> = {
-  solid: { stroke: "currentColor", opacity: 0.16 },
-  dotted: { stroke: "currentColor", opacity: 0.4 },
-  spent: { stroke: "var(--red-text)", opacity: 0.45 },
-  credits: { stroke: "var(--yellow-text)", opacity: 0.45 },
+const RING_TONE: Readonly<Record<UsageRingStroke["tone"], string>> = {
+  ink: "var(--sidebar-foreground)",
+  low: "var(--yellow-text)",
+  critical: "var(--red-text)",
 };
+
+/** Paints a ring's strokes, or the small mark that names one of its halves. */
+function RingStrokes({
+  strokes,
+  className,
+}: {
+  readonly strokes: readonly UsageRingStroke[];
+  readonly className: string;
+}) {
+  return (
+    <svg
+      viewBox={USAGE_RING_VIEW_BOX}
+      className={cn("overflow-visible", className)}
+      fill="none"
+      aria-hidden="true"
+    >
+      {strokes.map((stroke) => (
+        <path
+          key={`${stroke.part}:${stroke.half}`}
+          data-usage-ring-part={stroke.part}
+          data-usage-ring-half={stroke.half ?? undefined}
+          data-usage-ring-tone={stroke.tone}
+          d={stroke.path}
+          strokeWidth={stroke.width}
+          strokeLinecap="round"
+          stroke={RING_TONE[stroke.tone]}
+          strokeOpacity={stroke.opacity}
+          strokeDasharray={stroke.dash?.join(" ")}
+          strokeDashoffset={stroke.dashOffset}
+          className="transition-[stroke-dasharray,stroke-dashoffset,stroke,stroke-opacity] duration-500 ease-out motion-reduce:transition-none"
+        />
+      ))}
+    </svg>
+  );
+}
 
 /** The reading came from this computer's Agent, never from the account's other devices. */
 function usageHostLabel(intl: IntlShape): string {
@@ -122,24 +133,17 @@ function UsageProviderMark({
 }
 
 /**
- * The rail's usage glyph: the provider's mark inside one ring. A solid track with an arc is a
- * measured level, a dotted track is a level Nodex does not know (with an arc, the provider's own
- * download while it installs), a red track is a window that
- * is used up, an amber track is a used-up window that credits are carrying the account past, and
- * an open track with a plus is an account not signed in yet. Only low levels take color; a healthy
- * meter stays as quiet as the rail around it.
- *
- * When a shorter window runs out before a longer one, the arc continues faintly to the longer
- * window's level: headroom the shorter window holds back until it resets. A used-up window then
- * paints only what it holds back, not the whole track.
+ * The rail's usage glyph: the provider's mark inside its ring, which `@nodex/mobile-protocol` draws.
+ * The left half is the short window and the right half the long one, both rising from the bottom, so
+ * the higher side has more left. An account with one limit has the whole ring. Only a low side takes
+ * color; a healthy meter stays as quiet as the rail around it.
  */
 export function UsageRingGlyph({
   provider,
   instanceId,
   mark,
-  track,
-  arc,
-  heldBack,
+  gauge,
+  faded = false,
   alert = false,
   pulse = false,
 }: {
@@ -148,95 +152,22 @@ export function UsageRingGlyph({
   readonly instanceId?: string;
   /** Replaces the provider mark, as for Nodex's own credit ring. */
   readonly mark?: ReactNode;
-  readonly track: RailRingTrack;
-  readonly arc?: UsageRingView["arc"];
-  readonly heldBack?: UsageRingView["heldBack"];
+  readonly gauge: UsageRingGauge;
+  readonly faded?: boolean;
   readonly alert?: boolean;
   readonly pulse?: boolean;
 }) {
-  const percent = arc ? clampPercent(arc.percent) : 0;
-  const heldBackPercent = heldBack ? clampPercent(heldBack.percent) : 0;
-  const heldBackPaint =
-    heldBack?.tone === "spent" || heldBack?.tone === "credits"
-      ? RING_TRACK_PAINT[heldBack.tone]
-      : heldBack && {
-          stroke: SEVERITY_TONE[heldBack.tone],
-          opacity: arc?.faded ? HELD_BACK_OPACITY * 0.6 : HELD_BACK_OPACITY,
-        };
-  const trackPaint = RING_TRACK_PAINT[track === "open" ? "solid" : track];
+  const unread = gauge.kind === "progress" || (gauge.kind === "whole" && gauge.level === "unknown");
   return (
     <span
+      data-usage-ring={gauge.kind}
       className={cn(
         "relative inline-flex size-6 shrink-0 items-center justify-center",
         pulse && "animate-pulse motion-reduce:animate-none",
       )}
     >
-      <svg
-        viewBox="0 0 28 28"
-        className="absolute inset-0 size-full -rotate-90 overflow-visible"
-        fill="none"
-        aria-hidden="true"
-      >
-        {track === "open" ? (
-          <>
-            <path
-              data-usage-ring-track={track}
-              d={OPEN_TRACK_PATH}
-              strokeWidth="2.25"
-              strokeLinecap="round"
-              stroke="currentColor"
-              strokeOpacity={0.16}
-            />
-            <path d={OPEN_PLUS_PATH} strokeWidth="2" strokeLinecap="round" stroke="currentColor" />
-          </>
-        ) : (
-          <circle
-            data-usage-ring-track={track}
-            cx="14"
-            cy="14"
-            r={RING_RADIUS}
-            strokeWidth="2.25"
-            strokeLinecap="round"
-            stroke={trackPaint.stroke}
-            strokeOpacity={trackPaint.opacity}
-            strokeDasharray={track === "dotted" ? "0.01 3.75" : undefined}
-          />
-        )}
-        {heldBack && heldBackPaint && heldBackPercent > percent ? (
-          <circle
-            data-usage-ring-held-back={heldBack.tone}
-            cx="14"
-            cy="14"
-            r={RING_RADIUS}
-            strokeWidth="2.25"
-            strokeLinecap="round"
-            stroke={heldBackPaint.stroke}
-            strokeOpacity={heldBackPaint.opacity}
-            {...ringSegment(percent, heldBackPercent)}
-            className="transition-[stroke-dasharray,stroke-dashoffset,stroke,stroke-opacity] duration-500 ease-out motion-reduce:transition-none"
-          />
-        ) : null}
-        {arc && percent > 0 ? (
-          <circle
-            data-usage-ring-arc={arc.severity}
-            cx="14"
-            cy="14"
-            r={RING_RADIUS}
-            strokeWidth="2.25"
-            strokeLinecap="round"
-            stroke={SEVERITY_TONE[arc.severity]}
-            strokeOpacity={arc.faded ? 0.4 : 1}
-            {...ringSegment(0, percent)}
-            className="transition-[stroke-dasharray,stroke-dashoffset,stroke,stroke-opacity] duration-500 ease-out motion-reduce:transition-none"
-          />
-        ) : null}
-      </svg>
-      <span
-        className={cn(
-          "inline-flex [&>svg]:size-3",
-          (track === "dotted" || arc?.faded) && "opacity-60",
-        )}
-      >
+      <RingStrokes strokes={drawUsageRing(gauge, faded)} className="absolute inset-0 size-full" />
+      <span className={cn("inline-flex [&>svg]:size-3", (unread || faded) && "opacity-60")}>
         {mark ?? (
           <UsageProviderMark provider={provider} instanceId={instanceId} className="fill-current" />
         )}
@@ -263,16 +194,19 @@ function UsageRing({ view }: { readonly view: UsageMeterView }) {
 
 /** A card row's heading: what it measures, a note beside it, and the level at its end. */
 function UsageRowHeading({
+  icon,
   label,
   meta,
   children,
 }: {
+  readonly icon?: ReactNode;
   readonly label: string;
   readonly meta: ReactNode;
   readonly children: ReactNode;
 }) {
   return (
     <div className="flex items-baseline gap-1.5 text-xs text-token-description-foreground">
+      {icon}
       <span className="shrink-0 text-sm font-medium text-token-foreground">{label}</span>
       {meta ? <span className="min-w-0 truncate">{meta}</span> : null}
       <span className="ml-auto shrink-0 tabular-nums">{children}</span>
@@ -302,10 +236,7 @@ function UsageLevelBar({
       aria-valuemax={100}
       aria-valuenow={remainingPercent}
       aria-valuetext={valueText}
-      className={cn(
-        "h-1 overflow-hidden rounded-full",
-        severity === "exhausted" ? "bg-(--red-text)/20" : "bg-token-foreground/10",
-      )}
+      className={cn("h-1 overflow-hidden rounded-full", LEVEL_BAR_TRACK[severity])}
     >
       {remainingPercent > 0 ? (
         <div
@@ -314,7 +245,7 @@ function UsageLevelBar({
             width: `${remainingPercent}%`,
             backgroundColor:
               severity === "normal" ? "var(--color-token-foreground)" : SEVERITY_TONE[severity],
-            opacity: faded ? 0.4 : severity === "normal" ? 0.55 : 1,
+            opacity: (severity === "normal" ? 0.7 : 1) * (faded ? 0.45 : 1),
           }}
         />
       ) : null}
@@ -324,13 +255,12 @@ function UsageLevelBar({
 
 function UsageWindowRow({
   window,
-  holdingBack,
+  view,
   faded,
   now,
 }: {
   readonly window: UsageWindowView;
-  /** This window runs out before a longer one, whose headroom returns when this one resets. */
-  readonly holdingBack: boolean;
+  readonly view: UsageMeterView;
   readonly faded: boolean;
   readonly now: number;
 }) {
@@ -346,7 +276,7 @@ function UsageWindowRow({
           )
       : window.resetsAt === null
         ? null
-        : exhausted || holdingBack
+        : isUsageWindowAwaited(view, window)
           ? intl.formatMessage(
               {
                 id: "workbench.workbenchRailUsageMeter.resetFuture",
@@ -367,7 +297,21 @@ function UsageWindowRow({
       data-usage-window-state={window.state}
       className="flex flex-col gap-1.5"
     >
-      <UsageRowHeading label={window.label} meta={meta}>
+      <UsageRowHeading
+        icon={
+          view.halves ? (
+            <RingStrokes
+              strokes={drawUsageRingHalfMark(
+                usageRingHalf(view, window),
+                window.state === "elapsed" ? "ink" : SEVERITY_RING_TONE[window.severity],
+              )}
+              className="size-3 shrink-0 self-center"
+            />
+          ) : null
+        }
+        label={window.label}
+        meta={meta}
+      >
         {window.state === "elapsed" ? (
           intl.formatMessage({
             id: "workbench.workbenchRailUsageMeter.unread",
@@ -608,7 +552,7 @@ export function UsageMeterCard({
       : describeUsageProvenance(view, hostLabel ?? usageHostLabel(intl), now);
   const empty = emptyUsageMessage(view, intl);
   return (
-    <div data-usage-card={reading.provider} className="flex w-76 flex-col">
+    <div data-usage-card={reading.provider} className="flex w-80 flex-col">
       <div className="flex items-center gap-2.5 py-2.5 pr-2 pl-3">
         <UsageProviderMark
           provider={reading.provider}
@@ -646,7 +590,7 @@ export function UsageMeterCard({
             <UsageWindowRow
               key={window.id}
               window={window}
-              holdingBack={view.heldBack !== null && window.id === view.binding?.id}
+              view={view}
               faded={view.stale}
               now={now}
             />

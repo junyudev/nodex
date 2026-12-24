@@ -1,5 +1,10 @@
 import { getIntl } from "@/lib/i18n";
-import type { UsageBalance, UsageCredits, UsageView } from "@nodex/mobile-protocol";
+import type {
+  UsageBalance,
+  UsageCredits,
+  UsageView,
+  UsageWindowView,
+} from "@nodex/mobile-protocol";
 import type { SubscriptionUsageSnapshot } from "../../shared/agent-runtime-api";
 import {
   codexUsageReading as readCodexUsage,
@@ -21,6 +26,11 @@ import type { CodexAccountSnapshot } from "./types";
 export {
   describeUsageMeter,
   describeUsageRing,
+  drawUsageRing,
+  drawUsageRingHalfMark,
+  isUsageWindowAwaited,
+  usageRingHalf,
+  USAGE_RING_VIEW_BOX,
   formatUsagePlan,
   getRemainingRateLimitPercent,
   resolveBalanceSeverity,
@@ -30,7 +40,8 @@ export {
   type UsageBalanceView,
   type UsageCredits,
   type UsageRing,
-  type UsageRingTrack,
+  type UsageRingGauge,
+  type UsageRingStroke,
   type UsageSeverity,
   type UsageWindowReading,
   type UsageWindowView,
@@ -253,7 +264,34 @@ function describeCreditsInUse({ creditsInUse, reading: { credits } }: UsageMeter
       );
 }
 
-/** What the rail announces for one meter; the card carries the rest. */
+/** What is left in one window, or since when nobody knows, as the rail announces it. */
+function describeWindowLevel(window: UsageWindowView, now: number): string {
+  const name = window.label.toLocaleLowerCase(getIntl().locale);
+  if (window.state === "elapsed")
+    return getIntl().formatMessage(
+      { id: "lib.usageMeter.windowReset", defaultMessage: "{window} window reset since last read" },
+      { window: name },
+    );
+  if (window.severity !== "exhausted")
+    return getIntl().formatMessage(
+      { id: "lib.usageMeter.remaining", defaultMessage: "{percent}% left in {window} window" },
+      { percent: window.remainingPercent, window: name },
+    );
+  return window.resetsAt
+    ? getIntl().formatMessage(
+        {
+          id: "lib.usageMeter.exhaustedReset",
+          defaultMessage: "{window} limit reached, resets {countdown}",
+        },
+        { window: name, countdown: formatUsageCountdown(window.resetsAt, now) },
+      )
+    : getIntl().formatMessage(
+        { id: "lib.usageMeter.exhausted", defaultMessage: "{window} limit reached" },
+        { window: name },
+      );
+}
+
+/** What the rail announces for one meter: what its ring shows, left to right. */
 export function describeUsageMeterLabel(view: UsageMeterView, now: number = Date.now()): string {
   const { reading, binding } = view;
   if (view.status === "unmetered") {
@@ -296,30 +334,15 @@ export function describeUsageMeterLabel(view: UsageMeterView, now: number = Date
           { title: reading.title },
         );
   }
-  const level =
-    binding.severity === "exhausted"
-      ? binding.resetsAt
-        ? getIntl().formatMessage(
-            {
-              id: "lib.usageMeter.exhaustedReset",
-              defaultMessage: "{window} limit reached, resets {countdown}",
-            },
-            {
-              window: binding.label.toLocaleLowerCase(getIntl().locale),
-              countdown: formatUsageCountdown(binding.resetsAt, now),
-            },
-          )
-        : getIntl().formatMessage(
-            { id: "lib.usageMeter.exhausted", defaultMessage: "{window} limit reached" },
-            { window: binding.label.toLocaleLowerCase(getIntl().locale) },
-          )
-      : getIntl().formatMessage(
-          { id: "lib.usageMeter.remaining", defaultMessage: "{percent}% left in {window} window" },
-          {
-            percent: binding.remainingPercent,
-            window: binding.label.toLocaleLowerCase(getIntl().locale),
-          },
-        );
+  const level = view.halves
+    ? getIntl().formatMessage(
+        { id: "lib.usageMeter.bothWindows", defaultMessage: "{short}, {long}" },
+        {
+          short: describeWindowLevel(view.halves.short, now),
+          long: describeWindowLevel(view.halves.long, now),
+        },
+      )
+    : describeWindowLevel(binding, now);
   const age =
     view.stale && reading.observedAt !== null
       ? getIntl().formatMessage(
@@ -327,21 +350,12 @@ export function describeUsageMeterLabel(view: UsageMeterView, now: number = Date
           { age: formatUsageAge(reading.observedAt, now) },
         )
       : "";
-  const heldBack = view.heldBack
-    ? getIntl().formatMessage(
-        { id: "lib.usageMeter.heldBack", defaultMessage: ", {percent}% left in {window} window" },
-        {
-          percent: view.heldBack.remainingPercent,
-          window: view.heldBack.label.toLocaleLowerCase(getIntl().locale),
-        },
-      )
-    : "";
   return getIntl().formatMessage(
     {
       id: "lib.usageMeter.summary",
-      defaultMessage: "{title} usage: {level}{heldBack}{credits}{age}",
+      defaultMessage: "{title} usage: {level}{credits}{age}",
     },
-    { title: reading.title, level, heldBack, credits: describeCreditsInUse(view), age },
+    { title: reading.title, level, credits: describeCreditsInUse(view), age },
   );
 }
 

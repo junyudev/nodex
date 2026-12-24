@@ -87,7 +87,7 @@ function NodexCreditCard({
     </span>
   );
   return (
-    <div data-nodex-credit-card="" className="flex w-76 flex-col">
+    <div data-nodex-credit-card="" className="flex w-80 flex-col">
       <div className="flex items-center gap-2.5 py-2.5 pr-2 pl-3">
         <NodexLogoMarkIcon monochrome className="size-4 shrink-0" />
         <div className="min-w-0 flex-1">
@@ -206,8 +206,10 @@ export function NodexCreditMeter({
         <UsageRingGlyph
           provider="codex"
           mark={<NodexLogoMarkIcon monochrome />}
-          track={!level ? "dotted" : level.severity === "exhausted" ? "spent" : "solid"}
-          arc={level ? { percent: level.percent, severity: level.severity, faded: false } : null}
+          gauge={{
+            kind: "whole",
+            level: level ? { percent: level.percent, tone: level.severity } : "unknown",
+          }}
           pulse={Boolean(account.snapshot?.checkoutPending)}
         />
       </button>

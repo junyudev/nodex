@@ -53,7 +53,6 @@ const phoneAccount = (reading: UsageReading): UsageAccount => ({
   readFailed: reading.readFailed,
   credits: reading.credits,
   balance: reading.balance && { ...reading.balance },
-  separateQuotas: reading.separateQuotas,
 });
 
 /** Nodex credits, metered like the rail does: only for an account that has held some. */

@@ -10,6 +10,7 @@ import {
   describeUsageMeter,
   describeUsageMeterLabel,
   describeUsageProvenance,
+  describeUsageRing,
   formatUsageCredits,
   formatRateLimitResetLabel,
   formatRateLimitWindowLabel,
@@ -18,8 +19,10 @@ import {
   formatUsagePlan,
   formatChatGptPlan,
   getRemainingRateLimitPercent,
+  isUsageWindowAwaited,
   resolveUsageSeverity,
   runtimeUsageReading,
+  usageRingHalf,
   type UsageReading,
 } from "./usage-meter";
 
@@ -180,12 +183,13 @@ describe("usage meter", () => {
     expect(view.binding?.id).toBe("seven_day");
     expect(view.binding?.remainingPercent).toBe(30);
     expect(view.binding?.severity).toBe("low");
-    expect(view.heldBack).toBeNull();
     expect(view.stale).toBe(false);
-    expect(describeUsageMeterLabel(view, NOW)).toBe("Claude usage: 30% left in weekly window");
+    expect(describeUsageMeterLabel(view, NOW)).toBe(
+      "Claude usage: 60% left in 5-hour window, 30% left in weekly window",
+    );
   });
 
-  test("the binding 5-hour window holds back the longest account window's headroom", () => {
+  test("the ring's halves show the longest window and the shorter one with the least left", () => {
     const daily = {
       ...weekly,
       id: "daily",
@@ -194,37 +198,70 @@ describe("usage meter", () => {
       usedPercent: 20,
     };
     const view = describeUsageMeter(reading({ windows: [fiveHour, daily, weekly] }), NOW);
-    expect(view.binding?.id).toBe("five_hour");
-    expect(view.heldBack?.id).toBe("seven_day");
-    expect(view.heldBack?.remainingPercent).toBe(64);
+    expect(describeUsageRing(view).gauge).toEqual({
+      kind: "halves",
+      short: { percent: 22, tone: "low" },
+      long: { percent: 64, tone: "normal" },
+    });
+    expect(view.windows.map((window) => usageRingHalf(view, window))).toEqual([
+      "short",
+      null,
+      "long",
+    ]);
+    expect(view.windows.map((window) => isUsageWindowAwaited(view, window))).toEqual([
+      true,
+      false,
+      false,
+    ]);
     expect(describeUsageMeterLabel(view, NOW)).toBe(
       "Claude usage: 22% left in 5-hour window, 64% left in weekly window",
     );
   });
 
-  test.each<[condition: string, overrides: Partial<UsageReading>]>([
-    ["both windows have equal headroom", { windows: [fiveHour, { ...weekly, usedPercent: 78 }] }],
-    ["the weekly window has reset", { windows: [fiveHour, { ...weekly, resetsAt: NOW - 1 }] }],
+  test("a half whose window reset since the reading is unknown while the other keeps its level", () => {
+    const view = describeUsageMeter(
+      reading({ windows: [{ ...fiveHour, resetsAt: NOW - 1 }, weekly] }),
+      NOW,
+    );
+    expect(describeUsageRing(view).gauge).toEqual({
+      kind: "halves",
+      short: "unknown",
+      long: { percent: 64, tone: "normal" },
+    });
+    expect(describeUsageMeterLabel(view, NOW)).toBe(
+      "Claude usage: 5-hour window reset since last read, 64% left in weekly window",
+    );
+  });
+
+  test("the ring shows both windows of the quota that runs out first", () => {
+    const view = describeUsageMeter(
+      reading({
+        windows: [
+          { ...fiveHour, id: "a-5h", quota: "a", usedPercent: 60 },
+          { ...weekly, id: "a-weekly", quota: "a", usedPercent: 40 },
+          { ...fiveHour, id: "b-5h", quota: "b", usedPercent: 10 },
+          { ...weekly, id: "b-weekly", quota: "b", usedPercent: 95 },
+        ],
+      }),
+      NOW,
+    );
+    expect([view.halves?.short.id, view.halves?.long.id]).toEqual(["b-5h", "b-weekly"]);
+  });
+
+  test.each<[condition: string, windows: UsageReading["windows"]]>([
+    ["the account has one window", [weekly]],
     [
       "the weekly window applies only to Fable",
-      {
-        windows: [
-          fiveHour,
-          { ...weekly, id: "seven_day_fable", label: "Weekly · Fable", scope: "model" },
-        ],
-      },
+      [fiveHour, { ...weekly, id: "seven_day_fable", scope: "model" }],
     ],
-    [
-      "the binding window has no known duration",
-      { windows: [{ ...fiveHour, durationMins: null }, weekly] },
-    ],
-    [
-      "the weekly window has no known duration",
-      { windows: [fiveHour, { ...weekly, durationMins: null }] },
-    ],
-    ["the quotas are separate", { windows: [fiveHour, weekly], separateQuotas: true }],
-  ])("does not hold back headroom when %s", (_, overrides) => {
-    expect(describeUsageMeter(reading(overrides), NOW).heldBack).toBeNull();
+    ["the binding window has no known duration", [{ ...fiveHour, durationMins: null }, weekly]],
+    ["the weekly window has no known duration", [fiveHour, { ...weekly, durationMins: null }]],
+  ])("the ring stays whole when %s", (_, windows) => {
+    const view = describeUsageMeter(reading({ windows }), NOW);
+    expect(describeUsageRing(view).gauge).toEqual({
+      kind: "whole",
+      level: { percent: view.binding?.remainingPercent, tone: view.binding?.severity },
+    });
   });
 
   test("a model window never stands in for the account's headroom", () => {
@@ -273,7 +310,7 @@ describe("usage meter", () => {
     expect(stale.stale).toBe(true);
     expect(stale.nextChangeAt).toBe(NOW + 2 * HOUR);
     expect(describeUsageMeterLabel(stale, NOW + HOUR)).toBe(
-      "Claude usage: 30% left in weekly window, read 1 h ago",
+      "Claude usage: 60% left in 5-hour window, 30% left in weekly window, read 1 h ago",
     );
   });
 
@@ -388,7 +425,7 @@ describe("usage credits", () => {
     );
     expect(
       describeUsageMeterLabel(describeUsageMeter(reading({ credits: 1240.5 }), NOW), NOW),
-    ).toBe("Claude usage: 30% left in weekly window");
+    ).toBe("Claude usage: 60% left in 5-hour window, 30% left in weekly window");
   });
 });
 
@@ -501,17 +538,6 @@ describe("usage readings", () => {
     expect(catalog).toEqual({ ...account, key: "codex:dev@example.com|" });
     expect(describeUsageMeter(catalog, NOW).binding?.id).toBe("secondary");
     expect(runtimeUsageReading(provider, true)).toEqual({ ...catalog, readFailed: true });
-  });
-
-  test("Antigravity readings mark separate quotas and Claude readings omit the flag", () => {
-    const antigravity = claudeProvider({
-      instanceId: "antigravity",
-      driver: "antigravity",
-      displayName: "Antigravity",
-      auth: { status: "authenticated", type: "oauth-personal" },
-    });
-    expect(runtimeUsageReading(antigravity, false).separateQuotas).toBe(true);
-    expect(runtimeUsageReading(claudeProvider(), false)).not.toHaveProperty("separateQuotas");
   });
 
   test.each([

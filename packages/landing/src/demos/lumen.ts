@@ -14,11 +14,16 @@ export type ProviderKind = "codex" | "claude" | "antigravity" | "deepseek" | "op
 /** The Agents whose plans report a weekly budget; OpenCode reports none. */
 export type MeteredProvider = Exclude<ProviderKind, "opencode">;
 
-/**
- * What is left of each metered plan, as a share of its tightest window; for DeepSeek's prepaid
- * balance, the share of its last top-up.
- */
-export type UsageLeft = Readonly<Record<MeteredProvider, number>>;
+/** What is left of a plan's two windows, as shares of each. */
+export interface PlanLeft {
+  readonly fiveHour: number;
+  readonly weekly: number;
+}
+
+/** What is left of each plan; for DeepSeek's prepaid balance, the share of its last top-up. */
+export type UsageLeft = Readonly<
+  Record<Exclude<MeteredProvider, "deepseek">, PlanLeft> & { deepseek: number }
+>;
 
 export interface AgentChoice {
   readonly provider: ProviderKind;
@@ -74,11 +79,11 @@ export const MODEL_CATALOG: readonly CatalogModel[] = [
   { name: "DeepSeek V4.1 Flash", provider: "deepseek" },
 ];
 
-/** What is left of each paid plan's weekly budget, as the rail's meters and the Inbox read it. */
-export const WEEKLY_LEFT: UsageLeft = {
-  claude: 0.62,
-  codex: 0.71,
-  antigravity: 0.84,
+/** What is left of each paid plan, as the rail's meters, their cards and the Inbox read it. */
+export const USAGE_LEFT: UsageLeft = {
+  claude: { fiveHour: 0.38, weekly: 0.64 },
+  codex: { fiveHour: 0.81, weekly: 0.71 },
+  antigravity: { fiveHour: 0.92, weekly: 0.84 },
   deepseek: 0.58,
 };
 
@@ -497,10 +502,14 @@ export const lumen = byLocale((locale) => {
       title: "Claude",
       plan: "Max",
       windows: [
-        { label: t("5-hour", "5 小时"), left: 0.38, reset: t("Resets 11:10 AM", "11:10 重置") },
+        {
+          label: t("5-hour", "5 小时"),
+          left: USAGE_LEFT.claude.fiveHour,
+          reset: t("Resets 11:10 AM", "11:10 重置"),
+        },
         {
           label: t("Weekly", "每周"),
-          left: 0.64,
+          left: USAGE_LEFT.claude.weekly,
           reset: t("Resets Thu 9:00 AM", "周四 09:00 重置"),
         },
       ],
@@ -509,10 +518,14 @@ export const lumen = byLocale((locale) => {
       title: "Codex",
       plan: "ChatGPT Pro",
       windows: [
-        { label: t("5-hour", "5 小时"), left: 0.81, reset: t("Resets 12:40 PM", "12:40 重置") },
+        {
+          label: t("5-hour", "5 小时"),
+          left: USAGE_LEFT.codex.fiveHour,
+          reset: t("Resets 12:40 PM", "12:40 重置"),
+        },
         {
           label: t("Weekly", "每周"),
-          left: 0.71,
+          left: USAGE_LEFT.codex.weekly,
           reset: t("Resets Mon 8:00 AM", "周一 08:00 重置"),
         },
       ],
@@ -521,10 +534,14 @@ export const lumen = byLocale((locale) => {
       title: "Antigravity",
       plan: "",
       windows: [
-        { label: t("5-hour", "5 小时"), left: 0.92, reset: t("Resets 1:20 PM", "13:20 重置") },
+        {
+          label: t("5-hour", "5 小时"),
+          left: USAGE_LEFT.antigravity.fiveHour,
+          reset: t("Resets 1:20 PM", "13:20 重置"),
+        },
         {
           label: t("Weekly", "每周"),
-          left: 0.84,
+          left: USAGE_LEFT.antigravity.weekly,
           reset: t("Resets Tue 7:00 AM", "周二 07:00 重置"),
         },
       ],

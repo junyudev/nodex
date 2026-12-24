@@ -13,7 +13,7 @@ import {
   AGENTS,
   lumen,
   MODEL_CATALOG,
-  WEEKLY_LEFT,
+  USAGE_LEFT,
   type MeteredProvider,
   type ProviderKind,
 } from "./lumen";
@@ -126,7 +126,6 @@ function AgentsPlayback() {
           <AppWindow
             key={timeline.loop}
             rail
-            usage={{ ...WEEKLY_LEFT, claude: 0.38 }}
             focusedUsage={card}
             tabs={<Tab label={story.titles.coldstart} titleOnly />}
             overlay={
@@ -216,7 +215,7 @@ const USAGE_CARD =
 function BalanceCard() {
   const story = useLumen();
   const copy = useReplicaCopy();
-  const left = WEEKLY_LEFT.deepseek;
+  const left = USAGE_LEFT.deepseek;
   return (
     <motion.div
       initial={{ opacity: 0, x: -6 }}
