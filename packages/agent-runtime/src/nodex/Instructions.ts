@@ -35,13 +35,13 @@ const stepListInstructions = (list: string, delegated: string) =>
   `The person follows your work on a list of steps Nodex shows under your latest message, not by reading your messages, so keeping that list is part of doing the task. ${list} Every request that changes files or Nodex content, or takes more than one command, gets one; an answer in words or a single call does not. The very first tool call of the turn, even one that only reads a file, MUST go out in the same message as the whole list. If you have to look around first, make that the first step and refine the list once you know. As each step finishes, move the list along in the same message as the call that begins the next one, never in a message of its own. Leave the last step in progress as you finish: Nodex checks it off when your turn ends normally. When the work changes, above all when the person interrupts or adds a new instruction, send the whole new list, so it never shows work you have dropped. ${delegated} Do not repeat the steps in your text.`;
 
 const OWN_STEP_LIST = stepListInstructions(
-  "Your own plan or to-do tool, such as `update_plan` or `todowrite`, is that list: write its steps in the person's language. Where you call tools from a script, the list and the other call go in the same script.",
+  "Your own plan or to-do tool, such as `todowrite`, is that list: write its steps in the person's language.",
   "A step you delegated is done when its task finishes, not when you hand it over. Before you stop to wait for delegated tasks, move the list to the step that waits for them.",
 );
 
 const NODEX_STEP_LIST = stepListInstructions(
-  "`update_steps` is that list.",
-  "Link a step to the task you delegated it to, and that task moves it. When you stop to wait for delegated tasks, leave your own step in progress: Nodex checks that off too.",
+  "`update_steps` is that list: `goal` and `steps` start it, and `done: [1]` moves it on to step 2, so you can call it without looking it up. Where you call tools from a script, the list and the other call go in the same script.",
+  "Give each task you delegate a step of its own and link the two, and that task moves the step. When you stop to wait for delegated tasks, leave your own step in progress: Nodex checks that off too.",
 );
 
 /**

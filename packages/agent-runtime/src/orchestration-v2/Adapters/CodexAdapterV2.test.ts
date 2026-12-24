@@ -720,7 +720,7 @@ describe("CodexAdapterV2 process spawning", () => {
           "mcp_servers.node_repl": { command: "/desktop/node", args: ["repl.js"] },
           // A host cannot take over the application server or the thread's own settings.
           "mcp_servers.nodex_app": { url: "http://host.invalid/mcp" },
-          "tools.update_plan.enabled": false,
+          "tools.update_plan.enabled": true,
         },
       }),
       {
@@ -728,7 +728,7 @@ describe("CodexAdapterV2 process spawning", () => {
         model: "gpt-5.4",
         config: {
           "mcp_servers.node_repl": { command: "/desktop/node", args: ["repl.js"] },
-          "tools.update_plan.enabled": true,
+          "tools.update_plan.enabled": false,
           "mcp_servers.nodex_app": {
             url: "http://127.0.0.1:43123/mcp",
             tool_timeout_sec: 3670,
@@ -4154,7 +4154,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               return {
                 config: {
                   "features.image_generation": true,
-                  "tools.update_plan.enabled": false,
+                  "tools.update_plan.enabled": true,
                   "mcp_servers.node_repl": { command: "/desktop/node" },
                 },
               };

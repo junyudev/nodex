@@ -1666,10 +1666,13 @@ Both have full access to the current Profile.
 ### Steps an Agent keeps
 
 An Agent lists its [steps](codex-thread-transcript-behavior.md#steps) with its provider's own plan or
-to-do tool when that provider has one: Codex, OpenCode 1 and ACP Agents that publish a plan. Nodex
-gives every other Agent, Claude Code and OpenCode 2 among them, `update_steps`, and never offers it
-beside a provider's own list, so one Turn has one list. The tool is always loaded where the provider
-can defer tools, because an Agent that must search for it first never lists its steps.
+to-do tool when that provider has one that is always there: OpenCode 1 and ACP Agents that publish a
+plan. Nodex gives every other Agent, Claude Code, Codex and OpenCode 2 among them, `update_steps`,
+and never offers it beside a provider's own list, so one Turn has one list. Codex's optional
+checklist stays off in Nodex chats, whatever its configuration says: it can neither state what the
+person gets nor follow a delegated task. The tool is always loaded where the provider lets Nodex ask
+for that, because an Agent that must search for it first never lists its steps. Codex finds tools
+from its scripts instead, so the Agent's rules also say how to call this one.
 
 - One call can write the list and move it along: `goal`, `steps` (the whole list, in the person's
   language), `done`, `current` and `tasks`, applied in that order. Steps are addressed by their
