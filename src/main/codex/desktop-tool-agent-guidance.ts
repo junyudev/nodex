@@ -243,6 +243,13 @@ Element indexes, focus and screenshots can change between reading an app and act
 const NODE_REPL_JS_DESCRIPTION =
   'Execute JavaScript in a persistent `node_repl` with top-level await. Top-level bindings persist until `js_reset` or an idle reset and can be redeclared. Use `const` for stable values and `let` for changing values. Use dynamic imports such as `await import("playwright")`; top-level static imports and `node:process` are unavailable. Use `nodeRepl.write(value)` for output and `await nodeRepl.emitImage(image)` for images. Execution context is available through `nodeRepl.cwd`, `nodeRepl.homeDir`, `nodeRepl.tmpDir`, and `nodeRepl.requestMeta`. The default timeout is 30000 ms (30 seconds); increase `timeout_ms` for longer operations. Use `js_add_node_module_dir` when an additional package directory is required.';
 
+/** For a chat whose Agent offers a model that hears audio. */
+const NODE_REPL_AUDIO =
+  "Use `await nodeRepl.emitAudio(dataUrl)` to hear audio, such as a local file read as `data:audio/wav;base64,...`. From a code-mode `exec` tool, pass the returned audio content on with `audio(...)`. Do not print the bytes or data URL.";
+
+const COMPUTER_AUDIO =
+  "To listen to computer playback, use `sky.start_audio_recording({ max_duration_ms: 15000 })`, then `var audio = await sky.stop_audio_recording()` after playback. Return the recording with `await nodeRepl.emitAudio(audio.data_url)`. Preserve the user's system volume and mute state. Do not unmute or change system volume to capture audio.";
+
 const MAC_NODE_REPL_POLICY = [
   "On macOS the effective chat permission mode governs JavaScript and child commands:",
   "",
@@ -281,6 +288,8 @@ export function nodeReplToolOverrides(options: {
   readonly browserSkillPath: string | null;
   /** Absolute path of the materialized Computer Use skill, when Computer Use is available. */
   readonly computerUseSkillPath: string | null;
+  /** Whether a model this chat can use hears audio. */
+  readonly audio: boolean;
 }): NodeReplToolOverrides {
   const browsers = [
     options.inAppBrowser ? "the in-app Browser" : null,
@@ -303,6 +312,12 @@ export function nodeReplToolOverrides(options: {
       : null,
   ].filter((sentence) => sentence !== null);
   const lead = [...controls, ...skills].filter((sentence) => sentence !== null).join(" ");
+  const description = [
+    lead,
+    NODE_REPL_JS_DESCRIPTION,
+    options.audio ? NODE_REPL_AUDIO : "",
+    options.audio && options.computerUseSkillPath ? COMPUTER_AUDIO : "",
+  ];
   const route = options.browserSkillPath
     ? "The Browser skill and this tool are the whole route to a browser: the `nodex` CLI has no browser commands, nothing in the application bundle or running processes needs inspecting, and no browser needs to be started with remote debugging."
     : null;
@@ -318,7 +333,7 @@ export function nodeReplToolOverrides(options: {
     server_instructions: server,
     tools: {
       js: {
-        description: lead ? `${lead}\n\n${NODE_REPL_JS_DESCRIPTION}` : NODE_REPL_JS_DESCRIPTION,
+        description: description.filter(Boolean).join("\n\n"),
       },
     },
   };

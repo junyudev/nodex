@@ -30,7 +30,7 @@ import {
   type UserTurnEditDraft,
 } from "../user-turn-edit-draft";
 import { resolveComposerSubmitIntentFromKeyDown } from "./composer-action";
-import { UserMessageEditImageRow } from "./user-message-attachments";
+import { UserMessageEditAttachmentRow } from "./user-message-attachments";
 
 /** Opens the editor ready to continue typing at the end of the message. */
 function focusEditMessageTextareaOnMount(element: HTMLTextAreaElement | null): void {
@@ -40,7 +40,7 @@ function focusEditMessageTextareaOnMount(element: HTMLTextAreaElement | null): v
 }
 
 /**
- * Rewrites a sent message in place of its bubble, as a small Composer: its images sit above its
+ * Rewrites a sent message in place of its bubble, as a small Composer: its attachments sit above its
  * text and enter by paste, drop or the picker. Sending rewinds the conversation to just before
  * this message and continues from the rewritten one; keys follow the Composer.
  */
@@ -57,7 +57,9 @@ export function UserMessageEditForm({
   readonly onDraftChange: (update: UserTurnEditDraftUpdate) => void;
   readonly onCancel: () => void;
   /** Rejects when the edit failed, so the draft stays open to retry. */
-  readonly onSubmit: (edit: Pick<UserTurnEdit, "message" | "images">) => Promise<void>;
+  readonly onSubmit: (
+    edit: Pick<UserTurnEdit, "message" | "images" | "recordings">,
+  ) => Promise<void>;
 }) {
   const intl = useIntl();
   const enterBehavior = useScopedAtomValue(composerEnterBehaviorAtom);
@@ -111,12 +113,20 @@ export function UserMessageEditForm({
       return;
     }
     setIsSubmitting(true);
-    return runWithCleanup(() => onSubmit({ message: draft.text.trim(), images: attached }), {
-      cleanup: () => setIsSubmitting(false),
-      onError: () => {
-        // The conversation surface reports the failure; the draft stays for another try.
+    return runWithCleanup(
+      () =>
+        onSubmit({
+          message: draft.text.trim(),
+          images: attached,
+          recordings: draft.recordings.map(({ id }) => id),
+        }),
+      {
+        cleanup: () => setIsSubmitting(false),
+        onError: () => {
+          // The conversation surface reports the failure; the draft stays for another try.
+        },
       },
-    });
+    );
   };
 
   return (
@@ -132,8 +142,18 @@ export function UserMessageEditForm({
       }}
       {...drop.target}
     >
-      <UserMessageEditImageRow
+      <UserMessageEditAttachmentRow
         images={userTurnEditDraftImages(draft)}
+        recordings={draft.recordings}
+        onRemoveRecording={(id) =>
+          onDraftChange(
+            (current) =>
+              current && {
+                ...current,
+                recordings: current.recordings.filter((recording) => recording.id !== id),
+              },
+          )
+        }
         onRemove={(id) =>
           onDraftChange((current) => current && removeUserTurnEditImage(current, id))
         }

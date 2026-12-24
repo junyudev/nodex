@@ -263,6 +263,7 @@ describe("DictationSessionController", () => {
       signal: expect.any(AbortSignal),
       action: "send",
       transcript: "hello world",
+      recording: { audio: expect.any(Blob), durationMs: 300 },
     });
   });
 
@@ -474,10 +475,14 @@ it("holds activation through async insertion and upgrades a pending insert to on
   insertion.resolve();
   await vi.waitFor(() => expect(fixture.controller.getSnapshot().kind).toBe("idle"));
   expect(
-    fixture.completion.apply.mock.calls.map(([input]) => [input.action, input.transcript]),
+    fixture.completion.apply.mock.calls.map(([input]) => [
+      input.action,
+      input.transcript,
+      input.recording?.durationMs,
+    ]),
   ).toEqual([
-    ["insert", "hello world"],
-    ["send", ""],
+    ["insert", "hello world", 300],
+    ["send", "", undefined],
   ]);
   expect(fixture.lease.release).toHaveBeenCalledOnce();
 });
@@ -505,6 +510,7 @@ it("preserves provisional text and offers automatically recovered audio without 
     saveState: "saved",
     phase: "recovered",
     text: "recovered speech",
+    recording: { audio: expect.any(Blob), durationMs: 300 },
   });
   expect(fixture.completion.apply).not.toHaveBeenCalled();
 });

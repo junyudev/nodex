@@ -248,10 +248,14 @@ async function prepareAgentText(
       (appshot) =>
         `${appshot.appName}${appshot.windowTitle ? ` — ${appshot.windowTitle}` : ""}\n${appshot.axTree}`,
     ),
-    ...[...(input.fileAttachments ?? []), ...(input.addedFiles ?? [])].map(
-      (file) =>
-        reference({ name: file.label, path: file.fsPath || file.path }) +
-        (file.startLine ? `:${file.startLine}${file.endLine ? `-${file.endLine}` : ""}` : ""),
+    ...[...(input.fileAttachments ?? []), ...(input.addedFiles ?? [])].flatMap((file) =>
+      // A recording repeats the words themselves, so it is heard or left out, never named.
+      file.dictation || file.inText
+        ? []
+        : [
+            reference({ name: file.label, path: file.fsPath || file.path }) +
+              (file.startLine ? `:${file.startLine}${file.endLine ? `-${file.endLine}` : ""}` : ""),
+          ],
     ),
     ...pastedText,
     ...(input.commentAttachments ?? []).map(serializeReviewDiffCommentAttachmentForPrompt),

@@ -413,6 +413,7 @@ export const make = Effect.fn("AgentRuntime.makeHostBridge")(function* (
     readonly cwd: string | null;
     readonly forMcp?: true;
     readonly prewarm?: AgentHostThreadPrewarm;
+    readonly audioModels?: readonly string[];
   }) {
     if (configuration.host === undefined) return {};
     const output = yield* exchange({
@@ -428,6 +429,7 @@ export const make = Effect.fn("AgentRuntime.makeHostBridge")(function* (
       cwd: input.cwd,
       ...(input.forMcp ? { forMcp: input.forMcp } : {}),
       ...(input.prewarm === undefined ? {} : { prewarm: input.prewarm }),
+      ...(input.audioModels === undefined ? {} : { audioModels: input.audioModels }),
     }).pipe(
       // Desktop tools may install on first use; a host that cannot answer leaves them out.
       Effect.timeoutOrElse({

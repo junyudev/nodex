@@ -481,7 +481,7 @@ const model = {
     .split(",")
     .map((reasoningEffort) => ({ reasoningEffort, description: "Test reasoning" })),
   defaultReasoningEffort: "medium",
-  inputModalities: ["text", "image"],
+  inputModalities: (process.env.NODEX_FAKE_CODEX_INPUT_MODALITIES ?? "text,image").split(","),
   supportsPersonality: false,
   multiAgentVersion: null,
   additionalSpeedTiers: [],

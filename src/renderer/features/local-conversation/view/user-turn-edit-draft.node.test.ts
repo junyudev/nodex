@@ -41,10 +41,17 @@ describe("rewriting a sent message", () => {
       path: "/tmp/notes.md",
       sourceKind: "mention",
     };
-    expect(openUserTurnEditDraft("Words", [file, sent("a"), sent("b")])).toEqual({
+    const recording: CodexUserAttachment = {
+      type: "recording",
+      id: "dictation",
+      source: "/tmp/dictation.webm",
+      durationMs: 1_200,
+    };
+    expect(openUserTurnEditDraft("Words", [file, recording, sent("a"), sent("b")])).toEqual({
       text: "Words",
       sentImages: [sent("a"), sent("b")],
       addedImages: [],
+      recordings: [recording],
     });
   });
 
@@ -53,6 +60,7 @@ describe("rewriting a sent message", () => {
       text: "See [Image #2] then [Image #3]",
       sentImages: [sent("a"), sent("b")],
       addedImages: [added("c")],
+      recordings: [],
     };
     expect(userTurnEditDraftImages(draft).map((image) => image.id)).toEqual(["a", "b", "c"]);
 
@@ -60,12 +68,14 @@ describe("rewriting a sent message", () => {
       text: "See [Image #1] then [Image #2]",
       sentImages: [sent("b")],
       addedImages: [added("c")],
+      recordings: [],
     });
     expect(removeUserTurnEditImage(draft, "b").text).toBe("See then [Image #2]");
     expect(removeUserTurnEditImage(draft, "c")).toEqual({
       text: "See [Image #2] then",
       sentImages: [sent("a"), sent("b")],
       addedImages: [],
+      recordings: [],
     });
   });
 
@@ -75,7 +85,7 @@ describe("rewriting a sent message", () => {
   });
 
   test("sends with words or an image, and refuses an empty message", () => {
-    const empty = { text: "  ", sentImages: [], addedImages: [] };
+    const empty = { text: "  ", sentImages: [], addedImages: [], recordings: [] };
     expect(canSendUserTurnEdit(empty)).toBe(false);
     expect(canSendUserTurnEdit({ ...empty, text: "Words" })).toBe(true);
     expect(canSendUserTurnEdit({ ...empty, sentImages: [sent("a")] })).toBe(true);
@@ -95,6 +105,7 @@ describe("what a rewritten message attaches", () => {
           text: "",
           sentImages: [sent("a", "nodex-runtime-image:t/i/a"), { ...sent("b"), caption: "b.png" }],
           addedImages: [local],
+          recordings: [],
         },
         "local",
       ),
@@ -107,7 +118,10 @@ describe("what a rewritten message attaches", () => {
 
   test("an empty draft attaches none, which is different from keeping what was sent", () => {
     expect(
-      compileUserTurnEditImages({ text: "Words", sentImages: [], addedImages: [] }, "local"),
+      compileUserTurnEditImages(
+        { text: "Words", sentImages: [], addedImages: [], recordings: [] },
+        "local",
+      ),
     ).toEqual([]);
   });
 
@@ -117,7 +131,10 @@ describe("what a rewritten message attaches", () => {
       materializationStatus: "ready",
     });
     expect(
-      compileUserTurnEditImages({ text: "", sentImages: [], addedImages: [local] }, "devbox"),
+      compileUserTurnEditImages(
+        { text: "", sentImages: [], addedImages: [local], recordings: [] },
+        "devbox",
+      ),
     ).toEqual([{ source: local.src, caption: "picked.png" }]);
   });
 
@@ -125,7 +142,7 @@ describe("what a rewritten message attaches", () => {
     const unreachable = added("lost", { src: "blob:lost" });
     expect(() =>
       compileUserTurnEditImages(
-        { text: "Words", sentImages: [], addedImages: [unreachable] },
+        { text: "Words", sentImages: [], addedImages: [unreachable], recordings: [] },
         "local",
       ),
     ).toThrow("aren’t available where this chat runs");

@@ -64,6 +64,8 @@ const fileAttachment = z.object({
     startLine: line.nullish(),
     endLine: line.nullish(),
     hostId: nonBlank.optional(),
+    dictation: z.object({ durationMs: z.number().int().nonnegative() }).optional(),
+    inText: z.boolean().optional(),
   }),
 });
 const reviewSide = z.enum(["left", "right"]);

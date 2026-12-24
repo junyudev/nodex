@@ -5,12 +5,16 @@ import { prepareAgentAppContext, prepareAgentMessage } from "../../shared/agent-
 import type { CodexUntrustedAppMessage } from "../../shared/codex-untrusted-app-input";
 import type { AgentBackendBinding } from "../../shared/agent-backend";
 import type { AgentRuntimeOperations } from "@nodex/agent-runtime/contracts";
-import type { AgentRuntimeMessage } from "../../shared/agent-runtime-api";
+import type {
+  AgentRuntimeMessage,
+  AgentRuntimeMessageUpload,
+} from "../../shared/agent-runtime-api";
 import { resolveAgentRuntimeAgentConfig } from "../../shared/agent-runtime-agent-config";
 import {
   agentRuntimeImageInputSupport,
   agentRuntimeImageInputUnavailableMessage,
 } from "../../shared/agent-runtime-image-input";
+import { isAudioInputFile, supportsAudioInput } from "../../shared/audio-input";
 import { splitCodexPromptAgentConfigLines } from "../../shared/codex-prompt-preparation";
 
 type RuntimeProvider = AgentRuntimeOperations["providers.read"]["output"][number];
@@ -39,10 +43,10 @@ export async function prepareAgentRuntimeMessage(
     readonly untrustedAppMessage?: CodexUntrustedAppMessage;
   },
   readPastedText: Parameters<typeof prepareAgentMessage>[2],
-): Promise<Pick<AgentRuntimeMessage, "text" | "context" | "skillInvocations">> {
+): Promise<Pick<AgentRuntimeMessage, "text" | "context" | "uploads" | "skillInvocations">> {
   // Compile the same text Main will receive, including document items and pasted text. This
   // only prepares data: visual input must still pass admission below before preparation returns.
-  const prepared = await prepareAgentMessage(input.text, input.promptInput, readPastedText, {
+  const compiled = await prepareAgentMessage(input.text, input.promptInput, readPastedText, {
     images: true,
     agentConfigs: true,
     nativeSkills: agentDefinition(input.kind).capabilities.nativeSkillPrompts === true,
@@ -52,7 +56,7 @@ export async function prepareAgentRuntimeMessage(
   // Resolve before any caller can rewind or otherwise mutate the chat. Main repeats this
   // check against its live catalog when it admits the original message and Agent config.
   const message = {
-    text: prepared.text,
+    text: compiled.text,
     agentConfigs: input.promptInput?.agentConfigs,
   };
   const hasAgentConfig =
@@ -83,6 +87,13 @@ export async function prepareAgentRuntimeMessage(
   const reason = agentRuntimeImageInputUnavailableReason(model);
   if (reason && agentRuntimePromptImages(input.promptInput, input.untrustedAppMessage).length > 0)
     throw new Error(reason);
+  // The composer holds a dictation back from a model that cannot hear it. One that is here was
+  // kept while its message was rewritten, so it stays with the message, unheard.
+  const heard = supportsAudioInput(model);
+  const uploads = agentRuntimePromptAudio(input.promptInput).filter(
+    ({ audio }) => heard || audio?.dictation,
+  );
+  const prepared = uploads.length ? { ...compiled, uploads } : compiled;
   const picks =
     input.promptInput?.documentItems?.filter((item) => item.type === "skill") ??
     input.promptInput?.skills ??
@@ -99,6 +110,23 @@ export async function prepareAgentRuntimeMessage(
     }));
   return skillInvocations?.length ? { ...prepared, skillInvocations } : prepared;
 }
+
+/** The clips a model hears itself, each once however often it was attached. */
+export const agentRuntimePromptAudio = (
+  input?: CodexPromptInput,
+): readonly AgentRuntimeMessageUpload[] => [
+  ...new Map(
+    [...(input?.fileAttachments ?? []), ...(input?.addedFiles ?? [])]
+      .filter(isAudioInputFile)
+      .map((file) => {
+        const path = file.fsPath || file.path;
+        const audio = file.dictation
+          ? { dictation: { durationMs: Math.round(file.dictation.durationMs) } }
+          : {};
+        return [path, { name: file.label, path, audio }] as const;
+      }),
+  ).values(),
+];
 
 /** Preserve the shared editor's explicit visual attachments across every Agent runtime. */
 export const agentRuntimePromptImages = (

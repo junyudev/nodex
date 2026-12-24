@@ -132,10 +132,21 @@ function canonicalSelectionsToLegacyObject(
 
 export const ModelCapabilities = Schema.Struct({
   /** Absent means unknown. An advertised list is authoritative, including text-only. */
-  inputModalities: Schema.optional(Schema.Array(Schema.Literals(["text", "image"]))),
+  inputModalities: Schema.optional(Schema.Array(Schema.Literals(["text", "image", "audio"]))),
   optionDescriptors: Schema.optional(Schema.Array(ProviderOptionDescriptor)),
 });
 export type ModelCapabilities = typeof ModelCapabilities.Type;
+
+/** The slugs of the models that hear audio themselves. */
+export const audioInputModels = (
+  models: ReadonlyArray<{
+    readonly slug: string;
+    readonly capabilities?: ModelCapabilities | null | undefined;
+  }>,
+): readonly string[] =>
+  models.flatMap(({ slug, capabilities }) =>
+    capabilities?.inputModalities?.includes("audio") ? [slug] : [],
+  );
 
 /**
  * A user-authored custom model. `name` and `capabilities` are optional so a

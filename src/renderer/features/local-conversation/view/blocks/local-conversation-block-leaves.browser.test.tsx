@@ -90,5 +90,6 @@ test("editing focuses at the end, grows between two and six lines, and retains p
     turnId: "turn",
     message: "Revised request",
     images: [],
+    recordings: [],
   });
 });

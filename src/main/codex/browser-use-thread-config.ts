@@ -66,6 +66,8 @@ type AvailableMacComputerUse = Extract<
 
 type BrowserUseThreadConfigBuilderOptions = {
   windows?: WindowsDesktopToolServerOptions;
+  /** Models that hear audio. Without one, the REPL neither records nor returns audio. */
+  audioModels?: readonly string[];
   availableBackends?: () => readonly BrowserRuntimeBackend[];
   browserRuntime: BrowserRuntimeAvailability;
   computerUsePluginReady?: () => boolean;
@@ -84,6 +86,7 @@ function buildNodeReplServer(
   computerUseRuntime: AvailableMacComputerUse | null,
   hostManaged: boolean,
   preferredExtensionInstanceId: string | undefined,
+  audioModels: readonly string[],
   windows?: WindowsReplOptions,
 ) {
   const mac = bundle.manifest.targetPlatform === "darwin";
@@ -137,6 +140,10 @@ function buildNodeReplServer(
     "plugins",
   );
   const computerUse = Boolean(windows?.computerUse || computerUseRuntime);
+  const audio = audioModels.length > 0;
+  env.NODE_REPL_ENABLE_AUDIO = audio ? "1" : "0";
+  env.SKY_ENABLE_AUDIO = audio && computerUse ? "1" : "0";
+  if (audio && computerUse) env.SKY_AUDIO_MODEL_ALLOWLIST = JSON.stringify([...audioModels].sort());
   env.NODE_REPL_TOOL_OVERRIDES = JSON.stringify(
     nodeReplToolOverrides({
       platform,
@@ -149,6 +156,7 @@ function buildNodeReplServer(
       computerUseSkillPath: computerUse
         ? targetPath.join(plugins, "computer-use", COMPUTER_USE_SKILL_PATH)
         : null,
+      audio,
     }),
   );
   if (availableBackends.includes("chrome") && preferredExtensionInstanceId) {
@@ -186,6 +194,7 @@ type DesktopRuntimeResult =
   | Extract<BrowserUseThreadConfigResult, { status: "unavailable" }>;
 
 export class BrowserUseThreadConfigBuilder {
+  private readonly audioModels: readonly string[];
   private readonly windows: WindowsDesktopToolServerOptions | undefined;
   private readonly availableBackends: () => readonly BrowserRuntimeBackend[];
   private readonly browserRuntime: BrowserRuntimeAvailability;
@@ -197,6 +206,7 @@ export class BrowserUseThreadConfigBuilder {
   private readonly runtimeStateHome: string;
 
   constructor(options: BrowserUseThreadConfigBuilderOptions) {
+    this.audioModels = options.audioModels ?? [];
     this.windows = options.windows;
     this.preferredExtensionInstanceId = options.preferredExtensionInstanceId;
     const targetPath = this.windows ? path.win32 : path;
@@ -274,6 +284,7 @@ export class BrowserUseThreadConfigBuilder {
         availableComputerUseRuntime,
         plugins !== undefined,
         this.preferredExtensionInstanceId,
+        this.audioModels,
         windows,
       ),
       availableBackends,

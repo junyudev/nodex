@@ -230,6 +230,8 @@ export class ExecutionHost extends Context.Reference<{
     readonly forMcp?: true;
     /** The thread a prewarmed native session will serve, which decides what it launches with. */
     readonly prewarm?: { readonly rootThreadId: ThreadId; readonly directsWork: boolean };
+    /** The provider instance's models that hear audio, which tools that record may serve. */
+    readonly audioModels?: readonly string[];
   }) => Effect.Effect<HostThreadPreparation, ExecutionHostError>;
   /**
    * Only a Codex Session fails when its plugins cannot be resolved, because its thread needs

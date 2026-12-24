@@ -193,12 +193,27 @@ function buildUserAttachments(submission: OutgoingMessage): CodexUserAttachment[
   const promptInput = submission.promptInput;
   if (!promptInput) return [];
 
+  const attached = promptInput.fileAttachments ?? [];
+  const recordings = attached.flatMap((file, index): CodexUserAttachment[] =>
+    file.dictation
+      ? [
+          {
+            type: "recording",
+            id: `${itemId}:recording:${index}`,
+            source: file.fsPath || file.path,
+            durationMs: file.dictation.durationMs,
+          },
+        ]
+      : [],
+  );
   const files = [
-    ...(promptInput.fileAttachments ?? []).map((file) => ({
-      label: file.label,
-      path: file.path,
-      sourceKind: "mention" as const,
-    })),
+    ...attached
+      .filter((file) => !file.dictation && !file.inText)
+      .map((file) => ({
+        label: file.label,
+        path: file.path,
+        sourceKind: "mention" as const,
+      })),
     ...(promptInput.addedFiles ?? []).map((file) => ({
       label: file.label,
       path: file.path,
@@ -246,7 +261,7 @@ function buildUserAttachments(submission: OutgoingMessage): CodexUserAttachment[
     sourceKind: "inline-image",
     ...(image.caption ? { caption: image.caption } : {}),
   }));
-  return [...files, ...images];
+  return [...files, ...recordings, ...images];
 }
 
 const presentationTurns = new WeakMap<OutgoingMessage, CodexConversationTurn>();

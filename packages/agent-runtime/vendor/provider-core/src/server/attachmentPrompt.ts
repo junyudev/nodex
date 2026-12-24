@@ -154,6 +154,25 @@ export function isProviderNativeImageAttachment(attachment: ChatAttachment): boo
   return attachment.type === "image" && isProviderSendTurnSupportedImageMimeType(attachment.mimeType);
 }
 
+/** Audio a sender attached for the model to hear, not only a file for the agent to open. */
+export function isAudioInputAttachment(attachment: ChatAttachment): boolean {
+  return (
+    attachment.type === "file" &&
+    "source" in attachment &&
+    attachment.source?._tag === "audio-input"
+  );
+}
+
+/** The recording behind words that are the message, so its path would tell an agent nothing new. */
+function isDictation(attachment: ChatAttachment): boolean {
+  return (
+    attachment.type === "file" &&
+    "source" in attachment &&
+    attachment.source?._tag === "audio-input" &&
+    attachment.source.dictation !== undefined
+  );
+}
+
 function fittedImageCopy(attachment: ChatAttachment) {
   if (attachment.type !== "image" || !("original" in attachment) || !attachment.original)
     return undefined;
@@ -168,6 +187,8 @@ export function providerMessageTextWithAttachmentPaths(input: {
   readonly resolveAttachmentPath: (attachment: ChatAttachment) => string | null;
   readonly resolveSeparateOriginalPath?: (attachment: ChatAttachment) => string | null;
   readonly imageDelivery?: "stored-copy" | "original-bytes" | "local-image";
+  /** The provider sends audio input itself, so its words need no path to the copy. */
+  readonly nativeAudio?: boolean;
 }): string {
   let text = input.text;
   const appendContext = (context: string | undefined) => {
@@ -185,6 +206,8 @@ export function providerMessageTextWithAttachmentPaths(input: {
   for (const { attachment, originalPath, fitted } of attachments) {
     // Codex adds its own path label to LocalImage inputs.
     if (imageDelivery === "local-image" && isProviderNativeImageAttachment(attachment)) continue;
+    if (isAudioInputAttachment(attachment) && (input.nativeAudio || isDictation(attachment)))
+      continue;
     const path = originalPath ?? input.resolveAttachmentPath(attachment);
     if (path === null) continue;
     const note = imageDelivery === "stored-copy" && originalPath && fitted

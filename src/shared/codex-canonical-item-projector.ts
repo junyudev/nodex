@@ -562,12 +562,15 @@ function projectTurnParamsUserView(input: {
     input.goalProjection?.message ??
     delegation?.input ??
     (questionReplies ? formatCodexAsyncQuestionReplies(questionReplies) : automation.text);
-  const userAttachments = buildCodexUserAttachmentsFromInput(
-    input.params.input,
-    input.params.attachments ?? [],
-    itemId,
-    input.opening?.imageOriginals,
-  );
+  const userAttachments = [
+    ...buildCodexUserAttachmentsFromInput(
+      input.params.input,
+      input.params.attachments ?? [],
+      itemId,
+      input.opening?.imageOriginals,
+    ),
+    ...(input.opening?.recordings ?? []),
+  ];
   // Turn params carry only sendable input; missing imported pictures live on the opening item.
   const unavailableImages = input.opening?.unavailableImages ?? [];
   if (
@@ -1420,11 +1423,10 @@ function projectCanonicalItemViews(
       const markdownText = questionReplies
         ? formatCodexAsyncQuestionReplies(questionReplies)
         : automation.text;
-      const userAttachments = buildCodexUserAttachmentsFromContent(
-        item.content,
-        item.id,
-        item.imageOriginals,
-      );
+      const userAttachments = [
+        ...buildCodexUserAttachmentsFromContent(item.content, item.id, item.imageOriginals),
+        ...(item.recordings ?? []),
+      ];
       const pendingSteer = item.inputIntent === "pendingSteer";
       const steered =
         pendingSteer || item.inputIntent === "steer" || item.inputIntent === "promotedToSteer";

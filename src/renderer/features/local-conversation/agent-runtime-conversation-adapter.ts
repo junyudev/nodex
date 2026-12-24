@@ -106,6 +106,7 @@ import { agentRuntimeForkSource } from "../../../shared/agent-runtime-fork-merge
 import { formatAgentModelName } from "../../lib/codex-thread-settings";
 import { normalizeCodexServiceTier } from "../../../shared/codex-service-tier";
 import { useCodexServiceTierSettings } from "../../lib/use-codex-service-tier-settings";
+import { supportsAudioInput } from "../../../shared/audio-input";
 import { retainAgentAppContext } from "../../../shared/agent-prompt";
 import { createUuidV7 } from "../../../shared/uuid-v7";
 import type {
@@ -511,6 +512,7 @@ export function createAgentRuntimeStageActions(input: {
         | "nextQueuePage"
         | "previousQueuePage"
         | "queueBoundary"
+        | "readMessageAudio"
         | "readQueuedInput"
         | "readSentMessage"
       > &
@@ -994,13 +996,22 @@ export function createAgentRuntimeStageActions(input: {
           }),
         );
       const original = await owner.readSentMessage(request.turnId, [...request.images]);
+      // A dictation stays until it is removed; a file's clip stays while the words name the file.
+      const recordings = new Set(request.recordings);
+      const audio = await owner.readMessageAudio(original.message, ({ id, link }) =>
+        link ? request.message.includes(link) : recordings.has(id),
+      );
       // Images written into the edit follow the selected attachments.
       const written = projectMessageText(request.message, {
         precedingImageCount: original.images?.length ?? 0,
       });
       // Agent Runtime chats run on this computer.
       const promptInput = (await materializeWrittenImages(
-        { ...written, images: [...(original.images ?? []), ...(written.images ?? [])] },
+        {
+          ...written,
+          images: [...(original.images ?? []), ...(written.images ?? [])],
+          ...(audio.length ? { fileAttachments: audio } : {}),
+        },
         DEFAULT_CODEX_HOST_ID,
       ))!;
       const presentationTicket = await input.capturePresentation?.({
@@ -2058,7 +2069,8 @@ export function useAgentRuntimeConversationAdapter(input: {
                     ...(promptInput?.addedFiles ?? []),
                   ].flatMap((file) => {
                     const path = file.fsPath || file.path;
-                    return (!file.hostId || file.hostId === "local") &&
+                    return !file.dictation &&
+                      (!file.hostId || file.hostId === "local") &&
                       !file.startLine &&
                       isLocalPath(path)
                       ? [{ name: file.label, path }]
@@ -2081,7 +2093,9 @@ export function useAgentRuntimeConversationAdapter(input: {
         },
         (file) => readPastedTextAttachment({ file }),
       );
-      return uploads.length ? { ...prepared, uploads } : prepared;
+      return uploads.length
+        ? { ...prepared, uploads: [...uploads, ...(prepared.uploads ?? [])] }
+        : prepared;
     };
   const prepare: Parameters<typeof createAgentRuntimeStageActions>[0]["prepare"] = (
     text,
@@ -2976,13 +2990,16 @@ export function useAgentRuntimeConversationAdapter(input: {
           interruptUnavailableReason: intl.formatMessage(SPACE_ACTION_REASON_MESSAGES.reservedStop),
         }),
     imageInputUnavailableReason: imageInput(currentModel, intl).unavailableReason,
-    imageInputForSelection: (modelSelection) =>
-      imageInput(
-        catalogState.providers
-          .find((entry) => entry.instanceId === modelSelection.instanceId)
-          ?.models.find((entry) => entry.slug === modelSelection.model),
-        intl,
-      ),
+    audioInputSupported: !hosted && supportsAudioInput(currentModel),
+    inputForSelection: (modelSelection) => {
+      const chosen = catalogState.providers
+        .find((entry) => entry.instanceId === modelSelection.instanceId)
+        ?.models.find((entry) => entry.slug === modelSelection.model);
+      return {
+        images: imageInput(chosen, intl),
+        audioSupported: !hosted && supportsAudioInput(chosen),
+      };
+    },
     skillsLoading: composerSkills.isLoading,
     skills: skillInventory
       .filter((skill) => skill.enabled)

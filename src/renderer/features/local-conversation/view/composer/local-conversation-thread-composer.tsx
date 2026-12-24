@@ -266,6 +266,7 @@ import { useDragDepth } from "@/lib/use-drag-depth";
 import { PermissionModeDropdown } from "../shared/permission-mode-dropdown";
 import { AgentIntelligenceDropdown } from "@/components/shared/agent-runtime/agent-intelligence-dropdown";
 import {
+  createComposerAttachmentId,
   clearComposerCompletedDraftAtom,
   composerAddedFilesAtom,
   composerAppshotContextsAtom,
@@ -364,7 +365,16 @@ import { ComposerAppModelContextAttachments } from "./composer-app-model-context
 import { isCodexAppModelContextVisible } from "../../../../../shared/codex-untrusted-app-input";
 import { beginOptimisticGeneratedImageEdit } from "@/features/user-attachment-image-editor";
 
+import { useQueryClient } from "@tanstack/react-query";
 import { uploadResourceAsset } from "@/lib/assets";
+import type { DictationRecording } from "@/features/dictation/dictation-session-controller";
+import {
+  ComposerFileChips,
+  hasUnsendableClip,
+  saveDictationRecording,
+  sendableComposerFiles,
+  useSendableComposerFiles,
+} from "./composer-file-attachments";
 import { resolveImageEditComposerTarget } from "../../image-edit-composer-target";
 
 /** The destination Browser annotations use for this composer's chat. */
@@ -416,10 +426,6 @@ interface ThreadGoalSubmissionDraft extends ComposerThreadGoalDraft {
 
 interface ThreadGoalReplacementConfirmationState {
   draft: ThreadGoalSubmissionDraft;
-}
-
-function createComposerAttachmentId(prefix: string): string {
-  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
 function getComposerPickedFileName(file: ComposerPickedFile): string {
@@ -1658,6 +1664,7 @@ function HydratedThreadComposer({
   const { floating: isFloatingComposer, visible: composerVisible } =
     useRightPanelComposerPresentation();
   const composerHandle = useScopeHandle(ComposerScope);
+  const queryClient = useQueryClient();
   const composerScopeKey = composerHandle.path;
   const pageContext = useComposerPageContext({
     sessionId: model.newThreadTarget?.sessionId,
@@ -1668,7 +1675,7 @@ function HydratedThreadComposer({
   const canStartNewThread = canStartNewThreadTarget(model);
   const [busyAction, setBusyAction] = useState<StageThreadsBusyAction>(null);
 
-  const [fileAttachments, setFileAttachments] = useScopedAtom(composerFileAttachmentsAtom);
+  const [draftFileAttachments, setFileAttachments] = useScopedAtom(composerFileAttachmentsAtom);
   const [addedFiles, setAddedFiles] = useScopedAtom(composerAddedFilesAtom);
   const [imageAttachments, setImageAttachments] = useScopedAtom(composerImageAttachmentsAtom);
   const [appshotContexts, setAppshotContexts] = useScopedAtom(composerAppshotContextsAtom);
@@ -1832,9 +1839,13 @@ function HydratedThreadComposer({
     getImageEditDraftSnapshot,
     getImageEditDraftSnapshot,
   );
-  const queuedImageInput = queuedFollowUpEdit?.modelSelection
-    ? model.provider?.imageInputForSelection?.(queuedFollowUpEdit.modelSelection)
+  const queuedInput = queuedFollowUpEdit?.modelSelection
+    ? model.provider?.inputForSelection?.(queuedFollowUpEdit.modelSelection)
     : undefined;
+  const audioInputSupported =
+    queuedInput?.audioSupported ?? model.provider?.audioInputSupported === true;
+  const fileAttachments = useSendableComposerFiles(draftFileAttachments, audioInputSupported);
+  const queuedImageInput = queuedInput?.images;
   const imageInputUnavailableReason = queuedImageInput
     ? queuedImageInput.unavailableReason
     : model.provider?.imageInputUnavailableReason;
@@ -2620,9 +2631,35 @@ function HydratedThreadComposer({
           commentAttachments: [],
           browserAnnotationAttachments: input.browserAnnotations!,
         }
-      : input.imageEditIntent
-        ? { ...attachmentState, imageAttachments: effectiveImageAttachments }
-        : attachmentState;
+      : {
+          ...attachmentState,
+          imageAttachments: effectiveImageAttachments,
+          // A dictation sends right after attaching its recording, before the next render.
+          fileAttachments: sendableComposerFiles(
+            composerHandle.get(composerFileAttachmentsAtom),
+            audioInputSupported,
+          ),
+        };
+    if (
+      audioInputSupported &&
+      (await hasUnsendableClip(queryClient, [
+        ...effectiveAttachmentState.fileAttachments,
+        ...effectiveAttachmentState.addedFiles,
+      ]))
+    ) {
+      toastUnsentMessage(
+        intl.formatMessage({
+          id: "conversation.localConversationThreadComposer.resolveAudioError",
+          defaultMessage: "Resolve the audio attachment error before sending.",
+        }),
+      );
+      return false;
+    }
+    // A goal is its words, so the recording behind them stays out of it.
+    const goalAttachmentState: ComposerAttachmentState = {
+      ...effectiveAttachmentState,
+      fileAttachments: sendableComposerFiles(effectiveAttachmentState.fileAttachments, false),
+    };
     const submittedPastedTextFiles = preserveDraft ? [] : readSubmittedPastedTextFiles();
     const nextPrompt = preserveDraft
       ? input.prompt
@@ -2701,7 +2738,7 @@ function HydratedThreadComposer({
       goalActionAvailable:
         goalActionAvailable && (input.submitAction !== "queue" || goalModeActive),
       goalModeActive: preserveDraft || isImageEditFollowUp ? false : goalModeActive,
-      hasAttachments: hasSubmittableComposerAttachmentState(effectiveAttachmentState),
+      hasAttachments: hasSubmittableComposerAttachmentState(goalAttachmentState),
     });
 
     if (goalDraftResult.status === "empty") {
@@ -2713,7 +2750,7 @@ function HydratedThreadComposer({
       const currentGoal = model.conversation?.threadGoal ?? null;
       const submissionDraft = buildThreadGoalSubmissionDraft(
         goalDraftResult.draft,
-        effectiveAttachmentState,
+        goalAttachmentState,
         model.hostId,
       );
       if (
@@ -3544,6 +3581,16 @@ function HydratedThreadComposer({
     };
   }, [commandKeymapQuery.data, model.dictation.capabilities.global]);
 
+  /** A model that hears audio gets what was said beside its transcript. The words never wait. */
+  const attachDictationRecording = async (
+    recording: DictationRecording | undefined,
+    signal: AbortSignal | undefined,
+  ) => {
+    if (!recording || !audioInputSupported || signal?.aborted) return;
+    const file = await saveDictationRecording(recording);
+    if (!file || signal?.aborted) return;
+    setFileAttachments((current) => [...current, file]);
+  };
   const dictationNotifications = useComposerDictationNotifications();
   const dictation = useComposerDictation({
     enabled: isDictationSupported,
@@ -3577,23 +3624,25 @@ function HydratedThreadComposer({
         dictationEditorRef.current = null;
       },
     },
-    onTranscriptAppend: async (transcript) => {
+    onTranscriptAppend: async (transcript, signal, recording) => {
       const editor = promptEditorRef.current;
       const current = editor?.getText() ?? readPrompt();
       const text = appendComposerDictationText(current, transcript);
       if (editor?.getElement()?.isConnected) {
         editor.focusAtEnd();
         editor.insertDictationText(transcript);
-        return;
-      }
-      setPrompt(text);
+      } else setPrompt(text);
+      await attachDictationRecording(recording, signal);
     },
-    onTranscriptInsert: async (transcript) => {
-      await insertDictationTranscript(transcript);
+    onTranscriptInsert: async (transcript, signal, recording) => {
+      if ((await insertDictationTranscript(transcript)) === null) return;
+      await attachDictationRecording(recording, signal);
     },
-    onTranscriptSend: async (transcript) => {
+    onTranscriptSend: async (transcript, signal, recording) => {
       const nextPrompt = await insertDictationTranscript(transcript);
       if (nextPrompt === null) return;
+      await attachDictationRecording(recording, signal);
+      if (signal?.aborted) return;
       const actionState = resolveStageThreadsComposerActionState({
         canSendPrompt: !sendHeld && (model.conversation !== null || canStartNewThread),
         isThreadRunning: model.isThreadRunning,
@@ -5069,50 +5118,16 @@ function HydratedThreadComposer({
                         </div>
                       </NodexTooltip>
                     ))}
-                    {fileAttachments.map((attachment) => (
-                      <NodexTooltip
-                        key={attachment.uiId}
-                        tooltipContent={intl.formatMessage(
-                          {
-                            id: "conversation.localConversationThreadComposer.removeAttachment",
-                            defaultMessage: "Remove {label}",
-                          },
-                          { label: attachment.attachment.label },
-                        )}
-                      >
-                        <button
-                          type="button"
-                          className="inline-flex max-w-48 items-center gap-1 rounded-full bg-token-foreground/5 px-2 py-1 text-xs text-token-foreground hover:bg-token-foreground/10"
-                          onClick={() => handleRemoveFileAttachment(attachment.uiId)}
-                        >
-                          <ComposerAddFilesIcon className="size-3 text-token-description-foreground" />
-                          <span className="min-w-0 truncate">{attachment.attachment.label}</span>
-                          <span className="text-token-description-foreground">x</span>
-                        </button>
-                      </NodexTooltip>
-                    ))}
-                    {addedFiles.map((attachment) => (
-                      <NodexTooltip
-                        key={attachment.uiId}
-                        tooltipContent={intl.formatMessage(
-                          {
-                            id: "conversation.localConversationThreadComposer.removeAttachment",
-                            defaultMessage: "Remove {label}",
-                          },
-                          { label: attachment.attachment.label },
-                        )}
-                      >
-                        <button
-                          type="button"
-                          className="inline-flex max-w-48 items-center gap-1 rounded-full bg-token-foreground/5 px-2 py-1 text-xs text-token-foreground hover:bg-token-foreground/10"
-                          onClick={() => handleRemoveAddedFile(attachment.uiId)}
-                        >
-                          <ComposerAddFilesIcon className="size-3 text-token-description-foreground" />
-                          <span className="min-w-0 truncate">{attachment.attachment.label}</span>
-                          <span className="text-token-description-foreground">x</span>
-                        </button>
-                      </NodexTooltip>
-                    ))}
+                    <ComposerFileChips
+                      files={fileAttachments}
+                      audioSupported={audioInputSupported}
+                      onRemove={handleRemoveFileAttachment}
+                    />
+                    <ComposerFileChips
+                      files={addedFiles}
+                      audioSupported={audioInputSupported}
+                      onRemove={handleRemoveAddedFile}
+                    />
                     <ThreadTextSelectionAttachments
                       context={selectionDraft.draft}
                       onEditAnnotation={selectionDraft.editAnnotation}

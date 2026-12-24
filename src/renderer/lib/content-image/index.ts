@@ -19,6 +19,7 @@ export {
   readOriginalImageOrCopy,
   requiresContentImageRead,
 } from "./content-image-read";
+export { readRecordingUrl } from "./recording-url";
 export {
   type ContentImageScope,
   ContentImageScopeProvider,

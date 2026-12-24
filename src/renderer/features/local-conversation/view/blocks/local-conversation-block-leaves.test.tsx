@@ -449,6 +449,7 @@ describe("UserMessageBubble collapse", () => {
       turnId: "turn-1",
       message: "Revised request",
       images: [],
+      recordings: [],
     });
     expect((getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(true);
     await act(async () => {
@@ -536,6 +537,7 @@ describe("UserMessageBubble collapse", () => {
       turnId: "turn-1",
       message: "Rewritten request",
       images: [],
+      recordings: [],
     });
     await waitFor(() => expect(queryByRole("textbox", { name: "Edit message" })).toBeNull());
     expect(editingTurnIds.at(-1)).toEqual([]);
@@ -593,6 +595,8 @@ describe("UserMessageBubble collapse", () => {
       });
     const attached = (id: string, source: string) =>
       ({ type: "image", id, source, sourceKind: "inline-image" }) as const;
+    const dictated = (id: string) =>
+      ({ type: "recording", id, source: `/clips/${id}.webm`, durationMs: 2_000 }) as const;
     const first = "data:image/png;base64,Zmlyc3Q=";
     const second = "data:image/png;base64,c2Vjb25k";
 
@@ -600,6 +604,8 @@ describe("UserMessageBubble collapse", () => {
       const { view, editor, onEditUserTurn } = await open("Compare with [Image #2]", [
         attached("a", first),
         attached("b", second),
+        dictated("spoken-first"),
+        dictated("spoken-second"),
       ]);
       // The images move into the form, so they appear once, each removable.
       expect(await view.findByRole("button", { name: "Remove Image #1" })).toBeTruthy();
@@ -614,12 +620,18 @@ describe("UserMessageBubble collapse", () => {
       // Removing an image is not a reason to take focus from the text.
       expect(document.activeElement).toBe(editor);
 
+      await act(async () => {
+        fireEvent.click(view.getAllByRole("button", { name: "Remove dictation" })[0]!);
+        await Promise.resolve();
+      });
+
       await send(editor);
       expect(onEditUserTurn).toHaveBeenCalledExactlyOnceWith({
         threadId: "thread-1",
         turnId: "turn-1",
         message: "Compare with [Image #1]",
         images: [{ source: second }],
+        recordings: ["spoken-second"],
       });
     });
 

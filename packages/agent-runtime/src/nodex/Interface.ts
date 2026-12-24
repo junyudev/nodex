@@ -1440,6 +1440,8 @@ export type AgentHostRequest =
       readonly cwd: string | null;
       readonly forMcp?: true;
       readonly prewarm?: AgentHostThreadPrewarm;
+      /** The provider instance's models that hear audio, which tools that record may serve. */
+      readonly audioModels?: readonly string[];
     }
   | {
       readonly type: "host.request";

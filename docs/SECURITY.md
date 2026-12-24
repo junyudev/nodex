@@ -1107,6 +1107,11 @@ provides attribution, and removing it drops Agent authorship.
   Codex home. The Windows closure requires an exact digest and a matching
   embedded Authenticode signer for each executable image, with native
   reparse-point, owner and DACL checks for the closure tree.
+- Computer Use can record this computer's sound only in a Codex chat whose provider
+  advertises models that hear audio, and only while Computer Use is available. The
+  REPL receives the list of those models, the service refuses any other model, and
+  each recording asks through the same elicitation as other Computer Use actions.
+  REPLs that Agent Runtime hosts for other Agents never receive the capability.
 - For every local provider other than Codex, Agent Runtime launches that same
   signed chain, one REPL per chat, and serves it from its loopback MCP listener
   under the chat's existing credential. No provider holds the REPL's trust

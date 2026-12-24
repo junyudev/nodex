@@ -13,6 +13,7 @@ import type {
 
 import type { ItemPatch } from "@nodex/agent-runtime/item-patch";
 import type { AgentRuntimeAttachmentVariant } from "./agent-runtime-attachments";
+import type { AudioInput } from "./schemas/audio-input";
 export type { RuntimeMode } from "@nodex/agent-runtime/contracts";
 
 type CreateThread = Extract<AgentCommand, { readonly type: "thread.create" }>;
@@ -40,6 +41,8 @@ export interface AgentRuntimeMessage {
 export interface AgentRuntimeMessageUpload {
   readonly name: string;
   readonly path: string;
+  /** The chosen model hears this file. A dictation is the recording behind the message's words. */
+  readonly audio?: AudioInput;
 }
 
 /** The Host rechecks this exact Automation attempt after preparation, immediately before dispatch. */

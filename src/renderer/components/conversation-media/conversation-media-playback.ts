@@ -72,6 +72,20 @@ export function releaseMediaPlayback(element: HTMLMediaElement) {
   if (soundingPlayer === element) soundingPlayer = null;
 }
 
+/** Plays an address, which stays loaded until it fails so that a later press can read it again. */
+export async function playMediaUrl(element: HTMLMediaElement, url: string): Promise<void> {
+  if (element.getAttribute("src") !== url) element.src = url;
+  claimMediaPlayback(element);
+  try {
+    await element.play();
+  } catch (error) {
+    // Pausing or leaving before playback starts is not a failure.
+    if (error instanceof DOMException && error.name === "AbortError") return;
+    element.removeAttribute("src");
+    throw error;
+  }
+}
+
 // Native media handles are mutable platform resources, separate from playback snapshots.
 export function seekMedia(element: HTMLMediaElement, time: number) {
   element.currentTime = time;

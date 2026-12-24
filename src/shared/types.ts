@@ -2994,6 +2994,10 @@ export interface CodexLiveFileAttachment {
   startLine?: number | null;
   endLine?: number | null;
   hostId?: string;
+  /** The recording behind dictated words, which a model that hears audio receives with them. */
+  dictation?: { durationMs: number };
+  /** The message's words already name this file, so it is sent without being named again. */
+  inText?: boolean;
 }
 
 /** Exact pasted-text wrapper used to derive a display attachment from its owned source file. */
@@ -3281,7 +3285,19 @@ export interface CodexUserImageAttachment {
   caption?: string;
 }
 
-export type CodexUserAttachment = CodexUserFileAttachment | CodexUserImageAttachment;
+/** The recording a dictated message was sent with. */
+export interface CodexUserRecordingAttachment {
+  type: "recording";
+  id: string;
+  /** A Runtime attachment source, or the recording's file before the message is delivered. */
+  source: string;
+  durationMs: number;
+}
+
+export type CodexUserAttachment =
+  | CodexUserFileAttachment
+  | CodexUserImageAttachment
+  | CodexUserRecordingAttachment;
 
 /** An imported picture whose file was already gone; it is a record, never a loadable source. */
 export interface CodexUnavailableImage {

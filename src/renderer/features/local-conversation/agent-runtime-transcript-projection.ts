@@ -32,7 +32,9 @@ import type {
   CodexUnavailableImage,
   CodexUserMessageInputIntent,
   CodexUserMessageOrigin,
+  CodexUserRecordingAttachment,
 } from "../../../shared/types";
+import { storedAudioInput } from "../../../shared/audio-input";
 import { projectCodexCanonicalTurnViews } from "../../../shared/codex-canonical-item-projector";
 import { projectCodexItemViewToTranscriptEntry } from "../../../shared/codex-transcript-entry-projection";
 import {
@@ -784,6 +786,19 @@ export function projectAgentRuntimeItem(
           [attachmentSource(item, attachment.id), attachmentSource(item, attachment.id, variant)],
         ];
       });
+      const recordings = item.attachments.flatMap((attachment): CodexUserRecordingAttachment[] => {
+        const dictation = storedAudioInput(attachment)?.dictation;
+        return dictation
+          ? [
+              {
+                type: "recording",
+                id: attachment.id,
+                source: attachmentSource(item, attachment.id),
+                durationMs: dictation.durationMs,
+              },
+            ]
+          : [];
+      });
       return {
         type: "userMessage",
         id,
@@ -797,6 +812,7 @@ export function projectAgentRuntimeItem(
         ...(inputIntent ? { inputIntent } : {}),
         ...(missing.length ? { unavailableImages: missing } : {}),
         ...(originals.length ? { imageOriginals: Object.fromEntries(originals) } : {}),
+        ...(recordings.length ? { recordings } : {}),
         content: [
           {
             type: "text",

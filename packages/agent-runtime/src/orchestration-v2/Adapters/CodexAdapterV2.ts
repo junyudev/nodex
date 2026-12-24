@@ -174,6 +174,7 @@ import {
 } from "@nodex/provider-core/server/failure";
 import { turnScopedSelectionTransition } from "@nodex/provider-core/server/selectionTransition";
 import {
+  isAudioInputAttachment,
   isProviderNativeImageAttachment,
   providerMessageTextWithAttachmentPaths,
 } from "@nodex/provider-core/server/attachmentPrompt";
@@ -1949,7 +1950,7 @@ export const createCodexAdapterV2 = (
   { instanceId, environment, enabled, config }: ProviderAdapterDriverCreateInput<CodexSettings>,
   hooks: Pick<
     CodexAdapterV2Options,
-    "onUsageLimits" | "resolveRuntime" | "resolveSandboxRuntime"
+    "audioModels" | "onUsageLimits" | "resolveRuntime" | "resolveSandboxRuntime"
   > = {},
 ) =>
   Effect.gen(function* () {
@@ -2036,6 +2037,8 @@ export interface CodexAdapterV2Options {
   readonly environment: NodeJS.ProcessEnv;
   readonly clientFactory: CodexAppServerClientFactoryShape;
   readonly onUsageLimits?: ManagedServerProvider["applyUsageLimits"];
+  /** This instance's models that hear audio, for the host tools that can record it. */
+  readonly audioModels?: Effect.Effect<readonly string[]>;
   /**
    * Resolves launch settings when each session opens, replacing `settings` and
    * `environment`. Managed ChatGPT sign-in uses it to launch the Nodex-installed
@@ -2086,22 +2089,24 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
   const readHostThreadConfig = (threadId: ThreadId | null, cwd: string | null | undefined) =>
     threadId === null || executionHost.prepareThread === undefined
       ? Effect.succeed(undefined)
-      : executionHost
-          .prepareThread({
-            threadId,
-            providerInstanceId: adapterOptions.instanceId,
-            nativeDriver: CODEX_PROVIDER,
-            cwd: cwd ?? null,
-          })
-          .pipe(
-            Effect.map((prepared) => prepared.config as Readonly<Record<string, Schema.Json>>),
-            Effect.catch((cause) =>
-              Effect.logWarning("orchestration-v2.codex-host-thread-config-unavailable", {
-                threadId,
-                cause,
-              }).pipe(Effect.as(undefined)),
-            ),
-          );
+      : (adapterOptions.audioModels ?? Effect.succeed([])).pipe(
+          Effect.flatMap((audioModels) =>
+            executionHost.prepareThread!({
+              threadId,
+              providerInstanceId: adapterOptions.instanceId,
+              nativeDriver: CODEX_PROVIDER,
+              cwd: cwd ?? null,
+              ...(audioModels.length ? { audioModels } : {}),
+            }),
+          ),
+          Effect.map((prepared) => prepared.config as Readonly<Record<string, Schema.Json>>),
+          Effect.catch((cause) =>
+            Effect.logWarning("orchestration-v2.codex-host-thread-config-unavailable", {
+              threadId,
+              cause,
+            }).pipe(Effect.as(undefined)),
+          ),
+        );
   const disabledPlugins = (threadId: ThreadId | null, sourceThreadId?: ThreadId) =>
     threadId === null || !executionHost.openPlugins
       ? Effect.succeed([])
@@ -4342,7 +4347,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           if (info.type !== "File") {
             return yield* toProtocolError(`Failed to read attachment '${attachment.id}'.`);
           }
-          return { type: "localImage", path } satisfies CodexSchema.V2TurnStartParams__UserInput;
+          return {
+            type: isAudioInputAttachment(attachment) ? "localAudio" : "localImage",
+            path,
+          } satisfies CodexSchema.V2TurnStartParams__UserInput;
         });
 
         const toCodexInput = (
@@ -4357,8 +4365,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 "runtimePolicy" | "appThread" | "hostSourceRoots" | "reportUnavailableSkills"
               >
             >,
+          model: string,
         ) =>
           Effect.gen(function* () {
+            // A waiting message can move to another model after its clips were attached.
+            const hearsAudio =
+              adapterOptions.audioModels === undefined ||
+              !turnInput.message.attachments.some(isAudioInputAttachment) ||
+              (yield* adapterOptions.audioModels).includes(model);
             const inputItems: Array<CodexSchema.V2TurnStartParams__UserInput> = [];
             const requested = turnInput.message.skillInvocations ?? [];
             const cwd = turnInput.runtimePolicy?.cwd;
@@ -4403,6 +4417,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 .join("\n\n"),
               attachments: turnInput.message.attachments,
               imageDelivery: "local-image",
+              nativeAudio: hearsAudio,
               resolveAttachmentPath: (attachment) =>
                 resolveAttachmentPath({ attachmentsDir: serverConfig.attachmentsDir, attachment }),
             });
@@ -4413,7 +4428,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               });
             }
             const attachmentItems = yield* Effect.forEach(
-              turnInput.message.attachments.filter(isProviderNativeImageAttachment),
+              turnInput.message.attachments.filter(
+                (attachment) =>
+                  isProviderNativeImageAttachment(attachment) ||
+                  (hearsAudio && isAudioInputAttachment(attachment)),
+              ),
               resolveCodexAttachment,
               { concurrency: 1 },
             );
@@ -8348,10 +8367,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               yield* startNativeTurn(
                 turnInput,
                 command.type === "set"
-                  ? yield* toCodexInput({
-                      ...turnInput,
-                      message: { ...turnInput.message, text: command.objective },
-                    })
+                  ? yield* toCodexInput(
+                      {
+                        ...turnInput,
+                        message: { ...turnInput.message, text: command.objective },
+                      },
+                      turnInput.modelSelection.model,
+                    )
                   : [],
               );
               if (activation.stopped) return;
@@ -9068,7 +9090,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   [],
                   codexNoticeToolOutput(turnInput.message, notice),
                 );
-              yield* startNativeTurn(turnInput, yield* toCodexInput(turnInput));
+              yield* startNativeTurn(
+                turnInput,
+                yield* toCodexInput(turnInput, turnInput.modelSelection.model),
+              );
             }).pipe(
               Effect.mapError((cause) =>
                 cause instanceof ProviderAdapter.ProviderTurnOwnershipConflictError
@@ -9157,7 +9182,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   );
                 }
 
-                const codexInput = yield* toCodexInput(turnInput);
+                const codexInput = yield* toCodexInput(
+                  turnInput,
+                  activeTurn.input.modelSelection.model,
+                );
                 if (pendingMessageDeliveries.size >= 256)
                   return yield* toProtocolError(
                     "Too many messages are awaiting native delivery confirmation.",

@@ -786,10 +786,16 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
           // Codex applies its worktree's Environment to its shells itself.
           if (!options.desktop) return {};
           if (identity.providerInstanceId === CODEX_BINDING.instanceId)
-            return { config: yield* options.desktop.threadConfig(request.cwd) };
+            return {
+              config: yield* options.desktop.threadConfig(
+                request.cwd,
+                undefined,
+                request.audioModels,
+              ),
+            };
           const home = managedCodexHome(options.providers[identity.providerInstanceId]);
           return {
-            config: yield* options.desktop.threadConfig(request.cwd, home),
+            config: yield* options.desktop.threadConfig(request.cwd, home, request.audioModels),
           };
         }
         const environment =

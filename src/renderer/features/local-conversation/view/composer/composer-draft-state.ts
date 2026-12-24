@@ -85,6 +85,10 @@ export const composerDraftsAtom = persistedAtom<ComposerDraftMap>({
   encode: (value) => ({ ...value }),
 });
 
+export function createComposerAttachmentId(prefix: string): string {
+  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
 /** A saved draft's images as attachments again, shown from where they were saved. */
 export function restoreComposerImages(
   images: readonly PersistedComposerImage[],

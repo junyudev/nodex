@@ -79,7 +79,13 @@ it.effect(
         threadId: ThreadId.make("thread:resources"),
         messageId: MessageId.make("message:resources"),
         attachments: [
-          { name: "notes.txt", mimeType: "text/plain", sizeBytes: 8, source },
+          {
+            name: "notes.wav",
+            mimeType: "audio/wav",
+            sizeBytes: 8,
+            source,
+            audioInput: { dictation: { durationMs: 1_200 } },
+          },
           {
             name: "image.png",
             mimeType: "image/png",
@@ -95,6 +101,10 @@ it.effect(
         first.map((item) => item.type),
         ["file", "image"],
       );
+      assert.deepEqual("source" in first[0]! ? first[0].source : undefined, {
+        _tag: "audio-input",
+        dictation: { durationMs: 1_200 },
+      });
       assert.equal(
         NodeFS.readFileSync(
           NodePath.join(config.attachmentsDir, attachmentRelativePath(first[0]!)!),

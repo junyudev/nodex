@@ -3,6 +3,7 @@ import { CHAT_REPLY_PREVIEW_BATCH_LIMIT } from "../chat-reply-preview";
 import { PROMPT_TURN_READ_LIMIT } from "../prompt-turn";
 import { MAX_IMAGE_DATA_URL_LENGTH } from "../managed-assets";
 import { AGENT_RUNTIME_ATTACHMENT_VARIANTS } from "../agent-runtime-attachments";
+import { AudioInputSchema } from "./audio-input";
 import { z } from "zod";
 import { RUNTIME_WORK_ID_PATTERN } from "../diagnostics/runtime-work";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@nodex/agent-runtime/contracts";
@@ -104,7 +105,11 @@ export const AgentRuntimeMessageSchema = z
       .optional(),
     uploads: z
       .array(
-        z.strictObject({ name: z.string().min(1).max(512), path: z.string().min(1).max(8_192) }),
+        z.strictObject({
+          name: z.string().min(1).max(512),
+          path: z.string().min(1).max(8_192),
+          audio: AudioInputSchema.optional(),
+        }),
       )
       .max(PROVIDER_SEND_TURN_MAX_ATTACHMENTS)
       .optional(),

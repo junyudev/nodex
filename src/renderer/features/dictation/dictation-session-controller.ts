@@ -23,6 +23,11 @@ export const MINIMUM_DICTATION_DURATION_MS = 250;
 export const MAXIMUM_DICTATION_DURATION_MS = 595_000;
 export const DICTATION_HISTORY_CHUNK_INTERVAL_MS = 5_000;
 
+export interface DictationRecording {
+  readonly audio: Blob;
+  readonly durationMs: number;
+}
+
 type Timer = ReturnType<typeof globalThis.setTimeout>;
 type StreamingAvailability = DictationCapabilitySnapshot["streaming"] | "read-failed";
 
@@ -94,6 +99,7 @@ export interface DictationRecovery {
   readonly saveState: "saving" | "saved" | "unavailable";
   readonly phase: "recovering" | "recovered" | "failed";
   readonly text: string | null;
+  readonly recording?: DictationRecording;
 }
 
 export interface DictationControllerPorts {
@@ -174,6 +180,8 @@ export interface DictationControllerPorts {
       readonly action: Exclude<DictationStopAction, "abort">;
       readonly transcript: string;
       readonly append?: boolean;
+      /** What was said, delivered once with its words. */
+      readonly recording?: DictationRecording;
     }): Promise<{ readonly clipboardRestoreMs: number } | void> | void;
   };
   readonly onRecordingStarted?: (sessionId: string) => void;
@@ -846,7 +854,7 @@ export class DictationSessionController {
       }
       session.retainedTranscript = transcript;
       if (session.recovery && this.#ports.onRecoveryChange) {
-        this.#recoveryChanged(session, "recovered", transcript);
+        this.#recoveryChanged(session, "recovered", transcript, { audio, durationMs });
         if (
           (session.surface === "composer" || this.#ports.transcript) &&
           session.diagnostics.attempt > 1 &&
@@ -859,6 +867,7 @@ export class DictationSessionController {
               action: "insert",
               transcript,
               append: true,
+              recording: { audio, durationMs },
             });
           });
           session.diagnostics.delivered();
@@ -877,6 +886,7 @@ export class DictationSessionController {
           signal: abortController.signal,
           action,
           transcript,
+          recording: { audio, durationMs },
         });
         if (
           this.#isCurrent(session) &&
@@ -925,6 +935,7 @@ export class DictationSessionController {
     session: ActiveSession,
     phase: DictationRecovery["phase"],
     text: string | null = null,
+    recording?: DictationRecording,
   ): void {
     if (!this.#ports.onRecoveryChange || !this.#isCurrent(session)) return;
     if (!session.recovery) this.#ports.transcript?.preserve?.();
@@ -938,6 +949,7 @@ export class DictationSessionController {
           : (session.recovery?.saveState ?? "saving"),
       phase,
       text,
+      ...(recording ? { recording } : {}),
     };
     session.recovery = recovery;
     this.#ports.onRecoveryChange(recovery);

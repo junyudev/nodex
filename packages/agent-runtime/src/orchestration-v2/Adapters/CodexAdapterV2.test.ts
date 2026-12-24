@@ -8,6 +8,7 @@ import {
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   ChatAttachmentId,
+  AudioInputAttachmentSource,
   ChatFileAttachment,
   ChatImageAttachment,
   CommandId,
@@ -2107,6 +2108,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ) => CodexClient.CodexAppServerClient["Service"],
     serverConfigOverride?: ServerConfig.ServerConfig["Service"],
     continuationFailure?: ProviderContinuationRequests.ProviderContinuationQueueFull,
+    audioModels?: readonly string[],
   ) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -2157,6 +2159,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         settings: DEFAULT_CODEX_SETTINGS,
         environment: {},
         clientFactory,
+        ...(audioModels ? { audioModels: Effect.succeed(audioModels) } : {}),
         crypto: yield* Crypto.Crypto,
         fileSystem,
         idAllocator,
@@ -4812,7 +4815,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
   );
 
   it.effect(
-    "sends a local image with no duplicate path note, then steers with the stored copy",
+    "sends a local image and clip with no duplicate path note, then steers with the stored copy",
     () =>
       Effect.gen(function* () {
         const nativeThreadId = "local-image-thread";
@@ -4840,6 +4843,16 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           mimeType: "text/plain",
           sizeBytes: 3,
         });
+        const clip = ChatFileAttachment.make({
+          type: "file",
+          id: ChatAttachmentId.make("dictation"),
+          name: "dictation.webm",
+          mimeType: "audio/webm",
+          sizeBytes: 3,
+          source: AudioInputAttachmentSource.make({ dictation: { durationMs: 1_200 } }),
+        });
+        const clipPath = resolveAttachmentPath({ attachmentsDir, attachment: clip })!;
+        yield* fs.writeFileString(clipPath, "raw");
         const storedPath = resolveAttachmentPath({ attachmentsDir, attachment: image })!;
         const documentPath = resolveAttachmentPath({ attachmentsDir, attachment: document })!;
         yield* fs.writeFileString(originalPath, "raw");
@@ -4860,7 +4873,11 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 ...frame,
                 params: {
                   ...frame.params,
-                  input: [...frame.params.input, { type: "localImage", path: originalPath }],
+                  input: [
+                    ...frame.params.input,
+                    { type: "localImage", path: originalPath },
+                    { type: "localAudio", path: clipPath },
+                  ],
                 },
               },
             },
@@ -4903,7 +4920,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         });
         yield* harness.runtime.startTurn({
           ...turnInput,
-          message: { ...turnInput.message, attachments: [image, document] },
+          message: { ...turnInput.message, attachments: [image, clip, document] },
         });
 
         yield* fs.writeFileString(originalPath, "changed size");
@@ -4921,6 +4938,70 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             messageId: MessageId.make("message-local-image-steer"),
             text: "",
             attachments: [image],
+          },
+        });
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer, NodeServices.layer),
+        ),
+      ),
+  );
+
+  it.effect(
+    "names a clip by its copy, and leaves a dictation out, when the model hears no audio",
+    () =>
+      Effect.gen(function* () {
+        const scenario = "unheard-clip";
+        const serverConfig = yield* makeReplayServerConfig(scenario);
+        const clip = (
+          id: string,
+          audio: { readonly dictation?: { readonly durationMs: number } },
+        ) =>
+          ChatFileAttachment.make({
+            type: "file",
+            id: ChatAttachmentId.make(id),
+            name: `${id}.webm`,
+            mimeType: "audio/webm",
+            sizeBytes: 3,
+            source: AudioInputAttachmentSource.make(audio),
+          });
+        const memo = clip("memo", {});
+        const memoPath = resolveAttachmentPath({
+          attachmentsDir: serverConfig.attachmentsDir,
+          attachment: memo,
+        })!;
+        const prompt = "Summarize the memo.";
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario,
+            entries: codexReplayPreamble({
+              nativeThreadId: "unheard-thread",
+              nativeTurnId: "unheard-turn",
+              prompt,
+              sentPrompt: `${prompt}\n\n[Attached file "memo.webm" is saved at: ${memoPath}]`,
+            }),
+          }),
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          serverConfig,
+          undefined,
+          ["another-model"],
+        );
+        const turnInput = makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("unheard-attempt"),
+          text: prompt,
+        });
+        yield* harness.runtime.startTurn({
+          ...turnInput,
+          message: {
+            ...turnInput.message,
+            attachments: [clip("dictation", { dictation: { durationMs: 1_200 } }), memo],
           },
         });
       }).pipe(

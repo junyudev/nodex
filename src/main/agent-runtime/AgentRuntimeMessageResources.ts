@@ -14,6 +14,12 @@ import type {
   AgentRuntimeMessageUpload,
 } from "../../shared/agent-runtime-api";
 import {
+  AUDIO_INPUT_MAX_BYTES,
+  audioInputMebibytes,
+  audioInputMimeType,
+  storedAudioInput,
+} from "../../shared/audio-input";
+import {
   AGENT_IMAGE_LIMITS,
   imageCountRefusal,
   imageTooLargeToSend,
@@ -41,8 +47,15 @@ export function attachmentFileResource({
   const { name } = attachment;
   const original =
     attachment.type === "image" && "original" in attachment ? attachment.original : undefined;
+  const audioInput = storedAudioInput(attachment);
   if (!original || !originalPath)
-    return { name, source: path, mimeType: attachment.mimeType, sizeBytes: attachment.sizeBytes };
+    return {
+      name,
+      source: path,
+      mimeType: attachment.mimeType,
+      sizeBytes: attachment.sizeBytes,
+      ...(audioInput ? { audioInput } : {}),
+    };
   return {
     name,
     source: originalPath,
@@ -55,7 +68,7 @@ export function attachmentFileResource({
 export const isImageResource = (resource: Resource): boolean =>
   resource.mimeType.toLowerCase().startsWith("image/");
 
-class MessageResourceError extends Schema.TaggedError<MessageResourceError>()(
+export class MessageResourceError extends Schema.TaggedError<MessageResourceError>()(
   "MessageResourceError",
   { message: Schema.String, cause: Schema.optional(Schema.Defect()) },
 ) {}
@@ -174,7 +187,8 @@ export const make = Effect.fn("AgentRuntimeMessageResources.make")(function* (op
       const resources: MessageResources[number][] = [];
       for (const [index, upload] of unique.entries()) {
         if (!path.isAbsolute(upload.path)) continue;
-        const mimeType = lookupMimeType(upload.path);
+        const audio = upload.audio;
+        const mimeType = audio ? audioInputMimeType(upload.path) : lookupMimeType(upload.path);
         if (
           !mimeType ||
           !(
@@ -186,9 +200,27 @@ export const make = Effect.fn("AgentRuntimeMessageResources.make")(function* (op
           )
         )
           continue;
-        const info = yield* fs.lstat(upload.path).pipe(Effect.option);
-        if (info._tag === "None" || info.value.type !== "File") continue;
+        // A clip is read through a link, as the Agent would read the path in the message.
+        const file = audio
+          ? yield* fs.realPath(upload.path).pipe(Effect.orElseSucceed(() => upload.path))
+          : upload.path;
+        const info = yield* fs.lstat(file).pipe(Effect.option);
+        // The Agent would answer as if it had heard a clip that never reached it.
+        if (
+          info._tag === "None" ||
+          info.value.type !== "File" ||
+          (audio && Number(info.value.size) < 1)
+        ) {
+          if (!audio) continue;
+          return yield* new MessageResourceError({
+            message: `Couldn’t read ${upload.name}. Attach it again.`,
+          });
+        }
         const sizeBytes = Number(info.value.size);
+        if (audio && sizeBytes > AUDIO_INPUT_MAX_BYTES)
+          return yield* new MessageResourceError({
+            message: `This audio clip is too large to send (about ${audioInputMebibytes(sizeBytes)} MiB). Trim or compress it to under ${audioInputMebibytes(AUDIO_INPUT_MAX_BYTES)} MiB and try again.`,
+          });
         if (sizeBytes < 1 || sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES) continue;
         const source = path.join(directory, String(index));
         const name = path.basename(upload.name).slice(0, 255);
@@ -200,13 +232,19 @@ export const make = Effect.fn("AgentRuntimeMessageResources.make")(function* (op
         );
         if (limit) return yield* new MessageResourceError({ message: limit });
         const bytes = yield* Effect.tryPromise({
-          try: () => readLocalFile(upload.path),
+          try: () => readLocalFile(file),
           catch: (cause) => new MessageResourceError({ message: `Couldn’t read ${name}`, cause }),
         });
         if (bytes.byteLength !== sizeBytes)
           return yield* new MessageResourceError({ message: `Attachment changed: ${name}` });
         yield* fs.writeFile(source, bytes, { flag: "wx", mode: 0o400 });
-        resources.push({ name, mimeType, sizeBytes, source });
+        resources.push({
+          name,
+          mimeType,
+          sizeBytes,
+          source,
+          ...(audio ? { audioInput: audio } : {}),
+        });
       }
       return resources;
     }),

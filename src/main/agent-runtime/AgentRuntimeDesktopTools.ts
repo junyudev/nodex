@@ -33,6 +33,7 @@ export interface AgentRuntimeDesktopTools {
   readonly threadConfig: (
     cwd: string | null,
     home?: DesktopToolCodexHome | null,
+    audioModels?: readonly string[],
   ) => Effect.Effect<Readonly<Record<string, unknown>>, unknown>;
   readonly observeNativeTurn: (turn: AgentRuntimeNativeTurn) => Effect.Effect<void>;
   /** An archived or deleted Session gives up the Browser pages its Agents opened. */
@@ -74,9 +75,9 @@ export const make = (ports: {
     pip: ports.pip,
     codexCompatible: ports.tools.codexCompatible,
     desktopTools: ports.tools.desktopTools,
-    threadConfig: (cwd, home) =>
+    threadConfig: (cwd, home, audioModels) =>
       ports.tools
-        .threadConfig(cwd, home)
+        .threadConfig(cwd, home, audioModels)
         .pipe(Effect.map((tools) => ({ ...CODEX_DESKTOP_THREAD_FEATURE_CONFIG, ...tools }))),
     observeNativeTurn: (turn) => {
       const computerUse = ports.computerUse?.observeTurn(turn) ?? Effect.void;
