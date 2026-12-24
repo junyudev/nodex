@@ -96,9 +96,9 @@ const refreshedSnapshotSecond: ServerProvider = {
   message: "Refreshed provider availability again.",
 };
 
-/** A host whose settings never change and whose background demand is fixed. */
+/** A host whose settings never change, with someone at a Nodex window unless the test says otherwise. */
 function layerProviderHost(input: {
-  readonly runBackgroundWork: boolean;
+  readonly awaitSomeoneAtWindow: Effect.Effect<void>;
   readonly settings?: Pick<ProviderHost.ProviderHost["Service"], "settings">["settings"];
 }) {
   return Layer.succeed(
@@ -117,7 +117,7 @@ function layerProviderHost(input: {
         changes: Stream.empty,
         subscribe: Effect.succeed(Stream.empty),
       },
-      shouldRunBackgroundWork: () => Effect.succeed(input.runBackgroundWork),
+      awaitSomeoneAtWindow: input.awaitSomeoneAtWindow,
       resolveAttachmentPath: () => null,
       resolveSeparateOriginalPath: () => null,
       credentials: () => Effect.die("unused"),
@@ -125,8 +125,7 @@ function layerProviderHost(input: {
   );
 }
 
-const layerAlwaysRunTest = layerProviderHost({ runBackgroundWork: true });
-const layerNeverRunTest = layerProviderHost({ runBackgroundWork: false });
+const layerAlwaysRunTest = layerProviderHost({ awaitSomeoneAtWindow: Effect.void });
 
 const enrichedSnapshotSecond: ServerProvider = {
   ...refreshedSnapshotSecond,
@@ -213,35 +212,157 @@ describe("makeManagedServerProvider", () => {
     ).pipe(Effect.provide(layerAlwaysRunTest)),
   );
 
-  it.effect("skips periodic provider refreshes without foreground provider-status demand", () =>
+  it.effect("waits for someone at a Nodex window, then checks an overdue provider at once", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const checkCalls = yield* Ref.make(0);
-        const initialCheckDone = yield* Deferred.make<void>();
-        yield* makeManagedServerProvider<TestSettings>({
+        const returned = yield* Deferred.make<void>();
+        const provider = yield* makeManagedServerProvider<TestSettings>({
           resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
           getSettings: Effect.succeed({ enabled: true }),
           streamSettings: Stream.empty,
           haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
           initialSnapshot: () => Effect.succeed(initialSnapshot),
-          checkProvider: Ref.updateAndGet(checkCalls, (count) => count + 1).pipe(
-            Effect.tap((count) =>
-              count === 1
-                ? Deferred.succeed(initialCheckDone, undefined).pipe(Effect.ignore)
-                : Effect.void,
-            ),
+          checkProvider: Ref.update(checkCalls, (count) => count + 1).pipe(
             Effect.as(refreshedSnapshot),
           ),
-          refreshInterval: "1 second",
+          refreshInterval: "1 minute",
+        }).pipe(
+          Effect.provide(layerProviderHost({ awaitSomeoneAtWindow: Deferred.await(returned) })),
+        );
+
+        yield* provider.awaitChecked;
+        yield* TestClock.adjust("10 minutes");
+        assert.strictEqual(yield* Ref.get(checkCalls), 1);
+
+        // A check someone asked for starts the interval over, so nothing is due on return.
+        yield* provider.refresh;
+        assert.strictEqual(yield* Ref.get(checkCalls), 2);
+        yield* TestClock.adjust("59 seconds");
+        yield* Deferred.succeed(returned, undefined);
+        yield* TestClock.adjust("0 seconds");
+        assert.strictEqual(yield* Ref.get(checkCalls), 2);
+        yield* TestClock.adjust("1 second");
+        assert.strictEqual(yield* Ref.get(checkCalls), 3);
+      }),
+    ).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("checks at once when someone returns after the interval has passed", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const checkCalls = yield* Ref.make(0);
+        const returned = yield* Deferred.make<void>();
+        const provider = yield* makeManagedServerProvider<TestSettings>({
+          resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+          getSettings: Effect.succeed({ enabled: true }),
+          streamSettings: Stream.empty,
+          haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
+          initialSnapshot: () => Effect.succeed(initialSnapshot),
+          checkProvider: Ref.update(checkCalls, (count) => count + 1).pipe(
+            Effect.as(refreshedSnapshot),
+          ),
+          refreshInterval: "1 minute",
+        }).pipe(
+          Effect.provide(layerProviderHost({ awaitSomeoneAtWindow: Deferred.await(returned) })),
+        );
+
+        yield* provider.awaitChecked;
+        yield* TestClock.adjust("10 minutes");
+        yield* Deferred.succeed(returned, undefined);
+        yield* TestClock.adjust("0 seconds");
+        assert.strictEqual(yield* Ref.get(checkCalls), 2);
+      }),
+    ).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("a scheduled check publishes only once its models are read, and confirms a miss", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const provisional: ServerProvider = { ...refreshedSnapshot, modelsProvisional: true };
+        const answers = yield* Ref.make<ReadonlyArray<ServerProvider>>([
+          refreshedSnapshot,
+          enrichedSnapshotSecond,
+          provisional,
+          provisional,
+        ]);
+        const provider = yield* makeManagedServerProvider<TestSettings>({
+          resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+          getSettings: Effect.succeed({ enabled: true }),
+          streamSettings: Stream.empty,
+          haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
+          initialSnapshot: () => Effect.succeed(initialSnapshot),
+          checkProvider: Effect.succeed({
+            snapshot: { ...provisional, status: "warning" as const },
+            complete: Ref.modify(answers, ([next, ...rest]) => [next!, rest] as const),
+          }),
+          refreshInterval: "5 minutes",
+        });
+        yield* provider.awaitChecked;
+        yield* provider.awaitModels;
+        const published: ServerProvider[] = [];
+        yield* provider.streamChanges.pipe(
+          Stream.runForEach((snapshot) => Effect.sync(() => published.push(snapshot))),
+          Effect.forkChild({ startImmediately: true }),
+        );
+
+        yield* TestClock.adjust("5 minutes");
+        assert.deepStrictEqual(published, [enrichedSnapshotSecond]);
+        // The next one could not read models: ready state stays until a recheck agrees.
+        yield* TestClock.adjust("5 minutes");
+        assert.strictEqual(published.length, 1);
+        yield* TestClock.adjust("30 seconds");
+        assert.deepStrictEqual(published, [enrichedSnapshotSecond, provisional]);
+      }),
+    ).pipe(Effect.provide(Layer.mergeAll(layerAlwaysRunTest, TestClock.layer()))),
+  );
+
+  it.effect("a refresh keeps the confirmed list until the account's models are read again", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const account = { status: "authenticated", email: "person@example.com" } as const;
+        const first: ServerProvider = { ...enrichedSnapshot, auth: account };
+        const second: ServerProvider = { ...enrichedSnapshotSecond, auth: account };
+        const other = { ...account, email: "other@example.com" };
+        const check = yield* Ref.make<ServerProvider | PreparedProviderSnapshot>(first);
+        const provider = yield* makeManagedServerProvider<TestSettings>({
+          resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+          getSettings: Effect.succeed({ enabled: true }),
+          streamSettings: Stream.empty,
+          haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
+          initialSnapshot: () => Effect.succeed(initialSnapshot),
+          checkProvider: Ref.get(check),
+          refreshInterval: "1 hour",
+        });
+        yield* provider.awaitChecked;
+        const published: ServerProvider[] = [];
+        yield* provider.streamChanges.pipe(
+          Stream.runForEach((snapshot) => Effect.sync(() => published.push(snapshot))),
+          Effect.forkChild({ startImmediately: true }),
+        );
+        const staged = (auth: ServerProvider["auth"], complete: Effect.Effect<ServerProvider>) => ({
+          snapshot: { ...refreshedSnapshot, auth, modelsProvisional: true as const },
+          complete,
         });
 
-        yield* Deferred.await(initialCheckDone);
-        yield* TestClock.adjust("1 second");
-        yield* Effect.yieldNow;
+        const catalog = yield* Deferred.make<ServerProvider>();
+        yield* Ref.set(check, staged(account, Deferred.await(catalog)));
+        yield* provider.refresh;
+        const reader = yield* provider.awaitModels.pipe(Effect.forkChild({ startImmediately: true }));
+        assert.deepStrictEqual(yield* provider.getSnapshot, first);
+        assert.isUndefined(reader.pollUnsafe());
+        yield* Deferred.succeed(catalog, second);
+        yield* Fiber.join(reader);
+        assert.deepStrictEqual(yield* provider.getSnapshot, second);
+        assert.deepStrictEqual(published, [second]);
 
-        assert.strictEqual(yield* Ref.get(checkCalls), 1);
+        // Another account's list says nothing about this one, so it never stays up for it.
+        yield* Ref.set(check, staged(other, Effect.never));
+        yield* provider.refresh;
+        assert.strictEqual((yield* provider.getSnapshot).auth.email, other.email);
+        assert.deepStrictEqual((yield* provider.getSnapshot).models, []);
       }),
-    ).pipe(Effect.provide(Layer.mergeAll(layerNeverRunTest, TestClock.layer()))),
+    ).pipe(Effect.provide(layerAlwaysRunTest)),
   );
 
   it.effect("disables periodic provider refreshes when the explicit interval is zero", () =>
@@ -341,7 +462,9 @@ describe("makeManagedServerProvider", () => {
             Effect.as(refreshedSnapshot),
           ),
         }).pipe(
-          Effect.provide(layerProviderHost({ runBackgroundWork: true, settings: hostSettings })),
+          Effect.provide(
+            layerProviderHost({ awaitSomeoneAtWindow: Effect.void, settings: hostSettings }),
+          ),
         );
 
         yield* Deferred.await(initialCheckDone);

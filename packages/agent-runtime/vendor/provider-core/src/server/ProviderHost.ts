@@ -3,14 +3,13 @@
  *
  * Drivers and adapters run inside the Agent Runtime but must not import it. The
  * server provides this one service; everything a provider needs from its
- * environment (directories, server settings, background demand, attachment
- * files) goes through it, so a provider package depends only on
+ * environment (directories, server settings, whether anyone is there,
+ * attachment files) goes through it, so a provider package depends only on
  * `@nodex/provider-core` and its own protocol code.
  *
  * @module provider-core/server/host
  */
 import type {
-  BackgroundScope,
   ChatAttachment,
   OrchestrationV2TurnItem,
   ServerSettings,
@@ -61,8 +60,11 @@ export class ProviderHost extends Context.Service<
       /** Changes buffered from the moment the scoped subscription is acquired. */
       readonly subscribe: Effect.Effect<Stream.Stream<ServerSettings>, never, Scope.Scope>;
     };
-    /** Whether background work for `scope` should run now (client demand and host power). */
-    readonly shouldRunBackgroundWork: (scope: BackgroundScope) => Effect.Effect<boolean>;
+    /**
+     * Completes once someone is at a Nodex window, at once when someone already is. Work done only
+     * to keep what they see current waits for it.
+     */
+    readonly awaitSomeoneAtWindow: Effect.Effect<void>;
     /**
      * Absolute path of a stored chat attachment, or `null` when its id does not
      * resolve inside the attachments directory.

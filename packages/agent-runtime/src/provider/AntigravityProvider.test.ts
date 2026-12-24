@@ -22,9 +22,9 @@ import * as TestClock from "effect/testing/TestClock";
 import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
-import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as HostPresence from "./HostPresence.ts";
 import * as ProviderHostLive from "./ProviderHostLive.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import type * as AcpSessionRuntime from "@nodex/provider-acp/server/AcpSessionRuntime";
@@ -116,13 +116,9 @@ const expectedCommands = [
   { name: "logout", description: "Sign out of Google" },
 ];
 
-const makeLayerTest = (runBackgroundWork: boolean) =>
+const makeLayerTest = (someoneAtWindow: boolean) =>
   ProviderHostLive.layer.pipe(
-    Layer.provideMerge(
-      Layer.mock(BackgroundPolicy.BackgroundPolicy)({
-        shouldRunScopeWork: () => Effect.succeed(runBackgroundWork),
-      }),
-    ),
+    Layer.provideMerge(HostPresence.layerTest(someoneAtWindow)),
     Layer.provideMerge(ServerSettings.layerTest()),
     Layer.provideMerge(ServerSecretStore.layer),
     Layer.provide(

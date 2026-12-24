@@ -4,6 +4,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 import { codexUserInputConversationKey } from "../shared/codex-user-input-auto-resolution";
 import { CodexApplicationEventHub } from "../main/codex-application/CodexApplicationEventHub";
 import { PRESENCE_REPORT_INTERVAL_MILLIS, desktopAttendanceSince } from "./UserPresencePolicy";
@@ -45,6 +46,11 @@ export interface UserPresenceService {
    * Member's other computers report for themselves through the Space's Core.
    */
   readonly attendanceSince: (sinceMillis: number) => Effect.Effect<Attendance>;
+  /**
+   * Whether someone is at a Nodex window on this computer: now, then each change. Moving between
+   * two windows is not leaving. A host with no screen never has anyone there.
+   */
+  readonly atWindow: Stream.Stream<boolean>;
 }
 
 /** Where the people this host serves are, as far as this host can tell. */
@@ -118,6 +124,7 @@ export const headless: Layer.Layer<UserPresence, never, CodexApplicationEventHub
       isOnPhone: phones.isOnPhone,
       showOnPhone: phones.showOnPhone,
       attendanceSince: () => Effect.succeed("away"),
+      atWindow: Stream.succeed(false),
     });
   }),
 );

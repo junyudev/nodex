@@ -76,6 +76,13 @@ import type { ProviderSnapshotSource } from "./builtInProviderCatalog.ts";
 
 export type ProviderMaintenanceActionKind = "update";
 
+export interface ProviderRefreshOptions {
+  readonly fresh?: boolean;
+  readonly readUsage?: boolean;
+  /** Answers once the check has also read which models the account offers. */
+  readonly awaitModels?: boolean;
+}
+
 export class ProviderRegistry extends Context.Service<
   ProviderRegistry,
   {
@@ -123,7 +130,7 @@ export class ProviderRegistry extends Context.Service<
      */
     readonly refreshInstance: (
       instanceId: ProviderInstanceId,
-      options?: { readonly fresh?: boolean; readonly readUsage?: boolean },
+      options?: ProviderRefreshOptions,
     ) => Effect.Effect<ReadonlyArray<ServerProvider>>;
 
     /**
@@ -824,18 +831,27 @@ export const layer = Layer.effect(
 
     const refreshInstance = Effect.fn("refreshInstance")(function* (
       instanceId: ProviderInstanceId,
-      options?: { readonly fresh?: boolean; readonly readUsage?: boolean },
+      options?: ProviderRefreshOptions,
     ) {
       const instance =
-        options?.fresh || options?.readUsage
+        options?.fresh || options?.readUsage || options?.awaitModels
           ? yield* instanceRegistry.getInstance(instanceId)
           : undefined;
-      if (options?.readUsage && instance?.refreshUsage) {
+      // Settings can replace the instance while it answers; its answer then describes nothing.
+      const observeIfCurrent = (answered: ProviderInstance) =>
+        instanceRegistry
+          .getInstance(instanceId)
+          .pipe(
+            Effect.flatMap((current) =>
+              current === answered
+                ? observeSource(buildSnapshotSource(answered))
+                : Ref.get(providersRef),
+            ),
+          );
+      // Reading usage alone is the cheaper answer, but it never reads models.
+      if (options?.readUsage && !options.awaitModels && instance?.refreshUsage) {
         yield* instance.refreshUsage;
-        const current = yield* instanceRegistry.getInstance(instanceId);
-        return current === instance
-          ? yield* observeSource(buildSnapshotSource(instance))
-          : yield* Ref.get(providersRef);
+        return yield* observeIfCurrent(instance);
       }
       if (options?.fresh) yield* instance?.invalidateCaches ?? Effect.void;
       const sources = yield* getLiveSources;
@@ -843,7 +859,11 @@ export const layer = Layer.effect(
       if (!providerSource) {
         return yield* Ref.get(providersRef);
       }
-      return yield* refreshOneSource(providerSource);
+      const refreshed = yield* refreshOneSource(providerSource);
+      if (!options?.awaitModels || !instance) return refreshed;
+      yield* instance.snapshot.awaitModels;
+      // The change subscription may not have delivered the models yet.
+      return yield* observeIfCurrent(instance);
     });
 
     const getProviderMaintenanceCapabilitiesForInstance = Effect.fn(

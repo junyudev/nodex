@@ -65,7 +65,7 @@ const layer = Layer.mergeAll(
       changes: Stream.empty,
       subscribe: Effect.succeed(Stream.empty),
     },
-    shouldRunBackgroundWork: () => Effect.succeed(false),
+    awaitSomeoneAtWindow: Effect.never,
   }),
 );
 
