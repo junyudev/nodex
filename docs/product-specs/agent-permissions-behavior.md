@@ -73,13 +73,14 @@ An Agent or Runtime tool may offer a narrower set of choices or its own labels. 
 the choices that the execution source can honor. A request that still reaches the person in Full access explains
 why: an ask rule in the Agent's own settings, or a native safety check that no setting can skip.
 
-Full access never stalls on a Claude Code safety check for a command, such as its check for a
-removal it cannot prove is contained. The request waits two minutes for the person and names that
-deadline. Unanswered, it is declined for them: the command does not run, the Agent is told to use
-a safe rewrite or to leave the removal to the person, and the turn continues. The chat records the
-request as declined because no one answered. After three such requests go unanswered in one turn,
-later ones in that turn are declined at once. Requests from an ask rule wait for the person, as do
-requests in the other modes: there the person asked to decide.
+Full access never asks about a command that Claude Code's own safety check stops, such as a
+removal it cannot prove is contained or syntax it cannot read. Nodex declines the command at once:
+it does not run, and Claude reads what was flagged so it can use a safe rewrite or leave the
+removal to the person, with the command to run. The turn continues, and the chat keeps a quiet
+record that a safety check stopped it. A person who wants to approve such a command switches
+the chat to Ask for approval or runs it in a Terminal. Requests from an ask rule, or from any other
+setting of the person's own, still wait for them, as do requests in the other modes: there the
+person asked to decide.
 
 Network approvals show the requested destination, including its protocol and any supplied port;
 the command remains context. An ACP command approval is consumed by one matching terminal

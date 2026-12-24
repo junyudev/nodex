@@ -3566,16 +3566,6 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       ),
   );
 
-  it("explains both kinds of automatic decline and includes the reason when available", () => {
-    const timedOut = ClaudeAdapterV2.claudeAutomaticDeclineMessage(false, "Unsafe path");
-    assert.match(timedOut, /^Nobody answered this approval request within 2 minutes/);
-    assert.match(timedOut, /What was flagged: Unsafe path$/);
-    const immediate = ClaudeAdapterV2.claudeAutomaticDeclineMessage(true);
-    assert.match(immediate, /^Earlier approval requests in this turn went unanswered/);
-    assert.include(immediate, "The command was NOT run");
-    assert.notInclude(immediate, "What was flagged");
-  });
-
   const startApprovalTestTurn = Effect.fnUntraced(function* (
     harness: Effect.Success<typeof makeWakeHarness>,
     runtimeMode: "full-access" | "approval-required",
@@ -3595,159 +3585,134 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     );
   });
 
-  it.effect(
-    "automatically declines unanswered Full access commands and resets the limit next turn",
-    () =>
-      Effect.gen(function* () {
-        const harness = yield* makeWakeHarness;
-        yield* startApprovalTestTurn(harness, "full-access");
-        const canUseTool = harness.getOpenedOptions()!.canUseTool!;
-        for (const index of [1, 2, 3, 4]) {
-          const result = yield* scriptClaudeToolApproval(
-            canUseTool,
-            {
-              toolName: "Bash",
-              input: { command: "test -d ./cache" },
-              options: {
-                toolUseID: `checked-command-${index}`,
-                decisionReason: "\u001b[31mNative safety check\u001b[0m",
-              },
-            },
-            new AbortController().signal,
-          ).pipe(Effect.forkScoped);
-          const { turnItem } = yield* Queue.take(harness.approvalReceipts);
-          if (turnItem.type !== "approval_request" || turnItem.startedAt === null)
-            throw new Error("Expected a command approval.");
-          if (index <= 3) {
-            assert.equal(turnItem.status, "waiting");
-            assert.deepEqual(
-              turnItem.autoDeclineAt,
-              DateTime.addDuration(turnItem.startedAt, "2 minutes"),
-            );
-            yield* TestClock.adjust("119 seconds");
-            assert.isUndefined(result.pollUnsafe());
-            yield* TestClock.adjust("1 second");
-          }
-          const settled =
-            index <= 3 ? (yield* Queue.take(harness.approvalReceipts)).turnItem : turnItem;
-          assert.include(settled, { status: "cancelled", decision: "decline", autoDeclined: true });
-          assert.notProperty(settled, "autoDeclineAt");
-          assert.deepEqual(yield* Fiber.join(result), {
-            behavior: "deny",
-            message: ClaudeAdapterV2.claudeAutomaticDeclineMessage(
-              index === 4,
-              "Native safety check",
-            ),
-            toolUseID: `checked-command-${index}`,
-          });
-          const request = harness.events.findLast(
-            (event) =>
-              event.type === "runtime_request.updated" &&
-              event.runtimeRequest.id === turnItem.requestId,
-          );
-          const node = harness.events.findLast(
-            (event) => event.type === "node.updated" && event.node.id === turnItem.nodeId,
-          );
-          assert.include(
-            request?.type === "runtime_request.updated" ? request.runtimeRequest : {},
-            {
-              status: "resolved",
-              decision: "decline",
-            },
-          );
-          assert.equal(node?.type === "node.updated" ? node.node.status : undefined, "cancelled");
-          const response = yield* Effect.exit(
-            harness.runtime.respondToRuntimeRequest({
-              requestId: turnItem.requestId,
-              decision: "accept",
-            }),
-          );
-          assert.isTrue(Exit.isFailure(response));
-        }
-
-        yield* Queue.offer(
-          harness.sdkMessages,
-          makeResultFrame({ uuid: "approval-turn-result", result: "Done" }),
-        );
-        yield* Queue.take(harness.terminalReceipts);
-        yield* startApprovalTestTurn(harness, "full-access", 2);
-        const controller = new AbortController();
-        const result = yield* scriptClaudeToolApproval(
-          harness.getOpenedOptions()!.canUseTool!,
-          {
-            toolName: "Bash",
-            input: { command: "test -d ./cache" },
-            options: { toolUseID: "next-turn-command" },
+  it.effect("declines a Full access command at once when Claude Code's own check stops it", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      yield* startApprovalTestTurn(harness, "full-access");
+      const result = yield* scriptClaudeToolApproval(
+        harness.getOpenedOptions()!.canUseTool!,
+        {
+          toolName: "Bash",
+          input: { command: "cd ./out; rm -f ../cache/*" },
+          options: {
+            toolUseID: "checked-command",
+            decisionReason: "\u001b[31mNative safety check\u001b[0m",
+            decisionReasonType: "safetyCheck",
           },
-          controller.signal,
-        ).pipe(Effect.forkScoped);
-        const { turnItem } = yield* Queue.take(harness.approvalReceipts);
-        assert.isDefined(turnItem.type === "approval_request" ? turnItem.autoDeclineAt : undefined);
-        yield* TestClock.adjust("119 seconds");
-        controller.abort();
-        yield* TestClock.adjust("1 second");
-        assert.include(yield* Fiber.join(result), { behavior: "deny", interrupt: true });
-        assert.equal(Queue.sizeUnsafe(harness.approvalReceipts), 0);
-      }).pipe(
-        Effect.scoped,
-        Effect.provide(
-          Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer, NodeServices.layer),
-        ),
-      ),
-  );
+        },
+        new AbortController().signal,
+      );
+      assert.deepEqual(result, {
+        behavior: "deny",
+        message: ClaudeAdapterV2.claudeSafetyCheckDeclineMessage("Native safety check"),
+        toolUseID: "checked-command",
+      });
 
-  it.effect.each(["provider check", "ask rule", "other mode", "other request kind"] as const)(
-    "keeps the person's choice for a %s",
-    (scenario) =>
-      Effect.gen(function* () {
-        const harness = yield* makeWakeHarness;
-        yield* startApprovalTestTurn(
-          harness,
-          scenario === "other mode" ? "approval-required" : "full-access",
-        );
-        const result = yield* scriptClaudeToolApproval(
-          harness.getOpenedOptions()!.canUseTool!,
-          {
-            toolName: scenario === "other request kind" ? "Read" : "Bash",
-            input:
-              scenario === "other request kind"
-                ? { file_path: "/tmp/notes.txt" }
-                : { command: "pwd" },
-            options: {
-              toolUseID: "answered-command",
-              ...(scenario === "ask rule"
-                ? { matchedAskRule: { source: "userSettings", toolName: "Bash" } }
-                : {}),
-            },
-          },
-          new AbortController().signal,
-        ).pipe(Effect.forkScoped);
-        const { turnItem } = yield* Queue.take(harness.approvalReceipts);
-        if (turnItem.type !== "approval_request") throw new Error("Expected an approval.");
-        if (scenario === "provider check") {
-          assert.isDefined(turnItem.autoDeclineAt);
-          yield* TestClock.adjust("119 seconds");
-        } else {
-          assert.notProperty(turnItem, "autoDeclineAt");
-          yield* TestClock.adjust("2 minutes");
-        }
-        assert.isUndefined(result.pollUnsafe());
-        yield* harness.runtime.respondToRuntimeRequest({
+      const { turnItem } = yield* Queue.take(harness.approvalReceipts);
+      if (turnItem.type !== "approval_request") throw new Error("Expected a command approval.");
+      assert.include(turnItem, { status: "cancelled", decision: "decline", autoDeclined: true });
+      // The request is only ever recorded as settled, so nothing asks the person about it.
+      assert.equal(Queue.sizeUnsafe(harness.approvalReceipts), 0);
+      assert.deepEqual(
+        harness.events.flatMap((event): Array<string | undefined> => {
+          if (event.type === "node.updated" && event.node.id === turnItem.nodeId)
+            return [event.node.status];
+          if (
+            event.type === "runtime_request.updated" &&
+            event.runtimeRequest.id === turnItem.requestId
+          )
+            return [event.runtimeRequest.status, event.runtimeRequest.decision];
+          return [];
+        }),
+        ["cancelled", "resolved", "decline"],
+      );
+      const response = yield* Effect.exit(
+        harness.runtime.respondToRuntimeRequest({
           requestId: turnItem.requestId,
           decision: "accept",
-        });
-        yield* TestClock.adjust("2 minutes");
-        assert.include(yield* Fiber.join(result), {
-          behavior: "allow",
-          decisionClassification: "user_temporary",
-        });
-        assert.equal(Queue.sizeUnsafe(harness.approvalReceipts), 0);
-      }).pipe(
-        Effect.scoped,
-        Effect.provide(
-          Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer, NodeServices.layer),
-        ),
+        }),
+      );
+      assert.isTrue(Exit.isFailure(response));
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer, NodeServices.layer),
       ),
+    ),
+  );
+
+  it.effect.each([
+    {
+      name: "an ask rule",
+      override: "ask_rule",
+      options: { decisionReasonType: "rule" },
+    },
+    {
+      name: "an ask rule on a checked command",
+      override: "ask_rule",
+      options: {
+        decisionReason: "Native safety check",
+        decisionReasonType: "safetyCheck",
+        matchedAskRule: { source: "userSettings", toolName: "Bash" },
+      },
+    },
+    {
+      name: "a setting that asks without a reason",
+      override: "provider_check",
+      options: { decisionReasonType: "safetyCheck" },
+    },
+    {
+      name: "another mode",
+      runtimeMode: "approval-required",
+      options: { decisionReason: "Native safety check", decisionReasonType: "safetyCheck" },
+    },
+    {
+      name: "another request kind",
+      override: "provider_check",
+      toolName: "Read",
+      options: { decisionReason: "Native safety check", decisionReasonType: "safetyCheck" },
+    },
+  ] as const)("waits for the person's choice for $name", (scenario) =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      yield* startApprovalTestTurn(
+        harness,
+        "runtimeMode" in scenario ? scenario.runtimeMode : "full-access",
+      );
+      const result = yield* scriptClaudeToolApproval(
+        harness.getOpenedOptions()!.canUseTool!,
+        {
+          ...("toolName" in scenario
+            ? { toolName: scenario.toolName, input: { file_path: "/tmp/notes.txt" } }
+            : { toolName: "Bash", input: { command: "pwd" } }),
+          options: { toolUseID: "answered-command", ...scenario.options },
+        },
+        new AbortController().signal,
+      ).pipe(Effect.forkScoped);
+      const { turnItem } = yield* Queue.take(harness.approvalReceipts);
+      if (turnItem.type !== "approval_request") throw new Error("Expected an approval.");
+      assert.equal(turnItem.status, "waiting");
+      assert.equal(
+        turnItem.fullAccessOverride,
+        "override" in scenario ? scenario.override : undefined,
+      );
+      yield* TestClock.adjust("1 hour");
+      assert.isUndefined(result.pollUnsafe());
+      yield* harness.runtime.respondToRuntimeRequest({
+        requestId: turnItem.requestId,
+        decision: "accept",
+      });
+      assert.include(yield* Fiber.join(result), {
+        behavior: "allow",
+        decisionClassification: "user_temporary",
+      });
+      assert.equal(Queue.sizeUnsafe(harness.approvalReceipts), 0);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer, NodeServices.layer),
+      ),
+    ),
   );
 
   const chatGrants = {

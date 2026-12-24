@@ -108,7 +108,6 @@ import {
   pendingBackgroundTurnItems,
 } from "@nodex/runtime-shared/orchestrationV2PendingBackgroundWork";
 import { forkParked } from "../serverActivation.ts";
-import { withoutAutoDeclineDeadline } from "./ApprovalDeadline.ts";
 import { isTransientObservationFailure } from "./ProviderObservation.ts";
 import * as Context from "effect/Context";
 import * as Cause from "effect/Cause";
@@ -9840,12 +9839,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (approvalTurnItem !== undefined) {
         const answeredItem =
           approvalTurnItem.type === "approval_request" && command.decision !== undefined
-            ? withoutAutoDeclineDeadline({
+            ? {
                 ...approvalTurnItem,
                 decision: command.decision,
                 ...(command.optionId === undefined ? {} : { optionId: command.optionId }),
                 ...(command.feedback === undefined ? {} : { feedback: command.feedback }),
-              })
+              }
             : approvalTurnItem;
         yield* emitEvent({
           type: "turn-item.updated",
@@ -12372,7 +12371,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           nodeId: request.nodeId,
           occurredAt: now,
           payload: {
-            ...(item.type === "approval_request" ? withoutAutoDeclineDeadline(item) : item),
+            ...item,
             status: "cancelled",
             completedAt: now,
             updatedAt: now,

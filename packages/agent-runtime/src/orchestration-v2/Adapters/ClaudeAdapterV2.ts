@@ -3426,7 +3426,6 @@ interface ActiveClaudeTurnContext {
   nativeMessageCursor: string | null;
   readonly providerTurnId: OrchestrationV2ProviderTurn["id"];
   readonly providerTurnOrdinal: number;
-  unansweredCommandApprovals: number;
   readonly startedAt: DateTime.Utc;
   // Item ordinals allocated in this turn. Later turns never look items up
   // here: a subagent resumed from another turn keeps its ordinal on the
@@ -4782,14 +4781,16 @@ export function claudeApprovalPresentation(input: {
 } {
   const reason = claudeApprovalReason(input.callbackOptions.decisionReason);
   // Bypass auto-allows everything it can, so any ask that still reaches the
-  // callback is one bypass refused. The SDK drops the CLI's decision_reason_type,
-  // leaving the matched ask rule as the only way to tell the two causes apart.
+  // callback is one bypass refused. The CLI names the matched ask rule only when
+  // the ask also carries a check's reason; an ask rule alone is of type "rule",
+  // which the SDK passes on but leaves out of its declared options.
   const fullAccessOverride: ProviderApprovalFullAccessOverride | undefined =
     input.permissionMode !== "bypassPermissions"
       ? undefined
-      : input.callbackOptions.matchedAskRule === undefined
-        ? "provider_check"
-        : "ask_rule";
+      : input.callbackOptions.matchedAskRule !== undefined ||
+          Reflect.get(input.callbackOptions, "decisionReasonType") === "rule"
+        ? "ask_rule"
+        : "provider_check";
   const scopes = (input.callbackOptions.suggestions ?? []).flatMap((suggestion) => {
     if (
       (suggestion.type === "addRules" || suggestion.type === "replaceRules") &&
@@ -4821,22 +4822,14 @@ export function claudeApprovalPresentation(input: {
   };
 }
 
-const CLAUDE_COMMAND_APPROVAL_WAIT_MS = 120_000;
-const CLAUDE_UNANSWERED_COMMAND_APPROVAL_LIMIT = 3;
-
-export function claudeAutomaticDeclineMessage(
-  declinedWithoutWaiting: boolean,
-  reason?: string,
-): string {
-  const opening = declinedWithoutWaiting
-    ? "Earlier approval requests in this turn went unanswered, so this one was declined without waiting."
-    : "Nobody answered this approval request within 2 minutes, so it was declined.";
+/** What Claude reads when Nodex declines a command that Claude Code's own check stopped. */
+export function claudeSafetyCheckDeclineMessage(reason: string): string {
   return (
-    `${opening} The command was NOT run; do not claim it succeeded. Claude Code's own safety check stopped it, and only a person can approve it. ` +
+    "Claude Code's own safety check stopped this command, so it was declined. The command was NOT run; do not claim it succeeded. " +
     "If the reason below suggests a safe rewrite, run that instead. If the command was only too complex to check, run it in simpler steps: " +
-    "write scripts to a file instead of a heredoc, use literal paths, and keep any removal in its own plain command. " +
-    "Do not try to get a risky removal past the check another way; finish the rest of the task, then tell the user what you wanted to remove and why." +
-    (reason === undefined ? "" : ` What was flagged: ${reason}`)
+    "write scripts to a file instead of a heredoc, use syntax that bash and zsh read the same way, use full literal paths, and keep any removal in its own plain command. " +
+    "Do not try to get a risky removal past the check another way; finish the rest of the task, then tell the user what you wanted to remove and why, with the command they can run themselves. " +
+    `What was flagged: ${reason}`
   );
 }
 
@@ -7310,8 +7303,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           readonly appName?: string;
           readonly options?: ReadonlyArray<ProviderApprovalOption>;
           readonly presentation?: ReturnType<typeof claudeApprovalPresentation>;
-          readonly autoDecline?: boolean;
-
           readonly questions?: ReadonlyArray<OrchestrationV2UserInputQuestion>;
         }) {
           const createdAt = yield* DateTime.now;
@@ -7404,14 +7395,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   ...(input.appName === undefined ? {} : { appName: input.appName }),
                   ...(input.options === undefined ? {} : { options: input.options }),
                   ...input.presentation,
-                  ...(input.autoDecline === true
-                    ? {
-                        autoDeclineAt: DateTime.addDuration(
-                          createdAt,
-                          CLAUDE_COMMAND_APPROVAL_WAIT_MS,
-                        ),
-                      }
-                    : {}),
                 }
               : {
                   type: "user_input_request" as const,
@@ -10089,62 +10072,24 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           yield* handleRoutedSdkMessage(input);
         });
 
-        const declineUnansweredApproval = Effect.fnUntraced(function* (
-          artifacts: {
-            readonly node: OrchestrationV2ExecutionNode;
-            readonly request: OrchestrationV2RuntimeRequest;
-            readonly turnItem: Extract<OrchestrationV2TurnItem, { type: "approval_request" }>;
-          },
-          context: ActiveClaudeTurnContext,
-          signal: AbortSignal,
+        const emitRuntimeRequest = Effect.fnUntraced(function* (
+          artifacts: Effect.Success<ReturnType<typeof buildApprovalRequestArtifacts>>,
         ) {
-          const now = yield* DateTime.now;
-          if (
-            signal.aborted ||
-            (yield* Ref.get(activeTurn)) !== context ||
-            (yield* Ref.get(interruptedTurns)).has(context.providerTurnId)
-          )
-            return "cancelled" as const;
-          const { autoDeclineAt: _deadline, ...turnItem } = artifacts.turnItem;
-          const automaticDecline = {
-            attemptId: context.input.attemptId,
-            signal,
-            node: { ...artifacts.node, status: "cancelled", completedAt: now },
-            request: {
-              ...artifacts.request,
-              status: "resolved",
-              decision: "decline",
-              resolvedAt: now,
-            },
-            turnItem: {
-              ...turnItem,
-              autoDeclined: true,
-              decision: "decline",
-              status: "cancelled",
-              completedAt: now,
-              updatedAt: now,
-            },
-          } satisfies ProviderAdapter.ProviderAdapterV2AutomaticApprovalDecline;
-          if (input.declineUnansweredApproval !== undefined)
-            return yield* input.declineUnansweredApproval(automaticDecline);
-
-          // Standalone adapter consumers observe the same settlement through provider events.
           yield* emitProviderEvent({
             type: "node.updated",
             driver: CLAUDE_PROVIDER,
-            node: automaticDecline.node,
+            node: artifacts.node,
           });
           yield* emitProviderEvent({
             type: "runtime_request.updated",
             driver: CLAUDE_PROVIDER,
-            runtimeRequest: automaticDecline.request,
+            runtimeRequest: artifacts.request,
           });
           yield* emitProviderEvent({
             type: "turn_item.updated",
             driver: CLAUDE_PROVIDER,
-            turnItem: automaticDecline.turnItem,
+            turnItem: artifacts.turnItem,
           });
-          return "declined" as const;
         });
 
         const canUseToolEffect = Effect.fn("ClaudeAdapterV2.canUseTool")(function* (
@@ -10249,26 +10194,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               });
               return updated;
             });
-            yield* Effect.all(
-              [
-                emitProviderEvent({
-                  type: "node.updated",
-                  driver: CLAUDE_PROVIDER,
-                  node: artifacts.node,
-                }),
-                emitProviderEvent({
-                  type: "runtime_request.updated",
-                  driver: CLAUDE_PROVIDER,
-                  runtimeRequest: artifacts.request,
-                }),
-                emitProviderEvent({
-                  type: "turn_item.updated",
-                  driver: CLAUDE_PROVIDER,
-                  turnItem: artifacts.turnItem,
-                }),
-              ],
-              { concurrency: 1 },
-            );
+            yield* emitRuntimeRequest(artifacts);
             const resolvedAnswers = yield* awaitClaudeUserInputAnswers(
               answers,
               callbackOptions.signal,
@@ -10329,11 +10255,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             prompt,
             callbackOptions,
           });
-          const autoDecline =
-            requestKind === "command" && presentation.fullAccessOverride === "provider_check";
-          const declinedWithoutWaiting =
-            autoDecline &&
-            context.unansweredCommandApprovals >= CLAUDE_UNANSWERED_COMMAND_APPROVAL_LIMIT;
           const artifacts = yield* buildApprovalRequestArtifacts({
             context,
             nativeItemId: nativeRequestId,
@@ -10342,34 +10263,39 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             prompt,
             ...(toolName === "Agent" ? { parentNodeId: context.input.rootNodeId } : {}),
             presentation,
-            autoDecline: autoDecline && !declinedWithoutWaiting,
           });
-          if (artifacts.turnItem.type !== "approval_request") {
-            return yield* Effect.die("Claude tool approval must produce an approval item.");
-          }
-          const { turnItem } = artifacts;
-          const automaticDeny = (): PermissionResult => ({
-            behavior: "deny",
-            message: claudeAutomaticDeclineMessage(
-              declinedWithoutWaiting,
-              claudeApprovalReason(callbackOptions.decisionReason),
-            ),
-            toolUseID: nativeRequestId,
-          });
-          const cancelled = () =>
-            permissionResultFromDecision({
-              toolName,
-              toolInput,
-              toolUseID: nativeRequestId,
-              decision: "cancel",
+          // Full access asks nobody about a command Claude Code's own check stopped: the reason
+          // goes straight back so Claude can rewrite it. A check always states one. An ask
+          // without a reason comes from the person's settings, so it waits for them.
+          const checkReason = claudeApprovalReason(callbackOptions.decisionReason);
+          if (
+            requestKind === "command" &&
+            presentation.fullAccessOverride === "provider_check" &&
+            checkReason !== undefined &&
+            artifacts.turnItem.type === "approval_request"
+          ) {
+            const declinedAt = artifacts.request.createdAt;
+            yield* emitRuntimeRequest({
+              node: { ...artifacts.node, status: "cancelled", completedAt: declinedAt },
+              request: {
+                ...artifacts.request,
+                status: "resolved",
+                decision: "decline",
+                resolvedAt: declinedAt,
+              },
+              turnItem: {
+                ...artifacts.turnItem,
+                autoDeclined: true,
+                decision: "decline",
+                status: "cancelled",
+                completedAt: declinedAt,
+              },
             });
-          if (declinedWithoutWaiting) {
-            const outcome = yield* declineUnansweredApproval(
-              { ...artifacts, turnItem },
-              context,
-              callbackOptions.signal,
-            );
-            return outcome === "declined" ? automaticDeny() : cancelled();
+            return {
+              behavior: "deny",
+              message: claudeSafetyCheckDeclineMessage(checkReason),
+              toolUseID: nativeRequestId,
+            } satisfies PermissionResult;
           }
 
           const decision = yield* Deferred.make<ClaudeApprovalResponse>();
@@ -10382,49 +10308,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             });
             return updated;
           });
-          yield* Effect.all(
-            [
-              emitProviderEvent({
-                type: "node.updated",
-                driver: CLAUDE_PROVIDER,
-                node: artifacts.node,
-              }),
-              emitProviderEvent({
-                type: "runtime_request.updated",
-                driver: CLAUDE_PROVIDER,
-                runtimeRequest: artifacts.request,
-              }),
-              emitProviderEvent({
-                type: "turn_item.updated",
-                driver: CLAUDE_PROVIDER,
-                turnItem: artifacts.turnItem,
-              }),
-            ],
-            { concurrency: 1 },
-          );
+          yield* emitRuntimeRequest(artifacts);
 
-          const awaitDecision = awaitClaudeApprovalDecision(decision, callbackOptions.signal);
-          const resolveDecision = Effect.gen(function* () {
-            if (turnItem.autoDeclineAt === undefined) return yield* awaitDecision;
-
-            const remaining =
-              DateTime.toEpochMillis(turnItem.autoDeclineAt) - (yield* Clock.currentTimeMillis);
-            const answer = yield* awaitDecision.pipe(Effect.timeoutOption(Math.max(0, remaining)));
-            if (callbackOptions.signal.aborted) return { decision: "cancel" as const };
-            if (Option.isSome(answer)) return answer.value;
-            if (yield* Deferred.isDone(decision)) return yield* awaitDecision;
-
-            const outcome = yield* declineUnansweredApproval(
-              { ...artifacts, turnItem },
-              context,
-              callbackOptions.signal,
-            );
-            if (outcome === "answered") return yield* awaitDecision;
-            if (outcome === "cancelled") return { decision: "cancel" as const };
-            context.unansweredCommandApprovals += 1;
-            return null;
-          });
-          const resolvedDecision = yield* resolveDecision.pipe(
+          const resolvedDecision = yield* awaitClaudeApprovalDecision(
+            decision,
+            callbackOptions.signal,
+          ).pipe(
             Effect.ensuring(
               Ref.update(pendingRuntimeRequests, (current) => {
                 const updated = new Map(current);
@@ -10433,7 +10322,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               }),
             ),
           );
-          if (resolvedDecision === null) return automaticDeny();
 
           const permission = permissionResultFromDecision({
             toolName,
@@ -10512,26 +10400,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             });
             return updated;
           });
-          yield* Effect.all(
-            [
-              emitProviderEvent({
-                type: "node.updated",
-                driver: CLAUDE_PROVIDER,
-                node: artifacts.node,
-              }),
-              emitProviderEvent({
-                type: "runtime_request.updated",
-                driver: CLAUDE_PROVIDER,
-                runtimeRequest: artifacts.request,
-              }),
-              emitProviderEvent({
-                type: "turn_item.updated",
-                driver: CLAUDE_PROVIDER,
-                turnItem: artifacts.turnItem,
-              }),
-            ],
-            { concurrency: 1 },
-          );
+          yield* emitRuntimeRequest(artifacts);
 
           // Closing the query aborts the signal, so a stopped session settles
           // this as cancel and a late response finds no pending request.
@@ -11384,7 +11253,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               nativeMessageCursor: null,
               providerTurnId,
               providerTurnOrdinal,
-              unansweredCommandApprovals: 0,
               startedAt,
               itemOrdinals: new Map(),
               requestedModel: claudeResponseModel(subagentModelCatalog, selection.apiModelId),

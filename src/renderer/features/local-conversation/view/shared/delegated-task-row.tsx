@@ -456,7 +456,7 @@ function runtimeNoticeMessage(
     return intl.formatMessage(
       {
         id: "conversation.runtimeNotice.autoDeclined",
-        defaultMessage: "Declined {action} — no one answered",
+        defaultMessage: "Stopped by a safety check: {action}",
       },
       { action },
     );

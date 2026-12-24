@@ -57,7 +57,6 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as McpProviderSessions from "@nodex/provider-core/server/McpProviderSessions";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
-import { withoutAutoDeclineDeadline } from "./ApprovalDeadline.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@nodex/provider-core/server/IdAllocator";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
@@ -1055,7 +1054,7 @@ export const layerWithOptions = (
                   driver: input.entry.runtime.driver,
                   occurredAt: now,
                   payload: {
-                    ...withoutAutoDeclineDeadline(turnItem),
+                    ...turnItem,
                     status: input.reason === "runtime_error" ? "failed" : "cancelled",
                     completedAt: now,
                     updatedAt: now,
@@ -3435,24 +3434,6 @@ export const layerWithOptions = (
                   ...(input.ephemeral ? { ephemeral: true } : {}),
                   threadId: input.threadId,
                   providerSessionId: input.providerSessionId,
-                  declineUnansweredApproval: (approval) =>
-                    providerEventIngestor
-                      .declineUnansweredApproval({
-                        ...approval,
-                        driver: adapter.driver,
-                        providerSessionId: input.providerSessionId,
-                        providerInstanceId: input.modelSelection.instanceId,
-                      })
-                      .pipe(
-                        Effect.mapError(
-                          (cause) =>
-                            new ProviderAdapter.ProviderAdapterProtocolError({
-                              driver: adapter.driver,
-                              detail: "Could not record the unanswered approval.",
-                              cause,
-                            }),
-                        ),
-                      ),
                   reportBackgroundTasks,
                   modelSelection: input.modelSelection,
                   runtimePolicy: input.runtimePolicy,

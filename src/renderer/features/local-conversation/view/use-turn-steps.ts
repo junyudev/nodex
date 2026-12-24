@@ -5,7 +5,7 @@ import { useTimeReached } from "@/lib/use-elapsed";
 import { useSessionWaits } from "@/lib/use-session-waits";
 import { formatThreadDoing } from "@/lib/use-thread-now";
 import type { CodexConversationTurn } from "../../../lib/types";
-import { agentApprovalWaitingStatus, type AgentPendingApproval } from "../agent-approval";
+import { AGENT_APPROVAL_WAITING, type AgentPendingApproval } from "../agent-approval";
 import { useConversationRuntimeOverride } from "../conversation-runtime";
 import {
   answersNewRequest,
@@ -101,7 +101,7 @@ export function useTurnSteps({
     model,
     hold: pendingApproval
       ? {
-          label: agentApprovalWaitingStatus(null, 0, intl).label,
+          label: intl.formatMessage(AGENT_APPROVAL_WAITING),
           forPerson: true,
           atComposer: false,
         }

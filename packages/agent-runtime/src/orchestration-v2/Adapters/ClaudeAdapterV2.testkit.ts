@@ -205,6 +205,8 @@ interface ClaudePermissionRequestFrame {
     readonly suggestions?: Parameters<CanUseTool>[2]["suggestions"];
     readonly blockedPath?: string;
     readonly decisionReason?: string;
+    /** Sent by the CLI; the SDK passes it on without declaring it. */
+    readonly decisionReasonType?: string;
     readonly matchedAskRule?: Parameters<CanUseTool>[2]["matchedAskRule"];
     readonly suppressAlwaysAllowRule?: boolean;
     readonly title?: string;
@@ -391,6 +393,9 @@ function permissionRequestOptionsFromFrame(
     ...(options.suggestions === undefined ? {} : { suggestions: options.suggestions }),
     ...(options.blockedPath === undefined ? {} : { blockedPath: options.blockedPath }),
     ...(options.decisionReason === undefined ? {} : { decisionReason: options.decisionReason }),
+    ...(options.decisionReasonType === undefined
+      ? {}
+      : { decisionReasonType: options.decisionReasonType }),
     ...(options.matchedAskRule === undefined ? {} : { matchedAskRule: options.matchedAskRule }),
     ...(options.suppressAlwaysAllowRule === undefined
       ? {}

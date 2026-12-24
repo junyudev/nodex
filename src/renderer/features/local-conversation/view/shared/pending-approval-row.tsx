@@ -1,6 +1,6 @@
 import { useIntl, type IntlShape } from "@/lib/i18n";
 import { AGENT_APPROVAL_OPTION_LABEL_MESSAGES } from "../../../../../shared/agent-approval-options";
-import { useState, type ComponentType } from "react";
+import type { ComponentType } from "react";
 import {
   AppActivityIcon,
   CheckmarkIcon,
@@ -19,14 +19,13 @@ import {
   NodexDropdownSeparator,
 } from "@/components/ui/dropdown";
 import { NodexTooltip } from "@/components/ui/tooltip";
-import { useClockAt } from "@/lib/use-clock-at";
 import { cn } from "@/lib/utils";
 import {
   AGENT_APPROVAL_KIND_MESSAGES,
+  AGENT_APPROVAL_WAITING,
   FULL_ACCESS_OVERRIDE_QUESTION,
   fullAccessOverrideExplanation,
   agentApprovalOptionKey,
-  agentApprovalWaitingStatus,
   splitAgentApprovalOptions,
   type AgentApprovalKind,
   type AgentApprovalOption,
@@ -129,9 +128,6 @@ export function PendingApprovalRow({
     ...more.filter((option) => option.decision === "cancel"),
   ];
   const inert = disabled || responding || !approval.live;
-  const [now, setNow] = useState(Date.now);
-  const waiting = agentApprovalWaitingStatus(approval.autoDeclineAt, now, intl);
-  useClockAt(waiting.nextChangeAt, setNow);
   const kindLabel = intl.formatMessage(AGENT_APPROVAL_KIND_MESSAGES[approval.kind]);
   const optionLabel = (option: AgentApprovalOption) => {
     const message = AGENT_APPROVAL_OPTION_LABEL_MESSAGES[option.decision];
@@ -181,11 +177,7 @@ export function PendingApprovalRow({
             side="top"
             tooltipContent={
               <span className="block max-w-72 whitespace-normal">
-                {fullAccessOverrideExplanation(
-                  approval.fullAccessOverride,
-                  approval.autoDeclineAt !== null,
-                  intl,
-                )}
+                {fullAccessOverrideExplanation(approval.fullAccessOverride, intl)}
               </span>
             }
           >
@@ -220,7 +212,7 @@ export function PendingApprovalRow({
         {approval.live ? (
           <span className="me-auto inline-flex min-w-0 items-center gap-1.5 text-xs text-token-editor-warning-foreground">
             <PermissionAskForApprovalIcon className="icon-xs shrink-0" />
-            {waiting.label}
+            {intl.formatMessage(AGENT_APPROVAL_WAITING)}
           </span>
         ) : (
           <span className="me-auto min-w-0 text-xs text-token-editor-warning-foreground">

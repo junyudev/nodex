@@ -2201,9 +2201,7 @@ export const OrchestrationV2TurnItem = Schema.Union([
     prompt: Schema.optional(Schema.String),
     reason: Schema.optional(Schema.String),
     fullAccessOverride: Schema.optional(ProviderApprovalFullAccessOverride),
-    /** When Nodex will decline the request if nobody answers. */
-    autoDeclineAt: Schema.optional(Schema.DateTimeUtc),
-    /** Nodex declined the request because nobody answered. */
+    /** Nodex declined the request because the provider's own check stopped it. */
     autoDeclined: Schema.optional(Schema.Literal(true)),
     /** The decision, once resolved. */
     decision: Schema.optional(ProviderApprovalDecision),
@@ -3092,9 +3090,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     prompt: Schema.optional(Schema.String),
     reason: Schema.optional(Schema.String),
     fullAccessOverride: Schema.optional(ProviderApprovalFullAccessOverride),
-    /** When Nodex will decline the request if nobody answers. */
-    autoDeclineAt: Schema.optional(Schema.DateTimeUtcFromString),
-    /** Nodex declined the request because nobody answered. */
+    /** Nodex declined the request because the provider's own check stopped it. */
     autoDeclined: Schema.optional(Schema.Literal(true)),
     /** The decision, once resolved. */
     decision: Schema.optional(ProviderApprovalDecision),

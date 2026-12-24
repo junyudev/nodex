@@ -1134,12 +1134,11 @@ export function projectAgentRuntimeItem(
       return isDeclinedApproval(item)
         ? notice(
             item,
-            [
-              `Declined ${approvalDetail(item) || "request"}`,
-              item.autoDeclined ? "no one answered" : item.feedback,
-            ]
-              .filter(Boolean)
-              .join(" — "),
+            item.autoDeclined
+              ? `Stopped by a safety check: ${approvalDetail(item) || "request"}`
+              : [`Declined ${approvalDetail(item) || "request"}`, item.feedback]
+                  .filter(Boolean)
+                  .join(" — "),
             {
               kind: "declined",
               presentation: {
@@ -1359,7 +1358,6 @@ export function projectAgentPendingApproval(
       request?.responseCapability.type === "live" &&
       request.responseCapability.supportsFeedback === true,
     createdAt: agentRuntimeTime(request?.createdAt ?? item.startedAt ?? item.updatedAt) ?? 0,
-    autoDeclineAt: agentRuntimeTime(item.autoDeclineAt) ?? null,
   };
 }
 
