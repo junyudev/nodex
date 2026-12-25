@@ -1,1 +1,0 @@
-Images with a caption stay images while you edit an Inbox message. The editor used to show them as Markdown and could refuse to save words written after them; now they sit with the message's other images and keep their captions.

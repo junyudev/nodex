@@ -1,1 +1,0 @@
-Creating a project while choosing where a new chat works now keeps you in that chat. The chat moves into the new project with your draft, and the cursor returns to the message; before, Nodex opened the new project and left the draft where it was.

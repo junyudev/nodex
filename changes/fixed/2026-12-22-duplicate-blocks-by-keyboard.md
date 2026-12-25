@@ -1,1 +1,0 @@
-`⌘D` (`Ctrl+D` on Windows and Linux) now duplicates the Blocks you selected, or the one you are writing in. The Block menu already showed that shortcut, but it did nothing. **Move to** no longer shows a shortcut that opens the command palette instead, and `Delete` works while the menu is open.

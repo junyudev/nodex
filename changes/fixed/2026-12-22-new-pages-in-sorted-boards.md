@@ -1,1 +1,0 @@
-You can add Pages to a Board after saving a sort, filter or grouping for everyone. When that Board was its Database's default View, every new Page was refused, and removing the sort again did not help.

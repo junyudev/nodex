@@ -1,1 +1,0 @@
-Nodex no longer uses CPU to watch your other windows while it is in the background. Attaching an appshot still offers the window you just came from. Nodex now finds it when you open the composer's **+** menu, and reads what the window shows only when you attach it, so the text always matches the picture.

@@ -1,1 +1,0 @@
-Agents can read the rows a Database View shows even when nobody has rearranged its Properties. Before, reading such a View, including the one every new Database opens on, always reported that the View had changed.

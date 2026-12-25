@@ -1,1 +1,0 @@
-Menus with a search field now work from the keyboard. Choosing a project, branch or location, or jumping to a file in a review, puts the cursor in the search field however you open the menu, and the arrow keys and Enter pick from the results.

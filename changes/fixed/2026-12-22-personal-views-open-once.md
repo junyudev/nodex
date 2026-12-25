@@ -1,1 +1,0 @@
-Boards and Lists you have filtered, sorted or grouped for yourself now open as you left them. Nodex already read the Views of a chat before you opened it, but with everyone's settings, so your own rows arrived a moment later.

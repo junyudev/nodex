@@ -1,1 +1,0 @@
-Your account picture comes back on its own when Nodex opens before your network or proxy is ready. The account button at the bottom of the rail used to keep showing your initials until you restarted Nodex.
