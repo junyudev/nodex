@@ -41,7 +41,6 @@ const Stroke = ({ stroke }: { readonly stroke: UsageRingStroke }) => (
     strokeOpacity={stroke.opacity}
     strokeWidth={stroke.width}
     {...(stroke.dash ? { strokeDasharray: [...stroke.dash] } : {})}
-    {...(stroke.dashOffset === undefined ? {} : { strokeDashoffset: stroke.dashOffset })}
   />
 );
 

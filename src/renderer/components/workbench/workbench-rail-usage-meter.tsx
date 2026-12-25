@@ -95,8 +95,7 @@ function RingStrokes({
           stroke={RING_TONE[stroke.tone]}
           strokeOpacity={stroke.opacity}
           strokeDasharray={stroke.dash?.join(" ")}
-          strokeDashoffset={stroke.dashOffset}
-          className="transition-[stroke-dasharray,stroke-dashoffset,stroke,stroke-opacity] duration-500 ease-out motion-reduce:transition-none"
+          className="transition-[stroke-dasharray,stroke,stroke-opacity] duration-500 ease-out motion-reduce:transition-none"
         />
       ))}
     </svg>
@@ -135,8 +134,9 @@ function UsageProviderMark({
 /**
  * The rail's usage glyph: the provider's mark inside its ring, which `@nodex/mobile-protocol` draws.
  * The left half is the short window and the right half the long one, both rising from the bottom, so
- * the higher side has more left. An account with one limit has the whole ring. Only a low side takes
- * color; a healthy meter stays as quiet as the rail around it.
+ * the higher side has more left. An account with one limit has the whole ring, which its level fills
+ * clockwise from the top. Only a low side takes color; a healthy meter stays as quiet as the rail
+ * around it.
  */
 export function UsageRingGlyph({
   provider,

@@ -312,8 +312,7 @@ export function UsageRing({
             stroke={RING_TONE[stroke.tone]}
             strokeOpacity={stroke.opacity}
             strokeDasharray={stroke.dash?.join(" ")}
-            strokeDashoffset={stroke.dashOffset}
-            className="transition-[stroke-dasharray,stroke-dashoffset,stroke,stroke-opacity] duration-500 ease-out motion-reduce:transition-none"
+            className="transition-[stroke-dasharray,stroke,stroke-opacity] duration-500 ease-out motion-reduce:transition-none"
           />
         ))}
       </svg>

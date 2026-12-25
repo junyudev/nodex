@@ -1,10 +1,10 @@
 import type { UsageSeverity } from "./usage";
 
 /**
- * How a usage ring is drawn, for the desktop's rail, the phone and the website alike. A level
- * rises from the bottom, so the higher end always has more left. An account with a short and a long
- * window has one half for each, the short one on the left; one with a single limit has the whole
- * ring, rising up both sides at once.
+ * How a usage ring is drawn, for the desktop's rail, the phone and the website alike. An account
+ * with a short and a long window has one half for each, the short one on the left; both rise from
+ * the bottom, so the higher end has more left. One with a single limit has nothing to compare, so
+ * its level runs clockwise from the top and gives each percent the whole ring's length.
  */
 
 /** How loudly a share of a window that is left should speak. */
@@ -24,7 +24,7 @@ export type UsageRingGauge =
   | { readonly kind: "halves"; readonly short: UsageRingLevel; readonly long: UsageRingLevel }
   /** Without a level there is nothing to measure, and only the track shows. */
   | { readonly kind: "whole"; readonly level: UsageRingLevel | null }
-  /** Work under way, clockwise from the top so it never reads as a level. */
+  /** Work under way: what is still to come is dotted, so it never reads as a level. */
   | { readonly kind: "progress"; readonly percent: number }
   /** An account not signed in: the ring opens at the lower right around a plus. */
   | { readonly kind: "open" };
@@ -40,7 +40,6 @@ export interface UsageRingStroke {
   readonly tone: "ink" | "low" | "critical";
   readonly opacity: number;
   readonly dash?: readonly [length: number, gap: number];
-  readonly dashOffset?: number;
 }
 
 export const USAGE_RING_VIEW_BOX = "0 0 28 28";
@@ -52,6 +51,8 @@ const WIDTH = 2.7;
 const HALF_GAP = 13;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 const HALF_LENGTH = (CIRCUMFERENCE * (180 - 2 * HALF_GAP)) / 360;
+/** How far a round end reaches past its path, in degrees. */
+const ROUND_END = ((WIDTH / 2) * 360) / CIRCUMFERENCE;
 
 const LEVEL_OPACITY = 0.7;
 const TRACK_OPACITY = 0.12;
@@ -80,8 +81,8 @@ const HALF_PATH: Readonly<Record<UsageRingHalf, string>> = {
   short: arc(180 + HALF_GAP, 360 - HALF_GAP),
   long: arc(180 - HALF_GAP, HALF_GAP),
 };
-const FROM_BOTTOM = circle(180);
-const FROM_TOP = circle(0);
+const WHOLE_PATH = circle(0);
+const SWEEP_PATH = circle(ROUND_END);
 
 const round = (value: number) => Number(value.toFixed(3));
 const clampPercent = (percent: number) => Math.max(0, Math.min(100, percent));
@@ -92,15 +93,39 @@ const dots = (length: number): readonly [number, number] => [
   round((length - 0.2) / Math.round(length / 3.9) - 0.01),
 ];
 
+/**
+ * A share of the whole ring, clockwise from the top. Its round ends count toward its length, so
+ * 50% ends at the very bottom and 97% still shows a gap.
+ */
+const sweep = (percent: number): Pick<UsageRingStroke, "path" | "dash"> => ({
+  path: SWEEP_PATH,
+  // A full circle has no ends to round.
+  ...(percent < 100
+    ? {
+        dash: [
+          round(Math.max(0.01, (CIRCUMFERENCE * percent) / 100 - WIDTH)),
+          round(CIRCUMFERENCE * 2),
+        ],
+      }
+    : {}),
+});
+
 function levelStrokes(
   half: UsageRingHalf | null,
   level: UsageRingLevel | null,
   faded: boolean,
 ): readonly UsageRingStroke[] {
-  const base = { half, path: half ? HALF_PATH[half] : FROM_BOTTOM, width: WIDTH } as const;
-  const length = half ? HALF_LENGTH : CIRCUMFERENCE;
+  const base = { half, path: half ? HALF_PATH[half] : WHOLE_PATH, width: WIDTH } as const;
   if (level === "unknown")
-    return [{ ...base, part: "track", tone: "ink", opacity: UNKNOWN_OPACITY, dash: dots(length) }];
+    return [
+      {
+        ...base,
+        part: "track",
+        tone: "ink",
+        opacity: UNKNOWN_OPACITY,
+        dash: dots(half ? HALF_LENGTH : CIRCUMFERENCE),
+      },
+    ];
   if (level === null) return [{ ...base, part: "track", tone: "ink", opacity: TRACK_OPACITY }];
   const percent = clampPercent(level.percent);
   const tone =
@@ -117,7 +142,6 @@ function levelStrokes(
       tone === "ink" ? TRACK_OPACITY : percent <= 0 ? EMPTY_TRACK_OPACITY : TONED_TRACK_OPACITY,
   };
   if (percent <= 0) return [track];
-  const filled = round((length * percent) / 100);
   return [
     track,
     {
@@ -125,12 +149,9 @@ function levelStrokes(
       part: "level",
       tone,
       opacity: round((tone === "ink" ? LEVEL_OPACITY : 1) * (faded ? FADED : 1)),
-      // A full circle has no ends for its caps to round.
       ...(half
-        ? { dash: [filled, round(length * 2)] as const }
-        : percent < 100
-          ? { dash: [filled, round(length - filled)] as const, dashOffset: round(filled / 2) }
-          : {}),
+        ? { dash: [round((HALF_LENGTH * percent) / 100), round(HALF_LENGTH * 2)] as const }
+        : sweep(percent)),
     },
   ];
 }
@@ -168,9 +189,8 @@ export function drawUsageRing(gauge: UsageRingGauge, faded = false): readonly Us
     case "progress": {
       const percent = clampPercent(gauge.percent);
       if (percent <= 0) return levelStrokes(null, "unknown", faded);
-      const filled = round((CIRCUMFERENCE * percent) / 100);
       // Dots mark only what is still to come, clear of the arc's two round ends.
-      const from = percent * 3.6 + 24;
+      const from = Math.max(percent * 3.6, 2 * ROUND_END) + 18;
       const to = 342;
       const rest = ((to - from) * CIRCUMFERENCE) / 360;
       return [
@@ -190,11 +210,10 @@ export function drawUsageRing(gauge: UsageRingGauge, faded = false): readonly Us
         {
           part: "level",
           half: null,
-          path: FROM_TOP,
           width: WIDTH,
           tone: "ink",
           opacity: LEVEL_OPACITY,
-          ...(percent < 100 ? { dash: [filled, round(CIRCUMFERENCE * 2)] as const } : {}),
+          ...sweep(percent),
         },
       ];
     }
