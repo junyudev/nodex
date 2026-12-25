@@ -18,7 +18,7 @@ const SNAPSHOT_TURNS = 5;
 const SNAPSHOT_ROWS = SNAPSHOT_TURNS * 3;
 
 /** Today's snapshot excluding fixture metadata. The prompt index lists all 500 Runs. */
-const LONG_SNAPSHOT_BYTES = 67_010;
+const LONG_SNAPSHOT_BYTES = 64_742;
 const LONG_PROMPT_INDEX_BYTES = 269_454;
 
 // oxlint-disable-next-line nodex/no-explicit-test-timeout -- Five hundred real Turns cross the Agent Runtime and its Codex fixture before anything is measured.

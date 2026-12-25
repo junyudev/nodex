@@ -25,8 +25,8 @@ import {
 } from "./AgentRuntimeConversationWork.test-support";
 import { windowRuntimeWorkId } from "./AgentRuntimeWork";
 
-/** Today's runtime-short snapshot excluding the platform-dependent fixture metadata. */
-const SHORT_SNAPSHOT_BYTES = 43_385;
+/** Today's runtime-short snapshot excluding fixture metadata. */
+const SHORT_SNAPSHOT_BYTES = 41_117;
 /** Three text patches, including the controlled fixture's turn-qualified item IDs. */
 const DUAL_WINDOW_STREAM_BYTES = 2_066;
 

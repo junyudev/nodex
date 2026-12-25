@@ -59,6 +59,7 @@ import { agentRuntimeSourceLaunch } from "../platform/node/agent-runtime-source.
 export interface ConversationWorkHarness {
   readonly target: { readonly sessionId: string; readonly threadId: string };
   readonly mainWork: RuntimeWorkLedger;
+  /** Snapshot bytes set by the fixture's paths and the Agent's declared capabilities. */
   readonly snapshotFixtureMetadataBytes: number;
   readonly rendererWork: RuntimeWorkLedger;
   /** The renderer transport of one window, bound to that window's IPC sender. */
@@ -336,6 +337,12 @@ export const conversationWorkHarness = Effect.fn("test.conversationWorkHarness")
     yield* Effect.promise(() => writeFile(replyPath, turn.reply));
     yield* awaitRun((yield* send(index, turn.prompt)).runId);
   }
+  // What the Agent declares about itself is a contract, not conversation work. Only one declaration
+  // is set aside, so a snapshot that repeated it per Turn would still exceed its budget.
+  const [providerSession] = (yield* runtime.request("thread.snapshot", { threadId })).projection
+    .providerSessions;
+  if (!providerSession) return yield* Effect.die("The settled Turns left no provider session");
+  const capabilitiesBytes = Buffer.byteLength(JSON.stringify(providerSession.capabilities));
   let streamRunId: string | undefined;
   const command = (value: object) =>
     Effect.promise(() => appendFile(commands, `${JSON.stringify(value)}\n`));
@@ -343,9 +350,7 @@ export const conversationWorkHarness = Effect.fn("test.conversationWorkHarness")
     target: { sessionId, threadId },
     mainWork,
     // The Thread, provider session and checkpoint scope each carry this absolute fixture path.
-    // Codex advertises supportsRuntimeModeSwitchInSession as false on Windows (one extra byte).
-    snapshotFixtureMetadataBytes:
-      3 * Buffer.byteLength(JSON.stringify(cwd)) + Number(process.platform === "win32"),
+    snapshotFixtureMetadataBytes: 3 * Buffer.byteLength(JSON.stringify(cwd)) + capabilitiesBytes,
     rendererWork,
     transport,
     invoke,
