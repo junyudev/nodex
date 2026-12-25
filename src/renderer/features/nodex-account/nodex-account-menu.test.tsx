@@ -31,6 +31,7 @@ import { installWindowApi } from "@/test/browser-globals";
 import { hoverWithMouse, openNodexMenu } from "@/test/dom";
 import type { SpaceConnectionSummary } from "../../../shared/space-connection";
 import { AccountSettingsPage } from "./account-settings-page";
+import { NodexAccountAvatar, resolveNodexAccountIdentity } from "./nodex-account-identity";
 import { toast } from "@/components/ui/toast";
 
 const spaces = vi.hoisted(() => {
@@ -287,6 +288,39 @@ describe("Nodex account menu", () => {
     expect(controls.container.querySelector("img")).toBeNull();
     expect(controls.invoke).toHaveBeenLastCalledWith("nodex-account:sign-out");
     expect(controls.nativeAction).not.toHaveBeenCalled();
+  });
+
+  test("brings the avatar back once its picture can load after starting without a network", async () => {
+    let online = false;
+    vi.useFakeTimers();
+    vi.stubGlobal(
+      "Image",
+      class extends EventTarget {
+        set src(_value: string) {
+          queueMicrotask(() => this.dispatchEvent(new Event(online ? "load" : "error")));
+        }
+      },
+    );
+    const elapse = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    try {
+      const { container } = render(
+        <NodexAccountAvatar identity={resolveNodexAccountIdentity(signedIn.account)} />,
+      );
+      await act(async () => {
+        fireEvent.error(container.querySelector("img")!);
+        await Promise.resolve();
+      });
+      await elapse(3 * 60_000);
+      expect(container.querySelector("img")).toBeNull();
+      expect(container.textContent).toBe("NS");
+
+      online = true;
+      await elapse(60_000);
+      expect(container.querySelector("img")?.getAttribute("src")).toBe(signedIn.account?.imageUrl);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
   });
 
   test("updates the Nodex identity in the menu and Settings while Codex stays signed in", async () => {

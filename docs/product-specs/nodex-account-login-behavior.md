@@ -69,11 +69,12 @@ remains. Release notes are published in English whatever the display language.
 
 The menu and Account page use the same identity and avatar presentation. An
 available HTTPS profile image is preferred; an unavailable image falls back to
-initials. In the personal Space the control shows this avatar, or the Nodex icon
-when no account identity is available; in a team Space it shows that Space's
-avatar. Its tooltip names the Space, then the account. A yellow dot marks an
-account that needs signing in again, unless the team Space's availability dot
-takes its place.
+initials and keeps retrying, at most a minute apart, so the picture returns once
+the network or system proxy is ready. In the personal Space the control shows
+this avatar, or the Nodex icon when no account identity is available; in a team
+Space it shows that Space's avatar. Its tooltip names the Space, then the
+account. A yellow dot marks an account that needs signing in again, unless the
+team Space's availability dot takes its place.
 Sign-out removes the prior identity from both surfaces. The menu supports keyboard navigation,
 outside dismissal, Escape and focus restoration through the shared menu
 primitive. Settings navigation preserves the Workbench return route.

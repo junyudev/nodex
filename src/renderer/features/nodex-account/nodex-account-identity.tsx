@@ -1,5 +1,4 @@
 import { getIntl, type IntlShape } from "@/lib/i18n";
-import { useState } from "react";
 import {
   NODEX_ACCOUNT_ERROR_COPY,
   NODEX_ACCOUNT_ERROR_MESSAGES,
@@ -7,6 +6,7 @@ import {
 import type { NodexAccountIdentity } from "../../../shared/nodex-account";
 import { NodexLogoMarkIcon } from "@/components/shared/icons";
 import { hueOf, identityGlyphColor, initialsOf } from "@/lib/identity-glyph";
+import { useRecoveringImage } from "@/lib/use-recovering-image";
 import { cn } from "@/lib/utils";
 import type { useNodexAccount } from "./use-nodex-account";
 
@@ -132,23 +132,22 @@ export function NodexAccountAvatar({
   size?: NodexAccountAvatarSize;
   className?: string;
 }) {
-  const [brokenImage, setBrokenImage] = useState<string | null>(null);
+  const image = useRecoveringImage(identity?.imageUrl ?? null);
   const box = cn(
     "inline-flex shrink-0 select-none items-center justify-center overflow-hidden rounded-full font-medium leading-none",
     AVATAR_SIZE[size],
     className,
   );
-  const image = identity?.imageUrl && identity.imageUrl !== brokenImage ? identity.imageUrl : null;
-  if (image) {
+  if (image.src) {
     return (
       <span aria-hidden="true" className={cn(box, "bg-token-foreground/8")}>
         <img
-          src={image}
+          src={image.src}
           alt=""
           draggable={false}
           referrerPolicy="no-referrer"
           className="size-full rounded-full object-cover"
-          onError={() => setBrokenImage(image)}
+          onError={image.onError}
         />
       </span>
     );
