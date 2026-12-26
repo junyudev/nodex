@@ -53,6 +53,7 @@ describe("runtime-health", () => {
         cpuSeconds: 0,
         cpuPercent: 2,
         rssKb: 1024,
+        name: null,
       }));
       const groups = readProcessGroups(
         { sampledAtMs: 0, rows: new Map(rows.map((row) => [row.pid, row])) },

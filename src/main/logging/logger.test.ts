@@ -334,6 +334,34 @@ describe("backend logger", () => {
     }
   });
 
+  test("keeps periodic readings in packaged builds unless the file is silent", async () => {
+    const kept = async (environment: NodeJS.ProcessEnv) => {
+      const homeDir = fs.mkdtempSync(path.join(os.tmpdir(), "nodex-logger-record-"));
+      process.env.NODEX_HOME = homeDir;
+      try {
+        const { getLogger, shutdownBackendLogger } = await importLoggerModule({
+          NODEX_INTERNAL_APP_PACKAGED: "true",
+          NODEX_LOG_FILE: "true",
+          ...environment,
+        });
+        getLogger({ subsystem: "test" }).info("ordinary info");
+        getLogger({ subsystem: "test" }).record("reading", { rssMb: 5 });
+        await shutdownBackendLogger();
+        const directory = path.join(homeDir, "logs");
+        if (!fs.existsSync(directory)) return [];
+        return fs
+          .readdirSync(directory)
+          .flatMap((file) => fs.readFileSync(path.join(directory, file), "utf8").trim().split("\n"))
+          .map((line) => JSON.parse(line) as { level: string; msg: string; rssMb: number });
+      } finally {
+        fs.rmSync(homeDir, { recursive: true, force: true });
+      }
+    };
+
+    expect(await kept({})).toMatchObject([{ level: "info", msg: "reading", rssMb: 5 }]);
+    expect(await kept({ NODEX_LOG_FILE_LEVEL: "silent" })).toEqual([]);
+  });
+
   test("allows packaged file logging when explicitly enabled", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "nodex-logger-test-"));
     const logDir = path.join(root, "logs");

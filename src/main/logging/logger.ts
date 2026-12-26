@@ -16,6 +16,11 @@ export interface BackendLogger {
   info(message: string, fields?: object): void;
   warn(message: string, fields?: object): void;
   error(message: string, fields?: object): void;
+  /**
+   * An `info` entry that the log file keeps at every level except `silent`: a periodic reading
+   * that is only useful when it was already being written before something went wrong.
+   */
+  record(message: string, fields?: object): void;
 }
 
 export interface BackendLogEntry extends Record<string, unknown> {
@@ -658,10 +663,19 @@ class BackendLoggerImpl implements BackendLogger {
     this.log("error", message, fields);
   }
 
-  private log(level: ActiveLogLevelName, message: string, fields?: object): void {
+  record(message: string, fields?: object): void {
+    this.log("info", message, fields, this.config.fileLevel !== "silent");
+  }
+
+  private log(
+    level: ActiveLogLevelName,
+    message: string,
+    fields?: object,
+    keepInFile = isLogLevelEnabled(level, this.config.fileLevel),
+  ): void {
     const writeConsole =
       this.config.consoleEnabled && isLogLevelEnabled(level, this.config.consoleLevel);
-    const writeFile = this.config.fileEnabled && isLogLevelEnabled(level, this.config.fileLevel);
+    const writeFile = this.config.fileEnabled && keepInFile;
     const notifyObservers = Array.from(this.observers).some((subscription) =>
       isLogLevelEnabled(level, subscription.level),
     );

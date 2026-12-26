@@ -18,6 +18,7 @@ describe("process-table", () => {
     cpuSeconds,
     cpuPercent: 1,
     rssKb,
+    name: null,
   });
   const tableOf = (sampledAtMs: number, rows: readonly ProcessRow[]): ProcessTable => ({
     sampledAtMs,
@@ -38,25 +39,35 @@ describe("process-table", () => {
     test("parses unix and windows tables into the same rows", () => {
       expect(
         parseUnixProcessTable(`
-        101   100  2.5  0:01.25  1024
+        101   100  2.5  0:01.25  1024 /Applications/Some App.app/Contents/MacOS/Some App
         garbage line
         102   101  0.0  1-00:00:00  2048
       `),
       ).toEqual([
-        { pid: 101, parentPid: 100, cpuPercent: 2.5, cpuSeconds: 1.25, rssKb: 1024 },
-        { pid: 102, parentPid: 101, cpuPercent: 0, cpuSeconds: 86_400, rssKb: 2048 },
+        {
+          pid: 101,
+          parentPid: 100,
+          cpuPercent: 2.5,
+          cpuSeconds: 1.25,
+          rssKb: 1024,
+          name: "Some App",
+        },
+        { pid: 102, parentPid: 101, cpuPercent: 0, cpuSeconds: 86_400, rssKb: 2048, name: null },
       ]);
       expect(
         parseWindowsProcessTable(
           JSON.stringify({
             ProcessId: 7,
             ParentProcessId: 4,
+            Name: "node.exe",
             WorkingSetSize: 4096 * 1024,
             KernelModeTime: 5_000_000,
             UserModeTime: 15_000_000,
           }),
         ),
-      ).toEqual([{ pid: 7, parentPid: 4, cpuPercent: null, cpuSeconds: 2, rssKb: 4096 }]);
+      ).toEqual([
+        { pid: 7, parentPid: 4, cpuPercent: null, cpuSeconds: 2, rssKb: 4096, name: "node" },
+      ]);
       expect(parseWindowsProcessTable("not json")).toEqual([]);
     });
 
@@ -95,6 +106,28 @@ describe("process-table", () => {
         ["core", 1, 100],
         ["rest", 2, 200],
         ["gone", 0, null],
+      ]);
+    });
+
+    test("names the executables that hold the most memory in a group", () => {
+      const named = (pid: number, name: string, rssKb: number): ProcessRow => ({
+        ...row(pid, 10, 0, rssKb),
+        name,
+      });
+      const [work] = readProcessGroups(
+        tableOf(1_000, [
+          row(10, 1, 0),
+          named(11, "node", 300),
+          named(12, "codex", 500),
+          named(13, "node", 300),
+          named(14, "git", 5),
+        ]),
+        [{ key: "work", roots: [{ pid: 10, self: false, descendants: true }], largest: 2 }],
+        null,
+      );
+      expect(work!.largest).toEqual([
+        { name: "node", processes: 2, rssKb: 600 },
+        { name: "codex", processes: 1, rssKb: 500 },
       ]);
     });
 
@@ -137,7 +170,9 @@ describe("process-sampler", () => {
       now: () => now,
       read: () => {
         reads += 1;
-        const rows: ProcessRow[] = [{ pid: 1, parentPid: 0, cpuSeconds, cpuPercent: 7, rssKb: 1 }];
+        const rows: ProcessRow[] = [
+          { pid: 1, parentPid: 0, cpuSeconds, cpuPercent: 7, rssKb: 1, name: null },
+        ];
         return new Promise((resolve) => release.push(() => resolve(rows)));
       },
     });

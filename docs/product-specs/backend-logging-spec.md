@@ -86,8 +86,9 @@ Packaged runtime defaults:
 - file level: `warn`
 - observer level: `warn`
 
-Packaged builds keep a quiet local record of warnings and errors, under the same retention and
-byte budget, so a failure always leaves evidence on the computer where it happened. More detail
+Packaged builds keep a quiet local record of warnings, errors and [memory in use](#memory-in-use),
+under the same retention and byte budget, so a failure always leaves evidence on the computer where
+it happened. More detail
 can be enabled with `NODEX_LOG_FILE_LEVEL` or `NODEX_LOG_LEVEL`, and the file can be turned off
 with `NODEX_LOG_FILE=false`.
 
@@ -340,6 +341,32 @@ observable even if the file sink is under pressure.
 - uncaught exceptions
 - unhandled promise rejections
 
+### Memory in Use
+
+[src/main/diagnostics/MemoryRecorder.ts](../../src/main/diagnostics/MemoryRecorder.ts) writes one
+`Memory in use` record every 30 seconds while a Nodex window has the keyboard, in every build and
+at every file level except `silent`. Memory trouble is usually noticed hours after it began, so the
+record has to exist already. A Nodex in the background is not measured; the next record after the
+person returns shows what it grew to.
+
+Each record holds, in MB of resident memory:
+
+- `mainMemory`: Main's resident memory, JavaScript heap, external memory and array buffers
+- `processes`: the count and total for `main`, `renderer`, `gpu`, `utility`, `core`,
+  `agent-runtime` and `work` (everything else Main and the Runtime start)
+- `largestRenderers`: the five largest renderer processes, whether each shows an app `window`, a
+  `browser` page, both (`mixed`) or something else, and how many pages it holds
+- `largestWork`: the eight executables in `work` that hold the most, by name, with their counts
+- `system` free and total memory, and `uptimeMinutes`
+
+Resident memory leaves out compressed memory and graphics buffers, so Activity Monitor can show
+more. A record names executables but never their paths, arguments, pages or chats. To follow one
+day:
+
+```bash
+rg -h '"msg":"Memory in use"' ~/.nodex/logs/backend-2026-12-27-*.log | jq -c '{ts, processes, largestWork}'
+```
+
 ### Window Rendering
 
 [src/main/ipc/handlers/ApplicationLocalStateIpc.ts](../../src/main/ipc/handlers/ApplicationLocalStateIpc.ts)
@@ -458,6 +485,8 @@ Guidelines:
 - prefer derived metadata over full raw payloads
 - pass `error` objects directly when you need stack information
 - use `debug` for successful hot-path events; reserve `info` for lifecycle boundaries or slow operations
+- use `record` only for a small periodic reading that packaged builds must keep; it is an `info`
+  entry that the file retains at every level except `silent`
 
 ## Development Runtime Metrics
 
@@ -545,6 +574,7 @@ They cover:
 - truncation
 - independent sink filtering
 - file persistence, rotation, global capacity, and queue-pressure priority
+- periodic readings kept in packaged builds
 - asynchronous terminal failures, closed pipes, backpressure, and independent durable logging
 - structured Codex RPC and stderr severity logging
 - explicit dev-metric opt-in

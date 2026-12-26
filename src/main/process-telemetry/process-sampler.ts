@@ -15,7 +15,10 @@ const UNIX_TIMEOUT_MS = 2_000;
 const WINDOWS_TIMEOUT_MS = 5_000;
 const MAX_BUFFER = 8 * 1024 * 1024;
 
-/** One spawn reads every process: identity, CPU time and resident memory, without commands. */
+/**
+ * One spawn reads every process: identity, CPU time, resident memory and the executable's name.
+ * It never asks for command lines, which can carry private arguments.
+ */
 export async function readProcessTable(platform: NodeJS.Platform): Promise<ProcessRow[]> {
   const env = { ...process.env, LC_ALL: process.env.LC_ALL ?? "C" };
   if (platform === "win32") {
@@ -25,7 +28,7 @@ export async function readProcessTable(platform: NodeJS.Platform): Promise<Proce
         "-NoProfile",
         "-NonInteractive",
         "-Command",
-        "$ErrorActionPreference = 'Stop'; Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,WorkingSetSize,KernelModeTime,UserModeTime | ConvertTo-Json -Compress",
+        "$ErrorActionPreference = 'Stop'; Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,WorkingSetSize,KernelModeTime,UserModeTime | ConvertTo-Json -Compress",
       ],
       {
         encoding: "utf8",
@@ -37,7 +40,7 @@ export async function readProcessTable(platform: NodeJS.Platform): Promise<Proce
     );
     return parseWindowsProcessTable(stdout);
   }
-  const { stdout } = await execFileAsync("ps", ["-ax", "-o", "pid=,ppid=,%cpu=,time=,rss="], {
+  const { stdout } = await execFileAsync("ps", ["-ax", "-o", "pid=,ppid=,%cpu=,time=,rss=,comm="], {
     encoding: "utf8",
     env,
     maxBuffer: MAX_BUFFER,

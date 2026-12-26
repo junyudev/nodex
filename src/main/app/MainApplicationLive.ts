@@ -4,6 +4,7 @@ import { live as gitActionsLive } from "../git-application/GitActions";
 import { GitMessageGeneration } from "../git-application/GitMessageGeneration";
 import { live as gitActionOperationRuntimeLive } from "../host-runtime/GitActionOperationRuntime";
 import { live as nativeChatSearchIndex } from "../chat-search/NativeChatSearchIndex";
+import { live as memoryRecorder } from "../diagnostics/MemoryRecorder";
 import { live as runtimeHealthMonitor } from "../diagnostics/RuntimeHealthMonitor";
 import { desktopLayer as scopedAgentCore } from "../platform/node/ScopedAgentCoreServer";
 import * as ReadbackRuntime from "../host-runtime/ReadbackRuntime";
@@ -195,6 +196,7 @@ const interactionsGraph = ConversationApplicationLive.interactions.pipe(
       chatSearchLive({ workerPath: `${__dirname}/chat-search-worker.js` }),
       nativeChatSearchIndex,
       runtimeHealthMonitor,
+      memoryRecorder,
       gitActions,
     ).pipe(Layer.provideMerge(executionGraph)),
   ),

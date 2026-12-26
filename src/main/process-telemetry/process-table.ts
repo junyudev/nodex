@@ -14,6 +14,8 @@ export interface ProcessRow extends ProcessTreeEntry {
   /** The platform's own recent CPU share, used until a baseline exists (Unix only). */
   readonly cpuPercent: number | null;
   readonly rssKb: number | null;
+  /** The executable's own name, never its path or arguments. */
+  readonly name: string | null;
 }
 
 export interface ProcessTable {
@@ -32,6 +34,14 @@ export interface ProcessRoot {
 export interface ProcessGroupRequest {
   readonly key: string;
   readonly roots: readonly ProcessRoot[];
+  /** Also reports the executables holding the most memory in the group, up to this many. */
+  readonly largest?: number;
+}
+
+export interface ExecutableReading {
+  readonly name: string;
+  readonly processes: number;
+  readonly rssKb: number;
 }
 
 export interface ProcessGroupReading {
@@ -40,6 +50,7 @@ export interface ProcessGroupReading {
   /** CPU share over the interval since the previous reading of the same baseline. */
   readonly cpuPercent: number | null;
   readonly rssKb: number | null;
+  readonly largest?: readonly ExecutableReading[];
 }
 
 /** CPU time per process at one reading, so the next reading can report what happened between. */
@@ -75,11 +86,17 @@ export function parseUnixProcessTreeOutput(output: string): ProcessTreeEntry[] {
   return entries;
 }
 
-/** `pid ppid %cpu time rss` per line, as requested by `readProcessTable`. */
+const executableName = (path: string): string | null =>
+  path
+    .slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1)
+    .replace(/\.exe$/i, "")
+    .trim() || null;
+
+/** `pid ppid %cpu time rss comm` per line, as requested by `readProcessTable`. */
 export function parseUnixProcessTable(output: string): ProcessRow[] {
   const rows: ProcessRow[] = [];
   for (const line of output.split("\n")) {
-    const match = /^\s*(\d+)\s+(\d+)\s+([\d.]+)\s+(\S+)\s+(\d+)\s*$/.exec(line);
+    const match = /^\s*(\d+)\s+(\d+)\s+([\d.]+)\s+(\S+)\s+(\d+)(?:\s+(.*))?$/.exec(line);
     if (!match) continue;
     const pid = Number(match[1]);
     if (!isPositivePid(pid)) continue;
@@ -90,6 +107,7 @@ export function parseUnixProcessTable(output: string): ProcessRow[] {
       cpuPercent: Number.isFinite(cpuPercent) ? cpuPercent : null,
       cpuSeconds: parseClockSeconds(match[4]!),
       rssKb: Number(match[5]),
+      name: executableName(match[6] ?? ""),
     });
   }
   return rows;
@@ -98,6 +116,7 @@ export function parseUnixProcessTable(output: string): ProcessRow[] {
 interface WindowsProcessJsonRow {
   readonly ProcessId?: unknown;
   readonly ParentProcessId?: unknown;
+  readonly Name?: unknown;
   readonly WorkingSetSize?: unknown;
   readonly KernelModeTime?: unknown;
   readonly UserModeTime?: unknown;
@@ -128,6 +147,7 @@ export function parseWindowsProcessTable(output: string): ProcessRow[] {
       cpuSeconds:
         Number.isFinite(kernel) && Number.isFinite(user) ? (kernel + user) / 10_000_000 : null,
       rssKb: Number.isFinite(workingSet) ? Math.floor(workingSet / 1024) : null,
+      name: typeof data.Name === "string" ? executableName(data.Name) : null,
     });
   }
   return rows;
@@ -203,6 +223,7 @@ export function readProcessGroups(
     let processes = 0;
     let cpuPercent: number | null = null;
     let rssKb: number | null = null;
+    const executables = new Map<string, { processes: number; rssKb: number }>();
     const claim = (pid: number) => {
       const row = table.rows.get(pid);
       if (!row || claimed.has(pid)) return;
@@ -211,6 +232,12 @@ export function readProcessGroups(
       const cpu = cpuPercentSince(row, table.sampledAtMs, baseline);
       if (cpu !== null) cpuPercent = (cpuPercent ?? 0) + cpu;
       if (row.rssKb !== null) rssKb = (rssKb ?? 0) + row.rssKb;
+      if (group.largest === undefined) return;
+      const name = row.name ?? "unknown";
+      const executable = executables.get(name) ?? { processes: 0, rssKb: 0 };
+      executable.processes += 1;
+      executable.rssKb += row.rssKb ?? 0;
+      executables.set(name, executable);
     };
     for (const root of group.roots) {
       if (!table.rows.has(root.pid)) continue;
@@ -231,6 +258,14 @@ export function readProcessGroups(
       processes,
       cpuPercent: cpuPercent === null ? null : Math.round(cpuPercent * 10) / 10,
       rssKb,
+      ...(group.largest === undefined
+        ? {}
+        : {
+            largest: [...executables]
+              .map(([name, executable]) => ({ name, ...executable }))
+              .sort((left, right) => right.rssKb - left.rssKb)
+              .slice(0, group.largest),
+          }),
     };
   });
 }
