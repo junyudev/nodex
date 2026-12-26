@@ -17,7 +17,7 @@ import { createNfmEditorExtensions, NFM_DISABLED_EXTENSIONS } from "./nfm-editor
 import { NfmFormattingToolbar } from "./nfm-formatting-toolbar";
 import { NfmFormattingToolbarController } from "./nfm-formatting-toolbar-controller";
 import { nfmSchema } from "./nfm-schema";
-import { NfmSideMenuOpenProvider } from "./nfm-side-menu";
+import { NfmSideMenuOpenProvider, NfmSideMenuShortcutController } from "./nfm-side-menu";
 import { NfmTextAnnotationProvider } from "./nfm-text-annotation";
 
 installCommandKeymapFixture();
@@ -70,6 +70,7 @@ function Page({ editor }: { editor: PageEditor }) {
         >
           <NfmSideMenuOpenProvider>
             <NfmChatSendShortcutController />
+            <NfmSideMenuShortcutController />
             <NfmFormattingToolbarController formattingToolbar={NfmFormattingToolbar} />
           </NfmSideMenuOpenProvider>
         </NfmTextAnnotationProvider>
@@ -132,19 +133,20 @@ async function select(editor: PageEditor, text: string) {
   await settle();
 }
 
-async function pressAnnotate(editor: PageEditor) {
+async function pressModified(editor: PageEditor, key: KeyboardEventInit) {
   const mac = /Mac|iPhone|iPad|iPod/.test(navigator.platform);
   await act(async () => {
     fireEvent.keyDown(editor.domElement!, {
-      key: ".",
-      code: "Period",
-      shiftKey: true,
+      ...key,
       metaKey: mac,
       ctrlKey: !mac,
     });
     await Promise.resolve();
   });
 }
+
+const pressAnnotate = (editor: PageEditor) =>
+  pressModified(editor, { key: ".", code: "Period", shiftKey: true });
 
 test("comments on a selection in place and keeps its quote current until it is sent", async () => {
   const { view, pages, composer } = await openPages();
@@ -220,4 +222,22 @@ test("the shortcut annotates a caret's Block, and only the view in use shows the
     await userEvent.keyboard("{Escape}");
   });
   await waitFor(() => expect(composer.getByRole("status").textContent).toBe(""));
+});
+
+test("annotating from the Block menu leaves focus in the comment as the menu closes", async () => {
+  const { view, pages, composer } = await openPages();
+  const editor = pages[0]!;
+  await act(async () => {
+    editor.setTextCursorPosition("alpha", "end");
+    editor.focus();
+  });
+  await pressModified(editor, { key: "/", code: "Slash" });
+  const menu = await view.findByRole("dialog", { name: "Block actions" });
+  await act(async () => {
+    await userEvent.click(within(menu).getByRole("option", { name: "Annotate" }));
+  });
+  await waitFor(() => expect(menu.isConnected).toBe(false));
+  await settle();
+  expect(document.activeElement).toBe(await view.findByRole("textbox", { name: "Note" }));
+  expect(composer.getByRole("status").textContent).toBe("Launch ships on Friday at noon.");
 });

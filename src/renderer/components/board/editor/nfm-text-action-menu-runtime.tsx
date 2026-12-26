@@ -16,7 +16,6 @@ export interface NfmTextActionMenuChatRuntime {
     request: NfmSendToThreadRequest,
     selectedBlockIds: readonly string[],
   ) => Promise<void> | void;
-  readonly addToComposer?: (selectedBlockIds: readonly string[]) => Promise<void> | void;
 }
 
 export interface NfmTextActionMenuRuntimeValue {

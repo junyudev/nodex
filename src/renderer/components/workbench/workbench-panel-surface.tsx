@@ -32,7 +32,7 @@ import {
   resolveSessionWorkingFolder,
   sessionPanelOwner,
 } from "@/lib/workbench-workspace-context";
-import type { CodexPromptInput, PanelId, Project, WorkbenchTabProjection } from "@/lib/types";
+import type { PanelId, Project, WorkbenchTabProjection } from "@/lib/types";
 import type { OpenCanvasStageHandler } from "@/lib/use-workbench-panel-openers";
 import type { OpenPageInNewChatInput, SendPageToChatInput } from "@/lib/page-chat-actions";
 import type { WorkbenchSurfaceUpdatePatch } from "@/lib/workbench-scene-presentation";
@@ -86,7 +86,6 @@ export function WorkbenchTabProjectionPanel({
   onHandOffPageToChat,
   onResolveChatSessionForThread,
   onSendPageToChat,
-  onAddToChatComposer,
   onOpenCanvasStage,
   onOpenLibraryTarget,
   onOpenFileTab,
@@ -141,11 +140,6 @@ export function WorkbenchTabProjectionPanel({
     threadId: string,
   ) => Promise<{ readonly id: string; readonly projectId: string | null }>;
   onSendPageToChat?: (input: SendPageToChatInput) => Promise<void> | void;
-  /** Appends Page content to a chat's draft; the chat shown beside the Page receives it. */
-  onAddToChatComposer: (input: {
-    readonly composer: ComposerChatKey;
-    readonly promptInput: CodexPromptInput;
-  }) => void;
   onOpenCanvasStage: OpenCanvasStageHandler;
   onOpenLibraryTarget: (
     target: LibraryRouteTarget,
@@ -223,8 +217,6 @@ export function WorkbenchTabProjectionPanel({
           canStartThreadInSession: besideTarget.kind === "launch",
           sessionTitle,
           composerKey,
-          onAddToChatComposer: (promptInput) =>
-            onAddToChatComposer({ composer: composerKey, promptInput }),
         };
   const presentContentHere = (
     target: LibraryRouteTarget,

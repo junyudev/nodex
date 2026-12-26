@@ -26,8 +26,7 @@ A mention creates no Page or chat backlink. Nodex Markdown writes it as
 `:skill{name="review"}`. Use that syntax to author an atom through the CLI or
 an Agent’s Page tools. Plain `$review`, `$5` and `$HOME` remain prose in a Page.
 
-Prompt blocks, Send to chat, Add to composer, and Inbox dispatch project the
-mention as a whitespace-delimited `$name` in the message. The receiving Agent
-uses its own skills. Portable Markdown, plain text, and mobile display also use
+Prompt blocks, Send to chat, and Inbox dispatch project the mention
+as a whitespace-delimited `$name` in the message. The receiving Agent uses its own skills. Portable Markdown, plain text, and mobile display also use
 `$name`. Copying Blocks within Nodex keeps the atom through the structured
 clipboard. Pasting its plain spelling produces text.

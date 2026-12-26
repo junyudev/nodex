@@ -6,7 +6,6 @@ export const COMMAND_KEYBINDINGS_CHANGED_CHANNEL = "command-keybindings:changed"
 export const PREVIOUS_PANEL_TAB_COMMAND_ID = "previousPanelTab";
 export const NEXT_PANEL_TAB_COMMAND_ID = "nextPanelTab";
 export const PAGE_EDITOR_SEND_TO_CHAT_COMMAND_ID = "pageEditorSendToChat";
-export const PAGE_EDITOR_ADD_TO_COMPOSER_COMMAND_ID = "pageEditorAddToComposer";
 /** One command for every surface that can be annotated; the one holding the keyboard answers. */
 export const ANNOTATE_COMMAND_ID = "toggleBrowserAnnotation";
 
@@ -1081,16 +1080,6 @@ export const CODEX_COMMAND_REGISTRY = [
     { commandMenuGroupKey: "page" },
   ),
   command(
-    PAGE_EDITOR_ADD_TO_COMPOSER_COMMAND_ID,
-    "Add to composer",
-    "Add the Page editor selection to the beside chat's composer",
-    246,
-    "app",
-    PAGE_SHORTCUT,
-    ["CmdOrCtrl+Alt+Enter"],
-    { commandMenuGroupKey: "page" },
-  ),
-  command(
     "boardFocusNext",
     "Highlight next Page",
     "Move the Board highlight forward",
@@ -1646,10 +1635,6 @@ const COMMAND_TITLE_MESSAGES = defineMessages({
     id: "command.pageEditorSendToChat.title",
     defaultMessage: "Send to chat",
   },
-  pageEditorAddToComposer: {
-    id: "command.pageEditorAddToComposer.title",
-    defaultMessage: "Add to composer",
-  },
   boardFocusNext: {
     id: "command.boardFocusNext.title",
     defaultMessage: "Highlight next Page",
@@ -1975,10 +1960,6 @@ const COMMAND_DESCRIPTION_MESSAGES = defineMessages({
   pageEditorSendToChat: {
     id: "command.pageEditorSendToChat.description",
     defaultMessage: "Send the Page editor selection or current Prompt to chat",
-  },
-  pageEditorAddToComposer: {
-    id: "command.pageEditorAddToComposer.description",
-    defaultMessage: "Add the Page editor selection to the beside chat's composer",
   },
   boardFocusNext: {
     id: "command.boardFocusNext.description",

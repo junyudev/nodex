@@ -193,16 +193,6 @@ respect_system_proxy = false
             timeout: 30_000,
           });
           await page.screenshot({ path: testInfo.outputPath("send-to-chat-beside.png") });
-
-          await draft.click({ clickCount: 3 });
-          await page.getByRole("button", { name: "Add to composer", exact: true }).click();
-          const composer = page.locator(
-            '[data-codex-composer="true"][aria-label="Ask for follow-up changes"]:visible',
-          );
-          await expect(composer).toContainText(besideDraft);
-          await expect(composer).toBeFocused();
-          await page.keyboard.press("Meta+A");
-          await page.keyboard.press("Backspace");
         });
         await page.getByRole("button", { name: "Open Send Blocks", exact: true }).click();
         await openProjectBoard(page);

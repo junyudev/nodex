@@ -44,7 +44,7 @@ the menu then overlaps the selection as needed to keep its actions visible.
 ## Layout
 
 From top to bottom the menu holds [Ask for change](nfm-editor-ask-for-change-behavior.md),
-[Annotate](#annotations) and the chat actions, the block type picker, and
+[Annotate](#annotations) and [Send to chat](#chat-submission), the block type picker, and
 two rows of formatting controls ending in `More`, which opens the
 [Block side menu](nfm-block-side-menu-behavior.md) for the same selection,
 including `Move to`. The menu contains only working actions.
@@ -79,17 +79,15 @@ belongs to that chat's Composer.
 
 ## Chat submission
 
-When the Page can reach a chat, the menu opens with its chat actions:
+When the Page can reach a chat, the menu offers `Send to chat`, on the Composer's send
+glyph. Beside a chat — the Page is shown in that chat's Scene, whether it is a Project
+Page or a Library Page beside a Project chat — activating it sends the selection there
+at once. Its tooltip names that chat and the current `Send to chat` binding, and a
+`Send to another chat` chevron beside it opens the destination picker. Without a chat
+beside the Page, `Send to chat` opens the picker itself.
 
-- `Send to chat`, on the Composer's send glyph. Beside a chat — the Page is shown
-  in that chat's Scene, whether it is a Project Page or a Library Page beside a
-  Project chat — activating it sends the selection there at once. Its tooltip names
-  that chat and the current `Send to chat` binding, and a `Send to another chat` chevron beside it
-  opens the destination picker. Without a chat beside the Page, `Send to chat`
-  opens the picker itself.
-- `Add to composer`, only beside a chat: the selection's content joins the end of
-  that chat's draft as its own paragraphs, its images become draft attachments,
-  and the Composer takes focus. If it is minimized, it opens first. Its tooltip shows the current `Add to composer` binding.
+To say something about the selection before sending, [annotate](#annotations) it.
+`Send to chat` sends the content itself, with its images.
 
 The picker lists the chat beside the Page first as `This chat`: its live Thread,
 or a first Turn in it while it has none and may start one there. The Page's
@@ -99,8 +97,8 @@ lists ahead, and the picker opens with the ones it last showed while it refreshe
 them. Typing searches every chat by title and history. There is one kind of send: the content goes to the chat and the Page
 stays as it is.
 
-Both actions use the Blocks covered by the selection, including their
-descendants. As with a Composer send, a send is taken the moment it is made: the
+A send uses the Blocks covered by the selection, including their
+descendants. As with a Composer send, it is taken the moment it is made: the
 message appears in its chat where that chat takes it — as its next message, inside
 its current Turn, or in its queue — the selection collapses, the menu or picker
 closes, and a toast confirms. Delivery follows in the background, in order with the
@@ -124,12 +122,11 @@ inside a Page editor it always means the Page.
 
 `Send to chat` sends the selection, or with a bare caret the Prompt holding it, to the
 chat beside the Page. Without a chat beside the Page it opens the Block side menu
-on `Send to chat` with the picker shown. `Add to composer` adds the selection to the beside
-chat's composer.
+on `Send to chat` with the picker shown.
 
 The commands are editable in Settings → Keyboard shortcuts and match only events
-inside the Page editor root, ignoring IME composition. `Send to chat` and
-`Add to composer` default to `⌘/Ctrl+Shift+Enter` and `⌘/Ctrl+Alt+Enter`. Menus and tooltips use
+inside the Page editor root, ignoring IME composition. `Send to chat`
+defaults to `⌘/Ctrl+Shift+Enter`. Menus and tooltips use
 the command registry's current platform labels; unassigned commands show no hint.
 Prompt activation remains the fixed `Modify current block` shortcut,
 `⌘/Ctrl+Enter`, with a platform-formatted tooltip.

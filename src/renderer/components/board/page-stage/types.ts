@@ -5,7 +5,7 @@ import type {
   PageChatThreadSendInput,
 } from "@/lib/page-chat-send";
 import type { MutableRefObject } from "react";
-import type { PageInput, CodexPromptInput, CodexThreadSummary, PageChatItem } from "@/lib/types";
+import type { PageInput, CodexThreadSummary, PageChatItem } from "@/lib/types";
 import type { ReadyPageBlockDocumentDescriptor } from "@/lib/owned-block-document";
 import type { BlockDocumentSurfaceDependencies } from "@/components/block-documents/block-document-surface";
 import type { PageTitleResourceIdentity } from "@/lib/page-title-projection-context";
@@ -130,8 +130,6 @@ export interface PageStageProps {
   onOpenCanvas?: (input: ContentCanvasNavigationTarget) => void | Promise<void>;
   onStartNewSessionThreadFromEditor?: (input: PageChatLaunchInput) => Promise<PageChatSend>;
   onSendPagePrompt?: (input: PageChatThreadSendInput) => Promise<PageChatSend>;
-  /** Present when the Page is shown beside a chat: appends Page content to that chat's draft. */
-  onAddPromptToChatComposer?: (promptInput: CodexPromptInput) => Promise<void>;
   /** The composer of the chat this Page is shown beside; annotations of the Page go to its draft. */
   chatComposerKey?: ComposerChatKey | null;
   /**

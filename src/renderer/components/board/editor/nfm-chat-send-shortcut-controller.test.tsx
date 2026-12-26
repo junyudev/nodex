@@ -41,12 +41,11 @@ function mount(state: CommandKeymapState, contextual = true) {
       ? { kind: "new-thread", sessionId: "session", meta: "This chat" }
       : null,
     send: vi.fn(),
-    addToComposer: vi.fn(),
   };
   const sendPrompt = vi.fn(async () => {});
   const view = render(
     <TestQueryProvider client={client}>
-      <ShortcutLabels />
+      <ShortcutLabel />
       <div
         ref={(node) => {
           harness.editor.domElement = node;
@@ -79,18 +78,13 @@ function mount(state: CommandKeymapState, contextual = true) {
   return { ...view, client, chat, dispatch, sendPrompt };
 }
 
-function ShortcutLabels() {
-  const send = useCommandShortcutLabel("pageEditorSendToChat");
-  const add = useCommandShortcutLabel("pageEditorAddToComposer");
+function ShortcutLabel() {
   return (
-    <>
-      <output aria-label="Send shortcut">{send}</output>
-      <output aria-label="Add shortcut">{add}</output>
-    </>
+    <output aria-label="Send shortcut">{useCommandShortcutLabel("pageEditorSendToChat")}</output>
   );
 }
 
-test("controller adopts live overrides for both actions and keeps them inside its editor", async () => {
+test("controller adopts a live override and keeps it inside its editor", async () => {
   const view = mount(createCommandKeymapState({}, "linux"));
   expect(await view.dispatch({ key: "Enter", ctrlKey: true, shiftKey: true })).toBe(true);
   expect(view.chat.send).toHaveBeenCalledExactlyOnceWith(
@@ -100,22 +94,13 @@ test("controller adopts live overrides for both actions and keeps them inside it
   await act(async () => {
     view.client.setQueryData(
       queryKeys.settings.commandKeymap(),
-      createCommandKeymapState(
-        {
-          pageEditorSendToChat: ["Ctrl+Alt+Y"],
-          pageEditorAddToComposer: ["Ctrl+Shift+U"],
-        },
-        "linux",
-      ),
+      createCommandKeymapState({ pageEditorSendToChat: ["Ctrl+Alt+Y"] }, "linux"),
     );
     await Promise.resolve();
   });
   await view.findByText("Ctrl+Alt+Y");
-  expect(view.getByLabelText("Add shortcut").textContent).toBe("Ctrl+Shift+U");
   expect(await view.dispatch({ key: "y", ctrlKey: true, altKey: true })).toBe(true);
   expect(await view.dispatch({ key: "Enter", ctrlKey: true, shiftKey: true })).toBe(false);
-  expect(await view.dispatch({ key: "u", ctrlKey: true, shiftKey: true })).toBe(true);
-  expect(view.chat.addToComposer).toHaveBeenCalledExactlyOnceWith(["selected"]);
   expect(await view.dispatch({ key: "y", ctrlKey: true, altKey: true, isComposing: true })).toBe(
     false,
   );
@@ -135,24 +120,14 @@ test.each(["macOS", "windows", "linux"] as const)(
     expect(view.getByLabelText("Send shortcut").textContent).toBe(
       platform === "macOS" ? "⇧⌘⏎" : "Ctrl+Shift+Enter",
     );
-    expect(view.getByLabelText("Add shortcut").textContent).toBe(
-      platform === "macOS" ? "⌥⌘⏎" : "Ctrl+Alt+Enter",
-    );
     await act(async () => {
       view.client.setQueryData(
         queryKeys.settings.commandKeymap(),
-        createCommandKeymapState(
-          {
-            pageEditorSendToChat: [],
-            pageEditorAddToComposer: [],
-          },
-          platform,
-        ),
+        createCommandKeymapState({ pageEditorSendToChat: [] }, platform),
       );
       await Promise.resolve();
     });
     await waitFor(() => expect(view.getByLabelText("Send shortcut").textContent).toBe(""));
-    expect(view.getByLabelText("Add shortcut").textContent).toBe("");
     expect(
       await view.dispatch({
         key: "Enter",
@@ -173,12 +148,10 @@ test("Send without a beside chat opens the Block picker for the selected Blocks"
   expect(view.chat.send).not.toHaveBeenCalled();
 });
 
-test("a bare caret sends its containing Prompt and never adds it to the Composer", async () => {
+test("a bare caret sends its containing Prompt", async () => {
   harness.editor.getSelection.mockReturnValue(undefined);
   const view = mount(createCommandKeymapState({}, "macOS"));
-  expect(await view.dispatch({ key: "Enter", metaKey: true, altKey: true })).toBe(false);
   expect(await view.dispatch({ key: "Enter", metaKey: true, shiftKey: true })).toBe(true);
   expect(view.sendPrompt).toHaveBeenCalledExactlyOnceWith("prompt");
   expect(view.chat.send).not.toHaveBeenCalled();
-  expect(view.chat.addToComposer).not.toHaveBeenCalled();
 });

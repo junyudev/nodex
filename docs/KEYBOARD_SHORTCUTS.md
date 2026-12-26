@@ -6,7 +6,7 @@ All keyboard shortcuts in Nodex. Platform modifier: **⌘ (Cmd)** on Mac, **Ctrl
 
 Settings -> Keyboard shortcuts edits the command-keymap registry used by the workbench shortcut hook, Page editor chat actions, command-palette labels, shell panel actions, and desktop application-menu accelerators. User overrides persist in `~/.nodex/config.toml` under `[server.command_keybindings]`: a missing command id uses defaults, an empty array means explicitly unassigned, and an array of strings is the custom accelerator list.
 
-The editable settings tab covers Nodex-supported command ids only. Page editor `Send to chat` (`pageEditorSendToChat`) and `Add to composer` (`pageEditorAddToComposer`) are editable commands that run only inside the Page editor. `Annotate` (`toggleBrowserAnnotation`) is one command for Page selections and Browser pages. Their menus and tooltips show the current platform binding. Editor-native formatting, block activation, and text input behavior remain owned by the editor surface and are documented separately below.
+The editable settings tab covers Nodex-supported command ids only. Page editor `Send to chat` (`pageEditorSendToChat`) is an editable command that runs only inside the Page editor. `Annotate` (`toggleBrowserAnnotation`) is one command for Page selections and Browser pages. Their menus and tooltips show the current platform binding. Editor-native formatting, block activation, and text input behavior remain owned by the editor surface and are documented separately below.
 
 ## Open Mini
 
@@ -258,11 +258,10 @@ Configure the Dictation shortcut directly in Settings → Voice and the optional
 
 These editable commands follow [Page Editor Text Action Menu Behavior](product-specs/nfm-editor-text-action-menu-behavior.md#keyboard). The table shows their defaults; customize or unassign them in Settings → Keyboard shortcuts. macOS uses Command; Windows and Linux use Control.
 
-| Shortcut             | Action          | Notes                                                                                                                                                                    |
-| -------------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `⌘/Ctrl+Shift+.`     | Annotate        | Comments on the selection, or with a bare caret on its Block, for the chat beside the Page                                                                               |
-| `⌘/Ctrl+Shift+Enter` | Send to chat    | Sends the selected Blocks, or with a bare caret the Prompt holding it, to the chat beside the Page; without a chat beside the Page, opens Send to chat for the selection |
-| `⌘/Ctrl+Alt+Enter`   | Add to composer | Appends the selected Blocks to the draft of the chat beside the Page and focuses its Composer                                                                            |
+| Shortcut             | Action       | Notes                                                                                                                                                                    |
+| -------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `⌘/Ctrl+Shift+.`     | Annotate     | Comments on the selection, or with a bare caret on its Block, for the chat beside the Page                                                                               |
+| `⌘/Ctrl+Shift+Enter` | Send to chat | Sends the selected Blocks, or with a bare caret the Prompt holding it, to the chat beside the Page; without a chat beside the Page, opens Send to chat for the selection |
 
 Inside a Prompt, `⌘/Ctrl+Enter` also sends that Prompt through the fixed `Modify current block` activation shortcut. It is independent of the editable `Send to chat` binding.
 

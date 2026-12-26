@@ -59,7 +59,7 @@ import {
   SendToChatIcon,
 } from "@/components/shared/icons";
 import { useNfmTextAnnotation } from "./nfm-text-annotation";
-import { MessageCirclePlusIcon, WandSparkles } from "@/components/shared/icons/generic-icons";
+import { WandSparkles } from "@/components/shared/icons/generic-icons";
 import { PageFullWidthIcon } from "@/components/shared/icons/page-stage-toolbar-icons";
 import { NodexPopover, NodexPopoverAnchor } from "@/components/ui/popover";
 import { toast } from "@/components/ui/toast";
@@ -200,7 +200,6 @@ interface NfmSideMenuOpenState {
 export type NfmSideMenuCloseReason =
   | "action"
   | "clipboard-command"
-  | "composer-handoff"
   | "escape"
   | "editor-outside-pointer"
   | "outside-pointer";
@@ -453,7 +452,7 @@ export function shouldReturnFocusAfterNfmSideMenuClose({
   returnFocusElement: HTMLElement | null;
 }) {
   if (!returnFocusElement) return false;
-  return reason !== "outside-pointer" && reason !== "composer-handoff";
+  return reason !== "outside-pointer";
 }
 
 export function resolveNfmSideMenuReturnFocusElement({
@@ -476,8 +475,7 @@ export function resolveNfmSideMenuFormattingToolbarSuppressionRange({
   reason: NfmSideMenuCloseReason;
   selectionRange: NfmSideMenuSelectionRange | null;
 }) {
-  if (reason === "action" || reason === "clipboard-command" || reason === "composer-handoff")
-    return null;
+  if (reason === "action" || reason === "clipboard-command") return null;
   if (!selectionRange) return null;
   if (selectionRange.from === selectionRange.to) return null;
   return selectionRange;
@@ -677,7 +675,6 @@ function getActionIcon(key: NfmSideMenuActionKey) {
   if (key === "duplicate") return <NfmSideMenuDuplicateIcon />;
   if (key === "annotate") return <NfmSideMenuCommentIcon />;
   if (key === "send-to-thread") return <SendToChatIcon className="size-4" />;
-  if (key === "add-to-composer") return <MessageCirclePlusIcon className="size-4" />;
   if (key === "move-to") return <MoveToIcon />;
   if (key === "delete") return <NfmSideMenuDeleteIcon />;
   if (key === "table-fit-page-width") return <PageFullWidthIcon />;
@@ -1566,7 +1563,6 @@ function NfmSideMenuPopup({
   const intl = useIntl();
   const runtime = useNfmSideMenuRuntime();
   const sendToChatShortcut = useCommandShortcutLabel("pageEditorSendToChat");
-  const addToComposerShortcut = useCommandShortcutLabel("pageEditorAddToComposer");
   const annotateShortcut = useCommandShortcutLabel(ANNOTATE_COMMAND_ID);
   const annotation = useNfmTextAnnotation();
   const formattingToolbar = useExtension(FormattingToolbarExtension, {
@@ -1677,14 +1673,12 @@ function NfmSideMenuPopup({
           canSendBlocks: runtimeSnapshot.canSendBlocks,
           canSendToThread: runtimeSnapshot.canSendToThread,
           hasContextualSendTarget: Boolean(runtimeSnapshot.sendToThreadPreferredTarget),
-          canAddToComposer: Boolean(runtimeSnapshot.onAddBlocksToComposer),
           canAnnotate: annotation !== null,
           duplicateShortcut: formatAcceleratorLabel(
             DUPLICATE_ACCELERATOR,
             resolveCodexRendererCommandPlatform(),
           ),
           sendToChatShortcut,
-          addToComposerShortcut,
           annotateShortcut,
           isTableBlock: selectedTopLevelBlock?.type === "table",
           canUseTableHeaders: editor.settings?.tables?.headers === true,
@@ -1716,9 +1710,7 @@ function NfmSideMenuPopup({
       runtimeSnapshot.canSendBlocks,
       runtimeSnapshot.canSendToThread,
       runtimeSnapshot.sendToThreadPreferredTarget,
-      runtimeSnapshot.onAddBlocksToComposer,
       sendToChatShortcut,
-      addToComposerShortcut,
       annotateShortcut,
       annotation,
       selectionTitle,
@@ -1858,31 +1850,23 @@ function NfmSideMenuPopup({
         typeof candidate.id === "string" ? [candidate.id] : [],
       );
       if (key === "annotate") {
-        close("composer-handoff");
+        close("action");
         annotation?.annotate(blockIds);
         return;
       }
 
-      if (key === "send-to-thread" || key === "add-to-composer") {
-        const { sendToThreadPreferredTarget, onAddBlocksToComposer, onSendBlocksToThread } =
-          runtimeSnapshot;
-        const addToComposer = key === "add-to-composer";
-        const action = addToComposer
-          ? onAddBlocksToComposer && (() => onAddBlocksToComposer(blockIds))
-          : sendToThreadPreferredTarget &&
-            onSendBlocksToThread &&
-            (() =>
-              onSendBlocksToThread(
-                { target: resolveNfmSendToThreadPreferredDestination(sendToThreadPreferredTarget) },
-                blockIds,
-              ));
-        if (!action) return;
-        close(addToComposer ? "composer-handoff" : "action");
+      if (key === "send-to-thread") {
+        const { sendToThreadPreferredTarget, onSendBlocksToThread } = runtimeSnapshot;
+        if (!sendToThreadPreferredTarget || !onSendBlocksToThread) return;
+        close("action");
         void Promise.resolve()
-          .then(action)
-          .catch((error: unknown) =>
-            reportNfmChatSendFailure(addToComposer ? "add-to-composer" : "send", error),
-          );
+          .then(() =>
+            onSendBlocksToThread(
+              { target: resolveNfmSendToThreadPreferredDestination(sendToThreadPreferredTarget) },
+              blockIds,
+            ),
+          )
+          .catch(reportNfmChatSendFailure);
         return;
       }
 

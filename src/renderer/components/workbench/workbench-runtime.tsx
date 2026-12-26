@@ -5630,13 +5630,6 @@ export function WorkbenchRuntime({
       dock.binding.kind === "new"
         ? { kind: "project-draft", projectId: activeProjectId, draftId: dock.newDraftId }
         : { kind: "session", sessionId };
-    const projectDockAddToChatComposer =
-      (dock: NonNullable<typeof activeProjectScene.agentDock>, sessionId: string) =>
-      (promptInput: CodexPromptInput) =>
-        sessionCommands.addToChatComposer({
-          composer: projectDockComposerKey(dock, sessionId),
-          promptInput,
-        });
     const previewEntry =
       listWorkbenchScenePreviewEntries(activeProjectScene, previewSurfacesByPanel).find(
         (entry) => entry.surface.id === surface.id,
@@ -5700,7 +5693,11 @@ export function WorkbenchRuntime({
           state={surface.state}
           {...(dock && projectAgentDockSession
             ? {
-                onAddToChatComposer: projectDockAddToChatComposer(dock, projectAgentDockSession.id),
+                onAddToChatComposer: (promptInput: CodexPromptInput) =>
+                  sessionCommands.addToChatComposer({
+                    composer: projectDockComposerKey(dock, projectAgentDockSession.id),
+                    promptInput,
+                  }),
               }
             : {})}
         />
@@ -5988,7 +5985,6 @@ export function WorkbenchRuntime({
                     dock.binding.kind === "session" && dockTarget?.kind === "launch",
                   sessionTitle: dockSession.displayTitle,
                   composerKey: projectDockComposerKey(dock, dockSession.id),
-                  onAddToChatComposer: projectDockAddToChatComposer(dock, dockSession.id),
                 }
               : null
           }

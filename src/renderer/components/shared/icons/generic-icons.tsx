@@ -15,8 +15,6 @@ import {
   Link20Glyph,
   Lock16Glyph,
   Lock20Glyph,
-  ChatBubblePlus16Glyph,
-  ChatBubblePlus20Glyph,
   MinusLg16Glyph,
   MinusLg20Glyph,
   EyeDropper16Glyph,
@@ -307,11 +305,6 @@ export const LockKeyhole: LucideIconType = /* @__PURE__ */ createOutlineIcon(
 export const Maximize2: LucideIconType = /* @__PURE__ */ createGenericIcon(
   LucideMaximize2,
   "Maximize2",
-);
-export const MessageCirclePlusIcon: LucideIconType = /* @__PURE__ */ createOutlineIcon(
-  ChatBubblePlus16Glyph,
-  "MessageCirclePlusIcon",
-  ChatBubblePlus20Glyph,
 );
 export const Minimize2: LucideIconType = /* @__PURE__ */ createGenericIcon(
   LucideMinimize2,

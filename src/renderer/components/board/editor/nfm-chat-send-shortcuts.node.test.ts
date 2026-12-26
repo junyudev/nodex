@@ -27,14 +27,8 @@ describe("nfm chat send shortcuts", () => {
         expect(resolveNfmChatSendShortcut(chord({ ...modifier, shiftKey: true }), state)).toBe(
           "send",
         );
-        expect(resolveNfmChatSendShortcut(chord({ ...modifier, altKey: true }), state)).toBe(
-          "add-to-composer",
-        );
         expect(formatCommandShortcutLabel(state, "pageEditorSendToChat")).toBe(
           platform === "macOS" ? "⇧⌘⏎" : "Ctrl+Shift+Enter",
-        );
-        expect(formatCommandShortcutLabel(state, "pageEditorAddToComposer")).toBe(
-          platform === "macOS" ? "⌥⌘⏎" : "Ctrl+Alt+Enter",
         );
       },
     );
@@ -49,10 +43,7 @@ describe("nfm chat send shortcuts", () => {
         },
         "linux",
       );
-      const state = createCommandKeymapState(
-        { ...overrides, pageEditorAddToComposer: [] },
-        "linux",
-      );
+      const state = createCommandKeymapState(overrides, "linux");
       expect(
         resolveNfmChatSendShortcut(chord({ key: "y", ctrlKey: true, altKey: true }), state),
       ).toBe("send");
@@ -60,8 +51,12 @@ describe("nfm chat send shortcuts", () => {
       expect(
         resolveNfmChatSendShortcut(chord({ ctrlKey: true, shiftKey: true }), state),
       ).toBeNull();
-      expect(resolveNfmChatSendShortcut(chord({ ctrlKey: true, altKey: true }), state)).toBeNull();
-      expect(formatCommandShortcutLabel(state, "pageEditorAddToComposer")).toBeUndefined();
+
+      const unassigned = createCommandKeymapState({ pageEditorSendToChat: [] }, "linux");
+      expect(
+        resolveNfmChatSendShortcut(chord({ ctrlKey: true, shiftKey: true }), unassigned),
+      ).toBeNull();
+      expect(formatCommandShortcutLabel(unassigned, "pageEditorSendToChat")).toBeUndefined();
     });
 
     test("leaves block activation, other keys, and IME composition alone", () => {

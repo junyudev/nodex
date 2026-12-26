@@ -9,4 +9,5 @@ Annotate any part of a Page to tell the Agent in the chat beside it what you mea
 choose **Annotate**, or press `⌘/Ctrl+Shift+.`, and add a comment if you like. Each annotation gets
 a numbered highlight that follows its text as the Page changes. They gather in the chat's composer
 with any annotations of its replies, and the Agent gets every quote with a link to its place in the
-Page.
+Page. Annotate replaces **Add to composer** in the Page menus, along with its `⌘/Ctrl+Alt+Enter`
+shortcut.

@@ -165,7 +165,6 @@ function renderTextActionMenu(
     equations: 0,
     blockActions: 0,
     sendRequests: [] as NfmSendToThreadRequest[],
-    composerAdds: 0,
     selectionPresentations: [] as string[],
   };
 
@@ -465,27 +464,6 @@ describe("markdown text action menu surface", () => {
       ]),
     );
     await waitFor(() => expect(view.queryByRole("dialog", { name: "Send to chat" })).toBeNull());
-  });
-
-  test("adds the selection to the beside chat's composer only when it has one", async () => {
-    const withComposer = renderTextActionMenu({
-      chat: {
-        contextualTarget: preferredChat(),
-        onAddToComposer: () => {
-          withComposer.actions.composerAdds += 1;
-        },
-      },
-    });
-
-    await act(async () => {
-      fireEvent.click(withComposer.view.getByRole("button", { name: "Add to composer" }));
-      await settleAsyncRender();
-    });
-    expect(withComposer.actions.composerAdds).toBe(1);
-    withComposer.view.unmount();
-
-    const withoutComposer = renderTextActionMenu();
-    expect(withoutComposer.view.queryByRole("button", { name: "Add to composer" })).toBe(null);
   });
 
   test("offers no chat actions when the Page cannot send", () => {

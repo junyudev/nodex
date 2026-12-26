@@ -310,7 +310,7 @@ function PromptSendButton({
           if (pending) return;
           setPending(true);
           void onSend()
-            .catch((error: unknown) => reportNfmChatSendFailure("send", error))
+            .catch((error: unknown) => reportNfmChatSendFailure(error))
             .finally(() => setPending(false));
         }}
       >

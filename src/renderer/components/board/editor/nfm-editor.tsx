@@ -294,8 +294,6 @@ interface NfmEditorCommonProps {
   onOpenPageFile?: BlockReferenceHostRuntime["openPageFile"];
   onStartNewSessionThreadFromEditor?: (input: PageChatLaunchInput) => Promise<PageChatSend>;
   onSendPagePrompt?: (input: PageChatThreadSendInput) => Promise<PageChatSend>;
-  /** Present when the Page is shown beside a chat: appends Page content to that chat's draft. */
-  onAddPromptToChatComposer?: (promptInput: CodexPromptInput) => Promise<void>;
   /** The composer of the chat this Page is shown beside; annotations of the Page go to its draft. */
   chatComposerKey?: ComposerChatKey | null;
   isActivePanelTab?: boolean;
@@ -611,7 +609,6 @@ function NfmEditorInstance({
   onOpenPageFile,
   onStartNewSessionThreadFromEditor,
   onSendPagePrompt,
-  onAddPromptToChatComposer,
   chatComposerKey = null,
   isActivePanelTab = true,
   headingRail,
@@ -1466,7 +1463,7 @@ function NfmEditorInstance({
           event.stopPropagation();
           void promptRuntimeRef.current
             .send(promptBlockId)
-            .catch((error: unknown) => reportNfmChatSendFailure("send", error));
+            .catch((error: unknown) => reportNfmChatSendFailure(error));
           return;
         }
       }
@@ -1766,14 +1763,14 @@ function NfmEditorInstance({
   );
 
   /**
-   * A finished handoff releases its selection, so the menus it came from close with it. A send
-   * keeps writing in the Page; content added to a composer leaves focus with that composer.
+   * A finished send releases its selection, so the menus it came from close with it, and the
+   * person keeps writing in the Page.
    */
-  const settleHandedOffSelection = useCallback(
-    (blockIds: readonly string[], focus: "page" | "composer") => {
+  const settleSentSelection = useCallback(
+    (blockIds: readonly string[]) => {
       collapseNfmHandedOffSelection(editor, blockIds);
       selectionObservationRef.current?.release();
-      if (focus === "page") restoreEditorFocus();
+      restoreEditorFocus();
     },
     [editor, restoreEditorFocus],
   );
@@ -1794,7 +1791,7 @@ function NfmEditorInstance({
     (blocks: readonly NfmPromptSendBlock[], sent: PageChatSend) => {
       const replaced = recordNfmPromptSends(editor, blocks, sent);
       void sent.delivered.catch((error: unknown) => {
-        reportNfmChatSendFailure("send", error);
+        reportNfmChatSendFailure(error);
         restoreNfmPromptSends(editor, replaced, sent.messageId);
       });
     },
@@ -1923,26 +1920,9 @@ function NfmEditorInstance({
           id: "nfm-send-to-thread",
         },
       );
-      settleHandedOffSelection(compiled.selection.blockIds, "page");
+      settleSentSelection(compiled.selection.blockIds);
     },
-    [acceptPageChatSend, compileSendBlocksPrompt, sendPromptInputToChat, settleHandedOffSelection],
-  );
-
-  const addBlocksToComposer = useCallback(
-    async (fallbackBlockId: string, retainedBlockIds?: readonly string[]) => {
-      if (!onAddPromptToChatComposer) return;
-      const compiled = compileSendBlocksPrompt(fallbackBlockId, retainedBlockIds);
-      if (!compiled) return;
-      await surfaceMutationBarrier?.flushAndFence();
-      await onAddPromptToChatComposer(compiled.promptInput);
-      settleHandedOffSelection(compiled.selection.blockIds, "composer");
-    },
-    [
-      compileSendBlocksPrompt,
-      onAddPromptToChatComposer,
-      settleHandedOffSelection,
-      surfaceMutationBarrier,
-    ],
+    [acceptPageChatSend, compileSendBlocksPrompt, sendPromptInputToChat, settleSentSelection],
   );
 
   /** The composer takes the selection over; the Agent will read the Page as it is now. */
@@ -2189,12 +2169,6 @@ function NfmEditorInstance({
     sendToThreadPreferredTarget: sessionSendToThreadPreferredTarget,
     onSendBlocksToThread: (request: NfmSendToThreadRequest, blockIds: readonly string[]) =>
       sendBlocksToThread(request, blockIds[0] ?? "", blockIds),
-    ...(onAddPromptToChatComposer
-      ? {
-          onAddBlocksToComposer: (blockIds: readonly string[]) =>
-            addBlocksToComposer(blockIds[0] ?? "", blockIds),
-        }
-      : {}),
     sourceProjectId: sourcePageContext ? executionProjectId : null,
     sendToThreadProjectId: sourcePageContext ? chatSendProjectId : null,
     sourcePageId: sourcePageContext?.pageId ?? null,
@@ -2224,18 +2198,10 @@ function NfmEditorInstance({
             contextualTarget: sessionSendToThreadPreferredTarget,
             send: (request: NfmSendToThreadRequest, selectedBlockIds: readonly string[]) =>
               sendBlocksToThread(request, selectedBlockIds[0] ?? "", selectedBlockIds),
-            ...(onAddPromptToChatComposer
-              ? {
-                  addToComposer: (selectedBlockIds: readonly string[]) =>
-                    addBlocksToComposer(selectedBlockIds[0] ?? "", selectedBlockIds),
-                }
-              : {}),
           }
         : null,
     }),
     [
-      addBlocksToComposer,
-      onAddPromptToChatComposer,
       blockActionCapabilities.canSendBlocksToThread,
       chatSendProjectId,
       sendToThreadProjectNameById,

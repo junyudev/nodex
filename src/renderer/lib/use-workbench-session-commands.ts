@@ -978,11 +978,11 @@ export function useWorkbenchSessionCommands({
     [ensureDefaultDraftSessionForProject, selectSession, setAutomationsPath, setSettingsPath],
   );
 
-  /** Appends Page content to one chat's draft and focuses it, whether or not it has started. */
+  /** Appends a GitHub discussion to one chat's draft and focuses it, started or not. */
   const addToChatComposer = useCallback(
     (input: { readonly composer: ComposerChatKey; readonly promptInput: CodexPromptInput }) => {
-      // Page content arrives as its own paragraphs after any draft, with the caret on a new line
-      // below it for the instruction that goes with it.
+      // The discussion arrives as its own paragraphs after any draft, with the caret on a new
+      // line below it for the instruction that goes with it.
       const text = input.promptInput.text.trim();
       const intent: CodexComposerIntent = {
         prompt: "",

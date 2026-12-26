@@ -46,9 +46,8 @@ Production row order for a normal editable block is:
 3. `Duplicate`
 4. `Annotate`, when the Page is shown beside a chat
 5. `Send to chat`, when the Page can reach a chat
-6. `Add to composer`, when the Page is shown beside a chat
-7. `Move to`
-8. `Delete`
+6. `Move to`
+7. `Delete`
 
 The chat actions belong to the same action group as `Duplicate`, `Move to`, and
 `Delete`; they do not create a separate section.
@@ -67,10 +66,9 @@ Beside a chat, activating the row sends the retained top-level Block roots,
 including their descendants, to that chat; the row shows the current `Send to chat` binding, and its submenu
 opens the destination picker on hover for any other chat. Without a chat beside the
 Page, the row opens the picker. New and existing chat targets establish the source
-Page relationship before submission. `Add to composer` appends the same
-content to the beside chat's draft. Image capture follows
+Page relationship before submission. Image capture follows
 [Page Prompt Image Inputs](nfm-page-prompt-image-inputs.md).
-These rows show their editable command's current platform shortcut, omitting the
+Both chat rows show their editable command's current platform shortcut, omitting the
 hint when unassigned.
 
 Table header row/column actions appear only for one selected `table` root when table headers are supported.

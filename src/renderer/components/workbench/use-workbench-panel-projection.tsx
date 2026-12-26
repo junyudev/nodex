@@ -1019,7 +1019,6 @@ export function useWorkbenchPanelProjection({
               onHandOffPageToChat={handOffPageToChat}
               onResolveChatSessionForThread={resolveChatSessionForThread}
               onSendPageToChat={sendPageToChat}
-              onAddToChatComposer={addToChatComposer}
               onOpenFileTab={openWorkspaceFileTab}
               onEnsureDefaultDraftSessionForProject={ensureDefaultDraftSessionForProject}
               onRefreshSessions={onRefreshSessions}

@@ -108,7 +108,6 @@ interface PageStageDescriptionEditorProps {
   readonly onOpenPageFile: PageStageProps["onOpenPageFile"];
   readonly onStartNewSessionThreadFromEditor: PageStageProps["onStartNewSessionThreadFromEditor"];
   readonly onSendPagePrompt: PageStageProps["onSendPagePrompt"];
-  readonly onAddPromptToChatComposer: PageStageProps["onAddPromptToChatComposer"];
   readonly chatComposerKey: PageStageProps["chatComposerKey"];
   readonly title: string;
   readonly isActivePanelTab: boolean;
@@ -167,7 +166,6 @@ const PageStageDescriptionEditor = memo(function PageStageDescriptionEditor({
   onOpenPageFile,
   onStartNewSessionThreadFromEditor,
   onSendPagePrompt,
-  onAddPromptToChatComposer,
   chatComposerKey,
   title,
   isActivePanelTab,
@@ -328,7 +326,6 @@ const PageStageDescriptionEditor = memo(function PageStageDescriptionEditor({
         onOpenPageFile={onOpenPageFile}
         onStartNewSessionThreadFromEditor={onStartNewSessionThreadFromEditor}
         onSendPagePrompt={onSendPagePrompt}
-        onAddPromptToChatComposer={onAddPromptToChatComposer}
         chatComposerKey={chatComposerKey}
         isActivePanelTab={isActivePanelTab}
         headingRail={{
@@ -634,7 +631,6 @@ export function PageStage(props: PageStageProps) {
           onOpenPageFile={props.onOpenPageFile}
           onStartNewSessionThreadFromEditor={props.onStartNewSessionThreadFromEditor}
           onSendPagePrompt={props.onSendPagePrompt}
-          onAddPromptToChatComposer={props.onAddPromptToChatComposer}
           chatComposerKey={props.chatComposerKey}
           title={page.title}
           isActivePanelTab={props.isActivePanelTab ?? true}

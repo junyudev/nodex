@@ -44,7 +44,6 @@ import {
   TextActionUnderlineIcon,
   UpArrowIcon,
 } from "@/components/shared/icons";
-import { MessageCirclePlusIcon } from "@/components/shared/icons/generic-icons";
 import {
   NodexDropdownContent,
   NodexDropdownItem,
@@ -146,7 +145,7 @@ const TEXT_ACTION_SELECTION_PRESENTATION_BY_OWNER = {
 
 const NFM_TEXT_ACTION_MENU_SELECTION_KEY = "nfmTextActionMenuActionPopover";
 
-/** Chat actions for the selection: send it, or add it to the beside chat's composer. */
+/** Sends the selection to the chat beside the Page, or to one the person picks. */
 export interface TextActionChat {
   readonly projectId: string | null;
   readonly sourcePageId?: string | null;
@@ -154,7 +153,6 @@ export interface TextActionChat {
   /** The chat this Page is shown beside. Send goes there without a picker. */
   readonly contextualTarget: NfmSendToThreadPreferredTarget | null;
   readonly onSend: (request: NfmSendToThreadRequest) => Promise<void> | void;
-  readonly onAddToComposer?: () => Promise<void> | void;
 }
 
 interface TextActionSendToThreadMenuRenderProps {
@@ -1167,7 +1165,6 @@ function TextActionChatSection({
 }) {
   const intl = useIntl();
   const sendToChatShortcut = useCommandShortcutLabel("pageEditorSendToChat");
-  const addToComposerShortcut = useCommandShortcutLabel("pageEditorAddToComposer");
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pending, setPending] = useState(false);
   const [anchorElement, setAnchorElement] = useState<HTMLDivElement | null>(null);
@@ -1194,16 +1191,16 @@ function TextActionChatSection({
     onPickerOpenChange(open);
   };
 
-  const run = async (kind: "send" | "add-to-composer", action: () => Promise<void> | void) => {
+  const send = async (request: NfmSendToThreadRequest) => {
     if (pending) return;
     setPending(true);
     return await runWithCleanup(
       async () => {
-        await action();
+        await chat.onSend(request);
       },
       {
         onError: async (error: unknown) => {
-          reportNfmChatSendFailure(kind, error);
+          reportNfmChatSendFailure(error);
         },
         cleanup: () => {
           setPending(false);
@@ -1217,9 +1214,7 @@ function TextActionChatSection({
       setPicker(true);
       return;
     }
-    void run("send", () =>
-      chat.onSend({ target: resolveNfmSendToThreadPreferredDestination(contextualTarget) }),
-    );
+    void send({ target: resolveNfmSendToThreadPreferredDestination(contextualTarget) });
   };
 
   const menuProps: TextActionSendToThreadMenuRenderProps = {
@@ -1238,93 +1233,73 @@ function TextActionChatSection({
   };
 
   return (
-    <div className="flex flex-col gap-px">
-      <NodexPopover open={pickerOpen} onOpenChange={setPicker}>
-        <NodexPopoverAnchor>
-          <div
-            ref={setAnchorElement}
-            className="flex items-center gap-0.5"
-            data-nfm-text-action-send
-          >
-            <TextActionChatRow
-              icon={<TextActionSendGlyph pending={pending} />}
+    <NodexPopover open={pickerOpen} onOpenChange={setPicker}>
+      <NodexPopoverAnchor>
+        <div ref={setAnchorElement} className="flex items-center gap-0.5" data-nfm-text-action-send>
+          <TextActionChatRow
+            icon={<TextActionSendGlyph pending={pending} />}
+            label={intl.formatMessage({
+              id: "editor.nfmTextActionMenu.sendToChat",
+              defaultMessage: "Send to chat",
+            })}
+            shortcut={sendToChatShortcut}
+            pending={pending}
+            tooltip={
+              contextualTarget ? (
+                <NfmChatSendTooltip
+                  label={intl.formatMessage(
+                    {
+                      id: "editor.nfmTextActionMenu.sendTarget",
+                      defaultMessage: "Send to {target}",
+                    },
+                    { target: describeNfmSendToThreadPreferredTarget(contextualTarget, intl) },
+                  )}
+                  sessionId={contextualTarget.sessionId}
+                />
+              ) : undefined
+            }
+            hasPopup={contextualTarget ? undefined : "dialog"}
+            expanded={contextualTarget ? undefined : pickerOpen}
+            onActivate={sendToContextualChat}
+          />
+          {contextualTarget ? (
+            <TextActionButtonTooltip
               label={intl.formatMessage({
-                id: "editor.nfmTextActionMenu.sendToChat",
-                defaultMessage: "Send to chat",
+                id: "editor.nfmTextActionMenu.sendToAnotherChat",
+                defaultMessage: "Send to another chat",
               })}
-              shortcut={sendToChatShortcut}
-              pending={pending}
-              tooltip={
-                contextualTarget ? (
-                  <NfmChatSendTooltip
-                    label={intl.formatMessage(
-                      {
-                        id: "editor.nfmTextActionMenu.sendTarget",
-                        defaultMessage: "Send to {target}",
-                      },
-                      { target: describeNfmSendToThreadPreferredTarget(contextualTarget, intl) },
-                    )}
-                    sessionId={contextualTarget.sessionId}
-                  />
-                ) : undefined
-              }
-              hasPopup={contextualTarget ? undefined : "dialog"}
-              expanded={contextualTarget ? undefined : pickerOpen}
-              onActivate={sendToContextualChat}
-            />
-            {contextualTarget ? (
-              <TextActionButtonTooltip
+            >
+              <TextActionButton
                 label={intl.formatMessage({
                   id: "editor.nfmTextActionMenu.sendToAnotherChat",
                   defaultMessage: "Send to another chat",
                 })}
+                hasPopup="dialog"
+                expanded={pickerOpen}
+                className="w-6 px-0.5 text-token-text-secondary"
+                onActivate={() => setPicker(!pickerOpen)}
               >
-                <TextActionButton
-                  label={intl.formatMessage({
-                    id: "editor.nfmTextActionMenu.sendToAnotherChat",
-                    defaultMessage: "Send to another chat",
-                  })}
-                  hasPopup="dialog"
-                  expanded={pickerOpen}
-                  className="w-6 px-0.5 text-token-text-secondary"
-                  onActivate={() => setPicker(!pickerOpen)}
-                >
-                  <ChevronRightIcon className="size-4 shrink-0" />
-                </TextActionButton>
-              </TextActionButtonTooltip>
-            ) : null}
-          </div>
-        </NodexPopoverAnchor>
-        <NfmEditorPopoverContent
-          side="right"
-          align="start"
-          sideOffset={6}
-          alignOffset={-4}
-          aria-label={intl.formatMessage({
-            id: "editor.nfmTextActionMenu.sendToChat",
-            defaultMessage: "Send to chat",
-          })}
-          className="w-[330px] max-w-[calc(100vw-24px)] overflow-hidden p-0 text-sm leading-[1.2] shadow-xl-spread backdrop-blur-xl"
-          style={{ width: 330 }}
-        >
-          {renderSendToThreadMenu?.(menuProps) ?? <NfmSendToThreadMenu {...menuProps} />}
-        </NfmEditorPopoverContent>
-      </NodexPopover>
-      {chat.onAddToComposer ? (
-        <TextActionChatRow
-          icon={<MessageCirclePlusIcon className="size-4 text-token-text-secondary" />}
-          label={intl.formatMessage({
-            id: "editor.nfmTextActionMenu.addToComposer",
-            defaultMessage: "Add to composer",
-          })}
-          shortcut={addToComposerShortcut}
-          onActivate={() => {
-            const addToComposer = chat.onAddToComposer;
-            if (addToComposer) void run("add-to-composer", addToComposer);
-          }}
-        />
-      ) : null}
-    </div>
+                <ChevronRightIcon className="size-4 shrink-0" />
+              </TextActionButton>
+            </TextActionButtonTooltip>
+          ) : null}
+        </div>
+      </NodexPopoverAnchor>
+      <NfmEditorPopoverContent
+        side="right"
+        align="start"
+        sideOffset={6}
+        alignOffset={-4}
+        aria-label={intl.formatMessage({
+          id: "editor.nfmTextActionMenu.sendToChat",
+          defaultMessage: "Send to chat",
+        })}
+        className="w-[330px] max-w-[calc(100vw-24px)] overflow-hidden p-0 text-sm leading-[1.2] shadow-xl-spread backdrop-blur-xl"
+        style={{ width: 330 }}
+      >
+        {renderSendToThreadMenu?.(menuProps) ?? <NfmSendToThreadMenu {...menuProps} />}
+      </NfmEditorPopoverContent>
+    </NodexPopover>
   );
 }
 
@@ -1705,14 +1680,6 @@ export function NfmTextActionMenu() {
           if (commandBlockIds.length === 0) return;
           await runtimeChat.send(request, commandBlockIds);
         },
-        ...(runtimeChat.addToComposer
-          ? {
-              onAddToComposer: async () => {
-                if (commandBlockIds.length === 0) return;
-                await runtimeChat.addToComposer?.(commandBlockIds);
-              },
-            }
-          : {}),
       }
     : null;
 

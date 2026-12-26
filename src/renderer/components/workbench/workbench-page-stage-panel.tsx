@@ -58,7 +58,6 @@ export interface WorkbenchBesideChat {
   readonly sessionTitle: string | null;
   /** The chat's composer, whose draft the Page's annotations join. */
   readonly composerKey: ComposerChatKey;
-  readonly onAddToChatComposer: NonNullable<PageChatSendPortInput["onAddToChatComposer"]>;
 }
 
 export interface OpenPageTabOptions {
@@ -124,10 +123,7 @@ export function WorkbenchPageSurface({
   readonly onOpenCanvas: (canvasBlockId: string, titleSnapshot?: string) => void;
   readonly pageChats?: PageChatCommands;
   readonly besideChat?: WorkbenchBesideChat | null;
-  readonly chatCommands: Omit<
-    PageChatSendPortInput,
-    "routingContext" | "pageId" | "onAddToChatComposer"
-  >;
+  readonly chatCommands: Omit<PageChatSendPortInput, "routingContext" | "pageId">;
   readonly onOpenTerminalPanel?: () => void;
   readonly onOpenCodexThread: (threadId: string) => Promise<void>;
   readonly onOpenPageInNewChat?: (input: OpenPageInNewChatInput) => Promise<void> | void;
@@ -142,7 +138,6 @@ export function WorkbenchPageSurface({
     routingContext: libraryContentRoute,
     pageId,
     ...chatCommands,
-    onAddToChatComposer: besideChat?.onAddToChatComposer,
   });
   const queryClient = useQueryClient();
   const { mutation: libraryOperation } = useApplyLibraryOperation();

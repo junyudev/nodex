@@ -42,9 +42,7 @@ describe("markdown side menu model", () => {
         canSendBlocks: true,
         canSendToThread: true,
         hasContextualSendTarget: true,
-        canAddToComposer: true,
         sendToChatShortcut: formatCommandShortcutLabel(keymap, "pageEditorSendToChat"),
-        addToComposerShortcut: formatCommandShortcutLabel(keymap, "pageEditorAddToComposer"),
         isTableBlock: false,
         canUseTableHeaders: false,
       }),
@@ -55,7 +53,6 @@ describe("markdown side menu model", () => {
       "Color",
       "Duplicate",
       "Send to chat",
-      "Add to composer",
       "Move to",
       "Delete",
     ]);
@@ -63,7 +60,6 @@ describe("markdown side menu model", () => {
     expect(send?.submenu).toBe("send-to-thread");
     expect(send?.submenuIsSecondary).toBe(true);
     expect(send?.shortcut).toBe("Ctrl+Alt+Y");
-    expect(rows.find((row) => row.key === "add-to-composer")?.shortcut).toBe("Ctrl+Alt+Enter");
   });
 
   test("Send to chat is a plain picker without a chat beside the Page", () => {
@@ -85,7 +81,6 @@ describe("markdown side menu model", () => {
     const send = rows.find((row) => row.key === "send-to-thread");
     expect(send?.submenuIsSecondary).toBeUndefined();
     expect(send?.shortcut).toBeUndefined();
-    expect(rows.some((row) => row.key === "add-to-composer")).toBe(false);
   });
 
   test("lists only real actions in the production order", () => {

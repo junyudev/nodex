@@ -105,7 +105,7 @@ Unsupported sources fail during main-process prompt preparation. They must not s
 ## Page Prompt Sends
 
 Selected text, selected Blocks, the Block side menu, whole-Page Send to chat,
-Prompt sends, and Add to composer share this image capture boundary. Nested image
+and Prompt sends share this image capture boundary. Nested image
 Blocks in the selected content retain document order. Image-only content is a
 valid send: its prompt is `[Image #1]` plus the corresponding image input.
 

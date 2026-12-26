@@ -32,8 +32,8 @@ function resolveSelectedBlockIds(editor: ChatShortcutEditor): string[] {
 
 /**
  * Send targets the chat beside the Page, or opens its picker; a bare caret targets its
- * containing Prompt. Add to composer hands the selection to the beside chat's draft, and
- * Annotate comments on it there; a bare caret annotates the text of its Block.
+ * containing Prompt. Annotate comments on the selection in the beside chat's draft; a bare
+ * caret annotates the text of its Block.
  */
 export function NfmChatSendShortcutController() {
   const editor = useBlockNoteEditor() as unknown as ChatShortcutEditor;
@@ -68,33 +68,21 @@ export function NfmChatSendShortcutController() {
       }
       const blockIds = resolveSelectedBlockIds(editor);
       if (blockIds.length === 0) {
-        const promptBlockId =
-          shortcut === "send" && currentPrompts.destination
-            ? findNfmPromptBlockAtCaret(
-                editor as unknown as Parameters<typeof findNfmPromptBlockAtCaret>[0],
-              )
-            : null;
+        const promptBlockId = currentPrompts.destination
+          ? findNfmPromptBlockAtCaret(
+              editor as unknown as Parameters<typeof findNfmPromptBlockAtCaret>[0],
+            )
+          : null;
         if (!promptBlockId) return;
         event.preventDefault();
         event.stopPropagation();
         void currentPrompts
           .send(promptBlockId)
-          .catch((error: unknown) => reportNfmChatSendFailure("send", error));
+          .catch((error: unknown) => reportNfmChatSendFailure(error));
         return;
       }
       const chat = currentRuntime.chat;
       if (!chat) return;
-
-      if (shortcut === "add-to-composer") {
-        const addToComposer = chat.addToComposer;
-        if (!addToComposer) return;
-        event.preventDefault();
-        event.stopPropagation();
-        void Promise.resolve(addToComposer(blockIds)).catch((error: unknown) =>
-          reportNfmChatSendFailure("add-to-composer", error),
-        );
-        return;
-      }
 
       event.preventDefault();
       event.stopPropagation();
@@ -110,7 +98,7 @@ export function NfmChatSendShortcutController() {
           { target: resolveNfmSendToThreadPreferredDestination(chat.contextualTarget) },
           blockIds,
         ),
-      ).catch((error: unknown) => reportNfmChatSendFailure("send", error));
+      ).catch((error: unknown) => reportNfmChatSendFailure(error));
     };
 
     document.addEventListener("keydown", handleKeyDown, true);
