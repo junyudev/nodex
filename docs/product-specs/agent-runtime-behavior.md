@@ -251,14 +251,27 @@ turn: a turn that is still running stays observed however long it has been quiet
 turn that already ended settles the reply with the Agent's own outcome, including the
 output Nodex missed. An Agent too busy to answer has not said how the reply ended, so the
 reply keeps running and Nodex asks again. Output still missing when the turn ends is asked for
-once more before the reply settles. Codex keeps no history of a side chat to read it back from,
-so there the reply settles without it. Only when the Agent says it has no such turn, or has
+once more before the reply settles. Only when the Agent says it has no such turn, or has
 neither sent anything about the reply nor answered for ten minutes, does Nodex report that it
 lost contact with the reply. It then recovers the reply like any other interruption, and stops
 the native turn of an Agent that never answered only if the reply is over, because that Agent
 may still be at work. A failure that originates in
 Nodex says what happened instead of a generic provider error, and keeps a short redacted
 diagnostic for Copy diagnostics.
+
+A reply includes everything its subagents do, and dozens of them can return at once. Output
+waits to be recorded for as long as recording takes, however many updates that is, and streamed
+text that is still waiting is recorded in one piece. Only output beyond 32 MB of waiting updates
+is let go and then recovered like any other output Nodex missed.
+
+Missed Codex output comes back for the reply and each of its subagents. Finished work is read
+from Codex's own history, with the times Codex gives it. What Codex keeps no record of comes
+from what it last told Nodex: subagents and how they stand, open questions and approvals, to-do
+lists, work still going on, and text cut short by Stop. A subagent whose history cannot be read
+yet does not cost the others theirs: Nodex keeps asking for it for ten minutes, also when the
+reply has ended meanwhile. Work comes back in the order it happened. Codex keeps no history of
+a side chat, so finished work Nodex missed there stays missing. Work that is already recorded
+is not recorded again.
 
 Every running reply is backed by an in-flight start, a live native turn, or a scheduled
 recovery. One observer owns the start and its subsequent provider events. A slow start

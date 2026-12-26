@@ -1,5 +1,6 @@
-import type { ProviderTurnId } from "@nodex/runtime-contracts";
-import type * as ProviderAdapter from "@nodex/provider-core/server/ProviderAdapter";
+import type { ProviderTurnId, RunAttemptId } from "@nodex/runtime-contracts";
+import * as ProviderAdapter from "@nodex/provider-core/server/ProviderAdapter";
+import * as BoundedQueue from "@nodex/runtime-shared/BoundedQueue";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -33,6 +34,15 @@ export function isTransientObservationFailure(error: unknown): boolean {
   }
   return false;
 }
+
+/** Whether an observer fell behind and lost output of an Agent that is still there. */
+export const isOutputOverflow = (cause: Cause.Cause<unknown>): boolean => {
+  const error = Cause.squash(cause);
+  return (
+    error instanceof ProviderAdapter.ProviderAdapterEventStreamError &&
+    error.cause instanceof BoundedQueue.BufferOverflow
+  );
+};
 
 /** Seventeen retries: 100 ms doubling to 5 s, about one minute in total. */
 export const retryObservation = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -81,21 +91,29 @@ export const askAboutAttempt = (
   >[0] & { readonly providerTurnId: ProviderTurnId | null },
 ): Effect.Effect<ProviderAdapter.ProviderAdapterV2TurnReconciliation | undefined> => {
   const { providerTurnId, ...attempt } = input;
-  return (
+  return answerInTime(
     session.reconcileTurnByAttempt?.(attempt) ??
-    (providerTurnId === null
-      ? undefined
-      : session.reconcileTurn?.({ ...attempt, providerTurnId })) ??
-    Effect.succeed(unknownTurn)
-  ).pipe(
+      (providerTurnId === null
+        ? undefined
+        : session.reconcileTurn?.({ ...attempt, providerTurnId })) ??
+      Effect.succeed(unknownTurn),
+    attempt.attemptId,
+  );
+};
+
+/** What the Agent answers, or undefined when it fails to in time. */
+export const answerInTime = <A, E>(
+  answer: Effect.Effect<A, E>,
+  attemptId: RunAttemptId,
+): Effect.Effect<A | undefined> =>
+  answer.pipe(
     Effect.timeout(ANSWER_TIMEOUT),
     Effect.catchCause((cause) =>
       Cause.hasInterruptsOnly(cause)
         ? Effect.interrupt
         : Effect.logWarning("The Agent did not say what became of a reply", {
-            attemptId: attempt.attemptId,
+            attemptId,
             cause,
           }).pipe(Effect.as(undefined)),
     ),
   );
-};

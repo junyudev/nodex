@@ -49,6 +49,7 @@ import type { PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@nodex/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@nodex/provider-core/server/ProviderAdapter";
+import * as BoundedQueue from "@nodex/runtime-shared/BoundedQueue";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
@@ -3329,6 +3330,75 @@ it.effect.each([true, false])(
       // The Agent may still be at work, so its turn is stopped, but only once the reply is over.
       assert.deepEqual(stopped, answers ? [] : [["run:failed", "pull-requests-refreshed"]]);
     }),
+);
+
+it.effect("brings back the work of subagents that outlive the reply when it is missed", () =>
+  Effect.gen(function* () {
+    const key = "missed-after-settling";
+    const ids = backgroundScenarioIds(key);
+    let subscribed = 0;
+    let reads = 0;
+    const listening = yield* Deferred.make<void>();
+    const recorded: string[] = [];
+    const result = yield* captureRootRunTermination({
+      key,
+      shouldFinalizeRun: () => Effect.succeed(true),
+      events: () =>
+        Stream.unwrap(
+          Effect.sync(() =>
+            ++subscribed === 1
+              ? Stream.concat(
+                  Stream.fromIterable([
+                    childThreadCreatedEvent(ids),
+                    subagentEvent(ids, "running"),
+                    rootTerminalEvent(ids, "completed"),
+                  ]),
+                  Stream.fail(
+                    new ProviderAdapter.ProviderAdapterEventStreamError({
+                      driver,
+                      providerSessionId: ProviderSessionId.make(`session:${key}`),
+                      cause: new BoundedQueue.BufferOverflow({
+                        label: "Subagent output",
+                        maxItems: 1,
+                        maxBytes: 1,
+                      }),
+                    }),
+                  ),
+                )
+              : Stream.fromEffectDrain(Deferred.succeed(listening, undefined)).pipe(
+                  Stream.concat(Stream.never),
+                ),
+          ),
+        ),
+      reconcileTurn: (ids) => () =>
+        Effect.succeed({
+          status: "completed" as const,
+          events: [subagentEvent(ids, "completed"), rootTerminalEvent(ids, "completed")],
+          subagentOutput: [
+            Effect.suspend(() =>
+              ++reads === 1
+                ? Effect.fail(
+                    new ProviderAdapter.ProviderAdapterProtocolError({
+                      driver,
+                      detail: "Too busy",
+                    }),
+                  )
+                : Effect.succeed({ events: [childBackgroundTurnItemEvent(ids, "completed", 1)] }),
+            ),
+          ],
+        }),
+      ingestNormalized: ({ event }) =>
+        Effect.sync(() => {
+          if (event.type === "turn_item.updated") recorded.push(event.turnItem.id);
+          return [];
+        }),
+      afterStart: () =>
+        Deferred.await(listening).pipe(Effect.andThen(TestClock.adjust("1 minute"))),
+    });
+    assert.equal(reads, 2, "A subagent that gave no answer is asked again");
+    assert.deepEqual(recorded, [ids.childItemId]);
+    assert.deepEqual(result.observed, ["run:waiting", "pull-requests-refreshed"]);
+  }),
 );
 
 it.effect("keeps a reply whose Agent sends output while Nodex waits for its answer", () =>

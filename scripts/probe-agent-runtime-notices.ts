@@ -32,6 +32,10 @@ import {
  * Recovery sends an empty `input` alone, which continues an idle thread and is refused while a
  * turn runs. The adapter therefore looks the turn up first, and reads its items by position.
  * Codex lists no turns of a thread it holds in memory only, so there the thread's status decides.
+ *
+ * An observer that missed output takes finished work from Codex's list and unfinished work from
+ * the adapter. Listed items therefore carry their own times, and text a turn never finished is
+ * not listed as finished, neither while the turn runs nor after it was stopped.
  */
 
 const scriptDirectory = path.dirname(fileURLToPath(import.meta.url));
@@ -45,6 +49,8 @@ const joinNotice = "NODEX_NOTICE_JOIN the wait for checks ended: checks passed."
 const joinCallId = "call_notice_join_sleep";
 const recoverPrompt = "NODEX_RECOVER_PROMPT run the slow command";
 const recoverCallId = "call_recover_sleep";
+const unfinishedPrompt = "NODEX_UNFINISHED_PROMPT write a long answer";
+const unfinishedText = "Half of the ans";
 const goalObjective = "NODEX_NOTICE_GOAL_OBJECTIVE keep polishing the docs";
 const goalPrompt = "NODEX_NOTICE_GOAL_PROMPT start on the goal";
 const goalNotice = "NODEX_NOTICE_GOAL someone commented on the followed pull request.";
@@ -259,6 +265,21 @@ const respondToModel = (
   };
   timeline.modelRequests.push(record);
   const id = `resp-notice-${callIndex}`;
+  // The answer stops halfway, so the turn runs with an unfinished message until it is stopped.
+  if (request.hasInputText(unfinishedPrompt)) {
+    const messageId = `${id}-message`;
+    return responses.stream(
+      [
+        responses.created(id),
+        {
+          type: "response.output_item.added",
+          item: { type: "message", role: "assistant", id: messageId, content: [] },
+        },
+        { type: "response.output_text.delta", item_id: messageId, delta: unfinishedText },
+      ],
+      { keepOpen: true },
+    );
+  }
   const slowCallId =
     scenario === "join" ? joinCallId : scenario === "recover" ? recoverCallId : null;
   if (slowCallId !== null && !request.hasFunctionCallOutput(slowCallId)) {
@@ -330,6 +351,7 @@ export type AgentRuntimeNoticeConformanceReport = {
     readonly rejectsUserInputWithToolOutput: "pass";
     readonly recoversTurnByPosition: "pass";
     readonly reportsInMemoryThreadStatus: "pass";
+    readonly listsFinishedWorkWithItsTimes: "pass";
   };
   readonly observations: JsonRecord;
 };
@@ -418,6 +440,7 @@ async function probeNoticesPromise(
         rejectsUserInputWithToolOutput: "pass",
         recoversTurnByPosition: "pass",
         reportsInMemoryThreadStatus: "pass",
+        listsFinishedWorkWithItsTimes: "pass",
       },
       observations,
     };
@@ -944,6 +967,57 @@ async function runScenarios(
       { running, ended },
     );
     observations.inMemory = { threadId, turnId, running, ended };
+  }
+
+  // (f) A turn stopped halfway through its answer lists what it finished, with its times, and
+  // never the half-written answer.
+  {
+    const threadId = await startThread();
+    const listItems = async () => {
+      const page = await client.request("thread/turns/list", {
+        threadId,
+        limit: 1,
+        itemsView: "full",
+        sortDirection: "desc",
+      });
+      const turn = isRecord(page) && Array.isArray(page.data) ? page.data[0] : undefined;
+      const items = isRecord(turn) && Array.isArray(turn.items) ? turn.items : [];
+      return items.filter(isRecord).map(({ type, text, startedAtMs, completedAtMs }) => ({
+        type,
+        text,
+        startedAtMs,
+        completedAtMs,
+      }));
+    };
+    const sent = timeline.mark("rpc:turn/start(user):sent", { threadId });
+    const turnId = readTurnId(
+      await client.request("turn/start", {
+        threadId,
+        input: [{ type: "text", text: unfinishedPrompt, text_elements: [] }],
+      }),
+      "unfinished prompt",
+    );
+    await timeline.waitFor(
+      "half of the answer",
+      (entry) => entry.event === "item/agentMessage/delta" && entry.turnId === turnId,
+      sent.seq,
+    );
+    const running = await listItems();
+    await client.request("turn/interrupt", { threadId, turnId });
+    await turnCompleted(threadId, turnId, sent.seq);
+    const stopped = await listItems();
+    for (const items of [running, stopped]) {
+      const finished = items.filter((item) => typeof item.completedAtMs === "number");
+      expectConformance(
+        finished.some((item) => item.type === "userMessage") &&
+          finished.every(
+            (item) => typeof item.startedAtMs === "number" && item.type !== "agentMessage",
+          ),
+        "A turn must list finished work with its times and no half-written answer as finished",
+        { running, stopped },
+      );
+    }
+    observations.unfinished = { threadId, turnId, running, stopped };
   }
 }
 

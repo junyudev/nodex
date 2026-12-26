@@ -43,7 +43,13 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as PubSub from "effect/PubSub";
-import { askAboutAttempt, retryObservation, UNREACHABLE_AGENT_MS } from "./ProviderObservation.ts";
+import {
+  answerInTime,
+  askAboutAttempt,
+  isOutputOverflow,
+  retryObservation,
+  UNREACHABLE_AGENT_MS,
+} from "./ProviderObservation.ts";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -1842,6 +1848,11 @@ export const layer: Layer.Layer<
           let observationLoss:
             | { readonly cause: unknown; readonly sinceTurnId: ProviderTurnId | null }
             | undefined;
+          /** Subagents whose work the Agent has not handed over yet, after output was missed. */
+          let unread: NonNullable<
+            ProviderAdapter.ProviderAdapterV2TurnReconciliation["subagentOutput"]
+          > = [];
+          let unreadSince = lastHeardAt;
           let heldDelivery = false;
           const deliverHeldParagraphs = ingestion.withPermits(1)(
             Effect.gen(function* () {
@@ -1996,6 +2007,51 @@ export const layer: Layer.Layer<
               Effect.andThen(Ref.set(rootTerminalSeen, true)),
               Effect.andThen(finalizeRootRun(terminal, false, true)),
             );
+          const takeIn = Effect.fnUntraced(function* (
+            events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>,
+          ) {
+            const known = (yield* Ref.get(eventRouting)).ownedThreadIds;
+            for (const event of events) {
+              // A known chat may have a name of its own by now.
+              if (event.type === "app_thread.created" && known.has(event.appThread.id)) continue;
+              yield* processEvent(event);
+            }
+          });
+          /** Takes in the work of the unread subagents and leaves those that gave no answer. */
+          const readSubagents = Effect.gen(function* () {
+            const unanswered: Array<(typeof unread)[number]> = [];
+            yield* Stream.fromIterable(unread).pipe(
+              Stream.mapEffect(
+                (read) =>
+                  Effect.map(answerInTime(read, input.attempt.id), (output) => ({ read, output })),
+                { concurrency: 4 },
+              ),
+              Stream.runForEach(({ read, output }) =>
+                Effect.gen(function* () {
+                  if (output === undefined || output.outputUnavailable === true)
+                    unanswered.push(read);
+                  if (output === undefined) return;
+                  lastHeardAt = yield* streamingTime;
+                  yield* takeIn(output.events);
+                }),
+              ),
+            );
+            const lostTouch = (yield* streamingTime) - unreadSince >= UNREACHABLE_AGENT_MS;
+            if (lostTouch && unanswered.length > 0)
+              yield* Effect.logWarning("Some work of subagents could not be read back", {
+                runId: input.run.id,
+                subagents: unanswered.length,
+              });
+            unread = lostTouch ? [] : unanswered;
+          });
+          /** Whether nothing more is to come of the reply or of work it left running. */
+          const isOver = Effect.gen(function* () {
+            return (
+              (yield* Ref.get(rootRunFinalized)) &&
+              unread.length === 0 &&
+              (yield* shouldStopProviderEventIngestion)
+            );
+          });
           /** Asks the Agent about this reply and takes in what it answers. */
           const askAgent = Effect.gen(function* () {
             const answer = yield* askAboutAttempt(input.session, {
@@ -2008,8 +2064,17 @@ export const layer: Layer.Layer<
             });
             if (answer === undefined) return undefined;
             lastHeardAt = yield* streamingTime;
-            for (const event of answer.events) yield* processEvent(event);
+            const terminal = answer.events.find((event) => event.type === "turn.terminal");
+            yield* takeIn(answer.events.filter((event) => event !== terminal));
             if (answer.outputUnavailable !== true) observationLoss = undefined;
+            if (answer.subagentOutput !== undefined) {
+              unread = answer.subagentOutput;
+              unreadSince = lastHeardAt;
+              yield* readSubagents;
+            }
+            // The end settles the reply, so it comes after everything the reply did.
+            if (terminal !== undefined && !(yield* Ref.get(rootRunFinalized)))
+              yield* processEvent(terminal);
             return answer;
           });
           /** The end settles the reply, so output still missing is asked for before it. */
@@ -2023,6 +2088,13 @@ export const layer: Layer.Layer<
             });
           /** Settles or keeps this reply by what its Agent says of it, never by what Nodex missed. */
           const reconcileObservation = Effect.gen(function* () {
+            if (yield* Ref.get(rootRunFinalized)) {
+              // Work a settled reply left running can still have output that was missed.
+              const answer = yield* askAgent;
+              const unreachable = (yield* streamingTime) - lastHeardAt >= UNREACHABLE_AGENT_MS;
+              if (answer !== undefined || unreachable) observationLoss = undefined;
+              return;
+            }
             const knownTerminal = yield* Ref.get(terminalEvent);
             if (knownTerminal !== null) {
               yield* finalizeRootRun(knownTerminal, knownTerminal.status === "failed", true);
@@ -2112,8 +2184,9 @@ export const layer: Layer.Layer<
             if (reconciled === undefined && !recoveryScheduled) yield* stopNativeTurn;
           });
           const checkObservation = Effect.gen(function* () {
-            if (yield* Ref.get(rootRunFinalized)) return;
             if (observationLoss === undefined) {
+              if (unread.length > 0) yield* readSubagents;
+              if (yield* Ref.get(rootRunFinalized)) return;
               if (
                 boundProviderTurnId !== null &&
                 input.session.reconcileTurnByAttempt === undefined
@@ -2132,8 +2205,7 @@ export const layer: Layer.Layer<
             while (true) {
               yield* Effect.sleep("30 seconds");
               yield* observation.withPermit(checkObservation);
-              if (!(yield* Ref.get(rootRunFinalized)) || !(yield* shouldStopProviderEventIngestion))
-                continue;
+              if (!(yield* isOver)) continue;
               // Ending the race stops the stream between events, never inside one.
               yield* observation.take(1);
               return;
@@ -2144,10 +2216,7 @@ export const layer: Layer.Layer<
               let reconcile = reconcileFirst || input.observeOnly === true;
               let cause: unknown =
                 "The provider event stream ended before the root turn completed.";
-              while (
-                !(yield* Ref.get(rootRunFinalized)) ||
-                !(yield* shouldStopProviderEventIngestion)
-              ) {
+              while (!(yield* isOver)) {
                 if (reconcile) {
                   observationLoss = {
                     cause,
@@ -2158,7 +2227,7 @@ export const layer: Layer.Layer<
                   };
                   yield* PubSub.publish(livenessSignals, undefined);
                   yield* reconcileObservation;
-                  if (yield* Ref.get(rootRunFinalized)) return;
+                  if (yield* isOver) return;
                 }
                 const result = yield* eventSubscription.events.pipe(
                   // An event counts as heard on arrival, even while a check holds it back.
@@ -2168,14 +2237,24 @@ export const layer: Layer.Layer<
                     }),
                   ),
                   Stream.tap((event) => observation.withPermit(receiveEvent(event))),
-                  Stream.takeUntilEffect(() => shouldStopProviderEventIngestion),
+                  Stream.takeUntilEffect(() =>
+                    Effect.map(
+                      shouldStopProviderEventIngestion,
+                      (stop) => stop && unread.length === 0,
+                    ),
+                  ),
                   Stream.runDrain,
                   Effect.raceFirst(watchObservation),
                   Effect.exit,
                 );
                 if (Exit.isFailure(result) && Cause.hasInterruptsOnly(result.cause))
                   return yield* Effect.failCause(result.cause);
-                if (yield* Ref.get(rootRunFinalized)) return;
+                // Once the reply is settled, only an overflow leaves an Agent to hear more from.
+                if (
+                  (yield* Ref.get(rootRunFinalized)) &&
+                  !(Exit.isFailure(result) && isOutputOverflow(result.cause))
+                )
+                  return;
                 yield* Deferred.await(startSettled);
                 if (Exit.isFailure(result)) cause = result.cause;
                 yield* Effect.logWarning("Recovering provider turn observation", {
