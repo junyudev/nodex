@@ -656,6 +656,8 @@ chat with no eligible source without leaving an empty destination behind.
 Claude forks and native subagent history lookups use the selected Agent instance's
 history directory. Restored Profile history takes precedence when present, and
 standalone history operations never change the process-wide account environment.
+A Claude fork takes its images and documents from the source file straight to the new one, never
+through memory, so forking a chat full of screenshots does not hold up the others.
 
 Slash command catalogs contain only actions with working handlers or choices.
 Fork, Merge back, Clear context, Side, Compact, Project and other shared Nodex

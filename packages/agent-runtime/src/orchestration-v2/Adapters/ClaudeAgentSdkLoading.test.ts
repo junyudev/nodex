@@ -41,7 +41,7 @@ it.effect(
       });
       assert.equal(forked.sessionId, "forked-native-session");
       assert.equal(sdk.loads, 1);
-      assert.deepEqual(sdk.forkSession.mock.calls, [["native-session", {}]]);
+      assert.equal(sdk.forkSession.mock.calls.length, 1);
       const launch = yield* runner.subagentLaunchToolUseId({
         ...binding,
         sessionId: "native-session",

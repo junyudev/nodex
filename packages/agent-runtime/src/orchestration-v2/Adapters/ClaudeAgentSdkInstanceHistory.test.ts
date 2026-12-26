@@ -1,6 +1,6 @@
 /* @effect-diagnostics asyncFunction:off -- Fixtures exercise the native SDK's Promise-based session storage. */
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -129,6 +129,27 @@ it.live("forks the same native Session concurrently in each configured instance"
       }
     });
     expect(accountEnvironment()).toEqual(beforeEnvironment);
+  }).pipe(Effect.provide(runnerLayer)),
+);
+
+it.live("keeps a fork in the person's own Claude home beside its source", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture();
+    const runner = yield* ClaudeAgentSdkQueryRunner;
+    // Their history may live elsewhere, in folders Claude Code named.
+    const personal = path.join(path.dirname(f.cwd), "personal");
+    const history = path.join(f.homes[0]!, "projects");
+    yield* Effect.promise(async () => {
+      await mkdir(path.join(personal, ".claude"), { recursive: true });
+      await symlink(history, path.join(personal, ".claude", "projects"), "dir");
+    });
+    const fork = yield* runner
+      .forkSession({ ...f.identity, options: { dir: f.cwd } })
+      .pipe(Effect.provideService(HostProcess.HomeDirectory, personal));
+    expect(yield* Effect.promise(() => readdir(history))).toEqual(["source-workspace"]);
+    expect(yield* Effect.promise(() => f.readMessages(f.homes[0]!, fork.sessionId))).toEqual(
+      yield* Effect.promise(() => f.readMessages(f.homes[0]!, f.sessionId)),
+    );
   }).pipe(Effect.provide(runnerLayer)),
 );
 

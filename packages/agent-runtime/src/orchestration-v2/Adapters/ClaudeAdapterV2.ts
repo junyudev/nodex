@@ -819,6 +819,23 @@ export const layerQueryRunner: Layer.Layer<
     const sessionStores = createClaudeSessionStores();
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
+    /** The Claude home that holds a chat's history: its instance's, or the person's own. */
+    const claudeHome = Effect.fnUntraced(function* (
+      input: { readonly configDirectory?: string },
+      cwd: string | null,
+    ) {
+      const configured = path.resolve(
+        cwd ?? ".",
+        input.configDirectory?.trim() || path.join(yield* HostProcess.HomeDirectory, ".claude"),
+      );
+      return yield* fileSystem
+        .realPath(configured)
+        .pipe(
+          Effect.catch((cause) =>
+            cause.reason._tag === "NotFound" ? Effect.succeed(configured) : Effect.fail(cause),
+          ),
+        );
+    });
     const standaloneHistoryPath = Effect.fnUntraced(function* (
       input: { readonly configDirectory?: string },
       cwd: string | null,
@@ -1188,19 +1205,18 @@ export const layerQueryRunner: Layer.Layer<
         });
         // Standalone SDK operations do not inherit query({ env }). Bind their
         // storage explicitly so concurrent Claude instances never share history.
-        const historyPath = yield* standaloneHistoryPath(input, input.options.dir ?? null).pipe(
+        const home = yield* claudeHome(input, input.options.dir ?? null).pipe(
           Effect.mapError((cause) => queryRunnerError(cause, "forkSession")),
         );
         const result = yield* Effect.tryPromise({
-          try: async () =>
-            (await loadClaudeAgentSdk()).forkSession(input.sessionId, {
-              ...input.options,
-              ...(historyPath === undefined
-                ? {}
-                : {
-                    sessionStore: sessionStores(historyPath),
-                  }),
-            }),
+          try: async () => {
+            const sdk = await loadClaudeAgentSdk();
+            return sessionStores(home).fork(
+              (sessionStore) =>
+                sdk.forkSession(input.sessionId, { ...input.options, sessionStore }),
+              { personal: input.configDirectory === undefined },
+            );
+          },
           catch: (cause) => queryRunnerError(cause, "forkSession"),
         });
         yield* logProtocolEvent({
@@ -1216,21 +1232,14 @@ export const layerQueryRunner: Layer.Layer<
       deleteSession: Effect.fn("ClaudeAgentSdkQueryRunner.deleteSession")(function* (
         input: ClaudeAgentSdkSessionDeleteInput,
       ) {
-        const configuredHome = path.resolve(
-          input.options.dir ?? ".",
-          input.configDirectory?.trim() || path.join(yield* HostProcess.HomeDirectory, ".claude"),
-        );
-        const nativeHistoryPath = yield* fileSystem.realPath(configuredHome).pipe(
-          Effect.catch((cause) =>
-            cause.reason._tag === "NotFound" ? Effect.succeed(configuredHome) : Effect.fail(cause),
-          ),
+        const home = yield* claudeHome(input, input.options.dir ?? null).pipe(
           Effect.mapError((cause) => queryRunnerError(cause, "deleteSession")),
         );
         yield* Effect.tryPromise({
           try: async () =>
             (await loadClaudeAgentSdk()).deleteSession(input.sessionId, {
               ...input.options,
-              sessionStore: sessionStores(nativeHistoryPath),
+              sessionStore: sessionStores(home),
             }),
           catch: (cause) => queryRunnerError(cause, "deleteSession"),
         });

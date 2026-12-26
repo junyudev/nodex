@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import { openClaudeTranscriptCopy, type ClaudeTranscriptCopy } from "./ClaudeTranscriptCopy.ts";
 
 const MAX_SESSION_BYTES = 128 * 1024 * 1024;
 const MAX_RECORDS = 250_000;
@@ -36,7 +37,7 @@ async function syncDirectory(directory: string) {
 async function directory(
   root: string,
   parts: readonly string[],
-  create = false,
+  { create = false, personal = false } = {},
 ): Promise<string | null> {
   let selected = root;
   for (const part of ["", ...parts]) {
@@ -57,7 +58,7 @@ async function directory(
         });
       if (created) await syncDirectory(path.dirname(selected));
     }
-    const stat = await fs.lstat(selected).catch((cause: unknown) => {
+    const stat = await (personal ? fs.stat : fs.lstat)(selected).catch((cause: unknown) => {
       if (absent(cause)) return null;
       throw cause;
     });
@@ -114,6 +115,17 @@ interface OwnedClaudeSessionStore extends SessionStore {
   readonly loadRoot: (
     key: Omit<SessionKey, "subpath">,
   ) => Promise<{ readonly file: string; readonly entries: SessionStoreEntry[] } | null>;
+  /** Gives one SDK fork a store that leaves images and documents on disk. */
+  readonly fork: <A>(
+    run: (store: SessionStore) => Promise<A>,
+    options?: {
+      /**
+       * The home is the person's own, not one Nodex manages. Its history may be linked from
+       * elsewhere, and Claude Code named its project folders, so a fork stays beside its source.
+       */
+      readonly personal?: boolean;
+    },
+  ) => Promise<A>;
 }
 
 export function createClaudeSessionStores() {
@@ -130,12 +142,12 @@ export function createClaudeSessionStores() {
     if (cached !== undefined) return cached;
     if (stores.size >= 256)
       throw new Error("Claude history configuration exceeds its instance boundary.");
-    const locate = async (key: SessionKey, create = false) => {
+    const locate = async (key: SessionKey, { create = false, personal = false } = {}) => {
       const tail = suffix(key);
-      const project = await directory(home, ["projects", key.projectKey], create);
+      const project = await directory(home, ["projects", key.projectKey], { create, personal });
       const direct = project === null ? null : path.join(project, ...tail);
       if (create) {
-        await directory(home, ["projects", key.projectKey, ...tail.slice(0, -1)], true);
+        await directory(home, ["projects", key.projectKey, ...tail.slice(0, -1)], { create });
         return direct;
       }
       if (
@@ -148,11 +160,11 @@ export function createClaudeSessionStores() {
           },
         ))
       ) {
-        await directory(home, ["projects", key.projectKey, ...tail.slice(0, -1)]);
+        await directory(home, ["projects", key.projectKey, ...tail.slice(0, -1)], { personal });
         return direct;
       }
       // A managed workspace can move between Profiles. UUID identity selects one captured project.
-      const projects = await directory(home, ["projects"]);
+      const projects = await directory(home, ["projects"], { personal });
       if (projects === null) return null;
       let selected: string | null = null;
       let count = 0;
@@ -161,8 +173,11 @@ export function createClaudeSessionStores() {
         if (++count > MAX_PROJECTS)
           throw new Error("Claude project lookup exceeds its metadata boundary.");
         if (!entry.isDirectory()) continue;
+        if (personal && !segment.test(entry.name)) continue;
         validateSegment(entry.name);
-        const folder = await directory(home, ["projects", entry.name, ...tail.slice(0, -1)]);
+        const folder = await directory(home, ["projects", entry.name, ...tail.slice(0, -1)], {
+          personal,
+        });
         if (folder === null) continue;
         const candidate = path.join(folder, tail.at(-1)!);
         const exists = await fs.lstat(candidate).then(
@@ -190,6 +205,34 @@ export function createClaudeSessionStores() {
       });
     };
     const store: OwnedClaudeSessionStore = {
+      fork: async (run, options) => {
+        const personal = options?.personal ?? false;
+        let source: { readonly file: string; readonly copy: ClaudeTranscriptCopy } | undefined;
+        try {
+          return await run({
+            load: async (key) => {
+              const file = await locate(key, { personal });
+              if (file === null) return null;
+              const copy = await openClaudeTranscriptCopy(file, { followLinks: personal });
+              source = { file, copy };
+              return copy.load();
+            },
+            append: (key, entries) =>
+              inSessionLane(key, async () => {
+                if (source === undefined) throw new Error("Claude fork has no source transcript.");
+                const file = personal
+                  ? path.join(path.dirname(source.file), ...suffix(key))
+                  : await locate(key, { create: true });
+                if (file === null)
+                  throw new Error("Claude history could not create its project directory.");
+                await source.copy.write(file, entries);
+                await syncDirectory(await fs.realpath(path.dirname(file)));
+              }),
+          });
+        } finally {
+          await source?.copy.close();
+        }
+      },
       loadRoot: async (key) => {
         const file = await locate({ projectKey: key.projectKey, sessionId: key.sessionId });
         if (file === null) return null;
@@ -284,7 +327,7 @@ export function createClaudeSessionStores() {
         inSessionLane(key, async () => {
           if (retiredSessions.has(JSON.stringify([home, key.sessionId])))
             throw new Error("Claude temporary session has been discarded.");
-          const file = (await locate(key)) ?? (await locate(key, true));
+          const file = (await locate(key)) ?? (await locate(key, { create: true }));
           if (file === null)
             throw new Error("Claude history could not create its project directory.");
           const stat = await fs.lstat(file).catch((cause: unknown) => {
