@@ -181,7 +181,7 @@ describe("SettingsRouteShell backups", () => {
             questionsEnabled: true,
           };
         case "settings:app-updates:get":
-          return { automaticChecksEnabled: true };
+          return { automaticChecksEnabled: true, installWhenIdle: false, channel: "stable" };
         case "settings:window-restore:get":
           return { policy: "all" };
         case "settings:diagnostics:get":

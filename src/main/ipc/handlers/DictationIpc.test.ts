@@ -210,6 +210,7 @@ describe("DictationIpc", () => {
         createDownloadView: () => {
           throw new Error("unused");
         },
+        systemIdleMillis: Effect.die("unused"),
         onPowerEvent: () => Effect.void,
       });
       const windows = WindowRuntime.of({

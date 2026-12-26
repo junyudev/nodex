@@ -39,6 +39,8 @@ export class ElectronDesktop extends Context.Service<
     readonly showMessage: (options: MessageBoxOptions) => Effect.Effect<MessageBoxReturnValue>;
     readonly showNotification: (input: ElectronNotificationInput) => Effect.Effect<boolean>;
     readonly createDownloadView: (session: Session) => WebContentsView;
+    /** Time since anyone last touched this computer's keyboard or pointer. */
+    readonly systemIdleMillis: Effect.Effect<number>;
     readonly onPowerEvent: (
       event: "lock-screen" | "resume" | "suspend" | "unlock-screen",
       handler: Effect.Effect<void>,
@@ -81,6 +83,7 @@ export const live: Layer.Layer<
         new WebContentsView({
           webPreferences: { session, sandbox: true, nodeIntegration: false },
         }),
+      systemIdleMillis: Effect.sync(() => powerMonitor.getSystemIdleTime() * 1_000),
       onPowerEvent: (event, handler) => {
         const listener = () => {
           callbacks.fork(handler);

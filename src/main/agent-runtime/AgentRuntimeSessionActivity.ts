@@ -52,6 +52,17 @@ export class AgentRuntimeSessionActivity extends Context.Service<
   AgentRuntimeSessionActivityShape
 >()("nodex/main/agent-runtime/AgentRuntimeSessionActivity") {}
 
+/**
+ * Whether closing Nodex now would interrupt an Agent: a reply, a question it waits on, or work it
+ * left running. An incomplete snapshot cannot rule that out.
+ */
+export const agentsAtWork = (snapshot: AgentRuntimeSessionActivitySnapshot): boolean =>
+  !snapshot.complete ||
+  snapshot.items.some(
+    (item) =>
+      item.activeRunId !== null || item.pendingRequestCount > 0 || item.backgroundTasks.length > 0,
+  );
+
 /** A Main graph without an execution owner reports no live work. */
 export const inactive: AgentRuntimeSessionActivityShape = {
   read: Effect.succeed({ sequence: 0, items: [], complete: true }),

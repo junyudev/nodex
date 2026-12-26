@@ -16,6 +16,7 @@ export class AppUpdateIpcError extends Schema.TaggedError<AppUpdateIpcError>()(
 const UpdateAppSettings = z
   .object({
     automaticChecksEnabled: z.boolean().optional(),
+    installWhenIdle: z.boolean().optional(),
     channel: z.enum(["stable", "nightly"]).optional(),
   })
   .strict()

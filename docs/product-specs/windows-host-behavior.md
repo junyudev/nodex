@@ -227,5 +227,7 @@ Restart to update finishes graceful Desktop and Core shutdown before handing
 the verified installer to silent per-user NSIS maintenance and relaunch. A ready
 update at ordinary quit installs without relaunch. OS session end never installs
 an update. The selected Profile and installer-owned protocol registration survive;
-the installer relaunches one installed Desktop. See the
+the installer relaunches one installed Desktop. Because Nodex returns, Restart to
+update does not ask about scheduled Automations; it still asks before ending a
+chat at work. See the
 [Windows packaging runbook](../release-windows.md#packaged-update-configuration).

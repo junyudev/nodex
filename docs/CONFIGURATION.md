@@ -483,7 +483,8 @@ The `[server]` table currently owns these product setting families:
 - `writing_model` for the selected Agent instance and model used to write chat titles, commit messages and pull request descriptions, controlled by Settings → General;
 - automatic backup enablement, interval, count retention, and automatic-snapshot byte budget;
 - deleted-content history retention compatibility setting;
-- automatic app-update checks;
+- automatic app-update checks, and `app_updates_install_when_idle` for whether Nodex restarts to
+  install a downloaded update while the computer is idle (default false);
 - crash reports and optional renderer Session Replay;
 - usage analytics.
 

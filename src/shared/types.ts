@@ -1976,11 +1976,14 @@ export type AppUpdateChannel = "stable" | "nightly";
 
 export interface AppUpdateSettings {
   automaticChecksEnabled: boolean;
+  /** Restart to install a downloaded update once nobody uses the computer and nothing runs. */
+  installWhenIdle: boolean;
   channel: AppUpdateChannel;
 }
 
 export interface UpdateAppUpdateSettingsInput {
   automaticChecksEnabled?: boolean;
+  installWhenIdle?: boolean;
   channel?: AppUpdateChannel;
 }
 

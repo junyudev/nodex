@@ -26,7 +26,7 @@ vi.mock("./app-update-settings-control-deps", () => {
 
     switch (channel) {
       case "settings:app-updates:get":
-        return { automaticChecksEnabled: true, channel: "stable" };
+        return { automaticChecksEnabled: true, installWhenIdle: false, channel: "stable" };
       case "app:update:status":
         return {
           status: "idle",
@@ -46,9 +46,10 @@ vi.mock("./app-update-settings-control-deps", () => {
         };
       case "settings:app-updates:update":
         return {
-          automaticChecksEnabled:
-            (args[1] as { automaticChecksEnabled?: boolean }).automaticChecksEnabled ?? true,
-          channel: (args[1] as { channel?: "stable" | "nightly" }).channel ?? "stable",
+          automaticChecksEnabled: true,
+          installWhenIdle: false,
+          channel: "stable",
+          ...(args[1] as Partial<import("../../lib/types").AppUpdateSettings>),
         };
       case "app:update:check":
         return {
@@ -97,7 +98,7 @@ test.each(["invalid", "cancelled"])(
     mockState.responseOverrides.set("settings:app-updates:update", () => action.promise);
     const { AppUpdateSettingRows } = await import("./app-update-settings-control");
     const view = render(<AppUpdateSettingRows open />);
-    const toggle = await view.findByRole("switch");
+    const toggle = await view.findByRole("switch", { name: "Check for updates automatically" });
     await waitFor(() => expect(toggle).toHaveProperty("disabled", false));
 
     await act(async () => {
@@ -214,18 +215,18 @@ describe("AppUpdateSettingRows", () => {
     );
     expect(mockState.invokeCalls.some((entry) => entry[0] === "app:update:status")).toBe(true);
 
-    await act(async () => {
-      fireEvent.click(view.getByRole("switch"));
-      await Promise.resolve();
-    });
-    await settleAsyncRender();
+    for (const name of ["Check for updates automatically", "Install updates while you're away"]) {
+      await act(async () => {
+        fireEvent.click(view.getByRole("switch", { name }));
+        await Promise.resolve();
+      });
+      await settleAsyncRender();
+    }
     expect(
-      mockState.invokeCalls.some(
-        (entry) =>
-          entry[0] === "settings:app-updates:update" &&
-          JSON.stringify(entry[1]) === JSON.stringify({ automaticChecksEnabled: false }),
-      ),
-    ).toBe(true);
+      mockState.invokeCalls
+        .filter((entry) => entry[0] === "settings:app-updates:update")
+        .map((entry) => entry[1]),
+    ).toEqual([{ automaticChecksEnabled: false }, { installWhenIdle: true }]);
 
     await act(async () => {
       fireEvent.click(view.getByText("Check now"));

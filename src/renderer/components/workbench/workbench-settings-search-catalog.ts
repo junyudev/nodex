@@ -546,6 +546,15 @@ export const settingsMessages = defineMessages({
     id: "settings.appUpdates.lookForUpdatesInTheBackground",
     defaultMessage: "Look for updates in the background and download them when they're ready.",
   },
+  appUpdatesInstallWhenIdle: {
+    id: "settings.appUpdates.installWhenIdle",
+    defaultMessage: "Install updates while you're away",
+  },
+  appUpdatesInstallWhenIdleDescription: {
+    id: "settings.appUpdates.installWhenIdleDescription",
+    defaultMessage:
+      "When this computer is idle for an hour and nothing is running, restart to finish the update.",
+  },
   appUpdatesUpdateChannel: {
     id: "settings.appUpdates.updateChannel",
     defaultMessage: "Update channel",
@@ -1900,6 +1909,11 @@ export const SETTINGS_SEARCH_PANELS = {
             settingsMessages.appUpdatesCheckAutomatically,
             settingsMessages.appUpdatesLookForUpdatesInTheBackground,
             ["automatic updates", "check updates"],
+          ),
+          entry(
+            settingsMessages.appUpdatesInstallWhenIdle,
+            settingsMessages.appUpdatesInstallWhenIdleDescription,
+            ["automatic updates", "install updates", "restart", "idle"],
           ),
           entry(
             settingsMessages.appUpdatesUpdateChannel,

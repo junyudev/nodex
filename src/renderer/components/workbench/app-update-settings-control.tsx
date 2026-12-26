@@ -22,6 +22,7 @@ function isAppUpdateSettings(value: unknown): value is AppUpdateSettings {
     typeof value === "object" &&
     value !== null &&
     typeof (value as AppUpdateSettings).automaticChecksEnabled === "boolean" &&
+    typeof (value as AppUpdateSettings).installWhenIdle === "boolean" &&
     ((value as AppUpdateSettings).channel === "stable" ||
       (value as AppUpdateSettings).channel === "nightly")
   );
@@ -179,22 +180,26 @@ async function restartForAppUpdate(): Promise<void> {
     );
 }
 
+type AppUpdatePreferenceChange = Partial<
+  Pick<AppUpdateSettings, "automaticChecksEnabled" | "installWhenIdle">
+>;
+
 export function AppUpdateSettingsControlView({
   busy,
   error,
-  onAutomaticChecksChange,
   onChannelChange,
   onCheckNow,
   onInstall,
+  onPreferenceChange,
   settings,
   status,
 }: {
   busy: boolean;
   error: string | null;
-  onAutomaticChecksChange: (enabled: boolean) => void;
   onChannelChange: (channel: string) => void;
   onCheckNow: () => void;
   onInstall: () => void;
+  onPreferenceChange: (change: AppUpdatePreferenceChange) => void;
   settings: AppUpdateSettings;
   status: AppUpdateStatus;
 }) {
@@ -258,7 +263,20 @@ export function AppUpdateSettingsControlView({
               })}
               disabled={busy}
               checked={settings.automaticChecksEnabled}
-              onCheckedChange={onAutomaticChecksChange}
+              onCheckedChange={(automaticChecksEnabled) =>
+                onPreferenceChange({ automaticChecksEnabled })
+              }
+            />
+          </SettingRow>
+          <SettingRow
+            label={intl.formatMessage(settingsMessages.appUpdatesInstallWhenIdle)}
+            description={intl.formatMessage(settingsMessages.appUpdatesInstallWhenIdleDescription)}
+          >
+            <NodexSwitch
+              ariaLabel={intl.formatMessage(settingsMessages.appUpdatesInstallWhenIdle)}
+              disabled={busy}
+              checked={settings.installWhenIdle}
+              onCheckedChange={(installWhenIdle) => onPreferenceChange({ installWhenIdle })}
             />
           </SettingRow>
           <SettingRow
@@ -288,6 +306,7 @@ export function AppUpdateSettingRows({ open }: { open: boolean }) {
   const sharedStatus = useAppUpdateStatus();
   const [settings, setSettings] = useState<AppUpdateSettings>({
     automaticChecksEnabled: true,
+    installWhenIdle: false,
     channel: "stable",
   });
   const [status, setStatus] = useState<AppUpdateStatus>(sharedStatus ?? FALLBACK_STATUS);
@@ -350,18 +369,16 @@ export function AppUpdateSettingRows({ open }: { open: boolean }) {
     if (sharedStatus) setStatus(sharedStatus);
   }
 
-  const handleAutomaticChecksChange = useCallback(
-    async (automaticChecksEnabled: boolean) => {
+  const handlePreferenceChange = useCallback(
+    async (change: AppUpdatePreferenceChange) => {
       const previous = settings;
-      setSettings({ ...settings, automaticChecksEnabled });
+      setSettings({ ...settings, ...change });
       setBusy(true);
       setError(null);
 
       return runWithCleanup(
         async () => {
-          const result = await updateAppUpdateSettings({
-            automaticChecksEnabled,
-          });
+          const result = await updateAppUpdateSettings(change);
 
           if (!isAppUpdateSettings(result)) {
             throw new Error(
@@ -486,9 +503,6 @@ export function AppUpdateSettingRows({ open }: { open: boolean }) {
     <AppUpdateSettingsControlView
       busy={busy}
       error={error}
-      onAutomaticChecksChange={(value) => {
-        void handleAutomaticChecksChange(value);
-      }}
       onChannelChange={(value) => {
         void handleChannelChange(value);
       }}
@@ -497,6 +511,9 @@ export function AppUpdateSettingRows({ open }: { open: boolean }) {
       }}
       onInstall={() => {
         void handleInstall();
+      }}
+      onPreferenceChange={(change) => {
+        void handlePreferenceChange(change);
       }}
       settings={settings}
       status={status}

@@ -88,6 +88,7 @@ const buildHarness = (input: {
     const prefetches: AppComponentUpdate[] = [];
     let persistedSettings: AppUpdateSettings = {
       automaticChecksEnabled: true,
+      installWhenIdle: false,
       channel: "stable",
     };
     const window = {
@@ -315,6 +316,7 @@ it.effect("serializes channel changes and rejects them during an update session"
     const harness = yield* buildHarness({});
     assert.deepEqual(yield* harness.runtime.updateSettings({ channel: "nightly" }), {
       automaticChecksEnabled: true,
+      installWhenIdle: false,
       channel: "nightly",
     });
     assert.strictEqual(harness.updater?.getChannel(), "nightly");

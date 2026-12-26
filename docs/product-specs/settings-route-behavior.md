@@ -319,6 +319,20 @@ and otherwise keeps the remaining wait. Turning automatic checks off stops them;
 turning them on checks at once.
 Switching from Nightly to Stable never offers an older Stable build.
 
+**Install updates while you're away** is off until chosen. While it is on, Main looks once a minute
+for a downloaded update and restarts to install it when nobody has touched the computer for an hour
+and a restart would interrupt nothing:
+
+- no Agent replies, waits for an answer or has work running in the background
+- no Terminal has a running shell
+- no worktree is being created and no voice conversation is open
+- no Browser page downloads a file or plays sound
+
+Queued messages, Automations and library imports continue after the restart, so they do not hold it
+back. An attempt that did not lead to a newer version is repeated only after someone has used the
+computer again. Main stops looking while the computer sleeps, and records in its log what holds an
+update back whenever that changes.
+
 The selector uses the shared Settings dropdown and is disabled during checks,
 downloads, ready-to-install state, and installation. Main switches the packaged
 updater before persisting the choice, rolls it back if persistence fails, and

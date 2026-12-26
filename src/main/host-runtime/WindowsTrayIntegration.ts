@@ -10,7 +10,10 @@ import { buildSessionDeepLink } from "../../shared/nodex-deeplink";
 import { rendererSpaceParameter } from "../../shared/space-ipc-policy";
 import { getWorkbenchSceneReturnLocation } from "../../shared/workbench-layout";
 import { createUuidV7 } from "../../shared/uuid-v7";
-import { AgentRuntimeSessionActivity } from "../agent-runtime/AgentRuntimeSessionActivity";
+import {
+  AgentRuntimeSessionActivity,
+  agentsAtWork,
+} from "../agent-runtime/AgentRuntimeSessionActivity";
 import { MainConfig } from "../app/MainConfig";
 import { AutomationApplication } from "../../host/automation-application/AutomationApplication";
 import { ChatSearch } from "../chat-search/ChatSearch";
@@ -21,6 +24,7 @@ import { ProjectWorkspace } from "../project-application/ProjectWorkspace";
 import { ApplicationWindowRuntime } from "../window-runtime/ApplicationWindowRuntime";
 import { WindowRuntime } from "../window-runtime/WindowRuntime";
 import { windowsTrayChatGroups, windowsQuitWarning } from "../windows-desktop-policy";
+import { AppUpdateRuntime } from "./AppUpdateRuntime";
 import { DeepLinkRuntime } from "./DeepLinkRuntime";
 import { WindowsTrayRuntime } from "./WindowsTrayRuntime";
 
@@ -45,6 +49,7 @@ export const live = Layer.effect(
     const chats = yield* ChatSearch;
     const activity = yield* AgentRuntimeSessionActivity;
     const automations = yield* AutomationApplication;
+    const appUpdates = yield* AppUpdateRuntime;
     const desktop = yield* ElectronDesktop;
     const electron = yield* ElectronApp;
     const logger = getLogger({ component: "windows-tray" });
@@ -53,17 +58,13 @@ export const live = Layer.effect(
       config.platform !== "win32"
         ? Effect.succeed(true)
         : Effect.gen(function* () {
-            const live = yield* activity.read;
             const scheduled = yield* automations.automations.list();
+            // An update brings Nodex straight back, so its Automations keep running.
+            const returns = (yield* appUpdates.currentStatus).status === "installing";
             const warning = windowsQuitWarning({
-              activeChats:
-                live.items.some(
-                  (item) =>
-                    item.activeRunId !== null ||
-                    item.pendingRequestCount > 0 ||
-                    item.backgroundTasks.length > 0,
-                ) || !live.complete,
-              scheduledTasks: scheduled.some((definition) => definition.status === "ACTIVE"),
+              activeChats: agentsAtWork(yield* activity.read),
+              scheduledTasks:
+                !returns && scheduled.some((definition) => definition.status === "ACTIVE"),
             });
             if (!warning) return true;
             const { response } = yield* desktop.showMessage({

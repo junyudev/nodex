@@ -136,6 +136,8 @@ export class TerminalSessions extends Context.Service<
       readonly conversationIds: ReadonlySet<string>;
       readonly projectSessionIds: ReadonlySet<string>;
     }) => Effect.Effect<readonly TerminalSessionSnapshot[]>;
+    /** Whether any Terminal's shell still runs, shown or not. */
+    readonly hasLiveSessions: Effect.Effect<boolean>;
     readonly listLiveSessionsForOwners: (input: {
       readonly conversationIds: ReadonlySet<string>;
       readonly projectSessionIds: ReadonlySet<string>;
@@ -745,6 +747,9 @@ export const live: Layer.Layer<
             return record === undefined ? Effect.succeed(null) : readSnapshot(record);
           }),
         ),
+      hasLiveSessions: Ref.get(records).pipe(
+        Effect.map((current) => [...current.values()].some((record) => record.runtime !== null)),
+      ),
       listLiveSessionsForOwners: (input) => listSnapshotsForOwners(input, true),
       discardExitedSessionsForOwners: (input) =>
         Ref.modify(records, (current) => {

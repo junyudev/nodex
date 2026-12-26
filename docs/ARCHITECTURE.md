@@ -1578,7 +1578,8 @@ Distribution and installer behavior live in the [Windows packaging runbook](rele
 the scoped callback runtime, publish the next status projection, and are fenced
 before native release. IPC and window-load delivery read Effect snapshots;
 there is no Promise updater service, lifecycle class, or duplicate
-semantic update-state owner outside the Module.
+semantic update-state owner outside the Module. `IdleUpdateInstaller` only
+decides when nobody would notice a restart, then asks `AppUpdateRuntime` to install.
 
 The launcher selects a single Core candidate while holding the Profile lifetime lock, then proves authority with an authenticated handshake. Existing descriptors and PIDs are hints, not process identity. Core compatibility is evaluated across transport, event, Module contracts, artifact policy, and exact Store identity.
 

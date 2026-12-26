@@ -65,6 +65,7 @@ import {
   BrowserApplicationError,
 } from "../browser-application/BrowserApplication";
 import { AppUpdateRuntime } from "../host-runtime/AppUpdateRuntime";
+import { installUpdatesWhenIdle, makeRestartBlockers } from "../host-runtime/IdleUpdateInstaller";
 import { ApplicationHostRuntimeError } from "../host-runtime/ApplicationHostRuntime";
 import { BrowserProfileRuntimeError } from "../host-runtime/BrowserProfileRuntime";
 import { BrowserUseRuntimeError } from "../host-runtime/BrowserUseRuntime";
@@ -506,6 +507,7 @@ export const live: Layer.Layer<
           durationMs: Math.round(performance.now() - initializationStartedAt),
         });
         yield* appUpdates.markApplicationReady;
+        yield* installUpdatesWhenIdle(yield* makeRestartBlockers).pipe(Scope.provide(runtimeScope));
 
         let finishUpdate: (() => void | Promise<void>) | null = null;
         const application = MainApplication.of({

@@ -205,6 +205,7 @@ interface ServerTomlConfig {
   thread_readback_enabled?: boolean;
   history_retention?: number;
   app_updates_auto_check_enabled?: boolean;
+  app_updates_install_when_idle?: boolean;
   app_updates_channel?: "stable" | "nightly";
   terminal_shell?: TerminalShellSettings["windowsShell"];
   window_restore_policy?: WindowRestorePolicy;
@@ -293,6 +294,7 @@ const BACKUP_RETENTION_GIB_MAX = 8_192;
 const THREAD_NOTIFICATIONS_TURN_MODE_DEFAULT: ThreadNotificationTurnMode = "unseen";
 const THREAD_NOTIFICATIONS_QUESTIONS_ENABLED_DEFAULT = true;
 const APP_UPDATES_AUTO_CHECK_DEFAULT = true;
+const APP_UPDATES_INSTALL_WHEN_IDLE_DEFAULT = false;
 const WINDOW_RESTORE_POLICY_DEFAULT: WindowRestorePolicy = "all";
 export const DEFAULT_SENTRY_DSN =
   "https://ecf630563128267bf9798a10b45a089a@o4511580306014208.ingest.us.sentry.io/4511580310011904";
@@ -679,6 +681,10 @@ function appUpdateSettingsFromConfig(config: ServerTomlConfig): AppUpdateSetting
       typeof config.app_updates_auto_check_enabled === "boolean"
         ? config.app_updates_auto_check_enabled
         : APP_UPDATES_AUTO_CHECK_DEFAULT,
+    installWhenIdle:
+      typeof config.app_updates_install_when_idle === "boolean"
+        ? config.app_updates_install_when_idle
+        : APP_UPDATES_INSTALL_WHEN_IDLE_DEFAULT,
     channel:
       config.app_updates_channel === "stable" || config.app_updates_channel === "nightly"
         ? config.app_updates_channel
@@ -1494,7 +1500,9 @@ export function updateAppUpdateSettings(
   const keys = Object.keys(input);
   if (
     keys.length === 0 ||
-    keys.some((key) => key !== "automaticChecksEnabled" && key !== "channel")
+    keys.some(
+      (key) => key !== "automaticChecksEnabled" && key !== "installWhenIdle" && key !== "channel",
+    )
   ) {
     throw new Error("App update settings input contains unsupported keys");
   }
@@ -1503,6 +1511,9 @@ export function updateAppUpdateSettings(
     typeof input.automaticChecksEnabled !== "boolean"
   ) {
     throw new Error("automaticChecksEnabled must be a boolean");
+  }
+  if (input.installWhenIdle !== undefined && typeof input.installWhenIdle !== "boolean") {
+    throw new Error("installWhenIdle must be a boolean");
   }
   if (input.channel !== undefined && input.channel !== "stable" && input.channel !== "nightly") {
     throw new Error("channel must be stable or nightly");
@@ -1517,6 +1528,9 @@ export function updateAppUpdateSettings(
       : {
           app_updates_auto_check_enabled: input.automaticChecksEnabled,
         }),
+    ...(input.installWhenIdle === undefined
+      ? {}
+      : { app_updates_install_when_idle: input.installWhenIdle }),
     ...(input.channel === undefined ? {} : { app_updates_channel: input.channel }),
   };
 

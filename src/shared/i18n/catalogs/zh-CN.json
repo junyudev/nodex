@@ -8475,6 +8475,8 @@
   "settings.appUpdates.couldNotSaveUpdateChannel": "无法保存更新通道。",
   "settings.appUpdates.disabledBuild": "此构建已禁用应用更新。",
   "settings.appUpdates.downloadingUpdate2": "正在下载更新…",
+  "settings.appUpdates.installWhenIdle": "离开时安装更新",
+  "settings.appUpdates.installWhenIdleDescription": "电脑闲置满一小时，且没有任务在进行时，重启并装好更新。",
   "settings.appUpdates.installingUpdate": "正在安装更新…",
   "settings.appUpdates.lastCheckedAt": "上次检查时间：{value}。",
   "settings.appUpdates.lookForUpdatesInTheBackground": "在后台检查更新，并在更新可用时下载。",

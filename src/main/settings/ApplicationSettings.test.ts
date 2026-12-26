@@ -159,6 +159,7 @@ describe("update channel continuity", () => {
     rmSync(statePath);
     assert.deepEqual(getAppUpdateSettings(source), {
       automaticChecksEnabled: false,
+      installWhenIdle: false,
       channel: "nightly",
     });
   });
