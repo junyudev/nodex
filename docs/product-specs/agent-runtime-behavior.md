@@ -312,7 +312,7 @@ including a model at capacity, retries after 10 and 30 seconds and then 2, 5, 10
 30 minutes, outlasting an hour-long incident. A request rate limit waits for the reset
 time the Agent reports, up to an hour, or retries after 1, 5, 15 and 30 minutes. An Agent
 process that stopped mid-reply, or whose event stream closed, resumes after 5 seconds,
-30 seconds, 2 minutes and 10 minutes. Sign-in, context allowance, policy
+30 seconds, 2 minutes and 10 minutes. Sign-in, a full context, policy
 refusals, invalid requests, configured turn or budget limits and a conversation the Agent
 cannot reopen never retry automatically; usage limits wait for their reset as described below. Each recovery streak has its own budget and ends
 when the Agent produces output again; a reply that runs out of budget fails with the last
@@ -366,19 +366,20 @@ a preparation failure releases it for another attempt. Transport failures offer 
 preserve the native conversation identity, including after unloading or restarting the
 provider process; a transport exit alone does not replace native history.
 
-A context allowance refusal has the typed cause `context_budget_exhausted`, with
-native occupancy, capacity, input cost, required allowance, reserved headroom and
-supported recovery operations. Bounded history delivery reserves 16,000 tokens of
-headroom independently of the larger future-work target. The target cannot deny a
-small recovery envelope merely because a conversation exceeds 75% occupancy; the
-current request is never truncated.
+Only the Agent decides whether a request fits its context. Agents compact their own
+conversations, so the occupancy Nodex last saw can be out of date; Nodex uses it to choose
+how much history to send along with a request, keeping 16,000 tokens free for the reply, and
+never to refuse one. When an estimate leaves no room, the request still goes out unchanged
+with a short note on where to read the omitted history or delegated results.
 
-Compact and retry addresses the exact failed Run in its Session. One durable command
+Compact and retry appears when the Agent itself reports that the conversation outgrew the
+model's context. It addresses the exact failed Run in its Session. One durable command
 admits native compaction in that same conversation before delivering pending inline
 history. Only successful compaction with a completed boundary and refreshed context
-usage from the same maintenance attempt and native conversation can admit one retry
-containing the retained request, attachments and context.
-Failed or unconfirmed compaction never sends that request. Duplicate invocations reuse
+usage from the same maintenance attempt and native conversation can admit one retry, which
+asks the Agent to continue: its conversation already holds the request and the work done on
+it. When the request that failed was itself a compaction, there is nothing to continue and the
+recovery ends there. Failed or unconfirmed compaction never sends that retry. Duplicate invocations reuse
 the admission receipt, and a newer Run or changed native conversation fences stale
 recovery. A completed maintenance boundary can resume its pending retry after Runtime
 restart. Recovery retains prior Runs and transcript history; editing and branching

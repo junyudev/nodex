@@ -2018,6 +2018,12 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
             ).length,
             2,
           );
+          // A result left out of a request for lack of room still names the task to read it from.
+          assert.include(
+            finished.contextHandoffs.find((handoff) => handoff.history !== undefined)?.history
+              ?.coverage ?? "",
+            followup.id,
+          );
           yield* orchestrator.recoverDelegatedTasks;
           const recovered = yield* orchestrator.getThreadProjection(parentThreadId);
           assert.equal(recovered.contextTransfers.length, finished.contextTransfers.length);

@@ -10,23 +10,11 @@ import type {
   RunId,
   ThreadId,
 } from "@nodex/runtime-contracts";
-import { OrchestrationV2ContextBudget } from "@nodex/runtime-contracts";
 import * as DateTime from "effect/DateTime";
 import * as Cause from "effect/Cause";
 
 import { NODEX_FAILURE_CODES } from "../failureCause.ts";
 import * as IdAllocator from "./IdAllocator.ts";
-import * as Schema from "effect/Schema";
-
-/** Raised when portable history does not fit the target provider's context window. */
-export class ContextHandoffBudgetError extends Schema.TaggedError<ContextHandoffBudgetError>()(
-  "ContextHandoffBudgetError",
-  { budget: Schema.optional(OrchestrationV2ContextBudget) },
-) {
-  override get message() {
-    return "Insufficient context allowance for the provider handoff. Compact the target conversation or use a larger-context model; the current request has not been truncated.";
-  }
-}
 
 export const MAX_PROVIDER_FAILURE_MESSAGE_LENGTH = 4_096;
 export const MAX_PROVIDER_FAILURE_CODE_LENGTH = 128;
@@ -72,23 +60,6 @@ export function providerFailureDiagnostic(cause: unknown, message?: string): str
 }
 
 const DEFAULT_PROVIDER_FAILURE_MESSAGE = "Provider turn failed.";
-
-/** A context-budget refusal can arrive wrapped in Causes or nested errors; foreign accessors may throw. */
-function findContextBudgetError(cause: unknown): ContextHandoffBudgetError | undefined {
-  const seen = new Set<unknown>();
-  let current = cause;
-  try {
-    while (typeof current === "object" && current !== null && !seen.has(current)) {
-      seen.add(current);
-      if (Cause.isCause(current)) current = Cause.squash(current);
-      else if (Schema.is(ContextHandoffBudgetError)(current)) return current;
-      else current = (current as { cause?: unknown }).cause;
-    }
-  } catch {
-    return undefined;
-  }
-  return undefined;
-}
 
 /** A known error category: its user-facing message and, when Nodex observed it itself, its code. */
 interface KnownCause {
@@ -137,8 +108,6 @@ function knownCause(cause: unknown): KnownCause {
             };
           }
           break;
-        case "ContextHandoffBudgetError":
-          return { message: new ContextHandoffBudgetError().message };
         case "ClaudeBackgroundWorkBlocksQueryReplacementError":
           return {
             message: stringField(cause, "message"),
@@ -290,16 +259,11 @@ export function makeProviderFailure(input: {
   readonly httpStatusCode?: number | null;
   readonly retryAfterMs?: number | null;
 }): OrchestrationV2ProviderFailure {
-  const budgetError = findContextBudgetError(input.cause);
-  const budgetExhausted = budgetError !== undefined;
-  const contextBudget = budgetError?.budget;
   const known = knownCause(input.cause);
   const rawMessage = input.message ?? known.message ?? DEFAULT_PROVIDER_FAILURE_MESSAGE;
   const message = boundedText(rawMessage, MAX_PROVIDER_FAILURE_MESSAGE_LENGTH);
   const diagnostic = providerFailureDiagnostic(input.cause, message);
-  const rawCode = budgetExhausted
-    ? "context_budget_exhausted"
-    : (input.code ?? stringField(input.cause, "code") ?? known.code ?? null);
+  const rawCode = input.code ?? stringField(input.cause, "code") ?? known.code ?? null;
   const code =
     rawCode === null ? null : boundedText(rawCode, MAX_PROVIDER_FAILURE_CODE_LENGTH) || null;
 
@@ -308,8 +272,7 @@ export function makeProviderFailure(input: {
     class: input.class ?? "unknown",
     message: message || DEFAULT_PROVIDER_FAILURE_MESSAGE,
     code,
-    retryable: budgetExhausted ? false : (known.retryable ?? input.retryable ?? null),
-    ...(contextBudget === undefined ? {} : { contextBudget }),
+    retryable: known.retryable ?? input.retryable ?? null,
     ...(Number.isInteger(input.httpStatusCode) && input.httpStatusCode! >= 100 && input.httpStatusCode! <= 599
       ? { httpStatusCode: input.httpStatusCode! } : {}),
     ...(Number.isInteger(input.retryAfterMs) && input.retryAfterMs! >= 0

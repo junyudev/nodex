@@ -1,10 +1,8 @@
 import type {
   OrchestrationV2ContextHandoff,
-  OrchestrationV2ContextBudget,
   OrchestrationV2ProviderThread,
 } from "@nodex/runtime-contracts";
 import type * as ProviderAdapter from "@nodex/provider-core/server/ProviderAdapter";
-import { ContextHandoffBudgetError } from "@nodex/provider-core/server/failure";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
@@ -16,6 +14,10 @@ import {
 } from "@nodex/provider-core/server/handoffBudget";
 
 /**
+ * Delivers what earlier work left for this request. The budget bounds only the history that
+ * travels along; the marker saying where to read the rest always does, however little room an
+ * estimate leaves, so a handoff never keeps the Agent from hearing the request.
+ *
  * Persist before/after injection: an ambiguous pending delivery requires a fresh native thread.
  * Run `unsent` when the provider refused the turn before reading the prompt, so that
  * refusal does not leave an ambiguous marker behind.
@@ -26,7 +28,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     /** Earlier durable markers excluded by the database read budget remain retrievable. */
     readonly omittedHandoffCount?: number;
     readonly providerThread: OrchestrationV2ProviderThread;
-    readonly budget: number | Effect.Effect<number | OrchestrationV2ContextBudget, BudgetError>;
+    readonly budget: number | Effect.Effect<number, BudgetError>;
     readonly deferInline?: boolean;
     readonly alreadyDeliveredItemIds: ReadonlySet<string>;
     readonly inject?: (
@@ -44,8 +46,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       (input.deferInline && input.inject === undefined)
     )
       return { context: "", delivered: Effect.void, unsent: Effect.void };
-    const evidence = typeof input.budget === "number" ? input.budget : yield* input.budget;
-    const budget = typeof evidence === "number" ? evidence : evidence.allowance;
+    const budget = typeof input.budget === "number" ? input.budget : yield* input.budget;
     let coverage = pending
       .map(
         (handoff) =>
@@ -73,34 +74,24 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
         return true;
       });
     // Old preview handoffs remain readable. Their preformatted context is included
-    // as a whole when it fits, otherwise the coverage marker points to retrieval.
-    const oldContext = pending
-      .filter((handoff) => handoff.history === undefined)
-      .map((handoff) => handoff.summaryText)
-      .join("\n\n");
-    const fullCoverage =
-      oldContext && historyCost([], `${coverage}\n${oldContext}`) + 512 <= budget
-        ? `${coverage}\n${oldContext}`
-        : coverage;
+    // as a whole when it fits, otherwise it counts as omitted and the coverage marker
+    // points to retrieval.
+    const oldHandoffs = pending.filter((handoff) => handoff.history === undefined);
+    const oldContext = oldHandoffs.map((handoff) => handoff.summaryText).join("\n\n");
+    const oldContextFits = historyCost([], `${coverage}\n${oldContext}`) + 512 <= budget;
+    const fullCoverage = oldContext && oldContextFits ? `${coverage}\n${oldContext}` : coverage;
     const selected = selectHistory({
       messages,
       coverage: fullCoverage,
-      omittedItems: pending.reduce((sum, handoff) => sum + (handoff.history?.omittedItems ?? 0), 0),
+      omittedItems: pending.reduce(
+        (sum, handoff) => sum + (handoff.history?.omittedItems ?? 0),
+        oldContextFits ? 0 : oldHandoffs.length,
+      ),
       budget,
     });
-    if (historyCost(selected.messages, selected.context) > budget) {
-      if (input.deferInline) return { context: "", delivered: Effect.void, unsent: Effect.void };
-      return yield* new ContextHandoffBudgetError({
-        ...(typeof evidence === "number"
-          ? {}
-          : {
-              budget: {
-                ...evidence,
-                requiredTokens: historyCost(selected.messages, selected.context),
-              },
-            }),
-      });
-    }
+    // Compaction makes the room this handoff lacks, so it can wait for the turn after.
+    if (input.deferInline && historyCost(selected.messages, selected.context) > budget)
+      return { context: "", delivered: Effect.void, unsent: Effect.void };
     const omittedItemIds = new Set(selected.omittedItemIds);
     const persist = (status: "pending" | "injected" | "inline") =>
       Effect.forEach(

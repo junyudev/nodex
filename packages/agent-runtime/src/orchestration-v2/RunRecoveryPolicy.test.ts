@@ -82,8 +82,8 @@ describe("classifyRunRecovery", () => {
     ...[
       "usageLimitExceeded",
       "contextWindowExceeded",
+      "prompt_too_long",
       "sessionBudgetExceeded",
-      "context_budget_exhausted",
       "unauthorized",
       "badRequest",
       "cyberPolicy",

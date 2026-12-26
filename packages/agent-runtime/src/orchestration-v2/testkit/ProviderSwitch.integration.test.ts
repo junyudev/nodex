@@ -140,6 +140,7 @@ function makeTestAdapter(input: {
   readonly failureClass?: import("@nodex/runtime-contracts").OrchestrationV2ProviderFailureClass;
   readonly failureRetryable?: boolean;
   readonly failedRunOrdinals?: ReadonlySet<number>;
+  readonly failureCodeByRunOrdinal?: Readonly<Record<number, string>>;
   readonly interruptedRunOrdinals?: ReadonlySet<number>;
   readonly holdRunOrdinal?: number;
   readonly holdFirstTurn?: Deferred.Deferred<void>;
@@ -419,7 +420,9 @@ function makeTestAdapter(input: {
                         failureItemOrdinal: turnInput.runOrdinal * 100 + 2,
                         failure: makeProviderFailure({
                           message: "Simulated provider failure.",
-                          code: "simulated_failure",
+                          code:
+                            input.failureCodeByRunOrdinal?.[turnInput.runOrdinal] ??
+                            "simulated_failure",
                           class: input.failureClass ?? "provider_error",
                           retryable: input.failureRetryable,
                         }),
@@ -1745,19 +1748,17 @@ describe("orchestration v2 provider switching", () => {
           }
           if (reasoningScenario && replaceNative) {
             const replaced = yield* orchestrator.getThreadProjection(threadId);
-            assert.equal(
-              replaced.runs.at(-1)?.status,
-              scenario.includes("small") ? "failed" : "completed",
-            );
+            assert.equal(replaced.runs.at(-1)?.status, "completed");
             const target = replaced.providerThreads.find(
               (thread) => thread.providerInstanceId === CLAUDE_MODEL_SELECTION.instanceId,
             )!;
             assert.isNull(target.contextUsage);
             assert.equal(yield* Ref.get(generation), 2);
-            assert.equal(
-              (yield* Ref.get(capturedTurns)).at(-1)!.driver,
-              scenario.includes("small") ? CODEX_DRIVER : CLAUDE_DRIVER,
-            );
+            assert.equal((yield* Ref.get(capturedTurns)).at(-1)!.driver, CLAUDE_DRIVER);
+            // A small model hears the request too, with less of the history beside it.
+            const delivered = replaced.contextHandoffs.at(-1)!.delivery!;
+            if (scenario.includes("small")) assert.isEmpty(delivered.itemIds);
+            else assert.isNotEmpty(delivered.itemIds);
             return;
           }
           if (replaceNative) {
@@ -5037,9 +5038,19 @@ describe("orchestration v2 context clearing", () => {
   );
 });
 
+const contextRecoveryOutcomes = [
+  "success",
+  "codex",
+  "restart",
+  "failed",
+  "no-boundary",
+  "no-usage",
+  "only-compact",
+] as const;
+
 describe("context recovery in the same native conversation", () => {
-  it.live.each(["success", "codex", "restart", "failed", "no-boundary", "no-usage"] as const)(
-    "compacts before one retained retry (%s)",
+  it.live.each(contextRecoveryOutcomes)(
+    "compacts, then continues once unless only compaction was asked for (%s)",
     (outcome) =>
       Effect.gen(function* () {
         const cwd = yield* checkpointWorkspace(`context-recovery-${outcome}`);
@@ -5057,14 +5068,17 @@ describe("context recovery in the same native conversation", () => {
           capturedTurns,
           getModelContextWindow: () => 1_000_000,
           tokenUsageByRunOrdinal: {
-            1: { usedTokens: 984_000, maxTokens: 1_000_000 },
+            1: { usedTokens: 999_000, maxTokens: 1_000_000 },
             ...(outcome === "no-usage" ? {} : { 3: { usedTokens: 4_000, maxTokens: 1_000_000 } }),
           },
           failureClass: "transport_error",
           // These scenarios require a terminal failure before explicit context recovery.
           failureRetryable: false,
           compactBoundary: outcome !== "no-boundary",
-          failedRunOrdinals: new Set(outcome === "failed" || outcome === "restart" ? [1, 3] : [1]),
+          failedRunOrdinals: new Set(
+            outcome === "failed" || outcome === "restart" ? [1, 2, 3] : [1, 2],
+          ),
+          failureCodeByRunOrdinal: { 2: codex ? "contextWindowExceeded" : "prompt_too_long" },
           holdRunOrdinal: 3,
           holdFirstTurn: compactEntered,
           releaseFirstTurn: releaseCompact,
@@ -5157,26 +5171,24 @@ describe("context recovery in the same native conversation", () => {
               },
             ],
           });
-          const request = "Apply the retained request exactly once 界";
-          yield* send("blocked", request);
+          // The reported occupancy leaves no room, yet only the Agent knows whether it is full.
+          const request =
+            outcome === "only-compact" ? "/compact" : "Apply the retained request exactly once 界";
+          yield* send("full", request);
           yield* worker.drain();
           yield* waitRun(2, "failed");
-          const blocked = yield* orchestrator.getThreadProjection(threadId);
-          const failed = blocked.runs[1]!;
-          const error = blocked.turnItems.find(
-            (item) => item.runId === failed.id && item.type === "error",
-          );
-          assert.equal(
-            error?.type === "error" ? error.failure.code : null,
-            "context_budget_exhausted",
-          );
-          if (error?.type === "error")
-            assert.deepInclude(error.failure.contextBudget, {
-              occupancy: 984_000,
-              capacity: 1_000_000,
-              allowance: 0,
-            });
-          assert.lengthOf(yield* Ref.get(capturedTurns), 1);
+          const full = yield* orchestrator.getThreadProjection(threadId);
+          const failed = full.runs[1]!;
+          const heard = yield* Ref.get(capturedTurns);
+          assert.lengthOf(heard, 2);
+          assert.include(heard[1]!.text, request);
+          if (outcome !== "only-compact") {
+            assert.equal(
+              full.contextHandoffs.find((row) => row.id === handoff.id)?.delivery?.status,
+              "inline",
+            );
+            assert.include(heard[1]!.text, "task_read");
+          }
           const recovery = {
             type: "run.context-recover" as const,
             threadId,
@@ -5187,10 +5199,7 @@ describe("context recovery in the same native conversation", () => {
           const repeated = yield* orchestrator.dispatch(recovery);
           assert.equal(repeated.sequence, admitted.sequence);
           yield* Deferred.await(compactEntered);
-          assert.deepEqual(
-            (yield* Ref.get(capturedTurns)).map((turn) => turn.text),
-            ["Work on the change", "/compact"],
-          );
+          assert.equal((yield* Ref.get(capturedTurns))[2]?.text, "/compact");
           yield* Deferred.succeed(releaseCompact, undefined);
           yield* waitRun(3, outcome === "failed" || outcome === "restart" ? "failed" : "completed");
           yield* worker.drain();
@@ -5211,23 +5220,35 @@ describe("context recovery in the same native conversation", () => {
                 },
               ],
             });
-            assert.lengthOf(yield* Ref.get(capturedTurns), 2);
+            assert.lengthOf(yield* Ref.get(capturedTurns), 3);
             return;
           }
-          if (outcome === "success" || outcome === "codex") {
+          if (outcome === "only-compact") {
+            // The person asked for nothing beyond the compaction.
+            yield* sink.stream({ afterSequence: 0, eventType: "run.updated" }).pipe(
+              Stream.filter(
+                ({ event }) =>
+                  event.type === "run.updated" &&
+                  event.threadId === threadId &&
+                  event.payload.contextRecovery?.phase === "complete",
+              ),
+              Stream.runHead,
+              Effect.timeout(ASYNC_WAIT_TIMEOUT_MS),
+            );
+            yield* worker.drain();
+            const { runs } = yield* orchestrator.getThreadProjection(threadId);
+            assert.lengthOf(runs, 3);
+            assert.equal(runs[2]!.contextRecovery?.phase, "complete");
+            assert.lengthOf(yield* Ref.get(capturedTurns), 3);
+          } else if (outcome === "success" || outcome === "codex") {
             yield* waitRun(4, "completed");
             const recovered = yield* orchestrator.getThreadProjection(threadId);
             assert.lengthOf(recovered.runs, 4);
             assert.equal(recovered.runs[1]!.status, "failed");
             assert.equal(recovered.runs[3]!.contextRecovery?.failedRunId, failed.id);
-            assert.equal(
-              recovered.contextHandoffs.find((row) => row.id === handoff.id)?.delivery?.status,
-              "inline",
-            );
             const turns = yield* Ref.get(capturedTurns);
-            assert.lengthOf(turns, 3);
-            assert.equal(turns[2]!.text.split(request).length - 1, 1);
-            assert.include(turns[2]!.text, "UNSEEN_RESULT");
+            assert.lengthOf(turns, 4);
+            assert.equal(turns[3]!.text, "Continue where you left off.");
             assert.deepEqual(
               [...new Set(turns.map((turn) => turn.nativeThreadId))],
               [native.nativeThreadRef!.nativeId],
@@ -5237,7 +5258,7 @@ describe("context recovery in the same native conversation", () => {
             );
             yield* orchestrator.dispatch(recovery);
             yield* worker.drain();
-            assert.lengthOf(yield* Ref.get(capturedTurns), 3);
+            assert.lengthOf(yield* Ref.get(capturedTurns), 4);
             assert.equal(
               (yield* orchestrator
                 .dispatch({ ...recovery, commandId: CommandId.make("stale:recover") })
@@ -5245,7 +5266,7 @@ describe("context recovery in the same native conversation", () => {
               "Failure",
             );
           } else {
-            assert.lengthOf(yield* Ref.get(capturedTurns), 2);
+            assert.lengthOf(yield* Ref.get(capturedTurns), 3);
             const latest = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)!;
             assert.equal(
               (yield* orchestrator
@@ -5257,7 +5278,7 @@ describe("context recovery in the same native conversation", () => {
                 .pipe(Effect.result))._tag,
               "Failure",
             );
-            assert.lengthOf(yield* Ref.get(capturedTurns), 2);
+            assert.lengthOf(yield* Ref.get(capturedTurns), 3);
           }
         }).pipe(Effect.provide(runtime()));
         if (outcome !== "restart") return;
@@ -5269,11 +5290,11 @@ describe("context recovery in the same native conversation", () => {
           assert.equal(projection.runs[3]!.status, "completed");
           assert.equal(projection.runs[2]!.contextRecovery?.phase, "complete");
           const turns = yield* Ref.get(capturedTurns);
-          assert.lengthOf(turns, 3);
-          assert.include(turns[2]!.text, "Apply the retained request exactly once 界");
-          assert.equal(turns[2]!.nativeThreadId, turns[0]!.nativeThreadId);
+          assert.lengthOf(turns, 4);
+          assert.equal(turns[3]!.text, "Continue where you left off.");
+          assert.equal(turns[3]!.nativeThreadId, turns[0]!.nativeThreadId);
           yield* worker.drain();
-          assert.lengthOf(yield* Ref.get(capturedTurns), 3);
+          assert.lengthOf(yield* Ref.get(capturedTurns), 4);
         }).pipe(Effect.provide(runtime()));
       }),
   );

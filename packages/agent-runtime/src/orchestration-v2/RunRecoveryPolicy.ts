@@ -73,7 +73,7 @@ export function classifyRunRecovery(failure: OrchestrationV2ProviderFailure): Ru
       return cause;
     case "unknown":
     case "authentication":
-    case "context_budget":
+    case "context_window":
     case "model_not_applied":
     case "message_admission":
     case "refused":

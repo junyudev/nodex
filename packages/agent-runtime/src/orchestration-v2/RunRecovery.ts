@@ -22,6 +22,9 @@ import { isRunRecoveryEligible, nextRunRecovery } from "./RunRecoveryPolicy.ts";
 import { isNativeMaintenanceCommand } from "./nativeMaintenanceCommand.ts";
 import { RuntimeUsageLimitContinuation } from "../nodex/UsageLimitContinuation.ts";
 
+/** What an Agent hears when Nodex resumes work it already accepted. */
+export const CONTINUE_PROMPT = "Continue where you left off.";
+
 export const recoveryEffectId = (runId: OrchestrationV2Run["id"], attemptOrdinal: number) =>
   `effect:run.recover:${runId}:${attemptOrdinal}`;
 export const recoveryCommandId = (runId: OrchestrationV2Run["id"], attemptOrdinal: number) =>

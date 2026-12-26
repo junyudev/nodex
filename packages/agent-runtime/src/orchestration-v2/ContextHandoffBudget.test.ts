@@ -1,7 +1,3 @@
-import {
-  ContextHandoffBudgetError,
-  makeProviderFailure,
-} from "@nodex/provider-core/server/failure";
 import type * as ProviderAdapter from "@nodex/provider-core/server/ProviderAdapter";
 import { assert, describe, it } from "@effect/vitest";
 import {
@@ -23,7 +19,6 @@ import * as Schema from "effect/Schema";
 import {
   contextUsageForHandoff,
   handoffBudget,
-  handoffBudgetEvidence,
   historyCost,
   historyResponseItems,
   selectHistory,
@@ -213,7 +208,7 @@ describe("handoff budget", () => {
     }
   });
 
-  it("keeps bounded recovery headroom separate from future work at 804,183 / 1M", () => {
+  it("keeps room for the reply as a conversation nears its limit", () => {
     const input = {
       tokenCap: 16_000,
       userText: "Continue from where you left off.",
@@ -225,17 +220,8 @@ describe("handoff budget", () => {
       nativeContextEstimate: 0,
       modelContextWindow: 1_000_000,
     };
-    assert.deepEqual(handoffBudgetEvidence(input), {
-      capacity: 1_000_000,
-      occupancy: 804_183,
-      currentInput: 35,
-      reservedTokens: 16_000,
-      futureWorkReserve: 250_000,
-      allowance: 16_000,
-      requiredTokens: 0,
-      recoveryOperations: ["compact_and_retry", "choose_model"],
-    });
     for (const [occupancy, expected] of [
+      [804_183, 16_000],
       [983_964, 1],
       [983_965, 0],
       [983_966, 0],
@@ -502,6 +488,25 @@ describe("handoff delivery", () => {
       assert.deepEqual(decodeHandoff(durable).delivery, durable.delivery);
     }),
   );
+  it.effect("counts an unstructured handoff that does not fit as omitted", () =>
+    Effect.gen(function* () {
+      const { history: _history, ...unstructured } = handoff;
+      const deliver = (budget: number) =>
+        deliverContextHandoffs({
+          handoffs: [{ ...unstructured, summaryText: "The earlier result." }],
+          providerThread,
+          budget,
+          alreadyDeliveredItemIds: new Set(),
+          persist: () => Effect.void,
+        });
+      const fits = yield* deliver(16_000);
+      assert.include(fits.context, "The earlier result.");
+      assert.include(fits.context, "omitted 0 items");
+      const full = yield* deliver(0);
+      assert.notInclude(full.context, "The earlier result.");
+      assert.include(full.context, "omitted 1 items");
+    }),
+  );
   it.effect("loads the history budget only when a handoff needs delivery", () =>
     Effect.gen(function* () {
       let reads = 0;
@@ -714,49 +719,31 @@ describe("handoff delivery", () => {
     }),
   );
 
-  it.effect("fails before delivery when even the coverage marker cannot fit", () =>
+  it.effect("still delivers its marker when an estimate leaves no room", () =>
     Effect.gen(function* () {
-      let calls = 0;
-      const result = yield* deliverContextHandoffs({
-        handoffs: [handoff],
-        providerThread,
-        budget: Effect.succeed(
-          handoffBudgetEvidence({
-            tokenCap: 16_000,
-            userText: "Continue",
-            attachments: [],
-            providerThread: {
-              ...providerThread,
-              contextUsage: { usedTokens: 999_000, maxTokens: 1_000_000 },
-            },
-            nativeContextEstimate: 0,
-          }),
-        ),
-        alreadyDeliveredItemIds: new Set(),
-        inject: () =>
-          Effect.sync(() => {
-            calls++;
-            return true;
-          }),
-        persist: () => Effect.void,
-      }).pipe(Effect.result);
-      assert.equal(result._tag, "Failure");
-      assert.equal(calls, 0);
-      if (result._tag === "Failure") {
-        assert.isTrue(result.failure instanceof ContextHandoffBudgetError);
-        const failure = makeProviderFailure({
-          cause: { _tag: "ProviderAdapterTurnStartError", cause: result.failure },
-          class: "provider_error",
+      const deliver = (deferInline: boolean) =>
+        Effect.gen(function* () {
+          let injected: ProviderAdapter.ProviderAdapterV2HistoricalContext | undefined;
+          yield* deliverContextHandoffs({
+            handoffs: [handoff],
+            providerThread,
+            budget: 0,
+            deferInline,
+            alreadyDeliveredItemIds: new Set(),
+            inject: (history) =>
+              Effect.sync(() => {
+                injected = history;
+                return true;
+              }),
+            persist: () => Effect.void,
+          });
+          return injected;
         });
-        assert.equal(failure.code, "context_budget_exhausted");
-        assert.equal(failure.retryable, false);
-        assert.deepInclude(failure.contextBudget, {
-          capacity: 1_000_000,
-          occupancy: 999_000,
-          allowance: 0,
-        });
-        assert.isAbove(failure.contextBudget!.requiredTokens, 0);
-      }
+      const marker = yield* deliver(false);
+      assert.isEmpty(marker?.messages);
+      assert.include(marker?.context, "task_read");
+      // Compaction runs first and makes the room, so its handoff waits for the next request.
+      assert.isUndefined(yield* deliver(true));
     }),
   );
 });
