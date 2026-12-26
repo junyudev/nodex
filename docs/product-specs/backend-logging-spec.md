@@ -340,6 +340,21 @@ observable even if the file sink is under pressure.
 - uncaught exceptions
 - unhandled promise rejections
 
+### Window Rendering
+
+[src/main/ipc/handlers/ApplicationLocalStateIpc.ts](../../src/main/ipc/handlers/ApplicationLocalStateIpc.ts)
+logs an error whenever a Workbench or Mini window fails to render a view, under
+`subsystem: "renderer"`:
+
+- `A view could not render` when the rest of the window kept working, or
+  `A window stopped rendering` when nothing contained the failure
+- the window ID
+- under `details`, the error's name and message, the nearest 20 stack frames, and the nearest 20
+  components, starting with the one that failed
+
+An error's message can quote what the person was working on, so `details` stays in the local log
+and never joins a Main crash report. A failure that repeats within a minute is logged once.
+
 ### Codex App-Server Runtime
 
 The scoped Codex runtime under [src/main/codex-runtime](../../src/main/codex-runtime) and the

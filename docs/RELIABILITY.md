@@ -514,6 +514,13 @@ restarted itself, when, and why. Startup failures, a spent budget and closing fa
 dialog, which identifies the same incident and its saved location, or says when the record could
 not be saved; after a runtime failure it offers **Restart Nodex**, which starts a fresh budget.
 
+A view that fails to render never takes more of the window with it than its nearest boundary, and
+never needs the window reopened: the boundary offers another attempt and resets when it shows
+something else. The React roots of the Workbench and Mini record every such failure, contained or
+not, so no boundary can hide one. Main writes the error, its stack and the components around it to
+the [local log](product-specs/backend-logging-spec.md#window-rendering), and the renderer reports it
+to Sentry when crash reports are active. A failure that repeats within a minute is recorded once.
+
 Process termination signals are lifecycle ingress, not a competing shutdown owner. Electron Main
 translates `SIGINT` and `SIGTERM` into the Main shutdown request and waits for Scope release before
 asking Electron to quit. The development isolated-run supervisor owns those signals in its own

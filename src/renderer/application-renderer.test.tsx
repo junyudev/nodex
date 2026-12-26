@@ -5,7 +5,10 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/tes
 import { createDefaultWorkbenchLayoutSnapshot } from "../shared/workbench-layout";
 import { FAIL_CLOSED_RUNTIME_CAPABILITIES } from "../shared/runtime-capabilities";
 import { ApplicationSurface, useApplicationReady } from "./bootstrap/application-surface";
+import { RendererRenderFailureSchema } from "../shared/diagnostics/render-failure";
 import { mountApplicationRenderer } from "./application-renderer";
+import { installRenderFailureCapture } from "./lib/render-failure-reporting";
+import { installWindowApi } from "./test/browser-globals";
 
 const harness = vi.hoisted(() => ({
   root: null as Root | null,
@@ -63,6 +66,7 @@ afterEach(async () => {
   await act(async () => harness.root?.unmount());
   harness.root = null;
   harness.content = null;
+  installRenderFailureCapture(null);
   vi.restoreAllMocks();
   Reflect.deleteProperty(window, "api");
   document.body.innerHTML = "";
@@ -128,5 +132,38 @@ describe("application renderer mount", () => {
     expect(
       loggedErrors.mock.calls.flat().some((entry) => String(entry).includes("not wrapped in act")),
     ).toBe(false);
+  });
+
+  test("records a contained failure once while the rest of the window keeps working", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const invoke = vi.fn().mockResolvedValue(undefined);
+    installWindowApi({ invoke });
+    const error = new Error("message failed");
+    const captureRenderFailure = vi.fn();
+    installRenderFailureCapture(captureRenderFailure);
+    function Message(): never {
+      throw error;
+    }
+    harness.content = (
+      <ReadyWorkbench>
+        <p>Rest of the window</p>
+        <ApplicationSurface active={false} resetKey={null}>
+          <Message />
+        </ApplicationSurface>
+      </ReadyWorkbench>
+    );
+    await act(async () => mount());
+    await act(async () => screen.getByRole("button", { name: "Try again" }).click());
+
+    expect(screen.getByText("Rest of the window")).toBeTruthy();
+    const recorded = invoke.mock.calls.filter(
+      ([channel]) => channel === "diagnostics:render-failure",
+    );
+    expect(recorded).toHaveLength(1);
+    const failure = RendererRenderFailureSchema.parse(recorded[0]?.[1]);
+    expect(failure).toMatchObject({ contained: true, name: "Error", message: "message failed" });
+    expect(failure.components[0]).toContain("Message");
+    expect(captureRenderFailure).toHaveBeenCalledOnce();
+    expect(captureRenderFailure.mock.calls[0]?.[0]).toBe(error);
   });
 });

@@ -48,6 +48,7 @@ import type { AcpIpcApi } from "./acp-api";
 import type { AgentsMapReadInput, AgentsMapSnapshot } from "./agents-map";
 import type { AgentRuntimeIpcApi } from "./agent-runtime-api";
 import type { RendererFrameHealth } from "./diagnostics/frame-health";
+import type { RendererRenderFailure } from "./diagnostics/render-failure";
 import type { AgentModelCatalog, AgentModelCatalogInput } from "./agent-model-catalog";
 import type {
   CodexVisualizationStateIdentity,
@@ -1022,6 +1023,10 @@ export interface IpcApi
   };
   "diagnostics:renderer-frames": {
     args: [input: RendererFrameHealth];
+    result: void;
+  };
+  "diagnostics:render-failure": {
+    args: [input: RendererRenderFailure];
     result: void;
   };
   "persisted-atom:sync-request": { args: []; result: PersistedAtomSnapshot };

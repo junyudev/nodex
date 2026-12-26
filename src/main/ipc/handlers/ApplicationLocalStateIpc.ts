@@ -10,6 +10,7 @@ import {
 } from "../../../shared/space-personal-state";
 import { MainConfig } from "../../app/MainConfig";
 import { RendererFrameHealthSchema } from "../../../shared/diagnostics/frame-health";
+import { RendererRenderFailureSchema } from "../../../shared/diagnostics/render-failure";
 import { isDevRuntimeMetricsEnabled, logDevRuntimeMetric } from "../../dev-runtime-metrics";
 import { safeBroadcastToWindows } from "../../ipc-safe-send";
 import { ProfilePersistedAtoms } from "../../local-store/ProfilePersistedAtoms";
@@ -91,6 +92,22 @@ export const live: Layer.Layer<
                 window: event.sender.id,
                 ...frames.data,
               }));
+          }),
+        ),
+      ),
+    );
+    yield* handleControl("diagnostics:render-failure", (event, input) =>
+      authorize(event, true).pipe(
+        Effect.tap(() =>
+          Effect.sync(() => {
+            const failure = RendererRenderFailureSchema.safeParse(input);
+            if (!failure.success) return;
+            const { contained, ...details } = failure.data;
+            // Only the local log keeps `details`; crash reports carry the renderer's own event.
+            diagnostics.error(
+              contained ? "A view could not render" : "A window stopped rendering",
+              { window: event.sender.id, details },
+            );
           }),
         ),
       ),

@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, test } from "vite-plus/test";
+import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import type { DiagnosticsSettings } from "./types";
+import { renderFailureRootOptions } from "./render-failure-reporting";
 import { initializeRendererSentry, resetRendererSentryForTests } from "./sentry-renderer";
 import { startInactiveSpan, withActiveSpan, type RendererTracing } from "./renderer-tracing";
 
@@ -74,6 +75,35 @@ describe("renderer Sentry diagnostics", () => {
     });
 
     expect(startInactiveSpan({ name: "after diagnostics" })).toBe(recorded);
+  });
+
+  test("reports a view that cannot render only once diagnostics initialize it", async () => {
+    process.env.NODEX_SENTRY_FORCE_TEST = "1";
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const reported: unknown[] = [];
+    const fail = (message: string) => {
+      const error = new Error(message);
+      renderFailureRootOptions.onCaughtError(error, { componentStack: "\n    at Message" });
+      return error;
+    };
+    fail("before diagnostics");
+
+    await initializeRendererSentry({
+      settings: buildSettings(true),
+      adapter: {
+        init: () => {},
+        replayIntegration: () => ({}),
+        captureRenderFailure: (error) => {
+          reported.push(error);
+          return "";
+        },
+      },
+    });
+
+    expect(reported).toEqual([]);
+    const error = fail("after diagnostics");
+    expect(reported).toEqual([error]);
+    consoleError.mockRestore();
   });
 
   test("does not initialize when diagnostics are disabled", async () => {

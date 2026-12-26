@@ -14,6 +14,7 @@ import {
 import { enableAssistantStreamingDebug } from "./lib/assistant-streaming-debug";
 import { enableRendererFrameHealth } from "./lib/frame-health";
 import { installGuestPointerBoundary } from "./lib/guest-pointer-boundary";
+import { renderFailureRootOptions } from "./lib/render-failure-reporting";
 import { enableRendererRuntimeWork } from "./lib/runtime-work";
 import "./globals.css";
 
@@ -41,7 +42,7 @@ export async function mountApplicationRenderer({
     import.meta.env.DEV && runtimeCapabilities.enabledDevelopmentFeatures.includes("agentation")
       ? (await import("agentation")).Agentation
       : null;
-  const root = createRoot(rootElement);
+  const root = createRoot(rootElement, renderFailureRootOptions);
   const readiness = createApplicationReadiness();
   // The renderer-ready report is a multi-window scheduling boundary, so the
   // first full application commit must precede this function's resolution.
