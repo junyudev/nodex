@@ -89,7 +89,7 @@ describe("Conversation recovery actions", () => {
     );
     const onContinueAfterFailure = vi.fn(async () => {});
     const view = render(
-      surface({ reason: "context_budget", onCompactAndRetry, onContinueAfterFailure }),
+      surface({ reason: "context_window", onCompactAndRetry, onContinueAfterFailure }),
     );
     const compact = view.getByRole("button", { name: "Compact and retry" });
     await act(async () => {

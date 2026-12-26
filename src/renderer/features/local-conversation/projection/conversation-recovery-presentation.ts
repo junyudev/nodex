@@ -47,7 +47,7 @@ export function recoveryStatusMessage(recovery: ConversationRecovery) {
     });
   if (recovery.state === "failed") {
     switch (recovery.reason) {
-      case "context_budget":
+      case "context_window":
         return defineMessage({
           id: "conversation.conversationRecoveryPresentation.needsCompaction",
           defaultMessage: "Conversation needs compaction",
@@ -234,7 +234,7 @@ export function recoveryAction(
   // The composer offers the fix; once the chat has a working directory the same message runs.
   if (recovery.reason === "workspace_missing") return null;
   if (recovery.reason === "message_admission") return null;
-  if (recovery.reason === "context_budget") return "compact-and-retry";
+  if (recovery.reason === "context_window") return "compact-and-retry";
   if (recovery.reason === "authentication" || recovery.reason === "usage_limit")
     return "manage-provider";
   return "continue";

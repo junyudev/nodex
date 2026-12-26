@@ -1,12 +1,13 @@
 import { MessageDeliveryTiming } from "./MessageDeliveryTiming.ts";
 import { isUsageLimitWaitOverdue } from "./RunRecoveryPolicy.ts";
 import { stopUnfinishedWorkflowSummary } from "@nodex/provider-core/server/workflowRunState";
-import { NODEX_FAILURE_CODES } from "@nodex/provider-core/failureCause";
+import { NODEX_FAILURE_CODES, providerFailureCause } from "@nodex/provider-core/failureCause";
 import { questionNoticeId, pendingTaskQuestions } from "./DelegatedTaskQuestions.ts";
 import * as ExecutionHost from "@nodex/provider-core/server/ExecutionHost";
 import { RetainedModelPolicyOrigin, RuntimeModelPolicy } from "../nodex/ModelPolicy.ts";
 import { RuntimeUsageLimitContinuation } from "../nodex/UsageLimitContinuation.ts";
 import {
+  CONTINUE_PROMPT,
   eligibleRunRecovery,
   hasPendingRunRecovery,
   recoveryEffectId,
@@ -204,6 +205,7 @@ import {
 } from "./ThreadForkService.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import { isNativeCompactCommand, isNativeMaintenanceCommand } from "./nativeMaintenanceCommand.ts";
+import { historicalMessage } from "@nodex/provider-core/server/handoffBudget";
 import type * as ProviderAdapter from "@nodex/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
 
@@ -13787,6 +13789,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : parentProjection.providerThreads.find(
               (candidate) => candidate.id === parentRun.providerThreadId,
             );
+      const resultItem = childProjection.turnItems.find((item) => item.id === result.turnItemId);
+      const resultMessage = resultItem === undefined ? null : historicalMessage(resultItem);
       const resultHandoff: OrchestrationV2ContextHandoff | null =
         parentRun === undefined ||
         childProviderThread === undefined ||
@@ -13811,6 +13815,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               status: "ready",
               summaryMessageId: result.messageId,
               summaryText: result.text,
+              history: {
+                messages: resultMessage === null ? [] : [resultMessage],
+                coverage: `Result of delegated task ${task.id}, which ended with status ${terminalStatus}. If it is omitted here, use task_status with this taskId to read it.`,
+                omittedItems: resultMessage === null ? 1 : 0,
+              },
               createdByProviderInstanceId: childRun.providerInstanceId,
               createdAt: now,
               updatedAt: now,
@@ -14283,10 +14292,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       failed?.status !== "failed" ||
       original === undefined ||
       !source.turnItems.some(
-        (item) => item.type === "error" && item.failure.code === "context_budget_exhausted",
+        (item) => item.type === "error" && providerFailureCause(item.failure) === "context_window",
       )
     )
-      return yield* reject("This Run does not have a recoverable context budget failure.");
+      return yield* reject("This Run did not outgrow its context.");
     if (failed.activeAttemptId === null || failed.providerThreadId === null)
       return yield* reject("The failed request has no native conversation.");
     const native = yield* projectionStore
@@ -14351,6 +14360,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: yield* DateTime.now,
         payload: { ...latest, contextRecovery: { ...latest.contextRecovery, phase: "complete" } },
       });
+    // A person who only asked to compact gets just that, with no work to go on with.
+    if (retry && isNativeMaintenanceCommand(original) && failed.contextRecovery === undefined)
+      return;
     const messageId = MessageId.make(
       `context-recovery:${failed.id}:${retry ? "retry" : "compact"}`,
     );
@@ -14360,12 +14372,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandId: command.commandId,
         threadId: command.threadId,
         messageId,
-        text: retry ? original.text : "/compact",
-        attachments: retry ? original.attachments : [],
-        ...(retry && failed.sourcePlanRef !== undefined
-          ? { sourcePlanRef: failed.sourcePlanRef }
-          : {}),
-        ...(retry && original.context !== undefined ? { context: original.context } : {}),
+        // The Agent outgrew its context while working on the request, so its conversation
+        // already holds both; sending the request again would start that work over.
+        text: retry ? CONTINUE_PROMPT : "/compact",
+        attachments: [],
         modelSelection: failed.modelSelection,
         ...(failed.interactionMode === undefined
           ? {}

@@ -1834,21 +1834,8 @@ const OrchestrationV2ProviderFailureCode = TrimmedNonEmptyString.check(Schema.is
  * Producers must redact credentials before constructing this value. The
  * schema bounds every provider-controlled string as a second line of defense.
  */
-export const OrchestrationV2ContextBudget = Schema.Struct({
-  capacity: NonNegativeInt,
-  occupancy: NonNegativeInt,
-  currentInput: NonNegativeInt,
-  reservedTokens: NonNegativeInt,
-  futureWorkReserve: NonNegativeInt,
-  allowance: NonNegativeInt,
-  requiredTokens: NonNegativeInt,
-  recoveryOperations: Schema.Array(Schema.Literals(["compact_and_retry", "choose_model"])),
-});
-export type OrchestrationV2ContextBudget = typeof OrchestrationV2ContextBudget.Type;
-
 export const OrchestrationV2ProviderFailure = Schema.Struct({
   diagnostic: Schema.optional(Schema.String.check(Schema.isMaxLength(2_000))),
-  contextBudget: Schema.optional(OrchestrationV2ContextBudget),
   class: OrchestrationV2ProviderFailureClass,
   message: OrchestrationV2ProviderFailureMessage,
   code: Schema.NullOr(OrchestrationV2ProviderFailureCode),

@@ -17,7 +17,8 @@ export type ProviderFailureCause =
   | "process_lost"
   | "usage_limit"
   | "authentication"
-  | "context_budget"
+  /** The conversation no longer fits the model, by the Agent's own account. */
+  | "context_window"
   | "model_not_applied"
   | "message_admission"
   /** The working directory must exist before the original message can be sent. */
@@ -31,7 +32,7 @@ export type ProviderFailureCause =
 
 export type ProviderFailureEvidence = Pick<
   OrchestrationV2ProviderFailure,
-  "class" | "code" | "message" | "diagnostic" | "contextBudget" | "httpStatusCode"
+  "class" | "code" | "message" | "diagnostic" | "httpStatusCode"
 >;
 
 /** Nodex-originated codes for failures it observes itself rather than hears from the Agent. */
@@ -87,7 +88,7 @@ const USAGE_LIMIT_CODES = new Set<string>([
   "blocking_limit",
 ]);
 const AUTHENTICATION_CODES = new Set<string>(["unauthorized", "authentication_failed"]);
-const CONTEXT_BUDGET_CODES = new Set<string>(["context_budget_exhausted"]);
+const CONTEXT_WINDOW_CODES = new Set<string>(["contextWindowExceeded", "prompt_too_long"]);
 const REFUSED_CODES = new Set<string>([
   "badRequest",
   "invalid_request",
@@ -100,7 +101,6 @@ const REFUSED_CODES = new Set<string>([
   "sandboxError",
   "threadRollbackFailed",
   "activeTurnNotSteerable",
-  "contextWindowExceeded",
   "sessionBudgetExceeded",
   "context_handoff_unsupported",
   // Claude results that end because a configured limit was reached.
@@ -134,8 +134,7 @@ export function providerFailureCause(failure: ProviderFailureEvidence): Provider
   if (code === NODEX_FAILURE_CODES.workspaceMissing) return "workspace_missing";
   if (code === NODEX_FAILURE_CODES.modelNotApplied) return "model_not_applied";
   if (code === NODEX_FAILURE_CODES.messageAdmissionMissing) return "message_admission";
-  if (failure.contextBudget !== undefined || (code !== null && CONTEXT_BUDGET_CODES.has(code)))
-    return "context_budget";
+  if (code !== null && CONTEXT_WINDOW_CODES.has(code)) return "context_window";
   if (failure.class === "usage_limit" || (code !== null && USAGE_LIMIT_CODES.has(code)))
     return "usage_limit";
   if (code !== null && UNRECOVERABLE_CODES.has(code)) return "unrecoverable";

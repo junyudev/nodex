@@ -2,6 +2,7 @@ import { NODEX_FAILURE_CODES } from "@nodex/provider-core/failureCause";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import { RuntimeModelPolicy } from "../nodex/ModelPolicy.ts";
 import {
+  CONTINUE_PROMPT,
   readRunRecoveryContext,
   settleFailedRunAttempt,
   type RunFailureItem,
@@ -46,7 +47,6 @@ import {
   handoffTokenCapConfig,
   contextHandoffDeliveredTo,
   handoffBudget,
-  handoffBudgetEvidence,
   contextUsageForHandoff,
   latestNativeContextUsage,
 } from "@nodex/provider-core/server/handoffBudget";
@@ -1419,7 +1419,7 @@ export const layer: Layer.Layer<
       const userText = syntheticContinuation
         ? continuation === "empty"
           ? ""
-          : "Continue where you left off."
+          : CONTINUE_PROMPT
         : projectMessageForProvider({
             text: inputMessage.providerText ?? inputMessage.text,
             context: inputMessage.context,
@@ -1460,20 +1460,13 @@ export const layer: Layer.Layer<
         ...runningProviderThread,
         contextUsage: handoffUsage,
       };
-      const retainedRequestItems =
-        run.contextRecovery?.phase !== "retry"
-          ? []
-          : (yield* projectionStore.getThreadRecords(input.threadId, ["turnItems"], {
-              turnItemRunIds: [run.contextRecovery.failedRunId],
-              turnItemTypes: ["user_message", "error"],
-            })).turnItems.map((item) => item.id);
       // A prepared handoff may already carry a missed request. Recording it again would repeat
       // its coverage; items that handoff omitted for budget can still be recovered here.
       const carriedItemIds = effectiveHandoffs.flatMap(
         (handoff) => handoff.history?.messages.map((message) => message.itemId) ?? [],
       );
       const retryHistoryInput = {
-        excludeItemIds: [...new Set([...retainedRequestItems, ...carriedItemIds])],
+        excludeItemIds: [...new Set(carriedItemIds)],
         scope: "local" as const,
         threadId: input.threadId,
         runOrdinalTo: run.ordinal - 1,
@@ -1554,7 +1547,7 @@ export const layer: Layer.Layer<
             deferInline: compact,
             providerThread: runningProviderThread,
             budget: Effect.gen(function* () {
-              return handoffBudgetEvidence({
+              return handoffBudget({
                 tokenCap,
                 modelContextWindow,
                 // The note is sent with the user text, so it spends the same allowance.
