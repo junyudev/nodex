@@ -567,11 +567,6 @@ fn refresh_lifecycle_projection(
            library_rank_key = (SELECT rank_key FROM library_block_placements WHERE block_id = ?1), updated_at = ?2 \
          WHERE page_block_id = ?1", params![page, now],
     )?;
-    connection.execute(
-        "UPDATE scheduled_page_index SET lifecycle = (SELECT lifecycle FROM blocks WHERE id = ?1), \
-           source_metadata_revision = (SELECT metadata_revision FROM blocks WHERE id = ?1), updated_at = ?2 \
-         WHERE page_block_id = ?1", params![page, now],
-    )?;
     Ok(())
 }
 
@@ -1180,6 +1175,7 @@ pub(super) fn restore(
                 )
             }));
             let effects = MutationEffects {
+                page_schedules: Vec::new(),
                 page_file_entries: Vec::new(),
                 file_revisions: BTreeMap::new(),
                 file_mutation: Default::default(),

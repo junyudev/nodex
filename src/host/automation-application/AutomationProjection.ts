@@ -240,21 +240,6 @@ export const toCoreAutomationInput = (input: AutomationCreateInput): CoreAutomat
   };
 };
 
-export function finiteDateMilliseconds(value: Date, label: string): number;
-export function finiteDateMilliseconds(
-  value: Date | null | undefined,
-  label: string,
-): number | null;
-export function finiteDateMilliseconds(
-  value: Date | null | undefined,
-  label: string,
-): number | null {
-  if (value === null || value === undefined) return null;
-  const milliseconds = value.getTime();
-  if (Number.isFinite(milliseconds)) return milliseconds;
-  throw new Error(`Scheduled Page ${label} is invalid`);
-}
-
 export const requireAutomation = (
   committed: AutomationApplyResult,
   automationId: string,

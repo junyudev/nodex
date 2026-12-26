@@ -10,8 +10,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::database::{
     PageCopyDataSourceDestination, PageCopyPositionAnchor, PageCopyValueDraft,
-    PageCopyViewPlacement, copy_relation_edges, current_page_key_for_page,
-    ensure_database_page_key, place_copied_page_in_data_source,
+    PageCopyViewPlacement, current_page_key_for_page, place_copied_page_in_data_source,
     validate_page_copy_data_source_destination,
 };
 use crate::document::{
@@ -121,40 +120,6 @@ struct PersistedCopyDocuments {
 struct ExplicitRootIdentity<'a> {
     page_id: &'a str,
     document_id: &'a str,
-}
-
-pub(crate) struct OccurrencePageCloneInput<'a> {
-    pub(crate) commit_context: &'a CommitContext,
-    pub(crate) actor_project_id: Option<&'a str>,
-    pub(crate) operation_id: &'a str,
-    pub(crate) source_page_id: &'a str,
-    pub(crate) new_page_id: &'a str,
-    pub(crate) lifecycle: &'a str,
-    pub(crate) status: Option<&'a str>,
-    pub(crate) scheduled_start: &'a str,
-    pub(crate) scheduled_end: &'a str,
-    pub(crate) is_all_day: bool,
-    pub(crate) recurrence_json: &'a str,
-    pub(crate) reminders_json: &'a str,
-    pub(crate) schedule_timezone: Option<&'a str>,
-    pub(crate) primary_placement: crate::database::ViewOrderPlacement<'a>,
-    pub(crate) now: &'a str,
-}
-
-pub(crate) struct OccurrencePageCloneResult {
-    pub(crate) page_id: String,
-    pub(crate) database_id: String,
-    pub(crate) affected_document_ids: Vec<String>,
-}
-
-struct OccurrenceSourceAuthority {
-    lifecycle: String,
-    document_id: String,
-    document_readiness: String,
-    document_authority: String,
-    membership_id: String,
-    data_source_id: String,
-    database_id: String,
 }
 
 pub(super) fn write_parent(
@@ -299,6 +264,7 @@ pub(super) fn copy_page(
                 context,
                 operation_id,
                 MutationEffects {
+                    page_schedules: Vec::new(),
                     page_file_entries: Vec::new(),
                     file_revisions: BTreeMap::new(),
                     file_mutation: Default::default(),
@@ -664,308 +630,6 @@ pub(super) fn execute_page_copy(
         },
         document_commits: std::mem::take(&mut persisted_documents.commits),
         committed_at: now,
-    })
-}
-
-pub(crate) fn clone_page_for_occurrence(
-    connection: &Connection,
-    library_id: &str,
-    store_epoch: &str,
-    assets_root: &Path,
-    input: OccurrencePageCloneInput<'_>,
-) -> Result<OccurrencePageCloneResult, StoreError> {
-    if !matches!(input.lifecycle, "active" | "archived") {
-        return Err(invalid("Occurrence clone lifecycle is invalid"));
-    }
-    let source = connection
-        .query_row(
-            "SELECT block.lifecycle, page.document_id, document.readiness, document.authority, \
-               membership.id, \
-               membership.data_source_id, source.home_database_block_id \
-             FROM pages page \
-             JOIN blocks block ON block.id = page.block_id \
-               AND block.library_id = page.library_id AND block.type = 'page' \
-             JOIN documents document ON document.id = page.document_id \
-               AND document.library_id = block.library_id \
-             JOIN data_source_page_memberships membership ON membership.page_block_id = page.block_id \
-               AND membership.removed_at IS NULL \
-             JOIN data_sources source ON source.id = membership.data_source_id \
-               AND source.library_id = block.library_id \
-             WHERE page.block_id = ?1 AND page.library_id = ?2 \
-               AND page.parent_kind = 'data_source' AND page.parent_id = source.id",
-            params![input.source_page_id, library_id],
-            |row| {
-                Ok(OccurrenceSourceAuthority {
-                    lifecycle: row.get(0)?,
-                    document_id: row.get(1)?,
-                    document_readiness: row.get(2)?,
-                    document_authority: row.get(3)?,
-                    membership_id: row.get(4)?,
-                    data_source_id: row.get(5)?,
-                    database_id: row.get(6)?,
-                })
-            },
-        )
-        .optional()?
-        .ok_or_else(|| not_found("Occurrence source Page is unavailable"))?;
-    if source.lifecycle == "deleted"
-        || source.document_readiness != "ready"
-        || source.document_authority != "ydoc_primary"
-    {
-        return Err(not_found("Occurrence source Page is unavailable"));
-    }
-    let target_document_id = format!("document:{}", input.new_page_id);
-    let plan = build_copy_plan(
-        connection,
-        input.operation_id,
-        library_id,
-        input.source_page_id,
-        &source.document_id,
-        Some(ExplicitRootIdentity {
-            page_id: input.new_page_id,
-            document_id: &target_document_id,
-        }),
-    )?;
-    assert_fresh_identities(connection, &plan)?;
-    let resolved_parent = super::mutation::ResolvedWriteParent {
-        parent_key: format!("library:{library_id}"),
-        page_id: None,
-        actor_project_id: input.actor_project_id.map(str::to_owned),
-
-        document: None,
-        before_block_id: None,
-    };
-    stage_copy_authority(
-        connection,
-        None,
-        library_id,
-        &resolved_parent,
-        input.source_page_id,
-        input.new_page_id,
-        &plan,
-        &LibraryWriteParent::Library { before: None },
-        input.now,
-    )?;
-    super::page_file_entries::copy_for_pages(
-        connection,
-        library_id,
-        &plan
-            .documents
-            .iter()
-            .filter(|document| document.owner_type == "page")
-            .map(|document| {
-                (
-                    document.source_owner_id.clone(),
-                    document.target_owner_id.clone(),
-                )
-            })
-            .collect(),
-        input.now,
-    )?;
-    let document_heads = persist_copy_documents(
-        connection,
-        input.commit_context,
-        input.actor_project_id,
-        &plan,
-        store_epoch,
-        input.operation_id,
-        input.now,
-        assets_root,
-    )?;
-
-    connection.execute(
-        "DELETE FROM library_block_placements WHERE block_id = ?1 AND library_id = ?2",
-        params![input.new_page_id, library_id],
-    )?;
-    let block_changed = connection.execute(
-        "UPDATE blocks SET lifecycle = ?1, updated_at = ?2 \
-         WHERE id = ?3 AND library_id = ?4 AND type = 'page'",
-        params![input.lifecycle, input.now, input.new_page_id, library_id,],
-    )?;
-    let page_changed = connection.execute(
-        "UPDATE pages SET parent_kind = 'data_source', parent_id = ?1, \
-           updated_at = ?2 WHERE block_id = ?3 AND library_id = ?4",
-        params![
-            source.data_source_id,
-            input.now,
-            input.new_page_id,
-            library_id,
-        ],
-    )?;
-    if block_changed != 1 || page_changed != 1 {
-        return Err(corrupt("Occurrence clone root placement disappeared"));
-    }
-    let membership_id = format!(
-        "membership:{}",
-        sha256(format!("{}\0{}", source.data_source_id, input.new_page_id).as_bytes())
-    );
-    connection.execute(
-        "INSERT INTO data_source_page_memberships( \
-           id, data_source_id, page_block_id, revision, created_at, removed_at \
-         ) VALUES (?1, ?2, ?3, 1, ?4, NULL)",
-        params![
-            membership_id,
-            source.data_source_id,
-            input.new_page_id,
-            input.now
-        ],
-    )?;
-    ensure_database_page_key(
-        connection,
-        library_id,
-        &source.database_id,
-        input.new_page_id,
-        input.now,
-    )?;
-
-    let database_values = connection
-        .prepare(
-            "SELECT value.property_id, value.value_type, value.value_json \
-             FROM data_source_property_values value \
-             JOIN data_source_properties property ON property.data_source_id = value.data_source_id \
-               AND property.id = value.property_id AND property.lifecycle = 'active' \
-             WHERE value.data_source_id = ?1 AND value.membership_id = ?2 ORDER BY value.property_id",
-        )?
-        .query_map(params![source.data_source_id, source.membership_id], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-            ))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut required_schedule = BTreeSet::new();
-    for (property_id, value_type, value_json) in database_values {
-        let next_value = match property_id.as_str() {
-            "status" => serde_json::to_string(
-                input
-                    .status
-                    .ok_or_else(|| corrupt("Occurrence clone is missing its workflow Status"))?,
-            )
-            .map_err(|_| internal("Occurrence status JSON"))?,
-            "scheduled_start" => {
-                required_schedule.insert("scheduled_start");
-                serde_json::to_string(input.scheduled_start)
-                    .map_err(|_| internal("Occurrence start JSON"))?
-            }
-            "scheduled_end" => {
-                required_schedule.insert("scheduled_end");
-                serde_json::to_string(input.scheduled_end)
-                    .map_err(|_| internal("Occurrence end JSON"))?
-            }
-            _ => value_json,
-        };
-        connection.execute(
-            "INSERT INTO data_source_property_values( \
-               data_source_id, membership_id, property_id, value_type, value_json, revision, updated_at \
-             ) VALUES (?1, ?2, ?3, ?4, ?5, 1, ?6)",
-            params![
-                source.data_source_id,
-                membership_id,
-                property_id,
-                value_type,
-                next_value,
-                input.now,
-            ],
-        )?;
-    }
-    crate::database::initialize_cloned_membership(
-        connection,
-        &source.data_source_id,
-        &membership_id,
-        input.now,
-    )?;
-    copy_relation_edges(
-        connection,
-        &source.data_source_id,
-        &source.membership_id,
-        &membership_id,
-        input.now,
-    )?;
-    if required_schedule.len() != 2 {
-        return Err(corrupt(
-            "Occurrence source Page is missing required schedule properties",
-        ));
-    }
-    let recurrence = serde_json::from_str::<serde_json::Value>(input.recurrence_json)
-        .map_err(|_| corrupt("Occurrence clone recurrence JSON is invalid"))?;
-    let reminders = serde_json::from_str::<serde_json::Value>(input.reminders_json)
-        .map_err(|_| corrupt("Occurrence clone reminder JSON is invalid"))?;
-    let intrinsic_overrides = [
-        (
-            "schedule.isAllDay",
-            serde_json::Value::Bool(input.is_all_day),
-        ),
-        ("recurrence.config", recurrence),
-        ("reminders.config", reminders),
-        (
-            "schedule.timezone",
-            input
-                .schedule_timezone
-                .map_or(serde_json::Value::Null, |value| {
-                    serde_json::Value::String(value.to_owned())
-                }),
-        ),
-    ];
-    for (property_key, value) in intrinsic_overrides {
-        let changed = connection.execute(
-            "UPDATE block_properties SET value_json = ?1, updated_at = ?2 \
-             WHERE block_id = ?3 AND library_id = ?4 AND property_key = ?5",
-            params![
-                serde_json::to_string(&value).map_err(|_| internal("Occurrence intrinsic JSON"))?,
-                input.now,
-                input.new_page_id,
-                library_id,
-                property_key,
-            ],
-        )?;
-        if changed != 1 {
-            return Err(corrupt(
-                "Occurrence source Page is missing a required intrinsic property",
-            ));
-        }
-    }
-
-    let positions = connection
-        .prepare(
-            "SELECT view.id, container.default_view_id = view.id
-             FROM database_views view
-             JOIN database_containers container ON container.block_id = view.database_block_id
-             WHERE view.database_block_id = ?1 AND view.data_source_id = ?2
-               AND view.lifecycle = 'active' ORDER BY view.id",
-        )?
-        .query_map(params![source.database_id, source.data_source_id], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    for (view_id, primary) in positions {
-        let placement = if primary {
-            input.primary_placement
-        } else {
-            crate::database::ViewOrderPlacement::After(input.source_page_id)
-        };
-        // Archived occurrences still have a retained position for later restore.
-        crate::database::restore_page_view_position(
-            connection,
-            &view_id,
-            input.new_page_id,
-            placement,
-            input.now,
-        )?;
-    }
-    crate::database::refresh_copied_page_projection(
-        connection,
-        input.new_page_id,
-        Some(&membership_id),
-        Some(&source.data_source_id),
-        input.now,
-    )?;
-    refresh_page_intrinsic_projection(connection, input.new_page_id, input.now)?;
-
-    Ok(OccurrencePageCloneResult {
-        page_id: input.new_page_id.to_owned(),
-        database_id: source.database_id,
-        affected_document_ids: document_heads.heads.into_keys().collect(),
     })
 }
 
@@ -1524,6 +1188,11 @@ fn stage_copy_authority(
                 now,
             ],
         )?;
+        if let Some(schedule) =
+            crate::schedule::CapturedSchedule::read(connection, &document.source_owner_id)?
+        {
+            schedule.copy_to(connection, library_id, &document.target_owner_id, now)?;
+        }
         if let Some(context) = context {
             connection.execute("UPDATE block_properties SET value_json=json_set(value_json,'$.owner',(SELECT member_id FROM local_profile_members WHERE library_id=?2)) WHERE block_id=?1 AND property_key='work'",params![document.target_owner_id,library_id])?;
             super::members::initialize_owner(connection, context, &document.target_owner_id, None)?;
@@ -2293,11 +1962,13 @@ mod tests {
             },
             pages: vec![
                 LibraryAgentCreatePageDraft {
+                    schedule: None,
                     title_markdown: "**First**".to_owned(),
                     markdown: "First body".to_owned(),
                     values: Vec::new(),
                 },
                 LibraryAgentCreatePageDraft {
+                    schedule: None,
                     title_markdown: "Second".to_owned(),
                     markdown: "Second body".to_owned(),
                     values: Vec::new(),

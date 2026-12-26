@@ -1,4 +1,5 @@
 import { CoreRequestClass } from "../main/core-runtime/CoreRequestClass";
+import { agentWorkReadSchema } from "../shared/agent-work";
 import { AgentsMapReadInputSchema } from "../shared/schemas/agents-map";
 import { InboxSkillAvailabilityInputSchema } from "../shared/schemas/inbox";
 import * as Effect from "effect/Effect";
@@ -64,6 +65,8 @@ export const executeHostCommand = (
       }
       case "agents_map":
         return yield* host.agentsMap.read(AgentsMapReadInputSchema.parse(input));
+      case "agent_work":
+        return yield* host.agentsMap.work(agentWorkReadSchema.parse(input));
       case "connection":
         return yield* host.activity.connection;
       case "providers":

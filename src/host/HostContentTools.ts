@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect";
 import { makeWithCapture as makeContent } from "../main/app-tools/ContentAppTools";
 import { makeWithCapture as makeQuery } from "../main/app-tools/ContentQueryAppTools";
 import { makeWithCapture as makeAutomations } from "../main/app-tools/AutomationAppTools";
+import { makeWithCapture as makeSchedules } from "../main/app-tools/ScheduleAppTools";
 import { makeWithCapture as makeDecisions } from "../main/app-tools/DecisionRunAppTools";
 import { makeWithCapture as makeWork } from "../main/app-tools/WorkAppTools";
 import { makeWithCapture as makeInbox } from "../main/app-tools/InboxAppTools";
@@ -19,6 +20,7 @@ import {
 export const hostContentToolGroups = [
   "content",
   "query",
+  "schedules",
   "automations",
   "decisions",
   "work",
@@ -38,6 +40,7 @@ export const make = Effect.gen(function* () {
   return {
     content: yield* makeContent(captureHostedAppToolAuthority),
     query: yield* makeQuery(captureHostedAppToolAuthority),
+    schedules: yield* makeSchedules(captureHostedAppToolAuthority),
     automations: yield* makeAutomations(captureHostedAppToolAuthority),
     decisions: yield* makeDecisions(captureHostedAppToolAuthority),
     work: yield* makeWork(captureHostedAppToolAuthority),

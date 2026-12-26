@@ -1,11 +1,12 @@
 mod agent_query;
+pub(crate) mod date_value;
 mod genesis;
 mod list_drag;
 mod manual_order;
 mod mutation;
 mod order_read;
+pub(crate) mod page_fields;
 pub(crate) mod page_key;
-pub(crate) mod page_work_fields;
 pub(crate) mod project_default;
 mod projection_delta;
 pub(crate) mod property_semantics;
@@ -24,7 +25,7 @@ pub(crate) const MAX_DATABASE_VIEWS: usize = 200;
 
 pub(crate) use order_read::{
     POSITION_RANK, POSITION_REVISION, order_rank as view_order_rank,
-    position_joins as view_position_joins, preceding_positions as view_preceding_positions,
+    position_joins as view_position_joins,
 };
 
 pub(crate) use manual_order::{
@@ -49,12 +50,11 @@ pub(crate) use mutation::{
     initialize_cloned_membership, normalize_value, page_copy_view_start_anchor,
     place_copied_page_in_data_source, place_staged_page_in_data_source, plan_page_task_shorthand,
     refresh_transferred_page_projection as refresh_copied_page_projection,
-    repair_required_workflow_statuses, repair_scheduled_page_indexes,
-    resolve_page_transfer_data_source_destination, resolve_page_transfer_direct_destination,
-    resolve_page_transfer_list_destination, synchronize_membership_completion_timestamp,
-    synchronize_relation_value_projections, transfer_existing_page_for_agent_move,
-    transfer_existing_page_for_block_transfer, validate_page_copy_data_source_destination,
-    validate_page_transfer_data_source_source,
+    repair_required_workflow_statuses, resolve_page_transfer_data_source_destination,
+    resolve_page_transfer_direct_destination, resolve_page_transfer_list_destination,
+    synchronize_membership_completion_timestamp, synchronize_relation_value_projections,
+    transfer_existing_page_for_agent_move, transfer_existing_page_for_block_transfer,
+    validate_page_copy_data_source_destination, validate_page_transfer_data_source_source,
 };
 pub(crate) use mutation::{
     StatusEditOrigin, WorkflowStatusStep, follow_workflow_status, record_person_status_edit,
@@ -69,12 +69,10 @@ pub(crate) use projection_delta::{
     record_local_projection_delta, record_local_projection_read_repairs,
     record_page_detail_projection_delta, record_page_document_projection_delta,
 };
-pub(crate) use relation::{
-    RelationValueRevision, copy_relation_edges, remove_membership_task_parent_edges,
-};
+pub(crate) use relation::{RelationValueRevision, remove_membership_task_parent_edges};
 pub(crate) use window::{
-    default_page_move_view_id, mint_page_move_etag_prevalidated, page_relocation_database_targets,
-    presented_list_projection,
+    CalendarView, calendar_view, default_page_move_view_id, mint_page_move_etag_prevalidated,
+    page_relocation_database_targets, presented_list_projection,
 };
 
 #[derive(Clone, Debug)]
@@ -1970,8 +1968,8 @@ mod tests {
         let DatabaseReadValue::PropertyWindow { properties } = properties.value else {
             panic!("Property window");
         };
-        // Eleven Source Properties and the work-backed Owner and Assignee.
-        assert_eq!(properties.items.len(), 13);
+        // Nine Source Properties and the Page's own Schedule, Owner and Assignee.
+        assert_eq!(properties.items.len(), 12);
         assert!(
             properties
                 .items
@@ -3333,8 +3331,11 @@ mod tests {
             .iter()
             .map(|property| property.property_id.as_str())
             .collect::<Vec<_>>();
-        // Every Source lists the work-backed Owner and Assignee after its own Properties.
-        assert_eq!(ids[ids.len() - 3..], ["p_life0000", "assignee", "owner"]);
+        // Every Source lists the Page's own Schedule, Assignee and Owner after its Properties.
+        assert_eq!(
+            ids[ids.len() - 4..],
+            ["p_life0000", "schedule", "assignee", "owner"]
+        );
         let mut paged = Vec::new();
         let mut after = None;
         loop {
@@ -7042,78 +7043,46 @@ mod tests {
     }
 
     #[test]
-    fn schedule_index_follows_direct_property_edits_and_schema_deletion() {
+    fn a_value_edit_announces_its_page_and_views_without_the_data_source() {
         let directory = tempdir().expect("Profile");
         let home = directory.path().canonicalize().expect("absolute Profile");
         let kernel = SqliteStoreKernel::open_test(&home).expect("fresh store");
         let module = seed_grouped_fixture(
             &kernel,
             vec![GroupRowSpec {
-                page_id: "page:schedule-row",
-                title: "Scheduled row",
+                page_id: "page:due-row",
+                title: "Due row",
                 value_json: Some("\"triage\""),
                 rank_key: Some("a"),
             }],
         );
-        kernel
-            .writer()
-            .call(|connection| {
-                connection.execute(
-                    "INSERT INTO scheduled_page_index( \
-                       page_block_id, library_id, lifecycle, scheduled_start, scheduled_end, \
-                       is_all_day, recurrence_json, reminders_json, schedule_timezone, \
-                       source_metadata_revision, updated_at \
-                     ) VALUES ('page:schedule-row', 'library-1', 'active', NULL, NULL, 0, \
-                       'null', '[]', NULL, 1, ?1)",
-                    [NOW],
-                )?;
-                Ok(())
-            })
-            .expect("seed schedule index");
-
         let edited = module
             .apply(
                 &context(),
                 ModuleApplyRequest {
                     contract_version: DATABASE_CONTRACT_VERSION,
-                    operation_id: "operation:set-schedule-pair".to_owned(),
+                    operation_id: "operation:set-due-date".to_owned(),
                     store_epoch: StoreEpoch("epoch-1".to_owned()),
                     intent: vec![DatabaseIntent::EditPropertyValues {
-                        edits: vec![
-                            DatabasePropertyValueMutation {
-                                expected_membership_revision: None,
-                                address: DatabasePagePropertyAddress {
-                                    page_id: "page:schedule-row".to_owned(),
-                                    data_source_id: SOURCE_ID.to_owned(),
-                                    property_id: "scheduled_start".to_owned(),
-                                },
-                                edit: DatabasePropertyValueEdit::Replace {
-                                    expected_value_revision: 0,
-                                    value: DatabasePropertyValueInput::Datetime {
-                                        value: "2026-08-04T09:00:00.000Z".to_owned(),
-                                    },
+                        edits: vec![DatabasePropertyValueMutation {
+                            expected_membership_revision: None,
+                            address: DatabasePagePropertyAddress {
+                                page_id: "page:due-row".to_owned(),
+                                data_source_id: SOURCE_ID.to_owned(),
+                                property_id: "due_date".to_owned(),
+                            },
+                            edit: DatabasePropertyValueEdit::Replace {
+                                expected_value_revision: 0,
+                                value: DatabasePropertyValueInput::Date {
+                                    value: "2026-08-04".to_owned(),
                                 },
                             },
-                            DatabasePropertyValueMutation {
-                                expected_membership_revision: None,
-                                address: DatabasePagePropertyAddress {
-                                    page_id: "page:schedule-row".to_owned(),
-                                    data_source_id: SOURCE_ID.to_owned(),
-                                    property_id: "scheduled_end".to_owned(),
-                                },
-                                edit: DatabasePropertyValueEdit::Replace {
-                                    expected_value_revision: 0,
-                                    value: DatabasePropertyValueInput::Datetime {
-                                        value: "2026-08-04T10:00:00.000Z".to_owned(),
-                                    },
-                                },
-                            },
-                        ],
+                        }],
                     }],
                 },
             )
-            .expect("write schedule pair through Database Property authority");
-        let edit_manifest = kernel
+            .expect("write a due date");
+        let manifest = kernel
             .readers()
             .read_default(|connection| {
                 crate::infrastructure::local_commit::read_manifest(
@@ -7122,137 +7091,25 @@ mod tests {
                 )
             })
             .expect("Property edit CommitManifest");
-        assert!(edit_manifest.projection_effects.iter().any(|effect| {
+        assert!(manifest.projection_effects.iter().any(|effect| {
             matches!(
                 &effect.patch,
                 Some(LocalProjectionPatch::PageChanged { page_id, .. })
-                    if page_id == "page:schedule-row"
+                    if page_id == "page:due-row"
             )
         }));
-        assert!(edit_manifest.projection_effects.iter().any(|effect| {
+        assert!(manifest.projection_effects.iter().any(|effect| {
             matches!(
                 &effect.scope.scope,
                 LocalProjectionScope::DatabaseView { .. }
             ) && effect.patch.is_none()
         }));
-        assert!(!edit_manifest.projection_effects.iter().any(|effect| {
+        assert!(!manifest.projection_effects.iter().any(|effect| {
             matches!(
                 &effect.scope.scope,
                 LocalProjectionScope::PageDetailDataSource { .. }
             )
         }));
-
-        let indexed = kernel
-            .writer()
-            .call(|connection| {
-                connection
-                    .query_row(
-                        "SELECT scheduled_start, scheduled_end FROM scheduled_page_index \
-                         WHERE page_block_id = 'page:schedule-row'",
-                        [],
-                        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
-                    )
-                    .map_err(StoreError::from)
-            })
-            .expect("read updated schedule index");
-        assert_eq!(
-            indexed,
-            (
-                "2026-08-04T09:00:00.000Z".to_owned(),
-                "2026-08-04T10:00:00.000Z".to_owned(),
-            )
-        );
-
-        module
-            .apply(
-                &context(),
-                ModuleApplyRequest {
-                    contract_version: DATABASE_CONTRACT_VERSION,
-                    operation_id: "operation:delete-schedule-start".to_owned(),
-                    store_epoch: StoreEpoch("epoch-1".to_owned()),
-                    intent: vec![DatabaseIntent::DeleteProperty {
-                        data_source_id: SOURCE_ID.to_owned(),
-                        property_id: "scheduled_start".to_owned(),
-                        expected_data_source_revision: 1,
-                        expected_property_revision: 1,
-                    }],
-                },
-            )
-            .expect("delete one schedule Property");
-
-        let indexed_start = kernel
-            .writer()
-            .call(|connection| {
-                connection
-                    .query_row(
-                        "SELECT scheduled_start FROM scheduled_page_index \
-                         WHERE page_block_id = 'page:schedule-row'",
-                        [],
-                        |row| row.get::<_, Option<String>>(0),
-                    )
-                    .map_err(StoreError::from)
-            })
-            .expect("read degraded schedule index");
-        assert_eq!(indexed_start, None);
-
-        let (schedule_revision, metadata_revision, status_value) = kernel
-            .writer()
-            .call(|connection| {
-                let (expected_parent_revision, expected_membership_revision) = connection
-                    .query_row(
-                        "SELECT block.placement_revision, membership.revision \
-                         FROM blocks block \
-                         JOIN data_source_page_memberships membership \
-                           ON membership.page_block_id = block.id AND membership.removed_at IS NULL \
-                         WHERE block.id = 'page:schedule-row'",
-                        [],
-                        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
-                    )?;
-                let destination = PageCopyDataSourceDestination {
-                    data_source_id: SOURCE_ID.to_owned(),
-                    expected_data_source_revision: 1,
-                    values: vec![PageCopyValueDraft {
-                        property_id: "status".to_owned(),
-                        value: json!("plan"),
-                    }],
-                    view: None,
-                };
-                transfer_existing_page_for_block_transfer(
-                    connection,
-                    "library-1",
-                    Some("project-1"),
-                    "page:schedule-row",
-                    expected_parent_revision,
-                    expected_membership_revision,
-                    ExistingPageTransferTarget::DataSource(&destination),
-                    NOW,
-                )?;
-                connection
-                    .query_row(
-                        "SELECT schedule.source_metadata_revision, block.metadata_revision, value.value_json \
-                         FROM scheduled_page_index schedule \
-                         JOIN blocks block ON block.id = schedule.page_block_id \
-                         JOIN data_source_page_memberships membership \
-                           ON membership.page_block_id = block.id AND membership.removed_at IS NULL \
-                         JOIN data_source_property_values value \
-                           ON value.membership_id = membership.id \
-                          AND value.data_source_id = membership.data_source_id \
-                          AND value.property_id = 'status' \
-                         WHERE schedule.page_block_id = 'page:schedule-row'",
-                        [],
-                        |row| {
-                            Ok((
-                                row.get::<_, i64>(0)?,
-                                row.get::<_, i64>(1)?,
-                                row.get::<_, String>(2)?,
-                            ))
-                        },
-                    )
-                    .map_err(StoreError::from)
-            })
-            .expect("structural Page transfer keeps schedule coordinates current");
-        assert_eq!(schedule_revision, metadata_revision);
-        assert_eq!(status_value, "\"plan\"");
     }
 
     #[test]

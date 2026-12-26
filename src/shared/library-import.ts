@@ -25,7 +25,6 @@ export type LibraryImportPropertyKind =
   | "select"
   | "multi_select"
   | "date"
-  | "datetime"
   | "relation"
   | "tags"
   | "status";

@@ -56,6 +56,7 @@ export interface ResolveWorkbenchPanelCapabilitiesInput {
       }
     | { readonly kind: "library" }
     | { readonly kind: "inbox" }
+    | { readonly kind: "calendar" }
     | { readonly kind: "customize" }
     | null;
   existingTabKinds?: readonly WorkbenchTabKind[];
@@ -126,7 +127,8 @@ function resolveActionCapability(
   const owner = input.owner;
   if (!owner) return unavailable("no_session");
   // The Agents action can always focus its existing tab.
-  if (owner.kind === "customize") return unavailable("owner_not_supported");
+  if (owner.kind === "customize" || owner.kind === "calendar")
+    return unavailable("owner_not_supported");
   if (kind === "agents") {
     if (owner.kind === "library") return unavailable("owner_not_supported");
     return input.panelId === "right" || owner.kind === "session"

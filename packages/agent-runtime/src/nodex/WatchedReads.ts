@@ -26,6 +26,7 @@ export const AGENT_RUNTIME_WATCHABLE_READS: ReadonlySet<AgentRuntimeMethod> =
     "tasks.overview",
     "tasks.overviews",
     "execution.recent-runs",
+    "execution.runs-between",
     "events.observe",
   ]);
 

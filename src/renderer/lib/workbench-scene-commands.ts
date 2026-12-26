@@ -766,6 +766,7 @@ export function prepareWorkbenchSceneCommand(
     if (
       (sceneOwner.kind === "project" ||
         sceneOwner.kind === "inbox" ||
+        sceneOwner.kind === "calendar" ||
         sceneOwner.kind === "customize") &&
       command.panelId === "right" &&
       (command.collapsed === true || command.size?.fullWidth === false)

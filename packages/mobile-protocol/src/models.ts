@@ -314,6 +314,7 @@ export const TurnEntrySchema = z.looseObject({
         "review",
         "reply",
         "ready_to_start",
+        "scheduled",
         "starting",
         "waiting_on_prerequisite",
         "waiting",

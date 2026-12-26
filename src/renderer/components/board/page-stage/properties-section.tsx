@@ -6,7 +6,6 @@ import { createElement, useMemo, useState, type ReactNode } from "react";
 import { ThreadsIcon } from "@/components/workbench/threads-icon";
 import { NodexDropdown } from "@/components/ui/dropdown";
 import { toast } from "@/components/ui/toast";
-import { SchedulePopover } from "@/components/board/schedule-popover";
 import { dataSourcePropertyIcon } from "@/components/database/data-source-property-presentation";
 import { PropertyEmptyValue } from "@/components/database/property-empty-value";
 import {
@@ -46,6 +45,10 @@ import { CURRENT_CHAT_LABEL_MESSAGE } from "@/lib/page-chat-actions";
 import { selectLinkableChatCandidates } from "@/lib/page-stage-related-chat-candidates";
 import { usePageFiles } from "@/lib/use-page-files";
 import { usePageTurn } from "@/lib/page-turn-runtime";
+import { PageScheduleValue } from "@/features/schedule/schedule-property";
+import { usePageSchedule } from "@/features/schedule/schedule-runtime";
+import { parseDateValue } from "../../../../shared/date-value";
+import type { ScheduleSlot } from "../../../../shared/page-schedule";
 import { useMountAction } from "@/lib/use-mount-action";
 import { resolveDataSourcePropertyPresentationRole } from "@/lib/data-source-property-presentation-role";
 import { cn } from "@/lib/utils";
@@ -514,7 +517,6 @@ function DataSourcePropertyRow({
 }
 
 const isStatusRow = (row: PageStagePropertyRowModel) =>
-  row.kind === "property" &&
   resolveDataSourcePropertyPresentationRole(row.item.property).kind === "status";
 
 /** Whose move the Page waits for joins its Status, so stage and turn read as one fact. */
@@ -530,27 +532,16 @@ function PageStatusTurnSlot({ controller }: PageStagePropertiesSectionProps) {
   );
 }
 
-function PropertyListRow({
-  row,
-  controller,
+function ScheduleRow({
+  pageId,
+  known,
   openOnMount,
-}: PageStagePropertiesSectionProps & {
-  readonly row: PageStagePropertyRowModel;
+}: {
+  readonly pageId: string;
+  readonly known: ScheduleSlot | null;
   readonly openOnMount: boolean;
 }) {
   const intl = useIntl();
-
-  if (row.kind === "property") {
-    return (
-      <DataSourcePropertyRow
-        item={row.item}
-        controls={controller.propertyControls}
-        openOnMount={openOnMount}
-        trailing={isStatusRow(row) ? <PageStatusTurnSlot controller={controller} /> : undefined}
-      />
-    );
-  }
-  if (!controller.schedulePage) return null;
   return (
     <PageStagePropertyRow
       icon={<ClockIcon />}
@@ -559,17 +550,13 @@ function PropertyListRow({
         defaultMessage: "Schedule",
       })}
     >
-      <SchedulePopover
-        schedule={controller.schedule}
-        page={controller.schedulePage}
-        canCompleteOccurrence={controller.canCompleteOccurrence}
-        openOnMount={openOnMount}
-      />
+      <PageScheduleValue pageId={pageId} known={known} openOnMount={openOnMount} />
     </PageStagePropertyRow>
   );
 }
 
 /** Page capabilities that share the Properties disclosure with Source Properties. */
+const SCHEDULE_KEY = "page:schedule";
 const ASSIGNEE_KEY = "page:assignee";
 const LINKED_CHATS_KEY = "page:linked-chats";
 const FILES_KEY = "page:files";
@@ -666,15 +653,23 @@ export function PageStagePropertiesSection({ controller }: PageStagePropertiesSe
   const hasTurn = Boolean(turn?.reason && turn.actor.kind !== "none");
   const page = controller.page;
   // A Page with work always shows its Status row, which carries whose move it is.
-  const rows = controller.propertyControls.rows
-    .filter((row) =>
-      row.kind === "property"
-        ? !["owner", "assignee"].includes(row.item.property.propertyId)
-        : controller.schedulePage !== null,
-    )
-    .map((row) => (hasTurn && isStatusRow(row) ? { ...row, shownByLayout: true } : row));
+  const rows = controller.propertyControls.rows.map((row) =>
+    hasTurn && isStatusRow(row) ? { ...row, shownByLayout: true } : row,
+  );
+  // The Page's row already says when it is planned, so its line is there before the schedule is.
+  const schedule = usePageSchedule(pageId);
+  const knownSlot =
+    parseDateValue(
+      controller.propertyControls.properties.find((item) => item.property.propertyId === "schedule")
+        ?.value,
+    )?.slot ?? null;
   const entries: readonly PageStagePropertyDisclosureEntry[] = [
     ...rows,
+    {
+      key: SCHEDULE_KEY,
+      shownByLayout: schedule === undefined ? knownSlot !== null : schedule !== null,
+      empty: true,
+    },
     ...(page?.pageWork
       ? [{ key: ASSIGNEE_KEY, shownByLayout: Boolean(page.pageWork.assignee), empty: true }]
       : []),
@@ -724,22 +719,23 @@ export function PageStagePropertiesSection({ controller }: PageStagePropertiesSe
     ? [
         ...rows
           .filter((row) => isChoice(row.key))
-          .map((row) =>
-            row.kind === "property"
-              ? {
-                  key: row.key,
-                  icon: createElement(dataSourcePropertyIcon(row.item.property)),
-                  label: propertyLabel(row.item.property, intl),
-                }
-              : {
-                  key: row.key,
-                  icon: <ClockIcon />,
-                  label: intl.formatMessage({
-                    id: "board.propertiesSection.schedule",
-                    defaultMessage: "Schedule",
-                  }),
-                },
-          ),
+          .map((row) => ({
+            key: row.key,
+            icon: createElement(dataSourcePropertyIcon(row.item.property)),
+            label: propertyLabel(row.item.property, intl),
+          })),
+        ...(isChoice(SCHEDULE_KEY)
+          ? [
+              {
+                key: SCHEDULE_KEY,
+                icon: <ClockIcon />,
+                label: intl.formatMessage({
+                  id: "board.propertiesSection.schedule",
+                  defaultMessage: "Schedule",
+                }),
+              },
+            ]
+          : []),
         ...(page.pageWork && isChoice(ASSIGNEE_KEY)
           ? [
               {
@@ -780,11 +776,12 @@ export function PageStagePropertiesSection({ controller }: PageStagePropertiesSe
     : [];
 
   const propertyRow = (row: PageStagePropertyRowModel) => (
-    <PropertyListRow
+    <DataSourcePropertyRow
       key={row.key}
-      row={row}
-      controller={controller}
+      item={row.item}
+      controls={controller.propertyControls}
       openOnMount={opensOnMount(row.key)}
+      trailing={isStatusRow(row) ? <PageStatusTurnSlot controller={controller} /> : undefined}
     />
   );
   // Mounted even while tucked away, so a File arriving meanwhile is still known to be new.
@@ -816,6 +813,9 @@ export function PageStagePropertiesSection({ controller }: PageStagePropertiesSe
         </PageStagePropertyRow>
       ) : null}
       {rows.filter((row) => isShown(row.key)).map(propertyRow)}
+      {isShown(SCHEDULE_KEY) ? (
+        <ScheduleRow pageId={pageId} known={knownSlot} openOnMount={opensOnMount(SCHEDULE_KEY)} />
+      ) : null}
       <PageWorkspaceRow pageId={pageId} />
 
       <PageOwnerRow

@@ -3,7 +3,7 @@ import { FileIcon, InstructionsIcon, PluginsIcon } from "@/components/shared/ico
 import { SkillCubeIcon } from "@/components/shared/icons/customize-action-icons";
 import { resolveFileResourceIcon } from "@/components/shared/file-resource-icon";
 import type { ComponentType } from "react";
-import { ImageEditorTabIcon, InboxIcon, ChatIcon } from "@/components/shared/icons";
+import { CalendarIcon, ImageEditorTabIcon, InboxIcon, ChatIcon } from "@/components/shared/icons";
 import {
   isWorkbenchCustomizeItemKind,
   type WorkbenchSurfaceDescriptor,
@@ -52,6 +52,7 @@ export function resolveWorkbenchSceneTabPresentation(
   const title = presentWorkbenchPanelTabTitle(surface, surface.titleSnapshot, intl, titleOptions);
   // A Project's Home is its own Inbox.
   if (surface.kind === "inbox") return { title, icon: InboxIcon };
+  if (surface.kind === "calendar") return { title, icon: CalendarIcon };
   if (surface.kind === "conversation") {
     return { title, icon: ChatIcon };
   }

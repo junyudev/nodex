@@ -188,14 +188,14 @@
           "id": "p-2",
           "name": "Created",
           "schema": {
-            "kind": "datetime"
+            "kind": "date"
           }
         },
         {
           "id": "p-3",
           "name": "Updated",
           "schema": {
-            "kind": "datetime"
+            "kind": "date"
           }
         },
         {
@@ -498,7 +498,7 @@
           "kind": "property",
           "property_id": "p-2",
           "value": {
-            "kind": "datetime",
+            "kind": "date",
             "value": "2024-01-05T10:15:00Z"
           }
         },
@@ -506,7 +506,7 @@
           "kind": "property",
           "property_id": "p-3",
           "value": {
-            "kind": "datetime",
+            "kind": "date",
             "value": "2024-02-06T12:00:00Z"
           }
         },

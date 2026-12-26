@@ -45,6 +45,7 @@ an available command owns the prefix. A mismatch is tried as a fresh shortcut.
 | `/`                           | Search                           | Opens the command palette                                                                                                                                                                                                       |
 | `?` / `⌘/Ctrl+Shift+/`        | Keyboard shortcuts               | Opens the searchable contextual shortcut reference; its Customize action opens Settings                                                                                                                                         |
 | `G` then `P`                  | Go to Space                      | Opens Space for Pages, Databases, and Canvases                                                                                                                                                                                  |
+| `G` then `C`                  | Go to Calendar                   | Opens Calendar                                                                                                                                                                                                                  |
 | `G` then `I`                  | Go to Insights                   | Opens Insights                                                                                                                                                                                                                  |
 | `G` then `E`                  | Go to Settled                    | Opens the Settled page for the sidebar's Project, or every Project                                                                                                                                                              |
 | `G` then `S`                  | Go to Settings                   | Opens Settings                                                                                                                                                                                                                  |
@@ -154,6 +155,28 @@ These actions require the current Workbench tab to present a Database View. Boar
 | `Alt+Shift+↑` / `Alt+Shift+↓` | Move to top / bottom            | Uses the same optimistic receipt-backed mutation path as drag-and-drop                                |
 | `Alt+←` / `Alt+→`             | Move across columns             | Preserves the nearest visible row in the destination column                                           |
 | `W` then `O`                  | Work on Page                    | Starts a new chat with the highlighted Page as context                                                |
+
+### Calendar
+
+These keys work in Calendar and in a View with the Calendar layout. The item keys act on the focused or
+selected item.
+
+| Shortcut                       | Action                     | Notes                                                              |
+| ------------------------------ | -------------------------- | ------------------------------------------------------------------ |
+| `D` / `3` / `W` / `M`          | Day, 3 days, week, month   | Changes how many days are shown                                    |
+| `T`                            | Today                      | Brings today back into view                                        |
+| `←` / `→`                      | Earlier / later            | Moves by the days shown while no item has focus                    |
+| `N`                            | New Page                   | Starts one at the next free half hour, or on the day in month view |
+| `↑` / `↓` / `←` / `→` on item  | Focus the nearest item     | Moves in the direction of the arrow                                |
+| `Enter`                        | Show the Page's card       | Again, or `Tab`, edits its title; `⌘/Ctrl+Enter` opens the Page    |
+| `Escape` in the card           | Back to the item           | Keeps what was written                                             |
+| `Space`                        | Mark done, or not done     |                                                                    |
+| `Backspace` / `Delete`         | Take off the calendar      | Skips one occurrence of a repeat and declines a suggested time     |
+| `Alt+←` / `Alt+→`              | Move a day earlier / later |                                                                    |
+| `Alt+↑` / `Alt+↓`              | Move 15 minutes, or a week | A week for whole days and in month view                            |
+| `Alt+Shift+↑` / `Alt+Shift+↓`  | Shorten / lengthen         | By 15 minutes, or a day for whole days                             |
+| Hold `Alt` while dragging      | Place another time         | Keeps the time that was dragged from                               |
+| `↑` / `↓` on an end of the day | Move it an hour            | Changes which hours are night, while they are open                 |
 
 ### Browser
 

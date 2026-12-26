@@ -17,14 +17,13 @@ pub(crate) const IN_PROGRESS_STATUS_OPTION_ID: &str = "doing";
 // use the generic Relation convention (no header, revision zero), not Parent's roots.
 pub(crate) const BLOCKED_BY_PROPERTY_ID: &str = "blocked_by";
 pub(crate) const TASK_PARENT_PROPERTY_ID: &str = "task_parent";
-const BUILT_IN_PROPERTY_IDS: [&str; 11] = [
+const BUILT_IN_PROPERTY_IDS: [&str; 10] = [
     STATUS_PROPERTY_ID,
     PRIORITY_PROPERTY_ID,
     "estimate",
     "tags",
     "due_date",
-    "scheduled_start",
-    "scheduled_end",
+    "schedule",
     "assignee",
     "owner",
     TASK_PARENT_PROPERTY_ID,
@@ -154,10 +153,8 @@ pub(crate) fn schema_matches_canonical_property(
         }
         "tags" => matches!(schema, DatabasePropertySchema::MultiSelect),
         "due_date" => matches!(schema, DatabasePropertySchema::Date { .. }),
-        "scheduled_start" | "scheduled_end" => {
-            matches!(schema, DatabasePropertySchema::Datetime { .. })
-        }
-        super::page_work_fields::OWNER | super::page_work_fields::ASSIGNEE => {
+        super::page_fields::SCHEDULE => matches!(schema, DatabasePropertySchema::Date { .. }),
+        super::page_fields::OWNER | super::page_fields::ASSIGNEE => {
             matches!(schema, DatabasePropertySchema::Assignment)
         }
         TASK_PARENT_PROPERTY_ID => matches!(
@@ -241,7 +238,6 @@ pub(crate) fn value_type(schema: &DatabasePropertySchema) -> &'static str {
         DatabasePropertySchema::Select => "select",
         DatabasePropertySchema::MultiSelect => "multi_select",
         DatabasePropertySchema::Date { .. } => "date",
-        DatabasePropertySchema::Datetime { .. } => "datetime",
         DatabasePropertySchema::Relation { .. } => "relation",
     }
 }
@@ -314,24 +310,22 @@ pub(crate) fn capabilities(schema: &DatabasePropertySchema) -> DatabasePropertyC
             sortable: true,
             groupable: true,
         },
-        DatabasePropertySchema::Date { .. } | DatabasePropertySchema::Datetime { .. } => {
-            DatabasePropertyCapabilities {
-                filter_operators: vec![
-                    DateIs,
-                    DateIsNot,
-                    DateBefore,
-                    DateAfter,
-                    DateOnOrBefore,
-                    DateOnOrAfter,
-                    DateWithin,
-                    DateRelativeTo,
-                    IsEmpty,
-                    IsNotEmpty,
-                ],
-                sortable: true,
-                groupable: true,
-            }
-        }
+        DatabasePropertySchema::Date { .. } => DatabasePropertyCapabilities {
+            filter_operators: vec![
+                DateIs,
+                DateIsNot,
+                DateBefore,
+                DateAfter,
+                DateOnOrBefore,
+                DateOnOrAfter,
+                DateWithin,
+                DateRelativeTo,
+                IsEmpty,
+                IsNotEmpty,
+            ],
+            sortable: true,
+            groupable: true,
+        },
     }
 }
 
@@ -367,9 +361,7 @@ pub(crate) fn option_count_from_storage(
     }
     if matches!(
         schema,
-        DatabasePropertySchema::Number { .. }
-            | DatabasePropertySchema::Date { .. }
-            | DatabasePropertySchema::Datetime { .. }
+        DatabasePropertySchema::Number { .. } | DatabasePropertySchema::Date { .. }
     ) {
         return Ok(0);
     }
@@ -389,6 +381,9 @@ pub(crate) fn schema_from_storage(
     property_id: &str,
     stored_value_type: &str,
 ) -> Result<DatabasePropertySchema, StoreError> {
+    if super::page_fields::is_built_in(property_id) {
+        return Ok(super::page_fields::schema(property_id));
+    }
     let schema = match stored_value_type {
         "assignment" => DatabasePropertySchema::Assignment,
         "text" => DatabasePropertySchema::Text,
@@ -418,23 +413,6 @@ pub(crate) fn schema_from_storage(
             struct Config {
                 #[serde(default)]
                 date_format: DatabaseDateFormat,
-            }
-            let config: Config = serde_json::from_str(&property_config_json(
-                connection,
-                data_source_id,
-                property_id,
-            )?)
-            .map_err(|_| corrupt("Date Property format is invalid"))?;
-            DatabasePropertySchema::Date {
-                date_format: config.date_format,
-            }
-        }
-        "datetime" => {
-            #[derive(Deserialize)]
-            #[serde(deny_unknown_fields)]
-            struct Config {
-                #[serde(default)]
-                date_format: DatabaseDateFormat,
                 #[serde(default)]
                 time_format: DatabaseTimeFormat,
             }
@@ -443,8 +421,8 @@ pub(crate) fn schema_from_storage(
                 data_source_id,
                 property_id,
             )?)
-            .map_err(|_| corrupt("Datetime Property format is invalid"))?;
-            DatabasePropertySchema::Datetime {
+            .map_err(|_| corrupt("Date Property format is invalid"))?;
+            DatabasePropertySchema::Date {
                 date_format: config.date_format,
                 time_format: config.time_format,
             }

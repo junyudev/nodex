@@ -1,3 +1,4 @@
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -12,16 +13,15 @@ import {
 } from "../../host/automation-application/AutomationApplication";
 import { CoreAuthority } from "../core-runtime/CoreAuthority";
 import { getLogger } from "../logging/logger";
-import type { ReminderNotificationPayload } from "../reminder-notification";
+import { formatReminderBody } from "../reminder-notification";
 import { ElectronDesktop } from "../platform/electron/ElectronDesktop";
 import {
   REMINDER_LEASE_DURATION_MS,
   REMINDER_RETRY_DELAY_MS,
   REMINDER_SCHEDULER_INTERVAL_MS,
   REMINDER_SCHEDULER_MAX_PER_TICK,
-  reminderNotification,
+  reminderRetryDelay,
 } from "./ReminderSchedulerPolicy";
-import { SchedulerOperationError } from "./SchedulerOperation";
 
 export interface ReminderSchedulerRuntimeOptions {
   readonly intervalMs?: number;
@@ -31,7 +31,7 @@ export interface ReminderSchedulerRuntimeOptions {
 }
 
 export interface ReminderSchedulerActivation {
-  readonly openReminder: (payload: ReminderNotificationPayload) => void;
+  readonly openReminder: (pageId: string) => Effect.Effect<void>;
 }
 
 export class ReminderSchedulerRuntime extends Context.Service<
@@ -81,20 +81,28 @@ export const live = (
       const operationCause = (error: { readonly cause: unknown }): unknown => error.cause;
 
       const failLease = (
-        leaseId: string,
+        { leaseId, attempt }: AutomationReminderClaim,
         reasonCode: "core_authority_unavailable" | "scheduler_stopped" | "notification_failed",
       ): Effect.Effect<void> =>
-        automation.reminders.failLease(leaseId, retryDelayMs, reasonCode).pipe(
-          Effect.catch((error) =>
-            Effect.sync(() => {
-              logger.warn("Reminder lease settlement failed", {
-                leaseId,
-                reasonCode,
-                error: operationCause(error),
-              });
-            }),
-          ),
-        );
+        automation.reminders
+          .failLease(
+            leaseId,
+            reasonCode === "notification_failed"
+              ? reminderRetryDelay(retryDelayMs, attempt)
+              : retryDelayMs,
+            reasonCode,
+          )
+          .pipe(
+            Effect.catch((error) =>
+              Effect.sync(() => {
+                logger.warn("Reminder lease settlement failed", {
+                  leaseId,
+                  reasonCode,
+                  error: operationCause(error),
+                });
+              }),
+            ),
+          );
 
       const deliver = (
         currentActivation: ReminderSchedulerActivation,
@@ -102,57 +110,47 @@ export const live = (
       ): Effect.Effect<void> =>
         Effect.gen(function* () {
           if (!(yield* authorityReady)) {
-            return yield* failLease(claim.leaseId, "core_authority_unavailable");
+            return yield* failLease(claim, "core_authority_unavailable");
           }
           const delivery = Effect.gen(function* () {
-            const payload = yield* Effect.try({
-              try: () => reminderNotification(claim),
-              catch: (cause) =>
-                new SchedulerOperationError({
-                  operation: "project-reminder-notification",
-                  cause,
-                }),
-            });
+            const now = new Date(yield* Clock.currentTimeMillis);
             const presented = yield* desktop.showNotification({
-              title: payload.title,
-              body: payload.body,
+              title: claim.title,
+              body: formatReminderBody(claim.slot, now),
               actions: ["Snooze 10m", "Snooze 1h"],
-              onClick: Effect.sync(() => currentActivation.openReminder(payload)),
+              onClick: currentActivation.openReminder(claim.pageId),
               onAction: (index) =>
                 automation.reminders
                   .snooze({
-                    projectId: payload.projectId,
-                    pageId: payload.pageId,
-                    occurrenceStart: payload.occurrenceStart,
+                    pageId: claim.pageId,
+                    occurrenceKey: claim.occurrenceKey,
                     snoozeMinutes: index === 0 ? 10 : 60,
                   })
                   .pipe(
                     Effect.catch((error) =>
                       Effect.sync(() => {
                         logger.warn("Failed to snooze reminder", {
-                          projectId: payload.projectId,
-                          pageId: payload.pageId,
+                          pageId: claim.pageId,
                           error: operationCause(error),
                         });
                       }),
                     ),
                   ),
             });
-            if (!presented) return yield* failLease(claim.leaseId, "notification_failed");
+            if (!presented) return yield* failLease(claim, "notification_failed");
             yield* automation.reminders.completeLease(claim.leaseId);
           });
           const result = yield* Effect.exit(delivery);
           if (Exit.isSuccess(result)) return;
-          yield* failLease(claim.leaseId, "notification_failed");
+          yield* failLease(claim, "notification_failed");
           yield* Effect.sync(() => {
             logger.warn("Reminder delivery failed", {
               leaseId: claim.leaseId,
-              projectId: claim.projectId,
               pageId: claim.pageId,
               error: result.cause,
             });
           });
-        }).pipe(Effect.onInterrupt(() => failLease(claim.leaseId, "scheduler_stopped")));
+        }).pipe(Effect.onInterrupt(() => failLease(claim, "scheduler_stopped")));
 
       const tick = (currentActivation: ReminderSchedulerActivation): Effect.Effect<void> =>
         lock
@@ -169,7 +167,7 @@ export const live = (
               if (!(yield* authorityReady)) {
                 yield* Effect.forEach(
                   claims,
-                  (claim) => failLease(claim.leaseId, "core_authority_unavailable"),
+                  (claim) => failLease(claim, "core_authority_unavailable"),
                   { concurrency: "unbounded", discard: true },
                 );
                 return;

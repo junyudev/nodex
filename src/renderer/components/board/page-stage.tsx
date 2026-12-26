@@ -14,14 +14,13 @@ import {
 import type * as Y from "yjs";
 import type { Awareness } from "y-protocols/awareness";
 import { NfmEditor } from "./editor/nfm-editor";
+import { PageDocumentTitle } from "./page-document-title";
 import {
   BlockDocumentSurface,
   type BlockDocumentSurfaceValue,
 } from "@/components/block-documents/block-document-surface";
 import { PageEditorSessionSurface } from "@/components/block-documents/page-editor-session-surface";
 import { BlockDocumentSyncStatus } from "@/components/block-documents/block-document-sync-status";
-import { CollaborativePageTitle } from "@/components/block-documents/collaborative-page-title";
-import type { ContentInteractionHistoryScope } from "@/lib/content-interaction-history";
 import {
   PageStageBodyPlaceholder,
   PageStageContentLayout,
@@ -377,57 +376,6 @@ function PageStageContent({
   );
 }
 
-function PageStageDocumentTitle({
-  title,
-  pageId,
-  historyScope,
-  onValueChange,
-  autoFocus,
-  bodyNavigationRef,
-  titleRef,
-}: {
-  readonly titleRef: RefObject<HTMLDivElement | null>;
-  readonly title: Y.Text;
-  readonly pageId: string;
-  readonly historyScope: ContentInteractionHistoryScope;
-  readonly onValueChange: (title: string) => void;
-  readonly autoFocus?: boolean;
-  readonly bodyNavigationRef: RefObject<NfmEditorBoundaryHandle | null>;
-}) {
-  return (
-    <CollaborativePageTitle
-      ref={titleRef}
-      pageId={pageId}
-      title={title}
-      historyScope={historyScope}
-      autoFocus={autoFocus}
-      onValueChange={onValueChange}
-      onKeyDown={(event) => {
-        if (event.nativeEvent.isComposing || event.altKey || event.metaKey || event.ctrlKey) return;
-        // The title is one line: Enter continues into the body, as does ↓ from its end.
-        if (event.key === "Enter" && !event.shiftKey) {
-          event.preventDefault();
-          bodyNavigationRef.current?.openLineAtStart();
-          return;
-        }
-        if (event.key === "ArrowDown" && !event.shiftKey && isCaretAtEnd(event.currentTarget)) {
-          if (bodyNavigationRef.current?.focusBoundary("down")) event.preventDefault();
-        }
-      }}
-    />
-  );
-}
-
-function isCaretAtEnd(root: HTMLElement): boolean {
-  const selection = root.ownerDocument.getSelection();
-  if (!selection?.isCollapsed || selection.rangeCount === 0) return false;
-  const rest = root.ownerDocument.createRange();
-  rest.selectNodeContents(root);
-  const caret = selection.getRangeAt(0);
-  rest.setStart(caret.endContainer, caret.endOffset);
-  return rest.toString().length === 0;
-}
-
 export function PageStage(props: PageStageProps) {
   const intl = useIntl();
   const { onOpenHistory } = props;
@@ -588,7 +536,7 @@ export function PageStage(props: PageStageProps) {
     <PageStageContent
       controller={controller}
       title={
-        <PageStageDocumentTitle
+        <PageDocumentTitle
           title={surface.title}
           historyScope={surface.descriptor}
           pageId={surface.descriptor.ownerBlockId}

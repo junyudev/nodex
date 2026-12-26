@@ -13,7 +13,6 @@ import { buildPageDetailFixtureResult } from "@/test/page-detail-fixture";
 import { buildPageStageFixturePage } from "@/test/page-stage-fixture";
 import { projectPageDetailToStageModel } from "./page-stage-page";
 import {
-  hasPageStageScheduleCapability,
   readPageDetailWorkflowStatus,
   type PageStageDataSourceProperty,
 } from "./page-stage-properties";
@@ -273,58 +272,6 @@ describe("page stage properties", () => {
       });
     });
 
-    test("presents a valid schedule pair as one Schedule row", () => {
-      const model = projectPageDetailToStageModel(detail());
-      if (model.databaseContext.kind !== "member") throw new Error("Expected a Database Page");
-      const rowKeys = pageStagePropertyRows(
-        model.databaseContext.properties,
-        model.databaseContext.semanticProperties,
-      ).map((row) => row.key);
-      expect(rowKeys.filter((key) => key === "schedule")).toHaveLength(1);
-      expect(rowKeys).not.toContain("scheduled_start");
-      expect(rowKeys).not.toContain("scheduled_end");
-    });
-
-    test("degrades a partial schedule pair to ordinary independent rows", () => {
-      const model = projectPageDetailToStageModel(withoutProperty(detail(), "scheduled_end"));
-      if (model.databaseContext.kind !== "member") return;
-      expect(hasPageStageScheduleCapability(model.databaseContext.semanticProperties)).toBe(false);
-      const rowKeys = pageStagePropertyRows(
-        model.databaseContext.properties,
-        model.databaseContext.semanticProperties,
-      ).map((row) => row.key);
-      expect(rowKeys).toContain("scheduled_start");
-      expect(rowKeys).not.toContain("schedule");
-    });
-
-    test("degrades a corrupt schedule pair so the local error remains visible", () => {
-      const source = detail();
-      if (source.dataSourceContext.kind !== "member") return;
-      const model = projectPageDetailToStageModel({
-        ...source,
-        dataSourceContext: {
-          ...source.dataSourceContext,
-          values: {
-            ...source.dataSourceContext.values,
-            scheduled_start: {
-              propertyId: parseDataSourcePropertyId("scheduled_start"),
-              valueType: "datetime",
-              value: "not-a-datetime",
-              revision: 9,
-            },
-          },
-        },
-      });
-      if (model.databaseContext.kind !== "member") return;
-      expect(hasPageStageScheduleCapability(model.databaseContext.semanticProperties)).toBe(false);
-      expect(
-        pageStagePropertyRows(
-          model.databaseContext.properties,
-          model.databaseContext.semanticProperties,
-        ).map((row) => row.key),
-      ).toEqual(expect.arrayContaining(["scheduled_start", "scheduled_end"]));
-    });
-
     test("isolates a corrupt value to its Property item", () => {
       const source = detail();
       if (source.dataSourceContext.kind !== "member") return;
@@ -347,7 +294,7 @@ describe("page stage properties", () => {
       expect(
         model.databaseContext.properties.find((item) => item.property.propertyId === "due_date")
           ?.error,
-      ).toBe("Expected an ISO date");
+      ).toBe("Expected a date");
       expect(model.databaseContext.semanticProperties.dueDate?.value).toBeNull();
       expect(model.databaseContext.semanticProperties.status?.value).toBe("doing");
     });
@@ -440,16 +387,14 @@ describe("page stage property layout", () => {
       property: { ...source.property, propertyId: parseDataSourcePropertyId(propertyId) },
     });
 
-    test("keeps layout order and reports which rows the layout shows", () => {
-      const rows = pageStagePropertyRows(
-        [
-          withId("status", item("text", "doing", "hide_when_empty")),
-          withId("priority", item("text", null, "hide_when_empty")),
-          withId("p_noteNote", item("text", "", "always_show")),
-          withId("p_secret00", item("text", "value", "always_hide")),
-        ],
-        null,
-      );
+    test("keeps layout order, reports which rows the layout shows and leaves out what the Page owns", () => {
+      const rows = pageStagePropertyRows([
+        withId("status", item("text", "doing", "hide_when_empty")),
+        withId("schedule", item("date", "2026-12-24", "always_show")),
+        withId("priority", item("text", null, "hide_when_empty")),
+        withId("p_noteNote", item("text", "", "always_show")),
+        withId("p_secret00", item("text", "value", "always_hide")),
+      ]);
       expect(rows.map((row) => [row.key, row.shownByLayout, row.empty])).toEqual([
         ["status", true, false],
         ["priority", false, true],

@@ -32,7 +32,7 @@ import {
   type DatabasePropertyOption,
 } from "../../shared/database-kernel";
 import type { DatabaseRead, DatabaseReadSnapshot } from "../core-client/types";
-import { toCoreDatabaseViewPreferencesOverride } from "../core-client/database-presentation-adapter";
+import { toCoreDatabaseViewPreferencesOverride } from "../../shared/core-database-view-preferences";
 
 type DescriptorReadResult = DatabaseModuleReadResultV2 | LibraryDatabaseModuleReadResultV2;
 type BoundedProjectionInput =

@@ -8,6 +8,7 @@ import { PluginAppLogo } from "@/features/plugins/view/plugin-logo";
 import { Fragment, type ReactNode } from "react";
 import { PluginsIcon } from "@/components/shared/icons";
 import {
+  WorkbenchCalendarIcon,
   WorkbenchHomeIcon,
   WorkbenchInsightsIcon,
   WorkbenchAutomationsIcon,
@@ -56,6 +57,7 @@ export interface WorkbenchAppRailProps {
   onOpenPluginApp?: (binding: Extract<PluginAppBinding, { kind: "global" }>, title: string) => void;
   onHome: () => void;
   onSpace: () => void;
+  onCalendar: () => void;
   onAutomations: () => void;
   onInsights: () => void;
   onCustomize: () => void;
@@ -83,6 +85,7 @@ export function WorkbenchAppRail({
   onOpenPluginApp,
   onHome,
   onSpace,
+  onCalendar,
   onAutomations,
   onInsights,
   onCustomize,
@@ -108,6 +111,16 @@ export function WorkbenchAppRail({
       group: "places",
       icon: (active) => <WorkbenchSpaceIcon filled={active} />,
       onSelect: onSpace,
+    },
+    {
+      id: "calendar",
+      label: intl.formatMessage({
+        id: "lib.workbenchWindowTitle.calendar",
+        defaultMessage: "Calendar",
+      }),
+      group: "places",
+      icon: (active) => <WorkbenchCalendarIcon filled={active} />,
+      onSelect: onCalendar,
     },
     {
       id: "automations",

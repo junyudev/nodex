@@ -18,11 +18,9 @@ import {
   type OpenPageInNewWindowHandler,
 } from "@/lib/workbench-shell-operations";
 import {
-  reminderOpenToPageDeepLink,
   useWorkbenchCommandIngress,
   type WorkbenchIncomingNodexLink,
   type WorkbenchPageDeepLinkRequest,
-  type WorkbenchReminderOpenRequest,
   type WorkbenchSessionDeepLinkRequest,
   type WorkbenchViewDeepLinkRequest,
 } from "@/lib/use-workbench-command-ingress";
@@ -292,7 +290,7 @@ export function WorkbenchShell({
     [setDbProjectState],
   );
 
-  // Links from the system, reminders and other windows open through the reference router.
+  // Links from the system, reminder notifications and other windows open through the reference router.
   const handlePageDeepLinkOpen = useCallback((request: WorkbenchPageDeepLinkRequest) => {
     setIncomingNodexLink({
       destination: {
@@ -303,13 +301,6 @@ export function WorkbenchShell({
       projectId: request.projectId,
     });
   }, []);
-
-  const handleReminderOpen = useCallback(
-    (request: WorkbenchReminderOpenRequest) => {
-      handlePageDeepLinkOpen(reminderOpenToPageDeepLink(request));
-    },
-    [handlePageDeepLinkOpen],
-  );
 
   const handleSessionDeepLinkOpen = useCallback((request: WorkbenchSessionDeepLinkRequest) => {
     setIncomingNodexLink({
@@ -336,7 +327,6 @@ export function WorkbenchShell({
   }, [flushBeforeWindowClone]);
 
   const workbenchCommands = useWorkbenchCommandIngress({
-    onReminderOpen: handleReminderOpen,
     onPageDeepLinkOpen: handlePageDeepLinkOpen,
     onSessionDeepLinkOpen: handleSessionDeepLinkOpen,
     onViewDeepLinkOpen: handleViewDeepLinkOpen,
@@ -391,6 +381,7 @@ export function WorkbenchShell({
         },
     onRequestCommandPalette: workbenchCommands.openCommandPalette,
     onRequestGoToPages: workbenchCommands.goToPages,
+    onRequestGoToCalendar: workbenchCommands.goToCalendar,
     onRequestGoToInsights: workbenchCommands.goToInsights,
     onRequestGoToSettled: workbenchCommands.goToSettled,
     onRequestGoToSettings: workbenchCommands.goToSettings,

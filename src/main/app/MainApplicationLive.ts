@@ -67,6 +67,7 @@ import { AppUpdateRuntime } from "../host-runtime/AppUpdateRuntime";
 import { ApplicationHostRuntimeError } from "../host-runtime/ApplicationHostRuntime";
 import { BrowserProfileRuntimeError } from "../host-runtime/BrowserProfileRuntime";
 import { BrowserUseRuntimeError } from "../host-runtime/BrowserUseRuntime";
+import { buildPageDeepLink } from "../../shared/nodex-deeplink";
 import { ReminderSchedulerRuntime } from "../host-runtime/ReminderSchedulerRuntime";
 import { presentation as notificationPresentation } from "../host-runtime/NodexEntryNotifications";
 import { DeepLinkRuntime } from "../host-runtime/DeepLinkRuntime";
@@ -473,11 +474,10 @@ export const live: Layer.Layer<
           yield* Effect.all(
             [
               reminderScheduler.activate({
-                openReminder: (payload) =>
-                  applicationWindows.sendReminderOpen({
-                    ...payload,
-                    spaceId: authority.identity.libraryId,
-                  }),
+                openReminder: (pageId) =>
+                  deepLinks
+                    .handle(buildPageDeepLink({ pageId, spaceId: authority.identity.libraryId }))
+                    .pipe(Effect.asVoid, Effect.catch(reportSpaceLinkFailure)),
               }),
               sessionSnoozes.activate,
               hostKernel.activate,

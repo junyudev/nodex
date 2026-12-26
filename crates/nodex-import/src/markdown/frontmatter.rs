@@ -211,6 +211,14 @@ pub(crate) fn is_local_datetime(value: &str) -> bool {
             .any(|format| NaiveDateTime::parse_from_str(value, format).is_ok())
 }
 
+/// A Date Property value: a day, an instant, or a time that means the reader's own clock.
+pub(crate) fn date(value: &str) -> Option<String> {
+    if is_date(value) || is_datetime(value) {
+        return Some(value.to_owned());
+    }
+    is_local_datetime(value).then(|| value[..16].to_owned())
+}
+
 pub(crate) fn timestamp(value: &str) -> Option<String> {
     if is_date(value) {
         return Some(format!("{value}T00:00:00Z"));

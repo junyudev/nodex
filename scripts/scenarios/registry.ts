@@ -13,6 +13,7 @@ import { documentRecoveryReviewScenario } from "./scenarios/document-recovery-re
 import { documentSyncRecoveryScenario } from "./scenarios/document-sync-recovery";
 import type { ScenarioDomainRecipe } from "./contracts";
 import { boardDenseScenario } from "./scenarios/board-dense";
+import { calendarWeekScenario } from "./scenarios/calendar-week";
 import { databaseContextMenuPerformanceScenario } from "./scenarios/database-context-menu-performance";
 import { databaseSettingsConfigurationScenario } from "./scenarios/database-settings-configuration";
 import { pageRelocationScenario } from "./scenarios/page-relocation";
@@ -55,6 +56,7 @@ const scenarios = new Map<string, ScenarioDomainRecipe>([
   [documentSyncRecoveryScenario.id, documentSyncRecoveryScenario],
   [documentRecoveryReviewScenario.id, documentRecoveryReviewScenario],
   [boardDenseScenario.id, boardDenseScenario],
+  [calendarWeekScenario.id, calendarWeekScenario],
   [databaseContextMenuPerformanceScenario.id, databaseContextMenuPerformanceScenario],
   [databaseSettingsConfigurationScenario.id, databaseSettingsConfigurationScenario],
   [pageRelocationScenario.id, pageRelocationScenario],

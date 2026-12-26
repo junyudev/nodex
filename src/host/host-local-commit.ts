@@ -2,13 +2,10 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { CoreLocalCommitResult } from "../shared/core-result";
 import { CoreModuleResponseError } from "../main/core-client/core-client";
-import { rendererLocalCommitApply } from "../main/core-client/types";
+import { rendererLocalCommitApply, type CoreApplyCoordinate } from "../main/core-client/types";
 import { CoreRuntimeError } from "../main/core-runtime/CoreRuntimeError";
 import { AgentRuntimeApplicationError } from "../main/agent-runtime/AgentRuntimeApplication";
-import {
-  ProjectWorkspaceError,
-  type ProjectWorkspaceCommandResult,
-} from "../main/project-application/ProjectWorkspace";
+import { ProjectWorkspaceError } from "../main/project-application/ProjectWorkspace";
 import { ProjectSessionCommandsError } from "../main/project-application/ProjectSessionCommands";
 import { InboxApplicationError } from "./inbox-application/InboxApplication";
 
@@ -30,7 +27,7 @@ const coreRejection = (cause: unknown): CoreModuleResponseError | null => {
 /** One command result for a local window or a Member's Device through the Space host: the
  * durable receipt, or Core's typed refusal, such as a changed suggestion or another Member's chat. */
 export const hostLocalCommit = <Value, E>(
-  task: Effect.Effect<ProjectWorkspaceCommandResult<Value>, E>,
+  task: Effect.Effect<{ readonly value: Value; readonly apply: CoreApplyCoordinate }, E>,
 ): Effect.Effect<CoreLocalCommitResult<Value>, E> =>
   task.pipe(
     Effect.map(({ value, apply }) => ({

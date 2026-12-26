@@ -1162,6 +1162,7 @@ export interface components {
                 readonly page_file_entries: readonly components["schemas"]["LibraryPageFileEntryReceipt"][];
                 readonly page_lifecycle?: components["schemas"]["LibraryPageLifecycleMutationReceipt"] | null;
                 readonly page_relocation_undo?: components["schemas"]["LibraryPageRelocationUndoResult"] | null;
+                readonly page_schedules?: readonly components["schemas"]["PageScheduleCommit"][];
                 readonly structural_edit?: components["schemas"]["LibraryStructuralEditResult"] | null;
             };
             readonly receipt: components["schemas"]["ModuleMutationReceipt"] & {
@@ -1199,6 +1200,7 @@ export interface components {
                 readonly page_file_entries: readonly components["schemas"]["LibraryPageFileEntryReceipt"][];
                 readonly page_lifecycle?: components["schemas"]["LibraryPageLifecycleMutationReceipt"] | null;
                 readonly page_relocation_undo?: components["schemas"]["LibraryPageRelocationUndoResult"] | null;
+                readonly page_schedules?: readonly components["schemas"]["PageScheduleCommit"][];
                 readonly structural_edit?: components["schemas"]["LibraryStructuralEditResult"] | null;
             };
             readonly receipt: components["schemas"]["ModuleMutationReceipt"] & {
@@ -1867,8 +1869,7 @@ export interface components {
         } | {
             /** @enum {string} */
             readonly kind: "snooze_reminder";
-            /** Format: int64 */
-            readonly occurrence_start_ms: number;
+            readonly occurrence_key: string;
             readonly page_id: string;
             /** Format: int32 */
             readonly snooze_minutes: number;
@@ -1891,28 +1892,6 @@ export interface components {
             readonly reason_code: string;
             /** Format: int64 */
             readonly retry_delay_ms?: number | null;
-        } | {
-            readonly created_page_id: string;
-            /** @enum {string} */
-            readonly kind: "complete_page_occurrence";
-            /** Format: int64 */
-            readonly occurrence_start_ms: number;
-            readonly page_id: string;
-        } | {
-            /** @enum {string} */
-            readonly kind: "skip_page_occurrence";
-            /** Format: int64 */
-            readonly occurrence_start_ms: number;
-            readonly page_id: string;
-        } | {
-            readonly created_page_id?: string | null;
-            /** @enum {string} */
-            readonly kind: "update_page_occurrence";
-            /** Format: int64 */
-            readonly occurrence_start_ms: number;
-            readonly page_id: string;
-            readonly scope: components["schemas"]["PageOccurrenceUpdateScope"];
-            readonly updates: components["schemas"]["PageOccurrenceSchedulePatch"];
         };
         readonly AutomationLease: {
             readonly admission?: components["schemas"]["AutomationAdmission"] | null;
@@ -2261,6 +2240,124 @@ export interface components {
         };
         /** @enum {string} */
         readonly BackupTrigger: "manual" | "auto" | "pre-restore";
+        /** @description Everything a calendar shows between two days, both included. Slots are in `zone`. */
+        readonly Calendar: {
+            readonly entries: readonly components["schemas"]["CalendarEntry"][];
+            /**
+             * @description What the reader's subscribed calendars hold. Only the calendar of the whole Library
+             *     shows them.
+             */
+            readonly events: readonly components["schemas"]["CalendarEvent"][];
+            readonly first_day: string;
+            readonly last_day: string;
+            readonly pages: readonly components["schemas"]["CalendarPage"][];
+            /** @description Whether the period holds more than one read returns. */
+            readonly truncated: boolean;
+            readonly zone: string;
+        };
+        readonly CalendarColor: {
+            readonly color?: string | null;
+            readonly option_id: string;
+        };
+        readonly CalendarDatabase: {
+            readonly data_source_id: string;
+            readonly database_id: string;
+            readonly name: string;
+            /** @description Whether any of its Pages has a schedule or a due date. */
+            readonly planned: boolean;
+        };
+        readonly CalendarEntry: {
+            readonly page_id: string;
+            readonly placement: components["schemas"]["CalendarPlacement"];
+            readonly slot: components["schemas"]["ScheduleSlot"];
+        };
+        /** @description One event of a subscribed calendar. Nodex shows it and never changes it. */
+        readonly CalendarEvent: {
+            /** @description Stable while the event keeps its place in its own calendar. */
+            readonly event_id: string;
+            readonly location?: string | null;
+            readonly notes?: string | null;
+            readonly slot: components["schemas"]["ScheduleSlot"];
+            readonly subscription_id: string;
+            readonly title: string;
+            readonly url?: string | null;
+        };
+        /** @description What asking a subscribed address came to. */
+        readonly CalendarFeedAnswer: {
+            readonly etag?: string | null;
+            readonly gzip: string;
+            /** @enum {string} */
+            readonly kind: "content";
+        } | {
+            /** @enum {string} */
+            readonly kind: "unchanged";
+        } | {
+            /** @enum {string} */
+            readonly kind: "failed";
+            readonly problem: components["schemas"]["CalendarFeedProblem"];
+        };
+        /** @enum {string} */
+        readonly CalendarFeedProblem: "unreachable" | "refused" | "not_a_calendar" | "too_large";
+        readonly CalendarPage: {
+            readonly assignee?: components["schemas"]["PageAssignee"] | null;
+            readonly auto_start: boolean;
+            readonly color?: components["schemas"]["CalendarColor"] | null;
+            readonly data_source_id?: string | null;
+            readonly database_id?: string | null;
+            readonly database_name?: string | null;
+            readonly due_date?: string | null;
+            readonly estimate?: string | null;
+            readonly page_id: string;
+            readonly page_key?: string | null;
+            readonly priority?: string | null;
+            readonly status?: string | null;
+            readonly title: string;
+        };
+        readonly CalendarPlacement: {
+            readonly done: boolean;
+            readonly key: string;
+            /** @enum {string} */
+            readonly kind: "occurrence";
+            readonly proposal?: components["schemas"]["ScheduleProposal"] | null;
+            readonly repeating: boolean;
+        } | {
+            /** @enum {string} */
+            readonly kind: "property";
+            readonly property_id: string;
+            /** @description Whether the value names an end as well. */
+            readonly ranged: boolean;
+            /** Format: int64 */
+            readonly revision: number;
+        };
+        readonly CalendarScope: {
+            readonly assigned_to_me?: boolean;
+            /** @enum {string} */
+            readonly kind: "library";
+        } | {
+            /** @enum {string} */
+            readonly kind: "view";
+            readonly preferences_override?: components["schemas"]["DatabaseViewPreferencesOverrideInput"] | null;
+            readonly view_id: string;
+        };
+        /** @description Everything the calendar of the whole Library can show, for its reader to choose from. */
+        readonly CalendarSources: {
+            readonly databases: readonly components["schemas"]["CalendarDatabase"][];
+            /** @description Whether a Page outside every Database has a time. */
+            readonly outside: boolean;
+            /** @description The reader's own subscriptions. */
+            readonly subscriptions: readonly components["schemas"]["CalendarSubscription"][];
+        };
+        /** @description A calendar published at an address, which one Member reads next to their work. */
+        readonly CalendarSubscription: {
+            /** @description What the address called the version Nodex holds. */
+            readonly etag?: string | null;
+            readonly name: string;
+            readonly problem?: components["schemas"]["CalendarFeedProblem"] | null;
+            /** @description When its address last answered. `None` until the first time. */
+            readonly refreshed_at?: string | null;
+            readonly subscription_id: string;
+            readonly url: string;
+        };
         readonly CanvasCompactionStats: {
             readonly document_id: string;
             readonly eligible: boolean;
@@ -3083,96 +3180,6 @@ export interface components {
                 readonly thread_source?: string | null;
                 /** Format: int64 */
                 readonly updated_at: number;
-            }[];
-            readonly next_cursor?: string | null;
-        };
-        readonly CollectionWindow_ReminderLease: {
-            readonly authority: components["schemas"]["CollectionWindowAuthority"];
-            readonly items: readonly {
-                /** Format: int32 */
-                readonly attempt: number;
-                /** Format: int64 */
-                readonly claimed_at_ms: number;
-                /** Format: int64 */
-                readonly due_at_ms: number;
-                /** Format: int64 */
-                readonly expires_at_ms: number;
-                readonly lease_id: string;
-                /** Format: int64 */
-                readonly occurrence_start_ms: number;
-                readonly page_id: string;
-                readonly project_id: string;
-                readonly reason_code?: string | null;
-                readonly receipt_project_id: string;
-                /** Format: int32 */
-                readonly reminder_offset_minutes: number;
-                /** Format: int64 */
-                readonly retry_at_ms?: number | null;
-                /** Format: int64 */
-                readonly settled_at_ms?: number | null;
-                /** Format: int64 */
-                readonly snooze_id?: number | null;
-                readonly status: components["schemas"]["ReminderLeaseStatus"];
-                readonly title: string;
-            }[];
-            readonly next_cursor?: string | null;
-        };
-        readonly CollectionWindow_ReminderSnooze: {
-            readonly authority: components["schemas"]["CollectionWindowAuthority"];
-            readonly items: readonly {
-                /** Format: int64 */
-                readonly consumed_at_ms?: number | null;
-                /** Format: int64 */
-                readonly created_at_ms: number;
-                /** Format: int64 */
-                readonly due_at_ms: number;
-                /** Format: int64 */
-                readonly occurrence_start_ms: number;
-                readonly page_id: string;
-                readonly project_id: string;
-                /** Format: int64 */
-                readonly snooze_id: number;
-            }[];
-            readonly next_cursor?: string | null;
-        };
-        readonly CollectionWindow_ScheduledPageOccurrence: {
-            readonly authority: components["schemas"]["CollectionWindowAuthority"];
-            readonly items: readonly {
-                readonly archived: boolean;
-                readonly assignee?: components["schemas"]["PageAssignee"] | null;
-                readonly created_at: string;
-                readonly description: string;
-                readonly due_date?: string | null;
-                readonly estimate?: string | null;
-                readonly is_all_day: boolean;
-                readonly is_recurring: boolean;
-                /** Format: int64 */
-                readonly metadata_revision: number;
-                /** Format: int64 */
-                readonly occurrence_end_ms: number;
-                readonly occurrence_id: string;
-                /** Format: int64 */
-                readonly occurrence_start_ms: number;
-                /** Format: int64 */
-                readonly order: number;
-                readonly page_id: string;
-                readonly page_key?: string | null;
-                readonly priority?: string | null;
-                readonly recurrence?: components["schemas"]["PageRecurrenceConfig"] | null;
-                readonly reminders: readonly components["schemas"]["PageReminderConfig"][];
-                readonly rich_title: unknown;
-                readonly run_in_base_branch?: string | null;
-                readonly run_in_environment_path?: string | null;
-                readonly run_in_local_path?: string | null;
-                readonly run_in_target?: string | null;
-                readonly run_in_worktree_path?: string | null;
-                readonly schedule_timezone?: string | null;
-                readonly status?: string | null;
-                readonly status_name?: string | null;
-                readonly tags: readonly string[];
-                readonly this_and_future_equivalent_to_all: boolean;
-                readonly title: string;
-                readonly updated_at: string;
             }[];
             readonly next_cursor?: string | null;
         };
@@ -4405,10 +4412,6 @@ export interface components {
             readonly date_format?: components["schemas"]["DatabaseDateFormat"];
             /** @enum {string} */
             readonly kind: "date";
-        } | {
-            readonly date_format?: components["schemas"]["DatabaseDateFormat"];
-            /** @enum {string} */
-            readonly kind: "datetime";
             readonly time_format?: components["schemas"]["DatabaseTimeFormat"];
         } | {
             readonly cardinality: components["schemas"]["DatabaseRelationCardinality"];
@@ -4428,9 +4431,9 @@ export interface components {
             readonly remove_edge_ids: readonly string[];
         };
         /** @enum {string} */
-        readonly DatabasePropertySystemRole: "status" | "task_parent" | "page_owner" | "page_assignee";
+        readonly DatabasePropertySystemRole: "status" | "task_parent" | "page_owner" | "page_assignee" | "page_schedule";
         /** @enum {string} */
-        readonly DatabasePropertyType: "text" | "number" | "checkbox" | "select" | "multi_select" | "date" | "datetime" | "relation";
+        readonly DatabasePropertyType: "text" | "number" | "checkbox" | "select" | "multi_select" | "date" | "relation";
         readonly DatabasePropertyValueEdit: {
             /** Format: int64 */
             readonly expected_value_revision: number;
@@ -4480,10 +4483,6 @@ export interface components {
         } | {
             /** @enum {string} */
             readonly kind: "date";
-            readonly value: string;
-        } | {
-            /** @enum {string} */
-            readonly kind: "datetime";
             readonly value: string;
         };
         readonly DatabasePropertyValueMutation: {
@@ -4615,6 +4614,14 @@ export interface components {
             readonly filter: components["schemas"]["DatabaseViewFilter"];
             /** @enum {string} */
             readonly kind: "filter";
+        };
+        /**
+         * @description What a Calendar View puts on its days. `place_by` is the built-in schedule or a Date
+         *     Property; `color_by` is a Select or Multi-select Property.
+         */
+        readonly DatabaseViewCalendar: {
+            readonly colorBy?: string | null;
+            readonly placeBy: string;
         };
         readonly DatabaseViewCollapsedOccurrences: {
             readonly targets: readonly components["schemas"]["DatabaseViewDisclosureTarget"][];
@@ -4754,7 +4761,7 @@ export interface components {
         /** @enum {string} */
         readonly DatabaseViewIntrinsicField: "page_key" | "created_at" | "updated_at";
         /** @enum {string} */
-        readonly DatabaseViewLayout: "board" | "list";
+        readonly DatabaseViewLayout: "board" | "list" | "calendar";
         readonly DatabaseViewLayoutDisplay: {
             readonly fields: readonly components["schemas"]["DatabaseViewField"][];
             readonly propertyOrder?: readonly string[];
@@ -4793,6 +4800,7 @@ export interface components {
             readonly rules_override: components["schemas"]["DatabaseViewRulesOverrideInput"];
         };
         readonly DatabaseViewPresentation: {
+            readonly calendar?: components["schemas"]["DatabaseViewCalendar"];
             readonly completion: components["schemas"]["DatabaseViewCompletion"];
             readonly conditionalColors?: readonly components["schemas"]["DatabaseViewConditionalColorRule"][];
             readonly display: components["schemas"]["DatabaseViewLayoutDisplay"];
@@ -5595,7 +5603,7 @@ export interface components {
          * @description Only these semantic operations may cross from a Member to the execution owner.
          * @enum {string}
          */
-        readonly HostOperation: "activity" | "agents_map" | "connection" | "providers" | "session_read" | "session_control" | "session_inspect" | "thread_identity" | "thread_now" | "session_history" | "session_native_child_work" | "session_workflow_run" | "session_message" | "session_respond" | "session_goal" | "session_stop" | "session_continue_now" | "session_stop_task" | "session_cancel_task" | "session_stop_background" | "session_background_output" | "session_prompt_turns" | "session_prompt_index" | "session_queue" | "session_queue_read" | "session_item" | "session_attachment" | "session_overview" | "session_queued_preview" | "session_reply_previews" | "session_run_message" | "session_start" | "session_fork" | "session_side_chat_create" | "session_side_chat_delete" | "session_side_chat_promote" | "session_merge_back" | "session_rewrite_message" | "session_compact" | "session_clear_context" | "session_rename" | "session_archive" | "session_unarchive" | "session_move" | "sessions_set_settled" | "work_start" | "workspace_refresh" | "inbox_settings" | "inbox_reply_destination" | "inbox_send" | "inbox_prepare_confirmation" | "inbox_skill_availability" | "inbox_confirm" | "inbox_dispatch" | "inbox_ensure_notes" | "inbox_chat_targets" | "inbox_request_suggestion" | "inbox_stop_suggestion" | "inbox_retry_dispatch" | "inbox_decide_turn" | "chat_search" | "chat_search_messages";
+        readonly HostOperation: "activity" | "agents_map" | "agent_work" | "connection" | "providers" | "session_read" | "session_control" | "session_inspect" | "thread_identity" | "thread_now" | "session_history" | "session_native_child_work" | "session_workflow_run" | "session_message" | "session_respond" | "session_goal" | "session_stop" | "session_continue_now" | "session_stop_task" | "session_cancel_task" | "session_stop_background" | "session_background_output" | "session_prompt_turns" | "session_prompt_index" | "session_queue" | "session_queue_read" | "session_item" | "session_attachment" | "session_overview" | "session_queued_preview" | "session_reply_previews" | "session_run_message" | "session_start" | "session_fork" | "session_side_chat_create" | "session_side_chat_delete" | "session_side_chat_promote" | "session_merge_back" | "session_rewrite_message" | "session_compact" | "session_clear_context" | "session_rename" | "session_archive" | "session_unarchive" | "session_move" | "sessions_set_settled" | "work_start" | "workspace_refresh" | "inbox_settings" | "inbox_reply_destination" | "inbox_send" | "inbox_prepare_confirmation" | "inbox_skill_availability" | "inbox_confirm" | "inbox_dispatch" | "inbox_ensure_notes" | "inbox_chat_targets" | "inbox_request_suggestion" | "inbox_stop_suggestion" | "inbox_retry_dispatch" | "inbox_decide_turn" | "chat_search" | "chat_search_messages";
         readonly HostRegistration: {
             readonly instance: string;
         };
@@ -5699,7 +5707,7 @@ export interface components {
             readonly total: number;
         };
         /** @enum {string} */
-        readonly ImportPropertyKind: "text" | "number" | "checkbox" | "select" | "multi_select" | "date" | "datetime" | "relation" | "tags" | "status";
+        readonly ImportPropertyKind: "text" | "number" | "checkbox" | "select" | "multi_select" | "date" | "relation" | "tags" | "status";
         readonly ImportReport: {
             readonly failures: readonly components["schemas"]["ImportFailure"][];
             readonly notices: readonly components["schemas"]["ImportNotice"][];
@@ -6056,6 +6064,7 @@ export interface components {
         };
         readonly LibraryAgentCreatePageDraft: {
             readonly markdown: string;
+            readonly schedule?: components["schemas"]["PageScheduleDraft"] | null;
             readonly title_markdown: string;
             readonly values: readonly components["schemas"]["LibraryPageCopyValue"][];
         };
@@ -7521,24 +7530,19 @@ export interface components {
             readonly estimate?: string | null;
             /** Format: int64 */
             readonly expected_tags_property_revision: number;
-            readonly is_all_day: boolean;
             /** @enum {string} */
             readonly kind: "create_page";
             readonly markdown: string;
             readonly new_tag_options: readonly components["schemas"]["LibraryPageLifecycleTagOption"][];
             readonly page_id: string;
             readonly priority?: string | null;
-            readonly recurrence?: unknown;
-            readonly reminders: readonly unknown[];
             readonly rich_title?: unknown;
             readonly run_in_base_branch?: string | null;
             readonly run_in_environment_path?: string | null;
             readonly run_in_local_path?: string | null;
             readonly run_in_target: string;
             readonly run_in_worktree_path?: string | null;
-            readonly schedule_timezone?: string | null;
-            readonly scheduled_end?: string | null;
-            readonly scheduled_start?: string | null;
+            readonly schedule?: components["schemas"]["PageScheduleDraft"] | null;
             readonly status?: components["schemas"]["LibraryPageWorkflowStatus"] | null;
             readonly tag_option_ids: readonly string[];
             readonly title: string;
@@ -8673,8 +8677,7 @@ export interface components {
             } | {
                 /** @enum {string} */
                 readonly kind: "snooze_reminder";
-                /** Format: int64 */
-                readonly occurrence_start_ms: number;
+                readonly occurrence_key: string;
                 readonly page_id: string;
                 /** Format: int32 */
                 readonly snooze_minutes: number;
@@ -8697,28 +8700,6 @@ export interface components {
                 readonly reason_code: string;
                 /** Format: int64 */
                 readonly retry_delay_ms?: number | null;
-            } | {
-                readonly created_page_id: string;
-                /** @enum {string} */
-                readonly kind: "complete_page_occurrence";
-                /** Format: int64 */
-                readonly occurrence_start_ms: number;
-                readonly page_id: string;
-            } | {
-                /** @enum {string} */
-                readonly kind: "skip_page_occurrence";
-                /** Format: int64 */
-                readonly occurrence_start_ms: number;
-                readonly page_id: string;
-            } | {
-                readonly created_page_id?: string | null;
-                /** @enum {string} */
-                readonly kind: "update_page_occurrence";
-                /** Format: int64 */
-                readonly occurrence_start_ms: number;
-                readonly page_id: string;
-                readonly scope: components["schemas"]["PageOccurrenceUpdateScope"];
-                readonly updates: components["schemas"]["PageOccurrenceSchedulePatch"];
             };
             readonly operation_id: string;
             readonly store_epoch: components["schemas"]["StoreEpoch"];
@@ -8727,6 +8708,33 @@ export interface components {
             /** Format: int32 */
             readonly contract_version: number;
             readonly intent: {
+                readonly edits: readonly components["schemas"]["PageScheduleEdit"][];
+                /** @enum {string} */
+                readonly kind: "change_page_schedules";
+                readonly provenance?: components["schemas"]["AgentTurnProvenance"] | null;
+                readonly zone?: string | null;
+            } | {
+                /** @enum {string} */
+                readonly kind: "restore_page_schedules";
+                readonly snapshots: readonly components["schemas"]["PageScheduleSnapshot"][];
+                readonly zone?: string | null;
+            } | {
+                /** @enum {string} */
+                readonly kind: "put_calendar_subscription";
+                /** @description `None` takes the name the calendar gives itself. */
+                readonly name?: string | null;
+                readonly subscription_id: string;
+                readonly url: string;
+            } | {
+                /** @enum {string} */
+                readonly kind: "remove_calendar_subscription";
+                readonly subscription_id: string;
+            } | {
+                readonly answer: components["schemas"]["CalendarFeedAnswer"];
+                /** @enum {string} */
+                readonly kind: "record_calendar_feed";
+                readonly subscription_id: string;
+            } | {
                 readonly destination: components["schemas"]["ImportDestination"];
                 /** @enum {string} */
                 readonly kind: "start_import";
@@ -8805,6 +8813,7 @@ export interface components {
                 /** @enum {string} */
                 readonly kind: "create_page_from_text";
                 readonly markdown: string;
+                readonly schedule?: components["schemas"]["PageScheduleDraft"] | null;
                 readonly title_markdown: string;
                 readonly values?: readonly components["schemas"]["LibraryPageCopyValue"][];
             } | {
@@ -10325,25 +10334,6 @@ export interface components {
                 /** @enum {string} */
                 readonly kind: "runs";
                 readonly window: components["schemas"]["CollectionWindowRequest"];
-            } | {
-                /** @enum {string} */
-                readonly kind: "occurrences";
-                readonly search_query?: string | null;
-                readonly window: components["schemas"]["CollectionWindowRequest"];
-                /** Format: int64 */
-                readonly window_end_ms: number;
-                /** Format: int64 */
-                readonly window_start_ms: number;
-            } | {
-                readonly include_settled?: boolean | null;
-                /** @enum {string} */
-                readonly kind: "reminder_leases";
-                readonly window: components["schemas"]["CollectionWindowRequest"];
-            } | {
-                readonly include_consumed?: boolean | null;
-                /** @enum {string} */
-                readonly kind: "reminder_snoozes";
-                readonly window: components["schemas"]["CollectionWindowRequest"];
             };
         };
         readonly ModuleReadRequest_DatabaseRead: {
@@ -10500,6 +10490,27 @@ export interface components {
             /** Format: int32 */
             readonly contract_version: number;
             readonly read: {
+                /** @enum {string} */
+                readonly kind: "page_schedule";
+                readonly page_id: string;
+                readonly zone?: string | null;
+            } | {
+                readonly first_day: string;
+                /** @enum {string} */
+                readonly kind: "calendar";
+                readonly last_day: string;
+                readonly scope: components["schemas"]["CalendarScope"];
+                readonly zone?: string | null;
+            } | {
+                /** @enum {string} */
+                readonly kind: "unscheduled_pages";
+                readonly query?: string | null;
+                readonly scope: components["schemas"]["CalendarScope"];
+                readonly zone?: string | null;
+            } | {
+                /** @enum {string} */
+                readonly kind: "calendar_sources";
+            } | {
                 /** @enum {string} */
                 readonly kind: "import_preview";
                 readonly source_path: string;
@@ -11550,30 +11561,29 @@ export interface components {
             readonly schedule?: components["schemas"]["ProjectedScheduleV1"] | null;
             readonly title_markdown: string;
         };
-        /** @enum {string} */
-        readonly PageOccurrenceMutationCode: "page_not_found" | "page_not_scheduled" | "page_not_recurring" | "invalid_occurrence_request";
-        readonly PageOccurrenceMutationResult: {
-            readonly code?: components["schemas"]["PageOccurrenceMutationCode"] | null;
-            /** Format: int64 */
-            readonly commit_seq?: number | null;
-            readonly created_page_id?: string | null;
-            readonly duplicate: boolean;
-            readonly error?: string | null;
-            readonly operation_id: string;
-            readonly success: boolean;
+        readonly PageOccurrenceRecord: {
+            readonly slot: components["schemas"]["ScheduleSlot"];
+            /** @enum {string} */
+            readonly state: "open";
+        } | {
+            readonly settled_at: string;
+            readonly slot: components["schemas"]["ScheduleSlot"];
+            /** @enum {string} */
+            readonly state: "done";
+        } | {
+            /** @enum {string} */
+            readonly state: "skipped";
+        } | {
+            readonly proposal: components["schemas"]["ScheduleProposal"];
+            readonly slot: components["schemas"]["ScheduleSlot"];
+            /** @enum {string} */
+            readonly state: "proposed";
         };
-        readonly PageOccurrenceSchedulePatch: {
-            readonly is_all_day?: boolean | null;
-            readonly recurrence?: components["schemas"]["PageRecurrenceConfig"] | null;
-            readonly reminders?: readonly components["schemas"]["PageReminderConfig"][] | null;
-            readonly schedule_timezone?: string | null;
-            /** Format: int64 */
-            readonly scheduled_end_ms?: number | null;
-            /** Format: int64 */
-            readonly scheduled_start_ms?: number | null;
+        /** @description A record as a change found it; `None` means there was no record. */
+        readonly PageOccurrenceSnapshot: {
+            readonly key: string;
+            readonly record?: components["schemas"]["PageOccurrenceRecord"] | null;
         };
-        /** @enum {string} */
-        readonly PageOccurrenceUpdateScope: "this" | "this_and_future" | "all";
         readonly PagePullRequest: {
             /** Format: int64 */
             readonly number: number;
@@ -11584,26 +11594,112 @@ export interface components {
             readonly url: string;
             readonly workspace_id?: string | null;
         };
-        readonly PageRecurrenceConfig: {
-            readonly byWeekdays?: readonly number[];
-            readonly endCondition?: components["schemas"]["PageRecurrenceEndCondition"] | null;
-            readonly frequency: components["schemas"]["PageRecurrenceFrequency"];
+        /** @description Slots are in the zone the reader asked for. */
+        readonly PageSchedule: {
+            readonly current?: components["schemas"]["ScheduleOccurrence"] | null;
             /** Format: int32 */
-            readonly interval: number;
+            readonly done_count: number;
+            /** @description Every occurrence a person placed, the next few a repeat makes, and suggested times. */
+            readonly occurrences: readonly components["schemas"]["ScheduleOccurrence"][];
+            readonly page_id: string;
+            /** @description Minutes before the start. An all-day occurrence starts at 09:00 for this purpose. */
+            readonly reminders: readonly number[];
+            readonly repeat?: components["schemas"]["ScheduleRepeat"] | null;
+            /** Format: int64 */
+            readonly revision: number;
+            /** @description The zone timed occurrences are pinned to. `None` follows each reader's clock. */
+            readonly zone?: string | null;
         };
-        readonly PageRecurrenceEndCondition: {
+        readonly PageScheduleChange: {
             /** @enum {string} */
-            readonly type: "never";
+            readonly kind: "set";
+            readonly repeat?: components["schemas"]["ScheduleRepeat"] | null;
+            readonly slot: components["schemas"]["ScheduleSlot"];
         } | {
             /** @enum {string} */
-            readonly type: "untilDate";
-            readonly untilDate: string;
+            readonly kind: "add_occurrence";
+            readonly slot: components["schemas"]["ScheduleSlot"];
+        } | {
+            readonly key: string;
+            /** @enum {string} */
+            readonly kind: "move_occurrence";
+            readonly scope?: components["schemas"]["ScheduleScope"];
+            readonly slot: components["schemas"]["ScheduleSlot"];
+        } | {
+            readonly key: string;
+            /** @enum {string} */
+            readonly kind: "remove_occurrence";
+            readonly scope?: components["schemas"]["ScheduleScope"];
+        } | {
+            readonly done: boolean;
+            readonly key: string;
+            /** @enum {string} */
+            readonly kind: "set_occurrence_done";
+        } | {
+            readonly key: string;
+            /** @enum {string} */
+            readonly kind: "set_repeat";
+            readonly repeat?: components["schemas"]["ScheduleRepeat"] | null;
+        } | {
+            /** @enum {string} */
+            readonly kind: "set_zone";
+            readonly zone?: string | null;
+        } | {
+            /** @enum {string} */
+            readonly kind: "set_reminders";
+            readonly reminders: readonly number[];
+        } | {
+            /** @enum {string} */
+            readonly kind: "propose";
+            readonly note?: string | null;
+            readonly slots: readonly components["schemas"]["ScheduleSlot"][];
+        } | {
+            readonly key: string;
+            /** @enum {string} */
+            readonly kind: "accept_proposal";
+        } | {
+            /** @enum {string} */
+            readonly kind: "clear";
         };
-        /** @enum {string} */
-        readonly PageRecurrenceFrequency: "daily" | "weekly" | "monthly" | "yearly";
-        readonly PageReminderConfig: {
-            /** Format: int32 */
-            readonly offsetMinutes: number;
+        readonly PageScheduleCommit: {
+            /** @description The occurrences the changes placed, moved or settled, in order. */
+            readonly keys: readonly string[];
+            readonly page_id: string;
+            readonly schedule?: components["schemas"]["PageSchedule"] | null;
+            readonly undo: components["schemas"]["PageScheduleSnapshot"];
+        };
+        /**
+         * @description The schedule a new Page starts with. The slot is written in `zone`, or on the Core
+         *     computer's clock.
+         */
+        readonly PageScheduleDraft: {
+            readonly reminders?: readonly number[];
+            readonly repeat?: components["schemas"]["ScheduleRepeat"] | null;
+            readonly slot: components["schemas"]["ScheduleSlot"];
+            readonly zone?: string | null;
+        };
+        readonly PageScheduleEdit: {
+            readonly change: components["schemas"]["PageScheduleChange"];
+            readonly page_id: string;
+        };
+        readonly PageScheduleSettings: {
+            readonly reminders: readonly number[];
+            readonly rules: readonly components["schemas"]["ScheduleRule"][];
+            readonly zone?: string | null;
+        };
+        /**
+         * @description What one change replaced. Restoring it is refused unless the schedule is as that change left
+         *     it, so a row of changes can be taken back one after another.
+         */
+        readonly PageScheduleSnapshot: {
+            /** @description Stands for the schedule the change left, and for the Status when it changed that too. */
+            readonly expected: string;
+            /** @description Only the records the change touched. */
+            readonly occurrences: readonly components["schemas"]["PageOccurrenceSnapshot"][];
+            readonly page_id: string;
+            readonly settings?: components["schemas"]["PageScheduleSettings"] | null;
+            /** @description The Status the change replaced. */
+            readonly status?: string | null;
         };
         readonly PageThreadFollow: {
             readonly created_at: string;
@@ -11805,7 +11901,7 @@ export interface components {
             readonly name: string;
         };
         /** @enum {string} */
-        readonly ProjectedPropertyTypeV1: "assignment" | "text" | "number" | "checkbox" | "select" | "multi_select" | "date" | "datetime" | "relation";
+        readonly ProjectedPropertyTypeV1: "assignment" | "text" | "number" | "checkbox" | "select" | "multi_select" | "date" | "relation";
         readonly ProjectedPropertyV1: {
             readonly name: string;
             readonly property_id: string;
@@ -11848,10 +11944,6 @@ export interface components {
             /** @enum {string} */
             readonly kind: "date";
             readonly value: string;
-        } | {
-            /** @enum {string} */
-            readonly kind: "datetime";
-            readonly value: string;
         };
         readonly ProjectedRelationSummaryV1: {
             readonly has_more: boolean;
@@ -11862,10 +11954,11 @@ export interface components {
             readonly unavailable_count: number;
         };
         readonly ProjectedScheduleV1: {
-            readonly all_day: boolean;
-            readonly end: string;
-            readonly start: string;
+            /** @description An iCalendar `RRULE` value. */
+            readonly repeat?: string | null;
             readonly timezone?: string | null;
+            /** @description The current occurrence, written like a Date value. */
+            readonly when: string;
         };
         readonly ProjectionEffect: {
             /** Format: int64 */
@@ -14578,36 +14671,27 @@ export interface components {
             /** Format: int64 */
             readonly expires_at_ms: number;
             readonly lease_id: string;
-            /** Format: int64 */
-            readonly occurrence_start_ms: number;
+            readonly occurrence_key: string;
             readonly page_id: string;
-            readonly project_id: string;
             readonly reason_code?: string | null;
-            readonly receipt_project_id: string;
-            /** Format: int32 */
-            readonly reminder_offset_minutes: number;
             /** Format: int64 */
             readonly retry_at_ms?: number | null;
             /** Format: int64 */
             readonly settled_at_ms?: number | null;
-            /** Format: int64 */
-            readonly snooze_id?: number | null;
+            /** @description Where the occurrence was when the lease was claimed, on the Core computer's clock. */
+            readonly slot: components["schemas"]["ScheduleSlot"];
             readonly status: components["schemas"]["ReminderLeaseStatus"];
             readonly title: string;
         };
         /** @enum {string} */
-        readonly ReminderLeaseStatus: "claimed" | "completed" | "failed" | "cancelled";
+        readonly ReminderLeaseStatus: "claimed" | "completed" | "failed";
         readonly ReminderSnooze: {
-            /** Format: int64 */
-            readonly consumed_at_ms?: number | null;
             /** Format: int64 */
             readonly created_at_ms: number;
             /** Format: int64 */
             readonly due_at_ms: number;
-            /** Format: int64 */
-            readonly occurrence_start_ms: number;
+            readonly occurrence_key: string;
             readonly page_id: string;
-            readonly project_id: string;
             /** Format: int64 */
             readonly snooze_id: number;
         };
@@ -14746,7 +14830,6 @@ export interface components {
                     readonly claimed_leases: readonly components["schemas"]["AutomationLease"][];
                     readonly deleted_run_ids: readonly string[];
                     readonly dispatch_id?: string | null;
-                    readonly page_occurrence_mutation?: components["schemas"]["PageOccurrenceMutationResult"] | null;
                     readonly problem_opened?: components["schemas"]["AutomationProblemOpened"] | null;
                     readonly reminder_leases: readonly components["schemas"]["ReminderLease"][];
                     readonly reminder_snoozes: readonly components["schemas"]["ReminderSnooze"][];
@@ -14773,7 +14856,6 @@ export interface components {
                     readonly claimed_leases: readonly components["schemas"]["AutomationLease"][];
                     readonly deleted_run_ids: readonly string[];
                     readonly dispatch_id?: string | null;
-                    readonly page_occurrence_mutation?: components["schemas"]["PageOccurrenceMutationResult"] | null;
                     readonly problem_opened?: components["schemas"]["AutomationProblemOpened"] | null;
                     readonly reminder_leases: readonly components["schemas"]["ReminderLease"][];
                     readonly reminder_snoozes: readonly components["schemas"]["ReminderSnooze"][];
@@ -14886,6 +14968,7 @@ export interface components {
                     readonly page_file_entries: readonly components["schemas"]["LibraryPageFileEntryReceipt"][];
                     readonly page_lifecycle?: components["schemas"]["LibraryPageLifecycleMutationReceipt"] | null;
                     readonly page_relocation_undo?: components["schemas"]["LibraryPageRelocationUndoResult"] | null;
+                    readonly page_schedules?: readonly components["schemas"]["PageScheduleCommit"][];
                     readonly structural_edit?: components["schemas"]["LibraryStructuralEditResult"] | null;
                 };
                 readonly receipt: components["schemas"]["ModuleMutationReceipt"] & {
@@ -14923,6 +15006,7 @@ export interface components {
                     readonly page_file_entries: readonly components["schemas"]["LibraryPageFileEntryReceipt"][];
                     readonly page_lifecycle?: components["schemas"]["LibraryPageLifecycleMutationReceipt"] | null;
                     readonly page_relocation_undo?: components["schemas"]["LibraryPageRelocationUndoResult"] | null;
+                    readonly page_schedules?: readonly components["schemas"]["PageScheduleCommit"][];
                     readonly structural_edit?: components["schemas"]["LibraryStructuralEditResult"] | null;
                 };
                 readonly receipt: components["schemas"]["ModuleMutationReceipt"] & {
@@ -15198,18 +15282,6 @@ export interface components {
                     /** @enum {string} */
                     readonly kind: "runs";
                     readonly window: components["schemas"]["CollectionWindow_AutomationRun"];
-                } | {
-                    /** @enum {string} */
-                    readonly kind: "occurrences";
-                    readonly window: components["schemas"]["CollectionWindow_ScheduledPageOccurrence"];
-                } | {
-                    /** @enum {string} */
-                    readonly kind: "reminder_leases";
-                    readonly window: components["schemas"]["CollectionWindow_ReminderLease"];
-                } | {
-                    /** @enum {string} */
-                    readonly kind: "reminder_snoozes";
-                    readonly window: components["schemas"]["CollectionWindow_ReminderSnooze"];
                 };
             };
             /** @enum {string} */
@@ -15355,6 +15427,22 @@ export interface components {
                 readonly contract_version: number;
                 readonly store_epoch: components["schemas"]["StoreEpoch"];
                 readonly value: {
+                    /** @enum {string} */
+                    readonly kind: "page_schedule";
+                    readonly value?: components["schemas"]["PageSchedule"] | null;
+                } | {
+                    /** @enum {string} */
+                    readonly kind: "calendar";
+                    readonly value: components["schemas"]["Calendar"];
+                } | {
+                    /** @enum {string} */
+                    readonly kind: "unscheduled_pages";
+                    readonly value: components["schemas"]["UnscheduledPages"];
+                } | {
+                    /** @enum {string} */
+                    readonly kind: "calendar_sources";
+                    readonly value: components["schemas"]["CalendarSources"];
+                } | {
                     /** @enum {string} */
                     readonly kind: "import_preview";
                     readonly value: components["schemas"]["ImportPreviewResult"];
@@ -16204,6 +16292,50 @@ export interface components {
             readonly kind: "automation";
         };
         /** @enum {string} */
+        readonly ScheduleFrequency: "daily" | "weekly" | "monthly" | "yearly";
+        readonly ScheduleOccurrence: {
+            readonly done: boolean;
+            /** @description Opaque and stable for the life of the occurrence. */
+            readonly key: string;
+            readonly proposal?: components["schemas"]["ScheduleProposal"] | null;
+            /** @description Whether a repeat rule makes this occurrence. */
+            readonly repeating: boolean;
+            readonly slot: components["schemas"]["ScheduleSlot"];
+        };
+        /** @description Where a suggested time comes from. It is not part of the plan until a person accepts it. */
+        readonly ScheduleProposal: {
+            /** @description Why this time, in the words of whoever suggests it. */
+            readonly note?: string | null;
+            /** @description The occurrence that moves here when the suggestion is accepted. */
+            readonly replaces?: string | null;
+            /** @description The chat whose Agent suggested it. */
+            readonly session_id?: string | null;
+        };
+        readonly ScheduleRepeat: {
+            readonly frequency: components["schemas"]["ScheduleFrequency"];
+            /** Format: int32 */
+            readonly interval: number;
+            /** @description The last day an occurrence may start on. */
+            readonly until?: string | null;
+            /** @description Weekly only; 0 is Sunday. Empty means the weekday the repeat starts on. */
+            readonly weekdays?: readonly number[];
+        };
+        /** @description A repeat from the occurrence it starts with. Rules of one schedule never overlap. */
+        readonly ScheduleRule: components["schemas"]["ScheduleSlot"] & {
+            readonly repeat: components["schemas"]["ScheduleRepeat"];
+        };
+        /** @enum {string} */
+        readonly ScheduleScope: "one" | "following";
+        /**
+         * @description A place on a calendar in wall-clock time. An all-day `start` is `YYYY-MM-DD` and `length`
+         *     counts days. A timed `start` is `YYYY-MM-DDTHH:MM` and `length` counts minutes.
+         */
+        readonly ScheduleSlot: {
+            /** Format: int32 */
+            readonly length: number;
+            readonly start: string;
+        };
+        /** @enum {string} */
         readonly SchemaOwner: "type_script" | "rust";
         /** @enum {string} */
         readonly ServiceKind: "sources" | "automations" | "scheduler" | "inbox_routing" | "agent_runtime" | "maintenance" | "notifications" | "membership";
@@ -16920,7 +17052,23 @@ export interface components {
             readonly kind: "none";
         };
         /** @enum {string} */
-        readonly TurnReason: "triage" | "delivery_recovery" | "paused" | "working" | "queued" | "waiting" | "question" | "approval" | "blocked" | "failed" | "stalled" | "review" | "reply" | "ready_to_start" | "starting" | "waiting_on_prerequisite";
+        readonly TurnReason: "triage" | "delivery_recovery" | "paused" | "working" | "queued" | "waiting" | "question" | "approval" | "blocked" | "failed" | "stalled" | "review" | "reply" | "ready_to_start" | "scheduled" | "starting" | "waiting_on_prerequisite";
+        readonly UnscheduledPage: {
+            readonly missed?: components["schemas"]["ScheduleOccurrence"] | null;
+            readonly page: components["schemas"]["CalendarPage"];
+            /**
+             * Format: int64
+             * @description What writing the Date Property that places Pages here expects; `None` when their
+             *     schedule places them.
+             */
+            readonly value_revision?: number | null;
+        };
+        /** @description Open Pages with nothing planned ahead, most urgent first. */
+        readonly UnscheduledPages: {
+            readonly items: readonly components["schemas"]["UnscheduledPage"][];
+            /** Format: int32 */
+            readonly total: number;
+        };
         readonly VersionRange: {
             /** Format: int32 */
             readonly max: number;

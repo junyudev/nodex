@@ -212,6 +212,13 @@ export function pageTurnPhrase(turn: PageTurn, holder: PageTurnHolder): PageTurn
           defaultMessage: "Ready to start",
         }),
       );
+    case "scheduled":
+      return quiet(
+        getIntl().formatMessage({
+          id: "lib.pageTurnPhrase.scheduled",
+          defaultMessage: "Starts at its time",
+        }),
+      );
     case "paused": {
       const scope = turn.hold?.scope.kind;
       return quiet(

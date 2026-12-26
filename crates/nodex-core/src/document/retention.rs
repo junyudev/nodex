@@ -71,11 +71,12 @@ const KNOWN_INBOUND_AUTHORITY_TABLES: [&str; 38] = [
     "page_search_documents",
     "page_file_entries",
     "page_file_manifests",
+    // A schedule and its reminders are part of the Page.
+    "core_reminder_leases",
+    "page_schedules",
     "pages",
-    "recurrence_exceptions",
     "reminder_receipts",
     "reminder_snoozes",
-    "scheduled_page_index",
     "structural_cut_claims",
 ];
 
@@ -1654,7 +1655,6 @@ fn analyze_candidate(
         || evidence.has_relocation_reference(closure)
         || evidence.has_structural_reference(closure)
         || has_relational_reference(connection, closure, &block_ids_json, &document_ids_json)?
-        || has_page_behavior_reference(connection, closure, &block_ids_json)?
     {
         return Ok(CandidateAnalysis {
             collectible: false,
@@ -1809,25 +1809,6 @@ fn has_relational_reference(
         || active_database_dependents != 0
         || external_relation_edges != 0
         || external_relation_definitions != 0)
-}
-
-fn has_page_behavior_reference(
-    connection: &Connection,
-    closure: &CandidateClosure,
-    block_ids_json: &str,
-) -> Result<bool, StoreError> {
-    let count = connection.query_row(
-        "SELECT \
-           (SELECT count(*) FROM recurrence_exceptions \
-             WHERE library_id = ?1 AND page_id IN (SELECT value FROM json_each(?2))) + \
-           (SELECT count(*) FROM reminder_receipts \
-             WHERE library_id = ?1 AND page_id IN (SELECT value FROM json_each(?2))) + \
-           (SELECT count(*) FROM reminder_snoozes \
-             WHERE library_id = ?1 AND page_id IN (SELECT value FROM json_each(?2)))",
-        params![closure.library_id, block_ids_json],
-        |row| row.get::<_, i64>(0),
-    )?;
-    Ok(count != 0)
 }
 
 fn delete_exact_recovery_artifacts(

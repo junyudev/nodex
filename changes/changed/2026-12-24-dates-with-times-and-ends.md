@@ -1,0 +1,1 @@
+A date property can now carry a time and an end. Pick a day, then turn on **Time** or **End date** when you need them, so one property can hold a day, a moment or a whole trip. Separate date and time properties become dates and keep their values.

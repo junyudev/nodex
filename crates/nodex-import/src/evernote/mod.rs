@@ -121,8 +121,8 @@ fn read(
 
 const PROPERTIES: [(&str, PlanPropertySchema); 4] = [
     ("Source URL", PlanPropertySchema::Text),
-    ("Created", PlanPropertySchema::Datetime),
-    ("Updated", PlanPropertySchema::Datetime),
+    ("Created", PlanPropertySchema::Date),
+    ("Updated", PlanPropertySchema::Date),
     ("Author", PlanPropertySchema::Text),
 ];
 
@@ -214,10 +214,10 @@ fn compile_notebook(
                 }),
                 created
                     .clone()
-                    .map(|value| PlanPropertyValue::Datetime { value }),
+                    .map(|value| PlanPropertyValue::Date { value }),
                 updated
                     .clone()
-                    .map(|value| PlanPropertyValue::Datetime { value }),
+                    .map(|value| PlanPropertyValue::Date { value }),
                 (!note.author.trim().is_empty()).then(|| PlanPropertyValue::Text {
                     value: note.author.trim().to_owned(),
                 }),
@@ -340,7 +340,7 @@ fn compile_notebook(
                     rows.extend(PROPERTIES.iter().zip(raw_fields).filter_map(
                         |((name, _), value)| {
                             let value = match value? {
-                                PlanPropertyValue::Datetime { value } => {
+                                PlanPropertyValue::Date { value } => {
                                     body::date_mention(&value).unwrap_or_else(|| body::text(value))
                                 }
                                 PlanPropertyValue::Text { value } if *name == "Source URL" => {

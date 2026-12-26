@@ -232,3 +232,14 @@ export function createToolSuccessSchema<TData extends z.ZodType>(data: TData) {
 
 export type JsonValue = z.infer<typeof JsonValueSchema>;
 export type ToolFailure = z.infer<typeof ToolFailureSchema>;
+
+/** A place on the calendar, written the way a Page's Schedule reads. */
+export const CalendarPlaceSchema = z
+  .string()
+  .regex(
+    /^\d{4}-\d{2}-\d{2}(\/\d{4}-\d{2}-\d{2}|T\d{2}:\d{2}\/\d{4}-\d{2}-\d{2}T\d{2}:\d{2})?$/,
+    "Use YYYY-MM-DD, YYYY-MM-DD/YYYY-MM-DD or YYYY-MM-DDTHH:MM/YYYY-MM-DDTHH:MM",
+  )
+  .describe(
+    "A whole day 2026-03-02, days through the last one 2026-03-02/2026-03-04, or a time 2026-03-02T09:00/2026-03-02T10:30 on the reader's clock.",
+  );

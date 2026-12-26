@@ -4,6 +4,7 @@ import {
   type DatabaseJsonValue,
   type DatabaseViewRules,
 } from "../../shared/database-kernel";
+import { scheduleValue } from "../../shared/page-schedule";
 import { parseDataSourceId, parseDataSourcePropertyId } from "../../shared/database-identities";
 import type {
   DataSourcePageRowV2,
@@ -52,8 +53,7 @@ export const describeProvisionalDatabasePage = (
       estimate: input.estimate ?? null,
       tags: (input.tagOptions ?? []).map((option) => option.optionId).sort(),
       due_date: input.dueDate?.toISOString().slice(0, 10) ?? null,
-      scheduled_start: input.scheduledStart?.toISOString() ?? null,
-      scheduled_end: input.scheduledEnd?.toISOString() ?? null,
+      schedule: input.schedule ? scheduleValue(input.schedule.slot) : null,
     },
   };
 };

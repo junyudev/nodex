@@ -124,7 +124,7 @@ impl LegacyStoredViewDefinitionV4 {
         } = self.presentation;
         let display = match layout {
             DatabaseViewLayout::Board => layouts.board,
-            DatabaseViewLayout::List => layouts.list,
+            DatabaseViewLayout::List | DatabaseViewLayout::Calendar => layouts.list,
         };
         let property_order = display
             .fields
@@ -207,9 +207,27 @@ impl StoredViewDefinitionV5 {
                 hierarchy,
                 display,
                 conditional_colors,
+                calendar: Default::default(),
             },
         })
     }
+}
+
+pub(crate) fn layout_name(layout: DatabaseViewLayout) -> &'static str {
+    match layout {
+        DatabaseViewLayout::Board => "board",
+        DatabaseViewLayout::List => "list",
+        DatabaseViewLayout::Calendar => "calendar",
+    }
+}
+
+pub(crate) fn parse_layout(value: &str) -> Result<DatabaseViewLayout, &'static str> {
+    Ok(match value {
+        "board" => DatabaseViewLayout::Board,
+        "list" => DatabaseViewLayout::List,
+        "calendar" => DatabaseViewLayout::Calendar,
+        _ => return Err("Database View layout is unsupported"),
+    })
 }
 
 fn upgrade_v5_filter(

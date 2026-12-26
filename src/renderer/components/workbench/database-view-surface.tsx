@@ -114,6 +114,7 @@ import { toast } from "@/components/ui/toast";
 import { computeNativeDropIndexFromSurface } from "../board/native-drop-index";
 import { DropIndicator } from "../board/drop-indicator";
 import { resolveDropIndicatorPlacement } from "../board/drop-indicator-placement";
+import { DatabaseCalendar } from "./database-calendar";
 import { DatabaseList } from "./database-list/database-list";
 import {
   DatabaseViewHistoryCommandError,
@@ -324,6 +325,17 @@ function DatabaseViewSurfaceContent(props: DatabaseViewSurfaceProps) {
         mutationHistory={mutationHistory}
         pageChatActivityByPageId={pageChatRuntime.activityByPageId}
         onRemovePageChatRelation={pageChatRuntime.removeRelation}
+      />
+    );
+  }
+  if (effectivePresentation.layout === "calendar") {
+    return (
+      <DatabaseCalendar
+        workbenchContent={props.workbenchContent}
+        model={props.model}
+        effectivePresentation={effectivePresentation}
+        searchQuery={props.searchQuery}
+        onOpenPage={props.onOpenPage}
       />
     );
   }

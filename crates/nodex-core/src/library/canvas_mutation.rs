@@ -1239,6 +1239,7 @@ fn canvas_mutation_effects(
         document_commits,
     };
     MutationEffects {
+        page_schedules: Vec::new(),
         page_file_entries: Vec::new(),
         file_revisions: BTreeMap::new(),
         file_mutation: Default::default(),

@@ -38,6 +38,7 @@ export interface WorkbenchCommandPort {
   readonly execute: (invocation: WorkbenchCommandInvocation) => boolean;
   readonly openCommandPalette: (request?: CommandMenuOpenRequest) => void;
   readonly goToPages: () => void;
+  readonly goToCalendar: () => void;
   readonly goToInsights: () => void;
   readonly goToSettled: () => void;
   readonly goToSettings: () => void;
@@ -50,13 +51,6 @@ export interface WorkbenchCommandPort {
 
 export interface WorkbenchCommandDispatcher extends WorkbenchCommandPort {
   readonly register: (port: WorkbenchCommandPort) => () => void;
-}
-
-export interface WorkbenchReminderOpenRequest {
-  readonly spaceId?: string;
-  readonly projectId: string;
-  readonly pageId: string;
-  readonly occurrenceStart: string;
 }
 
 export interface WorkbenchPageDeepLinkRequest {
@@ -73,15 +67,6 @@ export interface WorkbenchIncomingNodexLink {
   readonly projectId: string | null;
 }
 
-export function reminderOpenToPageDeepLink(
-  request: WorkbenchReminderOpenRequest,
-): WorkbenchPageDeepLinkRequest {
-  return {
-    projectId: request.projectId,
-    pageId: request.pageId,
-  };
-}
-
 export interface WorkbenchSessionDeepLinkRequest {
   readonly spaceId?: string;
   readonly projectId: string | null;
@@ -95,27 +80,10 @@ export interface WorkbenchViewDeepLinkRequest {
 }
 
 export interface WorkbenchExternalIngressHandlers {
-  readonly onReminderOpen?: (request: WorkbenchReminderOpenRequest) => void;
   readonly onPageDeepLinkOpen?: (request: WorkbenchPageDeepLinkRequest) => void;
   readonly onSessionDeepLinkOpen?: (request: WorkbenchSessionDeepLinkRequest) => void;
   readonly onViewDeepLinkOpen?: (request: WorkbenchViewDeepLinkRequest) => void;
   readonly onRequestNewWindow?: () => void;
-}
-
-function parseReminderOpenRequest(value: unknown): WorkbenchReminderOpenRequest | null {
-  if (!value || typeof value !== "object") return null;
-  const request = value as Record<string, unknown>;
-  if (typeof request.projectId !== "string") return null;
-  if (typeof request.pageId !== "string") return null;
-  if (request.spaceId !== undefined && (typeof request.spaceId !== "string" || !request.spaceId))
-    return null;
-  if (typeof request.occurrenceStart !== "string") return null;
-  return {
-    projectId: request.projectId,
-    pageId: request.pageId,
-    occurrenceStart: request.occurrenceStart,
-    ...(typeof request.spaceId === "string" ? { spaceId: request.spaceId } : {}),
-  };
 }
 
 function parsePageDeepLinkRequest(value: unknown): WorkbenchPageDeepLinkRequest | null {
@@ -175,7 +143,7 @@ function parsePendingSpaceLink(value: string): unknown {
 
 /**
  * The Window-scoped Adapter for every native Workbench ingress. Menu commands
- * go through the registered command port; reminder and deep-link payloads are
+ * go through the registered command port; deep-link payloads are
  * validated here before they cross into renderer-owned navigation.
  */
 export function useWorkbenchCommandIngress(
@@ -256,6 +224,10 @@ export function useWorkbenchCommandIngress(
     (request) => portRef.current?.openCommandPalette(request),
     [],
   );
+  const goToCalendar = useCallback<WorkbenchCommandPort["goToCalendar"]>(
+    () => portRef.current?.goToCalendar(),
+    [],
+  );
   const goToInsights = useCallback<WorkbenchCommandPort["goToInsights"]>(
     () => portRef.current?.goToInsights(),
     [],
@@ -293,16 +265,6 @@ export function useWorkbenchCommandIngress(
     },
     [scheduleDesktopNotification],
   );
-  const onReminderOpen = useEffectEvent((value: unknown) => {
-    const request = parseReminderOpenRequest(value);
-    if (!request) return;
-    if (!request.spaceId && isRemoteSpace()) return;
-    if (request.spaceId && request.spaceId !== rendererSpaceId()) {
-      void switchSpace(request.spaceId, { kind: "page", ...request });
-      return;
-    }
-    externalHandlers.onReminderOpen?.(request);
-  });
   const onPageDeepLinkOpen = useEffectEvent((value: unknown) => {
     const request = parsePageDeepLinkRequest(value);
     if (!request) return;
@@ -378,12 +340,6 @@ export function useWorkbenchCommandIngress(
   );
   useEffect(() => {
     if (!window.api?.on) return undefined;
-    return window.api.on("reminder:open", (value: unknown) => {
-      onReminderOpen(value);
-    });
-  }, []);
-  useEffect(() => {
-    if (!window.api?.on) return undefined;
     return window.api.on("deeplink:open-view", (value: unknown) => {
       onViewDeepLinkOpen(value);
     });
@@ -421,6 +377,7 @@ export function useWorkbenchCommandIngress(
       execute,
       openCommandPalette,
       goToPages,
+      goToCalendar,
       goToInsights,
       goToSettled,
       goToSettings,
@@ -433,6 +390,7 @@ export function useWorkbenchCommandIngress(
       cyclePanelTab,
       execute,
       goToPages,
+      goToCalendar,
       goToInsights,
       goToSettled,
       goToSettings,

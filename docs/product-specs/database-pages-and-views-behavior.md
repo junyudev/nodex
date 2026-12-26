@@ -214,8 +214,14 @@ content directly in their current state; mounting a surface does not replay
 collapse/expand motion.
 Finite empty groups remain present as canonical collapsed rails instead of
 disappearing, while each populated Status column retains the full-width
-`New page` launcher. Historical Table, top-level Toggle List, and Calendar layouts
+`New page` launcher. Historical Table and top-level Toggle List layouts
 migrate to List; inline `pageRef` and toggle-list Blocks remain editor features.
+
+A View with the Calendar layout draws its Pages at their times. **Place by** chooses what places them:
+the Page's Schedule, or any Date Property of the Source, whose value a drag then writes. **Color by**
+colors them by an option-backed Property. A calendar has no grouping or order of its own; changing a
+View to it, or away from it, keeps the View's filter and replaces the settings of the other layout.
+See [Calendar Behavior](calendar-behavior.md).
 
 A Board reads Status in pipeline order (Triage, Todo, In Progress, In Review,
 Done, Canceled). A List reads active work first (In Review, In Progress, Todo,
@@ -315,7 +321,7 @@ Its compact header owns Property, operator, and a More menu. The menu offers
 Move to advanced filter, followed by Delete filter in its own group. Text and number use a direct input,
 checkbox exposes Checked and Unchecked rows, select and multi-select expose the
 searchable option list directly, Relation exposes the current Library Page search
-directly, and Date/DateTime embed the calendar. No quick editor adds a second
+directly, and Date embeds the calendar. No quick editor adds a second
 value-trigger popover around that content. Editors with no value operand render
 only the header.
 
@@ -997,7 +1003,7 @@ where writing begins. The shapes leave as soon as the body holds anything, and
 never move it.
 
 Properties form one label/value list under the title, in Page-layout order, with
-a valid schedule pair presented as one Schedule row; Linked chats and Files
+the Page's Schedule as one row among them; Linked chats and Files
 follow. Rows the layout shows stay visible; everything else waits behind one
 `N more properties` disclosure. A Page never spends a row saying that something
 is empty: opened, the disclosure shows a tucked-away entry that holds a value as
@@ -1028,7 +1034,7 @@ causality. Exact revision and retention behavior remains a reliability concern.
 ## Properties
 
 Property identity and type, not display name, select behavior. Reserved
-Properties such as Status, Priority, Estimate, Tags, and schedule boundaries use
+Properties such as Status, Priority, Estimate, and Tags use
 focused controls only when their exact registered types match. Assignee uses its
 typed Page assignment and the Page picker.
 Custom or malformed Properties use the typed fallback.
@@ -1068,11 +1074,16 @@ reaches that commit, carrying the revision Core committed so a following edit is
 fenced against it. An edit Core refuses returns to Core's value and says so; a
 metadata edit that met a newer write compiles once more against a fresh read.
 
-Any mutation that advances a Page Block's metadata or lifecycle also refreshes
-its existing schedule index in the same transaction, even when the operation
-does not change schedule values. A Page detail read rejects stale schedule
-source coordinates rather than combining schedule data with a newer Page
-authority.
+A Date value is a day, optionally with a time and an end. Its editor starts with a day; **Time** and
+**End date** add the rest and take it away again. The Property's date and time formats decide how it
+reads, and a range that starts and ends on one day names the day once. Filters compare whole days in
+the reader's zone. Due date is always one whole day. Agents and the command line write the same
+values: `2026-08-04`, `2026-08-04/2026-08-06`, `2026-08-04T09:00` or
+`2026-08-04T09:00/2026-08-04T10:30`, with an offset or `Z` on both ends to pin a moment.
+
+A Page's schedule is stored beside its metadata and shares its revision, so an edit to either is
+fenced against the other. Schedule is a built-in field of every Source; see
+[Schedules and Reminders Behavior](schedules-and-reminders-behavior.md).
 
 Relation is a one-way Page-reference Property targeting one Data Source. Its
 schema declares cardinality `one` or `many`, and that cardinality selects the
@@ -1192,7 +1203,8 @@ Workspace changes, and every 60 seconds. Automatic launches use a stable identit
 from the Page and readiness epoch. Core rechecks that epoch and automatic consent
 inside the start transaction. When Prerequisites finish on a Page without
 automatic-start consent, its Inbox Turn offers Start and names what finished.
-Pages without Prerequisites follow the same launch policy.
+Pages without Prerequisites follow the same launch policy. A Page whose schedule begins later waits for
+that time; see [Automatic work](schedules-and-reminders-behavior.md#automatic-work).
 
 Removing a Property requires explicit confirmation and is blocked while a View
 still references it. Core rechecks the current schema and View references at
@@ -1273,9 +1285,9 @@ Page editor specifications linked from [the index](index.md).
 
 ## Schedules and reminders
 
-Schedule, recurrence, occurrences, and reminders are Page behavior, not
-Database layouts. The complete contract is in
-[Schedules and Reminders Behavior](schedules-and-reminders-behavior.md).
+A Page's schedule, repeats and reminders belong to the Page and are the same in every View. The
+complete contract is in [Schedules and Reminders Behavior](schedules-and-reminders-behavior.md);
+[Calendar Behavior](calendar-behavior.md) covers the surfaces that draw it.
 
 ### Intake Pages
 

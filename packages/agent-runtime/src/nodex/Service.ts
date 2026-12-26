@@ -141,6 +141,7 @@ import {
   readActivityRootIds,
 } from "../orchestration-v2/ExecutionActivity.ts";
 import { readRecentRootRuns } from "../orchestration-v2/RecentRootRuns.ts";
+import { readRootRunsBetween } from "../orchestration-v2/RootRunsBetween.ts";
 import {
   SESSION_CATALOG_MAX_LIMIT,
   readSessionCatalog,
@@ -461,6 +462,13 @@ const AgentRequest = Schema.Union([
           runId: RunId,
         }),
       ),
+    }),
+  ),
+  request(
+    "execution.runs-between",
+    Schema.Struct({
+      from: Schema.String.check(Schema.isMaxLength(32)),
+      to: Schema.String.check(Schema.isMaxLength(32)),
     }),
   ),
   request("thread.delegation", Schema.Struct({ threadId: ThreadId })),
@@ -1641,6 +1649,10 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
       }
       case "execution.recent-runs":
         return yield* readRecentRootRuns(input.input).pipe(
+          Effect.provideService(SqlClient.SqlClient, sql),
+        );
+      case "execution.runs-between":
+        return yield* readRootRunsBetween(input.input).pipe(
           Effect.provideService(SqlClient.SqlClient, sql),
         );
       case "execution.workspace-in-use":

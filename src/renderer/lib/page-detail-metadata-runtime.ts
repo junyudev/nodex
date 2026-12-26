@@ -124,23 +124,11 @@ const DATABASE_FIELDS = {
   estimate: { key: "estimate", ...BUILT_IN_DATA_SOURCE_PROPERTY_DEFINITIONS.estimate },
   tags: { key: "tags", ...BUILT_IN_DATA_SOURCE_PROPERTY_DEFINITIONS.tags },
   dueDate: { key: "due_date", ...BUILT_IN_DATA_SOURCE_PROPERTY_DEFINITIONS.due_date },
-  scheduledStart: {
-    key: "scheduled_start",
-    ...BUILT_IN_DATA_SOURCE_PROPERTY_DEFINITIONS.scheduled_start,
-  },
-  scheduledEnd: {
-    key: "scheduled_end",
-    ...BUILT_IN_DATA_SOURCE_PROPERTY_DEFINITIONS.scheduled_end,
-  },
 } as const satisfies Partial<
   Record<keyof PageInput, { readonly key: string; readonly valueType: DatabasePropertyValueType }>
 >;
 
 const INTRINSIC_FIELDS = {
-  isAllDay: "schedule.isAllDay",
-  recurrence: "recurrence.config",
-  reminders: "reminders.config",
-  scheduleTimezone: "schedule.timezone",
   pageWork: "work",
   runInTarget: "run.target",
   runInLocalPath: "run.localPath",
@@ -199,13 +187,6 @@ const databaseValue = (field: keyof typeof DATABASE_FIELDS, value: unknown): Dat
     }
     throw new TypeError("Page dueDate must be a valid Date or null");
   }
-  if (field === "scheduledStart" || field === "scheduledEnd") {
-    if (value === null) return null;
-    if (value instanceof Date && Number.isFinite(value.getTime())) {
-      return value.toISOString();
-    }
-    throw new TypeError(`Page ${field} must be a valid Date or null`);
-  }
   if (field === "status") {
     if (isWorkflowStatus(value)) return value;
     throw new TypeError("Page status must be a canonical status");
@@ -247,19 +228,6 @@ const intrinsicValue = (
     const work = parsePageWork(value);
     if (!work) throw new TypeError("Page work requires an Owner");
     return portableValue(work, "Page work");
-  }
-  if (field === "isAllDay") {
-    if (typeof value === "boolean") return value;
-    if (value === null) return false;
-    throw new TypeError("Page isAllDay must be a boolean or null");
-  }
-  if (field === "reminders") {
-    if (Array.isArray(value)) return portableValue(value, "Page reminders");
-    throw new TypeError("Page reminders must be an array");
-  }
-  if (field === "recurrence") {
-    if (value === null) return null;
-    return portableValue(value, "Page recurrence");
   }
   if (field === "runInTarget") {
     if (RUN_TARGETS.has(value as PageRunInTarget)) {
@@ -386,8 +354,6 @@ const compileDataSourceFields = (
       };
     } else if (property.valueType === "date") {
       value = { kind: "date", value: requestedValue };
-    } else if (property.valueType === "datetime") {
-      value = { kind: "datetime", value: requestedValue };
     } else if (property.valueType === "text") {
       value = { kind: "text", value: requestedValue };
     } else {

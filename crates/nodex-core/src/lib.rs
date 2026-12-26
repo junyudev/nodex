@@ -9,6 +9,7 @@ pub mod infrastructure;
 pub mod library;
 mod module_writer_result;
 pub mod query;
+pub(crate) mod schedule;
 pub mod workspace;
 
 pub use module_writer_result::ModuleWriterResult;

@@ -497,9 +497,6 @@ fn scalar_target_value(
         "date" => Ok(DatabasePropertyValueInput::Date {
             value: target_key.to_owned(),
         }),
-        "datetime" => Ok(DatabasePropertyValueInput::Datetime {
-            value: target_key.to_owned(),
-        }),
         "multi_select" => Err(corrupt(
             "Multi-select group adoption requires set semantics",
         )),
@@ -552,7 +549,7 @@ fn property_adoption(
         let Some((property_id, target_key)) = property_id.zip(target_key) else {
             continue;
         };
-        if super::page_work_fields::is_page_work_field(property_id) {
+        if super::page_fields::is_built_in(property_id) {
             let stays_in_group = sources.concrete.iter().all(|occurrence| {
                 let key = if primary_axis {
                     &occurrence.group_key
@@ -563,7 +560,7 @@ fn property_adoption(
             });
             if !stays_in_group {
                 return Err(invalid(
-                    "Change Owner or Assignee from the Page before moving between these groups",
+                    "Change this field from the Page before moving between these groups",
                 ));
             }
             continue;

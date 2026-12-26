@@ -16,8 +16,7 @@ const properties = defineMessages({
   estimate: { id: "database.defaults.estimate", defaultMessage: "Estimate" },
   tags: { id: "database.defaults.tags", defaultMessage: "Tags" },
   due_date: { id: "database.defaults.dueDate", defaultMessage: "Due date" },
-  scheduled_start: { id: "database.defaults.scheduledStart", defaultMessage: "Scheduled start" },
-  scheduled_end: { id: "database.defaults.scheduledEnd", defaultMessage: "Scheduled end" },
+  schedule: { id: "database.defaults.schedule", defaultMessage: "Schedule" },
   task_parent: { id: "database.defaults.taskParent", defaultMessage: "Part of" },
   blocked_by: { id: "database.defaults.blockedBy", defaultMessage: "Waits for" },
   assignee: { id: "database.defaults.assignee", defaultMessage: "Assignee" },
@@ -26,6 +25,7 @@ const properties = defineMessages({
 const views = defineMessages({
   board: { id: "database.defaults.board", defaultMessage: "Board" },
   list: { id: "database.defaults.list", defaultMessage: "List" },
+  calendar: { id: "database.defaults.calendar", defaultMessage: "Calendar" },
 });
 
 type Property = { readonly propertyId: string; readonly name: string };

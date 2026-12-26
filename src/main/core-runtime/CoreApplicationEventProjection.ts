@@ -12,7 +12,7 @@ import type { ProjectSessionInvalidationScope } from "../../shared/core-modules/
 import {
   fromCoreDatabaseViewPresentationOverride,
   fromCoreDatabaseViewRulesOverride,
-} from "../core-client/database-presentation-adapter";
+} from "../../shared/core-database-view-preferences";
 import type { CoreAuthorizedDeliveryAtom, CoreEventEnvelope } from "../core-client/types";
 
 export interface CoreAutomationInvalidation {

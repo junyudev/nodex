@@ -98,8 +98,6 @@ export interface PageStageProps {
   /** Re-reads current Page/Property authority after a stale read window. */
   onRefreshProperties?: () => Promise<void>;
   onDelete?: (pageId: string) => Promise<void>;
-  onCompleteOccurrence?: (pageId: string, occurrenceStart: Date) => Promise<void>;
-  onSkipOccurrence?: (pageId: string, occurrenceStart: Date) => Promise<void>;
   onOpenTerminalPanel?: () => void;
   onOpenHistory?: (snapshot: PageStageHistorySnapshot) => void;
   sessionId?: string | null;

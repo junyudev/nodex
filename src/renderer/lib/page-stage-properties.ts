@@ -12,11 +12,9 @@ import {
 import type { LibraryPageDetail, PageDetail } from "../../shared/page-detail";
 import { isWorkflowStatus, type WorkflowStatus } from "../../shared/workflow-status";
 import type { Estimate, Priority } from "../../shared/types";
+import { parseDateValue } from "../../shared/date-value";
+import { instantOf, slotStart } from "../../shared/page-schedule";
 import { isPriority } from "../../shared/priority";
-import {
-  isCanonicalDataSourceDateTime,
-  parseIsoDateToLocalDate,
-} from "./data-source-property-date";
 import { readRelationValuePreview } from "./data-source-relation-value";
 
 const ESTIMATES = new Set<Estimate>(["xs", "s", "m", "l", "xl"]);
@@ -40,8 +38,6 @@ export interface PageStageSemanticProperties {
   readonly estimate: PageStageSemanticProperty<Estimate> | null;
   readonly tags: PageStageSemanticProperty<readonly string[]> | null;
   readonly dueDate: PageStageSemanticProperty<Date> | null;
-  readonly scheduledStart: PageStageSemanticProperty<Date> | null;
-  readonly scheduledEnd: PageStageSemanticProperty<Date> | null;
   readonly assignee: PageStageSemanticProperty<
     import("../../shared/work-graph").PageAssignee
   > | null;
@@ -53,8 +49,6 @@ export interface PageStageSemanticValues {
   readonly estimate?: Estimate;
   readonly tags?: readonly string[];
   readonly dueDate?: Date;
-  readonly scheduledStart?: Date;
-  readonly scheduledEnd?: Date;
   readonly assignee?: import("../../shared/work-graph").PageAssignee;
 }
 
@@ -137,22 +131,13 @@ const invalidValueReason = (
             id: "board.propertyValidation.options",
             defaultMessage: "Expected a list of option IDs",
           });
-    case "date": {
-      return typeof value === "string" && parseIsoDateToLocalDate(value)
+    case "date":
+      return parseDateValue(value)
         ? null
         : getIntl().formatMessage({
             id: "board.propertyValidation.date",
-            defaultMessage: "Expected an ISO date",
+            defaultMessage: "Expected a date",
           });
-    }
-    case "datetime": {
-      return typeof value === "string" && isCanonicalDataSourceDateTime(value)
-        ? null
-        : getIntl().formatMessage({
-            id: "board.propertyValidation.time",
-            defaultMessage: "Expected an ISO date and time",
-          });
-    }
     case "relation":
       return readRelationValuePreview(value)
         ? null
@@ -215,11 +200,8 @@ const dateSemantic = (
 ): PageStageSemanticProperty<Date> | null => {
   if (!item) return null;
   if (item.error) return { item, value: null };
-  if (typeof item.value !== "string") return { item, value: null };
-  const parsed =
-    item.property.valueType === "date" ? parseIsoDateToLocalDate(item.value) : new Date(item.value);
-  if (!parsed) return { item, value: null };
-  return { item, value: Number.isNaN(parsed.getTime()) ? null : parsed };
+  const date = parseDateValue(item.value);
+  return { item, value: date && instantOf(slotStart(date.slot)) };
 };
 
 export const readPageStageSemanticProperties = (
@@ -254,8 +236,6 @@ export const readPageStageSemanticProperties = (
     estimate,
     tags,
     dueDate: dateSemantic(findBuiltInProperty(properties, "due_date")),
-    scheduledStart: dateSemantic(findBuiltInProperty(properties, "scheduled_start")),
-    scheduledEnd: dateSemantic(findBuiltInProperty(properties, "scheduled_end")),
     assignee,
   };
 };
@@ -270,12 +250,6 @@ export const readPageDetailWorkflowStatus = (
   );
 };
 
-export const hasPageStageScheduleCapability = (semantic: PageStageSemanticProperties): boolean =>
-  semantic.scheduledStart !== null &&
-  semantic.scheduledEnd !== null &&
-  semantic.scheduledStart.item.error === null &&
-  semantic.scheduledEnd.item.error === null;
-
 export const pageStageSemanticValues = (
   semantic: PageStageSemanticProperties,
 ): PageStageSemanticValues => ({
@@ -284,7 +258,5 @@ export const pageStageSemanticValues = (
   ...(semantic.estimate?.value ? { estimate: semantic.estimate.value } : {}),
   ...(semantic.tags?.value ? { tags: semantic.tags.value } : {}),
   ...(semantic.dueDate?.value ? { dueDate: semantic.dueDate.value } : {}),
-  ...(semantic.scheduledStart?.value ? { scheduledStart: semantic.scheduledStart.value } : {}),
-  ...(semantic.scheduledEnd?.value ? { scheduledEnd: semantic.scheduledEnd.value } : {}),
   ...(semantic.assignee?.value ? { assignee: semantic.assignee.value } : {}),
 });

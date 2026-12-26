@@ -1,6 +1,6 @@
 import { WorkbenchSurfaceIdSchema } from "../workbench-resource-identity";
 import { z } from "zod";
-import { parseDatabaseViewPreferencesOverride } from "../database-kernel";
+import { DATABASE_VIEW_LAYOUTS, parseDatabaseViewPreferencesOverride } from "../database-kernel";
 import { ContentRoutingContextSchema, WorkbenchSceneOwnerSchema } from "../schemas/workbench-scene";
 
 const identity = z.string().min(1).max(512);
@@ -55,7 +55,7 @@ export type WorkbenchViewOccurrence = z.infer<typeof WorkbenchViewOccurrenceSche
 export const WorkbenchViewSnapshotSchema = z.strictObject({
   status: z.literal("ready"),
   capturedAt: z.string().datetime(),
-  layout: z.enum(["board", "list"]),
+  layout: z.enum(DATABASE_VIEW_LAYOUTS),
   libraryId: identity,
   routingContext: ContentRoutingContextSchema,
   databaseId: identity,

@@ -248,7 +248,6 @@ it.effect(
                   submitNativeImport: () => Effect.die("Existing copies must be reused"),
                 }),
                 Layer.mock(AutomationApplication, {
-                  occurrences: {} as AutomationApplication["Service"]["occurrences"],
                   reminders: {} as AutomationApplication["Service"]["reminders"],
                   automations: {
                     list: () => Effect.succeed([...definitions]),

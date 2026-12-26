@@ -35,11 +35,9 @@ fn accepted_metadata_fixtures_cover_the_closed_projection_types() {
         value("multi"),
         ProjectedPropertyValueV1::Identities(_)
     ));
-    assert!(matches!(value("date"), ProjectedPropertyValueV1::Date(_)));
-    assert!(matches!(
-        value("datetime"),
-        ProjectedPropertyValueV1::Datetime(_)
-    ));
+    for property in ["date", "moment", "range"] {
+        assert!(matches!(value(property), ProjectedPropertyValueV1::Date(_)));
+    }
     assert!(metadata.schedule.is_some());
 
     let standalone = parse(&read_fixture("accept/standalone.yaml")).expect("standalone fixture");

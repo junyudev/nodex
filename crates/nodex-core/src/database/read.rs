@@ -12,7 +12,7 @@ use nodex_core_contracts::database::{
     DatabasePropertyManagementPolicy, DatabasePropertyOption, DatabasePropertySystemRole,
     DatabasePropertyType, DatabaseRead, DatabaseReadValue, DatabaseRetiredPageKeyPrefix,
     DatabaseRowsTarget, DatabaseViewCollapsedOccurrences, DatabaseViewContext,
-    DatabaseViewDisclosureTarget, DatabaseViewLayout, DatabaseViewPersonalPreferences,
+    DatabaseViewDisclosureTarget, DatabaseViewPersonalPreferences,
     DatabaseViewPreferencesOverrideInput, DatabaseViewReadTarget, DatabaseViewRecord,
 };
 use rusqlite::{Connection, OptionalExtension, params};
@@ -91,13 +91,14 @@ fn property_descriptor(
         super::property_semantics::TASK_PARENT_PROPERTY_ID => {
             Some(DatabasePropertySystemRole::TaskParent)
         }
-        super::page_work_fields::OWNER => Some(DatabasePropertySystemRole::PageOwner),
-        super::page_work_fields::ASSIGNEE => Some(DatabasePropertySystemRole::PageAssignee),
+        super::page_fields::OWNER => Some(DatabasePropertySystemRole::PageOwner),
+        super::page_fields::ASSIGNEE => Some(DatabasePropertySystemRole::PageAssignee),
+        super::page_fields::SCHEDULE => Some(DatabasePropertySystemRole::PageSchedule),
         _ => None,
     };
     let active = row.lifecycle == "active";
     let custom = super::property_semantics::is_custom_property_id(&row.property_id);
-    let virtual_field = super::page_work_fields::is_page_work_field(&row.property_id);
+    let virtual_field = super::page_fields::is_built_in(&row.property_id);
     let removable =
         !virtual_field && !super::property_semantics::is_required_property_id(&row.property_id);
     let option_backed = matches!(row.value_type.as_str(), "select" | "multi_select");
@@ -136,7 +137,6 @@ fn property_descriptor(
                 DatabasePropertyType::Select,
                 DatabasePropertyType::MultiSelect,
                 DatabasePropertyType::Date,
-                DatabasePropertyType::Datetime,
                 DatabasePropertyType::Relation,
             ]
         } else {
@@ -145,10 +145,14 @@ fn property_descriptor(
         blocked_reasons,
     };
     Ok(DatabasePropertyDescriptor {
+        capabilities: if virtual_field {
+            super::page_fields::capabilities(&row.property_id)
+        } else {
+            super::property_semantics::capabilities(&schema)
+        },
         property_id: row.property_id,
         data_source_id: row.data_source_id,
         name: row.name,
-        capabilities: super::property_semantics::capabilities(&schema),
         system_role,
         non_empty_value_count,
         referenced_view_ids,
@@ -1541,12 +1545,12 @@ fn property_window(
             })
         })
         .collect::<Result<Vec<_>, StoreError>>()?;
-    // Owner and Assignee are active fields of every Source; they share its keyset order.
+    // Built-in fields are active in every Source; they share its keyset order.
     let after = after_bucket
         .zip(after_rank.as_deref())
         .zip(after_id.as_deref());
-    for id in super::page_work_fields::IDS {
-        let descriptor = page_work_descriptor(connection, data_source_id, id)?;
+    for id in super::page_fields::IDS {
+        let descriptor = built_in_descriptor(connection, data_source_id, id)?;
         let key = (0, descriptor.rank_key.as_str(), id);
         if after.is_some_and(|((bucket, rank), stable_id)| key <= (bucket, rank, stable_id)) {
             continue;
@@ -1953,10 +1957,7 @@ fn view_record_value(record: &DatabaseViewRecord) -> Result<Value, StoreError> {
         "databaseId": record.database_id,
         "dataSourceId": record.data_source_id,
         "name": record.name,
-        "layout": match record.layout {
-            DatabaseViewLayout::Board => "board",
-            DatabaseViewLayout::List => "list",
-        },
+        "layout": super::view_contract::layout_name(record.layout),
         "config": config,
         "isDefault": record.is_default,
         "revision": record.revision,
@@ -2006,8 +2007,8 @@ fn property_records(
         .into_iter()
         .map(|row| property_descriptor(connection, row))
         .collect::<Result<Vec<_>, _>>()?;
-    for id in super::page_work_fields::IDS {
-        descriptors.push(page_work_descriptor(connection, data_source_id, id)?);
+    for id in super::page_fields::IDS {
+        descriptors.push(built_in_descriptor(connection, data_source_id, id)?);
     }
     descriptors.sort_by(|left, right| property_order_key(left).cmp(&property_order_key(right)));
     Ok(descriptors)
@@ -2030,7 +2031,7 @@ fn read_property_configs(
         })?
         .collect::<rusqlite::Result<BTreeMap<_, _>>>()
         .map(|mut configs| {
-            for id in super::page_work_fields::IDS {
+            for id in super::page_fields::IDS {
                 configs.insert(id.into(), json!({}));
             }
             configs
@@ -2043,8 +2044,8 @@ fn property_record(
     data_source_id: &str,
     property_id: &str,
 ) -> Result<DatabasePropertyDescriptor, StoreError> {
-    if super::page_work_fields::is_page_work_field(property_id) {
-        return page_work_descriptor(connection, data_source_id, property_id);
+    if super::page_fields::is_built_in(property_id) {
+        return built_in_descriptor(connection, data_source_id, property_id);
     }
     let row = connection
         .query_row(
@@ -2123,11 +2124,7 @@ pub(super) fn view_record(
         created_at,
         updated_at,
     ) = stored;
-    let layout = match layout.as_str() {
-        "board" => DatabaseViewLayout::Board,
-        "list" => DatabaseViewLayout::List,
-        _ => return Err(corrupt("Database View layout is invalid")),
-    };
+    let layout = super::view_contract::parse_layout(&layout).map_err(corrupt)?;
     let definition = super::view_contract::decode_definition_json(&config_json)
         .map_err(|message| corrupt(&message))?;
     super::relation::validate_view_filter_read_access(
@@ -2277,10 +2274,24 @@ fn read_values(
             ))
         })
         .collect::<Result<Vec<_>, StoreError>>()?;
+    let page_id = connection.query_row(
+        "SELECT page_block_id FROM data_source_page_memberships WHERE id = ?1",
+        [membership_id],
+        |row| row.get::<_, String>(0),
+    )?;
+    if let Some((value, revision)) =
+        crate::schedule::store::field_values(connection, &[page_id.as_str()])?.remove(&page_id)
+    {
+        let id = super::page_fields::SCHEDULE;
+        values.push((
+            id.to_owned(),
+            json!({"propertyId": id, "valueType": "date", "value": value, "revision": revision}),
+        ));
+    }
     let work=connection.query_row("SELECT work.value_json,work.revision FROM data_source_page_memberships membership JOIN block_properties work ON work.block_id=membership.page_block_id AND work.property_key='work' WHERE membership.id=?1",[membership_id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?))).optional()?;
     if let Some((encoded, revision)) = work {
         let work = crate::library::parse_page_work(&parse_json(encoded, "Page work")?)?;
-        for (property_id, value) in super::page_work_fields::values(&work) {
+        for (property_id, value) in super::page_fields::work_values(&work) {
             values.push((
                 property_id.to_owned(),
                 json!({"propertyId": property_id, "valueType": "assignment", "value": value, "revision": revision}),
@@ -2368,7 +2379,7 @@ fn corrupt(message: &str) -> StoreError {
     StoreError::new(StoreErrorCode::StoreCorrupt, message, false)
 }
 
-fn page_work_descriptor(
+fn built_in_descriptor(
     connection: &Connection,
     source: &str,
     id: &str,
@@ -2378,15 +2389,16 @@ fn page_work_descriptor(
         [source],
         |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
     )?;
-    let (name, rank_key) = super::page_work_fields::presentation(id)
-        .ok_or_else(|| invalid("Page work field is unknown"))?;
+    let (name, rank_key) =
+        super::page_fields::presentation(id).ok_or_else(|| invalid("Built-in field is unknown"))?;
     property_descriptor(
         connection,
         PropertyDescriptorRow {
             property_id: id.into(),
             data_source_id: source.into(),
             name: name.into(),
-            value_type: "assignment".into(),
+            value_type: super::property_semantics::value_type(&super::page_fields::schema(id))
+                .into(),
             config_json: "{}".into(),
             rank_key: rank_key.into(),
             lifecycle: "active".into(),

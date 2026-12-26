@@ -585,6 +585,7 @@ export function useWorkbenchNewTabAddressSuggestions(
             : kind &&
                 kind !== "conversation" &&
                 kind !== "inbox" &&
+                kind !== "calendar" &&
                 kind !== "customize" &&
                 kind !== "image_editor"
               ? getPanelNewTabAction(kind).Icon

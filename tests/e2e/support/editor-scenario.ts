@@ -8,6 +8,7 @@ import {
   type PageLifecyclePreflightSnapshotV2,
 } from "../../../src/shared/page-lifecycle-v2-runtime";
 import { createUuidV7 } from "../../../src/shared/uuid-v7";
+import type { WorkflowStatus } from "../../../src/shared/workflow-status";
 import { createBoundedOperationId } from "../../../src/shared/operation-identity";
 import type { LibraryPageFileInventory } from "../../../src/shared/library-files";
 import type { IpcApi, IpcArgs } from "../../../src/shared/ipc-api";
@@ -254,6 +255,7 @@ export async function createConvergenceBoardPage(
   project: ConvergenceProject,
   title: string,
   description: string,
+  status: WorkflowStatus = "triage",
 ): Promise<ConvergencePage> {
   const pageId = createUuidV7();
   const preflight = requireIpcValue<PageLifecyclePreflightSnapshotV2>(
@@ -266,7 +268,7 @@ export async function createConvergenceBoardPage(
       operationId: createUuidV7(),
       projectId: project.projectId,
       pageId,
-      status: "triage",
+      status,
       input: {
         id: pageId,
         title,

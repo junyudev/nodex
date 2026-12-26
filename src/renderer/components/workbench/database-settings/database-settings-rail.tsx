@@ -32,6 +32,7 @@ import {
 
 import {
   BoardIcon,
+  CalendarIcon,
   CheckmarkIcon,
   ChevronDownIcon,
   ChevronRightIcon,
@@ -104,6 +105,10 @@ import type {
   DataSourcePropertyRecordV2,
   PutDataSourcePropertyOperationV2,
 } from "../../../../shared/database-module-v2";
+import {
+  DEFAULT_DATABASE_VIEW_CALENDAR,
+  type DatabaseViewCalendarConfig,
+} from "../../../../shared/database-kernel";
 import type {
   DatabasePropertyOption,
   DatabasePropertyValueType,
@@ -262,16 +267,36 @@ const propertySchemaForType = (
     };
   }
   if (type === "number") return { kind: "number", format: { kind: "plain" } };
-  if (type === "date") return { kind: "date", dateFormat: "full" };
-  if (type === "datetime") {
-    return { kind: "datetime", dateFormat: "full", timeFormat: "twelve_hour" };
-  }
+  if (type === "date") return { kind: "date", dateFormat: "full", timeFormat: "twelve_hour" };
   return { kind: type };
 };
 
+const LAYOUT_ICONS: Readonly<Record<DatabaseViewLayout, ComponentType<{ className?: string }>>> = {
+  list: ListLayoutIcon,
+  board: BoardIcon,
+  calendar: CalendarIcon,
+};
+/** The order layouts are offered in. */
+const LAYOUT_CHOICES = [
+  "list",
+  "board",
+  "calendar",
+] as const satisfies readonly DatabaseViewLayout[];
+
 export const databaseViewLayoutIcon = (
   layout: DatabaseViewLayout,
-): ComponentType<{ className?: string }> => (layout === "board" ? BoardIcon : ListLayoutIcon);
+): ComponentType<{ className?: string }> => LAYOUT_ICONS[layout];
+
+const layoutLabel = (intl: ReturnType<typeof useIntl>, layout: DatabaseViewLayout): string => {
+  switch (layout) {
+    case "list":
+      return intl.formatMessage({ id: "settings.database.list", defaultMessage: "List" });
+    case "board":
+      return intl.formatMessage({ id: "settings.database.board", defaultMessage: "Board" });
+    case "calendar":
+      return intl.formatMessage({ id: "settings.database.calendar", defaultMessage: "Calendar" });
+  }
+};
 
 function formatOption(
   intl: ReturnType<typeof useIntl>,
@@ -522,8 +547,8 @@ function CreateViewRoute({
       <div className="mt-4 text-xs font-medium text-token-description-foreground">
         {intl.formatMessage({ id: "settings.database.layout", defaultMessage: "Layout" })}
       </div>
-      <div className="mt-1.5 grid grid-cols-2 gap-1.5">
-        {(["list", "board"] as const).map((candidate) => {
+      <div className="mt-1.5 grid grid-cols-3 gap-1.5">
+        {LAYOUT_CHOICES.map((candidate) => {
           const Icon = databaseViewLayoutIcon(candidate);
           return (
             <button
@@ -538,10 +563,8 @@ function CreateViewRoute({
                   : "text-token-text-secondary ring-token-border hover:bg-token-foreground/5",
               )}
             >
-              <Icon className="size-4" />
-              {candidate === "list"
-                ? intl.formatMessage({ id: "settings.database.list", defaultMessage: "List" })
-                : intl.formatMessage({ id: "settings.database.board", defaultMessage: "Board" })}
+              <Icon className="size-4 shrink-0" />
+              <span className="truncate">{layoutLabel(intl, candidate)}</span>
             </button>
           );
         })}
@@ -614,7 +637,7 @@ function ViewOverview({
   const authority = runtime.authority!;
   const { group, subgroup, display, conditionalColors } = effective.presentation;
   const [actionsOpen, setActionsOpen] = useState(false);
-  const ActiveViewIcon = activeView.layout === "board" ? BoardIcon : ListLayoutIcon;
+  const ActiveViewIcon = LAYOUT_ICONS[activeView.layout];
   return (
     <>
       <div
@@ -685,62 +708,71 @@ function ViewOverview({
         <RailRow
           icon={databaseViewLayoutIcon(activeView.layout)}
           label={intl.formatMessage({ id: "settings.database.layout", defaultMessage: "Layout" })}
-          value={
-            activeView.layout === "board"
-              ? intl.formatMessage({ id: "settings.database.board", defaultMessage: "Board" })
-              : intl.formatMessage({ id: "settings.database.list", defaultMessage: "List" })
-          }
+          value={layoutLabel(intl, activeView.layout)}
           onClick={() => push({ kind: "view_layout", viewId: activeView.viewId })}
         />
-        <RailRow
-          icon={VisibilityIcon}
-          label={intl.formatMessage({
-            id: "settings.database.propertyVisibility",
-            defaultMessage: "Property visibility",
-          })}
-          value={`${1 + display.fields.filter((field) => field.kind === "property").length}`}
-          onClick={() => push({ kind: "view_properties", viewId: activeView.viewId })}
-        />
-        <RailRow
-          icon={SlidersHorizontal}
-          label={intl.formatMessage({ id: "settings.database.group", defaultMessage: "Group" })}
-          value={
-            group
-              ? (selectedPropertyLabel(authority.source.properties, group.propertyId, intl) ??
-                intl.formatMessage({ id: "settings.database.grouped", defaultMessage: "Grouped" }))
-              : intl.formatMessage({
-                  id: "settings.database.notGrouped",
-                  defaultMessage: "Not grouped",
-                })
-          }
-          onClick={() => push({ kind: "view_group", viewId: activeView.viewId })}
-        />
-        <RailRow
-          icon={SlidersHorizontal}
-          label={intl.formatMessage({
-            id: "settings.database.subGroup",
-            defaultMessage: "Sub-group",
-          })}
-          value={
-            subgroup
-              ? (selectedPropertyLabel(authority.source.properties, subgroup.propertyId, intl) ??
-                intl.formatMessage({
-                  id: "settings.database.subGrouped",
-                  defaultMessage: "Sub-grouped",
-                }))
-              : intl.formatMessage({ id: "settings.database.none", defaultMessage: "None" })
-          }
-          onClick={() => push({ kind: "view_subgroup", viewId: activeView.viewId })}
-        />
-        <RailRow
-          icon={TagsIcon}
-          label={intl.formatMessage({
-            id: "settings.database.conditionalColor",
-            defaultMessage: "Conditional color",
-          })}
-          value={`${conditionalColors.length}`}
-          onClick={() => push({ kind: "view_conditional_color", viewId: activeView.viewId })}
-        />
+        {activeView.layout === "calendar" ? (
+          <CalendarPlacementRows runtime={runtime} view={activeView} />
+        ) : (
+          <>
+            <RailRow
+              icon={VisibilityIcon}
+              label={intl.formatMessage({
+                id: "settings.database.propertyVisibility",
+                defaultMessage: "Property visibility",
+              })}
+              value={`${1 + display.fields.filter((field) => field.kind === "property").length}`}
+              onClick={() => push({ kind: "view_properties", viewId: activeView.viewId })}
+            />
+            <RailRow
+              icon={SlidersHorizontal}
+              label={intl.formatMessage({ id: "settings.database.group", defaultMessage: "Group" })}
+              value={
+                group
+                  ? (selectedPropertyLabel(authority.source.properties, group.propertyId, intl) ??
+                    intl.formatMessage({
+                      id: "settings.database.grouped",
+                      defaultMessage: "Grouped",
+                    }))
+                  : intl.formatMessage({
+                      id: "settings.database.notGrouped",
+                      defaultMessage: "Not grouped",
+                    })
+              }
+              onClick={() => push({ kind: "view_group", viewId: activeView.viewId })}
+            />
+            <RailRow
+              icon={SlidersHorizontal}
+              label={intl.formatMessage({
+                id: "settings.database.subGroup",
+                defaultMessage: "Sub-group",
+              })}
+              value={
+                subgroup
+                  ? (selectedPropertyLabel(
+                      authority.source.properties,
+                      subgroup.propertyId,
+                      intl,
+                    ) ??
+                    intl.formatMessage({
+                      id: "settings.database.subGrouped",
+                      defaultMessage: "Sub-grouped",
+                    }))
+                  : intl.formatMessage({ id: "settings.database.none", defaultMessage: "None" })
+              }
+              onClick={() => push({ kind: "view_subgroup", viewId: activeView.viewId })}
+            />
+            <RailRow
+              icon={TagsIcon}
+              label={intl.formatMessage({
+                id: "settings.database.conditionalColor",
+                defaultMessage: "Conditional color",
+              })}
+              value={`${conditionalColors.length}`}
+              onClick={() => push({ kind: "view_conditional_color", viewId: activeView.viewId })}
+            />
+          </>
+        )}
         <RailRow
           icon={CopyIcon}
           label={intl.formatMessage({
@@ -790,6 +822,78 @@ function ViewOverview({
   );
 }
 
+/** What puts Pages on the days of a calendar and what colours them. Everyone sees the same. */
+function CalendarPlacementRows({
+  runtime,
+  view,
+}: {
+  readonly runtime: DatabaseSettingsRuntime;
+  readonly view: DatabaseViewRecordV2;
+}) {
+  const intl = useIntl();
+  const { calendar } = view.config.presentation;
+  const properties = runtime.authority!.source.properties.filter(
+    (property) => property.lifecycle === "active",
+  );
+  const change = (next: DatabaseViewCalendarConfig) =>
+    void changeView(runtime, view.viewId, (current) =>
+      putDatabaseViewOperation(current, {
+        config: {
+          ...current.config,
+          presentation: { ...current.config.presentation, calendar: next },
+        },
+      }),
+    );
+  const scheduleLabel = intl.formatMessage({
+    id: "board.propertiesSection.schedule",
+    defaultMessage: "Schedule",
+  });
+  const noColor = intl.formatMessage({ id: "settings.database.none", defaultMessage: "None" });
+  const choices = [
+    {
+      label: intl.formatMessage({ id: "settings.database.placeBy", defaultMessage: "Place by" }),
+      value: calendar.placeBy,
+      options: [
+        { value: DEFAULT_DATABASE_VIEW_CALENDAR.placeBy, label: scheduleLabel },
+        ...properties
+          .filter(({ valueType }) => valueType === "date")
+          .map((property) => ({
+            value: String(property.propertyId),
+            label: propertyLabel(property, intl),
+          })),
+      ],
+      onChange: (placeBy: string) => change({ ...calendar, placeBy }),
+    },
+    {
+      label: intl.formatMessage({ id: "settings.database.colorBy", defaultMessage: "Color by" }),
+      value: calendar.colorBy ?? "",
+      options: [
+        { value: "", label: noColor },
+        ...properties
+          .filter(({ valueType }) => valueType === "select" || valueType === "multi_select")
+          .map((property) => ({
+            value: String(property.propertyId),
+            label: propertyLabel(property, intl),
+          })),
+      ],
+      onChange: (colorBy: string) =>
+        change({ placeBy: calendar.placeBy, ...(colorBy ? { colorBy } : {}) }),
+    },
+  ];
+  return choices.map(({ label, value, options, onChange }) => (
+    <div key={label} className="mx-2 flex h-7 items-center gap-2 px-2 text-sm leading-[16.8px]">
+      <span className="flex-1 pl-6 text-token-text-primary">{label}</span>
+      <DatabaseViewSelect
+        ariaLabel={label}
+        value={value}
+        valueLabel={options.find((option) => option.value === value)?.label ?? noColor}
+        options={options}
+        onValueChange={onChange}
+      />
+    </div>
+  ));
+}
+
 function ViewLayoutRoute({ runtime }: { readonly runtime: DatabaseSettingsRuntime }) {
   const intl = useIntl();
   const view = runtime.authority?.view;
@@ -798,17 +902,13 @@ function ViewLayoutRoute({ runtime }: { readonly runtime: DatabaseSettingsRuntim
   return (
     <div className="py-2">
       <div className="grid grid-cols-3 gap-2 px-2">
-        {(["list", "board"] as const).map((layout) => {
+        {LAYOUT_CHOICES.map((layout) => {
           const Icon = databaseViewLayoutIcon(layout);
           return (
             <button
               key={layout}
               type="button"
-              aria-label={
-                layout === "list"
-                  ? intl.formatMessage({ id: "settings.database.list", defaultMessage: "List" })
-                  : intl.formatMessage({ id: "settings.database.board", defaultMessage: "Board" })
-              }
+              aria-label={layoutLabel(intl, layout)}
               aria-pressed={view.layout === layout}
               onClick={() => {
                 if (view.layout === layout) return;
@@ -823,11 +923,7 @@ function ViewLayoutRoute({ runtime }: { readonly runtime: DatabaseSettingsRuntim
               )}
             >
               <Icon className="icon-sm" />
-              <span>
-                {layout === "list"
-                  ? intl.formatMessage({ id: "settings.database.list", defaultMessage: "List" })
-                  : intl.formatMessage({ id: "settings.database.board", defaultMessage: "Board" })}
-              </span>
+              <span>{layoutLabel(intl, layout)}</span>
             </button>
           );
         })}
@@ -839,7 +935,7 @@ function ViewLayoutRoute({ runtime }: { readonly runtime: DatabaseSettingsRuntim
               {
                 id: "settings.database.confirmLayoutChange",
                 defaultMessage:
-                  "Convert to {nextLayout, select, board {Board} other {List}}? Settings that only apply to {previousLayout, select, board {Board} other {List}} will be discarded.",
+                  "Convert to {nextLayout, select, board {Board} calendar {Calendar} other {List}}? Settings that only apply to {previousLayout, select, board {Board} calendar {Calendar} other {List}} will be discarded.",
               },
               { nextLayout: pendingLayout, previousLayout: view.layout },
             )}
@@ -1116,7 +1212,7 @@ function ViewPropertiesRoute({
   const filteredHidden = hiddenProperties.filter(matchesQuery);
   const showName = !deferredQuery || "name".includes(deferredQuery);
   const canReorder = !busy && !deferredQuery;
-  const layoutLabel = effective.layout === "board" ? "board" : "list";
+  const shownIn = effective.layout === "board" ? "board" : "list";
   return (
     <DndContext
       sensors={propertyDnd.sensors}
@@ -1153,7 +1249,7 @@ function ViewPropertiesRoute({
                     id: "settings.database.shownIn",
                     defaultMessage: "Shown in ",
                   })}
-                  {layoutLabel}
+                  {shownIn}
                 </h3>
                 <button
                   type="button"
@@ -1227,7 +1323,7 @@ function ViewPropertiesRoute({
                       id: "settings.database.hiddenIn",
                       defaultMessage: "Hidden in ",
                     })}
-                    {layoutLabel}
+                    {shownIn}
                   </h3>
                   <button
                     type="button"
@@ -1814,7 +1910,7 @@ const legacyConditionalColorOperator = (
   if (property.valueType === "multi_select") {
     return negative ? "multi_select_does_not_contain" : "multi_select_contains";
   }
-  if (property.valueType === "date" || property.valueType === "datetime") {
+  if (property.valueType === "date") {
     return negative ? "date_is_not" : "date_is";
   }
   if (property.valueType === "relation") {
@@ -2875,7 +2971,7 @@ function PropertyRoute({
             }
           />
         ) : null}
-        {schema.kind === "date" || schema.kind === "datetime" ? (
+        {schema.kind === "date" ? (
           <RailRow
             label={intl.formatMessage({
               id: "settings.database.dateFormat",
@@ -2898,7 +2994,7 @@ function PropertyRoute({
             }
           />
         ) : null}
-        {schema.kind === "datetime" ? (
+        {schema.kind === "date" ? (
           <RailRow
             label={intl.formatMessage({
               id: "settings.database.timeFormat",
@@ -3119,7 +3215,7 @@ function PropertyTypeRoute({
           </div>
         </RailSection>
       ) : null}
-      {schema.kind === "date" || schema.kind === "datetime" ? (
+      {schema.kind === "date" ? (
         <RailSection
           title={intl.formatMessage({
             id: "settings.database.dateFormat",
@@ -3144,23 +3240,13 @@ function PropertyTypeRoute({
                 })
               }
               onValueChange={(dateFormat) =>
-                updateSchema(
-                  schema.kind === "date"
-                    ? {
-                        kind: "date",
-                        dateFormat: dateFormat as Extract<
-                          DatabasePropertySchemaV2,
-                          { readonly kind: "date" }
-                        >["dateFormat"],
-                      }
-                    : {
-                        ...schema,
-                        dateFormat: dateFormat as Extract<
-                          DatabasePropertySchemaV2,
-                          { readonly kind: "datetime" }
-                        >["dateFormat"],
-                      },
-                )
+                updateSchema({
+                  ...schema,
+                  dateFormat: dateFormat as Extract<
+                    DatabasePropertySchemaV2,
+                    { readonly kind: "date" }
+                  >["dateFormat"],
+                })
               }
               options={DATE_FORMAT_OPTIONS.map((option) => ({
                 ...option,
@@ -3171,7 +3257,7 @@ function PropertyTypeRoute({
           </div>
         </RailSection>
       ) : null}
-      {schema.kind === "datetime" ? (
+      {schema.kind === "date" ? (
         <RailSection
           title={intl.formatMessage({
             id: "settings.database.timeFormat",
@@ -3196,7 +3282,7 @@ function PropertyTypeRoute({
                   ...schema,
                   timeFormat: timeFormat as Extract<
                     DatabasePropertySchemaV2,
-                    { readonly kind: "datetime" }
+                    { readonly kind: "date" }
                   >["timeFormat"],
                 })
               }
@@ -3206,13 +3292,6 @@ function PropertyTypeRoute({
               }))}
               className="w-full"
             />
-            <p className="pt-2 text-[11px] leading-4 text-token-description-foreground">
-              {intl.formatMessage({
-                id: "settings.database.datetimeValuesKeepTheirDefinedUTC",
-                defaultMessage:
-                  "Datetime values keep their defined UTC semantics; this only changes display.",
-              })}
-            </p>
           </div>
         </RailSection>
       ) : null}

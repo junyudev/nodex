@@ -101,8 +101,7 @@ describe("database identities", () => {
         "estimate",
         "tags",
         "due_date",
-        "scheduled_start",
-        "scheduled_end",
+        "schedule",
         "assignee",
         "owner",
         "task_parent",
@@ -231,6 +230,7 @@ describe("database view presentation", () => {
 
   const presentation: DatabaseViewPresentationConfig = {
     conditionalColors: [],
+    calendar: { placeBy: "schedule" },
     group: { propertyId: "status" },
     subgroup: null,
     groupDirection: "asc",

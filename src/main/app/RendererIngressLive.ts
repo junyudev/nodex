@@ -28,6 +28,7 @@ import * as AppUpdateIpc from "../ipc/handlers/AppUpdateIpc";
 import * as ChangelogFeedIpc from "../ipc/handlers/ChangelogFeedIpc";
 import * as ChangelogFeedRuntime from "../host-runtime/ChangelogFeedRuntime";
 import { electronUpdateFetch } from "../electron-update-fetch";
+import { live as calendarFeedsLive } from "../calendar-feeds/CalendarFeedsLive";
 import { makeChangelogFeedRequest } from "../platform/electron/ChangelogFeedNetwork";
 import * as ProductAnalyticsIpc from "../ipc/handlers/ProductAnalyticsIpc";
 import * as OpenAtLoginIpc from "../ipc/handlers/OpenAtLoginIpc";
@@ -74,6 +75,7 @@ import * as CodexWorkspaceIpc from "../ipc/handlers/CodexWorkspaceIpc";
 import * as CoreDocumentIpc from "../ipc/handlers/CoreDocumentIpc";
 import * as DocumentRecoveryIpc from "../ipc/handlers/DocumentRecoveryIpc";
 import * as CoreMutationIpc from "../ipc/handlers/CoreMutationIpc";
+import * as ScheduleIpc from "../ipc/handlers/ScheduleIpc";
 import * as DatabaseProjectionIpc from "../ipc/handlers/DatabaseProjectionIpc";
 import * as CodexRealtimeVoiceIpc from "../ipc/handlers/CodexRealtimeVoiceIpc";
 import * as DictationIpc from "../ipc/handlers/DictationIpc";
@@ -190,6 +192,7 @@ export const live = Layer.mergeAll(
   InsightsIpc.live,
   CoreDocumentIpc.live,
   CoreMutationIpc.live,
+  ScheduleIpc.live.pipe(Layer.provide(calendarFeedsLive)),
   DocumentRecoveryIpc.live,
   DatabaseProjectionIpc.live,
   GitApplicationIpc.live,

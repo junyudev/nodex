@@ -44,6 +44,7 @@ const schema = z.object({
       "review",
       "reply",
       "ready_to_start",
+      "scheduled",
       "starting",
       "waiting_on_prerequisite",
       "waiting",

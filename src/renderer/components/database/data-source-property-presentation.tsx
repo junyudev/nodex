@@ -1,6 +1,7 @@
 import {
   AssigneeIcon,
   CalendarIcon,
+  ClockIcon,
   CheckboxSquareIcon,
   EstimateIcon,
   MultiSelectIcon,
@@ -39,10 +40,6 @@ export const DATA_SOURCE_PROPERTY_TYPE_MESSAGES = defineMessages({
     defaultMessage: "Multi-select",
   },
   date: { id: "components.dataSourcePropertyPresentation.date", defaultMessage: "Date" },
-  datetime: {
-    id: "components.dataSourcePropertyPresentation.dateTime",
-    defaultMessage: "Date & time",
-  },
   relation: {
     id: "components.dataSourcePropertyPresentation.relation",
     defaultMessage: "Relation",
@@ -66,7 +63,6 @@ export const dataSourcePropertyTypeIcon = (valueType: DatabasePropertyValueType)
     case "multi_select":
       return MultiSelectIcon;
     case "date":
-    case "datetime":
       return CalendarIcon;
     case "text":
       return TextCursorInput;
@@ -89,8 +85,9 @@ export const dataSourcePropertyIcon = (
     case "tags":
       return TagsIcon;
     case "due_date":
-    case "schedule_boundary":
       return CalendarIcon;
+    case "schedule":
+      return ClockIcon;
     case "assignee":
       return AssigneeIcon;
     case "typed":

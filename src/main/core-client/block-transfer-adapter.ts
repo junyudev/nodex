@@ -17,7 +17,7 @@ import { blockTransferFailure } from "../../shared/block-transfer-transport";
 import type { BlockLocation } from "../../shared/block-documents/contracts";
 import { CoreModuleResponseError } from "./core-client";
 import { applyResultCursor, rendererLocalCommitApply } from "./types";
-import { toCoreDatabaseViewPreferencesOverride } from "./database-presentation-adapter";
+import { toCoreDatabaseViewPreferencesOverride } from "../../shared/core-database-view-preferences";
 import type { CoreClientPort, LibraryIntent, LibraryApplyResult } from "./types";
 
 export interface CoreBlockTransferAdapterInput {

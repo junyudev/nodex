@@ -1,25 +1,11 @@
-import { z } from "zod";
-import { AUTOMATION_FAILURE_CODES, type AutomationFailure } from "./automation-failure";
+import type { AutomationFailure } from "./automation-failure";
 
-// Electron keeps only the message of an invoke rejection, adding its own prefix.
-const marker = "\nNodexAutomationFailure=";
-const schema = z.object({
-  stage: z.enum(["admission", "preparation", "running"]),
-  code: z.enum(AUTOMATION_FAILURE_CODES),
-  params: z.record(z.string(), z.string()),
-  detail: z.string().nullable(),
-});
+/**
+ * Electron keeps only the message of an invoke rejection, adding its own prefix, so the failure
+ * travels behind this marker. Main loads this module before its first window: the wording and the
+ * reader stay in `automation-failure`.
+ */
+export const AUTOMATION_RUN_NOW_FAILURE_MARKER = "\nNodexAutomationFailure=";
 
 export const automationRunNowErrorMessage = (message: string, failure: AutomationFailure) =>
-  message + marker + JSON.stringify(failure);
-
-export function readAutomationRunNowFailure(error: unknown): AutomationFailure | null {
-  const message = error instanceof Error ? error.message : String(error);
-  const index = message.lastIndexOf(marker);
-  if (index < 0) return null;
-  try {
-    return schema.safeParse(JSON.parse(message.slice(index + marker.length))).data ?? null;
-  } catch {
-    return null;
-  }
-}
+  message + AUTOMATION_RUN_NOW_FAILURE_MARKER + JSON.stringify(failure);

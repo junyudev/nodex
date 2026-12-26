@@ -13,7 +13,7 @@ import {
   pageFileEntryReceiptSchema,
 } from "./library-files-transport";
 import { parseDatabaseId, parseDatabaseViewId, parseDataSourceId } from "./database-identities";
-import type { DatabaseViewLayout } from "./database-kernel";
+import { isDatabaseViewLayout, type DatabaseViewLayout } from "./database-kernel";
 import { parseLibraryBlockPropertyMutationRequestV2 } from "./block-property-mutations-v2";
 import { bindLibraryDatabaseApplyV2 } from "./database-module-v2-transport";
 import { parseLocalCommitApply } from "./local-commit-delivery";
@@ -1864,9 +1864,7 @@ export const bindLibraryModuleRead = (value: unknown): LibraryModuleReadRequest 
 };
 
 const parseViewLayout = (value: unknown, label: string): DatabaseViewLayout => {
-  if (value === "board" || value === "list") {
-    return value;
-  }
+  if (isDatabaseViewLayout(value)) return value;
   throw new TypeError(`${label} is unsupported`);
 };
 

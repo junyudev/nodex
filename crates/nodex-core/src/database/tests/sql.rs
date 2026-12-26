@@ -36,6 +36,7 @@ fn create_rows(
                             },
                             pages: (start..(start + 16).min(count))
                                 .map(|index| LibraryAgentCreatePageDraft {
+                                    schedule: None,
                                     title_markdown: format!("Item {index:03}"),
                                     markdown: String::new(),
                                     values: vec![],
@@ -147,6 +148,7 @@ fn data_source_creation_rejects_null_status_and_an_explicit_empty_group() {
                                 at: None,
                             },
                             pages: vec![LibraryAgentCreatePageDraft {
+                                schedule: None,
                                 title_markdown: "Unplaced".into(),
                                 markdown: String::new(),
                                 values,
@@ -412,6 +414,7 @@ fn public_sql_counts_complete_windows_and_enforces_cross_source_authority() {
                 operation_id: "sql:second-page".into(),
                 store_epoch: StoreEpoch("epoch-1".into()),
                 intent: LibraryIntent::CreatePageFromText {
+                    schedule: None,
                     values: Vec::new(),
                     title_markdown: "Other page".into(),
                     markdown: String::new(),
@@ -721,6 +724,7 @@ fn search_hits_matches_original_block_text_through_the_page_matcher() {
                 operation_id: "sql:body-search".into(),
                 store_epoch: StoreEpoch("epoch-1".into()),
                 intent: LibraryIntent::CreatePageFromText {
+                    schedule: None,
                     title_markdown: "Operations".into(),
                     markdown: "已验证数据库迁移步骤。".into(),
                     values: vec![],

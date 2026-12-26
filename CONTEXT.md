@@ -527,8 +527,8 @@ ID from Page ID, treats a query row as content authority, or initializes an
 existing Document from a projection. Only a ready descriptor for the registered
 sync engine may mount.
 
-Page Stage always exposes title, body, history, and Page-intrinsic run/schedule
-behavior. Live Agent execution state belongs to the Thread's execution owner.
+Page Stage always exposes title, body, history, and Page-intrinsic run and
+Schedule behavior. Live Agent execution state belongs to the Thread's execution owner.
 Source-defined properties and View actions exist only for a Data
 Source-parented Page with exact Source/property coordinates. Opening a Page
 never moves it or creates/reactivates membership.
@@ -824,12 +824,12 @@ selection, and expansion remain window-local.
 
 ### Layout
 
-A Layout is the durable Board or List presentation strategy for one Database
+A Layout is the durable Board, List or Calendar presentation strategy for one Database
 View. It is the Presentation discriminant: a View has only the fields legal for
 its current Layout. An explicit Layout change keeps the View identity and
 layout-neutral query settings while replacing layout-specific settings. Layout
 is never a personal preference or a substitute for View identity.
-_Avoid_: View kind, Table view, toggle-list view, Calendar layout
+_Avoid_: View kind, Table view, toggle-list view
 
 ### View Preference Override
 
@@ -970,6 +970,45 @@ receiving Project Session and time, which is history rather than a Linked chat
 edge or a scheduled action. See
 [Prompt block behavior](docs/product-specs/nfm-editor-prompt-block-behavior.md).
 
+### Schedule
+
+A Page's Schedule says when somebody works on it: any number of times, an optional
+repeat, reminders and an optional time zone. It belongs to the Page, not to a Data
+Source, a View or a person. A time without a zone follows its reader's clock. A
+Schedule never grants permission to start Agent work; it can hold back a Page already
+set to start automatically. A due date is a separate fact, the day the Page must be
+finished by.
+_Avoid_: Event, Task time, start and end Properties
+
+### Occurrence
+
+An Occurrence is one time a Page happens. A repeat makes Occurrences and names each by
+the day it falls on; a stored record under that name replaces it, and a record under
+any other name is an Occurrence of its own. Moving, finishing or skipping an
+Occurrence never copies the Page.
+_Avoid_: Exception, Instance, detached Page
+
+### Suggested time
+
+A Suggested time is an Occurrence an Agent proposed and no person has accepted. It is
+drawn beside the plan, and nothing else reads it: it does not remind, count as the
+Page's time or hold back work.
+_Avoid_: Draft event, tentative event
+
+### Calendar
+
+Calendar is a surface that draws Pages at their times, not a store of events. The
+Calendar Scene shows one Member's Pages from every Database; a View with the Calendar
+Layout shows its own.
+_Avoid_: Agenda, Planner
+
+### Calendar subscription
+
+A Calendar subscription is a Member's private, read-only copy of a calendar kept
+elsewhere, read from an iCalendar address. Its events are drawn beside Pages and are
+not Pages. Nothing is written back.
+_Avoid_: Synced calendar, connected calendar, imported calendar
+
 ### Inbox
 
 An Inbox shows Pages whose current Turn needs the requesting Member, Nodex's
@@ -1094,8 +1133,8 @@ Its mode is Dry run, Ask first or Run. Dry run records what Nodex would have
 done. Ask first holds an editable decision in the Owner's Inbox. Run starts under
 the Owner's standing grant. Only that Owner may change an Automation's mode or
 edit one set to Run. Agents propose changes for the Owner to apply; they do not
-change existing Automations directly. Page recurrence and reminders schedule a
-person's work and never start an Agent.
+change existing Automations directly. A Page's Schedule never grants permission to
+start an Agent; it can only hold back a Page already set to start automatically.
 
 _Avoid_: Rule, Scheduled task, job, routine; Observe, Ask or Auto for the modes.
 
@@ -1327,7 +1366,7 @@ cannot capture the target ID.
 
 A projection is rebuildable data derived from authoritative Block, Document,
 Data Source, View, and property records. NFM, plain text, previews, search units,
-asset references, Page read models, and schedule indexes may lag, be discarded,
+asset references, and Page read models may lag, be discarded,
 and be rebuilt. They never reconstruct an already-existing Document.
 
 `document_versions` is immutable semantic revision authority rather than a
@@ -1412,8 +1451,9 @@ state is rejected rather than replayed.
 | Schema, Pages, and property values                                                                                        | Data Source relational records                                           |
 | View query/configuration/manual Page position                                                                             | Database View records                                                    |
 | Project binding/lifecycle                                                                                                 | Project execution records                                                |
-| Page-intrinsic schedule/run behavior                                                                                      | generic Block properties and typed read models                           |
-| NFM, preview, search, schedule, asset, and Page summary                                                                   | rebuildable projections                                                  |
+| Page-intrinsic run behavior                                                                                               | generic Block properties and typed read models                           |
+| Page Schedules and their Occurrences                                                                                      | Schedule rows in the Rust Core Library Module                            |
+| NFM, preview, search, asset, and Page summary                                                                             | rebuildable projections                                                  |
 | Restorable Document states                                                                                                | immutable semantic Document revisions                                    |
 | Presence, cursor, selection, leases                                                                                       | ephemeral collaboration state                                            |
 | Project Sessions, Thread links, and Linked chats                                                                          | Project execution domain                                                 |
@@ -1603,7 +1643,7 @@ explicitly invalidate the same worker-owned read plane.
 - Say **membership** only for internal active/dormant Source placement evidence;
   public active row identity is Page ID.
 - Say **reference** for a non-owning target edge and **projection** for derived
-  NFM, preview, search, asset, schedule, or read-model data.
+  NFM, preview, search, asset, or read-model data.
 - Say **revision** for immutable restorable Document state and **checkpoint**
   for storage/transport mechanics.
 - Say **Card** only for visual structures such as Board or request cards.
@@ -1670,6 +1710,9 @@ idempotency, projections, and post-commit events behind `read` and `apply`.
 - `docs/adr/0082-automations-replace-scheduled-tasks.md`: Owner-authorized Automations, clock
   Triggers and editable held decisions in the Inbox, Owner-granted
   unattended execution, and runbook Pages.
+- `docs/adr/0098-a-page-is-on-the-calendar-when-it-has-a-time.md`: a Page's Schedule as rules and
+  records, Calendar as a Layout and a Scene, suggested times, read-only Calendar subscriptions and
+  one Date type.
 - `docs/adr/0079-status-moves-on-facts-a-persons-move-wins.md`: guarded Status
   transitions preserve the person's later move; Done accepts prerequisites, Canceled
   retires work, and the active chat names the work destination.

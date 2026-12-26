@@ -1,5 +1,4 @@
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use utoipa::ToSchema;
 
 use crate::agent::AgentBackendBinding;
@@ -633,95 +632,21 @@ pub struct AutomationRunBulkResult {
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
-pub enum PageRecurrenceFrequency {
-    Daily,
-    Weekly,
-    Monthly,
-    Yearly,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
-#[serde(tag = "type", rename_all = "camelCase")]
-pub enum PageRecurrenceEndCondition {
-    Never,
-    UntilDate {
-        #[serde(rename = "untilDate")]
-        until_date: String,
-    },
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct PageRecurrenceConfig {
-    pub frequency: PageRecurrenceFrequency,
-    pub interval: u32,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub by_weekdays: Vec<u8>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub end_condition: Option<PageRecurrenceEndCondition>,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct PageReminderConfig {
-    pub offset_minutes: i32,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
-pub struct ScheduledPageOccurrence {
-    pub occurrence_id: String,
-    pub page_id: String,
-    pub page_key: Option<String>,
-    pub status: Option<String>,
-    pub status_name: Option<String>,
-    pub archived: bool,
-    pub title: String,
-    pub rich_title: Value,
-    pub description: String,
-    pub priority: Option<String>,
-    pub estimate: Option<String>,
-    pub tags: Vec<String>,
-    pub due_date: Option<String>,
-    pub occurrence_start_ms: i64,
-    pub occurrence_end_ms: i64,
-    pub is_all_day: bool,
-    pub recurrence: Option<PageRecurrenceConfig>,
-    pub reminders: Vec<PageReminderConfig>,
-    pub schedule_timezone: Option<String>,
-    pub assignee: Option<crate::library::PageAssignee>,
-    pub run_in_target: Option<String>,
-    pub run_in_local_path: Option<String>,
-    pub run_in_base_branch: Option<String>,
-    pub run_in_worktree_path: Option<String>,
-    pub run_in_environment_path: Option<String>,
-    pub metadata_revision: i64,
-    pub created_at: String,
-    pub updated_at: String,
-    pub order: i64,
-    pub is_recurring: bool,
-    pub this_and_future_equivalent_to_all: bool,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
 pub enum ReminderLeaseStatus {
     Claimed,
     Completed,
     Failed,
-    Cancelled,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 pub struct ReminderLease {
     pub lease_id: String,
-    pub project_id: String,
-    pub receipt_project_id: String,
     pub page_id: String,
-    pub occurrence_start_ms: i64,
-    pub reminder_offset_minutes: i32,
+    pub occurrence_key: String,
+    /// Where the occurrence was when the lease was claimed, on the Core computer's clock.
+    pub slot: crate::schedule::ScheduleSlot,
     pub due_at_ms: i64,
     pub title: String,
-    pub snooze_id: Option<i64>,
     pub attempt: u32,
     pub status: ReminderLeaseStatus,
     pub claimed_at_ms: i64,
@@ -734,72 +659,10 @@ pub struct ReminderLease {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 pub struct ReminderSnooze {
     pub snooze_id: i64,
-    pub project_id: String,
     pub page_id: String,
-    pub occurrence_start_ms: i64,
+    pub occurrence_key: String,
     pub due_at_ms: i64,
     pub created_at_ms: i64,
-    pub consumed_at_ms: Option<i64>,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum PageOccurrenceUpdateScope {
-    This,
-    ThisAndFuture,
-    All,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
-pub struct PageOccurrenceSchedulePatch {
-    #[serde(
-        default,
-        deserialize_with = "crate::deserialize_present",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub scheduled_start_ms: Option<Option<i64>>,
-    #[serde(
-        default,
-        deserialize_with = "crate::deserialize_present",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub scheduled_end_ms: Option<Option<i64>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub is_all_day: Option<bool>,
-    #[serde(
-        default,
-        deserialize_with = "crate::deserialize_present",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub recurrence: Option<Option<PageRecurrenceConfig>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reminders: Option<Vec<PageReminderConfig>>,
-    #[serde(
-        default,
-        deserialize_with = "crate::deserialize_present",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub schedule_timezone: Option<Option<String>>,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum PageOccurrenceMutationCode {
-    PageNotFound,
-    PageNotScheduled,
-    PageNotRecurring,
-    InvalidOccurrenceRequest,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
-pub struct PageOccurrenceMutationResult {
-    pub success: bool,
-    pub operation_id: String,
-    pub duplicate: bool,
-    pub commit_seq: Option<i64>,
-    pub created_page_id: Option<String>,
-    pub code: Option<PageOccurrenceMutationCode>,
-    pub error: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
@@ -857,20 +720,6 @@ pub enum AutomationRead {
         include_archived: Option<bool>,
         window: CollectionWindowRequest,
     },
-    Occurrences {
-        window_start_ms: i64,
-        window_end_ms: i64,
-        search_query: Option<String>,
-        window: CollectionWindowRequest,
-    },
-    ReminderLeases {
-        include_settled: Option<bool>,
-        window: CollectionWindowRequest,
-    },
-    ReminderSnoozes {
-        include_consumed: Option<bool>,
-        window: CollectionWindowRequest,
-    },
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
@@ -909,15 +758,6 @@ pub enum AutomationReadValue {
     },
     Runs {
         window: CollectionWindow<AutomationRun>,
-    },
-    Occurrences {
-        window: CollectionWindow<ScheduledPageOccurrence>,
-    },
-    ReminderLeases {
-        window: CollectionWindow<ReminderLease>,
-    },
-    ReminderSnoozes {
-        window: CollectionWindow<ReminderSnooze>,
     },
 }
 
@@ -1029,7 +869,7 @@ pub enum AutomationIntent {
     SettleInterruptedRuns,
     SnoozeReminder {
         page_id: String,
-        occurrence_start_ms: i64,
+        occurrence_key: String,
         snooze_minutes: u32,
     },
     ClaimDueReminders {
@@ -1045,22 +885,6 @@ pub enum AutomationIntent {
         retry_delay_ms: Option<u64>,
         reason_code: String,
     },
-    CompletePageOccurrence {
-        page_id: String,
-        occurrence_start_ms: i64,
-        created_page_id: String,
-    },
-    SkipPageOccurrence {
-        page_id: String,
-        occurrence_start_ms: i64,
-    },
-    UpdatePageOccurrence {
-        page_id: String,
-        occurrence_start_ms: i64,
-        scope: PageOccurrenceUpdateScope,
-        created_page_id: Option<String>,
-        updates: PageOccurrenceSchedulePatch,
-    },
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
@@ -1075,7 +899,6 @@ pub struct AutomationCommitValue {
     pub run_bulk: Option<AutomationRunBulkResult>,
     pub reminder_leases: Vec<ReminderLease>,
     pub reminder_snoozes: Vec<ReminderSnooze>,
-    pub page_occurrence_mutation: Option<PageOccurrenceMutationResult>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
@@ -1155,7 +978,7 @@ mod tests {
 
         let snooze = serde_json::to_value(AutomationIntent::SnoozeReminder {
             page_id: "page-1".to_owned(),
-            occurrence_start_ms: 42,
+            occurrence_key: "2026-07-31".to_owned(),
             snooze_minutes: 5,
         })
         .expect("snooze serializes");
@@ -1181,55 +1004,6 @@ mod tests {
             serde_json::to_value(AutomationRunState::Reported).expect("run status"),
             "reported"
         );
-    }
-
-    #[test]
-    fn page_recurrence_uses_the_existing_camel_case_shape_without_null_fillers() {
-        let recurrence = serde_json::to_value(PageRecurrenceConfig {
-            frequency: PageRecurrenceFrequency::Daily,
-            interval: 1,
-            by_weekdays: Vec::new(),
-            end_condition: None,
-        })
-        .expect("recurrence serializes");
-        assert_eq!(
-            recurrence,
-            serde_json::json!({
-                "frequency": "daily",
-                "interval": 1,
-            })
-        );
-        let until = serde_json::to_value(PageRecurrenceEndCondition::UntilDate {
-            until_date: "2026-07-31".to_owned(),
-        })
-        .expect("end condition serializes");
-        assert_eq!(
-            until,
-            serde_json::json!({
-                "type": "untilDate",
-                "untilDate": "2026-07-31",
-            })
-        );
-    }
-
-    #[test]
-    fn occurrence_patch_preserves_omitted_and_explicit_null_fields() {
-        let patch = serde_json::from_value::<PageOccurrenceSchedulePatch>(serde_json::json!({
-            "scheduled_start_ms": null,
-            "schedule_timezone": "UTC"
-        }))
-        .expect("patch");
-        assert_eq!(patch.scheduled_start_ms, Some(None));
-        assert_eq!(patch.scheduled_end_ms, None);
-        assert_eq!(patch.schedule_timezone, Some(Some("UTC".to_owned())));
-
-        let serialized = serde_json::to_value(patch).expect("patch serializes");
-        assert!(
-            serialized
-                .get("scheduled_start_ms")
-                .is_some_and(Value::is_null)
-        );
-        assert!(serialized.get("scheduled_end_ms").is_none());
     }
 
     #[test]

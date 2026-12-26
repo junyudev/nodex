@@ -72,11 +72,8 @@ pub enum DatabasePropertySchema {
     Checkbox,
     Select,
     MultiSelect,
+    /// A day, a time or an instant, alone or as a range.
     Date {
-        #[serde(default)]
-        date_format: DatabaseDateFormat,
-    },
-    Datetime {
         #[serde(default)]
         date_format: DatabaseDateFormat,
         #[serde(default)]
@@ -113,6 +110,7 @@ pub enum DatabasePropertySystemRole {
     TaskParent,
     PageOwner,
     PageAssignee,
+    PageSchedule,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
@@ -124,7 +122,6 @@ pub enum DatabasePropertyType {
     Select,
     MultiSelect,
     Date,
-    Datetime,
     Relation,
 }
 
@@ -387,6 +384,26 @@ pub enum DatabaseDisplayedViewSelection {
 pub enum DatabaseViewLayout {
     Board,
     List,
+    Calendar,
+}
+
+/// What a Calendar View puts on its days. `place_by` is the built-in schedule or a Date
+/// Property; `color_by` is a Select or Multi-select Property.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DatabaseViewCalendar {
+    pub place_by: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color_by: Option<String>,
+}
+
+impl Default for DatabaseViewCalendar {
+    fn default() -> Self {
+        Self {
+            place_by: "schedule".to_owned(),
+            color_by: None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
@@ -622,6 +639,8 @@ pub struct DatabaseViewPresentation {
     pub display: DatabaseViewLayoutDisplay,
     #[serde(default)]
     pub conditional_colors: Vec<DatabaseViewConditionalColorRule>,
+    #[serde(default)]
+    pub calendar: DatabaseViewCalendar,
 }
 
 /// Durable View policy. Storage schema markers are an adapter concern and are
@@ -1632,13 +1651,26 @@ pub struct DatabasePagePropertyAddress {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DatabasePropertyValueInput {
     Empty,
-    Text { value: String },
-    Number { value: f64 },
-    Checkbox { value: bool },
-    Select { option_id: String },
-    MultiSelect { option_ids: Vec<String> },
-    Date { value: String },
-    Datetime { value: String },
+    Text {
+        value: String,
+    },
+    Number {
+        value: f64,
+    },
+    Checkbox {
+        value: bool,
+    },
+    Select {
+        option_id: String,
+    },
+    MultiSelect {
+        option_ids: Vec<String>,
+    },
+    /// `YYYY-MM-DD`, `YYYY-MM-DDTHH:MM` on the reader's clock, an RFC 3339 instant, or two of the
+    /// same kind as `START/END`. The last day of an all-day range is part of it.
+    Date {
+        value: String,
+    },
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]

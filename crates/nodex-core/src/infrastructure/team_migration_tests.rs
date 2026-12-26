@@ -15,6 +15,7 @@ fn migrate(connection: &mut Connection) {
 /// The frozen v202 schema with one Space and the singleton rows a released Store carries.
 fn predecessor() -> Connection {
     let connection = Connection::open_in_memory().unwrap();
+    crate::schedule::store::register(&connection).unwrap();
     connection
         .execute_batch(include_str!("../../tests/fixtures/schema-v202.sql"))
         .unwrap();

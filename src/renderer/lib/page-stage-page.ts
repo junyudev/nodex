@@ -1,7 +1,7 @@
 import { parsePageWork, type PageWork } from "../../shared/work-graph";
 import type { LibraryPageDetail, PageDetail } from "../../shared/page-detail";
 import type { DatabasePageLayoutV2 } from "../../shared/database-module-v2";
-import type { PageRunInTarget, RecurrenceConfig, ReminderConfig } from "../../shared/types";
+import type { PageRunInTarget } from "../../shared/types";
 import type { PortableRichText } from "../../shared/block-documents/portable-rich-text";
 import {
   buildPageStageDataSourceProperties,
@@ -18,10 +18,6 @@ export interface PageStageCorePage {
   readonly archived: boolean;
   readonly title: string;
   readonly richTitle: PortableRichText;
-  readonly isAllDay: boolean;
-  readonly recurrence?: RecurrenceConfig;
-  readonly reminders: readonly ReminderConfig[];
-  readonly scheduleTimezone?: string;
   readonly pageWork: PageWork | null;
   readonly runInTarget?: PageRunInTarget;
   readonly runInLocalPath?: string;
@@ -79,51 +75,6 @@ const optionalString = (value: unknown, label: string): string | undefined => {
   throw new PageStagePageProjectionError(`${label} must be a string or null`);
 };
 
-const requireBoolean = (value: unknown, label: string): boolean => {
-  if (typeof value === "boolean") return value;
-  throw new PageStagePageProjectionError(`${label} must be a boolean`);
-};
-
-const recurrence = (value: unknown): RecurrenceConfig | undefined => {
-  if (value === null) return undefined;
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw new PageStagePageProjectionError("Page recurrence must be an object or null");
-  }
-  const candidate = value as Readonly<Record<string, unknown>>;
-  if (
-    candidate.frequency !== "daily" &&
-    candidate.frequency !== "weekly" &&
-    candidate.frequency !== "monthly" &&
-    candidate.frequency !== "yearly"
-  ) {
-    throw new PageStagePageProjectionError("Page recurrence frequency is invalid");
-  }
-  if (!Number.isInteger(candidate.interval) || (candidate.interval as number) < 1) {
-    throw new PageStagePageProjectionError("Page recurrence interval is invalid");
-  }
-  return value as RecurrenceConfig;
-};
-
-const reminders = (value: unknown): readonly ReminderConfig[] => {
-  if (!Array.isArray(value)) {
-    throw new PageStagePageProjectionError("Page reminders must be an array");
-  }
-  return value.map((entry, index) => {
-    if (
-      entry &&
-      typeof entry === "object" &&
-      !Array.isArray(entry) &&
-      typeof (entry as { readonly offsetMinutes?: unknown }).offsetMinutes === "number" &&
-      Number.isFinite((entry as { readonly offsetMinutes: number }).offsetMinutes)
-    ) {
-      return {
-        offsetMinutes: (entry as { readonly offsetMinutes: number }).offsetMinutes,
-      };
-    }
-    throw new PageStagePageProjectionError(`Page reminder ${index} is invalid`);
-  });
-};
-
 export const projectPageDetailToStageModel = (
   detail: PageDetail | LibraryPageDetail,
 ): PageStagePageModel => {
@@ -144,16 +95,6 @@ export const projectPageDetailToStageModel = (
     archived: detail.page.lifecycle === "archived",
     title: detail.page.title,
     richTitle: detail.page.richTitle,
-    isAllDay: requireBoolean(
-      requireIntrinsic(detail, "schedule.isAllDay").value,
-      "Page all-day state",
-    ),
-    recurrence: recurrence(requireIntrinsic(detail, "recurrence.config").value),
-    reminders: reminders(requireIntrinsic(detail, "reminders.config").value),
-    scheduleTimezone: optionalString(
-      requireIntrinsic(detail, "schedule.timezone").value,
-      "Page schedule timezone",
-    ),
     ...(runTargetValue === null ? {} : { runInTarget: runTargetValue as PageRunInTarget }),
     runInLocalPath: optionalString(
       requireIntrinsic(detail, "run.localPath").value,
