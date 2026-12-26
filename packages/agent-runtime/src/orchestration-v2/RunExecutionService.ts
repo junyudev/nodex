@@ -43,11 +43,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as PubSub from "effect/PubSub";
-import {
-  retryObservation,
-  reconcileProviderTurn,
-  reconcileProviderTurnByAttempt,
-} from "./ProviderObservation.ts";
+import { askAboutAttempt, retryObservation, UNREACHABLE_AGENT_MS } from "./ProviderObservation.ts";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -1278,7 +1274,7 @@ export const layer: Layer.Layer<
           let eventSubscription =
             input.session.subscribeEvents === undefined
               ? { events: input.session.events, close: Effect.void }
-              : yield* input.session.subscribeEvents;
+              : yield* input.session.subscribeEvents(input.run.threadId);
           const inheritedBackgroundTurnItems = yield* retryObservation(
             input.loadInheritedBackgroundTurnItems?.() ?? Effect.succeed([]),
           ).pipe(
@@ -1304,6 +1300,8 @@ export const layer: Layer.Layer<
           );
           const rootTerminalSeen = yield* Ref.make(false);
           const rootRunFinalized = yield* Ref.make(false);
+          /** Set when a failed attempt leaves the reply to another attempt. */
+          let recoveryScheduled = false;
           const providerThreadOwnerLost = yield* Ref.make(false);
           const activeChildProviderTurns = yield* Ref.make<ReadonlySet<ProviderTurnId>>(new Set());
           const activeChildSubagents = yield* Ref.make<ReadonlySet<NodeId>>(new Set());
@@ -1500,7 +1498,7 @@ export const layer: Layer.Layer<
                 const turn = context.providerTurns.find(
                   (turn) => turn.id === terminal.providerTurnId,
                 );
-                yield* settleFailedRunAttempt({
+                recoveryScheduled = yield* settleFailedRunAttempt({
                   ids: idAllocator,
                   sink: eventSink,
                   context,
@@ -1839,7 +1837,11 @@ export const layer: Layer.Layer<
           const streamingTime = Clock.monotonicTimeNanos.pipe(
             Effect.map((nanos) => Number(nanos / 1_000_000n)),
           );
-          let lastObservedAt = yield* streamingTime;
+          let lastHeardAt = yield* streamingTime;
+          /** Set while output may be missing that the Agent has not yet accounted for. */
+          let observationLoss:
+            | { readonly cause: unknown; readonly sinceTurnId: ProviderTurnId | null }
+            | undefined;
           let heldDelivery = false;
           const deliverHeldParagraphs = ingestion.withPermits(1)(
             Effect.gen(function* () {
@@ -1897,7 +1899,6 @@ export const layer: Layer.Layer<
                 Effect.gen(function* () {
                   let storedEventCount = 0;
                   const acceptedAt = yield* streamingTime;
-                  if (event.type !== "provider_thread.updated") lastObservedAt = acceptedAt;
                   const deliveredEvent = assistantStreaming.accept(event, acceptedAt);
                   // A paragraph held inside a streaming window lands when the window ends.
                   const dueAt = assistantStreaming.nextDueAt();
@@ -1995,121 +1996,142 @@ export const layer: Layer.Layer<
               Effect.andThen(Ref.set(rootTerminalSeen, true)),
               Effect.andThen(finalizeRootRun(terminal, false, true)),
             );
-          const recoverObservation = (cause: unknown) =>
-            Effect.gen(function* () {
-              yield* PubSub.publish(livenessSignals, undefined);
-              const knownTerminal = yield* Ref.get(terminalEvent);
-              if (knownTerminal !== null) {
-                yield* finalizeRootRun(knownTerminal, knownTerminal.status === "failed", true);
-                return;
-              }
-              const providerThread = yield* Ref.get(latestProviderThread);
-              const reconciled = yield* Effect.gen(function* () {
-                if (input.session.reconcileTurnByAttempt !== undefined) {
-                  return yield* reconcileProviderTurnByAttempt(input.session, {
-                    providerThread,
-                    attemptId: input.attempt.id,
-                  });
-                }
-                if (boundProviderTurnId === null) return null;
-                return yield* reconcileProviderTurn(input.session, {
-                  providerThread,
-                  providerTurnId: boundProviderTurnId,
-                });
-              }).pipe(
-                Effect.catchCause((error) =>
-                  Cause.hasInterruptsOnly(error) ? Effect.failCause(error) : Effect.succeed(null),
-                ),
-              );
-              for (const event of reconciled?.events ?? []) yield* processEvent(event);
-              if (yield* Ref.get(rootRunFinalized)) return;
-              if (
-                reconciled !== null &&
-                reconciled.status !== "unknown" &&
-                reconciled.status !== "process_gone" &&
-                boundProviderTurnId !== null
-              ) {
-                if (reconciled.status === "active") return;
-                const terminal: ProviderTerminalEvent =
-                  reconciled.status === "failed"
-                    ? makeFailedTerminalEvent(
-                        reconciled.failure ??
-                          makeProviderFailure({
-                            message: "The provider reported that the turn failed.",
-                            class: "provider_error",
-                          }),
-                        (yield* Ref.get(latestTurnItemOrdinal)) + 1,
-                      )
-                    : {
-                        type: "turn.terminal",
-                        driver: input.providerThread.driver,
-                        providerThreadId: input.providerThread.id,
-                        providerTurnId: boundProviderTurnId,
-                        runOrdinal: input.run.ordinal,
-                        status: reconciled.status,
-                        failure: null,
-                        threadDisposition: "reusable",
-                      };
-                yield* finalizeReconciled(terminal);
-                return;
-              }
-              const turnId = boundProviderTurnId;
-              if (turnId !== null && reconciled?.status !== "process_gone") {
-                yield* input.session
-                  .interruptTurn({
-                    providerThread: yield* Ref.get(latestProviderThread),
-                    providerTurnId: turnId,
-                    expectedRunAttemptId: input.attempt.id,
-                  })
-                  .pipe(
-                    Effect.timeout("15 seconds"),
-                    Effect.catchCause((error) =>
-                      Cause.hasInterruptsOnly(error)
-                        ? Effect.failCause(error)
-                        : Effect.logWarning("Could not interrupt unobservable provider turn", {
-                            error,
-                          }),
-                    ),
-                  );
-              }
-              const failure = makeProviderFailure({
-                cause,
-                code:
-                  reconciled?.status === "process_gone"
-                    ? "provider_process_exited"
-                    : turnId === null
-                      ? "turn_start_unconfirmed"
-                      : "observation_lost",
-                message:
-                  reconciled?.status === "process_gone"
-                    ? "The Agent stopped before finishing this reply."
-                    : turnId === null
-                      ? "The Agent never confirmed that this reply started."
-                      : "Nodex lost contact with this reply and couldn't confirm how it ended.",
-                class: "provider_error",
-                retryable: true,
-              });
-              yield* finalizeReconciled(
-                makeFailedTerminalEvent(failure, (yield* Ref.get(latestTurnItemOrdinal)) + 1),
-              );
+          /** Asks the Agent about this reply and takes in what it answers. */
+          const askAgent = Effect.gen(function* () {
+            const answer = yield* askAboutAttempt(input.session, {
+              providerThread: yield* Ref.get(latestProviderThread),
+              attemptId: input.attempt.id,
+              providerTurnId: boundProviderTurnId,
+              outputMissed: observationLoss !== undefined || boundProviderTurnId === null,
+              sinceTurnId:
+                observationLoss === undefined ? boundProviderTurnId : observationLoss.sinceTurnId,
             });
-          const checkQuietObservation = Effect.gen(function* () {
-            if (yield* Ref.get(rootRunFinalized)) return;
-            if (boundProviderTurnId !== null && input.session.reconcileTurnByAttempt === undefined)
-              return;
-            if ((yield* streamingTime) - lastObservedAt < 120_000) return;
-            lastObservedAt = yield* streamingTime;
-            yield* recoverObservation("The reply stopped delivering provider events.");
+            if (answer === undefined) return undefined;
+            lastHeardAt = yield* streamingTime;
+            for (const event of answer.events) yield* processEvent(event);
+            if (answer.outputUnavailable !== true) observationLoss = undefined;
+            return answer;
           });
-          // Quiet checks race the event stream instead of joining it: stream combinators pull
+          /** The end settles the reply, so output still missing is asked for before it. */
+          const receiveEvent = (event: ProviderAdapter.ProviderAdapterV2Event) =>
+            Effect.gen(function* () {
+              if (event.type === "turn.terminal" && observationLoss !== undefined) {
+                yield* askAgent;
+                if (yield* Ref.get(rootRunFinalized)) return;
+              }
+              yield* processEvent(event);
+            });
+          /** Settles or keeps this reply by what its Agent says of it, never by what Nodex missed. */
+          const reconcileObservation = Effect.gen(function* () {
+            const knownTerminal = yield* Ref.get(terminalEvent);
+            if (knownTerminal !== null) {
+              yield* finalizeRootRun(knownTerminal, knownTerminal.status === "failed", true);
+              return;
+            }
+            const cause = observationLoss?.cause ?? "The reply stopped delivering provider events.";
+            const reconciled = yield* askAgent;
+            if (yield* Ref.get(rootRunFinalized)) return;
+            if (reconciled?.status === "active") return;
+            if (
+              reconciled === undefined &&
+              (yield* streamingTime) - lastHeardAt < UNREACHABLE_AGENT_MS
+            )
+              return;
+            if (
+              reconciled !== undefined &&
+              reconciled.status !== "unknown" &&
+              reconciled.status !== "process_gone" &&
+              boundProviderTurnId !== null
+            ) {
+              const terminal: ProviderTerminalEvent =
+                reconciled.status === "failed"
+                  ? makeFailedTerminalEvent(
+                      reconciled.failure ??
+                        makeProviderFailure({
+                          message: "The provider reported that the turn failed.",
+                          class: "provider_error",
+                        }),
+                      (yield* Ref.get(latestTurnItemOrdinal)) + 1,
+                    )
+                  : {
+                      type: "turn.terminal",
+                      driver: input.providerThread.driver,
+                      providerThreadId: input.providerThread.id,
+                      providerTurnId: boundProviderTurnId,
+                      runOrdinal: input.run.ordinal,
+                      status: reconciled.status,
+                      failure: null,
+                      threadDisposition: "reusable",
+                    };
+              yield* finalizeReconciled(terminal);
+              return;
+            }
+            const turnId = boundProviderTurnId;
+            const stopNativeTurn =
+              turnId === null || reconciled?.status === "process_gone"
+                ? Effect.void
+                : input.session
+                    .interruptTurn({
+                      providerThread: yield* Ref.get(latestProviderThread),
+                      providerTurnId: turnId,
+                      expectedRunAttemptId: input.attempt.id,
+                    })
+                    .pipe(
+                      Effect.timeout("15 seconds"),
+                      Effect.catchCause((error) =>
+                        Cause.hasInterruptsOnly(error)
+                          ? Effect.failCause(error)
+                          : Effect.logWarning("Could not interrupt unobservable provider turn", {
+                              error,
+                            }),
+                      ),
+                    );
+            if (reconciled !== undefined) yield* stopNativeTurn;
+            const failure = makeProviderFailure({
+              cause,
+              code:
+                reconciled?.status === "process_gone"
+                  ? "provider_process_exited"
+                  : turnId === null
+                    ? "turn_start_unconfirmed"
+                    : "observation_lost",
+              message:
+                reconciled?.status === "process_gone"
+                  ? "The Agent stopped before finishing this reply."
+                  : turnId === null
+                    ? "The Agent never confirmed that this reply started."
+                    : "Nodex lost contact with this reply and couldn't confirm how it ended.",
+              class: "provider_error",
+              retryable: true,
+            });
+            yield* finalizeReconciled(
+              makeFailedTerminalEvent(failure, (yield* Ref.get(latestTurnItemOrdinal)) + 1),
+            );
+            // An Agent that did not answer may still be at work. The next attempt takes its turn
+            // back, so only a reply that is over stops it.
+            if (reconciled === undefined && !recoveryScheduled) yield* stopNativeTurn;
+          });
+          const checkObservation = Effect.gen(function* () {
+            if (yield* Ref.get(rootRunFinalized)) return;
+            if (observationLoss === undefined) {
+              if (
+                boundProviderTurnId !== null &&
+                input.session.reconcileTurnByAttempt === undefined
+              )
+                return;
+              if ((yield* streamingTime) - lastHeardAt < 120_000) return;
+            }
+            yield* reconcileObservation;
+          });
+          // Checks race the event stream instead of joining it: stream combinators pull
           // provider events ahead of processing, and an event pulled after this observer stops
           // ingesting never reaches the one that takes over. Checks and events take turns.
           const observation = yield* Semaphore.make(1);
-          const watchQuietObservation = Effect.gen(function* () {
+          const watchObservation = Effect.gen(function* () {
             yield* Deferred.await(startSettled);
             while (true) {
               yield* Effect.sleep("30 seconds");
-              yield* observation.withPermit(checkQuietObservation);
+              yield* observation.withPermit(checkObservation);
               if (!(yield* Ref.get(rootRunFinalized)) || !(yield* shouldStopProviderEventIngestion))
                 continue;
               // Ending the race stops the stream between events, never inside one.
@@ -2127,14 +2149,28 @@ export const layer: Layer.Layer<
                 !(yield* shouldStopProviderEventIngestion)
               ) {
                 if (reconcile) {
-                  yield* recoverObservation(cause);
+                  observationLoss = {
+                    cause,
+                    sinceTurnId:
+                      observationLoss === undefined
+                        ? boundProviderTurnId
+                        : observationLoss.sinceTurnId,
+                  };
+                  yield* PubSub.publish(livenessSignals, undefined);
+                  yield* reconcileObservation;
                   if (yield* Ref.get(rootRunFinalized)) return;
                 }
                 const result = yield* eventSubscription.events.pipe(
-                  Stream.tap((event) => observation.withPermit(processEvent(event))),
+                  // An event counts as heard on arrival, even while a check holds it back.
+                  Stream.tap((event) =>
+                    Effect.map(streamingTime, (now) => {
+                      if (event.type !== "provider_thread.updated") lastHeardAt = now;
+                    }),
+                  ),
+                  Stream.tap((event) => observation.withPermit(receiveEvent(event))),
                   Stream.takeUntilEffect(() => shouldStopProviderEventIngestion),
                   Stream.runDrain,
-                  Effect.raceFirst(watchQuietObservation),
+                  Effect.raceFirst(watchObservation),
                   Effect.exit,
                 );
                 if (Exit.isFailure(result) && Cause.hasInterruptsOnly(result.cause))
@@ -2151,7 +2187,7 @@ export const layer: Layer.Layer<
                 eventSubscription =
                   input.session.subscribeEvents === undefined
                     ? { events: input.session.events, close: Effect.void }
-                    : yield* input.session.subscribeEvents;
+                    : yield* input.session.subscribeEvents(input.run.threadId);
                 reconcile = true;
               }
             }).pipe(Effect.ensuring(Effect.suspend(() => eventSubscription.close)));
@@ -2366,7 +2402,7 @@ export const layer: Layer.Layer<
                   eventSubscription =
                     input.session.subscribeEvents === undefined
                       ? { events: input.session.events, close: Effect.void }
-                      : yield* input.session.subscribeEvents;
+                      : yield* input.session.subscribeEvents(input.run.threadId);
                   yield* Deferred.succeed(startSettled, undefined);
                   yield* startObserving(true);
                   yield* input.timeline?.markAccepted(input.providerThread.driver) ?? Effect.void;

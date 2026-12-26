@@ -1833,8 +1833,8 @@ it.effect("ProviderSessionManagerV2 closes event subscriptions normally on serve
         modelSelection,
         runtimePolicy,
       });
-      const bufferedSubscription = yield* runtime.subscribeEvents!;
-      const activeSubscription = yield* runtime.subscribeEvents!;
+      const bufferedSubscription = yield* runtime.subscribeEvents!(threadId);
+      const activeSubscription = yield* runtime.subscribeEvents!(threadId);
       const adapterQueue = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId));
       assert.isDefined(adapterQueue);
       yield* Queue.offer(adapterQueue!, {
@@ -1875,7 +1875,7 @@ it.effect("ProviderSessionManagerV2 drains subscribers when the provider stops",
         modelSelection,
         runtimePolicy,
       });
-      const subscription = yield* runtime.subscribeEvents!;
+      const subscription = yield* runtime.subscribeEvents!(threadId);
       const collected = yield* subscription.events.pipe(Stream.runCollect, Effect.forkScoped);
       const adapterQueue = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId));
       assert.isDefined(adapterQueue);
@@ -5062,8 +5062,8 @@ it.effect(
         const subscribe = firstRuntime.subscribeEvents;
         assert.isDefined(subscribe);
         if (subscribe === undefined) return;
-        const firstSubscription = yield* subscribe;
-        const secondSubscription = yield* subscribe;
+        const firstSubscription = yield* subscribe(firstThreadId);
+        const secondSubscription = yield* subscribe(secondThreadId);
         const queue = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId));
         assert.isDefined(queue);
         yield* Queue.offer(queue!, {
@@ -5311,7 +5311,10 @@ function runIdleThreadUnloadScenario(
           Effect.gen(function* () {
             // The pump hands an event to subscribers only after the session
             // has processed it, so receiving it is the receipt.
-            const subscription = yield* Effect.acquireRelease(subscribe!, (sub) => sub.close);
+            const subscription = yield* Effect.acquireRelease(
+              subscribe!(threadId),
+              (sub) => sub.close,
+            );
             const received = yield* subscription.events.pipe(
               Stream.filter((event) => event.type === "turn.terminal"),
               Stream.runHead,
@@ -5895,8 +5898,8 @@ it.effect(
         });
         const input = { threadId, providerSessionId, modelSelection, runtimePolicy };
         const original = yield* manager.open(input);
-        const stalled = yield* original.subscribeEvents!;
-        const sibling = yield* original.subscribeEvents!;
+        const stalled = yield* original.subscribeEvents!(threadId);
+        const sibling = yield* original.subscribeEvents!(threadId);
         const received = yield* Ref.make(0);
         const pressurePublished = yield* Deferred.make<void>();
         const siblingResult = yield* sibling.events.pipe(
@@ -5928,14 +5931,14 @@ it.effect(
         assert.strictEqual(recovered, original);
         assert.equal(recovered.nativeGeneration, original.nativeGeneration);
         assert.isAbove(yield* Ref.get(received), 0);
-        const subscription = yield* recovered.subscribeEvents!;
+        const subscription = yield* recovered.subscribeEvents!(threadId);
         yield* manager.close(providerSessionId);
         assert.isTrue(
           Exit.isFailure(yield* Effect.exit(subscription.events.pipe(Stream.runCollect))),
         );
         assert.equal((yield* Ref.get(state)).closeCount, 1);
         assert.isTrue(Exit.isFailure(yield* Fiber.join(siblingResult)));
-        const staleSubscription = yield* original.subscribeEvents!;
+        const staleSubscription = yield* original.subscribeEvents!(threadId);
         assert.isTrue(
           Exit.isFailure(yield* Effect.exit(staleSubscription.events.pipe(Stream.runCollect))),
         );
@@ -6329,7 +6332,7 @@ it.effect.each([false, true])(
           .pipe(Effect.result);
         assert.equal(whileRunning._tag, inSession ? "Success" : "Failure");
         assert.equal((yield* Ref.get(state)).closeCount, 0);
-        const subscription = yield* opened.subscribeEvents!;
+        const subscription = yield* opened.subscribeEvents!(threadId);
         const terminal = subscription.events.pipe(Stream.take(1), Stream.runDrain);
         yield* Queue.offer((yield* Ref.get(state)).eventQueues.get(String(providerSessionId))!, {
           type: "turn.terminal",
@@ -6436,8 +6439,8 @@ for (const fault of ["count", "bytes", "continuation", "persistence", "transport
             manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
           const first = yield* open(a),
             sibling = yield* open(b);
-          const firstSubscription = yield* first.subscribeEvents!;
-          const siblingSubscription = yield* sibling.subscribeEvents!;
+          const firstSubscription = yield* first.subscribeEvents!(a);
+          const siblingSubscription = yield* sibling.subscribeEvents!(b);
           const siblingEvents = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
           const siblingObserver = yield* siblingSubscription.events.pipe(
             Stream.runForEach((event) => Queue.offer(siblingEvents, event)),
@@ -6577,7 +6580,7 @@ for (const fault of ["count", "bytes", "continuation", "persistence", "transport
               });
               assert.isFalse((yield* manager.busyInstances).has(modelSelection.instanceId));
             }
-            const fresh = yield* (yield* open(a)).subscribeEvents!;
+            const fresh = yield* (yield* open(a)).subscribeEvents!(a);
             yield* buffer.offer({
               type: "provider_thread.updated",
               driver: CODEX_DRIVER,
@@ -6674,12 +6677,12 @@ for (const fault of ["failure", "unexpected end"] as const) {
             modelSelection,
             runtimePolicy,
           });
-          const before = yield* runtime.subscribeEvents!;
+          const before = yield* runtime.subscribeEvents!(threadId);
           yield* Deferred.succeed(lose, undefined);
           assert.isTrue(Exit.isFailure(yield* Effect.exit(before.events.pipe(Stream.runDrain))));
           assert.equal((yield* Ref.get(state)).closeCount, 0);
           assert.isTrue(Option.isSome(yield* manager.get(providerSessionId)));
-          const after = yield* runtime.subscribeEvents!;
+          const after = yield* runtime.subscribeEvents!(threadId);
           yield* TestClock.adjust("100 millis");
           yield* Queue.offer(source, {
             type: "event",
@@ -6703,7 +6706,7 @@ for (const fault of ["failure", "unexpected end"] as const) {
 }
 
 for (const lossAddress of ["unmapped child", "undefined", "known ancestor"] as const) {
-  it.effect(`broadcasts native child events and conservatively targets ${lossAddress} loss`, () =>
+  it.effect(`addresses native child events and loss to their owners, with ${lossAddress}`, () =>
     Effect.scoped(
       Effect.gen(function* () {
         const state = yield* Ref.make(emptyState);
@@ -6730,9 +6733,9 @@ for (const lossAddress of ["unmapped child", "undefined", "known ancestor"] as c
           const parent = yield* open(parentId);
           const sibling = yield* open(siblingId);
           const subscriptions = [
-            yield* parent.subscribeEvents!,
-            yield* parent.subscribeEvents!,
-            yield* sibling.subscribeEvents!,
+            yield* parent.subscribeEvents!(parentId),
+            yield* parent.subscribeEvents!(parentId),
+            yield* sibling.subscribeEvents!(siblingId),
           ];
           const observers = yield* Effect.forEach(subscriptions, (subscription) =>
             Effect.gen(function* () {
@@ -6811,7 +6814,9 @@ for (const lossAddress of ["unmapped child", "undefined", "known ancestor"] as c
             });
           }
           for (const event of events) yield* Queue.offer(observations, { type: "event", event });
-          for (const observer of observers) {
+          // Only a child whose parent is known has an owner; any other reaches every reply.
+          const affected = lossAddress === "known ancestor" ? observers.slice(0, 2) : observers;
+          for (const observer of affected) {
             const received = yield* Effect.forEach(events, () => Queue.take(observer.received));
             assert.deepEqual(received, events);
           }
@@ -6825,7 +6830,6 @@ for (const lossAddress of ["unmapped child", "undefined", "known ancestor"] as c
             threadId: lossAddress === "undefined" ? undefined : childId,
             cause,
           });
-          const affected = lossAddress === "known ancestor" ? observers.slice(0, 2) : observers;
           for (const observer of affected) {
             const failed = yield* Fiber.join(observer.result);
             assert.isTrue(Exit.isFailure(failed));
@@ -6837,6 +6841,8 @@ for (const lossAddress of ["unmapped child", "undefined", "known ancestor"] as c
               driver: CODEX_DRIVER,
               providerSession: sibling.providerSession,
             };
+            // Work of a chat without a running reply concerns no other chat's reply.
+            yield* Queue.offer(observations, { type: "event", event: events[1]! });
             yield* Queue.offer(observations, { type: "event", event });
             assert.deepEqual(yield* Queue.take(observers[2]!.received), event);
           }

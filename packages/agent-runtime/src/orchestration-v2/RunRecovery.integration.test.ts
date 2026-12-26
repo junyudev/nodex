@@ -95,6 +95,7 @@ const withRecovery = <A, E>(
     readonly automation?: boolean;
     readonly restart?: boolean;
     readonly missingWorkspace?: boolean;
+    readonly unanswered?: boolean;
   } = {},
 ) =>
   Effect.scoped(
@@ -189,6 +190,17 @@ const withRecovery = <A, E>(
                 Effect.sync(() => {
                   interrupts++;
                 }),
+              ...(options.unanswered
+                ? {
+                    reconcileTurnByAttempt: () =>
+                      Effect.fail(
+                        new ProviderAdapter.ProviderAdapterProtocolError({
+                          driver,
+                          detail: "Too busy to answer",
+                        }),
+                      ),
+                  }
+                : {}),
               respondToRuntimeRequest: () => Effect.void,
               readThreadSnapshot: () => Effect.die("unused"),
               rollbackThread: () => Effect.die("unused"),
@@ -639,6 +651,24 @@ it.effect("recovers an overloaded root inside one reply with an empty native con
       assert.equal(finished.turnItems.filter((item) => item.type === "user_message").length, 1);
       assert.equal(finished.messages.filter((message) => message.role === "assistant").length, 1);
     }),
+  ),
+);
+
+it.effect("leaves the turn of an Agent that does not answer to the reply's next attempt", () =>
+  withRecovery(
+    ({ started, emit, threadId, interruptCalls }) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        yield* TestClock.adjust("11 minutes");
+        yield* waitRecovery(started[0]!);
+        yield* recover(started[0]!);
+        assert.equal(started.length, 2);
+        assert.equal(interruptCalls(), 0, "the next attempt takes the turn back");
+        yield* complete(emit, started[1]!);
+        const finished = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(finished.runs[0]!.status, "completed");
+      }),
+    { unanswered: true },
   ),
 );
 

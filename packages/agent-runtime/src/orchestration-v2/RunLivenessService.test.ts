@@ -180,7 +180,7 @@ const withLiveness = <A>(input: {
     });
     const runtime = {
       events: Stream.never,
-      subscribeEvents: Effect.succeed({ events: Stream.never, close: Effect.void }),
+      subscribeEvents: () => Effect.succeed({ events: Stream.never, close: Effect.void }),
       startTurn: () => Effect.die("Liveness must not start another native turn"),
       reconcileTurn: ({ providerTurnId }: { providerTurnId: ProviderTurnId }) =>
         Effect.sync(() => {

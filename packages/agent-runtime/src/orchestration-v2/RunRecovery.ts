@@ -129,6 +129,7 @@ export function takeOverRetryRow(row: RunFailureItem, latest: RunFailureItem): R
   return { ...(retry === undefined ? {} : { retry }), ...latest, id, ordinal, startedAt };
 }
 
+/** Returns whether the reply goes on in another attempt. */
 export const settleFailedRunAttempt = Effect.fn("orchestrationV2.settleFailedRunAttempt")(
   function* <E, R>(input: {
     readonly ids: IdAllocator.IdAllocatorV2["Service"];
@@ -165,7 +166,7 @@ export const settleFailedRunAttempt = Effect.fn("orchestrationV2.settleFailedRun
         : { kind: "none" as const };
     if (decision.kind === "none" || decision.status !== "scheduled") {
       yield* input.finalize(failureItem);
-      return;
+      return false;
     }
     const { ids, sink } = input;
     const { status: _status, delayMs, ...recovery } = decision;
@@ -250,6 +251,7 @@ export const settleFailedRunAttempt = Effect.fn("orchestrationV2.settleFailedRun
         },
       ],
     });
+    return true;
   },
 );
 

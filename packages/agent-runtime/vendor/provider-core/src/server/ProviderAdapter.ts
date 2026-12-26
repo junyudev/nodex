@@ -791,6 +791,8 @@ export interface ProviderAdapterV2TurnReconciliation {
     | "process_gone";
   /** Idempotent snapshots normalized exactly like live events, in delivery order. */
   readonly events: ReadonlyArray<ProviderAdapterV2Event>;
+  /** The status is certain, but output the caller missed could not be read. */
+  readonly outputUnavailable?: true;
   readonly failure?: import("@nodex/runtime-contracts").OrchestrationV2ProviderFailure;
 }
 
@@ -810,14 +812,23 @@ export interface ProviderAdapterV2SessionRuntime {
     readonly taskIds: ReadonlyArray<string>;
     readonly awaited: boolean;
   }) => Effect.Effect<{ readonly matched: ReadonlyArray<string> }, ProviderAdapterV2Error>;
+  /**
+   * Asks the Agent what became of a turn. It fails when the Agent does not answer;
+   * `unknown` means the Agent answered that it has no such turn.
+   */
   readonly reconcileTurn?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly providerTurnId: ProviderTurnId;
+    /** Whether a turn still running must also return the output its observer may have missed. */
+    readonly outputMissed?: boolean;
   }) => Effect.Effect<ProviderAdapterV2TurnReconciliation, ProviderAdapterV2Error>;
   /** Resolves the exact attempt even when its opening event never reached the Run observer. */
   readonly reconcileTurnByAttempt?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly attemptId: RunAttemptId;
+    readonly outputMissed?: boolean;
+    /** The turn its observer had reached when output went missing; null when it had reached none. */
+    readonly sinceTurnId?: ProviderTurnId | null;
   }) => Effect.Effect<ProviderAdapterV2TurnReconciliation, ProviderAdapterV2Error>;
   readonly codexNative?: import("./nativeInteraction.ts").CodexNativeInteraction;
   /** Manager-observed incarnation of this native session within the daemon. */
@@ -835,11 +846,14 @@ export interface ProviderAdapterV2SessionRuntime {
   readonly observations?: Stream.Stream<ProviderAdapterV2Observation, ProviderAdapterV2Error>;
   readonly events: Stream.Stream<ProviderAdapterV2Event, ProviderAdapterV2Error>;
   /**
-   * Manager-owned runtimes expose a synchronous subscription so concurrent
-   * provider threads receive independent copies of the process event stream.
-   * Adapter runtimes may omit this and expose only their single-consumer event stream.
+   * Manager-owned runtimes expose a synchronous subscription to one app thread's events,
+   * including its native descendants', so a process serving many chats gives each reply
+   * only its own. Adapter runtimes may omit this and expose only their single-consumer
+   * event stream.
    */
-  readonly subscribeEvents?: Effect.Effect<ProviderAdapterV2EventSubscription>;
+  readonly subscribeEvents?: (
+    threadId: ThreadId,
+  ) => Effect.Effect<ProviderAdapterV2EventSubscription>;
   /**
    * Adapters whose native runtime can hold pending work outside an active
    * turn (for example Claude background tasks and their wake turns) report it

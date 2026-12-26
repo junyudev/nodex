@@ -1,3 +1,4 @@
+import type { ProviderTurnId } from "@nodex/runtime-contracts";
 import type * as ProviderAdapter from "@nodex/provider-core/server/ProviderAdapter";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -50,28 +51,51 @@ export const retryObservation = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     Effect.catch((cause) => Effect.failCause(cause)),
   );
 
-/** Reattachment is bounded independently from event persistence retries. */
-const boundedReconciliation = (
-  reconciliation: Effect.Effect<
-    ProviderAdapter.ProviderAdapterV2TurnReconciliation,
-    ProviderAdapter.ProviderAdapterV2Error
-  > = Effect.succeed({ status: "unknown", events: [] }),
-) =>
-  reconciliation.pipe(
-    Effect.timeout("15 seconds"),
-    Effect.retry(Schedule.spaced("1 second").pipe(Schedule.upTo({ times: 3 }))),
-  );
+const unknownTurn: ProviderAdapter.ProviderAdapterV2TurnReconciliation = {
+  status: "unknown",
+  events: [],
+};
+const ANSWER_TIMEOUT = "15 seconds";
+/** An Agent that has sent neither an event nor an answer for this long cannot be reached. */
+export const UNREACHABLE_AGENT_MS = 10 * 60_000;
 
 export const reconcileProviderTurn = (
   session: ProviderAdapter.ProviderAdapterV2SessionRuntime,
   input: Parameters<
     NonNullable<ProviderAdapter.ProviderAdapterV2SessionRuntime["reconcileTurn"]>
   >[0],
-) => boundedReconciliation(session.reconcileTurn?.(input));
+) =>
+  (session.reconcileTurn?.(input) ?? Effect.succeed(unknownTurn)).pipe(
+    Effect.timeout(ANSWER_TIMEOUT),
+    Effect.retry(Schedule.spaced("1 second").pipe(Schedule.upTo({ times: 3 }))),
+  );
 
-export const reconcileProviderTurnByAttempt = (
+/**
+ * What the Agent says became of an attempt, or undefined when it did not say. No answer is
+ * not an outcome: a busy Agent answers late, so the reply stays observed and asks again.
+ */
+export const askAboutAttempt = (
   session: ProviderAdapter.ProviderAdapterV2SessionRuntime,
   input: Parameters<
     NonNullable<ProviderAdapter.ProviderAdapterV2SessionRuntime["reconcileTurnByAttempt"]>
-  >[0],
-) => boundedReconciliation(session.reconcileTurnByAttempt?.(input));
+  >[0] & { readonly providerTurnId: ProviderTurnId | null },
+): Effect.Effect<ProviderAdapter.ProviderAdapterV2TurnReconciliation | undefined> => {
+  const { providerTurnId, ...attempt } = input;
+  return (
+    session.reconcileTurnByAttempt?.(attempt) ??
+    (providerTurnId === null
+      ? undefined
+      : session.reconcileTurn?.({ ...attempt, providerTurnId })) ??
+    Effect.succeed(unknownTurn)
+  ).pipe(
+    Effect.timeout(ANSWER_TIMEOUT),
+    Effect.catchCause((cause) =>
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.interrupt
+        : Effect.logWarning("The Agent did not say what became of a reply", {
+            attemptId: attempt.attemptId,
+            cause,
+          }).pipe(Effect.as(undefined)),
+    ),
+  );
+};

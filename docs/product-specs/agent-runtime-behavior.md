@@ -249,8 +249,14 @@ its event stream broke, that is not a failed reply. Nodex retries recording the 
 output in order, and otherwise reattaches to the Agent and reconciles the exact native
 turn: a turn that is still running stays observed however long it has been quiet, and a
 turn that already ended settles the reply with the Agent's own outcome, including the
-output Nodex missed. Only when the Agent cannot be reached at all does Nodex stop the
-native turn and report that it lost contact with the reply. A failure that originates in
+output Nodex missed. An Agent too busy to answer has not said how the reply ended, so the
+reply keeps running and Nodex asks again. Output still missing when the turn ends is asked for
+once more before the reply settles. Codex keeps no history of a side chat to read it back from,
+so there the reply settles without it. Only when the Agent says it has no such turn, or has
+neither sent anything about the reply nor answered for ten minutes, does Nodex report that it
+lost contact with the reply. It then recovers the reply like any other interruption, and stops
+the native turn of an Agent that never answered only if the reply is over, because that Agent
+may still be at work. A failure that originates in
 Nodex says what happened instead of a generic provider error, and keeps a short redacted
 diagnostic for Copy diagnostics.
 
@@ -258,13 +264,15 @@ Every running reply is backed by an in-flight start, a live native turn, or a sc
 recovery. One observer owns the start and its subsequent provider events. A slow start
 keeps that observer until the start settles or reaches its deadline. Nodex checks an
 unobserved reply periodically and when the Agent process or connection is lost. It also
-checks a quiet ACP reply against the exact attempt, even if the opening event never
-arrived. A finished ACP turn can supply its outcome and retained assistant output directly.
+checks a quiet Codex or ACP reply against the exact attempt, even if the opening event never
+arrived. A finished turn can supply its outcome and retained assistant output directly.
 A native turn left running after its reply ended is stopped. If a message is accepted into a
 native turn whose reply had already ended, the new reply adopts that turn; a turn that
 belongs to a live reply is never silently reassigned.
 
-Several chats can share one Agent process, so Nodex ends that process only when it has
+Several chats can share one Agent process. Each reply receives only the output of its own
+chat and that chat's subagents, so the work of observing a reply does not grow with the
+number of replies running beside it. Nodex ends a shared process only when it has
 exited, when its connection can no longer carry messages, or on an explicit lifecycle
 action such as shutdown, idle release or a sign-in change. A problem in Nodex's own
 handling of one chat's output, such as falling behind a burst of events, a message too
@@ -290,7 +298,10 @@ such as an unavailable optional sandbox appear in the reply while it continues.
 When an Agent gives up on a reply for a transient reason, Nodex recovers it
 automatically inside the same reply. The failed attempt stays in the transcript as a
 recovery row, the reply stays running, and after a delay Nodex continues the same native
-conversation from where it stopped, without resending the original request; a request
+conversation from where it stopped, without resending the original request. If the Agent
+turns out to be still working on that turn, or to have finished it, the reply takes the turn
+back with its output instead of starting another, and Stop still reaches the subagents that
+turn started. A request
 the Agent never received is sent again unchanged, and a delivery Nodex cannot confirm is
 never retried automatically. A reply woken by finished background work recovers the same
 way: the turn it took over has ended, so the Agent is told to continue rather than the
