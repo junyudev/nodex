@@ -1,8 +1,10 @@
 import {
   AllSelection,
+  type EditorState,
   NodeSelection,
   Selection,
   TextSelection,
+  type Transaction,
 } from "prosemirror-state";
 import type { ProsemirrorBinding } from "y-prosemirror";
 import {
@@ -28,19 +30,23 @@ interface CollaborativeSelectionSyncState {
   readonly binding?: ProsemirrorBinding;
 }
 
+const getCollaborativeStateSync = (
+  editorState: EditorState,
+): (CollaborativeSelectionSyncState & { binding: ProsemirrorBinding }) | null => {
+  const state = ySyncPluginKey.getState(editorState) as
+    | CollaborativeSelectionSyncState
+    | undefined;
+  if (!state?.binding) return null;
+  return { ...state, binding: state.binding };
+};
+
 const getCollaborativeSelectionSyncState = <
   BSchema extends BlockSchema,
   ISchema extends InlineContentSchema,
   SSchema extends StyleSchema,
 >(
   editor: BlockNoteEditor<BSchema, ISchema, SSchema>,
-): CollaborativeSelectionSyncState | null => {
-  const state = ySyncPluginKey.getState(editor.prosemirrorState) as
-    | CollaborativeSelectionSyncState
-    | undefined;
-  if (!state?.binding) return null;
-  return state;
-};
+) => getCollaborativeStateSync(editor.prosemirrorState);
 
 const getSelectionType = (
   selection: Selection,
@@ -138,4 +144,86 @@ export function restoreCollaborativeSelection<
     state.tr.setSelection(selection).setMeta("addToHistory", false),
   );
   return true;
+}
+
+/** A document range held by its content, so text added outside either end stays outside. */
+export interface CollaborativeRangeBookmark {
+  readonly from: Y.RelativePosition;
+  readonly to: Y.RelativePosition;
+}
+
+/**
+ * Whether a transaction replays shared content into the editor. It replaces the document as a
+ * whole, so its step mapping says nothing about where a position went.
+ */
+export function isCollaborativeReplay(transaction: Transaction): boolean {
+  const change = transaction.getMeta(ySyncPluginKey) as
+    | { readonly isChangeOrigin?: boolean }
+    | undefined;
+  return change?.isChangeOrigin === true;
+}
+
+/**
+ * Captures a range of the state's document. Call it only once y-prosemirror has written that
+ * document to the shared type, which it does as its plugin view updates.
+ */
+export function captureCollaborativeRange(
+  state: EditorState,
+  range: { readonly from: number; readonly to: number },
+): CollaborativeRangeBookmark | null {
+  const sync = getCollaborativeStateSync(state);
+  if (!sync || sync.binding.type.length === 0) return null;
+  const { type, mapping } = sync.binding;
+  const from = absolutePositionToRelativePosition(range.from, type, mapping);
+  const end = Y.createAbsolutePositionFromRelativePosition(
+    absolutePositionToRelativePosition(range.to, type, mapping),
+    type.doc ?? sync.doc,
+  );
+  if (!end) return null;
+  return { from, to: Y.createRelativePositionFromTypeIndex(end.type, end.index, -1) };
+}
+
+/** Whether the content one end is held by still exists, or was brought back by Undo. */
+function isEndIntact(doc: Y.Doc, position: Y.RelativePosition): boolean {
+  let id = position.item;
+  while (id) {
+    if (Y.getState(doc.store, id.client) <= id.clock) return false;
+    const item = Y.getItem(doc.store, id);
+    if (!(item instanceof Y.Item)) return false;
+    if (!item.redone) return !item.deleted;
+    id = Y.createID(
+      item.redone.client,
+      item.redone.clock + id.clock - item.id.clock,
+    );
+  }
+  return true;
+}
+
+/**
+ * Where a captured range stands after a replay, or null once nothing of it is left. It is intact
+ * while the content at both ends exists; otherwise it has shrunk to what remains between them.
+ */
+export function resolveCollaborativeRange(
+  state: EditorState,
+  bookmark: CollaborativeRangeBookmark,
+): { from: number; to: number; intact: boolean } | null {
+  const sync = getCollaborativeStateSync(state);
+  if (!sync) return null;
+  const { type, mapping } = sync.binding;
+  const doc = type.doc ?? sync.doc;
+  const from = relativePositionToAbsolutePosition(doc, type, bookmark.from, mapping);
+  const to = relativePositionToAbsolutePosition(doc, type, bookmark.to, mapping);
+  if (from === null || to === null || from >= to) return null;
+  const intact = isEndIntact(doc, bookmark.from) && isEndIntact(doc, bookmark.to);
+  return { from, to, intact };
+}
+
+export function isSameCollaborativeRange(
+  left: CollaborativeRangeBookmark,
+  right: CollaborativeRangeBookmark,
+): boolean {
+  return (
+    Y.compareRelativePositions(left.from, right.from) &&
+    Y.compareRelativePositions(left.to, right.to)
+  );
 }
