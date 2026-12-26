@@ -3,7 +3,9 @@ import {
   EventId,
   ProviderRequestKind,
   type OrchestrationV2AppThread,
+  OrchestrationV2ConversationMessage,
   OrchestrationV2ExecutionNode,
+  OrchestrationV2TurnItem,
   type OrchestrationV2Run,
   OrchestrationV2ProviderGoal,
   OrchestrationV2ProviderThreadJson,
@@ -118,6 +120,20 @@ function providerRequestArtifact(event: OrchestrationV2DomainEvent) {
 }
 
 const sameNode = Schema.toEquivalence(OrchestrationV2ExecutionNode);
+const sameItem = Schema.toEquivalence(OrchestrationV2TurnItem);
+const sameMessage = Schema.toEquivalence(OrchestrationV2ConversationMessage);
+
+/**
+ * Finished work apart from when it was done. An Agent asked again about it may not say, and a
+ * guess must not count as a change.
+ */
+const withTimesOf = <T extends Pick<OrchestrationV2ExecutionNode, "startedAt" | "completedAt">>(
+  recorded: T,
+  offered: T,
+): T =>
+  recorded.completedAt !== null && offered.completedAt !== null
+    ? { ...offered, startedAt: recorded.startedAt, completedAt: recorded.completedAt }
+    : offered;
 
 export interface EventSinkV2Shape {
   readonly writeProviderGoal: (
@@ -522,29 +538,66 @@ const layerBase: Layer.Layer<
       return { ...event, payload };
     });
 
-    // Providers republish a node with every streamed flush. A version equal to the stored node
-    // records nothing, so it is neither appended, projected nor delivered to observers.
-    const dropUnchangedNodes = (events: ReadonlyArray<OrchestrationV2DomainEvent>) =>
-      Effect.gen(function* () {
-        const latest = new Map<NodeId, OrchestrationV2ExecutionNode | undefined>();
-        const changed: Array<OrchestrationV2DomainEvent> = [];
-        for (const event of events) {
-          if (event.type === "node.updated") {
-            const node = event.payload;
-            const current = latest.has(node.id)
-              ? latest.get(node.id)
-              : yield* projectionStore.getNode(node.threadId, node.id);
-            latest.set(node.id, node);
-            if (current !== undefined && sameNode(current, node)) continue;
+    // Agents repeat themselves: a node comes with every streamed flush, and a whole turn when
+    // its output is asked for again. What is recorded already is neither appended, projected
+    // nor delivered to observers.
+    const makeUnrecorded = () => {
+      const unrecorded = <
+        T extends { readonly id: string; readonly threadId: ThreadId },
+        E,
+      >(options: {
+        readonly settled: (offered: T) => boolean;
+        readonly read: (offered: T) => Effect.Effect<T | null | undefined, E>;
+        readonly same: (recorded: T, offered: T) => boolean;
+      }) => {
+        // Earlier events of the same write are not stored yet.
+        const latest = new Map<string, T | null | undefined>();
+        return Effect.fnUntraced(function* (offered: T) {
+          if (!options.settled(offered)) {
+            latest.set(offered.id, offered);
+            return offered;
           }
-          changed.push(event);
-        }
-        return changed;
-      });
+          const recorded = latest.has(offered.id)
+            ? latest.get(offered.id)
+            : yield* options.read(offered);
+          if (recorded != null && options.same(recorded, offered)) {
+            latest.set(offered.id, recorded);
+            return undefined;
+          }
+          latest.set(offered.id, offered);
+          return offered;
+        });
+      };
+      return {
+        node: unrecorded<OrchestrationV2ExecutionNode, ProjectionStore.ProjectionStoreV2Error>({
+          settled: () => true,
+          read: (node) => projectionStore.getNode(node.threadId, node.id),
+          same: (recorded, node) => sameNode(recorded, withTimesOf(recorded, node)),
+        }),
+        item: unrecorded<OrchestrationV2TurnItem, ProjectionStore.ProjectionStoreV2Error>({
+          settled: (item) => item.nativeItemRef !== null && item.completedAt !== null,
+          read: (item) => projectionStore.getTurnItem({ threadId: item.threadId, itemId: item.id }),
+          same: (recorded, item) =>
+            sameItem(recorded, {
+              ...withTimesOf(recorded, item),
+              updatedAt: recorded.updatedAt,
+            }),
+        }),
+        message: unrecorded<
+          OrchestrationV2ConversationMessage,
+          ProjectionStore.ProjectionStoreV2Error
+        >({
+          settled: (message) =>
+            message.createdBy === "agent" && message.role === "assistant" && !message.streaming,
+          read: (message) => projectionStore.getMessage(message.threadId, message.id),
+          same: (recorded, message) =>
+            sameMessage(recorded, { ...message, updatedAt: recorded.updatedAt }),
+        }),
+      };
+    };
 
-    const normalizeEvents = (offered: ReadonlyArray<OrchestrationV2DomainEvent>) =>
+    const normalizeEvents = (events: ReadonlyArray<OrchestrationV2DomainEvent>) =>
       Effect.gen(function* () {
-        const events = yield* dropUnchangedNodes(offered);
         for (const event of events) {
           if (
             event.type === "thread.metadata-updated" &&
@@ -634,23 +687,38 @@ const layerBase: Layer.Layer<
         );
         const providerThreads = new Map<ProviderThreadId, ProviderThreadUpdate["payload"]>();
         const threads = new Map<ThreadId, OrchestrationV2AppThread>();
-        return yield* Effect.forEach(
+        const unrecorded = makeUnrecorded();
+        const normalized = yield* Effect.forEach(
           events,
-          (event): Effect.Effect<OrchestrationV2DomainEvent, unknown> => {
+          (event): Effect.Effect<OrchestrationV2DomainEvent | undefined, unknown> => {
             if (event.type === "provider-thread.updated")
               return preserveBackgroundTasks(event, providerThreads);
             if (isThreadSnapshotEvent(event)) return normalizeThreadPermissions(event, threads);
+            if (event.type === "node.updated")
+              return Effect.map(
+                unrecorded.node(event.payload),
+                (payload) => payload && { ...event, payload },
+              );
+            if (event.type === "message.updated")
+              return Effect.map(
+                unrecorded.message(event.payload),
+                (payload) => payload && { ...event, payload },
+              );
             return event.type === "turn-item.updated"
               ? turnItemPositions
                   .normalize(
                     boundStoredTurnItem(event.payload),
                     event.payload.runId === null ? undefined : runOrdinals.get(event.payload.runId),
                   )
-                  .pipe(Effect.map((payload) => ({ ...event, payload })))
+                  .pipe(
+                    Effect.flatMap(unrecorded.item),
+                    Effect.map((payload) => payload && { ...event, payload }),
+                  )
               : Effect.succeed(event);
           },
           { concurrency: 1 },
         );
+        return normalized.filter((event) => event !== undefined);
       });
 
     const applyStoredEvents = (storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>) =>

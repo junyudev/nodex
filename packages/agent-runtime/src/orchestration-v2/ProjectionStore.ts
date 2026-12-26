@@ -1433,6 +1433,11 @@ export interface ProjectionStoreV2Shape {
     threadId: ThreadId,
     nodeId: NodeId,
   ) => Effect.Effect<OrchestrationV2ExecutionNode | undefined, ProjectionStoreV2Error>;
+  /** The Thread's stored message, without requiring the Thread itself to be projected yet. */
+  readonly getMessage: (
+    threadId: ThreadId,
+    messageId: MessageId,
+  ) => Effect.Effect<OrchestrationV2ConversationMessage | undefined, ProjectionStoreV2Error>;
   readonly getProviderControlContext: (
     threadId: ThreadId,
     target: ProjectionProviderControlTarget,
@@ -8213,6 +8218,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         Effect.mapError(controlReadError(threadId)),
       );
 
+    const getMessage: ProjectionStoreV2Shape["getMessage"] = (threadId, messageId) =>
+      sql<PayloadRow>`
+        SELECT payload_json FROM orchestration_v2_projection_messages
+        WHERE message_id = ${messageId} AND thread_id = ${threadId}
+      `.pipe(
+        Effect.flatMap((rows) =>
+          rows[0] === undefined
+            ? Effect.succeed(undefined)
+            : decodeMessagePayload(rows[0].payload_json),
+        ),
+        Effect.mapError(controlReadError(threadId)),
+      );
+
     const getProviderRetirementContext: ProjectionStoreV2Shape["getProviderRetirementContext"] = (
       threadId,
       providerSessionId,
@@ -10668,6 +10686,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         ),
       getRuntimeRequest,
       getNode,
+      getMessage,
       getPlan,
       getProviderControlContext,
       getPendingMessageDeliveries,
@@ -10753,6 +10772,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       getSubagentCount: readOnReader(service.getSubagentCount),
       getRuntimeRequest: readOnReader(service.getRuntimeRequest),
       getNode: readOnReader(service.getNode),
+      getMessage: readOnReader(service.getMessage),
       getPlan: readOnReader(service.getPlan),
       getProviderControlContext: readOnReader(service.getProviderControlContext),
       getPendingMessageDeliveries: readOnReader(service.getPendingMessageDeliveries),
@@ -11575,6 +11595,12 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
         Ref.get(replayState).pipe(
           Effect.map((state) =>
             state.projections.get(threadId)?.nodes.find((node) => node.id === nodeId),
+          ),
+        ),
+      getMessage: (threadId, messageId) =>
+        Ref.get(replayState).pipe(
+          Effect.map((state) =>
+            state.projections.get(threadId)?.messages.find((message) => message.id === messageId),
           ),
         ),
       getProviderRetirementContext: (threadId, providerSessionId, providerThreadId) =>
