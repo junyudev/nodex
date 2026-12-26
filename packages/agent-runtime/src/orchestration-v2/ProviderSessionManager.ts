@@ -69,6 +69,10 @@ const DEFAULT_IDLE_CEILING_MS = 8 * 60 * 60 * 1000;
 const DEFAULT_MAX_IDLE_SESSIONS = 6;
 const DEFAULT_IDLE_PIN_CHECK_MS = 30 * 60 * 1000;
 const DEFAULT_MAX_IDLE_PIN_MS = 4 * 60 * 60 * 1000;
+// A shared runtime holds every chat's history and MCP servers in one process, so
+// its idle threads need their own budget: the process pool counts it only once.
+const DEFAULT_IDLE_THREAD_CEILING_MS = 3 * 60 * 60 * 1000;
+const DEFAULT_MAX_IDLE_THREADS = 10;
 const RELEASE_SCOPE_CLOSE_TIMEOUT_MS = 30 * 1000;
 
 const busyTurnPrefix = (providerThreadId: ProviderThreadId) => `${providerThreadId}#`;
@@ -313,8 +317,8 @@ interface LiveSessionEntry {
   readonly pinnedSinceMs: number | null;
   /**
    * Shared runtimes only: the provider thread each attached app thread last
-   * started a turn on, and the timer that unloads it once it has been idle
-   * for `idleTimeoutMs`.
+   * loaded, and the timer that unloads it once it has been idle for
+   * `idleThreadTimeoutMs`. Beyond `maxIdleThreads`, the longest idle go first.
    */
   readonly idleThreadUnloads: ReadonlyMap<ThreadId, IdleThreadUnload>;
 }
@@ -322,9 +326,19 @@ interface LiveSessionEntry {
 interface IdleThreadUnload {
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly generation: number;
+  /** Runs while the thread is idle; null while something holds it loaded. */
   readonly fiber: Fiber.Fiber<void> | null;
+  /** Position among the idle threads that count toward `maxIdleThreads`; null outside them. */
+  readonly idleOrder: number | null;
   /** Captured before retirement; a failed ACK retry must not rediscover a new source. */
   readonly retirementTurnId?: ProviderTurnId | null;
+}
+
+/** One idle period of a shared runtime's thread; a hold or a turn ends it. */
+interface IdleThread {
+  readonly providerSessionId: ProviderSessionId;
+  readonly threadId: ThreadId;
+  readonly generation: number;
 }
 
 type ProviderSessionEventSignal = {
@@ -340,6 +354,10 @@ export interface ProviderSessionManagerV2LayerOptions {
   readonly idleTimeoutMs?: number;
   /** Number of unpinned idle provider processes retained across this Runtime. */
   readonly maxIdleSessions?: number;
+  /** Maximum inactivity before a shared runtime unloads one of its threads. */
+  readonly idleThreadTimeoutMs?: number;
+  /** Number of idle threads each shared runtime keeps loaded. */
+  readonly maxIdleThreads?: number;
   /** Cap on how long idle release may be deferred for pending background work. */
   readonly maxIdlePinMs?: number;
   /** Test replay harnesses can omit Nodex's MCP server from provider protocol fixtures. */
@@ -595,6 +613,11 @@ export const layerWithOptions = (
       const idleTimeoutMs = Math.max(1, options.idleTimeoutMs ?? DEFAULT_IDLE_CEILING_MS);
       const idlePinCheckMs = Math.min(idleTimeoutMs, DEFAULT_IDLE_PIN_CHECK_MS);
       const maxIdleSessions = Math.max(1, options.maxIdleSessions ?? DEFAULT_MAX_IDLE_SESSIONS);
+      const idleThreadTimeoutMs = Math.max(
+        1,
+        options.idleThreadTimeoutMs ?? DEFAULT_IDLE_THREAD_CEILING_MS,
+      );
+      const maxIdleThreads = Math.max(1, options.maxIdleThreads ?? DEFAULT_MAX_IDLE_THREADS);
       const idlePoolChanged = yield* Queue.sliding<void>(1);
       let activityOrder = 0;
       const nativeStarts = new WeakMap<
@@ -1573,6 +1596,7 @@ export const layerWithOptions = (
       });
       yield* Queue.take(idlePoolChanged).pipe(
         Effect.andThen(pruneIdlePool),
+        Effect.andThen(Effect.suspend(() => pruneIdleThreads)),
         Effect.catchCause((cause) =>
           Effect.logWarning("Could not trim idle provider sessions", { cause }),
         ),
@@ -1766,11 +1790,21 @@ export const layerWithOptions = (
               providerThread: input.providerThread,
               generation: previous?.generation ?? 0,
               fiber: previous?.fiber ?? null,
+              idleOrder: null,
             });
           const updated = new Map(current);
           updated.set(key, { ...entry, loadedProviderThreadKeyByThread, idleThreadUnloads });
           return updated;
-        });
+        }).pipe(
+          // Not every load is followed by a turn, so the thread can expire from
+          // here on. It stays outside the budget, which must not unload a thread
+          // whose turn is still being prepared.
+          Effect.andThen(
+            scheduleThreadUnload(input.providerSessionId, input.providerThread.id, {
+              countsTowardBudget: false,
+            }),
+          ),
+        );
 
       const ensureThreadAttached = (input: {
         readonly providerSessionId: ProviderSessionId;
@@ -1948,6 +1982,7 @@ export const layerWithOptions = (
         providerSessionId: ProviderSessionId,
         providerThreadId: ProviderThreadId,
         runOrdinal: number,
+        unload?: { readonly countsTowardBudget: boolean },
       ) =>
         withActivityError(
           providerSessionId,
@@ -1970,7 +2005,7 @@ export const layerWithOptions = (
               return updated;
             });
             yield* scheduleIdleReleaseInternal(providerSessionId);
-            yield* scheduleThreadUnload(providerSessionId, providerThreadId);
+            yield* scheduleThreadUnload(providerSessionId, providerThreadId, unload);
           }),
         );
 
@@ -2029,6 +2064,7 @@ export const layerWithOptions = (
               providerThread: input.providerThread,
               generation: (current?.generation ?? 0) + 1,
               fiber: null,
+              idleOrder: null,
             }),
           );
           yield* cancelIdleFiber(previous?.fiber ?? null);
@@ -2036,13 +2072,15 @@ export const layerWithOptions = (
 
       /**
        * A shared runtime never goes idle while any of its threads is in use, so
-       * its threads get the idle timeout one by one: a thread with no turn for
-       * `idleTimeoutMs` is unloaded from the runtime, along with the native MCP
-       * servers it started. Its next turn's resume loads it again.
+       * its threads idle one by one: a thread with no turn for
+       * `idleThreadTimeoutMs`, or the longest idle beyond `maxIdleThreads`, is
+       * unloaded from the runtime, along with the native MCP servers it started.
+       * Its next turn's resume loads it again.
        */
       const scheduleThreadUnload = (
         providerSessionId: ProviderSessionId,
         providerThreadId: ProviderThreadId,
+        options: { readonly countsTowardBudget: boolean } = { countsTowardBudget: true },
       ) =>
         Effect.gen(function* () {
           const entry = (yield* Ref.get(sessions)).get(sessionKey(providerSessionId));
@@ -2053,97 +2091,121 @@ export const layerWithOptions = (
           if (tracked === undefined) return;
           const [threadId, pending] = tracked;
           const generation = pending.generation + 1;
-          const fiber = yield* Effect.sleep(Duration.millis(idleTimeoutMs)).pipe(
-            Effect.andThen(unloadIdleThread({ providerSessionId, threadId, generation })),
+          const fiber = yield* Effect.sleep(Duration.millis(idleThreadTimeoutMs)).pipe(
+            Effect.andThen(unloadExpiredThread({ providerSessionId, threadId, generation })),
             Effect.forkIn(layerScope),
           );
           // A turn that started meanwhile already moved the generation on.
           const previous = yield* updateIdleThreadUnload(providerSessionId, threadId, (current) =>
             current?.generation === pending.generation
-              ? { ...current, generation, fiber }
+              ? {
+                  ...current,
+                  generation,
+                  fiber,
+                  idleOrder: options.countsTowardBudget ? ++activityOrder : null,
+                }
               : current,
           );
-          yield* cancelIdleFiber(
-            previous?.generation === pending.generation ? previous.fiber : fiber,
-          );
+          if (previous?.generation !== pending.generation) return yield* cancelIdleFiber(fiber);
+          yield* cancelIdleFiber(previous.fiber);
+          yield* Queue.offer(idlePoolChanged, undefined);
         });
 
-      const unloadIdleThread = (input: {
-        readonly providerSessionId: ProviderSessionId;
-        readonly threadId: ThreadId;
-        readonly generation: number;
-      }): Effect.Effect<void> =>
-        Effect.gen(function* () {
-          const outcome = yield* threadAttachment.withLock(
-            threadAttachmentKey(input),
-            Effect.gen(function* () {
-              const key = sessionKey(input.providerSessionId);
-              const entry = (yield* Ref.get(sessions)).get(key);
-              const pending = entry?.idleThreadUnloads.get(input.threadId);
-              const unloadThread = entry?.exposedRuntime.unloadThread;
+      // Unloading stops the native thread's background terminals, so a thread
+      // still running background work stays loaded and outside the budget.
+      const threadHasPendingWork = (entry: LiveSessionEntry, thread: IdleThreadUnload) =>
+        (
+          entry.runtime.hasPendingBackgroundWorkForThread?.(thread.providerThread) ??
+          Effect.succeed(false)
+        ).pipe(Effect.catchCause(() => Effect.succeed(false)));
+
+      const unloadIdleThread = (input: IdleThread) =>
+        threadAttachment.withLock(
+          threadAttachmentKey(input),
+          Effect.gen(function* () {
+            const key = sessionKey(input.providerSessionId);
+            const entry = (yield* Ref.get(sessions)).get(key);
+            const pending = entry?.idleThreadUnloads.get(input.threadId);
+            const unloadThread = entry?.exposedRuntime.unloadThread;
+            if (
+              entry === undefined ||
+              pending === undefined ||
+              pending.generation !== input.generation ||
+              unloadThread === undefined ||
+              !entry.attachedThreadIds.has(input.threadId) ||
+              hasBusyTurn(entry, pending.providerThread.id)
+            ) {
+              return "skipped" as const;
+            }
+            if (yield* threadHasPendingWork(entry, pending)) return "deferred" as const;
+            const unloading = yield* Ref.modify(sessions, (current) => {
+              const latest = current.get(key);
               if (
-                entry === undefined ||
-                pending === undefined ||
-                pending.generation !== input.generation ||
-                unloadThread === undefined ||
-                !entry.attachedThreadIds.has(input.threadId) ||
-                hasBusyTurn(entry, pending.providerThread.id)
+                latest?.runtime !== entry.runtime ||
+                latest.idleThreadUnloads.get(input.threadId)?.generation !== input.generation
               ) {
-                return "skipped" as const;
+                return [false, current] as const;
               }
-              // Unloading stops the native thread's background terminals, so a
-              // thread still running background work stays loaded.
-              const hasPendingWork =
-                entry.runtime.hasPendingBackgroundWorkForThread === undefined
-                  ? false
-                  : yield* entry.runtime
-                      .hasPendingBackgroundWorkForThread(pending.providerThread)
-                      .pipe(Effect.catchCause(() => Effect.succeed(false)));
-              if (hasPendingWork) return "deferred" as const;
-              const unloading = yield* Ref.modify(sessions, (current) => {
-                const latest = current.get(key);
-                if (
-                  latest?.runtime !== entry.runtime ||
-                  latest.idleThreadUnloads.get(input.threadId)?.generation !== input.generation
-                ) {
-                  return [false, current] as const;
-                }
-                const loadedProviderThreadKeyByThread = new Map(
-                  latest.loadedProviderThreadKeyByThread,
-                );
-                loadedProviderThreadKeyByThread.delete(input.threadId);
-                const idleThreadUnloads = new Map(latest.idleThreadUnloads);
-                idleThreadUnloads.delete(input.threadId);
-                const updated = new Map(current);
-                updated.set(key, {
-                  ...latest,
-                  loadedProviderThreadKeyByThread,
-                  idleThreadUnloads,
-                });
-                return [true, updated] as const;
-              });
-              if (!unloading) return "skipped" as const;
-              yield* unloadThread({ providerThread: pending.providerThread }).pipe(
-                Effect.timeout(UNLOAD_THREAD_TIMEOUT_MS),
-                Effect.catchCause((cause) =>
-                  Effect.logWarning("orchestration-v2.driver-session.idle-unload-failed", {
-                    providerSessionId: input.providerSessionId,
-                    threadId: input.threadId,
-                    providerThreadId: pending.providerThread.id,
-                    cause,
-                  }),
-                ),
+              const loadedProviderThreadKeyByThread = new Map(
+                latest.loadedProviderThreadKeyByThread,
               );
-              return "unloaded" as const;
-            }),
-          );
+              loadedProviderThreadKeyByThread.delete(input.threadId);
+              const idleThreadUnloads = new Map(latest.idleThreadUnloads);
+              idleThreadUnloads.delete(input.threadId);
+              const updated = new Map(current);
+              updated.set(key, {
+                ...latest,
+                loadedProviderThreadKeyByThread,
+                idleThreadUnloads,
+              });
+              return [true, updated] as const;
+            });
+            if (!unloading) return "skipped" as const;
+            yield* unloadThread({ providerThread: pending.providerThread }).pipe(
+              Effect.timeout(UNLOAD_THREAD_TIMEOUT_MS),
+              Effect.catchCause((cause) =>
+                Effect.logWarning("orchestration-v2.driver-session.idle-unload-failed", {
+                  providerSessionId: input.providerSessionId,
+                  threadId: input.threadId,
+                  providerThreadId: pending.providerThread.id,
+                  cause,
+                }),
+              ),
+            );
+            return "unloaded" as const;
+          }),
+        );
+
+      const unloadExpiredThread = (input: IdleThread): Effect.Effect<void> =>
+        Effect.gen(function* () {
           // Re-check on this fiber after another idle window, outside the
           // lock so the thread's next attach is not held up meanwhile.
-          if (outcome === "deferred") {
-            yield* Effect.sleep(Duration.millis(idleTimeoutMs));
-            return yield* unloadIdleThread(input);
-          }
+          while ((yield* unloadIdleThread(input)) === "deferred")
+            yield* Effect.sleep(Duration.millis(idleThreadTimeoutMs));
         });
+
+      const pruneIdleThreads = Effect.gen(function* () {
+        for (const entry of (yield* Ref.get(sessions)).values()) {
+          const idle = [...entry.idleThreadUnloads]
+            .flatMap(([threadId, thread]) =>
+              thread.idleOrder === null ? [] : [{ threadId, thread, order: thread.idleOrder }],
+            )
+            .sort((a, b) => a.order - b.order);
+          if (idle.length <= maxIdleThreads) continue;
+          const evictable = yield* Effect.filter(idle, ({ thread }) =>
+            threadHasPendingWork(entry, thread).pipe(Effect.map((pinned) => !pinned)),
+          );
+          const excess = Math.max(0, evictable.length - maxIdleThreads);
+          for (const { threadId, thread } of evictable.slice(0, excess)) {
+            const outcome = yield* unloadIdleThread({
+              providerSessionId: entry.runtime.providerSessionId,
+              threadId,
+              generation: thread.generation,
+            });
+            if (outcome === "unloaded") yield* cancelIdleFiber(thread.fiber);
+          }
+        }
+      });
 
       const observeActivity = (
         providerSessionId: ProviderSessionId,
@@ -2521,6 +2583,10 @@ export const layerWithOptions = (
                   }),
                 }),
               ),
+              // The hold stopped the unload this thread was waiting for.
+              Effect.onError(() =>
+                scheduleThreadUnload(providerSessionId, input.providerThread.id),
+              ),
             );
           },
           forkThread: (input) =>
@@ -2654,11 +2720,15 @@ export const layerWithOptions = (
                       }),
                       turnMetrics("send", input.modelSelection.model),
                     ),
+                  // The Agent may still be running a turn whose start failed here, so
+                  // the thread takes no place among the idle ones until a turn ends.
                   (_, exit) =>
                     Exit.isFailure(exit)
                       ? observeActivity(
                           providerSessionId,
-                          markIdle(providerSessionId, input.providerThread.id, input.runOrdinal),
+                          markIdle(providerSessionId, input.providerThread.id, input.runOrdinal, {
+                            countsTowardBudget: false,
+                          }),
                         )
                       : Effect.void,
                 ),
@@ -3680,6 +3750,7 @@ export const layerWithOptions = (
                       retirementTurnId: captured.providerTurnId,
                       generation: (current?.generation ?? 0) + 1,
                       fiber: null,
+                      idleOrder: null,
                     }),
                   );
                   yield* cancelIdleFiber(previous?.fiber ?? null);

@@ -344,7 +344,8 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
       | Effect.Effect<boolean>
       | ((providerSessionId: ProviderSessionId) => Effect.Effect<boolean>);
     readonly prewarm?: ProviderAdapter.ProviderAdapterV2SessionRuntime["prewarm"];
-    readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
+    readonly hasPendingBackgroundWorkForThread?: ProviderAdapter.ProviderAdapterV2SessionRuntime["hasPendingBackgroundWorkForThread"];
+    readonly resumeThread?: Effect.Effect<void, ProviderAdapter.ProviderAdapterV2Error>;
     readonly hangSessionScopeClose?: boolean;
     readonly startTurn?: Effect.Effect<void>;
     readonly turnInputs?: Ref.Ref<readonly ProviderAdapter.ProviderAdapterV2TurnInput[]>;
@@ -466,15 +467,16 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
           ...(options.prewarm ? { prewarm: options.prewarm } : {}),
           ...(options.hasPendingBackgroundWorkForThread === undefined
             ? {}
-            : {
-                hasPendingBackgroundWorkForThread: () => options.hasPendingBackgroundWorkForThread!,
-              }),
+            : { hasPendingBackgroundWorkForThread: options.hasPendingBackgroundWorkForThread }),
           ensureThread: () => unimplemented("ensureThread unused in test"),
           resumeThread: (threadInput) =>
             Ref.update(state, (current) => ({
               ...current,
               resumeCount: current.resumeCount + 1,
-            })).pipe(Effect.as(threadInput.providerThread)),
+            })).pipe(
+              Effect.andThen(options.resumeThread ?? Effect.void),
+              Effect.as(threadInput.providerThread),
+            ),
           startTurn: (input) =>
             (options.turnInputs === undefined
               ? Effect.void
@@ -520,6 +522,8 @@ function layerTest(input: {
   readonly state: Ref.Ref<TestProviderRuntimeState>;
   readonly idleTimeoutMs: number;
   readonly maxIdleSessions?: number;
+  readonly idleThreadTimeoutMs?: number;
+  readonly maxIdleThreads?: number;
   readonly maxIdlePinMs?: number;
   readonly failEventStream?: boolean;
   readonly observations?: ProviderAdapter.ProviderAdapterV2SessionRuntime["observations"];
@@ -547,7 +551,8 @@ function layerTest(input: {
     | Effect.Effect<boolean>
     | ((providerSessionId: ProviderSessionId) => Effect.Effect<boolean>);
   readonly prewarm?: ProviderAdapter.ProviderAdapterV2SessionRuntime["prewarm"];
-  readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
+  readonly hasPendingBackgroundWorkForThread?: ProviderAdapter.ProviderAdapterV2SessionRuntime["hasPendingBackgroundWorkForThread"];
+  readonly resumeThread?: Effect.Effect<void, ProviderAdapter.ProviderAdapterV2Error>;
   readonly hangSessionScopeClose?: boolean;
   readonly startTurn?: Effect.Effect<void>;
   readonly turnInputs?: Ref.Ref<readonly ProviderAdapter.ProviderAdapterV2TurnInput[]>;
@@ -599,6 +604,7 @@ function layerTest(input: {
       ...(input.hasPendingBackgroundWorkForThread === undefined
         ? {}
         : { hasPendingBackgroundWorkForThread: input.hasPendingBackgroundWorkForThread }),
+      ...(input.resumeThread === undefined ? {} : { resumeThread: input.resumeThread }),
       ...(input.hangSessionScopeClose === undefined
         ? {}
         : { hangSessionScopeClose: input.hangSessionScopeClose }),
@@ -657,6 +663,10 @@ function layerTest(input: {
     ProviderSessionManager.layerWithOptions({
       idleTimeoutMs: input.idleTimeoutMs,
       ...(input.maxIdleSessions === undefined ? {} : { maxIdleSessions: input.maxIdleSessions }),
+      ...(input.idleThreadTimeoutMs === undefined
+        ? {}
+        : { idleThreadTimeoutMs: input.idleThreadTimeoutMs }),
+      ...(input.maxIdleThreads === undefined ? {} : { maxIdleThreads: input.maxIdleThreads }),
       ...(input.maxIdlePinMs === undefined ? {} : { maxIdlePinMs: input.maxIdlePinMs }),
     }).pipe(
       Layer.provide(
@@ -5229,13 +5239,19 @@ function runIdleThreadUnloadScenario(
     readonly manager: ProviderSessionManager.ProviderSessionManagerV2Shape;
     readonly providerSessionId: ProviderSessionId;
     readonly threadA: ThreadId;
+    /** Attaches one more chat to the shared runtime. */
+    readonly openThread: (suffix: string) => Effect.Effect<ThreadId>;
     /** Starts run `ordinal` on a thread and returns once the provider accepted it. */
     readonly startTurn: (threadId: ThreadId, ordinal: number) => Effect.Effect<void>;
     /** Ends run `ordinal` on a thread and waits for the session to process it. */
     readonly endTurn: (threadId: ThreadId, ordinal: number) => Effect.Effect<void>;
-    readonly resume: (threadId: ThreadId) => Effect.Effect<void>;
+    /** Reaches the provider when the thread is not loaded with this model. */
+    readonly resume: (threadId: ThreadId, model?: string) => Effect.Effect<void>;
   }) => Effect.Effect<void, ProviderSessionManager.ProviderSessionManagerV2Error>,
-  options: { readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean> } = {},
+  options: Pick<
+    Parameters<typeof layerTest>[0],
+    "hasPendingBackgroundWorkForThread" | "maxIdleThreads" | "resumeThread" | "startTurn"
+  > = {},
 ) {
   return Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);
@@ -5245,24 +5261,27 @@ function runIdleThreadUnloadScenario(
       const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
       const now = yield* DateTime.now;
-      const threadA = ThreadId.make(`thread-provider-session-manager-${name}-a`);
-      const threadB = ThreadId.make(`thread-provider-session-manager-${name}-b`);
       const providerSessionId = idAllocator.derive.providerSession({
         providerInstanceId: modelSelection.instanceId,
       });
-      yield* eventSink.write({
-        events: [
-          yield* makeThreadCreatedEvent({ idAllocator, threadId: threadA, now }),
-          yield* makeThreadCreatedEvent({ idAllocator, threadId: threadB, now }),
-        ],
-      });
-      const runtime = yield* manager.open({
-        threadId: threadA,
-        providerSessionId,
-        modelSelection,
-        runtimePolicy,
-      });
-      yield* manager.open({ threadId: threadB, providerSessionId, modelSelection, runtimePolicy });
+      const attach = (suffix: string) =>
+        Effect.gen(function* () {
+          const threadId = ThreadId.make(`thread-provider-session-manager-${name}-${suffix}`);
+          yield* eventSink.write({
+            events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+          });
+          const runtime = yield* manager.open({
+            threadId,
+            providerSessionId,
+            modelSelection,
+            runtimePolicy,
+          });
+          return { threadId, runtime };
+        }).pipe(Effect.orDie);
+      const { threadId: threadA, runtime } = yield* attach("a");
+      const { threadId: threadB } = yield* attach("b");
+      const openThread = (suffix: string) =>
+        attach(suffix).pipe(Effect.map(({ threadId }) => threadId));
       const providerThreadOf = (threadId: ThreadId) =>
         makeProviderThread({
           idAllocator,
@@ -5271,12 +5290,12 @@ function runIdleThreadUnloadScenario(
           now,
           nativeThreadId: `native-${threadId}`,
         });
-      const resume = (threadId: ThreadId) =>
+      const resume = (threadId: ThreadId, model = modelSelection.model) =>
         runtime
           .resumeThread({
             providerThread: providerThreadOf(threadId),
             threadId,
-            modelSelection,
+            modelSelection: { ...modelSelection, model },
             runtimePolicy,
           })
           .pipe(Effect.asVoid, Effect.orDie);
@@ -5346,6 +5365,7 @@ function runIdleThreadUnloadScenario(
         manager,
         providerSessionId,
         threadA,
+        openThread,
         startTurn,
         endTurn,
         resume,
@@ -5354,10 +5374,9 @@ function runIdleThreadUnloadScenario(
       Effect.provide(
         layerTest({
           state,
-          idleTimeoutMs: 1000,
-          ...(options.hasPendingBackgroundWorkForThread === undefined
-            ? {}
-            : { hasPendingBackgroundWorkForThread: options.hasPendingBackgroundWorkForThread }),
+          idleTimeoutMs: 60_000,
+          idleThreadTimeoutMs: 1000,
+          ...options,
         }),
       ),
     );
@@ -5417,9 +5436,119 @@ it.effect(
               `native-${threadA}`,
             ]);
           }),
-        { hasPendingBackgroundWorkForThread: Ref.get(pendingWork) },
+        { hasPendingBackgroundWorkForThread: () => Ref.get(pendingWork) },
       );
     }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 unloads the longest idle shared-runtime threads beyond the budget",
+  () =>
+    runIdleThreadUnloadScenario(
+      "idle-budget",
+      ({ state, openThread, startTurn, endTurn, resume }) =>
+        Effect.gen(function* () {
+          const unloaded = Ref.get(state).pipe(
+            Effect.map((current) => current.unloadedNativeThreadIds),
+          );
+          const finishTurn = (threadId: ThreadId, ordinal: number) =>
+            startTurn(threadId, ordinal).pipe(
+              Effect.andThen(endTurn(threadId, ordinal)),
+              Effect.andThen(TestClock.adjust("1 millis")),
+            );
+          const pinned = yield* openThread("pinned");
+          const first = yield* openThread("first");
+          const second = yield* openThread("second");
+          const third = yield* openThread("third");
+          const loading = yield* openThread("loading");
+
+          // The pinned thread is the oldest, but neither goes nor takes a place.
+          yield* finishTurn(pinned, 1);
+          yield* finishTurn(first, 1);
+          yield* finishTurn(second, 1);
+          assert.deepEqual(yield* unloaded, []);
+
+          // A follow-up makes the first thread the most recent of the three.
+          yield* finishTurn(first, 2);
+          yield* finishTurn(third, 1);
+          assert.deepEqual(yield* unloaded, [`native-${second}`]);
+
+          // A thread loaded for a turn that has not started takes no place, and
+          // expires on its own if the turn never comes.
+          yield* resume(loading);
+          yield* TestClock.adjust("1 millis");
+          assert.deepEqual(yield* unloaded, [`native-${second}`]);
+          yield* TestClock.adjust("1 second");
+          assert.sameMembers(
+            [...(yield* unloaded)],
+            [second, first, third, loading].map((threadId) => `native-${threadId}`),
+          );
+        }),
+      {
+        maxIdleThreads: 2,
+        hasPendingBackgroundWorkForThread: (thread) =>
+          Effect.succeed(thread.nativeThreadRef?.nativeId?.endsWith("-pinned") ?? false),
+      },
+    ),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 keeps a thread whose turn failed to start out of the budget",
+  () =>
+    Effect.gen(function* () {
+      const failure = yield* Ref.make(false);
+      yield* runIdleThreadUnloadScenario(
+        "idle-budget-failed-start",
+        ({ state, threadA, openThread, startTurn, endTurn }) =>
+          Effect.gen(function* () {
+            const unloaded = Ref.get(state).pipe(
+              Effect.map((current) => current.unloadedNativeThreadIds),
+            );
+            const other = yield* openThread("other");
+            yield* Ref.set(failure, true);
+            assert.isTrue(Exit.isFailure(yield* Effect.exit(startTurn(threadA, 1))));
+            yield* Ref.set(failure, false);
+
+            // The provider may still be running that turn, so a newer idle thread
+            // does not push it out.
+            yield* startTurn(other, 1);
+            yield* endTurn(other, 1);
+            yield* TestClock.adjust("1 millis");
+            assert.deepEqual(yield* unloaded, []);
+            yield* TestClock.adjust("1 second");
+            assert.sameMembers([...(yield* unloaded)], [`native-${threadA}`, `native-${other}`]);
+          }),
+        {
+          maxIdleThreads: 1,
+          startTurn: Effect.gen(function* () {
+            if (yield* Ref.get(failure)) return yield* Effect.die("start failed");
+          }),
+        },
+      );
+    }),
+);
+
+it.effect("ProviderSessionManagerV2 still unloads an idle thread whose resume failed", () =>
+  Effect.gen(function* () {
+    const failure = yield* Ref.make(false);
+    yield* runIdleThreadUnloadScenario(
+      "idle-unload-failed-resume",
+      ({ state, threadA, startTurn, endTurn, resume }) =>
+        Effect.gen(function* () {
+          yield* startTurn(threadA, 1);
+          yield* endTurn(threadA, 1);
+          yield* Ref.set(failure, true);
+          assert.isTrue(Exit.isFailure(yield* Effect.exit(resume(threadA, "gpt-5.4-mini"))));
+          yield* TestClock.adjust("1 second");
+          assert.deepEqual((yield* Ref.get(state)).unloadedNativeThreadIds, [`native-${threadA}`]);
+        }),
+      {
+        resumeThread: Effect.gen(function* () {
+          if (yield* Ref.get(failure)) return yield* unimplemented("resumeThread");
+        }),
+      },
+    );
+  }),
 );
 
 it.effect(

@@ -1733,6 +1733,12 @@ any process after eight hours of inactivity. Active Turns and native background 
 keep their process outside the idle budget. Silent background work still has a
 bounded pin. The process and its MCP resources are released together.
 
+Chats that share one Agent process are also released one by one, since the process stays
+busy as long as any of them is. Each shared process keeps the ten chats whose Turns ended
+most recently and unloads any chat after three hours without a Turn, together with the MCP
+servers it started. A chat with a Turn, native background work or live voice stays loaded
+and takes none of the ten places. The next message in an unloaded chat loads it again.
+
 When the person starts writing to an idle chat, the Composer asks for its Agent ahead of
 the message, at most every 30 seconds per chat. Desktop can request prewarm for an existing
 local Session with a resumable Claude Code or Codex Thread. The request may include the Composer's next model and Plan
