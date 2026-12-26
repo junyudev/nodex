@@ -1,3 +1,5 @@
+import { SurfaceFailure } from "@/bootstrap/application-surface";
+import { RenderBoundary } from "@/components/ui/render-boundary";
 import { NodexReferenceSourceProvider } from "@/lib/nodex-reference-router";
 import { memo, useCallback, useId, useState, type ReactNode } from "react";
 import type { MotionValue } from "motion/react";
@@ -139,43 +141,49 @@ function LocalConversationThreadBodyLayout({
                 onSend={handleVisualizationFollowUp}
                 onSubmitAnnotations={handleVisualizationAnnotationSubmit}
               >
-                <LocalConversationThreadBodyOwner
-                  presentation={presentation}
-                  body={model.body}
-                  projectId={model.projectId}
-                  hostId={model.hostId}
-                  threadId={model.threadId}
-                  isSideChat={model.isSideChat}
-                  cwd={model.cwd}
-                  turns={model.turns}
-                  outgoingMessageTurn={model.outgoingMessageTurn}
-                  turnPagination={model.turnPagination ?? null}
-                  historyRows={model.historyRows}
-                  history={model.history}
-                  historyTopologyGeneration={model.historyTopologyGeneration}
-                  turnItemsPaginationById={model.turnItemsPaginationById}
-                  requests={model.requests}
-                  canonicalRequests={model.canonicalRequests ?? []}
-                  resumeState={model.resumeState}
-                  attachmentState={model.attachmentState}
-                  capabilityFlags={model.capabilityFlags}
-                  parentTurns={model.parentTurns}
-                  childMemberships={model.childMemberships}
-                  parentModel={model.parentModel}
-                  backgroundAgentRows={model.backgroundAgentRows ?? []}
-                  projectWorkspacePath={model.projectWorkspacePath}
-                  projectlessOutputDirectory={model.projectlessOutputDirectory}
-                  searchOpenTick={model.searchOpenTick}
-                  threadStartProgress={model.threadStartProgress}
-                  actions={actions}
-                  isWorktreeThread={isWorktreeThread}
-                  onForkFromTurnIntoWorktree={onForkFromTurnIntoWorktree}
-                  planSidePanelState={planSidePanelState}
-                  initialUiState={initialUiState}
-                  readRestoreSnapshot={readRestoreSnapshot}
-                  onRestoreSnapshotChange={onRestoreSnapshotChange}
-                  turnDiffHoverPreviewDisabled={turnDiffHoverPreviewDisabled}
-                />
+                {/* The composer and scrolling stay outside, so the chat can still be answered. */}
+                <RenderBoundary
+                  resetKey={model.threadId}
+                  renderFailure={(failure) => <SurfaceFailure failure={failure} />}
+                >
+                  <LocalConversationThreadBodyOwner
+                    presentation={presentation}
+                    body={model.body}
+                    projectId={model.projectId}
+                    hostId={model.hostId}
+                    threadId={model.threadId}
+                    isSideChat={model.isSideChat}
+                    cwd={model.cwd}
+                    turns={model.turns}
+                    outgoingMessageTurn={model.outgoingMessageTurn}
+                    turnPagination={model.turnPagination ?? null}
+                    historyRows={model.historyRows}
+                    history={model.history}
+                    historyTopologyGeneration={model.historyTopologyGeneration}
+                    turnItemsPaginationById={model.turnItemsPaginationById}
+                    requests={model.requests}
+                    canonicalRequests={model.canonicalRequests ?? []}
+                    resumeState={model.resumeState}
+                    attachmentState={model.attachmentState}
+                    capabilityFlags={model.capabilityFlags}
+                    parentTurns={model.parentTurns}
+                    childMemberships={model.childMemberships}
+                    parentModel={model.parentModel}
+                    backgroundAgentRows={model.backgroundAgentRows ?? []}
+                    projectWorkspacePath={model.projectWorkspacePath}
+                    projectlessOutputDirectory={model.projectlessOutputDirectory}
+                    searchOpenTick={model.searchOpenTick}
+                    threadStartProgress={model.threadStartProgress}
+                    actions={actions}
+                    isWorktreeThread={isWorktreeThread}
+                    onForkFromTurnIntoWorktree={onForkFromTurnIntoWorktree}
+                    planSidePanelState={planSidePanelState}
+                    initialUiState={initialUiState}
+                    readRestoreSnapshot={readRestoreSnapshot}
+                    onRestoreSnapshotChange={onRestoreSnapshotChange}
+                    turnDiffHoverPreviewDisabled={turnDiffHoverPreviewDisabled}
+                  />
+                </RenderBoundary>
               </InlineVisualizationFollowUpProvider>
             </ComposerAppModelContextProvider>
           </McpAppFollowUpProvider>

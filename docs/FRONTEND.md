@@ -253,6 +253,12 @@ Start from semantics, not JSX.
   broad shell, Context provider, or route owner should not rerender for every
   stream delta, pointer sample, terminal chunk, or editor transaction.
 
+A surface that loads or fails on its own mounts in `ApplicationSurface`, or `lazySurface` when it
+also loads on demand. Its `resetKey` names what it shows, such as the chat or Page, so a failure on
+one never follows the person to the next; pass `null` only when a new mount shows each thing. Inside
+a surface, wrap a part people can do without in `RenderBoundary` with a fallback its own size.
+Boundaries only present a failure. The window's React root records it, so do not log it again.
+
 Forms with structural validation, coercion, or multi-field constraints use
 TanStack Form with a colocated Zod schema. A simple single-field interaction
 uses local state and a submit-time guard.

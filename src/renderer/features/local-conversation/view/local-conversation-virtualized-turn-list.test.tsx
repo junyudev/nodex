@@ -1,6 +1,13 @@
-import { afterEach, describe, expect, test } from "vite-plus/test";
+import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import { act, fireEvent } from "@testing-library/react";
-import { startTransition, Suspense, useLayoutEffect, useState, type ReactNode } from "react";
+import {
+  startTransition,
+  Suspense,
+  useLayoutEffect,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import { NodexTooltipProvider } from "../../../components/ui/tooltip";
 import { createMaitaiStore, MaitaiProvider } from "../../../lib/maitai";
 import { render } from "../../../test/dom";
@@ -23,6 +30,39 @@ import type {
   VirtualizedTurnListRestoreState,
 } from "./local-conversation-turn-virtualization";
 import { LocalConversationTestQueryProvider } from "./local-conversation-test-query.test-fixtures";
+
+const broken = vi.hoisted(() => ({
+  turnKey: null as string | null,
+  userMessage: null as string | null,
+  turnAttempts: 0,
+}));
+
+vi.mock("./local-conversation-turn-entry", async (importOriginal) => {
+  const original = await importOriginal<typeof import("./local-conversation-turn-entry")>();
+  const { LocalConversationTurnEntry } = original;
+  return {
+    ...original,
+    LocalConversationTurnEntry: (props: ComponentProps<typeof LocalConversationTurnEntry>) => {
+      if (props.entry.turnKey === broken.turnKey) {
+        broken.turnAttempts += 1;
+        throw new Error("Turn projection failed");
+      }
+      return <LocalConversationTurnEntry {...props} />;
+    },
+  };
+});
+vi.mock("./blocks/local-conversation-block-leaves", async (importOriginal) => {
+  const original =
+    await importOriginal<typeof import("./blocks/local-conversation-block-leaves")>();
+  const { ThreadUserBubbleBlock } = original;
+  return {
+    ...original,
+    ThreadUserBubbleBlock: (props: ComponentProps<typeof ThreadUserBubbleBlock>) => {
+      if (props.block.entry.markdownText === broken.userMessage) throw new Error("Message failed");
+      return <ThreadUserBubbleBlock {...props} />;
+    },
+  };
+});
 
 const originalGetBoundingClientRect = HTMLElement.prototype.getBoundingClientRect;
 const originalGetClientRects = HTMLElement.prototype.getClientRects;
@@ -354,6 +394,53 @@ describe("LocalConversationVirtualizedTurnList", () => {
     });
   });
 
+  test("keeps the rest of the chat readable around a message or Turn that cannot render", async () => {
+    const failed = "This part of the chat couldn’t be shown";
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    broken.userMessage = "Request 1";
+    broken.turnKey = "turn_2";
+    const [first, second, third] = buildTurnEntries(["Answer 1", "Answer 2", "Answer 3"]);
+    const list = (entry: VisibleConversationTurnEntry) => (
+      <TooltipProvider>
+        <EnsureLocalConversationThreadScrollController>
+          <LocalConversationVirtualizedTurnList
+            entries={[first!, entry, third!]}
+            conversationId="thread_1"
+            threadCwd="/tmp/project"
+            editableTurnIds={new Set()}
+            canForkFromTurn={true}
+            scrollElement={null}
+          />
+        </EnsureLocalConversationThreadScrollController>
+      </TooltipProvider>
+    );
+    const streaming = (): VisibleConversationTurnEntry => ({
+      ...second!,
+      turn: { ...second!.turn, status: "inProgress" },
+    });
+    const view = render(list(streaming()));
+    expect(view.getAllByText(failed)).toHaveLength(2);
+    for (const text of ["Answer 1", "Request 3", "Answer 3"])
+      expect(view.getByText(text)).toBeTruthy();
+    expect(view.queryByText("Answer 2")).toBeNull();
+
+    // Content that streams in does not retry a failed Turn; the settled Turn does.
+    broken.turnKey = null;
+    const attempts = broken.turnAttempts;
+    await act(async () => view.rerender(list(streaming())));
+    expect(view.getAllByText(failed)).toHaveLength(2);
+    expect(broken.turnAttempts).toBe(attempts);
+    await act(async () => view.rerender(list({ ...second! })));
+    expect(view.getByText("Answer 2")).toBeTruthy();
+
+    broken.userMessage = null;
+    await act(async () => {
+      fireEvent.click(view.getByRole("button", { name: "Try again" }));
+    });
+    expect(view.getByText("Request 1")).toBeTruthy();
+    expect(view.queryByText(failed)).toBeNull();
+  });
+
   test("cancels pending navigation without waiting for a frame and releases viewer protection", async () => {
     installQueuedRequestAnimationFrame();
     installTurnBlockSizes({ turn_1: 300 });
@@ -384,6 +471,8 @@ describe("LocalConversationVirtualizedTurnList", () => {
   });
   afterEach(() => {
     restoreBrowserGeometry();
+    Object.assign(broken, { turnKey: null, userMessage: null, turnAttempts: 0 });
+    vi.restoreAllMocks();
   });
 
   test.each([true, false])(

@@ -9,7 +9,7 @@ const HistoryPanelView = lazy(async () => ({
 export function HistoryPanel(props: Omit<HistoryPanelProps, "fileAuthority">) {
   if (!props.open) return null;
   return (
-    <ApplicationSurface>
+    <ApplicationSurface resetKey={props.descriptor.documentId}>
       <HistoryPanelView
         {...props}
         fileAuthority={{

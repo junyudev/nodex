@@ -304,6 +304,7 @@ export function SettingsRouteShell({
           {/* Keep navigation available while only the selected page loads. */}
           <ApplicationSurface
             key={detailPageId ?? activeSectionId}
+            resetKey={null}
             fallback={
               <SettingsPageSurface
                 title={

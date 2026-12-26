@@ -50,7 +50,7 @@ export function WorkbenchCustomizeItemSurface({
     openItem: (item, options) => navigation.openItem(item, { context, ...options }),
   };
   return (
-    <ApplicationSurface>
+    <ApplicationSurface resetKey={surface.stateKey}>
       <CustomizeItemSurface
         key={surface.stateKey}
         item={customizeItemFromSurface(surface)}

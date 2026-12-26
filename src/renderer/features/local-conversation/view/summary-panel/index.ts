@@ -1,7 +1,4 @@
-export {
-  ThreadSummaryPanelRenderBoundary,
-  ThreadSummaryPanelRenderErrorFallback,
-} from "./thread-summary-panel-error-boundary";
+export { ThreadSummaryPanelBoundary } from "./thread-summary-panel-error-boundary";
 export {
   ThreadFloatingSummaryPanel,
   ThreadSummaryPanelPopover,

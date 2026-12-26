@@ -59,7 +59,7 @@ export function useWorkbenchRouteSurfaces({
 }: WorkbenchRouteSurfacesInput) {
   const intl = useIntl();
   const settingsRouteShell = settings.path ? (
-    <ApplicationSurface>
+    <ApplicationSurface resetKey={settings.path}>
       <SettingsRouteShell path={settings.path} {...settings.props} />
     </ApplicationSurface>
   ) : null;
@@ -75,7 +75,7 @@ export function useWorkbenchRouteSurfaces({
     </div>
   );
   const automationsRouteShell = automations.path ? (
-    <ApplicationSurface>
+    <ApplicationSurface resetKey={automations.path}>
       {isRemoteSpace() ? (
         hostOnly(
           intl.formatMessage({
@@ -90,7 +90,7 @@ export function useWorkbenchRouteSurfaces({
   ) : null;
 
   const insightsRouteShell = insights.path ? (
-    <ApplicationSurface>
+    <ApplicationSurface resetKey={insights.path}>
       {isRemoteSpace() ? (
         hostOnly(intl.formatMessage(SPACE_ACTION_REASON_MESSAGES.remoteAgent))
       ) : (
@@ -101,13 +101,13 @@ export function useWorkbenchRouteSurfaces({
 
   // Settled reads the Space's own chats, so a team window shows them too.
   const settledRouteShell = settled.path ? (
-    <ApplicationSurface>
+    <ApplicationSurface resetKey={settled.path}>
       <SettledChatsRoute {...settled.props} />
     </ApplicationSurface>
   ) : null;
 
   const pendingWorktreeRouteShell = pendingWorktree.clientThreadId ? (
-    <ApplicationSurface>
+    <ApplicationSurface resetKey={pendingWorktree.clientThreadId}>
       <PendingWorktreeRoute
         clientThreadId={pendingWorktree.clientThreadId}
         {...pendingWorktree.props}

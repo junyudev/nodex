@@ -103,7 +103,10 @@ describe("application surface", () => {
           <ApplicationReadinessRoot readiness={readiness}>
             <Workbench>
               <Counter />
-              <ApplicationSurface fallback={<span role="status">Opening route</span>}>
+              <ApplicationSurface
+                resetKey={null}
+                fallback={<span role="status">Opening route</span>}
+              >
                 <outer.View />
               </ApplicationSurface>
             </Workbench>
@@ -119,7 +122,10 @@ describe("application surface", () => {
       await act(async () => {
         outer.resolve({
           default: () => (
-            <ApplicationSurface fallback={<span role="status">Opening editor</span>}>
+            <ApplicationSurface
+              resetKey={null}
+              fallback={<span role="status">Opening editor</span>}
+            >
               <inner.View />
             </ApplicationSurface>
           ),
@@ -146,7 +152,7 @@ describe("application surface", () => {
         const content = (isActive: boolean) => (
           <ApplicationReadinessRoot readiness={readiness}>
             <Workbench>
-              <ApplicationSurface active={isActive}>
+              <ApplicationSurface resetKey={null} active={isActive}>
                 <surface.View />
               </ApplicationSurface>
             </Workbench>
@@ -177,10 +183,10 @@ describe("application surface", () => {
       render(
         <ApplicationReadinessRoot readiness={readiness}>
           <Workbench>
-            <ApplicationSurface active={false}>
+            <ApplicationSurface resetKey={null} active={false}>
               <hidden.View />
             </ApplicationSurface>
-            <ApplicationSurface>
+            <ApplicationSurface resetKey={null}>
               <visible.View />
             </ApplicationSurface>
           </Workbench>
@@ -188,7 +194,6 @@ describe("application surface", () => {
       );
       await act(async () => hidden.reject(new Error("hidden surface import failed")));
       expect(screen.getByRole("alert")).toBeTruthy();
-      expect(screen.getByRole("button", { name: "Restart Nodex" })).toBeTruthy();
       expect(success).not.toHaveBeenCalled();
       expect(failure).not.toHaveBeenCalled();
 
@@ -215,7 +220,7 @@ describe("application surface", () => {
       render(
         <ApplicationReadinessRoot readiness={readiness}>
           <Workbench>
-            <ApplicationSurface>
+            <ApplicationSurface resetKey={null}>
               <route.View />
             </ApplicationSurface>
           </Workbench>
@@ -226,6 +231,8 @@ describe("application surface", () => {
       expect(success).not.toHaveBeenCalled();
       expect(failure).toHaveBeenCalledWith(error);
       expect(screen.getByRole("alert")).toBeTruthy();
+      // A failed import stays failed, so trying again leads to the restart that reloads it.
+      await act(async () => screen.getByRole("button", { name: "Try again" }).click());
       await act(async () => screen.getByRole("button", { name: "Restart Nodex" }).click());
       expect(restartApplication).toHaveBeenCalledOnce();
       expect(
@@ -246,7 +253,7 @@ describe("application surface", () => {
             <Counter />
             <button onClick={() => setOpened(true)}>Open route</button>
             {opened ? (
-              <ApplicationSurface fallback={<span role="status">Opening</span>}>
+              <ApplicationSurface resetKey={null} fallback={<span role="status">Opening</span>}>
                 <route.View />
               </ApplicationSurface>
             ) : null}
@@ -267,7 +274,7 @@ describe("application surface", () => {
       expect(screen.getByRole("status")).toBeTruthy();
       await act(async () => route.reject(new Error("later import failed")));
       expect(screen.getByRole("button", { name: "Count 1" })).toBeTruthy();
-      expect(screen.getByRole("button", { name: "Restart Nodex" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
       expect(success).toHaveBeenCalledOnce();
       expect(failure).not.toHaveBeenCalled();
       expect(
@@ -284,7 +291,7 @@ describe("application surface", () => {
         <StrictMode>
           <ApplicationReadinessRoot readiness={readiness}>
             <Workbench>
-              <ApplicationSurface>
+              <ApplicationSurface resetKey={null}>
                 <route.View />
               </ApplicationSurface>
             </Workbench>

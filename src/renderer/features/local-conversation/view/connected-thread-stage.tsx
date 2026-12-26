@@ -120,11 +120,7 @@ import { ThreadMoveDialog } from "./thread-move-dialog";
 import { useWorkspaceSendGate } from "./workspace-send-gate";
 import { useReconnectWhenShown } from "./use-reconnect-when-shown";
 import { NewThreadHomeHero } from "./new-thread-home-hero";
-import {
-  ThreadFloatingSummaryPanel,
-  ThreadSummaryPanelRenderBoundary,
-  ThreadSummaryPanelRenderErrorFallback,
-} from "./summary-panel";
+import { ThreadFloatingSummaryPanel, ThreadSummaryPanelBoundary } from "./summary-panel";
 import { usePublishThreadSummaryContent } from "./summary-panel/thread-summary-content";
 import { createCodexBackgroundTerminalTasks } from "../codex-background-tasks";
 import {
@@ -1881,16 +1877,11 @@ function ConnectedThreadStageContent({
             />
           }
           floatingContent={
-            <ThreadSummaryPanelRenderBoundary
-              renderFallback={({ resetError }) => (
-                <ThreadSummaryPanelRenderErrorFallback
-                  hideImmediately={summaryPanelHideImmediately}
-                  mounted={summaryPanelMounted}
-                  onRetry={resetError}
-                  open={summaryPanelOpen}
-                />
-              )}
-              resetKey={activeThreadId}
+            <ThreadSummaryPanelBoundary
+              hideImmediately={summaryPanelHideImmediately}
+              mounted={summaryPanelMounted}
+              open={summaryPanelOpen}
+              threadId={activeThreadId}
             >
               <ThreadFloatingSummaryPanel
                 hideImmediately={summaryPanelHideImmediately}
@@ -1898,7 +1889,7 @@ function ConnectedThreadStageContent({
                 open={summaryPanelOpen}
                 {...summaryPanelContentProps}
               />
-            </ThreadSummaryPanelRenderBoundary>
+            </ThreadSummaryPanelBoundary>
           }
           contentShiftX={summaryPanelContentShift}
         />
@@ -1993,16 +1984,11 @@ function ConnectedThreadStageContent({
               }
             />
           ) : (
-            <ThreadSummaryPanelRenderBoundary
-              renderFallback={({ resetError }) => (
-                <ThreadSummaryPanelRenderErrorFallback
-                  hideImmediately={summaryPanelHideImmediately}
-                  mounted={summaryPanelMounted}
-                  onRetry={resetError}
-                  open={summaryPanelOpen}
-                />
-              )}
-              resetKey={activeThreadId}
+            <ThreadSummaryPanelBoundary
+              hideImmediately={summaryPanelHideImmediately}
+              mounted={summaryPanelMounted}
+              open={summaryPanelOpen}
+              threadId={activeThreadId}
             >
               <ThreadFloatingSummaryPanel
                 hideImmediately={summaryPanelHideImmediately}
@@ -2010,7 +1996,7 @@ function ConnectedThreadStageContent({
                 open={summaryPanelOpen}
                 {...summaryPanelContentProps}
               />
-            </ThreadSummaryPanelRenderBoundary>
+            </ThreadSummaryPanelBoundary>
           )
         }
       />

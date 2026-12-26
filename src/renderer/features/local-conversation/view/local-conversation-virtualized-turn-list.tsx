@@ -83,6 +83,7 @@ import {
 } from "./local-conversation-thread-scroll-controller";
 import { useCodexTranscriptLatestTurnMetadata } from "../normalized-transcript-hooks";
 import { LocalConversationTurnEntry } from "./local-conversation-turn-entry";
+import { ThreadRenderBoundary } from "./shared/thread-render-boundary";
 import { LocalConversationRealtimeTranscript } from "./local-conversation-realtime-transcript";
 import {
   readRealtimeTranscriptViewportAnchor,
@@ -644,47 +645,51 @@ function MeasuredTurnComponent({
           }}
         />
       ) : null}
-      {quietHeartbeat &&
-      (!heartbeatExpanded || (quietGroup && !groupExpanded)) ? null : isCodexRealtimeTimelineEntry(
-          entry,
-        ) ? (
-        <LocalConversationRealtimeTranscript
-          entry={entry}
-          conversationId={conversationId}
-          cwd={threadCwd}
-        />
-      ) : (
-        <LocalConversationTurnEntry
-          onContentCommitted={onContentCommitted}
-          conversationId={conversationId}
-          childMemberships={childMemberships}
-          parentModel={parentModel}
-          backgroundAgentRows={backgroundAgentRows}
-          entry={entry}
-          cwd={threadCwd}
-          persistedCollapsed={collapsedOverride ?? undefined}
-          onSetCollapsed={setCollapsedOverride}
-          canEditTurnUserPrefix={canEditTurnUserPrefix}
-          userTurnEditRefusal={userTurnEditRefusal}
-          canForkTurn={canForkTurn}
-          projectWorkspacePath={projectWorkspacePath}
-          projectlessOutputDirectory={projectlessOutputDirectory}
-          threadCwd={threadCwd}
-          onEditUserTurn={onEditUserTurn}
-          onForkTurnMessage={onForkTurnMessage}
-          onOpenTurnDiffReview={onOpenTurnDiffReview}
-          onOpenTurnDiffFileInSidePanel={onOpenTurnDiffFileInSidePanel}
-          onOpenSideChat={onOpenSideChat}
-          onOpenThread={onOpenThread}
-          onOpenSubagentsPanel={onOpenSubagentsPanel}
-          onOpenSummaryAutomation={onOpenSummaryAutomation}
-          onOpenMcpAppSidePanel={onOpenMcpAppSidePanel}
-          onOpenPlanInSidePanel={onOpenPlanInSidePanel}
-          onClosePlanSidePanel={onClosePlanSidePanel}
-          planSidePanelState={planSidePanelState}
-          turnDiffHoverPreviewDisabled={turnDiffHoverPreviewDisabled}
-          latestTurnFollowContentRef={isLatestTurn ? latestTurnFollowContentRef : undefined}
-        />
+      {quietHeartbeat && (!heartbeatExpanded || (quietGroup && !groupExpanded)) ? null : (
+        <ThreadRenderBoundary
+          partKey={entry.turnKey}
+          streaming={readTimelineEntryStatus(entry) === "inProgress"}
+        >
+          {isCodexRealtimeTimelineEntry(entry) ? (
+            <LocalConversationRealtimeTranscript
+              entry={entry}
+              conversationId={conversationId}
+              cwd={threadCwd}
+            />
+          ) : (
+            <LocalConversationTurnEntry
+              onContentCommitted={onContentCommitted}
+              conversationId={conversationId}
+              childMemberships={childMemberships}
+              parentModel={parentModel}
+              backgroundAgentRows={backgroundAgentRows}
+              entry={entry}
+              cwd={threadCwd}
+              persistedCollapsed={collapsedOverride ?? undefined}
+              onSetCollapsed={setCollapsedOverride}
+              canEditTurnUserPrefix={canEditTurnUserPrefix}
+              userTurnEditRefusal={userTurnEditRefusal}
+              canForkTurn={canForkTurn}
+              projectWorkspacePath={projectWorkspacePath}
+              projectlessOutputDirectory={projectlessOutputDirectory}
+              threadCwd={threadCwd}
+              onEditUserTurn={onEditUserTurn}
+              onForkTurnMessage={onForkTurnMessage}
+              onOpenTurnDiffReview={onOpenTurnDiffReview}
+              onOpenTurnDiffFileInSidePanel={onOpenTurnDiffFileInSidePanel}
+              onOpenSideChat={onOpenSideChat}
+              onOpenThread={onOpenThread}
+              onOpenSubagentsPanel={onOpenSubagentsPanel}
+              onOpenSummaryAutomation={onOpenSummaryAutomation}
+              onOpenMcpAppSidePanel={onOpenMcpAppSidePanel}
+              onOpenPlanInSidePanel={onOpenPlanInSidePanel}
+              onClosePlanSidePanel={onClosePlanSidePanel}
+              planSidePanelState={planSidePanelState}
+              turnDiffHoverPreviewDisabled={turnDiffHoverPreviewDisabled}
+              latestTurnFollowContentRef={isLatestTurn ? latestTurnFollowContentRef : undefined}
+            />
+          )}
+        </ThreadRenderBoundary>
       )}
       {historyItemRef ? (
         <div className="flex min-h-9 items-center justify-center">

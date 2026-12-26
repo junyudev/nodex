@@ -35,7 +35,7 @@ const ImageEditorSurface = lazy(async () => ({
 
 export function UserAttachmentImageEditorSurface(props: ComponentProps<typeof ImageEditorSurface>) {
   return (
-    <ApplicationSurface>
+    <ApplicationSurface resetKey={null}>
       <ImageEditorSurface {...props} />
     </ApplicationSurface>
   );
