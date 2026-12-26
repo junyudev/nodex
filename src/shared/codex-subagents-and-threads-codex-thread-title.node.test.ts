@@ -364,7 +364,10 @@ describe("resolveCodexForkSourceConversationTitle", () => {
     ).toBe("Use the second comment");
   });
 
-  test("skips response-annotation JSON before locating serialized comment context", () => {
+  test.each([
+    ["# Response annotations:", "response-annotations"],
+    ["# Annotations:", "annotations"],
+  ])("skips the JSON under %s before locating serialized comment context", (heading, tag) => {
     expect(
       resolveCodexForkSourceConversationTitle({
         firstTurnInput: [
@@ -372,11 +375,11 @@ describe("resolveCodexForkSourceConversationTitle", () => {
             type: "text",
             text: [
               "",
-              "# Response annotations:",
+              heading,
               "",
-              "<response-annotations>",
+              `<${tag}>`,
               '{"text":"## My request for Codex:"}',
-              "</response-annotations>",
+              `</${tag}>`,
               "# Diff comments:",
               "",
               "## Comment 1",

@@ -47,7 +47,10 @@ import {
   type SavedComposerDraftParts,
 } from "../../../../../shared/saved-composer-draft";
 import type { ThreadTextSelectionContext } from "../../../../../shared/thread-text-selection";
-import type { ThreadTextSelectionDraftSnapshot } from "../../thread-text-selection-draft";
+import {
+  readAuthoredTextAnnotations,
+  type ThreadTextSelectionDraftSnapshot,
+} from "../../thread-text-selection-draft";
 
 export type { ComposerImageAttachment } from "./image-attachments/composer-image-attachment-model";
 export type { ComposerFileAttachment } from "../../../../../shared/saved-composer-draft";
@@ -257,15 +260,6 @@ type LiveComposerDraftParts = {
 
 export function projectComposerDraftParts(live: LiveComposerDraftParts): SavedComposerDraftParts {
   const selections = live.textSelections;
-  const responseTextAnnotations =
-    selections.activeAnnotationId === null
-      ? selections.responseTextAnnotations
-      : selections.responseTextAnnotations.map((entry) =>
-          entry.id === selections.activeAnnotationId
-            ? { ...entry, annotation: selections.annotationDraft.trim() || undefined }
-            : entry,
-        );
-
   return {
     images: decodePersistedComposerImages(
       live.images.flatMap((image) => {
@@ -289,7 +283,7 @@ export function projectComposerDraftParts(live: LiveComposerDraftParts): SavedCo
     addedFiles: decodeComposerFiles(live.addedFiles),
     reviewComments: decodeComposerReviewComments(live.reviewComments),
     textSelections: decodeSavedComposerTextSelections({
-      responseTextAnnotations,
+      textAnnotations: readAuthoredTextAnnotations(selections),
       selectedTextAttachments: selections.selectedTextAttachments,
     }),
     goalMode: live.goalMode,
@@ -343,8 +337,8 @@ export function readSessionComposerDraftExcerpt(
   const draft = readComposerDraft(drafts, [sessionComposerDraftAlias(sessionId)]);
   if (!hasSavedComposerDraftContent(draft)) return null;
 
-  const { responseTextAnnotations, selectedTextAttachments } = draft.textSelections;
-  const annotation = responseTextAnnotations[0];
+  const { textAnnotations, selectedTextAttachments } = draft.textSelections;
+  const annotation = textAnnotations[0];
   const selection = annotation?.text ?? selectedTextAttachments[0]?.text;
   const quoted = selection?.trim().replace(/\s+/gu, " ");
   const review = draft.reviewComments[0];

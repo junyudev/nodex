@@ -109,6 +109,8 @@ interface PageStageDescriptionEditorProps {
   readonly onStartNewSessionThreadFromEditor: PageStageProps["onStartNewSessionThreadFromEditor"];
   readonly onSendPagePrompt: PageStageProps["onSendPagePrompt"];
   readonly onAddPromptToChatComposer: PageStageProps["onAddPromptToChatComposer"];
+  readonly chatComposerKey: PageStageProps["chatComposerKey"];
+  readonly title: string;
   readonly isActivePanelTab: boolean;
   readonly headingRailPortalElement: HTMLElement | null;
   readonly scrollContainerRef: RefObject<HTMLDivElement | null>;
@@ -166,6 +168,8 @@ const PageStageDescriptionEditor = memo(function PageStageDescriptionEditor({
   onStartNewSessionThreadFromEditor,
   onSendPagePrompt,
   onAddPromptToChatComposer,
+  chatComposerKey,
+  title,
   isActivePanelTab,
   headingRailPortalElement,
   scrollContainerRef,
@@ -310,7 +314,7 @@ const PageStageDescriptionEditor = memo(function PageStageDescriptionEditor({
           provider: { awareness },
           ...(editorSession ? { transactionOrigin: editorSession.transactionOrigin } : {}),
         }}
-        sourcePageContext={{ pageId }}
+        sourcePageContext={{ pageId, title }}
         surfaceMutationBarrier={surfaceMutationBarrier}
         sessionId={sessionId}
         sessionThread={sessionThread}
@@ -325,6 +329,7 @@ const PageStageDescriptionEditor = memo(function PageStageDescriptionEditor({
         onStartNewSessionThreadFromEditor={onStartNewSessionThreadFromEditor}
         onSendPagePrompt={onSendPagePrompt}
         onAddPromptToChatComposer={onAddPromptToChatComposer}
+        chatComposerKey={chatComposerKey}
         isActivePanelTab={isActivePanelTab}
         headingRail={{
           portalElement: headingRailPortalElement,
@@ -630,6 +635,8 @@ export function PageStage(props: PageStageProps) {
           onStartNewSessionThreadFromEditor={props.onStartNewSessionThreadFromEditor}
           onSendPagePrompt={props.onSendPagePrompt}
           onAddPromptToChatComposer={props.onAddPromptToChatComposer}
+          chatComposerKey={props.chatComposerKey}
+          title={page.title}
           isActivePanelTab={props.isActivePanelTab ?? true}
           headingRailPortalElement={headingRailPortalElement}
           scrollContainerRef={scrollContainerRef}

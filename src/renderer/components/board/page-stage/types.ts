@@ -1,3 +1,4 @@
+import type { ComposerChatKey } from "@/lib/composer-draft-intents";
 import type {
   PageChatLaunchInput,
   PageChatSend,
@@ -131,6 +132,8 @@ export interface PageStageProps {
   onSendPagePrompt?: (input: PageChatThreadSendInput) => Promise<PageChatSend>;
   /** Present when the Page is shown beside a chat: appends Page content to that chat's draft. */
   onAddPromptToChatComposer?: (promptInput: CodexPromptInput) => Promise<void>;
+  /** The composer of the chat this Page is shown beside; annotations of the Page go to its draft. */
+  chatComposerKey?: ComposerChatKey | null;
   /**
    * The prepared owned Document, or null while it is still being prepared. Page Detail
    * (properties, capabilities) renders immediately; title and body editors wait for it.

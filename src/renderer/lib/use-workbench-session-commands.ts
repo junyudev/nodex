@@ -2,7 +2,11 @@ import { NEW_CHAT_TITLE } from "../../shared/session-title";
 import { getIntl } from "@/lib/i18n";
 import { runWithCleanup } from "./run-with-cleanup";
 import { workflowRunDisplayName } from "./workflow-run-name";
-import { composerDraftIntents, requestComposerFocus } from "./composer-draft-intents";
+import {
+  composerDraftIntents,
+  requestComposerFocus,
+  type ComposerChatKey,
+} from "./composer-draft-intents";
 import { newChatProjectPicker } from "./new-chat-project-picker";
 import { requestTerminalFocus } from "./terminal-focus";
 import { collectCodexSubagentThreadIds } from "../../shared/codex-subagent-metadata";
@@ -976,14 +980,7 @@ export function useWorkbenchSessionCommands({
 
   /** Appends Page content to one chat's draft and focuses it, whether or not it has started. */
   const addToChatComposer = useCallback(
-    (input: {
-      readonly sessionId: string;
-      readonly promptInput: CodexPromptInput;
-      readonly projectDraft?: Extract<
-        import("./composer-draft-intents").ComposerChatKey,
-        { kind: "project-draft" }
-      >;
-    }) => {
+    (input: { readonly composer: ComposerChatKey; readonly promptInput: CodexPromptInput }) => {
       // Page content arrives as its own paragraphs after any draft, with the caret on a new line
       // below it for the instruction that goes with it.
       const text = input.promptInput.text.trim();
@@ -996,11 +993,7 @@ export function useWorkbenchSessionCommands({
           documentItems: text ? [{ type: "text", text: `${text}\n\n` }] : [],
         },
       };
-      composerDraftIntents.set(
-        input.projectDraft ?? { kind: "session", sessionId: input.sessionId },
-        intent,
-        { reveal: true },
-      );
+      composerDraftIntents.set(input.composer, intent, { reveal: true });
     },
     [],
   );

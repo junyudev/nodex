@@ -159,11 +159,8 @@ export async function prepareAgentMessage(
   const text = await prepareAgentText(prompt, input, readPastedText, capabilities, appContext);
   const appRecord = agentAppContextRecord(appContext.parts);
   const records = appRecord ? [appRecord] : [];
-  if (input && hasThreadTextSelections(input)) {
-    const selections = ThreadTextSelectionContextSchema.parse({
-      responseTextAnnotations: input.responseTextAnnotations ?? [],
-      selectedTextAttachments: input.selectedTextAttachments ?? [],
-    });
+  const selections = ThreadTextSelectionContextSchema.parse(input ?? {});
+  if (hasThreadTextSelections(selections)) {
     records.push(
       contextRecord(THREAD_TEXT_SELECTION_CONTEXT_KIND, "Selected text", {
         ...selections,

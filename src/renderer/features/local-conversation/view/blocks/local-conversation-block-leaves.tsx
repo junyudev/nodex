@@ -1657,9 +1657,7 @@ export function ThreadAssistantBodyBlock({
           data-response-annotation-thread={block.entry.threadId}
         >
           {answerWithheld ? null : (
-            <ResponseAnnotationContext
-              value={block.entry.textSelections?.responseTextAnnotations ?? []}
-            >
+            <ResponseAnnotationContext value={block.entry.textSelections?.textAnnotations ?? []}>
               <ImportedMarkdownImagesProvider images={block.entry.importedImages}>
                 <MarkdownRenderer
                   content={markdownText}

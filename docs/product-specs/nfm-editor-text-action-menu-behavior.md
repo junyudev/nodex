@@ -1,7 +1,7 @@
 # Page Editor Text Action Menu Behavior
 
 Status: Active
-Last updated: 2026-10-31
+Last updated: 2026-12-27
 
 ## Purpose
 
@@ -43,11 +43,39 @@ the menu then overlaps the selection as needed to keep its actions visible.
 
 ## Layout
 
-From top to bottom the menu holds [Ask for change](nfm-editor-ask-for-change-behavior.md)
-and the chat actions, the block type picker, and
+From top to bottom the menu holds [Ask for change](nfm-editor-ask-for-change-behavior.md),
+[Annotate](#annotations) and the chat actions, the block type picker, and
 two rows of formatting controls ending in `More`, which opens the
 [Block side menu](nfm-block-side-menu-behavior.md) for the same selection,
 including `Move to`. The menu contains only working actions.
+
+## Annotations
+
+`Annotate` lets the person point at part of a Page and tell the Agent something about
+it, without writing in the Page. It is offered beside a chat, in any Page editor, and
+belongs to that chat's Composer.
+
+- Annotating marks the exact selection with a numbered blue highlight and opens an
+  optional comment beside it, the same one a
+  [selection in a reply](codex-thread-transcript-behavior.md) opens: `Enter` or
+  `Comment` saves it and focuses the Composer, `Shift+Enter` adds a line,
+  `⌘/Ctrl+Enter` saves and sends, and `Escape` discards a new annotation or an
+  unsaved edit.
+- A text selection keeps its exact characters. A Block selection, or a Block without
+  text such as an image, is annotated and tinted as whole Blocks.
+- Page and reply annotations share one numbered set and one Composer pill. Its preview
+  links each Page annotation to the Block it starts in. Editing one from the pill
+  opens its Page beside the chat first when it is not shown.
+- Pins appear wherever that Page is shown beside the same chat, and only there. They
+  are drafts of one message: they stay with the
+  [unsent draft](message-content-behavior.md#unsent-drafts) across restarts, never
+  change the Page, and are not visible to other people or other chats.
+- A highlight follows its text while anyone edits the Page. Deleting the text hides the
+  pin; undoing the deletion brings it back. The annotation itself stays in the pill
+  with the quote it last had until the person removes or sends it.
+- The Agent receives each quote as it last read in the Page, with the Page, a link to the
+  Block and the comment. Annotating saves the Page's pending edits, so the Agent finds the
+  quote where it looks. It can point at an annotation by number in its reply.
 
 ## Chat submission
 
@@ -89,14 +117,19 @@ turn` or `Steers its current turn`.
 
 ## Keyboard
 
+`Annotate` annotates the selection, or with a bare caret the Block holding it, for the
+chat beside the Page. It is the same command that annotates a
+[Browser page](workbench-shell.md#browser-annotations), `⌘/Ctrl+Shift+.` by default;
+inside a Page editor it always means the Page.
+
 `Send to chat` sends the selection, or with a bare caret the Prompt holding it, to the
 chat beside the Page. Without a chat beside the Page it opens the Block side menu
 on `Send to chat` with the picker shown. `Add to composer` adds the selection to the beside
 chat's composer.
 
-Both commands are editable in Settings → Keyboard shortcuts and match only events
-inside the Page editor root, ignoring IME composition. Their defaults are
-`⌘/Ctrl+Shift+Enter` and `⌘/Ctrl+Alt+Enter`, respectively. Menus and tooltips use
+The commands are editable in Settings → Keyboard shortcuts and match only events
+inside the Page editor root, ignoring IME composition. `Send to chat` and
+`Add to composer` default to `⌘/Ctrl+Shift+Enter` and `⌘/Ctrl+Alt+Enter`. Menus and tooltips use
 the command registry's current platform labels; unassigned commands show no hint.
 Prompt activation remains the fixed `Modify current block` shortcut,
 `⌘/Ctrl+Enter`, with a platform-formatted tooltip.

@@ -22,7 +22,7 @@ import { createLinkRouter, desktopLinkOpeningAdapter } from "@/lib/link-opening"
 import { LinkOpeningProvider } from "@/lib/web-link-navigation";
 import { createWorkbenchLinkPresenter, linkBrowserOwner } from "./workbench-link-opening";
 import { resolveRendererTransport } from "@/lib/renderer-transport";
-import { composerDraftIntents } from "@/lib/composer-draft-intents";
+import { composerDraftIntents, type ComposerChatKey } from "@/lib/composer-draft-intents";
 import { openWorkbenchSceneFile } from "@/lib/workbench-scene-file-opener";
 import { prepareWorkbenchSceneSurfaceClose } from "@/lib/workbench-scene-command-lifecycle";
 import type { FileReferenceRouterPort } from "@/lib/file-reference-router";
@@ -5623,21 +5623,19 @@ export function WorkbenchRuntime({
     if (!activeProjectScene || !activeProject || !projectSceneKey) return null;
     const activeProjectId = activeProject.id;
     /** The Project's Agent Dock chat is the beside chat whose draft Project tabs can add to. */
+    const projectDockComposerKey = (
+      dock: NonNullable<typeof activeProjectScene.agentDock>,
+      sessionId: string,
+    ): ComposerChatKey =>
+      dock.binding.kind === "new"
+        ? { kind: "project-draft", projectId: activeProjectId, draftId: dock.newDraftId }
+        : { kind: "session", sessionId };
     const projectDockAddToChatComposer =
       (dock: NonNullable<typeof activeProjectScene.agentDock>, sessionId: string) =>
       (promptInput: CodexPromptInput) =>
         sessionCommands.addToChatComposer({
-          sessionId,
+          composer: projectDockComposerKey(dock, sessionId),
           promptInput,
-          ...(dock.binding.kind === "new"
-            ? {
-                projectDraft: {
-                  kind: "project-draft",
-                  projectId: activeProjectId,
-                  draftId: dock.newDraftId,
-                },
-              }
-            : {}),
         });
     const previewEntry =
       listWorkbenchScenePreviewEntries(activeProjectScene, previewSurfacesByPanel).find(
@@ -5989,6 +5987,7 @@ export function WorkbenchRuntime({
                   canStartThreadInSession:
                     dock.binding.kind === "session" && dockTarget?.kind === "launch",
                   sessionTitle: dockSession.displayTitle,
+                  composerKey: projectDockComposerKey(dock, dockSession.id),
                   onAddToChatComposer: projectDockAddToChatComposer(dock, dockSession.id),
                 }
               : null

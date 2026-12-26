@@ -10,6 +10,7 @@ import { useNfmSideMenuOpenController } from "./nfm-side-menu";
 import { useNfmTextActionMenuRuntime } from "./nfm-text-action-menu-runtime";
 import { findNfmPromptBlockAtCaret } from "./nfm-prompt-block-model";
 import { useNfmPromptRuntime } from "./nfm-prompt-runtime";
+import { useNfmTextAnnotation } from "./nfm-text-annotation";
 
 interface ChatShortcutEditor {
   readonly domElement?: HTMLElement | null;
@@ -31,18 +32,20 @@ function resolveSelectedBlockIds(editor: ChatShortcutEditor): string[] {
 
 /**
  * Send targets the chat beside the Page, or opens its picker; a bare caret targets its
- * containing Prompt. Add to composer hands the selection to the beside chat's draft.
+ * containing Prompt. Add to composer hands the selection to the beside chat's draft, and
+ * Annotate comments on it there; a bare caret annotates the text of its Block.
  */
 export function NfmChatSendShortcutController() {
   const editor = useBlockNoteEditor() as unknown as ChatShortcutEditor;
   const runtime = useNfmTextActionMenuRuntime();
   const sideMenu = useNfmSideMenuOpenController();
   const prompts = useNfmPromptRuntime();
+  const annotation = useNfmTextAnnotation();
   const keymap = useResolvedCommandKeymapState();
-  const latestRef = useRef({ runtime, sideMenu, prompts, keymap });
+  const latestRef = useRef({ runtime, sideMenu, prompts, annotation, keymap });
   useLayoutEffect(() => {
-    latestRef.current = { runtime, sideMenu, prompts, keymap };
-  }, [prompts, runtime, sideMenu, keymap]);
+    latestRef.current = { runtime, sideMenu, prompts, annotation, keymap };
+  }, [prompts, runtime, sideMenu, annotation, keymap]);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -54,7 +57,15 @@ export function NfmChatSendShortcutController() {
         runtime: currentRuntime,
         sideMenu: currentSideMenu,
         prompts: currentPrompts,
+        annotation: currentAnnotation,
       } = latestRef.current;
+      if (shortcut === "annotate") {
+        if (!currentAnnotation) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) currentAnnotation.annotate();
+        return;
+      }
       const blockIds = resolveSelectedBlockIds(editor);
       if (blockIds.length === 0) {
         const promptBlockId =

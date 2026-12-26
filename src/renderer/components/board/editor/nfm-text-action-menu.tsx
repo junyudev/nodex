@@ -39,6 +39,7 @@ import {
   TextActionEquationIcon,
   TextActionItalicIcon,
   TextActionLinkIcon,
+  TextActionCommentIcon,
   TextActionStrikeIcon,
   TextActionUnderlineIcon,
   UpArrowIcon,
@@ -94,7 +95,9 @@ import {
 } from "./nfm-text-action-menu-model";
 import { useNfmTextActionMenuRuntime } from "./nfm-text-action-menu-runtime";
 import { NfmChatSendTooltip } from "./nfm-chat-send-tooltip";
+import { ANNOTATE_COMMAND_ID } from "../../../../shared/command-keybindings";
 import { useNfmAskForChange } from "./nfm-ask-for-change";
+import { useNfmTextAnnotation } from "./nfm-text-annotation";
 import {
   useNfmRetainedSelectionPresentation,
   type NfmRetainedSelectionPresentation,
@@ -204,6 +207,7 @@ export interface NfmTextActionMenuSurfaceProps {
   chat?: TextActionChat | null;
   /** Rewrites the selection in place, after the user reviews it. */
   onAskForChange?: () => void;
+  onAnnotate?: () => void;
   onSelectBlockType: (item: TextActionBlockTypeItem) => void;
   onToggleStyle: (style: TextActionBasicStyle) => void;
   onSetTextColor: (color: TextActionColorValue) => void;
@@ -1337,6 +1341,7 @@ export function NfmTextActionMenuSurface({
   linkControl,
   chat = null,
   onAskForChange,
+  onAnnotate,
   onSelectBlockType,
   onToggleStyle,
   onSetTextColor,
@@ -1348,6 +1353,7 @@ export function NfmTextActionMenuSurface({
   renderSendToThreadMenu,
 }: NfmTextActionMenuSurfaceProps) {
   const intl = useIntl();
+  const annotateShortcut = useCommandShortcutLabel(ANNOTATE_COMMAND_ID);
   const selectionPresentationOwnersRef = useRef(new Set<TextActionSelectionPresentationOwner>());
   const nodexActionCloseLeaseRef = useRef(0);
   const surfaceMountedRef = useRef(true);
@@ -1447,7 +1453,7 @@ export function NfmTextActionMenuSurface({
         onFocusCapture={handleToolbarFocusCapture}
         onBlurCapture={handleToolbarBlurCapture}
       >
-        {onAskForChange || chat ? (
+        {onAskForChange || onAnnotate || chat ? (
           <>
             {onAskForChange ? (
               <TextActionChatRow
@@ -1461,6 +1467,21 @@ export function NfmTextActionMenuSurface({
                   defaultMessage: "Rewrite the selection with AI, then review it",
                 })}
                 onActivate={onAskForChange}
+              />
+            ) : null}
+            {onAnnotate ? (
+              <TextActionChatRow
+                icon={<TextActionCommentIcon className="size-4 text-token-text-secondary" />}
+                label={intl.formatMessage({
+                  id: "editor.nfmTextActionMenu.annotate",
+                  defaultMessage: "Annotate",
+                })}
+                shortcut={annotateShortcut}
+                tooltip={intl.formatMessage({
+                  id: "editor.nfmTextActionMenu.annotateSelection",
+                  defaultMessage: "Comment on the selection for the chat beside this Page",
+                })}
+                onActivate={onAnnotate}
               />
             ) : null}
             {chat ? (
@@ -1591,6 +1612,7 @@ export function NfmTextActionMenu() {
   });
   const runtime = useNfmTextActionMenuRuntime();
   const askForChange = useNfmAskForChange();
+  const annotation = useNfmTextAnnotation();
   const sideMenuOpenController = useNfmSideMenuOpenController();
   const [selectionPresentationState, setSelectionPresentationState] = useState<{
     presentation: NfmRetainedSelectionPresentation;
@@ -1723,6 +1745,14 @@ export function NfmTextActionMenu() {
           ? () => {
               formattingToolbar.store.setState(false);
               askForChange.open();
+            }
+          : undefined
+      }
+      onAnnotate={
+        annotation
+          ? () => {
+              formattingToolbar.store.setState(false);
+              annotation.annotate();
             }
           : undefined
       }

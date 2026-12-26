@@ -44,10 +44,11 @@ Production row order for a normal editable block is:
 1. `Turn into`
 2. `Color`
 3. `Duplicate`
-4. `Send to chat`, when the Page can reach a chat
-5. `Add to composer`, when the Page is shown beside a chat
-6. `Move to`
-7. `Delete`
+4. `Annotate`, when the Page is shown beside a chat
+5. `Send to chat`, when the Page can reach a chat
+6. `Add to composer`, when the Page is shown beside a chat
+7. `Move to`
+8. `Delete`
 
 The chat actions belong to the same action group as `Duplicate`, `Move to`, and
 `Delete`; they do not create a separate section.
@@ -58,6 +59,9 @@ Only an action whose key works shows one. `⌘/Ctrl+D` duplicates in the menu an
 copies the selected Blocks or the one holding the caret. `Delete` deletes from the menu while its
 search is empty; with a typed search it edits that text.
 
+`Annotate` closes the menu and opens an [annotation](nfm-editor-text-action-menu-behavior.md#annotations)
+on the selected Blocks as a whole.
+
 `Send to chat` follows the [text selection menu](nfm-editor-text-action-menu-behavior.md#chat-submission).
 Beside a chat, activating the row sends the retained top-level Block roots,
 including their descendants, to that chat; the row shows the current `Send to chat` binding, and its submenu
@@ -66,7 +70,7 @@ Page, the row opens the picker. New and existing chat targets establish the sour
 Page relationship before submission. `Add to composer` appends the same
 content to the beside chat's draft. Image capture follows
 [Page Prompt Image Inputs](nfm-page-prompt-image-inputs.md).
-Both rows show their editable command's current platform shortcut, omitting the
+These rows show their editable command's current platform shortcut, omitting the
 hint when unassigned.
 
 Table header row/column actions appear only for one selected `table` root when table headers are supported.

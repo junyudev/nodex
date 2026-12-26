@@ -1667,7 +1667,7 @@ describe("Agent Runtime keyed transcript reads", () => {
     expect(await owner.readQueuedInput("queue:6")).toEqual({
       text: words(6),
       images: [{ source: "/pictures/Queue.png", caption: "Queue.png" }],
-      responseTextAnnotations: [],
+      textAnnotations: [],
       selectedTextAttachments: [selection],
     });
     expect(attachment).toHaveBeenCalledExactlyOnceWith({

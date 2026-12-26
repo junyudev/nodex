@@ -2217,7 +2217,10 @@ export function useAgentRuntimeConversationAdapter(input: {
         targetProjectId: request.projectId,
         phase: "startingThread",
       });
-      claimFirstMessageDraft(sessionId, firstMessageChatTitle(request.prompt));
+      claimFirstMessageDraft(
+        sessionId,
+        firstMessageChatTitle(request.prompt, request.promptInput?.textAnnotations),
+      );
       const launched = await runWithCleanup(
         async () => {
           const launchSelection = pendingSelection ? await pendingSelection : selection;
@@ -2252,7 +2255,7 @@ export function useAgentRuntimeConversationAdapter(input: {
             launchId: submission.launchId,
             acceptedAt: Math.floor(submission.acceptedAt),
             presentationTicket,
-            title: firstMessageChatTitle(request.prompt),
+            title: firstMessageChatTitle(request.prompt, request.promptInput?.textAnnotations),
             modelSelection,
             interactionMode:
               resolved.provider.showInteractionModeToggle === false ? "default" : draftMode,

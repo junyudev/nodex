@@ -3066,7 +3066,7 @@ export interface CodexPromptInput {
   skills?: CodexPromptSkillInput[];
   commentAttachments?: CodexReviewDiffCommentAttachment[];
   browserAnnotationAttachments?: import("./browser-annotation").BrowserAnnotationAttachment[];
-  responseTextAnnotations?: import("./thread-text-selection").ResponseTextAnnotation[];
+  textAnnotations?: import("./thread-text-selection").TextAnnotation[];
   selectedTextAttachments?: import("./thread-text-selection").ThreadTextSelection[];
   agentConfigs?: CodexPromptAgentConfigInput[];
 }

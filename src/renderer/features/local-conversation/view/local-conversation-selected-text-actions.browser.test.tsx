@@ -15,9 +15,11 @@ vi.mock("./composer/use-composer-dictation", () => ({
   useComposerDictation: () => ({ isDictating: false, isStarting: false, isTranscribing: false }),
 }));
 
+const chat = { kind: "session", sessionId: "session" } as const;
+
 function Surface({ onSide }: { onSide: (input: unknown) => Promise<void> }) {
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
-  const controller = useThreadTextSelectionDraft("local", "thread");
+  const controller = useThreadTextSelectionDraft(chat);
   return (
     <>
       <div
@@ -36,7 +38,7 @@ function Surface({ onSide }: { onSide: (input: unknown) => Promise<void> }) {
         <div style={{ height: 300 }} />
         <LocalConversationSelectedTextActions
           enabled
-          hostId="local"
+          chat={chat}
           threadId="thread"
           scrollElement={root}
           onOpenSideChat={onSide}

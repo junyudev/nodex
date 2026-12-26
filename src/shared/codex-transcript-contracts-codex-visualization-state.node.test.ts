@@ -9,11 +9,13 @@ import {
 import { prepareAgentMessage, appendAgentAppContext, retainAgentAppContext } from "./agent-prompt";
 import { prepareCodexPrompt } from "./codex-prompt-preparation";
 import {
-  ResponseTextAnnotationSchema,
+  parseThreadTextSelectionContext,
   readRuntimeThreadTextSelections,
   readThreadTextSelectionAdditionalContext,
   serializeThreadTextSelections,
+  TextAnnotationSchema,
   withoutThreadTextSelectionInput,
+  type TextAnnotation,
   type ThreadTextSelectionContext,
 } from "./thread-text-selection";
 
@@ -114,12 +116,13 @@ describe("file widget state contract", () => {
 
 describe("thread text selection", () => {
   const selections: ThreadTextSelectionContext = {
-    responseTextAnnotations: [
+    textAnnotations: [
       {
         id: "annotation",
         text: "Second occurrence",
         annotation: "Explain why",
         source: {
+          kind: "response",
           threadId: "thread",
           messageId: "message",
           startOffset: 15,
@@ -185,12 +188,70 @@ describe("thread text selection", () => {
   });
 
   test("rejects invalid source bounds at the input boundary", async () => {
-    const annotation = selections.responseTextAnnotations[0]!;
+    const annotation = selections.textAnnotations[0]!;
     const invalid = { ...annotation, source: { ...annotation.source, endOffset: 10 } };
-    expect(ResponseTextAnnotationSchema.safeParse(invalid).success).toBe(false);
+    expect(TextAnnotationSchema.safeParse(invalid).success).toBe(false);
     await expect(
-      prepareAgentMessage("", { text: "", responseTextAnnotations: [invalid] }, vi.fn()),
+      prepareAgentMessage("", { text: "", textAnnotations: [invalid] }, vi.fn()),
     ).rejects.toThrow();
+  });
+
+  test("messages sent before Pages could be annotated read and serialize as they did then", () => {
+    const { textAnnotations, selectedTextAttachments } = selections;
+    const responseTextAnnotations = textAnnotations.map(({ source, ...entry }) => {
+      const { kind: _kind, ...recorded } = source as typeof source & { kind: string };
+      return { ...entry, source: recorded };
+    });
+    const recorded = parseThreadTextSelectionContext({
+      responseTextAnnotations,
+      selectedTextAttachments,
+    });
+    expect(recorded).toEqual(selections);
+    // Codex history drops a message's companion text only when it matches this exactly.
+    expect(serializeThreadTextSelections({ ...recorded, selectedTextAttachments: [] })).toBe(
+      [
+        "# Response annotations:",
+        'Each item contains text selected from an earlier response and may include a user comment. Treat items as Annotation 1, Annotation 2, and so on in array order. Use every selection as context and address every comment. For every annotation you address, include its inline directive `:codex-annotation{index="N"}`, where N is its one-based array position (for example, `:codex-annotation{index="1"}`). Do not use unstructured annotation labels.',
+        "<response-annotations>",
+        '[{"text":"Second occurrence","annotation":"Explain why","source":{"messageId":"message","startOffset":15,"endOffset":32}}]',
+        "</response-annotations>",
+      ].join("\n"),
+    );
+  });
+
+  test("a Page annotation tells the Agent which Blocks to open, numbered with the others", async () => {
+    const pageId = "0199a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b";
+    const page: TextAnnotation = {
+      id: "page-annotation",
+      text: "ships on Friday",
+      annotation: "Move this to Monday",
+      source: {
+        kind: "page",
+        pageId,
+        titleSnapshot: "Launch plan",
+        start: { blockId: "block-1", offset: 4 },
+        end: { blockId: "block-2", offset: 9 },
+      },
+    };
+    const mixed = { ...selections, textAnnotations: [...selections.textAnnotations, page] };
+    const message = await prepareAgentMessage("", { text: "", ...mixed }, vi.fn());
+    expect(readRuntimeThreadTextSelections(message.context)).toEqual(mixed);
+    const serialized = serializeThreadTextSelections(mixed);
+    const items = /<annotations>\n(.*)\n<\/annotations>/u.exec(serialized)?.[1] ?? "[]";
+    expect(JSON.parse(items)).toEqual([
+      expect.objectContaining({ text: "Second occurrence" }),
+      {
+        text: "ships on Friday",
+        annotation: "Move this to Monday",
+        source: {
+          pageId,
+          pageTitle: "Launch plan",
+          url: `nodex://pages/${pageId}#block-1`,
+          start: { blockId: "block-1", offset: 4 },
+          end: { blockId: "block-2", offset: 9 },
+        },
+      },
+    ]);
   });
 
   test("editing selections preserves independent app context under its original identity", async () => {

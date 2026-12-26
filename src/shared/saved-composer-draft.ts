@@ -5,9 +5,10 @@ import {
 } from "./composer-image-reference";
 import {
   EMPTY_THREAD_TEXT_SELECTION_CONTEXT,
-  ResponseTextAnnotationSchema,
+  TextAnnotationSchema,
   ThreadTextSelectionSchema,
   hasThreadTextSelections,
+  readTextAnnotationEntries,
   type ThreadTextSelectionContext,
 } from "./thread-text-selection";
 import type { CodexLiveFileAttachment, CodexReviewDiffCommentAttachment } from "./types";
@@ -137,10 +138,7 @@ export function decodeComposerReviewComments(value: unknown): CodexReviewDiffCom
 export function decodeSavedComposerTextSelections(value: unknown): ThreadTextSelectionContext {
   if (!isRecord(value)) return EMPTY_THREAD_TEXT_SELECTION_CONTEXT;
   return {
-    responseTextAnnotations: parseEntries(
-      value.responseTextAnnotations,
-      ResponseTextAnnotationSchema,
-    ),
+    textAnnotations: parseEntries(readTextAnnotationEntries(value), TextAnnotationSchema),
     selectedTextAttachments: parseEntries(value.selectedTextAttachments, ThreadTextSelectionSchema),
   };
 }

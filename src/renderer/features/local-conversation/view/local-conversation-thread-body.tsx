@@ -150,8 +150,8 @@ function LocalConversationThreadBodyLayout({
                     presentation={presentation}
                     body={model.body}
                     projectId={model.projectId}
-                    hostId={model.hostId}
                     threadId={model.threadId}
+                    composerChatKey={model.composerChatKey}
                     isSideChat={model.isSideChat}
                     cwd={model.cwd}
                     turns={model.turns}

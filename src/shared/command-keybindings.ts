@@ -7,6 +7,8 @@ export const PREVIOUS_PANEL_TAB_COMMAND_ID = "previousPanelTab";
 export const NEXT_PANEL_TAB_COMMAND_ID = "nextPanelTab";
 export const PAGE_EDITOR_SEND_TO_CHAT_COMMAND_ID = "pageEditorSendToChat";
 export const PAGE_EDITOR_ADD_TO_COMPOSER_COMMAND_ID = "pageEditorAddToComposer";
+/** One command for every surface that can be annotated; the one holding the keyboard answers. */
+export const ANNOTATE_COMMAND_ID = "toggleBrowserAnnotation";
 
 export type CommandShortcutScope = "app" | "electron" | "os-global" | "webview";
 
@@ -745,9 +747,9 @@ export const CODEX_COMMAND_REGISTRY = [
     ["Ctrl+M"],
   ),
   command(
-    "toggleBrowserAnnotation",
-    "Annotate page",
-    "Toggle annotation mode in the active Browser tab",
+    ANNOTATE_COMMAND_ID,
+    "Annotate",
+    "Comment on the selection in a Page, or toggle annotation mode in the active Browser tab",
     81,
     "app",
     { ...TERMINAL_SHORTCUT, runInsideLocalSurface: true },
@@ -1522,7 +1524,7 @@ const COMMAND_TITLE_MESSAGES = defineMessages({
   },
   toggleBrowserAnnotation: {
     id: "command.toggleBrowserAnnotation.title",
-    defaultMessage: "Annotate page",
+    defaultMessage: "Annotate",
   },
   focusBrowserAddressBar: {
     id: "command.focusBrowserAddressBar.title",
@@ -1851,7 +1853,8 @@ const COMMAND_DESCRIPTION_MESSAGES = defineMessages({
   },
   toggleBrowserAnnotation: {
     id: "command.toggleBrowserAnnotation.description",
-    defaultMessage: "Toggle annotation mode in the active Browser tab",
+    defaultMessage:
+      "Comment on the selection in a Page, or toggle annotation mode in the active Browser tab",
   },
   focusBrowserAddressBar: {
     id: "command.focusBrowserAddressBar.description",

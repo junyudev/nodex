@@ -1,3 +1,4 @@
+import type { ComposerChatKey } from "@/lib/composer-draft-intents";
 import { useIntl } from "@/lib/i18n";
 import {
   DbViewSessionTab,
@@ -142,7 +143,7 @@ export function WorkbenchTabProjectionPanel({
   onSendPageToChat?: (input: SendPageToChatInput) => Promise<void> | void;
   /** Appends Page content to a chat's draft; the chat shown beside the Page receives it. */
   onAddToChatComposer: (input: {
-    readonly sessionId: string;
+    readonly composer: ComposerChatKey;
     readonly promptInput: CodexPromptInput;
   }) => void;
   onOpenCanvasStage: OpenCanvasStageHandler;
@@ -211,6 +212,7 @@ export function WorkbenchTabProjectionPanel({
     activeSession.projectId,
     activeSession.thread ? projectSessionThreadLinkToSummary(activeSession.thread) : null,
   );
+  const composerKey: ComposerChatKey = { kind: "session", sessionId: activeSession.id };
   const besideChat: WorkbenchBesideChat | null =
     besideTarget.kind === "none"
       ? null
@@ -220,8 +222,9 @@ export function WorkbenchTabProjectionPanel({
           sessionThread: besideTarget.kind === "thread" ? besideTarget.thread : null,
           canStartThreadInSession: besideTarget.kind === "launch",
           sessionTitle,
+          composerKey,
           onAddToChatComposer: (promptInput) =>
-            onAddToChatComposer({ sessionId: activeSession.id, promptInput }),
+            onAddToChatComposer({ composer: composerKey, promptInput }),
         };
   const presentContentHere = (
     target: LibraryRouteTarget,

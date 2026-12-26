@@ -428,7 +428,7 @@ test("a restarted Composer keeps a pasted image and an open annotation, and prev
   type Selection = ReturnType<typeof useThreadTextSelectionDraft>;
   let selection: Selection | null = null;
   function TranscriptProbe() {
-    const controller = useThreadTextSelectionDraft("local", "thread_1");
+    const controller = useThreadTextSelectionDraft({ kind: "session", sessionId: "session_1" });
     useLayoutEffect(() => {
       selection = controller;
     }, [controller]);
@@ -446,6 +446,7 @@ test("a restarted Composer keeps a pasted image and an open annotation, and prev
         <LocalConversationComposerShell
           model={buildModel({
             composerIntent: intent,
+            composerChatKey: { kind: "session", sessionId: "session_1" },
             ...(requestActive ? { composerShell: requestShell } : {}),
           })}
           actions={buildActions()}
@@ -476,6 +477,7 @@ test("a restarted Composer keeps a pasted image and an open annotation, and prev
     id: "selection",
     text: "The selected reply",
     source: {
+      kind: "response" as const,
       threadId: "thread_1",
       messageId: "assistant_1",
       startOffset: 0,
@@ -503,7 +505,7 @@ test("a restarted Composer keeps a pasted image and an open annotation, and prev
     currentSelection().updateAnnotation(annotation.id, "   Which toolbar?   ");
   });
   await waitFor(() =>
-    expect(persistedThreadDraft()?.textSelections.responseTextAnnotations[0]?.annotation).toBe(
+    expect(persistedThreadDraft()?.textSelections.textAnnotations[0]?.annotation).toBe(
       "Which toolbar?",
     ),
   );
@@ -522,7 +524,7 @@ test("a restarted Composer keeps a pasted image and an open annotation, and prev
       activeAnnotationId: null,
       annotationMode: "create",
       annotationDraft: "",
-      responseTextAnnotations: [{ ...annotation, annotation: "Which toolbar?" }],
+      textAnnotations: [{ ...annotation, annotation: "Which toolbar?" }],
       selectedTextAttachments: [],
     });
     await act(async () => {
@@ -558,6 +560,7 @@ test("an open Composer does not replace another window's edit when it changes a 
     text: "Selected response",
     annotation: "Original comment",
     source: {
+      kind: "response" as const,
       threadId: "thread_1",
       messageId: "assistant_1",
       startOffset: 0,
@@ -569,7 +572,7 @@ test("an open Composer does not replace another window's edit when it changes a 
     composerIntent: {
       prompt: "",
       focusNonce: 451,
-      promptInput: { text: "", fileAttachments: [file], responseTextAnnotations: [annotation] },
+      promptInput: { text: "", fileAttachments: [file], textAnnotations: [annotation] },
     },
   });
   const removeFile = within(first.container).getByRole("button", { name: /^notes\.md/ });
@@ -578,16 +581,16 @@ test("an open Composer does not replace another window's edit when it changes a 
     composerIntent: {
       prompt: "",
       focusNonce: 452,
-      promptInput: { text: "", fileAttachments: [file], responseTextAnnotations: [changed] },
+      promptInput: { text: "", fileAttachments: [file], textAnnotations: [changed] },
     },
   });
   try {
-    expect(persistedThreadDraft()?.textSelections.responseTextAnnotations).toEqual([changed]);
+    expect(persistedThreadDraft()?.textSelections.textAnnotations).toEqual([changed]);
     await act(async () => {
       fireEvent.click(removeFile);
     });
     expect(persistedThreadDraft()?.files).toEqual([]);
-    expect(persistedThreadDraft()?.textSelections.responseTextAnnotations).toEqual([changed]);
+    expect(persistedThreadDraft()?.textSelections.textAnnotations).toEqual([changed]);
   } finally {
     second.unmount();
     first.unmount();
@@ -2540,6 +2543,7 @@ test("selected text can send without prose and remains intact after a rejected s
     text: "Selected response",
     annotation: "Explain this",
     source: {
+      kind: "response" as const,
       threadId: "thread_1",
       messageId: "assistant_1",
       startOffset: 0,
@@ -2556,26 +2560,26 @@ test("selected text can send without prose and remains intact after a rejected s
       composerIntent: {
         prompt: "",
         focusNonce: 990,
-        promptInput: { text: "", responseTextAnnotations: [annotation] },
+        promptInput: { text: "", textAnnotations: [annotation] },
       },
     },
     { onSendPrompt: send },
   );
   await view.findByRole("button", { name: "1 annotation" });
   await waitFor(() =>
-    expect(persistedThreadDraft()?.textSelections.responseTextAnnotations).toEqual([annotation]),
+    expect(persistedThreadDraft()?.textSelections.textAnnotations).toEqual([annotation]),
   );
   await submitCurrentComposerDraft(view);
   await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
-  expect(send.mock.calls[0]?.[1]?.promptInput?.responseTextAnnotations).toEqual([annotation]);
+  expect(send.mock.calls[0]?.[1]?.promptInput?.textAnnotations).toEqual([annotation]);
   expect(readComposerText(view)).toBe("");
   await view.findByRole("button", { name: "1 annotation" });
   await waitFor(() =>
-    expect(persistedThreadDraft()?.textSelections.responseTextAnnotations).toEqual([annotation]),
+    expect(persistedThreadDraft()?.textSelections.textAnnotations).toEqual([annotation]),
   );
   await submitCurrentComposerDraft(view);
   await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
-  expect(send.mock.calls[1]?.[1]?.promptInput?.responseTextAnnotations).toEqual([annotation]);
+  expect(send.mock.calls[1]?.[1]?.promptInput?.textAnnotations).toEqual([annotation]);
   await waitFor(() => expect(view.queryByRole("button", { name: "1 annotation" })).toBeNull());
   await waitFor(() => expect(persistedThreadDraft()).toBeUndefined());
 });

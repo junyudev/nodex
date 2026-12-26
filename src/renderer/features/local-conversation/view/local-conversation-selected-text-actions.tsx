@@ -17,8 +17,11 @@ import {
   createResponseTextAnnotation,
   readVisibleSelectionRect,
   resolveCommonSelectedTextTarget,
+  resolveResponseAnnotationRange,
 } from "./thread-text-selection-dom";
-import { ResponseTextAnnotationLayer } from "./response-text-annotation-layer";
+import { TextAnnotationLayer, type TextAnnotationSurface } from "./text-annotation-layer";
+import { isResponseTextAnnotation } from "../../../../shared/thread-text-selection";
+import type { ComposerChatKey } from "@/lib/composer-draft-intents";
 
 interface SelectedTextState {
   text: string;
@@ -26,6 +29,12 @@ interface SelectedTextState {
   range: Range;
   rect: DOMRect;
 }
+
+const TRANSCRIPT_ANNOTATIONS: TextAnnotationSurface = {
+  owns: isResponseTextAnnotation,
+  locate: (root, annotation) =>
+    isResponseTextAnnotation(annotation) ? resolveResponseAnnotationRange(root, annotation) : null,
+};
 
 function readSelection(root: HTMLElement): SelectedTextState | null {
   const selection = document.getSelection();
@@ -118,20 +127,20 @@ export function LocalConversationSelectedTextActions(
 
 function LocalConversationSelectedTextActionsInstance({
   enabled,
-  hostId,
-  threadId,
+  chat,
   scrollElement,
   onOpenSideChat,
 }: {
   enabled: boolean;
-  hostId?: string | null;
+  /** The composer whose draft takes the annotations. */
+  chat: ComposerChatKey | null | undefined;
   threadId: string | null;
   scrollElement: HTMLElement | null;
   onOpenSideChat?: ThreadStageActions["onOpenSideChat"];
 }) {
   const [selection, setSelection] = useState<SelectedTextState | null>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
-  const selections = useThreadTextSelectionDraft(hostId, threadId);
+  const selections = useThreadTextSelectionDraft(chat);
 
   useEffect(() => {
     if (!enabled || !scrollElement) return;
@@ -220,7 +229,11 @@ function LocalConversationSelectedTextActionsInstance({
           )
         : null}
       {enabled && scrollElement ? (
-        <ResponseTextAnnotationLayer root={scrollElement} controller={selections} />
+        <TextAnnotationLayer
+          root={scrollElement}
+          controller={selections}
+          surface={TRANSCRIPT_ANNOTATIONS}
+        />
       ) : null}
     </>
   );

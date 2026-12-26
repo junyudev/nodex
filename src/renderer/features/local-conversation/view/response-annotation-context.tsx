@@ -1,9 +1,10 @@
 import { useIntl } from "@/lib/i18n";
 import { createContext, useContext } from "react";
 import { NodexPopover, NodexPopoverTrigger, NodexPopoverContent } from "@/components/ui/popover";
-import type { ResponseTextAnnotation } from "../../../../shared/thread-text-selection";
+import { PageAnnotationReference } from "./page-annotation-reference";
+import type { TextAnnotation } from "../../../../shared/thread-text-selection";
 
-export const ResponseAnnotationContext = createContext<readonly ResponseTextAnnotation[]>([]);
+export const ResponseAnnotationContext = createContext<readonly TextAnnotation[]>([]);
 
 /** An inline answer reference resolves only against the annotations sent with this Turn. */
 export function ResponseAnnotationReference({ index }: { readonly index: number }) {
@@ -29,6 +30,11 @@ export function ResponseAnnotationReference({ index }: { readonly index: number 
         </button>
       </NodexPopoverTrigger>
       <NodexPopoverContent side="top" className="w-80 p-3 text-sm">
+        {annotation.source.kind === "page" ? (
+          <p className="mb-1 text-xs font-medium text-tertiary">
+            <PageAnnotationReference source={annotation.source} />
+          </p>
+        ) : null}
         <p className="max-h-52 overflow-auto whitespace-pre-wrap">{annotation.text}</p>
         {annotation.annotation ? (
           <p className="mt-2 border-t border-default pt-2 whitespace-pre-wrap">

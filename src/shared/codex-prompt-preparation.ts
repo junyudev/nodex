@@ -258,10 +258,7 @@ export async function prepareCodexPrompt(
     browserAnnotationAttachments,
     appshots,
   });
-  const selections = ThreadTextSelectionContextSchema.parse({
-    responseTextAnnotations: promptInput?.responseTextAnnotations ?? [],
-    selectedTextAttachments: promptInput?.selectedTextAttachments ?? [],
-  });
+  const selections = ThreadTextSelectionContextSchema.parse(promptInput ?? {});
   const selectionItems = hasThreadTextSelections(selections)
     ? [createCodexTextUserInput(serializeThreadTextSelections(selections))]
     : [];

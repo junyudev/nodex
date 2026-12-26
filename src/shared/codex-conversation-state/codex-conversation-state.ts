@@ -68,6 +68,7 @@ import { isCodexProtocolThreadItem } from "../codex-protocol-thread-item";
 import type { CodexQueuedFollowUp } from "../codex-queued-follow-up-state";
 import { normalizeCodexServiceTier } from "../codex-service-tier";
 import { codexImageInputSource } from "../codex-image-input";
+import { skipLeadingTextAnnotations } from "../thread-text-selection";
 import type {
   CodexDynamicToolOutputContent,
   CodexFileChangeLineCounts,
@@ -2089,9 +2090,6 @@ export function createCodexCanonicalConversationState(
   };
 }
 
-const CODEX_RESPONSE_ANNOTATIONS_HEADING = "# Response annotations:";
-const CODEX_RESPONSE_ANNOTATIONS_OPEN = "<response-annotations>";
-const CODEX_RESPONSE_ANNOTATIONS_CLOSE = "</response-annotations>";
 const CODEX_FILES_MENTIONED_HEADING = "# Files mentioned by the user:";
 const CODEX_USER_REQUEST_HEADING = "## My request for Codex:";
 
@@ -2109,21 +2107,7 @@ function isAbsoluteCodexHydratedAttachmentPath(value: string): boolean {
 }
 
 function extractCodexHydratedContext(text: string): string | null {
-  const annotationsPrefix = `\n${CODEX_RESPONSE_ANNOTATIONS_HEADING}\n`;
-  let contextStart = 0;
-
-  if (text.startsWith(annotationsPrefix)) {
-    const annotationsOpen = `\n${CODEX_RESPONSE_ANNOTATIONS_OPEN}\n`;
-    const openIndex = text.indexOf(annotationsOpen, annotationsPrefix.length);
-    if (openIndex !== -1) {
-      const annotationsClose = `\n${CODEX_RESPONSE_ANNOTATIONS_CLOSE}\n`;
-      const closeIndex = text.indexOf(annotationsClose, openIndex + annotationsOpen.length);
-      if (closeIndex !== -1) {
-        contextStart = closeIndex + annotationsClose.length;
-      }
-    }
-  }
-
+  const contextStart = skipLeadingTextAnnotations(text);
   const requestIndex = text.indexOf(CODEX_USER_REQUEST_HEADING, contextStart);
   return requestIndex === -1 ? null : text.slice(contextStart, requestIndex);
 }

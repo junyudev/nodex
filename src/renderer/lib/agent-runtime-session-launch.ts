@@ -45,7 +45,8 @@ export async function launchAgentRuntimeSession(
   },
   transport: AgentRuntimeRendererTransport = agentRuntimeRuntime,
 ): Promise<AgentRuntimeLaunchResult> {
-  const title = input.title?.trim() || firstMessageChatTitle(input.prompt);
+  const title =
+    input.title?.trim() || firstMessageChatTitle(input.prompt, input.promptInput?.textAnnotations);
   claimFirstMessageDraft(input.sessionId, title);
   const providers = await transport.catalog();
   const { provider, model, selection } = requireAgentRuntimeModelSelection(

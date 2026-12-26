@@ -12,6 +12,7 @@ export type NfmSideMenuActionKey =
   | "turn-into"
   | "color"
   | "duplicate"
+  | "annotate"
   | "send-to-thread"
   | "add-to-composer"
   | "move-to"
@@ -67,9 +68,11 @@ export interface NfmSideMenuModelInput {
   /** The Page is shown beside a chat, so Send needs no picker. */
   hasContextualSendTarget?: boolean;
   canAddToComposer?: boolean;
+  canAnnotate?: boolean;
   duplicateShortcut?: string;
   sendToChatShortcut?: string;
   addToComposerShortcut?: string;
+  annotateShortcut?: string;
   isTableBlock: boolean;
   canUseTableHeaders: boolean;
   hasPinnedTableColumns?: boolean;
@@ -115,6 +118,13 @@ const REFERENCE_ACTIONS: readonly (Omit<NfmSideMenuAction, "section" | "enabled"
     kind: "action",
     visualGroup: "block-move",
     keywords: ["copy"],
+  },
+  {
+    key: "annotate",
+    label: { id: "editor.nfmSideMenuModel.annotate", defaultMessage: "Annotate" },
+    kind: "action",
+    visualGroup: "block-move",
+    keywords: ["comment", "note", "feedback", "chat", "agent"],
   },
   {
     key: "send-to-thread",
@@ -243,6 +253,7 @@ function enabledForReferenceAction(
   if (action.key === "duplicate") return true;
   if (action.key === "send-to-thread") return Boolean(input.canSendToThread);
   if (action.key === "add-to-composer") return Boolean(input.canAddToComposer);
+  if (action.key === "annotate") return Boolean(input.canAnnotate);
   if (action.key === "move-to") return input.canSendBlocks;
   if (action.key === "delete") return true;
 
@@ -369,6 +380,7 @@ export function buildNfmSideMenuSections(
       return [];
     if (action.key === "add-to-composer" && (!input.currentBlockId || !input.canAddToComposer))
       return [];
+    if (action.key === "annotate" && (!input.currentBlockId || !input.canAnnotate)) return [];
 
     const contextualSend = action.key === "send-to-thread" && input.hasContextualSendTarget;
     return [
@@ -380,6 +392,7 @@ export function buildNfmSideMenuSections(
         ...(action.key === "duplicate" ? { shortcut: input.duplicateShortcut } : {}),
         ...(action.key === "send-to-thread" ? { shortcut: input.sendToChatShortcut } : {}),
         ...(action.key === "add-to-composer" ? { shortcut: input.addToComposerShortcut } : {}),
+        ...(action.key === "annotate" ? { shortcut: input.annotateShortcut } : {}),
         ...(contextualSend ? { submenuIsSecondary: true } : {}),
       },
     ];

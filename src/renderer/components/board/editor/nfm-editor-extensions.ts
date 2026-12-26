@@ -31,6 +31,7 @@ import { nfmClipboardPastePendingExtension } from "./nfm-clipboard-paste-pending
 import { pasteNfmBlocks } from "./nfm-paste-blocks";
 import { nfmPasteTargetExtension } from "./nfm-paste-target";
 import { mentionChipKeyboardNavigationExtension } from "./mention-chip-keyboard-navigation";
+import { nfmTextAnnotationRangesExtension } from "./nfm-text-annotation-ranges";
 import { nfmTableLayoutExtension } from "./nfm-table-layout-extension";
 import { nfmTaskShorthandPreviewExtension } from "./nfm-task-shorthand-preview-extension";
 import {
@@ -599,6 +600,7 @@ export function createNfmEditorExtensions(options: NfmEditorExtensionOptions = {
           canvasCreatePendingExtension(),
           nfmClipboardPastePendingExtension(),
           nfmPasteTargetExtension(),
+          nfmTextAnnotationRangesExtension(),
         ]),
     nfmTaskShorthandPreviewExtension(),
     ...(options.file ? [] : [NfmStructuredClipboardExtension(options)]),

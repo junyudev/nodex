@@ -6,6 +6,7 @@ import type { UserInput } from "@nodex/codex-app-server-protocol/v2";
 import { buildCodexSteeringCompareKey } from "./codex-conversation-state/codex-steering-compare";
 import { projectCodexMarkdownLabel, projectCodexMarkdownToPlainText } from "./codex-markdown-text";
 import { parseCodexDelegationText } from "./codex-delegation";
+import { skipLeadingTextAnnotations } from "./thread-text-selection";
 import { decodeXmlCharacterReferences } from "./xml-character-references";
 export { projectCodexMarkdownLabel, projectCodexMarkdownToPlainText } from "./codex-markdown-text";
 
@@ -141,17 +142,7 @@ function projectCodexForkTitleUserMessage(rawText: string, hasImages: boolean): 
 }
 
 function readCodexPromptContext(rawText: string): string {
-  const responseHeading = "\n# Response annotations:\n";
-  let contextStart = 0;
-  if (rawText.startsWith(responseHeading)) {
-    const annotationsOpen = "\n<response-annotations>\n";
-    const openIndex = rawText.indexOf(annotationsOpen, responseHeading.length);
-    if (openIndex >= 0) {
-      const annotationsClose = "\n</response-annotations>\n";
-      const closeIndex = rawText.indexOf(annotationsClose, openIndex + annotationsOpen.length);
-      if (closeIndex >= 0) contextStart = closeIndex + annotationsClose.length;
-    }
-  }
+  const contextStart = skipLeadingTextAnnotations(rawText);
   const requestMarkerIndex = rawText.slice(contextStart).search(CODEX_REQUEST_MARKER_PATTERN);
   return requestMarkerIndex === -1
     ? rawText

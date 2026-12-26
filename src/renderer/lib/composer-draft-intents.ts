@@ -79,7 +79,8 @@ export type ComposerChatKey =
   | { readonly kind: "remote-thread"; readonly hostId: string; readonly threadId: string };
 
 type Listener = () => void;
-const keyOf = (chat: ComposerChatKey): string => {
+/** One string per composer, for owners that keep their own state about the same chat. */
+export const composerChatKeyId = (chat: ComposerChatKey): string => {
   if (chat.kind === "session") return JSON.stringify([chat.kind, chat.sessionId]);
   if (chat.kind === "session-thread")
     return JSON.stringify([chat.kind, chat.sessionId, chat.threadId]);
@@ -116,14 +117,14 @@ function createComposerDraftIntents() {
     notify(target);
   };
   const acknowledge = (chat: ComposerChatKey, intent: CodexComposerIntent): void => {
-    const key = resolve(keyOf(chat));
+    const key = resolve(composerChatKeyId(chat));
     if (pending.get(key)?.intent !== intent) return;
     pending.delete(key);
     notify(key);
   };
   return {
     registerEditor(chat: ComposerChatKey, element: HTMLElement, focusAtEnd: () => void) {
-      const editor = { key: keyOf(chat), focusAtEnd };
+      const editor = { key: composerChatKeyId(chat), focusAtEnd };
       editors.set(element, editor);
       for (const ready of editorReady) ready();
       return () => {
@@ -140,11 +141,11 @@ function createComposerDraftIntents() {
     holdsKeyboard(chat: ComposerChatKey): boolean {
       const active = typeof document === "undefined" ? null : document.activeElement;
       const editor = active instanceof HTMLElement ? editors.get(active) : undefined;
-      return editor !== undefined && resolve(editor.key) === resolve(keyOf(chat));
+      return editor !== undefined && resolve(editor.key) === resolve(composerChatKeyId(chat));
     },
     /** A navigation has no draft to deliver. An actual handoff owns its own focus and selection. */
     focusEditor(chat: ComposerChatKey, element: HTMLElement): "handed-off" | "waiting" | "focused" {
-      const key = resolve(keyOf(chat));
+      const key = resolve(composerChatKeyId(chat));
       if (pending.has(key)) return "handed-off";
       const editor = editors.get(element);
       if (!editor || resolve(editor.key) !== key) return "waiting";
@@ -161,7 +162,7 @@ function createComposerDraftIntents() {
         readonly firstSend?: "awaiting";
       },
     ): void {
-      const key = resolve(keyOf(chat));
+      const key = resolve(composerChatKeyId(chat));
       if (pending.get(key)?.intent === intent) return;
       const activity = typeof document === "undefined" ? null : trackFocus(document);
       const focus = activity ? { activity, editableRevision: activity.editableRevision } : null;
@@ -169,11 +170,11 @@ function createComposerDraftIntents() {
       notify(key);
     },
     moveFocusTransfer(source: ComposerChatKey, target: ComposerChatKey): void {
-      const key = resolve(keyOf(source));
-      if (pending.get(key)?.transfer) move(key, resolve(keyOf(target)));
+      const key = resolve(composerChatKeyId(source));
+      if (pending.get(key)?.transfer) move(key, resolve(composerChatKeyId(target)));
     },
     completeFirstSend(chat: ComposerChatKey): void {
-      const key = resolve(keyOf(chat));
+      const key = resolve(composerChatKeyId(chat));
       const entry = pending.get(key);
       if (entry?.firstSend !== "awaiting") return;
       // A new snapshot wakes the mounted editor even when the same Session owns both surfaces.
@@ -181,7 +182,7 @@ function createComposerDraftIntents() {
       notify(key);
     },
     resolvePendingWorktree(clientThreadId: string, hostId: string, threadId: string): void {
-      const source = keyOf({ kind: "pending-worktree", clientThreadId });
+      const source = composerChatKeyId({ kind: "pending-worktree", clientThreadId });
       const entry = pending.get(source);
       if (!entry) return;
       if (entry.firstSend === "awaiting") pending.set(source, { ...entry, firstSend: "ready" });
@@ -189,10 +190,10 @@ function createComposerDraftIntents() {
     },
     adoptResolvedWorktree(chat: ComposerChatKey, hostId: string, threadId: string): void {
       const source = JSON.stringify(["resolved-worktree", hostId, threadId]);
-      if (pending.has(source)) move(source, resolve(keyOf(chat)));
+      if (pending.has(source)) move(source, resolve(composerChatKeyId(chat)));
     },
     shouldReveal(chat: ComposerChatKey, intent: CodexComposerIntent): boolean {
-      const entry = pending.get(resolve(keyOf(chat)));
+      const entry = pending.get(resolve(composerChatKeyId(chat)));
       return entry?.intent === intent && entry.revision === revision && entry.reveal === true;
     },
     focusFor(
@@ -201,7 +202,7 @@ function createComposerDraftIntents() {
       editor: HTMLElement,
       conversationReady: boolean,
     ) {
-      const entry = pending.get(resolve(keyOf(chat)));
+      const entry = pending.get(resolve(composerChatKeyId(chat)));
       if (entry?.intent !== intent) return { status: "superseded" } as const;
       if (entry.revision !== revision || (entry.transfer && !entry.transfer.isCurrent()))
         return { status: "abandoned" } as const;
@@ -222,14 +223,14 @@ function createComposerDraftIntents() {
     },
     acknowledge,
     consume(chat: ComposerChatKey, focusNonce: number): void {
-      const intent = pending.get(resolve(keyOf(chat)))?.intent;
+      const intent = pending.get(resolve(composerChatKeyId(chat)))?.intent;
       if (intent?.focusNonce === focusNonce) acknowledge(chat, intent);
     },
     read(chat: ComposerChatKey): CodexComposerIntent | null {
-      return pending.get(resolve(keyOf(chat)))?.intent ?? null;
+      return pending.get(resolve(composerChatKeyId(chat)))?.intent ?? null;
     },
     subscribe(chat: ComposerChatKey, listener: Listener): () => void {
-      const key = keyOf(chat);
+      const key = composerChatKeyId(chat);
       const callbacks = listeners.get(key) ?? new Set<Listener>();
       listeners.set(key, callbacks);
       callbacks.add(listener);
@@ -243,8 +244,8 @@ function createComposerDraftIntents() {
       chat: Extract<ComposerChatKey, { kind: "project-draft" }>,
       sessionId: string,
     ): void {
-      const source = keyOf(chat);
-      const target = keyOf({ kind: "session", sessionId });
+      const source = composerChatKeyId(chat);
+      const target = composerChatKeyId({ kind: "session", sessionId });
       if (materializedDrafts.has(source)) return;
       materializedDrafts.set(source, target);
       move(source, target);
@@ -262,6 +263,11 @@ export function requestComposerFocus(chat: ComposerChatKey, transfer?: ComposerF
   const intent = focusOnlyIntent();
   composerDraftIntents.set(chat, intent, { transfer });
   return intent;
+}
+
+/** Brings the composer up, even while it is minimized, and gives it the caret. */
+export function revealComposer(chat: ComposerChatKey): void {
+  composerDraftIntents.set(chat, focusOnlyIntent(), { reveal: true });
 }
 
 /** Holds the submitting editor's focus through the provisional first-send surface. */

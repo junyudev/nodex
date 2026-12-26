@@ -944,7 +944,10 @@ export function useWorkbenchPanelProjection({
                 config={tab.config}
                 state={tab.state}
                 onAddToChatComposer={(promptInput) =>
-                  addToChatComposer({ sessionId: session.id, promptInput })
+                  addToChatComposer({
+                    composer: { kind: "session", sessionId: session.id },
+                    promptInput,
+                  })
                 }
               />
             );

@@ -5,36 +5,62 @@ import { createPortal } from "react-dom";
 import { CheckmarkIcon, DictationMicrophoneIcon, DeleteIcon } from "@/components/shared/icons";
 import { toast } from "@/components/ui/toast";
 import { APP_SHELL_FLOATING_UI_LAYER_CLASS } from "@/lib/app-shell-layers";
-import type { ResponseTextAnnotation } from "../../../../shared/thread-text-selection";
+import type { TextAnnotation } from "../../../../shared/thread-text-selection";
 import type { useThreadTextSelectionDraft } from "../thread-text-selection-draft";
 import {
+  intersectSelectionRect,
   readVisibleSelectionRect,
   readSelectionVisibleBounds,
-  resolveResponseAnnotationRange,
 } from "./thread-text-selection-dom";
 import { useComposerDictation } from "./composer/use-composer-dictation";
 
 type Controller = ReturnType<typeof useThreadTextSelectionDraft>;
+
+/** What a surface knows about the annotations drawn over it. */
+export interface TextAnnotationSurface {
+  /** Whether this surface is where the annotation's quote is read. */
+  readonly owns: (annotation: TextAnnotation) => boolean;
+  /** Where the quote stands now, or null while there is nothing to point at. */
+  readonly locate: (root: HTMLElement, annotation: TextAnnotation) => Range | null;
+  /** Reports quotes that moved or came back without the surface's DOM changing. */
+  readonly subscribe?: (moved: () => void) => () => void;
+}
+
 interface LocatedAnnotation {
-  annotation: ResponseTextAnnotation;
+  annotation: TextAnnotation;
   index: number;
   rect: DOMRect;
   bounds: DOMRect;
+  /** Whole Blocks are marked as a box, since an image or a divider has no text to highlight. */
+  box?: DOMRect;
   fallback?: boolean;
 }
 
-export function ResponseTextAnnotationLayer({
+const quotesWholeBlocks = ({ source }: TextAnnotation) =>
+  source.kind === "page" && source.start.offset === undefined;
+
+/** Numbered pins, highlights and the comment editor over the content annotations quote. */
+export function TextAnnotationLayer({
   root,
   controller,
+  surface,
+  commenting = true,
+  onActivate,
+  onFinish,
 }: {
   root: HTMLElement;
   controller: Controller;
+  surface: TextAnnotationSurface;
+  /** False while another view of the same content holds the open comment. */
+  commenting?: boolean;
+  onActivate?: () => void;
+  onFinish?: () => void;
 }) {
   const intl = useIntl();
   const [locations, setLocations] = useState<readonly LocatedAnnotation[]>([]);
-  const highlightId = `response-annotation-${useId().replaceAll(":", "")}`;
-  const { responseTextAnnotations: annotations, activeAnnotationId } = controller.draft;
-  const hasAnnotations = annotations.length > 0;
+  const highlightId = `text-annotation-${useId().replaceAll(":", "")}`;
+  const { textAnnotations: annotations, activeAnnotationId } = controller.draft;
+  const hasAnnotations = annotations.some(surface.owns);
   const [previousHasAnnotations, setPreviousHasAnnotations] = useState(hasAnnotations);
   if (previousHasAnnotations !== hasAnnotations) {
     setPreviousHasAnnotations(hasAnnotations);
@@ -42,12 +68,11 @@ export function ResponseTextAnnotationLayer({
   }
   useEffect(() => {
     const annotation = annotations.find((entry) => entry.id === activeAnnotationId);
-    if (!annotation) return;
-    const range = resolveResponseAnnotationRange(root, annotation);
-    const element =
-      range?.startContainer instanceof Element
-        ? range.startContainer
-        : range?.startContainer.parentElement;
+    if (!commenting || !annotation || !surface.owns(annotation)) return;
+    const range = surface.locate(root, annotation);
+    const start =
+      range && (range.startContainer.childNodes[range.startOffset] ?? range.startContainer);
+    const element = start instanceof Element ? start : start?.parentElement;
     if (
       !range ||
       !(element instanceof HTMLElement) ||
@@ -59,9 +84,9 @@ export function ResponseTextAnnotationLayer({
     )
       return;
     element.scrollIntoView({ block: "center", behavior: "instant" });
-  }, [activeAnnotationId, annotations, root]);
+  }, [activeAnnotationId, annotations, commenting, root, surface]);
   useEffect(() => {
-    if (annotations.length === 0) return;
+    if (!annotations.some(surface.owns)) return;
     let frame: number | null = null;
     const sheet = document.createElement("style");
     sheet.textContent = `::highlight(${highlightId}) { background-color: #128dff66; }`;
@@ -73,9 +98,10 @@ export function ResponseTextAnnotationLayer({
         .querySelector('[data-thread-scroll-footer="true"]')
         ?.getBoundingClientRect().top;
       const next = annotations.flatMap((annotation, index): LocatedAnnotation[] => {
-        const range = resolveResponseAnnotationRange(root, annotation);
+        const range = surface.owns(annotation) ? surface.locate(root, annotation) : null;
         if (!range) return [];
-        ranges.push(range);
+        const wholeBlocks = quotesWholeBlocks(annotation);
+        if (!wholeBlocks) ranges.push(range);
         const element =
           range.commonAncestorContainer instanceof HTMLElement
             ? range.commonAncestorContainer
@@ -83,25 +109,25 @@ export function ResponseTextAnnotationLayer({
         if (!element) return [];
         const rect = readVisibleSelectionRect(range, element, footerTop);
         const bounds = readSelectionVisibleBounds(element, footerTop);
-        return rect && bounds ? [{ annotation, index, rect, bounds }] : [];
+        if (!rect || !bounds) return [];
+        const box = wholeBlocks
+          ? intersectSelectionRect(range.getBoundingClientRect(), bounds)
+          : null;
+        return [{ annotation, index, rect, bounds, ...(box ? { box } : {}) }];
       });
       // An unloaded or changed source must not make an authored comment impossible to edit.
       const unresolved = annotations.find(
         (entry) =>
           entry.id === activeAnnotationId &&
+          surface.owns(entry) &&
           !next.some(({ annotation }) => annotation.id === entry.id),
       );
-      const viewport = root.getBoundingClientRect();
-      if (unresolved && viewport.width > 16 && viewport.height > 0) {
+      const viewport = unresolved ? readSelectionVisibleBounds(root, footerTop) : null;
+      if (unresolved && viewport && viewport.width > 16) {
         next.push({
           annotation: unresolved,
           index: annotations.indexOf(unresolved),
-          rect: new DOMRect(
-            viewport.left + viewport.width / 2,
-            Math.min(footerTop ?? viewport.bottom, viewport.bottom),
-            0,
-            0,
-          ),
+          rect: new DOMRect(viewport.left + viewport.width / 2, viewport.bottom, 0, 0),
           bounds: viewport,
           fallback: true,
         });
@@ -119,8 +145,10 @@ export function ResponseTextAnnotationLayer({
     resize.observe(root);
     window.addEventListener("scroll", schedule, true);
     window.addEventListener("resize", schedule);
+    const unsubscribe = surface.subscribe?.(schedule);
     schedule();
     return () => {
+      unsubscribe?.();
       if (frame !== null) cancelAnimationFrame(frame);
       observer.disconnect();
       resize.disconnect();
@@ -129,11 +157,23 @@ export function ResponseTextAnnotationLayer({
       globalThis.CSS?.highlights?.delete(highlightId);
       sheet.remove();
     };
-  }, [annotations, activeAnnotationId, highlightId, root]);
+  }, [annotations, activeAnnotationId, highlightId, root, surface]);
 
-  const active = locations.find(({ annotation }) => annotation.id === activeAnnotationId);
+  const active = commenting
+    ? locations.find(({ annotation }) => annotation.id === activeAnnotationId)
+    : undefined;
   return createPortal(
     <>
+      {locations.map(({ annotation, box }) =>
+        box ? (
+          <div
+            key={annotation.id}
+            aria-hidden="true"
+            className={`pointer-events-none fixed rounded-md bg-[#128dff]/15 ${APP_SHELL_FLOATING_UI_LAYER_CLASS}`}
+            style={{ left: box.left, top: box.top, width: box.width, height: box.height }}
+          />
+        ) : null,
+      )}
       {locations
         .filter((location) => !location.fallback)
         .map(({ annotation, index, rect }) => (
@@ -143,14 +183,18 @@ export function ResponseTextAnnotationLayer({
             aria-label={intl.formatMessage(
               {
                 id: "conversation.responseTextAnnotationLayer.annotation",
-                defaultMessage: "Response annotation {index}",
+                defaultMessage:
+                  "{kind, select, page {Page annotation {index}} other {Response annotation {index}}}",
               },
-              { index: index + 1 },
+              { kind: annotation.source.kind, index: index + 1 },
             )}
-            data-response-text-annotation-id={annotation.id}
+            data-text-annotation-id={annotation.id}
             className={`fixed size-[25px] origin-bottom-left rounded-[50%_50%_50%_3px] bg-background-info-solid p-0 font-sans text-[11px] font-bold text-white shadow-[0_0_0_1px_white] outline-hidden hover:scale-[1.08] focus-visible:ring-2 focus-visible:ring-ring ${APP_SHELL_FLOATING_UI_LAYER_CLASS}`}
             style={{ left: rect.right, top: rect.top - 12.5, transform: "translate(-50%, -50%)" }}
-            onClick={() => controller.editAnnotation(annotation.id)}
+            onClick={() => {
+              onActivate?.();
+              controller.editAnnotation(annotation.id);
+            }}
           >
             {index + 1}
           </button>
@@ -160,6 +204,7 @@ export function ResponseTextAnnotationLayer({
           key={active.annotation.id}
           location={active}
           controller={controller}
+          onFinish={onFinish}
         />
       ) : null}
     </>,
@@ -170,9 +215,11 @@ export function ResponseTextAnnotationLayer({
 function AnnotationCommentEditor({
   location,
   controller,
+  onFinish,
 }: {
   location: LocatedAnnotation;
   controller: Controller;
+  onFinish?: () => void;
 }) {
   const intl = useIntl();
   const { annotation, rect, bounds } = location;
@@ -181,6 +228,10 @@ function AnnotationCommentEditor({
   const input = useRef<HTMLTextAreaElement>(null);
   const beforeDictation = useRef("");
   const blurFrame = useRef<number | null>(null);
+  const finish = (direct = false) => {
+    controller.finishAnnotation(direct);
+    onFinish?.();
+  };
   const insertTranscript = (text: string) => {
     controller.updateAnnotation(
       annotation.id,
@@ -191,7 +242,7 @@ function AnnotationCommentEditor({
   const dictation = useComposerDictation({
     enabled: true,
     globalTarget: {
-      id: `response-annotation:${annotation.id}`,
+      id: `text-annotation:${annotation.id}`,
       priority: 20,
       admission: () => (input.current === document.activeElement ? null : "unavailable"),
     },
@@ -207,7 +258,7 @@ function AnnotationCommentEditor({
     onTranscriptAppend: insertTranscript,
     onTranscriptSend: (text) => {
       insertTranscript(text);
-      controller.finishAnnotation(true);
+      finish(true);
     },
     onStartError: (error) => toast.danger(dictationErrorMessage(error)),
     onTranscribeError: (error) => toast.danger(dictationErrorMessage(error)),
@@ -251,10 +302,7 @@ function AnnotationCommentEditor({
   useEffect(() => {
     const outside = (event: PointerEvent) => {
       if (!(event.target instanceof Node) || ref.current?.contains(event.target)) return;
-      if (
-        event.target instanceof Element &&
-        event.target.closest("[data-response-text-annotation-id]")
-      )
+      if (event.target instanceof Element && event.target.closest("[data-text-annotation-id]"))
         return;
       dismissFromOutside();
     };
@@ -276,10 +324,14 @@ function AnnotationCommentEditor({
   return (
     <form
       ref={ref}
-      aria-label={intl.formatMessage({
-        id: "conversation.responseTextAnnotationLayer.commentLabel",
-        defaultMessage: "Response annotation comment",
-      })}
+      aria-label={intl.formatMessage(
+        {
+          id: "conversation.responseTextAnnotationLayer.commentLabel",
+          defaultMessage:
+            "{kind, select, page {Page annotation comment} other {Response annotation comment}}",
+        },
+        { kind: annotation.source.kind },
+      )}
       className={`fixed flex max-w-[calc(100vw-16px)] flex-col overflow-hidden rounded-[22px] border border-default bg-surface-elevated-secondary font-sans shadow-sm ${APP_SHELL_FLOATING_UI_LAYER_CLASS}`}
       style={{ left, top, width }}
       onFocusCapture={() => {
@@ -297,7 +349,7 @@ function AnnotationCommentEditor({
       }}
       onSubmit={(event) => {
         event.preventDefault();
-        controller.finishAnnotation();
+        finish();
       }}
       onKeyDown={(event) => {
         event.stopPropagation();
@@ -343,7 +395,7 @@ function AnnotationCommentEditor({
           onKeyDown={(event) => {
             if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
             event.preventDefault();
-            controller.finishAnnotation(event.metaKey || event.ctrlKey);
+            finish(event.metaKey || event.ctrlKey);
           }}
         />
         <button

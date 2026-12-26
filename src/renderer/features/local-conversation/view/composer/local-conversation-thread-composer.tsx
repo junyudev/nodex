@@ -35,7 +35,10 @@ import {
   hasThreadTextSelections,
   type ThreadTextSelectionContext,
 } from "../../../../../shared/thread-text-selection";
-import { useThreadTextSelectionDraft } from "../../thread-text-selection-draft";
+import {
+  readAuthoredTextAnnotations,
+  useThreadTextSelectionDraft,
+} from "../../thread-text-selection-draft";
 import { ThreadTextSelectionAttachments } from "../thread-text-selection-attachments";
 import { ApplicationPending } from "@/bootstrap/application-surface";
 import {
@@ -124,7 +127,12 @@ import {
 } from "@/components/shared/icons";
 import { ShortcutKeycaps } from "@/components/ui/shortcut-keycaps";
 import { toast, type ToastAction } from "@/components/ui/toast";
-import { type NodexReferenceRouter, useNodexReferenceRouter } from "@/lib/nodex-reference-router";
+import {
+  type NodexReferenceRouter,
+  useNodexReferenceRouter,
+  useNodexReferenceSource,
+} from "@/lib/nodex-reference-router";
+import { showPageAnnotationView } from "../../page-annotation-views";
 import { useWorkbenchWindowOwner } from "@/lib/use-workbench-window-state";
 import { toastFailure } from "@/lib/failure-toast";
 import { readableIpcError } from "@/lib/ipc-error-message";
@@ -551,7 +559,7 @@ function buildComposerPromptInput(input: {
   const skills = parsedPrompt.skills;
   const commentAttachments = [...input.attachments.commentAttachments];
   const browserAnnotationAttachments = [...input.attachments.browserAnnotationAttachments];
-  const responseTextAnnotations = [...(input.attachments.responseTextAnnotations ?? [])];
+  const textAnnotations = [...(input.attachments.textAnnotations ?? [])];
   const selectedTextAttachments = [...(input.attachments.selectedTextAttachments ?? [])];
 
   if (
@@ -564,7 +572,7 @@ function buildComposerPromptInput(input: {
     skills.length === 0 &&
     commentAttachments.length === 0 &&
     browserAnnotationAttachments.length === 0 &&
-    responseTextAnnotations.length === 0 &&
+    textAnnotations.length === 0 &&
     selectedTextAttachments.length === 0 &&
     agentConfigs.length === 0 &&
     !input.pageReferences?.length
@@ -587,7 +595,7 @@ function buildComposerPromptInput(input: {
     ...(skills.length > 0 ? { skills } : {}),
     ...(commentAttachments.length > 0 ? { commentAttachments } : {}),
     ...(browserAnnotationAttachments.length > 0 ? { browserAnnotationAttachments } : {}),
-    ...(responseTextAnnotations.length > 0 ? { responseTextAnnotations } : {}),
+    ...(textAnnotations.length > 0 ? { textAnnotations } : {}),
     ...(selectedTextAttachments.length > 0 ? { selectedTextAttachments } : {}),
     ...(agentConfigs.length > 0 ? { agentConfigs: [...agentConfigs] } : {}),
   };
@@ -760,7 +768,7 @@ function buildComposerAttachmentStateFromPromptInput(
     addedFiles,
     commentAttachments: promptInput?.commentAttachments ?? [],
     browserAnnotationAttachments: promptInput?.browserAnnotationAttachments ?? [],
-    responseTextAnnotations: promptInput?.responseTextAnnotations ?? [],
+    textAnnotations: promptInput?.textAnnotations ?? [],
     selectedTextAttachments: promptInput?.selectedTextAttachments ?? [],
   };
 }
@@ -1271,9 +1279,7 @@ function ControlledThreadComposer(
   const { floating: isFloatingComposer, visible: composerVisible } =
     useRightPanelComposerPresentation();
   const composerThreadId = model.conversation?.threadId ?? model.threadId;
-  const browserAnnotationConversationId =
-    composerThreadId ?? model.newThreadTarget?.sessionId ?? null;
-  const selectionDraft = useThreadTextSelectionDraft(model.hostId, browserAnnotationConversationId);
+  const selectionDraft = useThreadTextSelectionDraft(model.composerChatKey);
   // The Session keeps its draft identity before and after the first Turn attaches a Thread.
   const rootSessionId =
     model.composerChatKey?.kind === "session" ? model.composerChatKey.sessionId : null;
@@ -1356,7 +1362,7 @@ function ControlledThreadComposer(
     );
     selectionDraft.replace(
       {
-        responseTextAnnotations: restored.responseTextAnnotations ?? [],
+        textAnnotations: restored.textAnnotations ?? [],
         selectedTextAttachments: restored.selectedTextAttachments ?? [],
       },
       append,
@@ -1650,6 +1656,7 @@ function HydratedThreadComposer({
   const intl = useIntl();
   const workbenchOwner = useWorkbenchWindowOwner();
   const referenceRouter = useNodexReferenceRouter();
+  const referenceSource = useNodexReferenceSource();
   const executionHold = useComposerExecutionHold(
     model.newThreadTarget
       ? { kind: "new_chat", projectId: model.newThreadTarget.projectId }
@@ -1782,7 +1789,7 @@ function HydratedThreadComposer({
   }, [model.composerApps, model.composerPlugins, model.composerSkills]);
   const browserAnnotationConversationId =
     composerThreadId ?? model.newThreadTarget?.sessionId ?? "";
-  const selectionDraft = useThreadTextSelectionDraft(model.hostId, browserAnnotationConversationId);
+  const selectionDraft = useThreadTextSelectionDraft(model.composerChatKey);
   const selectionFocusNonce = selectionDraft.draft.focusNonce;
   useLayoutEffect(() => {
     if (selectionFocusNonce === 0 || !composerVisible) return;
@@ -1944,6 +1951,33 @@ function HydratedThreadComposer({
   const commentAttachments = useScopedAtomValue(
     composerReviewCommentAttachmentsFamily(composerThreadId),
   );
+  /** Its comment opens where the quote is, so a Page that is not on screen opens first. */
+  const editTextAnnotation = (id: string) => {
+    const source = selectionDraft.draft.textAnnotations.find((entry) => entry.id === id)?.source;
+    selectionDraft.editAnnotation(id);
+    if (source?.kind !== "page" || !model.composerChatKey) return;
+    if (showPageAnnotationView(model.composerChatKey, source.pageId)) return;
+    void referenceRouter?.open(
+      { kind: "page", pageId: source.pageId, blockId: source.start.blockId },
+      {
+        source: referenceSource,
+        gesture: { kind: "menu", action: "open" },
+        titleSnapshot: source.titleSnapshot,
+      },
+    );
+  };
+  // Sending while a comment is still open sends what it says so far.
+  const { activeAnnotationId, annotationDraft } = selectionDraft.draft;
+  const committedAnnotations = selectionDraft.draft.textAnnotations;
+  const textAnnotations = useMemo(
+    () =>
+      readAuthoredTextAnnotations({
+        textAnnotations: committedAnnotations,
+        activeAnnotationId,
+        annotationDraft,
+      }),
+    [committedAnnotations, activeAnnotationId, annotationDraft],
+  );
   const attachmentState = useMemo<ComposerAttachmentState>(
     () => ({
       fileAttachments,
@@ -1953,14 +1987,14 @@ function HydratedThreadComposer({
       pastedTextAttachments,
       commentAttachments,
       browserAnnotationAttachments,
-      responseTextAnnotations: selectionDraft.draft.responseTextAnnotations,
+      textAnnotations,
       selectedTextAttachments: selectionDraft.draft.selectedTextAttachments,
     }),
     [
       addedFiles,
       appshotContexts,
       browserAnnotationAttachments,
-      selectionDraft.draft.responseTextAnnotations,
+      textAnnotations,
       selectionDraft.draft.selectedTextAttachments,
       commentAttachments,
       fileAttachments,
@@ -2312,7 +2346,7 @@ function HydratedThreadComposer({
     }) => {
       setPrompt(input.prompt);
       selectionDraft.replace({
-        responseTextAnnotations: input.attachments.responseTextAnnotations ?? [],
+        textAnnotations: input.attachments.textAnnotations ?? [],
         selectedTextAttachments: input.attachments.selectedTextAttachments ?? [],
       });
       setFileAttachments(input.attachments.fileAttachments);
@@ -5130,7 +5164,7 @@ function HydratedThreadComposer({
                     />
                     <ThreadTextSelectionAttachments
                       context={selectionDraft.draft}
-                      onEditAnnotation={selectionDraft.editAnnotation}
+                      onEditAnnotation={editTextAnnotation}
                       onRemoveAnnotation={selectionDraft.removeAnnotation}
                       onRemoveSelection={selectionDraft.removeSelection}
                     />

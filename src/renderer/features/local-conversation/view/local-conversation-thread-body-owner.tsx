@@ -21,6 +21,7 @@ import {
   useState,
   type ComponentProps,
 } from "react";
+import type { ComposerChatKey } from "@/lib/composer-draft-intents";
 import { appScope, useScopeHandle, type ScopeHandle } from "@/lib/maitai";
 import {
   ActivitySpinnerIcon,
@@ -696,8 +697,9 @@ interface LocalConversationThreadBodyOwnerProps {
   presentation?: ThreadBodyPresentation;
   body: ThreadBodyModel;
   projectId: string | null;
-  hostId: string;
   threadId: string | null;
+  /** The composer this transcript's annotations and quotes belong to. */
+  composerChatKey?: ComposerChatKey | null;
   isSideChat: boolean;
   cwd: string | null;
   turns: CodexConversationTurn[];
@@ -755,8 +757,8 @@ export function LocalConversationThreadBodyOwner({
   presentation = "main",
   body,
   projectId,
-  hostId,
   threadId,
+  composerChatKey,
   isSideChat,
   cwd,
   turns,
@@ -1624,7 +1626,7 @@ export function LocalConversationThreadBodyOwner({
       <LocalConversationSelectedTextActions
         key={threadId}
         enabled={selectedTextActionsEnabled}
-        hostId={hostId}
+        chat={composerChatKey}
         threadId={threadId}
         scrollElement={scrollElement}
         onOpenSideChat={isSideChat ? undefined : actions.onOpenSideChat}

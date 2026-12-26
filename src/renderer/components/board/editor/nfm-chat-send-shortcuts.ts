@@ -1,4 +1,5 @@
 import {
+  ANNOTATE_COMMAND_ID,
   matchesKeyboardEventToCommand,
   PAGE_EDITOR_ADD_TO_COMPOSER_COMMAND_ID,
   PAGE_EDITOR_SEND_TO_CHAT_COMMAND_ID,
@@ -6,7 +7,7 @@ import {
   type KeyboardShortcutEventLike,
 } from "../../../../shared/command-keybindings";
 
-export type NfmChatSendShortcut = "send" | "add-to-composer";
+export type NfmChatSendShortcut = "annotate" | "send" | "add-to-composer";
 
 interface ShortcutKeyEvent extends KeyboardShortcutEventLike {
   readonly isComposing?: boolean;
@@ -23,5 +24,6 @@ export function resolveNfmChatSendShortcut(
     return "send";
   if (matchesKeyboardEventToCommand(event, state, PAGE_EDITOR_ADD_TO_COMPOSER_COMMAND_ID))
     return "add-to-composer";
+  if (matchesKeyboardEventToCommand(event, state, ANNOTATE_COMMAND_ID)) return "annotate";
   return null;
 }

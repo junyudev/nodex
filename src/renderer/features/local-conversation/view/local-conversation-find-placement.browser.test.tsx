@@ -275,7 +275,6 @@ describe("actual transcript Find placement", () => {
                 <div style={{ width: 900, height: 500 }}>
                   <LocalConversationThreadScrollLayout footer={null}>
                     <LocalConversationThreadBodyOwner
-                      hostId={key.hostId}
                       threadId={key.threadId}
                       history={historyPort}
                       projectId={null}
@@ -411,7 +410,6 @@ describe("actual transcript Find placement", () => {
                   <LocalConversationThreadScrollLayout footer={<div style={{ height: 100 }} />}>
                     <LocalConversationThreadBodyOwner
                       projectId={null}
-                      hostId="local"
                       threadId={key.threadId}
                       isSideChat={false}
                       cwd="/workspace"
@@ -573,7 +571,6 @@ describe("actual transcript Find placement", () => {
     const body = (running: boolean) => (
       <LocalConversationThreadBodyOwner
         projectId={null}
-        hostId="local"
         threadId={key.threadId}
         isSideChat={false}
         cwd="/workspace"

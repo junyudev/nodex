@@ -1,6 +1,7 @@
 import { useIntl, defineMessages, getIntl } from "@/lib/i18n";
 import { resolveCodexRendererCommandPlatform } from "@/lib/codex-window-runtime";
 import {
+  ANNOTATE_COMMAND_ID,
   formatAcceleratorLabel,
   matchesKeyboardEventToAccelerator,
 } from "../../../../shared/command-keybindings";
@@ -55,7 +56,9 @@ import {
   NfmTableBlockIcon,
   NfmSideMenuAddIcon,
   EnableWordWrapIcon,
+  SendToChatIcon,
 } from "@/components/shared/icons";
+import { useNfmTextAnnotation } from "./nfm-text-annotation";
 import { MessageCirclePlusIcon, WandSparkles } from "@/components/shared/icons/generic-icons";
 import { PageFullWidthIcon } from "@/components/shared/icons/page-stage-toolbar-icons";
 import { NodexPopover, NodexPopoverAnchor } from "@/components/ui/popover";
@@ -672,7 +675,8 @@ function getActionIcon(key: NfmSideMenuActionKey) {
   if (key === "turn-into") return <NfmSideMenuTurnIntoIcon />;
   if (key === "color") return <NfmSideMenuColorIcon />;
   if (key === "duplicate") return <NfmSideMenuDuplicateIcon />;
-  if (key === "send-to-thread") return <NfmSideMenuCommentIcon />;
+  if (key === "annotate") return <NfmSideMenuCommentIcon />;
+  if (key === "send-to-thread") return <SendToChatIcon className="size-4" />;
   if (key === "add-to-composer") return <MessageCirclePlusIcon className="size-4" />;
   if (key === "move-to") return <MoveToIcon />;
   if (key === "delete") return <NfmSideMenuDeleteIcon />;
@@ -1563,6 +1567,8 @@ function NfmSideMenuPopup({
   const runtime = useNfmSideMenuRuntime();
   const sendToChatShortcut = useCommandShortcutLabel("pageEditorSendToChat");
   const addToComposerShortcut = useCommandShortcutLabel("pageEditorAddToComposer");
+  const annotateShortcut = useCommandShortcutLabel(ANNOTATE_COMMAND_ID);
+  const annotation = useNfmTextAnnotation();
   const formattingToolbar = useExtension(FormattingToolbarExtension, {
     editor: editor as never,
   });
@@ -1672,12 +1678,14 @@ function NfmSideMenuPopup({
           canSendToThread: runtimeSnapshot.canSendToThread,
           hasContextualSendTarget: Boolean(runtimeSnapshot.sendToThreadPreferredTarget),
           canAddToComposer: Boolean(runtimeSnapshot.onAddBlocksToComposer),
+          canAnnotate: annotation !== null,
           duplicateShortcut: formatAcceleratorLabel(
             DUPLICATE_ACCELERATOR,
             resolveCodexRendererCommandPlatform(),
           ),
           sendToChatShortcut,
           addToComposerShortcut,
+          annotateShortcut,
           isTableBlock: selectedTopLevelBlock?.type === "table",
           canUseTableHeaders: editor.settings?.tables?.headers === true,
           hasPinnedTableColumns,
@@ -1711,6 +1719,8 @@ function NfmSideMenuPopup({
       runtimeSnapshot.onAddBlocksToComposer,
       sendToChatShortcut,
       addToComposerShortcut,
+      annotateShortcut,
+      annotation,
       selectionTitle,
       topLevelSelectedBlocks.length,
     ],
@@ -1844,10 +1854,16 @@ function NfmSideMenuPopup({
         return;
       }
 
+      const blockIds = selectedBlocks.flatMap((candidate) =>
+        typeof candidate.id === "string" ? [candidate.id] : [],
+      );
+      if (key === "annotate") {
+        close("composer-handoff");
+        annotation?.annotate(blockIds);
+        return;
+      }
+
       if (key === "send-to-thread" || key === "add-to-composer") {
-        const blockIds = selectedBlocks.flatMap((candidate) =>
-          typeof candidate.id === "string" ? [candidate.id] : [],
-        );
         const { sendToThreadPreferredTarget, onAddBlocksToComposer, onSendBlocksToThread } =
           runtimeSnapshot;
         const addToComposer = key === "add-to-composer";
@@ -2009,6 +2025,7 @@ function NfmSideMenuPopup({
       }
     },
     [
+      annotation,
       block,
       close,
       codeLanguageId,

@@ -25,7 +25,7 @@ type KeyboardActionTarget = Pick<KeyboardActionEventLike, "target" | "composedPa
 
 export type KeyboardActionSurfaceScope = "global" | "editable" | "local" | "terminal";
 
-export type KeyboardActionContext = "composer";
+export type KeyboardActionContext = "composer" | "page-annotation";
 
 interface KeyboardActionElementLike extends EventTarget {
   readonly tagName?: string;

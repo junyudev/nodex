@@ -153,6 +153,7 @@ export function createResponseTextAnnotation(
     id: crypto.randomUUID(),
     text,
     source: {
+      kind: "response",
       threadId,
       messageId,
       startOffset: textOffset(target, range.startContainer, range.startOffset),

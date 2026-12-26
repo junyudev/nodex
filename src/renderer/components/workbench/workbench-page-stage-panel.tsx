@@ -46,6 +46,7 @@ import { useApplicationPending } from "@/bootstrap/application-surface";
 import { useApplyLibraryOperation } from "@/lib/use-library-navigation";
 import { usePageLinkedChats, type PageChatCommands } from "@/lib/use-page-linked-chats";
 import type { CodexThreadSummary } from "@/lib/types";
+import type { ComposerChatKey } from "@/lib/composer-draft-intents";
 import { usePageChatSendPort, type PageChatSendPortInput } from "./use-page-chat-send-port";
 
 /** A chat and its composer as presented beside the Page. */
@@ -55,6 +56,8 @@ export interface WorkbenchBesideChat {
   readonly sessionThread: CodexThreadSummary | null;
   readonly canStartThreadInSession: boolean;
   readonly sessionTitle: string | null;
+  /** The chat's composer, whose draft the Page's annotations join. */
+  readonly composerKey: ComposerChatKey;
   readonly onAddToChatComposer: NonNullable<PageChatSendPortInput["onAddToChatComposer"]>;
 }
 
@@ -401,6 +404,7 @@ export function WorkbenchPageSurface({
       canStartThreadInSession={besideChat?.canStartThreadInSession}
       sessionTitle={besideChat?.sessionTitle}
       chatProjectId={besideChat ? execution.targetProjectId : undefined}
+      chatComposerKey={besideChat?.composerKey ?? null}
       {...chatSendPort}
       {...linkedChats}
       relatedChatCandidates={pageChats?.candidates}

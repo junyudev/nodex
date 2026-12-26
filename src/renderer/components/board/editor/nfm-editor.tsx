@@ -146,6 +146,7 @@ import { writeNfmPromptCollapsed } from "./nfm-prompt-collapse-store";
 import { NfmSideMenuRuntimeProvider } from "./nfm-side-menu-runtime";
 import { NfmChatSendShortcutController } from "./nfm-chat-send-shortcut-controller";
 import { NfmAskForChangeProvider } from "./nfm-ask-for-change";
+import { NfmTextAnnotationProvider } from "./nfm-text-annotation";
 import { ReadonlyMarkdownBlockNotePreview } from "./readonly-nfm-blocknote-preview";
 import { reportNfmChatSendFailure } from "./nfm-chat-send-feedback";
 import { resolveSendBlockSelection } from "./send-block-selection";
@@ -253,6 +254,7 @@ import {
 } from "@/lib/typed-owner-blocks";
 import type { NfmReceivingPageTransferIntent } from "./nfm-history-command";
 import { readNodexClipboardFragment } from "../../../../shared/clipboard-paste";
+import type { ComposerChatKey } from "@/lib/composer-draft-intents";
 import { applyLocalNfmTurnInto, type NfmTurnBlocksIntoInput } from "@/lib/nfm-turn-into-targets";
 import {
   createNfmEditorCommands,
@@ -274,6 +276,7 @@ interface NfmEditorCommonProps {
   projectWorkspacePath?: string | null;
   sourcePageContext?: {
     pageId: string;
+    title?: string;
   };
   /** The independently synchronized owner whose body this editor renders. */
   documentOwnerBlockId?: string;
@@ -293,6 +296,8 @@ interface NfmEditorCommonProps {
   onSendPagePrompt?: (input: PageChatThreadSendInput) => Promise<PageChatSend>;
   /** Present when the Page is shown beside a chat: appends Page content to that chat's draft. */
   onAddPromptToChatComposer?: (promptInput: CodexPromptInput) => Promise<void>;
+  /** The composer of the chat this Page is shown beside; annotations of the Page go to its draft. */
+  chatComposerKey?: ComposerChatKey | null;
   isActivePanelTab?: boolean;
   headingRail?: {
     portalElement: HTMLElement | null;
@@ -607,6 +612,7 @@ function NfmEditorInstance({
   onStartNewSessionThreadFromEditor,
   onSendPagePrompt,
   onAddPromptToChatComposer,
+  chatComposerKey = null,
   isActivePanelTab = true,
   headingRail,
   className,
@@ -1939,6 +1945,12 @@ function NfmEditorInstance({
     ],
   );
 
+  /** The composer takes the selection over; the Agent will read the Page as it is now. */
+  const handleAnnotate = () => {
+    selectionObservationRef.current?.release();
+    void surfaceMutationBarrier?.flushAndFence().catch(() => undefined);
+  };
+
   const crossSurfaceDrag = (() => {
     if (!surfaceMutationBarrier) {
       return undefined;
@@ -2551,6 +2563,7 @@ function NfmEditorInstance({
       <div
         ref={containerRef}
         className={cn("nfm-editor relative", className)}
+        data-nodex-keyboard-context={chatComposerKey ? "page-annotation" : undefined}
         spellCheck={spellcheck}
         onClickCapture={handleEditorClickCapture}
         onAuxClickCapture={handleEditorClickCapture}
@@ -2624,40 +2637,48 @@ function NfmEditorInstance({
                         data-theming-css-variables-demo
                       >
                         <LinkSiteIconPortals slots={owner.linkSiteIcons} />
-                        <NfmSideMenuOpenProvider>
-                          <NfmAskForChangeProvider
-                            projectId={executionProjectId}
-                            pageId={sourcePageContext?.pageId ?? null}
-                          >
-                            <NfmCodeBlockController />
-                            <NfmSideMenuShortcutController />
-                            <NfmChatSendShortcutController />
-                            <SideMenuController
-                              sideMenu={customSideMenu}
-                              floatingUIOptions={sideMenuFloatingOptions}
-                            />
-                            <NfmFormattingToolbarController
-                              formattingToolbar={NfmFormattingToolbar}
-                            />
-                            <NfmLinkToolbarController
-                              linkToolbar={renderLinkToolbar}
-                              floatingUIOptions={{
-                                useTransitionStylesProps: {
-                                  duration: 0,
-                                },
-                                useTransitionStatusProps: {
-                                  duration: 0,
-                                },
-                              }}
-                            />
-                            <NfmSlashMenu
-                              executionProjectId={executionProjectId}
-                              allowPageReferences
-                              catalogRef={insertCatalogRef}
-                            />
-                            <NfmTableHandlesController />
-                          </NfmAskForChangeProvider>
-                        </NfmSideMenuOpenProvider>
+                        <NfmTextAnnotationProvider
+                          chat={sourcePageContext ? chatComposerKey : null}
+                          pageId={sourcePageContext?.pageId ?? ""}
+                          pageTitle={sourcePageContext?.title ?? ""}
+                          active={isActivePanelTab}
+                          onAnnotate={handleAnnotate}
+                        >
+                          <NfmSideMenuOpenProvider>
+                            <NfmAskForChangeProvider
+                              projectId={executionProjectId}
+                              pageId={sourcePageContext?.pageId ?? null}
+                            >
+                              <NfmCodeBlockController />
+                              <NfmSideMenuShortcutController />
+                              <NfmChatSendShortcutController />
+                              <SideMenuController
+                                sideMenu={customSideMenu}
+                                floatingUIOptions={sideMenuFloatingOptions}
+                              />
+                              <NfmFormattingToolbarController
+                                formattingToolbar={NfmFormattingToolbar}
+                              />
+                              <NfmLinkToolbarController
+                                linkToolbar={renderLinkToolbar}
+                                floatingUIOptions={{
+                                  useTransitionStylesProps: {
+                                    duration: 0,
+                                  },
+                                  useTransitionStatusProps: {
+                                    duration: 0,
+                                  },
+                                }}
+                              />
+                              <NfmSlashMenu
+                                executionProjectId={executionProjectId}
+                                allowPageReferences
+                                catalogRef={insertCatalogRef}
+                              />
+                              <NfmTableHandlesController />
+                            </NfmAskForChangeProvider>
+                          </NfmSideMenuOpenProvider>
+                        </NfmTextAnnotationProvider>
                       </BlockNoteView>
                     </NfmSideMenuRuntimeProvider>
                   </NfmTextActionMenuRuntimeProvider>

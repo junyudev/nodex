@@ -1291,12 +1291,13 @@ describe("codex canonical item projector", () => {
   test("selection-only input remains a user row and scopes inline response references to its Turn", async () => {
     const textSelections = {
       selectedTextAttachments: [],
-      responseTextAnnotations: [
+      textAnnotations: [
         {
           id: "note",
           text: "Selected response",
           annotation: "Explain",
           source: {
+            kind: "response" as const,
             threadId: THREAD_ID,
             messageId: "earlier",
             startOffset: 0,

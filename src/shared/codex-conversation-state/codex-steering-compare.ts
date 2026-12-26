@@ -1,11 +1,9 @@
 import type { UserInput } from "@nodex/codex-app-server-protocol/v2";
+import { skipLeadingTextAnnotations } from "../thread-text-selection";
 import type { CodexCanonicalSteeringCompareKey } from "./codex-conversation-state";
 
 const IMAGE_PLACEHOLDER_OPEN = "<image>";
 const IMAGE_PLACEHOLDER_CLOSE = "</image>";
-const RESPONSE_ANNOTATIONS_HEADING = "# Response annotations:";
-const RESPONSE_ANNOTATIONS_OPEN = "<response-annotations>";
-const RESPONSE_ANNOTATIONS_CLOSE = "</response-annotations>";
 const USER_REQUEST_HEADING = "## My request for Codex:";
 const COMMENT_SECTION_HEADINGS = [
   "# Diff comments:",
@@ -205,20 +203,8 @@ function findFollowingImageCandidate(
   return null;
 }
 
-function findResponseAnnotationsEnd(text: string): number | null {
-  const heading = `\n${RESPONSE_ANNOTATIONS_HEADING}\n`;
-  if (!text.startsWith(heading)) return null;
-  const open = `\n${RESPONSE_ANNOTATIONS_OPEN}\n`;
-  const openIndex = text.indexOf(open, heading.length);
-  if (openIndex < 0) return null;
-  const contentStart = openIndex + open.length;
-  const close = `\n${RESPONSE_ANNOTATIONS_CLOSE}\n`;
-  const closeIndex = text.indexOf(close, contentStart);
-  return closeIndex < 0 ? null : closeIndex + close.length;
-}
-
 function extractSerializedCommentContext(text: string): string | null {
-  const start = findResponseAnnotationsEnd(text) ?? 0;
+  const start = skipLeadingTextAnnotations(text);
   const requestIndex = text.indexOf(USER_REQUEST_HEADING, start);
   return requestIndex < 0 ? null : text.slice(start, requestIndex);
 }

@@ -489,6 +489,8 @@ Removing a composer attachment removes its saved note and pin. Ordinary chat sen
 include their saved annotations as text with any available screenshots.
 
 Cmd/Ctrl+Shift+. toggles annotation mode and can be rebound in keyboard shortcuts.
+With focus in a Page editor the same shortcut
+[annotates the Page selection](nfm-editor-text-action-menu-behavior.md#annotations) instead.
 Holding Space over the page temporarily restores ordinary page interaction;
 releasing it resumes annotation. An Agent controlling the page temporarily disables
 annotation interaction and the control explains why. The requested mode and draft

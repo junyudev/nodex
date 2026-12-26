@@ -40,6 +40,7 @@ const annotation: ResponseTextAnnotation = {
   text: "selected\nreply",
   annotation: "My question",
   source: {
+    kind: "response",
     threadId: "thread_1",
     messageId: "assistant_1",
     startOffset: 0,
@@ -93,7 +94,7 @@ const richDraft: SavedComposerDraft = {
     { ...file, uiId: "added", attachment: { ...file.attachment, label: "reference.md" } },
   ],
   textSelections: {
-    responseTextAnnotations: [annotation],
+    textAnnotations: [annotation],
     selectedTextAttachments: [{ id: "selection", text: "another\nselection" }],
   },
   reviewComments: [review],
@@ -114,7 +115,7 @@ test("decodes each part and drops invalid entries without losing the rest of the
       files: [...richDraft.files, { uiId: "broken-file", attachment: { label: "missing a path" } }],
       reviewComments: [...richDraft.reviewComments, { ...review, position: { line: -1 } }],
       textSelections: {
-        responseTextAnnotations: [annotation, { ...annotation, source: { endOffset: 0 } }],
+        textAnnotations: [annotation, { ...annotation, source: { endOffset: 0 } }],
         selectedTextAttachments: [
           ...richDraft.textSelections.selectedTextAttachments,
           { text: "" },
@@ -184,7 +185,7 @@ test("projects current annotation text and only restart-safe attachment descript
     reviewComments: [review],
     textSelections: {
       ...richDraft.textSelections,
-      responseTextAnnotations: [{ ...annotation, annotation: "Edited question" }],
+      textAnnotations: [{ ...annotation, annotation: "Edited question" }],
     },
     goalMode: true,
   });
@@ -192,7 +193,7 @@ test("projects current annotation text and only restart-safe attachment descript
     ...live,
     textSelections: { ...live.textSelections, annotationDraft: " " },
   });
-  expect(erasedComment.textSelections.responseTextAnnotations[0]?.annotation).toBeUndefined();
+  expect(erasedComment.textSelections.textAnnotations[0]?.annotation).toBeUndefined();
   expect(changedComposerDraftParts(projected, erasedComment)).toEqual({
     textSelections: erasedComment.textSelections,
   });
@@ -210,14 +211,14 @@ test("shows an unsent draft using the first available authored line or attachmen
       ...noPrompt,
       textSelections: {
         ...noPrompt.textSelections,
-        responseTextAnnotations: [{ ...annotation, annotation: " " }],
+        textAnnotations: [{ ...annotation, annotation: " " }],
       },
     }),
   ).toBe("“selected reply”");
   expect(
     excerpt({
       ...noPrompt,
-      textSelections: { ...noPrompt.textSelections, responseTextAnnotations: [] },
+      textSelections: { ...noPrompt.textSelections, textAnnotations: [] },
     }),
   ).toBe("“another selection”");
   const noSelections = { ...noPrompt, textSelections: EMPTY_COMPOSER_DRAFT.textSelections };

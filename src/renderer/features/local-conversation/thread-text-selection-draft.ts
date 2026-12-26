@@ -8,9 +8,10 @@ import {
 import {
   EMPTY_THREAD_TEXT_SELECTION_CONTEXT,
   hasThreadTextSelections,
-  type ResponseTextAnnotation,
+  type TextAnnotation,
   type ThreadTextSelectionContext,
 } from "../../../shared/thread-text-selection";
+import { composerChatKeyId, type ComposerChatKey } from "@/lib/composer-draft-intents";
 
 export interface ThreadTextSelectionDraftSnapshot extends ThreadTextSelectionContext {
   readonly activeAnnotationId: string | null;
@@ -42,20 +43,35 @@ const draftFamily = scopedAtomFamily({
     }),
 });
 
-/** One draft shared by the transcript and composer, scoped to the execution host and chat. */
-export function useThreadTextSelectionDraft(
-  hostId: string | null | undefined,
-  conversationId: string | null | undefined,
-) {
+/** The annotations as they would be sent now, with an open comment kept on its annotation. */
+export function readAuthoredTextAnnotations(
+  draft: Pick<
+    ThreadTextSelectionDraftSnapshot,
+    "textAnnotations" | "activeAnnotationId" | "annotationDraft"
+  >,
+): TextAnnotation[] {
+  if (draft.activeAnnotationId === null) return draft.textAnnotations;
+  return draft.textAnnotations.map((entry) =>
+    entry.id === draft.activeAnnotationId
+      ? { ...entry, annotation: draft.annotationDraft.trim() || undefined }
+      : entry,
+  );
+}
+
+/**
+ * One draft shared by a chat's composer, its transcript and the Pages shown beside it. The chat's
+ * composer key survives its first Turn, so annotations made before it stay with their draft.
+ */
+export function useThreadTextSelectionDraft(chat: ComposerChatKey | null | undefined) {
   const app = useScopeHandle(appScope);
-  const definition = draftFamily(JSON.stringify([hostId ?? "local", conversationId ?? ""]));
+  const definition = draftFamily(chat ? composerChatKeyId(chat) : "");
   const [draft, setDraft] = useScopedAtom(definition);
   return {
     draft,
     readSnapshot(): ThreadTextSelectionDraftSnapshot {
       const current = app.get(definition);
       return {
-        responseTextAnnotations: current.responseTextAnnotations,
+        textAnnotations: current.textAnnotations,
         selectedTextAttachments: current.selectedTextAttachments,
         activeAnnotationId: current.activeAnnotationId,
         annotationMode: current.annotationMode,
@@ -63,16 +79,16 @@ export function useThreadTextSelectionDraft(
       };
     },
     restoreSaved(context: ThreadTextSelectionContext) {
-      if (!conversationId || !hasThreadTextSelections(context)) return;
+      if (!chat || !hasThreadTextSelections(context)) return;
       setDraft((current) =>
         hasThreadTextSelections(current) ? current : { ...emptyDraft, ...context },
       );
     },
-    addAnnotation(annotation: ResponseTextAnnotation) {
-      if (!conversationId) return;
+    addAnnotation(annotation: TextAnnotation) {
+      if (!chat) return;
       setDraft((current) => ({
         ...current,
-        responseTextAnnotations: [...current.responseTextAnnotations, annotation],
+        textAnnotations: [...readAuthoredTextAnnotations(current), annotation],
         activeAnnotationId: annotation.id,
         annotationMode: "create",
         annotationDraft: "",
@@ -83,8 +99,17 @@ export function useThreadTextSelectionDraft(
         ...current,
         activeAnnotationId: id,
         annotationMode: "edit",
-        annotationDraft:
-          current.responseTextAnnotations.find((entry) => entry.id === id)?.annotation ?? "",
+        annotationDraft: current.textAnnotations.find((entry) => entry.id === id)?.annotation ?? "",
+      }));
+    },
+    /** Follows quoted content as its surface edits it; numbers and comments stay as they are. */
+    relocateAnnotations(moved: ReadonlyMap<string, Pick<TextAnnotation, "text" | "source">>) {
+      setDraft((current) => ({
+        ...current,
+        textAnnotations: current.textAnnotations.map((entry) => ({
+          ...entry,
+          ...moved.get(entry.id),
+        })),
       }));
     },
     updateAnnotation(id: string, comment: string) {
@@ -95,11 +120,7 @@ export function useThreadTextSelectionDraft(
     finishAnnotation(direct = false) {
       setDraft((current) => ({
         ...current,
-        responseTextAnnotations: current.responseTextAnnotations.map((entry) =>
-          entry.id === current.activeAnnotationId
-            ? { ...entry, annotation: current.annotationDraft.trim() || undefined }
-            : entry,
-        ),
+        textAnnotations: readAuthoredTextAnnotations(current),
         activeAnnotationId: null,
         annotationDraft: "",
         focusNonce: current.focusNonce + 1,
@@ -111,12 +132,10 @@ export function useThreadTextSelectionDraft(
         ...current,
         activeAnnotationId: null,
         annotationDraft: "",
-        responseTextAnnotations:
+        textAnnotations:
           current.annotationMode === "create"
-            ? current.responseTextAnnotations.filter(
-                (entry) => entry.id !== current.activeAnnotationId,
-              )
-            : current.responseTextAnnotations,
+            ? current.textAnnotations.filter((entry) => entry.id !== current.activeAnnotationId)
+            : current.textAnnotations,
       }));
     },
     consumeSubmission() {
@@ -128,7 +147,7 @@ export function useThreadTextSelectionDraft(
     removeAnnotation(id: string) {
       setDraft((current) => ({
         ...current,
-        responseTextAnnotations: current.responseTextAnnotations.filter((entry) => entry.id !== id),
+        textAnnotations: current.textAnnotations.filter((entry) => entry.id !== id),
         activeAnnotationId: current.activeAnnotationId === id ? null : current.activeAnnotationId,
       }));
     },
@@ -142,9 +161,9 @@ export function useThreadTextSelectionDraft(
       setDraft((current) => ({
         ...current,
         activeAnnotationId: null,
-        responseTextAnnotations: append
-          ? mergeById(current.responseTextAnnotations, context.responseTextAnnotations)
-          : context.responseTextAnnotations,
+        textAnnotations: append
+          ? mergeById(current.textAnnotations, context.textAnnotations)
+          : context.textAnnotations,
         selectedTextAttachments: append
           ? mergeById(current.selectedTextAttachments, context.selectedTextAttachments)
           : context.selectedTextAttachments,

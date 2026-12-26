@@ -2,8 +2,9 @@ import { useIntl } from "@/lib/i18n";
 import { useState } from "react";
 import { EditIcon, DeleteIcon, TextActionCommentIcon } from "@/components/shared/icons";
 import { NodexPopover, NodexPopoverContent, NodexPopoverTrigger } from "@/components/ui/popover";
+import { PageAnnotationReference } from "./page-annotation-reference";
 import type {
-  ResponseTextAnnotation,
+  TextAnnotation,
   ThreadTextSelection,
   ThreadTextSelectionContext,
 } from "../../../../shared/thread-text-selection";
@@ -22,7 +23,7 @@ export function ThreadTextSelectionAttachments({
   return (
     <>
       <TextSelectionAttachmentGroup
-        entries={context.responseTextAnnotations}
+        entries={context.textAnnotations}
         kind="annotation"
         onEdit={onEditAnnotation}
         onRemove={onRemoveAnnotation}
@@ -42,7 +43,7 @@ function TextSelectionAttachmentGroup({
   onEdit,
   onRemove,
 }: {
-  entries: readonly (ThreadTextSelection | ResponseTextAnnotation)[];
+  entries: readonly (ThreadTextSelection | TextAnnotation)[];
   kind: "annotation" | "selection";
   onEdit?: (id: string) => void;
   onRemove?: (id: string) => void;
@@ -83,10 +84,14 @@ function TextSelectionAttachmentGroup({
                 <span className="flex min-w-0 flex-1 flex-col gap-2">
                   <span>
                     <span className="block text-xs font-medium text-tertiary">
-                      {intl.formatMessage({
-                        id: "conversation.threadTextSelectionAttachments.selectedText",
-                        defaultMessage: "Selected text:",
-                      })}
+                      {"source" in entry && entry.source.kind === "page" ? (
+                        <PageAnnotationReference source={entry.source} />
+                      ) : (
+                        intl.formatMessage({
+                          id: "conversation.threadTextSelectionAttachments.selectedText",
+                          defaultMessage: "Selected text:",
+                        })
+                      )}
                     </span>
                     <span className="mt-0.5 block max-h-40 overflow-auto break-words whitespace-pre-wrap">
                       {entry.text}

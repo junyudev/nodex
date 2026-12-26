@@ -72,7 +72,7 @@ function resolveComposerFollowUpDisplayText(
     summarizeAttachment(intl, count(input.images), attachments.image),
     summarizeAttachment(intl, count(input.textAttachments), attachments.pastedText),
     summarizeAttachment(intl, count(input.commentAttachments), attachments.reviewComment),
-    summarizeAttachment(intl, count(input.responseTextAnnotations), attachments.annotation),
+    summarizeAttachment(intl, count(input.textAnnotations), attachments.annotation),
     summarizeAttachment(intl, count(input.selectedTextAttachments), attachments.selection),
     summarizeAttachment(
       intl,

@@ -8,7 +8,9 @@ import {
   type BrowserAnnotationFlow,
 } from "../../../shared/browser-annotation-interaction";
 import { useBrowserAnnotationKeymap } from "./browser-annotation-keyboard";
+import { keyboardActionHasContext } from "@/lib/keyboard-action-runtime";
 import {
+  ANNOTATE_COMMAND_ID,
   getCommandKeybindings,
   matchesKeyboardEventToCommand,
 } from "../../../shared/command-keybindings";
@@ -398,8 +400,8 @@ export function BrowserSidebarPanel({
   const annotationKeymap = useBrowserAnnotationKeymap();
   const annotationShortcuts = useMemo(
     () => ({
-      bindings: getCommandKeybindings(annotationKeymap, "toggleBrowserAnnotation").flatMap(
-        (binding) => (binding.key ? [binding.key] : []),
+      bindings: getCommandKeybindings(annotationKeymap, ANNOTATE_COMMAND_ID).flatMap((binding) =>
+        binding.key ? [binding.key] : [],
       ),
       platform: annotationKeymap.platform,
     }),
@@ -709,7 +711,9 @@ export function BrowserSidebarPanel({
       if (
         event.isComposing ||
         event.repeat ||
-        !matchesKeyboardEventToCommand(event, annotationKeymap, "toggleBrowserAnnotation")
+        !matchesKeyboardEventToCommand(event, annotationKeymap, ANNOTATE_COMMAND_ID) ||
+        // A Page being written in annotates its own selection.
+        keyboardActionHasContext(event, "page-annotation")
       )
         return;
       event.preventDefault();
