@@ -101,7 +101,10 @@ export function makeProviderEventAddresses() {
 }
 export type ProviderEventAddresses = ReturnType<typeof makeProviderEventAddresses>;
 
-/** FIFO delivery preserves cross-thread causality; admission budgets belong to individual threads. */
+/**
+ * FIFO delivery preserves cross-thread causality; admission budgets belong to individual threads.
+ * Only streamed text can arrive early, with a waiting flush of the same text: nothing depends on it.
+ */
 export const makeProviderEventBuffer = Effect.fnUntraced(function* (options: {
   readonly mapOverflow: (
     cause: BoundedQueue.BufferOverflow,
@@ -109,12 +112,11 @@ export const makeProviderEventBuffer = Effect.fnUntraced(function* (options: {
   readonly maxItems?: number;
   readonly maxBytes?: number;
 }) {
-  type Observation = ProviderAdapter.ProviderAdapterV2Observation;
   type Lane = {
-    key: string;
-    items: Array<{ observation: Observation; bytes: number }>;
-    bytes: number;
-    lost: boolean;
+    readonly key: string;
+    readonly events: Array<BoundedQueue.Waiting<ProviderAdapter.ProviderAdapterV2Event>>;
+    readonly backlog: BoundedQueue.Backlog<ProviderAdapter.ProviderAdapterV2Event>;
+    loss?: Extract<ProviderAdapter.ProviderAdapterV2Observation, { type: "observation_loss" }>;
   };
   const ready = yield* Queue.unbounded<Lane, ProviderAdapter.ProviderAdapterV2Error>();
   const lanes = new Map<string, Lane>();
@@ -128,8 +130,22 @@ export const makeProviderEventBuffer = Effect.fnUntraced(function* (options: {
       providerByThread.clear();
     }),
   );
-  const maxItems = options.maxItems ?? BoundedQueue.DEFAULT_MAX_ITEMS;
-  const maxBytes = options.maxBytes ?? BoundedQueue.DEFAULT_MAX_BYTES;
+  const maxItems = options.maxItems ?? BoundedQueue.AGENT_OUTPUT_BUDGET.maxItems;
+  const maxBytes = options.maxBytes ?? BoundedQueue.AGENT_OUTPUT_BUDGET.maxBytes;
+  const openLane = (key: string): Lane => {
+    const lane: Lane = {
+      key,
+      events: [],
+      backlog: new BoundedQueue.Backlog({
+        maxItems,
+        maxBytes,
+        sizeOf: ProviderAdapter.providerEventBytes,
+        joining: ProviderAdapter.joiningStreamedText,
+      }),
+    };
+    lanes.set(key, lane);
+    return lane;
+  };
   const route = (event: ProviderAdapter.ProviderAdapterV2Event) => {
     if (event.type === "provider_thread.updated" && event.providerThread.appThreadId !== null)
       providerByThread.set(event.providerThread.appThreadId, event.providerThread.id);
@@ -146,23 +162,23 @@ export const makeProviderEventBuffer = Effect.fnUntraced(function* (options: {
     threadId: ThreadId | undefined,
     cause: ProviderAdapter.ProviderAdapterV2Error,
   ) => {
-    const previous = lanes.get(key);
-    if (previous?.lost) return;
-    const lane = previous ?? { key, items: [], bytes: 0, lost: false };
-    lane.items = [{ observation: { type: "observation_loss", threadId, cause }, bytes: 0 }];
-    lane.bytes = 0;
-    lane.lost = true;
-    lanes.set(key, lane);
-    if (previous === undefined) Queue.offerUnsafe(ready, lane);
+    const lane = lanes.get(key) ?? openLane(key);
+    if (lane.loss !== undefined) return;
+    // The loss arrives with the token of the first event it replaces.
+    if (lane.events.length === 0) Queue.offerUnsafe(ready, lane);
+    lane.loss = { type: "observation_loss", threadId, cause };
+    lane.events.length = 0;
+    lane.backlog.clear();
   };
   const observations = Stream.fromEffectRepeat(
     Queue.take(ready).pipe(
-      Effect.map((lane) => {
-        const item = lane.items.shift();
-        if (item === undefined) return undefined;
-        lane.bytes -= item.bytes;
-        if (lane.items.length === 0 && lanes.get(lane.key) === lane) lanes.delete(lane.key);
-        return item.observation;
+      Effect.map((lane): ProviderAdapter.ProviderAdapterV2Observation | undefined => {
+        // Tokens of events a loss discarded find their lane closed.
+        if (lanes.get(lane.key) !== lane) return undefined;
+        const entry = lane.events.shift();
+        if (entry !== undefined) lane.backlog.release(entry);
+        if (lane.events.length === 0) lanes.delete(lane.key);
+        return entry === undefined ? lane.loss : { type: "event", event: entry.value };
       }),
     ),
   ).pipe(Stream.filter((signal) => signal !== undefined));
@@ -177,46 +193,21 @@ export const makeProviderEventBuffer = Effect.fnUntraced(function* (options: {
       Effect.sync(() => {
         if (ready.state._tag !== "Open") return;
         const { key, threadId } = route(event);
-        const lane = lanes.get(key);
-        if (lane?.lost) return;
-        let bytes: number;
-        try {
-          bytes = ProviderAdapter.providerEventBytes(event);
-        } catch {
-          bytes = Infinity;
-        }
-        if (
-          !Number.isFinite(bytes) ||
-          (lane?.items.length ?? 0) >= maxItems ||
-          (lane?.bytes ?? 0) + bytes > maxBytes
-        ) {
-          lose(
-            key,
-            threadId,
-            options.mapOverflow(
-              new BoundedQueue.BufferOverflow({
-                label: "Codex native thread events",
-                maxItems,
-                maxBytes,
-              }),
-            ),
-          );
+        const lane = lanes.get(key) ?? openLane(key);
+        if (lane.loss !== undefined) return;
+        const entry = lane.backlog.admit(event);
+        if (entry === "joined") return;
+        if (entry === "overflow") {
+          const cause = new BoundedQueue.BufferOverflow({
+            label: "Codex native thread events",
+            maxItems,
+            maxBytes,
+          });
+          lose(key, threadId, options.mapOverflow(cause));
           return;
         }
-        if (lane !== undefined) {
-          lane.items.push({ observation: { type: "event", event }, bytes });
-          lane.bytes += bytes;
-          Queue.offerUnsafe(ready, lane);
-          return;
-        }
-        const next = {
-          key,
-          items: [{ observation: { type: "event" as const, event }, bytes }],
-          bytes,
-          lost: false,
-        };
-        lanes.set(key, next);
-        Queue.offerUnsafe(ready, next);
+        lane.events.push(entry);
+        Queue.offerUnsafe(ready, lane);
       }),
     lose: (threadId: ThreadId, cause: ProviderAdapter.ProviderAdapterV2Error) =>
       Effect.sync(() => lose(providerByThread.get(threadId) ?? threadId, threadId, cause)),

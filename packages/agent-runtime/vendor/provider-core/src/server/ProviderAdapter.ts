@@ -230,6 +230,23 @@ export function providerEventBytes(event: ProviderAdapterV2Event): number {
   return encodedBytes(event);
 }
 
+/** Flushes of one streaming text that wait for the same reader are one flush. */
+export const joiningStreamedText = {
+  keyOf: (event: ProviderAdapterV2Event): string | undefined =>
+    event.type === "turn_item.updated" ? `${event.turnItem.threadId}:${event.turnItem.id}` : undefined,
+  join: (
+    waiting: ProviderAdapterV2Event,
+    next: ProviderAdapterV2Event,
+  ): ProviderAdapterV2Event | undefined => {
+    if (waiting.type !== "turn_item.updated" || next.type !== "turn_item.updated") return undefined;
+    const { textAppend: before } = waiting;
+    const { textAppend: added } = next;
+    if (before === undefined || added === undefined) return undefined;
+    if (before.offset + before.text.length !== added.offset) return undefined;
+    return { ...next, textAppend: { offset: before.offset, text: before.text + added.text } };
+  },
+};
+
 export class ProviderAdapterCapabilitiesError extends Schema.TaggedError<ProviderAdapterCapabilitiesError>()(
   "ProviderAdapterCapabilitiesError",
   {

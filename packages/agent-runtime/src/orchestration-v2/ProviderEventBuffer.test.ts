@@ -4,6 +4,7 @@ import {
   ProviderDriverKind,
   ProviderSessionId,
   ThreadId,
+  TurnItemId,
 } from "@nodex/runtime-contracts";
 import * as ProviderAdapter from "@nodex/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
@@ -28,6 +29,37 @@ const event = (thread: string, text: string): ProviderAdapter.ProviderAdapterV2E
     streaming: false,
     createdAt: DateTime.makeUnsafe(0),
     updatedAt: DateTime.makeUnsafe(0),
+  },
+});
+const flush = (
+  thread: string,
+  text: string,
+  added?: string,
+): ProviderAdapter.ProviderAdapterV2Event => ({
+  type: "turn_item.updated",
+  driver,
+  ...(added === undefined
+    ? {}
+    : { textAppend: { offset: text.length - added.length, text: added } }),
+  turnItem: {
+    id: TurnItemId.make(`${thread}:text`),
+    threadId: ThreadId.make(thread),
+    runId: null,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 1,
+    status: added === undefined ? "completed" : "running",
+    title: null,
+    startedAt: DateTime.makeUnsafe(0),
+    completedAt: null,
+    updatedAt: DateTime.makeUnsafe(0),
+    type: "assistant_message",
+    messageId: MessageId.make(`${thread}:text`),
+    text,
+    streaming: added !== undefined,
   },
 });
 const makeBuffer = (maxItems = 2) =>
@@ -56,6 +88,30 @@ it.effect("preserves FIFO causality across threads with independent admission bu
         Array.from(yield* buffer.events.pipe(Stream.take(4), Stream.runCollect)),
         events,
       );
+    }),
+  ),
+);
+
+it.effect("holds one flush of a streaming text while its reader is behind", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const buffer = yield* makeBuffer(4);
+      const text = "Working through the list.";
+      for (let end = 1; end <= text.length; end++)
+        yield* buffer.offer(flush("lead", text.slice(0, end), text[end - 1]));
+      const between = event("lead", "tool");
+      const final = flush("lead", text);
+      yield* buffer.offer(between);
+      yield* buffer.offer(final);
+      // A flush behind the final text must not overtake it.
+      const late = flush("lead", `${text}!`, "!");
+      yield* buffer.offer(late);
+      assert.deepEqual(Array.from(yield* buffer.events.pipe(Stream.take(4), Stream.runCollect)), [
+        flush("lead", text, text),
+        between,
+        final,
+        late,
+      ]);
     }),
   ),
 );

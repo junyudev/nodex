@@ -291,12 +291,7 @@ interface LiveSessionEntry {
   readonly openedRuntimeMode: ProviderAdapter.ProviderAdapterV2RuntimePolicy["runtimeMode"];
   readonly runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime;
   readonly exposedRuntime: ProviderAdapter.ProviderAdapterV2SessionRuntime;
-  readonly eventSubscribers: Ref.Ref<
-    ReadonlyMap<
-      number,
-      BoundedQueue.BoundedQueue<ProviderSessionEventSignal, ProviderAdapter.ProviderAdapterV2Error>
-    >
-  >;
+  readonly eventSubscribers: Ref.Ref<ReadonlyMap<number, EventSubscription>>;
   readonly terminalPublicationWaiters: Ref.Ref<ReadonlyMap<string, Deferred.Deferred<void>>>;
   readonly requestEventPermit: Semaphore.Semaphore;
   readonly scope: Scope.Closeable;
@@ -341,13 +336,10 @@ interface IdleThread {
   readonly generation: number;
 }
 
-type ProviderSessionEventSignal = {
-  readonly type: "event";
-  readonly event: ProviderAdapter.ProviderAdapterV2Event;
-};
-
-// One raw frame can publish several canonical updates before its terminal.
-export const MAX_EVENT_SUBSCRIPTION_ITEMS = BoundedQueue.DEFAULT_MAX_ITEMS * 2;
+type EventSubscription = BoundedQueue.BoundedQueue<
+  ProviderAdapter.ProviderAdapterV2Event,
+  ProviderAdapter.ProviderAdapterV2Error
+>;
 
 export interface ProviderSessionManagerV2LayerOptions {
   /** Maximum inactivity before an idle provider process is released. */
@@ -866,7 +858,7 @@ export const layerWithOptions = (
             Effect.forEach(
               subscribers,
               ([id, queue]) =>
-                BoundedQueue.offer(queue, { type: "event" as const, event }).pipe(
+                BoundedQueue.offer(queue, event).pipe(
                   Effect.flatMap((offered) => (offered ? Effect.void : dropSubscriber(entry, id))),
                 ),
               { discard: true },
@@ -2221,29 +2213,19 @@ export const layerWithOptions = (
         );
 
       const makeEventSubscription = (
-        subscribers: Ref.Ref<
-          ReadonlyMap<
-            number,
-            BoundedQueue.BoundedQueue<
-              ProviderSessionEventSignal,
-              ProviderAdapter.ProviderAdapterV2Error
-            >
-          >
-        >,
+        subscribers: Ref.Ref<ReadonlyMap<number, EventSubscription>>,
         runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
         threadId: ThreadId,
       ): Effect.Effect<ProviderAdapter.ProviderAdapterV2EventSubscription> =>
         Effect.gen(function* () {
           const queue = yield* BoundedQueue.make<
-            ProviderSessionEventSignal,
+            ProviderAdapter.ProviderAdapterV2Event,
             ProviderAdapter.ProviderAdapterV2Error
           >({
             label: "Provider event subscription",
-            maxItems: MAX_EVENT_SUBSCRIPTION_ITEMS,
-            sizeOf: (signal) =>
-              signal.type === "event"
-                ? ProviderAdapter.providerEventBytes(signal.event)
-                : BoundedQueue.encodedBytes(signal),
+            ...BoundedQueue.AGENT_OUTPUT_BUDGET,
+            sizeOf: ProviderAdapter.providerEventBytes,
+            joining: ProviderAdapter.joiningStreamedText,
             mapOverflow: (cause) =>
               new ProviderAdapter.ProviderAdapterEventStreamError({
                 driver: runtime.driver,
@@ -2275,25 +2257,14 @@ export const layerWithOptions = (
                 : Effect.void,
             ),
           );
-          const events = BoundedQueue.stream(queue).pipe(
-            Stream.map((signal) => signal.event),
-            Stream.ensuring(close),
-          );
+          const events = BoundedQueue.stream(queue).pipe(Stream.ensuring(close));
           return { events, close } satisfies ProviderAdapter.ProviderAdapterV2EventSubscription;
         });
 
       const decorateRuntime = (
         runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
         nativeGeneration: number,
-        eventSubscribers: Ref.Ref<
-          ReadonlyMap<
-            number,
-            BoundedQueue.BoundedQueue<
-              ProviderSessionEventSignal,
-              ProviderAdapter.ProviderAdapterV2Error
-            >
-          >
-        >,
+        eventSubscribers: Ref.Ref<ReadonlyMap<number, EventSubscription>>,
         terminalPublicationWaiters: LiveSessionEntry["terminalPublicationWaiters"],
         threadId: ThreadId,
       ): ManagedProviderSession => {
@@ -3548,15 +3519,9 @@ export const layerWithOptions = (
                     attributes: { provider: adapter.driver, operation: "open" },
                   }),
                 );
-              const eventSubscribers = yield* Ref.make<
-                ReadonlyMap<
-                  number,
-                  BoundedQueue.BoundedQueue<
-                    ProviderSessionEventSignal,
-                    ProviderAdapter.ProviderAdapterV2Error
-                  >
-                >
-              >(new Map());
+              const eventSubscribers = yield* Ref.make<ReadonlyMap<number, EventSubscription>>(
+                new Map(),
+              );
               const terminalPublicationWaiters = yield* Ref.make<
                 ReadonlyMap<string, Deferred.Deferred<void>>
               >(new Map());

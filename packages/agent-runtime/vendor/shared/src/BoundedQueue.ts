@@ -13,10 +13,10 @@ export const DEFAULT_MAX_BYTES = 8 * 1024 * 1024;
 export const MAX_PROMPT_BYTES = 32 * 1024 * 1024;
 export const MAX_FRAME_BYTES = DEFAULT_MAX_BYTES;
 /**
- * Agent SDK frames are tiny and the Agent decides how many there are: one long
- * model output streams thousands within moments. Only their bytes bound memory.
+ * An Agent decides how many messages it sends: one long output streams thousands within
+ * moments, and dozens of subagents can return at once. Only their bytes bound memory.
  */
-export const SDK_FRAME_BUDGET = {
+export const AGENT_OUTPUT_BUDGET = {
   maxItems: Number.POSITIVE_INFINITY,
   maxBytes: MAX_PROMPT_BYTES,
 } as const;
@@ -35,14 +35,12 @@ export class BufferOverflow extends Schema.TaggedError<BufferOverflow>()("Buffer
 
 export interface BoundedQueue<A, E> {
   readonly failed: Deferred.Deferred<never, E>;
-  readonly queue: Queue.Queue<{ readonly value: A; readonly bytes: number }, E | Cause.Done>;
+  readonly queue: Queue.Queue<Waiting<A>, E | Cause.Done>;
   readonly mapOverflow: (error: BufferOverflow) => E;
   readonly label: string;
   readonly maxItems: number;
   readonly maxBytes: number;
-  readonly sizeOf: (value: A) => number;
-  items: number;
-  bytes: number;
+  readonly backlog: Backlog<A>;
   failure: Option.Option<E>;
 }
 
@@ -52,20 +50,103 @@ export const encodedBytes = (value: unknown): number => {
   return encoder.encode(JSON.stringify(value) ?? "null").byteLength;
 };
 
+/** How a value can join an earlier one of its record that still waits, instead of queueing. */
+export interface Joining<A> {
+  readonly keyOf: (value: A) => string | undefined;
+  /** The value that stands for both, or undefined when each must arrive on its own. */
+  readonly join: (waiting: A, next: A) => A | undefined;
+}
+
+export interface Waiting<A> {
+  value: A;
+  bytes: number;
+  readonly key: string | undefined;
+}
+
+interface BacklogOptions<A> {
+  readonly maxItems: number;
+  readonly maxBytes: number;
+  readonly sizeOf: (value: A) => number;
+  readonly joining?: Joining<A> | undefined;
+}
+
+/** The accounting of what one reader has yet to take. Its owner keeps the order. */
+export class Backlog<A> {
+  items = 0;
+  bytes = 0;
+  /** The newest waiting value of each record. Joining an older one would reorder the record. */
+  readonly #newest = new Map<string, Waiting<A>>();
+
+  readonly #options: BacklogOptions<A>;
+
+  constructor(options: BacklogOptions<A>) {
+    this.#options = options;
+  }
+
+  /** The entry to queue, or why there is none: the value joined another, or exceeds the budget. */
+  admit(value: A): Waiting<A> | "joined" | "overflow" {
+    const { joining, sizeOf } = this.#options;
+    const key = joining?.keyOf(value);
+    const waiting = key === undefined ? undefined : this.#newest.get(key);
+    const joined = waiting === undefined ? undefined : joining?.join(waiting.value, value);
+    const next = joined ?? value;
+    let bytes: number;
+    try {
+      bytes = sizeOf(next);
+    } catch {
+      return "overflow";
+    }
+    const retained = this.bytes + bytes - (joined === undefined ? 0 : waiting!.bytes);
+    if (
+      !Number.isFinite(bytes) ||
+      bytes < 0 ||
+      retained > this.#options.maxBytes ||
+      (joined === undefined && this.items >= this.#options.maxItems)
+    )
+      return "overflow";
+    this.bytes = retained;
+    if (joined !== undefined) {
+      waiting!.value = joined;
+      waiting!.bytes = bytes;
+      return "joined";
+    }
+    const entry = { value, bytes, key };
+    this.items++;
+    if (key !== undefined) this.#newest.set(key, entry);
+    return entry;
+  }
+
+  /** Bytes the budget would still hold with this value queued. */
+  roomBeside(value: A): number {
+    return this.#options.maxBytes - this.bytes - this.#options.sizeOf(value);
+  }
+
+  release(entry: Waiting<A>): void {
+    this.items = Math.max(0, this.items - 1);
+    this.bytes = Math.max(0, this.bytes - entry.bytes);
+    if (entry.key !== undefined && this.#newest.get(entry.key) === entry)
+      this.#newest.delete(entry.key);
+  }
+
+  clear(): void {
+    this.items = 0;
+    this.bytes = 0;
+    this.#newest.clear();
+  }
+}
+
 export const make = <A, E>(options: {
   readonly label: string;
   readonly mapOverflow: (error: BufferOverflow) => E;
   readonly maxItems?: number;
   readonly maxBytes?: number;
   readonly sizeOf?: (value: A) => number;
+  readonly joining?: Joining<A>;
 }): Effect.Effect<BoundedQueue<A, E>> =>
   Effect.gen(function* () {
     const maxItems = options.maxItems ?? DEFAULT_MAX_ITEMS;
     const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
-    const queue = yield* Queue.bounded<
-      { readonly value: A; readonly bytes: number },
-      E | Cause.Done
-    >(maxItems);
+    const queue = yield* Queue.bounded<Waiting<A>, E | Cause.Done>(maxItems);
     const failed = yield* Deferred.make<never, E>();
     return {
       failed,
@@ -73,10 +154,13 @@ export const make = <A, E>(options: {
       label: options.label,
       maxItems,
       maxBytes,
-      sizeOf: options.sizeOf ?? encodedBytes,
+      backlog: new Backlog({
+        maxItems,
+        maxBytes,
+        sizeOf: options.sizeOf ?? encodedBytes,
+        joining: options.joining,
+      }),
       mapOverflow: options.mapOverflow,
-      items: 0,
-      bytes: 0,
       failure: Option.none<E>(),
     };
   });
@@ -88,8 +172,7 @@ export const failCauseUnsafe = <A, E>(self: BoundedQueue<A, E>, cause: Cause.Cau
   Deferred.doneUnsafe(self.failed, Effect.failCause(cause));
   Queue.failCauseUnsafe(self.queue, cause);
   Queue.shutdownUnsafe(self.queue);
-  self.items = 0;
-  self.bytes = 0;
+  self.backlog.clear();
 };
 
 export const overflowUnsafe = <A, E>(self: BoundedQueue<A, E>): void => {
@@ -111,25 +194,16 @@ const admit = <A, E>(
 ): Effect.Effect<boolean> =>
   Effect.sync(() => {
     if (Option.isSome(self.failure) || self.queue.state._tag !== "Open") return false;
-    let bytes: number;
-    try {
-      bytes = self.sizeOf(value);
-    } catch {
+    const entry = self.backlog.admit(value);
+    if (entry === "overflow") {
       if (failOnOverflow) overflowUnsafe(self);
       return false;
     }
-    if (
-      !Number.isFinite(bytes) ||
-      bytes < 0 ||
-      self.items >= self.maxItems ||
-      self.bytes + bytes > self.maxBytes
-    ) {
-      if (failOnOverflow) overflowUnsafe(self);
+    if (entry === "joined") return true;
+    if (!Queue.offerUnsafe(self.queue, entry)) {
+      self.backlog.release(entry);
       return false;
     }
-    if (!Queue.offerUnsafe(self.queue, { value, bytes })) return false;
-    self.items++;
-    self.bytes += bytes;
     return true;
   });
 
@@ -141,10 +215,9 @@ export const offer = <A, E>(self: BoundedQueue<A, E>, value: A): Effect.Effect<b
 
 export const take = <A, E>(self: BoundedQueue<A, E>): Effect.Effect<A, E | Cause.Done> =>
   Queue.take(self.queue).pipe(
-    Effect.map(({ value, bytes }) => {
-      self.items = Math.max(0, self.items - 1);
-      self.bytes = Math.max(0, self.bytes - bytes);
-      return value;
+    Effect.map((entry) => {
+      self.backlog.release(entry);
+      return entry.value;
     }),
   );
 
@@ -163,8 +236,7 @@ export const clear = <A, E>(self: BoundedQueue<A, E>): Effect.Effect<void> =>
     Effect.ignore,
     Effect.tap(() =>
       Effect.sync(() => {
-        self.items = 0;
-        self.bytes = 0;
+        self.backlog.clear();
       }),
     ),
     Effect.asVoid,
@@ -174,8 +246,7 @@ export const end = <A, E>(self: BoundedQueue<A, E>): Effect.Effect<void> =>
 export const shutdown = <A, E>(self: BoundedQueue<A, E>): Effect.Effect<void> =>
   Effect.sync(() => {
     Queue.shutdownUnsafe(self.queue);
-    self.items = 0;
-    self.bytes = 0;
+    self.backlog.clear();
   });
 
 // Arrays parked for causal replay use the same fail-fast budget as their owning
@@ -316,7 +387,7 @@ export const appendSdkUnsafe = <A, E, B>(
   self: BoundedQueue<A, E>,
   current: ReadonlyArray<B>,
   ...values: ReadonlyArray<B>
-): Array<B> => appendWithinBudget(self, current, values, SDK_FRAME_BUDGET);
+): Array<B> => appendWithinBudget(self, current, values, AGENT_OUTPUT_BUDGET);
 export const pushSdkUnsafe = <A, E, B>(
   self: BoundedQueue<A, E>,
   current: Array<B>,

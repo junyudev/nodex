@@ -1106,7 +1106,7 @@ export const offerAcpToolEvent = Effect.fnUntraced(function* <A, E>(
     yield* BoundedQueue.offer(queue, event);
     return;
   }
-  const available = queue.maxBytes - queue.bytes - queue.sizeOf(withoutImages);
+  const available = queue.backlog.roomBeside(withoutImages);
   if (available > 0) {
     const bounded = limitImages(event, available);
     if (yield* BoundedQueue.tryOffer(queue, bounded)) return;
