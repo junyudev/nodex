@@ -1,12 +1,14 @@
 import type { DiagnosticsSettings } from "./types";
 import { createSentryPrivacyOptions } from "../../shared/diagnostics/sentry-options";
 import { isDiagnosticsSettings } from "../../shared/diagnostics/diagnostics-settings";
+import { installRenderFailureCapture } from "./render-failure-reporting";
 import { installRendererTracing, type RendererTracing } from "./renderer-tracing";
 
 interface RendererSentryAdapter {
   init: (options: Record<string, unknown>) => void;
   replayIntegration: (options: Record<string, unknown>) => unknown;
   readonly tracing?: RendererTracing;
+  readonly captureRenderFailure?: Parameters<typeof installRenderFailureCapture>[0];
 }
 
 interface RendererProcessLike {
@@ -64,6 +66,7 @@ async function loadDefaultAdapter(): Promise<RendererSentryAdapter> {
     },
     replayIntegration: (options) => sentry.replayIntegration(options),
     tracing: react,
+    captureRenderFailure: react.captureReactException,
   };
 }
 
@@ -99,6 +102,7 @@ export async function initializeRendererSentry(
   // the SDK's per-event `event.process` tag already identifies the reporting process.
   adapter.init(initOptions);
   if (adapter.tracing) installRendererTracing(adapter.tracing);
+  installRenderFailureCapture(adapter.captureRenderFailure ?? null);
   initialized = true;
   return true;
 }
@@ -106,4 +110,5 @@ export async function initializeRendererSentry(
 export function resetRendererSentryForTests(): void {
   initialized = false;
   installRendererTracing(null);
+  installRenderFailureCapture(null);
 }
