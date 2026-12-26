@@ -282,6 +282,13 @@ and hook bodies, including their nested callbacks; release pending state through
 uncompiled functions; after fixing bailouts, `vp run react-compiler:baseline`
 records the lower counts. Oxlint's compiler rules alone do not cover these bailouts.
 
+All callbacks a component or hook creates in one render share that render's scope, whether React
+Compiler or `useCallback` keeps them. A callback that outlives its render therefore keeps every
+value and callback of it in memory. When two callbacks that others call change at different times,
+each new one holds the render the other came from, and old renders pile up for as long as the
+component stays mounted. In a component that lives as long as the window, such as the sidebar, look
+up data that changes on its own through a function outside the component and pass the data in.
+
 Consume the value returned by `useSyncExternalStore`. Subscribing only to
 force a render and then reading an unrelated mutable registry is not a
 reactive dependency. If an owner intentionally exposes a revision rather

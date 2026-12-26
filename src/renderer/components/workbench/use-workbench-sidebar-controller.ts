@@ -249,11 +249,42 @@ function reportChatPinError(pin: boolean): void {
   );
 }
 
+/** The chat a sidebar row stands for, once the window knows it. */
+function knownSessionOf(
+  knownSessions: readonly ProjectSession[],
+  item: CodexSidebarThreadItem,
+): ProjectSession | null {
+  return (
+    knownSessions.find((candidate) =>
+      item.sessionId
+        ? candidate.id === item.sessionId
+        : candidate.thread?.threadId === item.threadId,
+    ) ?? null
+  );
+}
+
+/** The sidebar row a chat has, or would have. */
+function sidebarKeyOf(
+  threadItemsByKey: CodexSidebarThreadSyncModel["threadItemsByKey"],
+  session: ProjectSessionDomain,
+): string {
+  for (const [key, item] of threadItemsByKey) {
+    if (item.sessionId === session.id) return key;
+    if (session.thread && item.threadId === session.thread.threadId) return key;
+  }
+  return `local:session:${session.id}`;
+}
+
 /**
  * Owns the Sidebar Module's session catalog commands and native menu Adapter.
  *
  * The Shell supplies routing and storage ports; this hook owns all behavior
  * attached to Sidebar project/session/thread affordances.
+ *
+ * The callbacks of one render share its scope, so one that outlives the render keeps that
+ * render's catalog and other callbacks alive. Two that change at different times would hold each
+ * other's old renders for good. A callback that others here call must therefore change with the
+ * catalog or never; data that changes on its own is looked up by a function outside the hook.
  */
 export function useWorkbenchSidebarController({
   homeScope,
@@ -290,15 +321,7 @@ export function useWorkbenchSidebarController({
     finishContextMenu,
   } = sidebarState;
   const { refresh: refreshSidebarThreadSnapshot, setPinned: setSidebarThreadPinned } = sidebarSync;
-  const knownSessionOf = useCallback(
-    (item: CodexSidebarThreadItem) =>
-      knownSessions.find((candidate) =>
-        item.sessionId
-          ? candidate.id === item.sessionId
-          : candidate.thread?.threadId === item.threadId,
-      ) ?? null,
-    [knownSessions],
-  );
+  const { threadItemsByKey } = sidebarThreadModel;
   // A shown chat that moves into a Project opens that Project, as selecting it there would.
   const shownChatId = catalog.active?.domain.id ?? null;
   const shownChatProjectId = catalog.active?.domain.projectId ?? null;
@@ -460,7 +483,7 @@ export function useWorkbenchSidebarController({
     (item: CodexSidebarThreadItem) => {
       if (item.disabled) return;
 
-      const session = knownSessionOf(item);
+      const session = knownSessionOf(knownSessions, item);
       const sessionId = item.sessionId ?? session?.id ?? null;
       if (!sessionId) return;
       if (session) void readSessionMenuFacts(session);
@@ -475,7 +498,7 @@ export function useWorkbenchSidebarController({
         })
         .catch(() => undefined);
     },
-    [catalog, knownSessionOf, readSessionMenuFacts, warmProjectSessionDbViewBoards],
+    [catalog, knownSessions, readSessionMenuFacts, warmProjectSessionDbViewBoards],
   );
 
   useEffect(() => {
@@ -563,7 +586,7 @@ export function useWorkbenchSidebarController({
     async (item: CodexSidebarThreadItem) => {
       if (item.disabled) return;
       const nextPinned = !item.pinned;
-      const sessionId = item.sessionId ?? knownSessionOf(item)?.id;
+      const sessionId = item.sessionId ?? knownSessionOf(knownSessions, item)?.id;
       try {
         if (item.kind === "pending-worktree") {
           if (!item.pendingWorktreeId) return;
@@ -577,7 +600,7 @@ export function useWorkbenchSidebarController({
         reportChatPinError(nextPinned);
       }
     },
-    [knownSessionOf, queryClient, setSidebarThreadPinned],
+    [knownSessions, queryClient, setSidebarThreadPinned],
   );
 
   const selectSessionAndFocus = useCallback(
@@ -607,7 +630,7 @@ export function useWorkbenchSidebarController({
         setPendingWorktreeClientThreadId(item.threadId);
         return;
       }
-      const existingSession = knownSessionOf(item);
+      const existingSession = knownSessionOf(knownSessions, item);
       if (existingSession) {
         selectSessionAndFocus(existingSession, focus);
         return;
@@ -641,7 +664,7 @@ export function useWorkbenchSidebarController({
     [
       catalog,
       holdPlace,
-      knownSessionOf,
+      knownSessions,
       selectSessionAndFocus,
       setAutomationsPath,
       setLocalEnvironmentSettingsInitial,
@@ -785,19 +808,8 @@ export function useWorkbenchSidebarController({
     });
   };
 
-  const resolveSidebarArchivePendingKeyForSession = useCallback(
-    (session: ProjectSessionDomain) => {
-      for (const [key, item] of sidebarThreadModel.threadItemsByKey) {
-        if (item.sessionId === session.id) return key;
-        if (session.thread && item.threadId === session.thread.threadId) return key;
-      }
-      return `local:session:${session.id}`;
-    },
-    [sidebarThreadModel.threadItemsByKey],
-  );
-
   const archiveSessionWithSidebarPendingState = async (session: ProjectSessionDomain) => {
-    const pendingKey = resolveSidebarArchivePendingKeyForSession(session);
+    const pendingKey = sidebarKeyOf(threadItemsByKey, session);
     if (!beginArchive(pendingKey)) return;
 
     await runWithCleanup(() => archiveSession(session), {
@@ -824,7 +836,7 @@ export function useWorkbenchSidebarController({
           return;
         }
 
-        const session = sessionOverride ?? knownSessionOf(item);
+        const session = sessionOverride ?? knownSessionOf(knownSessions, item);
         if (session) {
           await archiveSession(session);
           return;
@@ -887,10 +899,12 @@ export function useWorkbenchSidebarController({
 
     return await runWithCleanup(
       async () => {
-        const session = knownSessionOf(item);
+        const session = knownSessionOf(knownSessions, item);
         if (session) {
           const leaving = new Set(
-            together.flatMap((other) => other.sessionId ?? knownSessionOf(other)?.id ?? []),
+            together.flatMap(
+              (other) => other.sessionId ?? knownSessionOf(knownSessions, other)?.id ?? [],
+            ),
           );
           return await archiveSessionQuietly(session, leaving);
         }
@@ -918,7 +932,7 @@ export function useWorkbenchSidebarController({
 
   const markSidebarThreadItemRead = useCallback(
     async (item: CodexSidebarThreadItem) => {
-      const session = knownSessionOf(item);
+      const session = knownSessionOf(knownSessions, item);
       if (session) {
         await setSessionUnread(session, false);
         return;
@@ -931,7 +945,7 @@ export function useWorkbenchSidebarController({
       }
       await codexControl.markConversationAsRead(item.threadId);
     },
-    [codexControl, knownSessionOf, queryClient, setSessionUnread],
+    [codexControl, knownSessions, queryClient, setSessionUnread],
   );
 
   const toggleSessionUnread = useCallback(
