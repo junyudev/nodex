@@ -1,13 +1,15 @@
 import { createContext, useContext, type ReactNode } from "react";
 import type { ProtocolAppInfo } from "../../../../../lib/types";
 
-const ThreadMcpAppsContext = createContext<readonly ProtocolAppInfo[]>([]);
+const NO_APPS: readonly ProtocolAppInfo[] = [];
+
+const ThreadMcpAppsContext = createContext(NO_APPS);
 
 export function ThreadMcpAppsProvider({
-  apps,
+  apps = NO_APPS,
   children,
 }: {
-  apps: readonly ProtocolAppInfo[];
+  apps?: readonly ProtocolAppInfo[];
   children: ReactNode;
 }) {
   return <ThreadMcpAppsContext.Provider value={apps}>{children}</ThreadMcpAppsContext.Provider>;

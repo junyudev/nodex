@@ -189,7 +189,7 @@ function LocalConversationTurnEntryComponent({
                 : backgroundAgentRows,
             cwd: threadCwd,
             projectlessOutputDirectory,
-            mcpApps: mcpApps ?? [],
+            mcpApps,
             mcpServerStatuses: mcpServerStatuses ?? null,
             endResourcePaths,
             endResources: isTimelineEntry ? undefined : resources,
@@ -323,7 +323,7 @@ function LocalConversationTurnEntryComponent({
                   }
             }
             hostId={hostId}
-            mcpApps={mcpApps ?? []}
+            mcpApps={mcpApps}
             agentBodyCollapsed={persistedCollapsed ?? turnModel.defaultAgentBodyCollapsed}
             onAgentBodyCollapsedChange={(turnKey, collapsed) => {
               if (turnKey !== entry.turnKey) return;

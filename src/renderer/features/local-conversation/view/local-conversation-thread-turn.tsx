@@ -707,7 +707,7 @@ export function ThreadLiveActivityFallback({
 export function ThreadTurn(props: ThreadTurnProps) {
   const turn = normalizeThreadLiveActivity(props.turn);
   return (
-    <ThreadMcpAppsProvider apps={props.mcpApps ?? []}>
+    <ThreadMcpAppsProvider apps={props.mcpApps}>
       <ThreadTurnBody {...props} turn={turn} agentBodyUnits={turn.agentBodyUnits} />
     </ThreadMcpAppsProvider>
   );

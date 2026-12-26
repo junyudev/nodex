@@ -478,6 +478,13 @@ function resolveSelectorIdentity(value: object | null | undefined): number {
   return identity;
 }
 
+/**
+ * Models kept for one entry at one revision, the least recently read leaving first. A turn's row,
+ * its navigation item and a preview may each read it their own way at once. Any further variant is
+ * one whose surroundings have since changed, as they keep doing around a finished turn.
+ */
+const MODELS_PER_ENTRY = 4;
+
 export function createTurnRenderModelSelector(
   build: TurnRenderModelBuilder = buildTurnRenderModel,
 ): TurnRenderModelSelector {
@@ -535,7 +542,11 @@ export function createTurnRenderModelSelector(
       cachedEntry !== undefined &&
       areVisibleConversationTurnRenderRevisionsEqual(cachedEntry.revision, revision);
     const cached = isSameRevision ? cachedEntry.modelsByVariant.get(cacheKey) : undefined;
-    if (cached) return cached;
+    if (cached) {
+      cachedEntry?.modelsByVariant.delete(cacheKey);
+      cachedEntry?.modelsByVariant.set(cacheKey, cached);
+      return cached;
+    }
 
     const model = build({
       turn: input.entry.turn,
@@ -566,6 +577,10 @@ export function createTurnRenderModelSelector(
     const nextModels = isSameRevision
       ? cachedEntry.modelsByVariant
       : new Map<string, ThreadTurnModel>();
+    for (const oldest of nextModels.keys()) {
+      if (nextModels.size < MODELS_PER_ENTRY) break;
+      nextModels.delete(oldest);
+    }
     nextModels.set(cacheKey, model);
     cacheByEntry.set(input.entry, {
       revision,

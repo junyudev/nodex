@@ -1,3 +1,3 @@
-Nodex's window takes less memory when it stays open for a long time while Agents work. Each time a
-chat changed, the sidebar could keep a copy of the whole chat list it had shown before; it now lets
-old copies go.
+Nodex's window takes much less memory when it stays open while Agents work. Whenever a chat changed,
+the window could keep another copy of the sidebar's chat list and of every reply on screen, and it
+never let them go.

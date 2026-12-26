@@ -542,6 +542,29 @@ describe("buildTurnRenderModel", () => {
     expect(projectionCount).toBe(3);
   });
 
+  test("keeps the models still being read and lets superseded ones go", () => {
+    let projectionCount = 0;
+    const selectModel = createTurnRenderModelSelector((input) => {
+      projectionCount += 1;
+      return buildTurnRenderModel(input);
+    });
+    const entry = buildVisibleEntry(buildTurn({ status: "completed" }));
+    const readRow = (statusSummary: string) =>
+      selectModel({ entry, backgroundAgents: [buildBackgroundAgent({ statusSummary })] });
+
+    const navigation = selectModel({ entry });
+    const first = readRow("Step 0");
+    for (let step = 1; step <= 20; step += 1) {
+      readRow(`Step ${step}`);
+      expect(selectModel({ entry })).toBe(navigation);
+    }
+    expect(projectionCount).toBe(22);
+
+    // The first row model has left, so reading it again builds another.
+    expect(readRow("Step 0")).not.toBe(first);
+    expect(projectionCount).toBe(23);
+  });
+
   test("refreshes identity-stable live items once per canonical turn revision", () => {
     let projectionCount = 0;
     const selectModel = createTurnRenderModelSelector((input) => {
