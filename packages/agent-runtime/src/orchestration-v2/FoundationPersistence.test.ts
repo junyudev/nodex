@@ -748,6 +748,92 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
     }),
   );
 
+  it.effect("records finished work again only when more than its times changed", () =>
+    Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const ended = yield* DateTime.now;
+      const later = DateTime.add(ended, { minutes: 5 });
+      const threadId = ThreadId.make("thread:foundation-repeated-work");
+      let report = 0;
+      const work = (at: DateTime.Utc, output: string) => {
+        const event = {
+          threadId,
+          occurredAt: at,
+          id: EventId.make(`event:foundation-repeated-work:${(report += 1)}`),
+        };
+        return [
+          {
+            ...event,
+            type: "turn-item.updated",
+            payload: {
+              id: TurnItemId.make("turn-item:foundation-repeated-work"),
+              threadId,
+              runId: null,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: { driver: providerDriver, nativeId: "call", strength: "strong" },
+              parentItemId: null,
+              ordinal: 1,
+              status: "completed",
+              title: null,
+              startedAt: at,
+              completedAt: at,
+              updatedAt: at,
+              type: "command_execution",
+              input: "ls",
+              output,
+              exitCode: 0,
+            },
+          },
+          {
+            ...event,
+            id: EventId.make(`${event.id}:message`),
+            type: "message.updated",
+            payload: {
+              id: MessageId.make("message:foundation-repeated-work"),
+              threadId,
+              runId: null,
+              nodeId: null,
+              role: "assistant",
+              text: output,
+              attachments: [],
+              streaming: false,
+              createdBy: "agent",
+              creationSource: "provider",
+              createdAt: ended,
+              updatedAt: at,
+            },
+          },
+        ] satisfies ReadonlyArray<OrchestrationV2DomainEvent>;
+      };
+      yield* eventSink.write({
+        events: [
+          threadCreatedEvent({
+            id: "event:foundation-repeated-work:thread",
+            thread: makeThread(threadId, ended),
+            now: ended,
+          }),
+          ...work(ended, "first"),
+        ],
+      });
+
+      // An Agent asked again repeats the whole turn, and dates it by when it was asked.
+      assert.deepEqual(yield* eventSink.write({ events: work(later, "first") }), []);
+      const corrected = yield* eventSink.write({ events: work(later, "whole") });
+      assert.deepEqual(
+        corrected.map(({ event }) => event.type),
+        ["turn-item.updated", "message.updated"],
+      );
+      const [item] = (yield* projectionStore.getThreadRecords(threadId, ["turnItems"])).turnItems;
+      assert.ok(item?.type === "command_execution" && item.completedAt !== null);
+      assert.equal(item.output, "whole");
+      // A subagent that worked again under the same identity ended at another time.
+      assert.isTrue(DateTime.Equivalence(item.completedAt, later));
+    }),
+  );
+
   it.effect("replays shared provider-session payloads across every bound thread", () =>
     Effect.gen(function* () {
       const eventSink = yield* EventSink.EventSinkV2;

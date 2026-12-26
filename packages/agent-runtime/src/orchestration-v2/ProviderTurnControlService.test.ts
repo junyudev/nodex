@@ -270,6 +270,7 @@ it.effect(
           getThreadRecords: () => Effect.die("unused record read"),
           getRuntimeRequest: () => Effect.die("unused getRuntimeRequest"),
           getNode: () => Effect.die("unused getNode"),
+          getMessage: () => Effect.die("unused getMessage"),
           getRunningTurnContext: () => Effect.die("unused getRunningTurnContext"),
           getThreadProviderContext: () => Effect.die("unused getThreadProviderContext"),
           getQuestionsBeforeMessage: () => Effect.die("unused getQuestionsBeforeMessage"),
