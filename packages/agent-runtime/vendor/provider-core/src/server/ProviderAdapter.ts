@@ -808,6 +808,17 @@ export interface ProviderAdapterV2TurnReconciliation {
     | "process_gone";
   /** Idempotent snapshots normalized exactly like live events, in delivery order. */
   readonly events: ReadonlyArray<ProviderAdapterV2Event>;
+  /**
+   * What each subagent of the turn did, to be taken in before the turn's end. Every subagent is a
+   * read of its own, because a turn can have dozens and one answer must not wait for all. A read
+   * can be repeated, and is once part of its output was unavailable.
+   */
+  readonly subagentOutput?: ReadonlyArray<
+    Effect.Effect<
+      Pick<ProviderAdapterV2TurnReconciliation, "events" | "outputUnavailable">,
+      ProviderAdapterV2Error
+    >
+  >;
   /** The status is certain, but output the caller missed could not be read. */
   readonly outputUnavailable?: true;
   readonly failure?: import("@nodex/runtime-contracts").OrchestrationV2ProviderFailure;
