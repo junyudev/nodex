@@ -59,6 +59,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@nodex/provider-core/server/IdAllocator";
+import { makeProviderEventAddresses, type ProviderEventAddresses } from "./ProviderEventBuffer.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ProviderAdapter from "@nodex/provider-core/server/ProviderAdapter";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
@@ -271,7 +272,7 @@ export class ProviderSessionManagerV2 extends Context.Service<
 
 interface LiveSessionEntry {
   readonly openedForThreadId: ThreadId;
-  readonly observedChildParents: Map<ThreadId, ThreadId>;
+  readonly eventAddresses: ProviderEventAddresses;
   readonly attachedThreadIds: ReadonlySet<ThreadId>;
   readonly loadedProviderThreadKeyByThread: ReadonlyMap<ThreadId, string>;
   /**
@@ -807,43 +808,44 @@ export const layerWithOptions = (
             );
       const subscriptionThreads = new WeakMap<object, ThreadId>();
       const runtimeViews = new WeakMap<object, Map<ThreadId, ManagedProviderSession>>();
-      const belongsToThread = (
-        entry: LiveSessionEntry,
-        owner: ThreadId | undefined,
-        threadId: ThreadId | undefined,
-      ) => {
-        if (owner === undefined || threadId === undefined) return false;
-        const seen = new Set<ThreadId>();
-        while (!seen.has(threadId)) {
-          if (owner === threadId) return true;
-          seen.add(threadId);
-          const parent = entry.observedChildParents.get(threadId);
-          if (parent === undefined) return false;
-          threadId = parent;
-        }
-        return false;
-      };
+      /**
+       * The subscribers an event or loss concerns: the replies of its thread and of the
+       * threads it descends from. An attached thread with none has nothing to inform.
+       * Unknown ownership reaches everyone, never nobody.
+       */
+      const subscribersOf = (entry: LiveSessionEntry, threadId: ThreadId | undefined) =>
+        Effect.gen(function* () {
+          const subscribers = Array.from(yield* Ref.get(entry.eventSubscribers));
+          if (threadId === undefined) return subscribers;
+          const lineage = entry.eventAddresses.lineage(threadId);
+          const owners = subscribers.filter(([, queue]) => {
+            const owner = subscriptionThreads.get(queue);
+            return owner !== undefined && lineage.has(owner);
+          });
+          if (owners.length > 0) return owners;
+          const attached =
+            (yield* Ref.get(sessions)).get(sessionKey(entry.runtime.providerSessionId))
+              ?.attachedThreadIds ?? entry.attachedThreadIds;
+          return Array.from(lineage).some((id) => attached.has(id)) ? [] : subscribers;
+        });
+      const dropSubscriber = (entry: LiveSessionEntry, id: number) =>
+        Ref.update(entry.eventSubscribers, (latest) => {
+          const next = new Map(latest);
+          next.delete(id);
+          return next;
+        });
       const publishToSubscribers = (
         entry: LiveSessionEntry,
         event: ProviderAdapter.ProviderAdapterV2Event,
       ) =>
-        Ref.get(entry.eventSubscribers).pipe(
+        subscribersOf(entry, entry.eventAddresses.resolve(event)).pipe(
           Effect.flatMap((subscribers) =>
             Effect.forEach(
               subscribers,
-              ([id, queue]) => {
-                return BoundedQueue.offer(queue, { type: "event" as const, event }).pipe(
-                  Effect.flatMap((offered) =>
-                    offered
-                      ? Effect.void
-                      : Ref.update(entry.eventSubscribers, (latest) => {
-                          const next = new Map(latest);
-                          next.delete(id);
-                          return next;
-                        }),
-                  ),
-                );
-              },
+              ([id, queue]) =>
+                BoundedQueue.offer(queue, { type: "event" as const, event }).pipe(
+                  Effect.flatMap((offered) => (offered ? Effect.void : dropSubscriber(entry, id))),
+                ),
               { discard: true },
             ),
           ),
@@ -2236,10 +2238,10 @@ export const layerWithOptions = (
         const cached = runtimeViews.get(runtime)?.get(threadId);
         if (cached !== undefined) return cached;
         const providerSessionId = runtime.providerSessionId;
-        const subscribeEvents = Effect.gen(function* () {
+        const subscribeEvents = Effect.fnUntraced(function* (subscriber: ThreadId) {
           const current = (yield* Ref.get(sessions)).get(sessionKey(providerSessionId));
           if (current?.runtime === runtime)
-            return yield* makeEventSubscription(eventSubscribers, runtime, threadId);
+            return yield* makeEventSubscription(eventSubscribers, runtime, subscriber);
           return {
             events: Stream.fail(
               new ProviderAdapter.ProviderAdapterEventStreamError({
@@ -2294,6 +2296,22 @@ export const layerWithOptions = (
                 { discard: true },
               );
             }),
+          );
+        const reconciled = (
+          answer: ReturnType<
+            NonNullable<ProviderAdapter.ProviderAdapterV2SessionRuntime["reconcileTurn"]>
+          >,
+        ) =>
+          answer.pipe(
+            // A released session has nobody left to answer.
+            Effect.catch((error) =>
+              Effect.flatMap(Ref.get(sessions), (current) =>
+                current.get(sessionKey(providerSessionId))?.runtime === runtime
+                  ? Effect.fail(error)
+                  : Effect.succeed({ status: "process_gone" as const, events: [] }),
+              ),
+            ),
+            Effect.tap(accountForReconciledTerminal),
           );
         const turnStartError = (input: ProviderTurnInput) => (cause: unknown) =>
           new ProviderAdapter.ProviderAdapterTurnStartError({
@@ -2382,21 +2400,16 @@ export const layerWithOptions = (
               }),
           ...(runtime.reconcileTurn === undefined
             ? {}
-            : {
-                reconcileTurn: (input) =>
-                  runtime.reconcileTurn!(input).pipe(Effect.tap(accountForReconciledTerminal)),
-              }),
+            : { reconcileTurn: (input) => reconciled(runtime.reconcileTurn!(input)) }),
           ...(runtime.reconcileTurnByAttempt === undefined
             ? {}
             : {
                 reconcileTurnByAttempt: (input) =>
-                  runtime.reconcileTurnByAttempt!(input).pipe(
-                    Effect.tap(accountForReconciledTerminal),
-                  ),
+                  reconciled(runtime.reconcileTurnByAttempt!(input)),
               }),
           subscribeEvents,
           events: Stream.unwrap(
-            subscribeEvents.pipe(Effect.map((subscription) => subscription.events)),
+            subscribeEvents(threadId).pipe(Effect.map((subscription) => subscription.events)),
           ),
           ...(runtime.controlGoal === undefined
             ? {}
@@ -2854,49 +2867,19 @@ export const layerWithOptions = (
                 threadId: signal.threadId,
                 cause: signal.cause,
               }).pipe(
-                Effect.andThen(Ref.get(entry.eventSubscribers)),
-                Effect.flatMap((subscribers) => {
-                  const owners = Array.from(subscribers).filter(([, queue]) =>
-                    belongsToThread(entry, subscriptionThreads.get(queue), signal.threadId),
-                  );
-                  // Unknown ownership must trigger reconciliation, never silent event loss.
-                  const affected = owners.length === 0 ? subscribers : owners;
-                  return Effect.forEach(
+                Effect.andThen(subscribersOf(entry, signal.threadId)),
+                Effect.flatMap((affected) =>
+                  Effect.forEach(
                     affected,
                     ([id, queue]) =>
                       BoundedQueue.fail(queue, signal.cause).pipe(
-                        Effect.andThen(
-                          Ref.update(entry.eventSubscribers, (latest) => {
-                            const next = new Map(latest);
-                            next.delete(id);
-                            return next;
-                          }),
-                        ),
+                        Effect.andThen(dropSubscriber(entry, id)),
                       ),
                     { discard: true },
-                  );
-                }),
+                  ),
+                ),
               );
             const event = signal.event;
-            if (
-              event.type === "app_thread.created" &&
-              event.appThread.lineage.relationshipToParent === "subagent" &&
-              event.appThread.lineage.parentThreadId !== null
-            )
-              entry.observedChildParents.set(
-                event.appThread.id,
-                event.appThread.lineage.parentThreadId,
-              );
-            if (
-              event.type === "subagent.updated" &&
-              event.subagent.origin === "provider_native" &&
-              event.subagent.childThreadId !== null
-            )
-              entry.observedChildParents.set(event.subagent.childThreadId, event.subagent.threadId);
-            if (event.type === "subagent.updated" && event.subagent.childThreadId !== null) {
-              for (const thread of ProviderAdapter.workflowMemberThreads(event))
-                entry.observedChildParents.set(thread.id, event.subagent.childThreadId);
-            }
             if (shutdownSignal.received) return Effect.void;
             if (
               event.type === "provider_session.updated" &&
@@ -3516,7 +3499,7 @@ export const layerWithOptions = (
               );
               const now = yield* Clock.currentTimeMillis;
               const entry: LiveSessionEntry = {
-                observedChildParents: new Map(),
+                eventAddresses: makeProviderEventAddresses(),
                 openedRuntimeMode: input.runtimePolicy.runtimeMode,
                 attachedThreadIds: new Set([input.threadId]),
                 loadedProviderThreadKeyByThread: new Map(),

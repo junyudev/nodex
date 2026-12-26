@@ -53,6 +53,54 @@ export function providerEventProviderThreadId(
   }
 }
 
+/**
+ * Learns from a session's own events which app thread each one belongs to, and which
+ * native child threads descend from which.
+ */
+export function makeProviderEventAddresses() {
+  const threadByProvider = new Map<ProviderThreadId, ThreadId>();
+  const parentByChild = new Map<ThreadId, ThreadId>();
+  return {
+    /** The event's app thread, or undefined while no event has named it. */
+    resolve(event: ProviderAdapter.ProviderAdapterV2Event): ThreadId | undefined {
+      const threadId = providerEventThreadId(event);
+      const providerThreadId = providerEventProviderThreadId(event);
+      if (event.type === "provider_thread.updated" || event.type === "provider_turn.updated") {
+        if (threadId !== undefined && providerThreadId !== undefined)
+          threadByProvider.set(providerThreadId, threadId);
+      } else if (event.type === "app_thread.created") {
+        const { relationshipToParent, parentThreadId } = event.appThread.lineage;
+        if (relationshipToParent === "subagent" && parentThreadId !== null)
+          parentByChild.set(event.appThread.id, parentThreadId);
+      } else if (event.type === "subagent.updated" && event.subagent.childThreadId !== null) {
+        if (event.subagent.origin === "provider_native")
+          parentByChild.set(event.subagent.childThreadId, event.subagent.threadId);
+        for (const member of ProviderAdapter.workflowMemberThreads(event))
+          parentByChild.set(member.id, event.subagent.childThreadId);
+      }
+      return (
+        threadId ??
+        (providerThreadId === undefined ? undefined : threadByProvider.get(providerThreadId))
+      );
+    },
+    /** The thread itself, then each observed ancestor up to the top of its work tree. */
+    lineage(threadId: ThreadId): ReadonlySet<ThreadId> {
+      const lineage = new Set<ThreadId>();
+      let current: ThreadId | undefined = threadId;
+      while (current !== undefined && !lineage.has(current)) {
+        lineage.add(current);
+        current = parentByChild.get(current);
+      }
+      return lineage;
+    },
+    clear() {
+      threadByProvider.clear();
+      parentByChild.clear();
+    },
+  };
+}
+export type ProviderEventAddresses = ReturnType<typeof makeProviderEventAddresses>;
+
 /** FIFO delivery preserves cross-thread causality; admission budgets belong to individual threads. */
 export const makeProviderEventBuffer = Effect.fnUntraced(function* (options: {
   readonly mapOverflow: (
@@ -70,27 +118,23 @@ export const makeProviderEventBuffer = Effect.fnUntraced(function* (options: {
   };
   const ready = yield* Queue.unbounded<Lane, ProviderAdapter.ProviderAdapterV2Error>();
   const lanes = new Map<string, Lane>();
-  const threadByProvider = new Map<string, ThreadId>();
+  const addresses = makeProviderEventAddresses();
   const providerByThread = new Map<ThreadId, string>();
   yield* Effect.addFinalizer(() =>
     Effect.sync(() => {
       Queue.shutdownUnsafe(ready);
       lanes.clear();
-      threadByProvider.clear();
+      addresses.clear();
       providerByThread.clear();
     }),
   );
   const maxItems = options.maxItems ?? BoundedQueue.DEFAULT_MAX_ITEMS;
   const maxBytes = options.maxBytes ?? BoundedQueue.DEFAULT_MAX_BYTES;
   const route = (event: ProviderAdapter.ProviderAdapterV2Event) => {
-    if (event.type === "provider_thread.updated" && event.providerThread.appThreadId !== null) {
-      threadByProvider.set(event.providerThread.id, event.providerThread.appThreadId);
+    if (event.type === "provider_thread.updated" && event.providerThread.appThreadId !== null)
       providerByThread.set(event.providerThread.appThreadId, event.providerThread.id);
-    }
     const providerThreadId = providerEventProviderThreadId(event);
-    const threadId =
-      providerEventThreadId(event) ??
-      (providerThreadId == null ? undefined : threadByProvider.get(providerThreadId));
+    const threadId = addresses.resolve(event);
     // App-thread-only artifacts join the already routed provider lane.
     const key =
       providerThreadId ??

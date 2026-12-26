@@ -22,10 +22,16 @@ import {
 } from "./scenarios/runtime/scripted-model-server";
 
 /**
- * Conformance probe for how Nodex hands notices to Codex: `turn/start` with an empty `input`
- * and a standalone `toolOutput`. It pins the app-server behavior the Codex adapter relies on:
- * an idle thread starts a turn with the output, an active regular turn absorbs it before its
- * next model request without a new turn, a goal's next turn takes it, and history keeps it.
+ * Conformance probe for the `turn/start` calls Nodex makes without user input, and the
+ * app-server behavior the Codex adapter relies on for them.
+ *
+ * Notices send an empty `input` with a standalone `toolOutput`: an idle thread starts a turn
+ * with the output, an active regular turn absorbs it before its next model request without a
+ * new turn, a goal's next turn takes it, and history keeps it.
+ *
+ * Recovery sends an empty `input` alone, which continues an idle thread and is refused while a
+ * turn runs. The adapter therefore looks the turn up first, and reads its items by position.
+ * Codex lists no turns of a thread it holds in memory only, so there the thread's status decides.
  */
 
 const scriptDirectory = path.dirname(fileURLToPath(import.meta.url));
@@ -37,6 +43,8 @@ const idleNotice = "NODEX_NOTICE_IDLE delegated task finished: all checks passed
 const joinPrompt = "NODEX_NOTICE_JOIN_PROMPT run the slow command";
 const joinNotice = "NODEX_NOTICE_JOIN the wait for checks ended: checks passed.";
 const joinCallId = "call_notice_join_sleep";
+const recoverPrompt = "NODEX_RECOVER_PROMPT run the slow command";
+const recoverCallId = "call_recover_sleep";
 const goalObjective = "NODEX_NOTICE_GOAL_OBJECTIVE keep polishing the docs";
 const goalPrompt = "NODEX_NOTICE_GOAL_PROMPT start on the goal";
 const goalNotice = "NODEX_NOTICE_GOAL someone commented on the followed pull request.";
@@ -216,9 +224,11 @@ const respondToModel = (
     ? "goal"
     : request.hasInputText(joinPrompt)
       ? "join"
-      : request.hasInputText(idleNotice)
-        ? "idle"
-        : "other";
+      : request.hasInputText(recoverPrompt)
+        ? "recover"
+        : request.hasInputText(idleNotice)
+          ? "idle"
+          : "other";
   const record: ModelRequestRecord = {
     ...timeline.next(),
     scenario,
@@ -249,11 +259,13 @@ const respondToModel = (
   };
   timeline.modelRequests.push(record);
   const id = `resp-notice-${callIndex}`;
-  if (scenario === "join" && !request.hasFunctionCallOutput(joinCallId)) {
+  const slowCallId =
+    scenario === "join" ? joinCallId : scenario === "recover" ? recoverCallId : null;
+  if (slowCallId !== null && !request.hasFunctionCallOutput(slowCallId)) {
     if (request.namedTool("exec_command")) {
       return responses.stream([
         responses.created(id),
-        responses.functionCall(joinCallId, "exec_command", {
+        responses.functionCall(slowCallId, "exec_command", {
           cmd: "sleep 3",
           yield_time_ms: 10_000,
         }),
@@ -265,7 +277,7 @@ const respondToModel = (
     return responses.stream([
       responses.created(id),
       responses.customToolCall(
-        joinCallId,
+        slowCallId,
         invocation.name,
         'text((await tools.exec_command({cmd: "sleep 3", yield_time_ms: 10000})).output);',
         invocation.namespace,
@@ -316,6 +328,8 @@ export type AgentRuntimeNoticeConformanceReport = {
     readonly goalNextTurnTakesNotice: "pass";
     readonly historyRetainsNotice: "pass";
     readonly rejectsUserInputWithToolOutput: "pass";
+    readonly recoversTurnByPosition: "pass";
+    readonly reportsInMemoryThreadStatus: "pass";
   };
   readonly observations: JsonRecord;
 };
@@ -402,6 +416,8 @@ async function probeNoticesPromise(
         goalNextTurnTakesNotice: "pass",
         historyRetainsNotice: "pass",
         rejectsUserInputWithToolOutput: "pass",
+        recoversTurnByPosition: "pass",
+        reportsInMemoryThreadStatus: "pass",
       },
       observations,
     };
@@ -426,6 +442,20 @@ async function probeNoticesPromise(
   }
 }
 
+/** The error Codex answered with. A request that got no answer is a failed probe, not a refusal. */
+async function refusalOf(
+  request: Promise<unknown>,
+): Promise<{ readonly code: number; readonly message: string } | undefined> {
+  try {
+    await request;
+    return undefined;
+  } catch (error) {
+    const code: unknown = error instanceof Error ? Reflect.get(error, "code") : undefined;
+    if (!(error instanceof Error) || typeof code !== "number") throw error;
+    return { code, message: error.message };
+  }
+}
+
 async function runScenarios(
   client: CodexProbeClient,
   timeline: Timeline,
@@ -433,9 +463,9 @@ async function runScenarios(
   providerId: string,
   observations: JsonRecord,
 ): Promise<void> {
-  const startThread = async (): Promise<string> => {
+  const startThread = async (ephemeral = false): Promise<string> => {
     const response = await client.request("thread/start", {
-      ephemeral: false,
+      ephemeral,
       model: "gpt-5.6-sol",
       modelProvider: providerId,
       cwd,
@@ -783,6 +813,137 @@ async function runScenarios(
       persistedHistory: history,
     };
     await client.request("thread/goal/clear", { threadId });
+  }
+
+  // (d) Recovery: a running turn is found without its items and refuses an empty start; once
+  // it ended, an empty start continues the thread and the turn stays readable by position.
+  {
+    const threadId = await startThread();
+    const listTurns = async (params: JsonRecord) => {
+      const page = await client.request("thread/turns/list", {
+        threadId,
+        sortDirection: "desc",
+        ...params,
+      });
+      const data = isRecord(page) && Array.isArray(page.data) ? page.data.filter(isRecord) : [];
+      return {
+        turns: data.map((turn) => ({
+          id: turn.id,
+          status: turn.status,
+          itemTypes: Array.isArray(turn.items)
+            ? turn.items.map((item) => (isRecord(item) ? item.type : "?"))
+            : [],
+        })),
+        nextCursor: isRecord(page) ? page.nextCursor : undefined,
+      };
+    };
+    const sent = timeline.mark("rpc:turn/start(user):sent", { threadId });
+    const turnId = readTurnId(
+      await client.request("turn/start", {
+        threadId,
+        input: [{ type: "text", text: recoverPrompt, text_elements: [] }],
+      }),
+      "recover prompt",
+    );
+    await timeline.waitFor(
+      "the slow command to start",
+      (entry) => entry.event === "item/started:commandExecution" && entry.turnId === turnId,
+      sent.seq,
+    );
+    const running = await listTurns({ limit: 50, itemsView: "notLoaded" });
+    expectConformance(
+      running.turns.length === 1 &&
+        running.turns[0]!.id === turnId &&
+        running.turns[0]!.status === "inProgress" &&
+        running.turns[0]!.itemTypes.length === 0,
+      "A running turn must be listed as in progress without its items",
+      running,
+    );
+    const emptyInputError = await refusalOf(client.request("turn/start", { threadId, input: [] }));
+    expectConformance(
+      emptyInputError?.message.includes("EmptyInput") === true,
+      "Codex must refuse empty input while a turn runs",
+      emptyInputError,
+    );
+    await turnCompleted(threadId, turnId, sent.seq);
+
+    const continuedTurnIds: string[] = [];
+    for (const label of ["first", "second"]) {
+      const continued = timeline.mark("rpc:turn/start(empty):sent", { threadId });
+      const continuedTurnId = readTurnId(
+        await client.request("turn/start", { threadId, input: [] }),
+        `${label} continuation`,
+      );
+      await turnCompleted(threadId, continuedTurnId, continued.seq);
+      continuedTurnIds.unshift(continuedTurnId);
+    }
+    const ended = await listTurns({ limit: 50, itemsView: "notLoaded" });
+    expectConformance(
+      JSON.stringify(ended.turns.map((turn) => turn.id)) ===
+        JSON.stringify([...continuedTurnIds, turnId]) &&
+        ended.turns.every((turn) => turn.status === "completed" && turn.itemTypes.length === 0),
+      "An empty start must continue an idle thread in a turn of its own",
+      ended,
+    );
+    const newer = await listTurns({ limit: continuedTurnIds.length, itemsView: "notLoaded" });
+    const loaded = await listTurns({ limit: 1, itemsView: "full", cursor: newer.nextCursor });
+    expectConformance(
+      loaded.turns.length === 1 &&
+        loaded.turns[0]!.id === turnId &&
+        loaded.turns[0]!.itemTypes.includes("commandExecution") &&
+        loaded.turns[0]!.itemTypes.includes("agentMessage"),
+      "The page after the newer turns must hold the ended turn with its items",
+      { newer, loaded },
+    );
+    // Consecutive turns are read back one full page at a time.
+    const newest = await listTurns({ limit: 1, itemsView: "full" });
+    const previous = await listTurns({ limit: 1, itemsView: "full", cursor: newest.nextCursor });
+    expectConformance(
+      JSON.stringify([...newest.turns, ...previous.turns].map((turn) => turn.id)) ===
+        JSON.stringify(continuedTurnIds),
+      "Each single-turn page must continue at the turn before it",
+      { newest, previous },
+    );
+    observations.recover = { threadId, turnId, running, emptyInputError, ended, newer, loaded };
+  }
+
+  // (e) A side chat's thread is held in memory only: Codex refuses to list its turns, yet its
+  // status still tells whether one runs.
+  {
+    const threadId = await startThread(true);
+    const describe = async () => {
+      const refusal = await refusalOf(
+        client.request("thread/turns/list", { threadId, limit: 50, itemsView: "notLoaded" }),
+      );
+      const read = await client.request("thread/read", { threadId, includeTurns: false });
+      const thread = isRecord(read) && isRecord(read.thread) ? read.thread : {};
+      return { refusal, status: isRecord(thread.status) ? thread.status.type : undefined };
+    };
+    const sent = timeline.mark("rpc:turn/start(user):sent", { threadId });
+    const turnId = readTurnId(
+      await client.request("turn/start", {
+        threadId,
+        input: [{ type: "text", text: recoverPrompt, text_elements: [] }],
+      }),
+      "in-memory prompt",
+    );
+    await timeline.waitFor(
+      "the slow command to start in memory",
+      (entry) => entry.event === "item/started:commandExecution" && entry.turnId === turnId,
+      sent.seq,
+    );
+    const running = await describe();
+    await turnCompleted(threadId, turnId, sent.seq);
+    const ended = await describe();
+    expectConformance(
+      running.refusal?.code === -32600 &&
+        running.status === "active" &&
+        ended.refusal?.code === -32600 &&
+        ended.status === "idle",
+      "A thread held in memory must refuse to list its turns and report whether one runs",
+      { running, ended },
+    );
+    observations.inMemory = { threadId, turnId, running, ended };
   }
 }
 
