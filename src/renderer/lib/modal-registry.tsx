@@ -99,7 +99,7 @@ export function NodexModalHost() {
   const { modals } = useScopedAtomValue(modalRegistryAtom);
 
   return modals.map((entry) => (
-    <ApplicationSurface key={entry.key}>
+    <ApplicationSurface key={entry.key} resetKey={null}>
       <NodexModalHostEntry entry={entry} />
     </ApplicationSurface>
   ));

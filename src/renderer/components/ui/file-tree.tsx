@@ -6,15 +6,7 @@ import type {
   FileTreeScrollOffset,
   FileTreeSortComparator,
 } from "@pierre/trees";
-import {
-  Component,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  type MouseEvent,
-  type PointerEvent,
-  type ReactNode,
-} from "react";
+import { useEffect, useLayoutEffect, useRef, type MouseEvent, type PointerEvent } from "react";
 import {
   applyFileTreeExpansion,
   buildFileTreeInput,
@@ -28,6 +20,7 @@ import { withFileTreeElement } from "./file-tree-dom";
 import { FileTreeFocusDescription } from "./file-tree-focus-description";
 import { FileTreeLoadingRows } from "./file-tree-loading-rows";
 import { fileTreeCss, REVIEW_FILE_TREE_CSS, type FileTreeThemeOptions } from "./file-tree-theme";
+import { RenderBoundary, RenderFailureNotice } from "./render-boundary";
 
 export interface FileTreeProps extends FileTreeThemeOptions {
   /** Files, and folders as `folder/`; containing folders are implied. */
@@ -370,44 +363,24 @@ function FileTreeContent({
 
 export { getFileTreeEventPath };
 
-class FileTreeRenderBoundary extends Component<
-  { readonly children: ReactNode; readonly paths: readonly string[] },
-  { failed: boolean; paths: readonly string[] }
-> {
-  state = { failed: false, paths: this.props.paths };
-  static getDerivedStateFromError() {
-    return { failed: true };
-  }
-  static getDerivedStateFromProps(
-    props: Readonly<{ paths: readonly string[] }>,
-    state: { paths: readonly string[] },
-  ) {
-    // New rows get a fresh attempt after a failure.
-    if (state.paths !== props.paths) return { failed: false, paths: props.paths };
-    return null;
-  }
-  render() {
-    if (this.state.failed)
-      return (
-        <div role="status" className="px-2 py-2 text-sm text-tertiary">
+export function FileTree(props: FileTreeProps) {
+  return (
+    <RenderBoundary
+      resetKey={props.paths}
+      renderFailure={({ retry }) => (
+        <RenderFailureNotice className="p-2 text-sm" onRetry={retry}>
           <FormattedMessage
             id="ui.fileTree.renderError"
             defaultMessage="File tree couldn't render"
           />
-        </div>
-      );
-    return this.props.children;
-  }
-}
-
-export function FileTree(props: FileTreeProps) {
-  return (
-    <FileTreeRenderBoundary paths={props.paths}>
+        </RenderFailureNotice>
+      )}
+    >
       {/* Tree options are fixed at construction, so a theme change builds a new tree. */}
       <FileTreeContent
         key={`${props.appearance}:${props.surface}:${props.sectioned}:${props.decorationAlignment}`}
         {...props}
       />
-    </FileTreeRenderBoundary>
+    </RenderBoundary>
   );
 }

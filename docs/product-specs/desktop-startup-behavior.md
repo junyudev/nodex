@@ -94,9 +94,13 @@ Dock activation focuses the failure window. After a background launch fails, the
 Windows tray opens the recovery window. A native error dialog is reserved for failures that prevent
 the renderer document from loading.
 
-After React takes ownership of the document, a failed surface import or render retains an
-in-application Nodex mark and `Restart Nodex` action. A failed initial surface reports startup
-failure; a failure in a later optional surface retains the surrounding Workbench.
+After React takes ownership of the document, a surface that fails to load or render shows the
+Nodex mark and `Try again` in its place. `Restart Nodex` joins it once trying again has failed too,
+because a failed import stays failed until the renderer reloads. A surface that serves several
+chats, Pages or routes opens the next one normally after failing on another. A failure of the whole
+window offers only `Restart Nodex`. A surface that fails while Nodex is still starting
+reports startup failure, which keeps the startup presentation and its `Restart Nodex`; a failure in
+a later optional surface, or in one part of a chat, retains the surrounding Workbench.
 
 Desktop retains bounded failure evidence as soon as initialization fails, even if
 Core cannot execute and verbose logging is disabled. A trusted owned renderer can

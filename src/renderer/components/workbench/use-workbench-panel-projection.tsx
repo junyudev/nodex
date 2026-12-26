@@ -107,14 +107,21 @@ import type { SideChatPanelTab } from "@/lib/workbench-panel-tab-model";
 const loadAgentPanels = () => import("./workbench-auxiliary-conversation-panels");
 const BackgroundAgentSessionTab = lazySurface(
   async () => (await loadAgentPanels()).BackgroundAgentSessionTab,
+  { resetKey: ({ tab }) => tab.id },
 );
-const SideChatSessionTab = lazySurface(async () => (await loadAgentPanels()).SideChatSessionTab);
+const SideChatSessionTab = lazySurface(async () => (await loadAgentPanels()).SideChatSessionTab, {
+  resetKey: ({ tab }) => tab.id,
+});
 const SideChatSurfacePanel = lazySurface(
   async () => (await import("./workbench-side-chat-surface")).SideChatSurfacePanel,
-  ({ title }) => <SideChatLoadingPanel title={title} />,
+  {
+    resetKey: ({ sideChatSessionId }) => sideChatSessionId,
+    fallback: ({ title }) => <SideChatLoadingPanel title={title} />,
+  },
 );
 const SubagentsPanelSessionTab = lazySurface(
   async () => (await loadAgentPanels()).SubagentsPanelSessionTab,
+  { resetKey: ({ tab }) => tab.id },
 );
 
 const AutomationSidePanel = lazy(async () => ({
@@ -713,7 +720,7 @@ export function useWorkbenchPanelProjection({
           }
           if (isAutomationPanelTab(tab)) {
             return (
-              <ApplicationSurface key={`${session.id}:${tab.id}:${tab.stateKey}`}>
+              <ApplicationSurface key={`${session.id}:${tab.id}:${tab.stateKey}`} resetKey={null}>
                 <AutomationSidePanel
                   automationId={tab.automationId}
                   createInput={tab.createInput}

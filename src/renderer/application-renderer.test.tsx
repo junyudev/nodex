@@ -77,7 +77,7 @@ describe("application renderer mount", () => {
     const Route = lazy(() => module);
     harness.content = (
       <ReadyWorkbench>
-        <ApplicationSurface fallback={<span role="status">Opening</span>}>
+        <ApplicationSurface resetKey={null} fallback={<span role="status">Opening</span>}>
           <Route />
         </ApplicationSurface>
       </ReadyWorkbench>
@@ -108,7 +108,7 @@ describe("application renderer mount", () => {
     Object.defineProperty(window, "api", { configurable: true, value: { restartApplication } });
     harness.content = (
       <ReadyWorkbench>
-        <ApplicationSurface>
+        <ApplicationSurface resetKey={null}>
           <Route />
         </ApplicationSurface>
       </ReadyWorkbench>
@@ -120,6 +120,7 @@ describe("application renderer mount", () => {
     });
     await act(async () => reject(error));
     await expect(result).rejects.toBe(error);
+    await act(async () => screen.getByRole("button", { name: "Try again" }).click());
     const restart = screen.getByRole("button", { name: "Restart Nodex" });
     expect(document.getElementById("root")?.contains(restart)).toBe(true);
     await act(async () => restart.click());

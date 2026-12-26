@@ -6438,7 +6438,7 @@ export function WorkbenchRuntime({
             if (surface.kind !== "customize")
               return renderCustomizeItem(CUSTOMIZE_SCENE_OWNER, surface);
             return (
-              <ApplicationSurface>
+              <ApplicationSurface resetKey={customizeLocation.path}>
                 <CustomizeHome path={customizeLocation.path} navigation={customizeNavigation} />
               </ApplicationSurface>
             );

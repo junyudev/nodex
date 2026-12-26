@@ -27,6 +27,7 @@ import {
   ThreadWorktreeInitBlock,
   ThreadWorkedForBlock,
 } from "./local-conversation-block-leaves";
+import { ThreadRenderBoundary } from "../shared/thread-render-boundary";
 import type { CodexConversationChildMembership } from "../../../../lib/types";
 import type { ReviewOpenIntent } from "@/features/review/model/review-view-state";
 import type {
@@ -71,7 +72,16 @@ interface ThreadBlockRendererProps {
   hideUserMessageActions?: boolean;
 }
 
-export function ThreadBlockRenderer({
+/** One message, tool call or card. When it fails, the rest of its Turn stays readable. */
+export function ThreadBlockRenderer(props: ThreadBlockRendererProps) {
+  return (
+    <ThreadRenderBoundary partKey={props.block.id} streaming={props.isStreamingTurn}>
+      <ThreadBlockContent {...props} />
+    </ThreadRenderBoundary>
+  );
+}
+
+function ThreadBlockContent({
   hostId,
   block,
   isLatestTurn,

@@ -7,7 +7,7 @@ const TerminalPanelView = lazy(async () => ({
 
 export function TerminalPanel(props: ComponentProps<typeof TerminalPanelView>) {
   return (
-    <ApplicationSurface>
+    <ApplicationSurface resetKey={props.terminalId}>
       <TerminalPanelView {...props} />
     </ApplicationSurface>
   );

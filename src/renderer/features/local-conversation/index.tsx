@@ -1,5 +1,6 @@
 import { lazy, type ComponentProps } from "react";
 import { ApplicationSurface } from "@/bootstrap/application-surface";
+import type { ThreadStageRouteInput } from "./thread-stage-types";
 
 export {
   __resetLocalConversationStoreForTests,
@@ -65,9 +66,17 @@ const SummaryPanelHeaderAction = lazy(async () => ({
     .ThreadSummaryPanelHeaderAction,
 }));
 
+/** The chat a conversation surface shows, started or not. One surface serves every chat it opens. */
+const chatResetKey = ({
+  sessionId,
+  activeThreadId,
+  newThreadTarget,
+}: Pick<ThreadStageRouteInput, "sessionId" | "activeThreadId" | "newThreadTarget">) =>
+  JSON.stringify([sessionId, activeThreadId, newThreadTarget?.sessionId]);
+
 export function ConnectedThreadComposerDock(props: ComponentProps<typeof ThreadComposerDock>) {
   return (
-    <ApplicationSurface active={props.visible}>
+    <ApplicationSurface active={props.visible} resetKey={chatResetKey(props)}>
       <ThreadComposerDock {...props} />
     </ApplicationSurface>
   );
@@ -75,7 +84,7 @@ export function ConnectedThreadComposerDock(props: ComponentProps<typeof ThreadC
 
 export function ConnectedThreadStage(props: ComponentProps<typeof ThreadStage>) {
   return (
-    <ApplicationSurface>
+    <ApplicationSurface resetKey={chatResetKey(props)}>
       <ThreadStage {...props} />
     </ApplicationSurface>
   );
@@ -83,7 +92,7 @@ export function ConnectedThreadStage(props: ComponentProps<typeof ThreadStage>) 
 
 export function ConnectedReviewDiffPanel(props: ComponentProps<typeof ReviewDiffPanel>) {
   return (
-    <ApplicationSurface>
+    <ApplicationSurface resetKey={props.threadId}>
       <ReviewDiffPanel {...props} />
     </ApplicationSurface>
   );
@@ -93,7 +102,7 @@ export function ThreadSummaryPanelHeaderAction(
   props: ComponentProps<typeof SummaryPanelHeaderAction>,
 ) {
   return (
-    <ApplicationSurface>
+    <ApplicationSurface resetKey={props.activeThreadId}>
       <SummaryPanelHeaderAction {...props} />
     </ApplicationSurface>
   );

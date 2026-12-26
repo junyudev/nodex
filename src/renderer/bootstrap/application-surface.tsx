@@ -1,5 +1,4 @@
 import {
-  Component,
   Suspense,
   createContext,
   lazy,
@@ -8,6 +7,12 @@ import {
   type ComponentType,
   type ReactNode,
 } from "react";
+import { NodexButton } from "../components/ui/button";
+import {
+  RenderBoundary,
+  RenderRetryLabel,
+  type RenderFailure,
+} from "../components/ui/render-boundary";
 import { FormattedMessage } from "../lib/i18n";
 import { startupShellMessages } from "./startup-messages";
 import { NODEX_LOGO_GEOMETRY, NODEX_LOGO_VIEW_BOX } from "../../shared/nodex-logo";
@@ -75,52 +80,49 @@ export function createApplicationReadiness(): ApplicationReadiness {
 
 const ApplicationReadinessContext = createContext<ApplicationReadiness | null>(null);
 
-class ApplicationErrorBoundary extends Component<
-  { readonly children: ReactNode; readonly onError?: (error: unknown) => void },
-  { readonly failed: boolean }
-> {
-  state = { failed: false };
-
-  static getDerivedStateFromError(): { failed: boolean } {
-    return { failed: true };
-  }
-
-  componentDidCatch(error: unknown): void {
-    this.props.onError?.(error);
-  }
-
-  render(): ReactNode {
-    if (!this.state.failed) return this.props.children;
-    return (
-      <div
-        role="alert"
-        className="flex h-full min-h-40 flex-col items-center justify-center gap-3 text-sm text-(--foreground-secondary)"
-      >
-        <svg
-          aria-hidden="true"
-          className="size-12 text-(--foreground)"
-          viewBox={NODEX_LOGO_VIEW_BOX}
-          fill="none"
-          dangerouslySetInnerHTML={{ __html: NODEX_LOGO_GEOMETRY }}
+/**
+ * What a surface shows when it cannot render. Trying again comes first; restarting Nodex is the
+ * way out when that fails too, or when nothing smaller can be tried again.
+ */
+export function SurfaceFailure({ failure }: { readonly failure?: RenderFailure }) {
+  return (
+    <div
+      role="alert"
+      className="flex h-full min-h-40 flex-col items-center justify-center gap-3 text-sm text-(--foreground-secondary)"
+    >
+      <svg
+        aria-hidden="true"
+        className="size-12 text-(--foreground)"
+        viewBox={NODEX_LOGO_VIEW_BOX}
+        fill="none"
+        dangerouslySetInnerHTML={{ __html: NODEX_LOGO_GEOMETRY }}
+      />
+      <p>
+        <FormattedMessage
+          id="startup.surface.openFailed"
+          defaultMessage="Nodex could not open this view."
         />
-        <p>
-          <FormattedMessage
-            id="startup.surface.openFailed"
-            defaultMessage="Nodex could not open this view."
-          />
-        </p>
-        <button
-          type="button"
-          className="rounded-md bg-(--background-secondary) px-3 py-1.5 text-(--foreground)"
-          onClick={() => {
-            void window.api?.restartApplication?.().catch(() => undefined);
-          }}
-        >
-          <FormattedMessage {...startupShellMessages.restart} />
-        </button>
+      </p>
+      <div className="flex flex-wrap items-center justify-center gap-2">
+        {failure ? (
+          <NodexButton variant="secondary" size="sm" onClick={failure.retry}>
+            <RenderRetryLabel />
+          </NodexButton>
+        ) : null}
+        {!failure || failure.repeated ? (
+          <NodexButton
+            variant={failure ? "ghostSecondary" : "secondary"}
+            size="sm"
+            onClick={() => {
+              void window.api?.restartApplication?.().catch(() => undefined);
+            }}
+          >
+            <FormattedMessage {...startupShellMessages.restart} />
+          </NodexButton>
+        ) : null}
       </div>
-    );
-  }
+    </div>
+  );
 }
 
 export function ApplicationReadinessRoot({
@@ -133,7 +135,14 @@ export function ApplicationReadinessRoot({
   useLayoutEffect(() => readiness.mount(), [readiness]);
   return (
     <ApplicationReadinessContext value={readiness}>
-      <ApplicationErrorBoundary onError={readiness.fail}>{children}</ApplicationErrorBoundary>
+      {/* The whole window opens from the state it started with, so only a restart reopens it. */}
+      <RenderBoundary
+        resetKey={null}
+        onError={readiness.fail}
+        renderFailure={() => <SurfaceFailure />}
+      >
+        {children}
+      </RenderBoundary>
     </ApplicationReadinessContext>
   );
 }
@@ -167,24 +176,36 @@ export function ApplicationPending({
   return children;
 }
 
+/**
+ * Identifies what a surface shows, such as its chat or Page, or null when it is mounted anew for
+ * whatever it shows. A surface that failed on one thing opens normally for the next.
+ */
+type SurfaceResetKey = string | number | null;
+
 /** Observe initial visible content without changing the lifetime of retained lazy surfaces. */
 export function ApplicationSurface({
   children,
   fallback = null,
   active = true,
+  resetKey,
 }: {
   readonly children: ReactNode;
   readonly fallback?: ReactNode;
   /** Controls startup participation; the child tree remains mounted while inactive. */
   readonly active?: boolean;
+  readonly resetKey: SurfaceResetKey;
 }) {
   const readiness = useContext(ApplicationReadinessContext);
   return (
-    <ApplicationErrorBoundary onError={active ? readiness?.fail : undefined}>
+    <RenderBoundary
+      resetKey={resetKey}
+      onError={active ? readiness?.fail : undefined}
+      renderFailure={(failure) => <SurfaceFailure failure={failure} />}
+    >
       <Suspense fallback={<ApplicationPending active={active}>{fallback}</ApplicationPending>}>
         {children}
       </Suspense>
-    </ApplicationErrorBoundary>
+    </RenderBoundary>
   );
 }
 
@@ -195,12 +216,18 @@ export function ApplicationSurface({
  */
 export function lazySurface<Props extends object>(
   load: () => Promise<ComponentType<Props>>,
-  fallback?: (props: Props) => ReactNode,
+  {
+    resetKey,
+    fallback,
+  }: {
+    readonly resetKey: (props: Props) => SurfaceResetKey;
+    readonly fallback?: (props: Props) => ReactNode;
+  },
 ): ComponentType<Props> {
   const View = lazy(async () => ({ default: await load() }));
   function LazySurface(props: Props) {
     return (
-      <ApplicationSurface fallback={fallback?.(props)}>
+      <ApplicationSurface resetKey={resetKey(props)} fallback={fallback?.(props)}>
         <View {...props} />
       </ApplicationSurface>
     );

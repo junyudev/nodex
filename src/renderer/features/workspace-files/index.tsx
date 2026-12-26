@@ -7,7 +7,7 @@ const WorkspaceFilesPanelView = lazy(async () => ({
 
 export function WorkspaceFilesPanel(props: ComponentProps<typeof WorkspaceFilesPanelView>) {
   return (
-    <ApplicationSurface>
+    <ApplicationSurface resetKey={props.tab.id}>
       <WorkspaceFilesPanelView {...props} />
     </ApplicationSurface>
   );

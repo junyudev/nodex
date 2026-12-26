@@ -1,5 +1,8 @@
 import { useRightPanelOverlayTarget } from "@/features/floating-composer/right-panel-overlay-host";
-import { useIntl } from "@/lib/i18n";
+import { COMPOSER_SURFACE_CLASS_NAME } from "@/components/composer/composer-surface";
+import { RenderBoundary, RenderFailureNotice } from "@/components/ui/render-boundary";
+import { FormattedMessage, useIntl } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
 import {
   memo,
@@ -85,13 +88,32 @@ function LocalConversationFooterChrome({
       <div className="relative flex flex-col" data-thread-footer-stack="true">
         <LocalConversationAboveComposerPortalHost conversationId={model.threadId} />
         <LocalConversationAboveComposerQueuePortalHost conversationId={model.threadId} />
-        <LocalConversationComposerShell
-          model={model}
-          actions={actions}
-          contextRailLeadingContent={contextRailLeadingContent}
-          captureUnmountedPromptFocus={captureUnmountedPromptFocus}
-          onReleasePromptFocus={onReleasePromptFocus}
-        />
+        <RenderBoundary
+          resetKey={model.composerScopeIdentity ?? model.threadId}
+          renderFailure={({ retry }) => (
+            <div
+              className={cn(
+                COMPOSER_SURFACE_CLASS_NAME,
+                "flex min-h-24 items-center justify-center rounded-3xl px-4",
+              )}
+            >
+              <RenderFailureNotice className="text-size-chat-sm" onRetry={retry}>
+                <FormattedMessage
+                  id="conversation.footer.composerFailed"
+                  defaultMessage="The composer couldn’t be shown"
+                />
+              </RenderFailureNotice>
+            </div>
+          )}
+        >
+          <LocalConversationComposerShell
+            model={model}
+            actions={actions}
+            contextRailLeadingContent={contextRailLeadingContent}
+            captureUnmountedPromptFocus={captureUnmountedPromptFocus}
+            onReleasePromptFocus={onReleasePromptFocus}
+          />
+        </RenderBoundary>
       </div>
     </div>
   );
