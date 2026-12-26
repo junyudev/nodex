@@ -5251,7 +5251,11 @@ function runIdleThreadUnloadScenario(
   }) => Effect.Effect<void, ProviderSessionManager.ProviderSessionManagerV2Error>,
   options: Pick<
     Parameters<typeof layerTest>[0],
-    "hasPendingBackgroundWorkForThread" | "maxIdleThreads" | "resumeThread" | "startTurn"
+    | "hasPendingBackgroundWorkForThread"
+    | "idleThreadTimeoutMs"
+    | "maxIdleThreads"
+    | "resumeThread"
+    | "startTurn"
   > = {},
 ) {
   return Effect.gen(function* () {
@@ -5491,6 +5495,35 @@ it.effect(
           Effect.succeed(thread.nativeThreadRef?.nativeId?.endsWith("-pinned") ?? false),
       },
     ),
+);
+
+it.effect("ProviderSessionManagerV2 counts a thread loaded without a turn toward the budget", () =>
+  runIdleThreadUnloadScenario(
+    "idle-budget-opened",
+    ({ state, openThread, startTurn, endTurn, resume }) =>
+      Effect.gen(function* () {
+        const unloaded = Ref.get(state).pipe(
+          Effect.map((current) => current.unloadedNativeThreadIds),
+        );
+        const threads = yield* Effect.forEach(["first", "second", "third"], openThread);
+        const [first, second, third] = threads as [ThreadId, ThreadId, ThreadId];
+
+        // Predicting the next message loads a thread again right after its turn.
+        for (const threadId of [first, second]) {
+          yield* startTurn(threadId, 1);
+          yield* endTurn(threadId, 1);
+          yield* resume(threadId);
+          yield* TestClock.adjust("1 minute");
+        }
+        // Opening an old chat loads it for the same reason.
+        yield* resume(third);
+        yield* TestClock.adjust("9 minutes");
+        assert.deepEqual(yield* unloaded, []);
+        yield* TestClock.adjust("1 minute");
+        assert.deepEqual(yield* unloaded, [`native-${first}`]);
+      }),
+    { idleThreadTimeoutMs: 60 * 60_000, maxIdleThreads: 2 },
+  ),
 );
 
 it.effect(

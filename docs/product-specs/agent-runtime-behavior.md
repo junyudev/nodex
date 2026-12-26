@@ -1752,7 +1752,10 @@ Chats that share one Agent process are also released one by one, since the proce
 busy as long as any of them is. Each shared process keeps the ten chats whose Turns ended
 most recently and unloads any chat after three hours without a Turn, together with the MCP
 servers it started. A chat with a Turn, native background work or live voice stays loaded
-and takes none of the ten places. The next message in an unloaded chat loads it again.
+and takes none of the ten places. Opening a finished chat also loads it, to predict the
+next message; it takes a place once ten minutes pass without a Turn. The next message in an
+unloaded chat loads it again, and starting to write one loads it ahead of time. Subagents
+are unloaded with the chat that started them.
 
 When the person starts writing to an idle chat, the Composer asks for its Agent ahead of
 the message, at most every 30 seconds per chat. Desktop can request prewarm for an existing

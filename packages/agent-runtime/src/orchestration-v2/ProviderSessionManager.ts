@@ -73,6 +73,8 @@ const DEFAULT_MAX_IDLE_PIN_MS = 4 * 60 * 60 * 1000;
 // its idle threads need their own budget: the process pool counts it only once.
 const DEFAULT_IDLE_THREAD_CEILING_MS = 3 * 60 * 60 * 1000;
 const DEFAULT_MAX_IDLE_THREADS = 10;
+/** A thread is loaded shortly before its turn starts; past this, no turn is coming. */
+const TURN_PREPARATION_MS = 10 * 60 * 1000;
 const RELEASE_SCOPE_CLOSE_TIMEOUT_MS = 30 * 1000;
 
 const busyTurnPrefix = (providerThreadId: ProviderThreadId) => `${providerThreadId}#`;
@@ -317,6 +319,12 @@ interface LiveSessionEntry {
    */
   readonly idleThreadUnloads: ReadonlyMap<ThreadId, IdleThreadUnload>;
 }
+
+/**
+ * When an idle thread takes a place among the `maxIdleThreads`: at once, only if no turn starts
+ * while one could still be in preparation, or not at all.
+ */
+type IdleThreadPlace = "now" | "unless-turn-starts" | "never";
 
 interface IdleThreadUnload {
   readonly providerThread: OrchestrationV2ProviderThread;
@@ -1788,13 +1796,15 @@ export const layerWithOptions = (
           updated.set(key, { ...entry, loadedProviderThreadKeyByThread, idleThreadUnloads });
           return updated;
         }).pipe(
-          // Not every load is followed by a turn, so the thread can expire from
-          // here on. It stays outside the budget, which must not unload a thread
-          // whose turn is still being prepared.
+          // Not every load is followed by a turn: opening a chat loads it too, to
+          // predict the next message. The budget must leave it alone only while its
+          // turn may still be in preparation.
           Effect.andThen(
-            scheduleThreadUnload(input.providerSessionId, input.providerThread.id, {
-              countsTowardBudget: false,
-            }),
+            scheduleThreadUnload(
+              input.providerSessionId,
+              input.providerThread.id,
+              "unless-turn-starts",
+            ),
           ),
         );
 
@@ -1974,7 +1984,7 @@ export const layerWithOptions = (
         providerSessionId: ProviderSessionId,
         providerThreadId: ProviderThreadId,
         runOrdinal: number,
-        unload?: { readonly countsTowardBudget: boolean },
+        place?: IdleThreadPlace,
       ) =>
         withActivityError(
           providerSessionId,
@@ -1997,7 +2007,7 @@ export const layerWithOptions = (
               return updated;
             });
             yield* scheduleIdleReleaseInternal(providerSessionId);
-            yield* scheduleThreadUnload(providerSessionId, providerThreadId, unload);
+            yield* scheduleThreadUnload(providerSessionId, providerThreadId, place);
           }),
         );
 
@@ -2072,7 +2082,7 @@ export const layerWithOptions = (
       const scheduleThreadUnload = (
         providerSessionId: ProviderSessionId,
         providerThreadId: ProviderThreadId,
-        options: { readonly countsTowardBudget: boolean } = { countsTowardBudget: true },
+        place: IdleThreadPlace = "now",
       ) =>
         Effect.gen(function* () {
           const entry = (yield* Ref.get(sessions)).get(sessionKey(providerSessionId));
@@ -2083,7 +2093,23 @@ export const layerWithOptions = (
           if (tracked === undefined) return;
           const [threadId, pending] = tracked;
           const generation = pending.generation + 1;
-          const fiber = yield* Effect.sleep(Duration.millis(idleThreadTimeoutMs)).pipe(
+          const idleOrder = ++activityOrder;
+          const preparationMs = Math.min(idleThreadTimeoutMs, TURN_PREPARATION_MS);
+          const idle =
+            place === "unless-turn-starts"
+              ? Effect.sleep(Duration.millis(preparationMs)).pipe(
+                  Effect.andThen(
+                    updateIdleThreadUnload(providerSessionId, threadId, (current) =>
+                      current?.generation === generation ? { ...current, idleOrder } : current,
+                    ),
+                  ),
+                  Effect.andThen(Queue.offer(idlePoolChanged, undefined)),
+                  Effect.andThen(
+                    Effect.sleep(Duration.millis(idleThreadTimeoutMs - preparationMs)),
+                  ),
+                )
+              : Effect.sleep(Duration.millis(idleThreadTimeoutMs));
+          const fiber = yield* idle.pipe(
             Effect.andThen(unloadExpiredThread({ providerSessionId, threadId, generation })),
             Effect.forkIn(layerScope),
           );
@@ -2094,7 +2120,7 @@ export const layerWithOptions = (
                   ...current,
                   generation,
                   fiber,
-                  idleOrder: options.countsTowardBudget ? ++activityOrder : null,
+                  idleOrder: place === "now" ? idleOrder : null,
                 }
               : current,
           );
@@ -2697,9 +2723,12 @@ export const layerWithOptions = (
                     Exit.isFailure(exit)
                       ? observeActivity(
                           providerSessionId,
-                          markIdle(providerSessionId, input.providerThread.id, input.runOrdinal, {
-                            countsTowardBudget: false,
-                          }),
+                          markIdle(
+                            providerSessionId,
+                            input.providerThread.id,
+                            input.runOrdinal,
+                            "never",
+                          ),
                         )
                       : Effect.void,
                 ),
