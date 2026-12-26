@@ -63,6 +63,9 @@ type AmbientEnvironment = Readonly<Record<string, string | undefined>>;
 export const codexReplScratchParent = (runtimeStateHome: string): string =>
   join(dirname(runtimeStateHome), "codex-repl-scratch");
 
+/** Names this app run in the launchers it configures, so a recycled PID cannot claim their scratch. */
+const codexReplScratchScope = randomUUID();
+
 const exec = promisify(execFile);
 const codexReplScratchName =
   /^repl-([1-9]\d*)-([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})-[a-zA-Z0-9]{6}$/u;
@@ -227,6 +230,11 @@ child.once("exit", (code, signal) => {
 /**
  * The complete `node_repl` server definition. Every field whose persisted value would change what
  * runs, or with which inputs, is pinned; Codex merges only presentation and approval preferences.
+ *
+ * Codex keeps one server for all chats whose definitions are equal, and gives each chat its own
+ * kernel in it. The definition therefore holds nothing that belongs to one chat. `cwd` is fixed
+ * because Codex otherwise starts a server per chat directory; every call carries its own chat's
+ * directory and permissions, so no kernel runs in this one.
  */
 export function nodeReplServerDefinition(input: {
   readonly windowsJobLauncher?: string;
@@ -238,6 +246,7 @@ export function nodeReplServerDefinition(input: {
 }): {
   args: string[];
   command: string;
+  cwd: string;
   enabled: boolean;
   env: Record<string, string>;
   env_vars: string[];
@@ -255,6 +264,7 @@ export function nodeReplServerDefinition(input: {
         },
         "inherit",
       ),
+      cwd: win32.dirname(input.nodeReplPath),
       enabled: true,
       env: {},
       env_vars: [] as string[],
@@ -267,9 +277,8 @@ export function nodeReplServerDefinition(input: {
       NODE_REPL_LAUNCHER_SOURCE,
       JSON.stringify({
         variables: Object.keys(input.env).sort(),
-        // Keep Codex's connection pool from sharing one launcher between chats.
         ...(input.scratchParent
-          ? { scratchParent: input.scratchParent, scratchScope: randomUUID() }
+          ? { scratchParent: input.scratchParent, scratchScope: codexReplScratchScope }
           : {}),
       }),
       input.codexCliPath,
@@ -280,6 +289,7 @@ export function nodeReplServerDefinition(input: {
       input.nodeReplPath,
     ],
     command: input.nodePath,
+    cwd: dirname(input.nodePath),
     enabled: true,
     env: { ...input.env },
     env_vars: [] as string[],

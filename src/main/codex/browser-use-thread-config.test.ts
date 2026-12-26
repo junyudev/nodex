@@ -150,22 +150,26 @@ describe("BrowserUseThreadConfigBuilder", () => {
     });
     const nodeRepl = config?.["mcp_servers.node_repl"] as {
       args: string[];
+      cwd: string;
       env: Record<string, string>;
     };
     // The launcher keeps exactly the Desktop Tool variables Nodex declares.
     const launcher = JSON.parse(nodeRepl.args[2] ?? "null") as {
       variables: string[];
       scratchParent: string;
-      scratchScope: string;
     };
     expect(launcher.variables).toEqual(Object.keys(nodeRepl.env).sort());
     expect(launcher.scratchParent).toBe(
       path.join(path.dirname(runtimeStateHome), "codex-repl-scratch"),
     );
-    const next = (await builder.build())?.["mcp_servers.node_repl"] as {
-      args: string[];
-    };
-    expect(JSON.parse(next.args[2] ?? "null").scratchScope).not.toBe(launcher.scratchScope);
+    // Codex shares one server between chats only while their definitions are equal.
+    const nextChat = new BrowserUseThreadConfigBuilder({
+      codexHome: path.resolve("/tmp/native-codex-home"),
+      browserRuntime,
+      runtimeStateHome,
+    });
+    expect((await nextChat.build())?.["mcp_servers.node_repl"]).toEqual(nodeRepl);
+    expect(nodeRepl.cwd).toBe(path.join(bundleRoot, "bin"));
     expect(
       config?.["shell_environment_policy.set.BROWSER_USE_DISABLE_AMBIENT_NETWORK"],
     ).toBeUndefined();

@@ -104,10 +104,12 @@ filesystem writes and direct network by default. Windows retains its existing de
 execution behavior.
 
 `nodeRepl.cwd` reports the working directory. `nodeRepl.tmpDir` reports the temporary directory.
-On macOS, each live REPL has a private scratch directory for temporary files. It is removed when
-the process exits, with abandoned directories cleaned up on startup. Other processes under the same
-OS account can read scratch files if their read policy permits it. An Agent keeps secrets in memory
-and sends them directly to the intended command.
+On macOS, temporary files go to a scratch directory of Nodex's own, not the system's. Codex chats
+share one REPL server, and with it one scratch directory; each still has its own session, working
+directory and permissions. Every other chat has a scratch directory to itself. A scratch directory
+is removed when its process exits, with abandoned directories cleaned up on startup. Other processes
+under the same OS account can read scratch files if their read policy permits it. An Agent keeps
+secrets in memory and sends them directly to the intended command.
 
 The JavaScript approval card shows the code and can allow JavaScript for the chat. The allowance
 survives Stop and app restarts and ends when the chat’s permission mode changes. Site and app

@@ -35,6 +35,7 @@ import { parseBundledAgentRuntimeMetadata } from "../src/shared/codex-runtime-me
 import { resolveCodexRuntime } from "../src/main/codex/codex-runtime";
 import type { VerifiedBrowserRuntimeBundle } from "../src/main/codex/browser-runtime-bundle";
 import {
+  codexReplScratchParent,
   nodeReplServerDefinition,
   withoutDesktopToolHostBindings,
 } from "../src/main/codex/desktop-tool-environment";
@@ -381,6 +382,7 @@ export function buildBrowserProbeNodeReplServer(
   definition: unknown,
   runtimePaths: Pick<VerifiedBrowserRuntimeBundle["paths"], "codexCli" | "node" | "nodeRepl">,
   backendPipePath: string,
+  scratchParent?: string,
 ) {
   if (
     typeof definition !== "object" ||
@@ -405,6 +407,7 @@ export function buildBrowserProbeNodeReplServer(
     nodePath: runtimePaths.node,
     nodeReplPath: runtimePaths.nodeRepl,
     env: { ...environment, BROWSER_USE_BACKEND_PATHS: backendPipePath },
+    scratchParent,
   });
 }
 
@@ -433,6 +436,47 @@ nodeRepl.write(JSON.stringify({
   },
 }));
 `;
+}
+
+/**
+ * Two chats in different directories share one `node_repl` server and still get their own kernel.
+ * The scratch directory belongs to the server's launcher, so an equal one means an equal server.
+ */
+async function probeSharedServerIsolation(
+  client: { request<Response>(method: string, params: unknown): Promise<Response> },
+  config: Record<string, unknown>,
+  [firstThreadId, firstCwd]: readonly [string, string],
+  secondCwd: string,
+): Promise<void> {
+  const second = await client.request<ThreadStartResponse>("thread/start", {
+    config,
+    cwd: secondCwd,
+    ephemeral: true,
+  });
+  const observe = async (threadId: string, code: string) => {
+    const response = await client.request<McpServerToolCallResponse>("mcpServer/tool/call", {
+      arguments: { code },
+      server: "node_repl",
+      threadId,
+      tool: "js",
+    });
+    return JSON.parse(textFromToolResponse(response)) as {
+      cwd: string;
+      mark: string;
+      tmpDir: string;
+    };
+  };
+  const report =
+    "nodeRepl.write(JSON.stringify({ cwd: nodeRepl.cwd, mark: typeof mark, tmpDir: nodeRepl.tmpDir }))";
+  const first = await observe(firstThreadId, `var mark = 1; ${report}`);
+  const other = await observe(second.thread.id, report);
+  if (first.tmpDir !== other.tmpDir) throw new Error("Chats did not share one node_repl server");
+  if (
+    other.mark !== "undefined" ||
+    fs.realpathSync(first.cwd) !== fs.realpathSync(firstCwd) ||
+    fs.realpathSync(other.cwd) !== fs.realpathSync(secondCwd)
+  )
+    throw new Error(`Chats sharing node_repl are not isolated: ${JSON.stringify([first, other])}`);
 }
 
 async function probeBrowserRuntimePromise(
@@ -616,6 +660,7 @@ async function probeBrowserRuntimePromise(
               browserConfig["mcp_servers.node_repl"],
               bundle.paths,
               nativePipeServer.pipePath,
+              codexReplScratchParent(stateHome),
             ),
           };
           const threadResponse = await client.request<ThreadStartResponse>("thread/start", {
@@ -663,6 +708,8 @@ async function probeBrowserRuntimePromise(
               `Browser client contacted the foreign access host: ${accessHost.connections()} connections`,
             );
           }
+
+          await probeSharedServerIsolation(client, probeConfig, [threadId, projectRoot], stateHome);
 
           let computerUse: BrowserRuntimeConformanceReport["computerUse"];
           if (
