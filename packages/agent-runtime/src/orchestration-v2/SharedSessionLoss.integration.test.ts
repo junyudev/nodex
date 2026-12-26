@@ -3,16 +3,19 @@ import {
   CommandId,
   EventId,
   MessageId,
+  NodeId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
   ProviderTurnId,
   ThreadId,
+  TurnItemId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ProviderFailure,
 } from "@nodex/runtime-contracts";
 import * as ProviderAdapter from "@nodex/provider-core/server/ProviderAdapter";
+import { makeSubagentChildThread } from "@nodex/provider-core/server/subagentProjection";
 import { checkpointWorkspace } from "@nodex/provider-testing/replayWorkspace";
 import * as DateTime from "effect/DateTime";
 import * as CodexErrors from "effect-codex-app-server/errors";
@@ -770,4 +773,97 @@ it.effect.each(["periodic", "error", "stopped"] as const)(
         yield* assertParentWoken(children);
       }),
     ),
+);
+
+it.effect("records everything when dozens of subagents return to one chat at once", () =>
+  withSharedSession(({ children, emit }) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const lead = children[0]!;
+      const driver = ProviderDriverKind.make("codex");
+      const parentThread = (yield* orchestrator.getThreadProjection(lead.threadId)).thread;
+      const now = yield* DateTime.now;
+      const itemsPerSubagent = 40;
+      const subagents = Array.from({ length: 33 }, (_, index) =>
+        ThreadId.make(`${lead.threadId}:subagent:${index}`),
+      );
+      for (const childThreadId of subagents)
+        yield* emit({
+          type: "app_thread.created",
+          driver,
+          appThread: makeSubagentChildThread({
+            parentThread,
+            childThreadId,
+            parentNodeId: NodeId.make(`node:${childThreadId}`),
+            activeProviderThreadId: null,
+            providerInstanceId: childInstanceId,
+            modelSelection: childSelection,
+            title: "Research",
+            now,
+            createdBy: "agent",
+            creationSource: "provider",
+          }),
+        });
+      // Far more than the recorder can store while it arrives.
+      for (let index = 0; index < itemsPerSubagent; index++)
+        for (const threadId of subagents)
+          yield* emit({
+            type: "turn_item.updated",
+            driver,
+            turnItem: {
+              id: TurnItemId.make(`item:${threadId}:${index}`),
+              threadId,
+              runId: null,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: { driver, nativeId: `call:${threadId}:${index}`, strength: "strong" },
+              parentItemId: null,
+              ordinal: index + 1,
+              status: "completed",
+              title: null,
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              type: "command_execution",
+              input: "rg sound",
+              output: "found",
+              exitCode: 0,
+            },
+          });
+      yield* emit({
+        type: "turn.terminal",
+        driver,
+        providerThreadId: lead.providerThread.id,
+        providerTurnId: ProviderTurnId.make(`provider-turn:${lead.attemptId}`),
+        runOrdinal: lead.runOrdinal,
+        status: "completed",
+        threadDisposition: "reusable",
+        failure: null,
+      });
+      yield* waitEvent(
+        (event) =>
+          event.type === "run-attempt.updated" &&
+          event.payload.id === lead.attemptId &&
+          event.payload.completedAt !== null,
+      );
+      yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+
+      const reply = yield* orchestrator.getThreadProjection(lead.threadId);
+      assert.deepEqual(
+        reply.runs.map((run) => run.status),
+        ["completed"],
+      );
+      assert.equal(reply.attempts.length, 1);
+      assert.deepEqual(
+        reply.turnItems.filter((item) => item.type === "error"),
+        [],
+      );
+      for (const threadId of subagents)
+        assert.equal(
+          (yield* orchestrator.getThreadProjection(threadId)).turnItems.length,
+          itemsPerSubagent,
+        );
+    }),
+  ),
 );

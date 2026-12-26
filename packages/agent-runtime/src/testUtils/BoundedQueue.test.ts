@@ -50,8 +50,8 @@ describe("bounded native intake", () => {
           () => BoundedQueue.offer(queue, "later"),
           { discard: true },
         );
-        assert.equal(queue.items, 0);
-        assert.equal(queue.bytes, 0);
+        assert.equal(queue.backlog.items, 0);
+        assert.equal(queue.backlog.bytes, 0);
         const exit = yield* Effect.exit(BoundedQueue.take(queue));
         assert.isTrue(Exit.isFailure(exit));
         if (Exit.isFailure(exit))

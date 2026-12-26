@@ -964,7 +964,7 @@ export const layerQueryRunner: Layer.Layer<
 
         const messages = yield* BoundedQueue.make<SDKMessage, ClaudeAgentSdkQueryRunnerError>({
           label: "Claude SDK raw messages",
-          ...BoundedQueue.SDK_FRAME_BUDGET,
+          ...BoundedQueue.AGENT_OUTPUT_BUDGET,
           mapOverflow: (cause) => queryRunnerError(cause, "message.admission"),
         });
         // Drain the SDK independently of application consumers: its own iterator

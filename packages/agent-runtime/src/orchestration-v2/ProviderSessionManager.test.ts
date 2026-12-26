@@ -57,6 +57,7 @@ import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderAdapter from "@nodex/provider-core/server/ProviderAdapter";
+import * as BoundedQueue from "@nodex/runtime-shared/BoundedQueue";
 import * as ExecutionHost from "@nodex/provider-core/server/ExecutionHost";
 import { SIDE_CHAT_DEVELOPER_INSTRUCTIONS } from "../nodex/SideChat.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
@@ -6030,12 +6031,13 @@ it.effect(
         const stalled = yield* original.subscribeEvents!(threadId);
         const sibling = yield* original.subscribeEvents!(threadId);
         const received = yield* Ref.make(0);
+        const pressureEvents = BoundedQueue.AGENT_OUTPUT_BUDGET.maxBytes / 2 ** 20;
         const pressurePublished = yield* Deferred.make<void>();
         const siblingResult = yield* sibling.events.pipe(
           Stream.runForEach(() =>
             Ref.updateAndGet(received, (count) => count + 1).pipe(
               Effect.flatMap((count) =>
-                count > ProviderSessionManager.MAX_EVENT_SUBSCRIPTION_ITEMS
+                count > pressureEvents
                   ? Deferred.succeed(pressurePublished, undefined).pipe(Effect.asVoid)
                   : Effect.void,
               ),
@@ -6045,11 +6047,12 @@ it.effect(
           Effect.forkScoped,
         );
         const source = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId))!;
-        for (let i = 0; i <= ProviderSessionManager.MAX_EVENT_SUBSCRIPTION_ITEMS; i++)
+        const providerSession = { ...original.providerSession, lastError: "x".repeat(2 ** 20) };
+        for (let i = 0; i <= pressureEvents; i++)
           yield* Queue.offer(source, {
             type: "provider_session.updated",
             driver: CODEX_DRIVER,
-            providerSession: original.providerSession,
+            providerSession,
           });
         yield* Deferred.await(pressurePublished);
         const failed = yield* Effect.exit(stalled.events.pipe(Stream.runCollect));
