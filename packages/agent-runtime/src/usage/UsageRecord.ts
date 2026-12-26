@@ -47,9 +47,12 @@ export interface UsageMessageRecord {
 
 export type TranscriptRecord = UsageRequestRecord | UsageMessageRecord;
 
+/** `unless` rules out a line that contains `marker`, so nothing parses it only to drop it. */
+export type LineMarker = string | { readonly marker: string; readonly unless: string };
+
 export interface TranscriptFormat<State> {
-  /** ASCII markers that every relevant line contains, including lines that only update state. */
-  readonly lineMarkers: readonly [string, ...string[]];
+  /** ASCII markers, one of which every relevant line contains, even one that only updates state. */
+  readonly lineMarkers: readonly [LineMarker, ...LineMarker[]];
   readonly initialState: () => State;
   /** Rejects saved state from an older parser, which then costs one full re-read of the file. */
   readonly isState: (value: unknown) => value is State;

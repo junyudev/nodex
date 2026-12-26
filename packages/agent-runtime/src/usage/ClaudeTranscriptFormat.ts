@@ -109,7 +109,8 @@ export function parseClaudeLine(line: string): readonly TranscriptRecord[] {
 }
 
 export const claudeTranscriptFormat: TranscriptFormat<null> = {
-  lineMarkers: ['"usage"', '"type":"user"'],
+  // Tool results are user lines too. They hold every image the Agent saw, most of a long transcript.
+  lineMarkers: ['"usage"', { marker: '"type":"user"', unless: '"tool_result"' }],
   initialState: () => null,
   isState: (value): value is null => value === null,
   parseLine: (line) => parseClaudeLine(line),

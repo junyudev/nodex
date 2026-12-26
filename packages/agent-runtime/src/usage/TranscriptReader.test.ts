@@ -7,6 +7,7 @@ import * as NodeZlib from "node:zlib";
 import { claudeTranscriptFormat } from "./ClaudeTranscriptFormat.ts";
 import { codexTranscriptFormat } from "./CodexTranscriptFormat.ts";
 import { listTranscriptFiles, readTranscript } from "./TranscriptReader.ts";
+import type { TranscriptRecord } from "./UsageRecord.ts";
 
 const assistant = (id: string, input = 10) =>
   JSON.stringify({
@@ -63,6 +64,68 @@ describe("transcript reader", () => {
         ["msg_2:req_2", "msg_3:req_3"],
       );
     }));
+
+  it("reads what a person sent without parsing the tool results around it", () =>
+    inTemporaryDirectory(async (directory) => {
+      const path = NodePath.join(directory, "session.jsonl");
+      const user = (uuid: string, content: unknown, toolUseResult?: unknown) =>
+        JSON.stringify({
+          type: "user",
+          timestamp: "2026-10-31T16:20:00.000Z",
+          uuid,
+          message: { role: "user", content },
+          toolUseResult,
+        });
+      const toolResult = [{ type: "tool_result", content: [{ type: "image" }] }];
+      const lines = [
+        user("asked", 'why does "tool_result" look wrong?'),
+        user("image", toolResult),
+        user("subagent", toolResult, { usage: { input_tokens: 5 } }),
+        assistant("1"),
+      ];
+      await NodeFSP.writeFile(path, `${lines.join("\n")}\n`);
+      const parsed: string[] = [];
+      const result = await readTranscript(path, {
+        ...claudeTranscriptFormat,
+        parseLine: (line, state) => {
+          parsed.push(line);
+          return claudeTranscriptFormat.parseLine(line, state);
+        },
+      });
+      assert.deepEqual(
+        result?.records.map((record) => record.dedupeKey),
+        ["asked", "msg_1:req_1"],
+      );
+      assert.notInclude(parsed, lines[1]);
+    }));
+
+  it.each(["jsonl", "jsonl.zst"])(
+    "reads lines that span several reads of a .%s file",
+    (extension) =>
+      inTemporaryDirectory(async (directory) => {
+        const path = NodePath.join(directory, `session.${extension}`);
+        const save = (text: string) =>
+          NodeFSP.writeFile(
+            path,
+            extension === "jsonl" ? text : NodeZlib.zstdCompressSync(Buffer.from(text)),
+          );
+        const long = (id: string, bytes: number) =>
+          assistant(id).replace("{", `{"padding":${JSON.stringify("é".repeat(bytes / 2))},`);
+        const lines = [assistant("1"), long("2", 700_000), long("3", 300_000), assistant("4")];
+        const keys = (records: readonly TranscriptRecord[] | undefined) =>
+          records?.map((record) => record.dedupeKey);
+
+        await save(`${lines.slice(0, 3).join("\n")}\n`);
+        const first = await readTranscript(path, claudeTranscriptFormat);
+        assert.deepEqual(keys(first?.records), ["msg_1:req_1", "msg_2:req_2", "msg_3:req_3"]);
+
+        await save(`${lines.join("\n")}\n`);
+        const second = await readTranscript(path, claudeTranscriptFormat, first!.position);
+        assert.equal(second?.resumed, extension === "jsonl");
+        assert.equal(keys(second?.records)?.at(-1), "msg_4:req_4");
+        assert.equal(second?.records.length, extension === "jsonl" ? 1 : 4);
+      }),
+  );
 
   it("re-reads from the start when a file no longer matches its saved position", () =>
     inTemporaryDirectory(async (directory) => {

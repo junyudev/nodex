@@ -3,6 +3,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeZlib from "node:zlib";
 
+import { byteLines, readChunks } from "../utils/byteLines.ts";
 import type { TranscriptFormat, TranscriptRecord } from "./UsageRecord.ts";
 
 export interface TranscriptFile {
@@ -27,9 +28,9 @@ export interface TranscriptReadResult {
 }
 
 const GUARD_LENGTH = 64;
-const NEWLINE = 0x0a;
 const CARRIAGE_RETURN = 0x0d;
 const STAT_CONCURRENCY = 32;
+const READ_BYTES = 256 * 1024;
 /** A larger line is a pasted payload, never a usage record, and parsing it would stall the Runtime. */
 const MAX_LINE_BYTES = 64 * 1024 * 1024;
 
@@ -106,14 +107,17 @@ async function guardMatches(
   }
 }
 
-// One latin1 alternation keeps exact ASCII matching without decoding each line as UTF-8.
-function lineGate(markers: readonly [string, ...string[]]) {
-  if (markers.length === 1) {
-    const marker = Buffer.from(markers[0]);
-    return (line: Buffer) => line.includes(marker);
-  }
-  const needles = markers.map((marker) => Buffer.from(marker));
-  return (line: Buffer) => needles.some((needle) => line.includes(needle));
+// Matching bytes keeps exact ASCII matching without decoding each line as UTF-8.
+function lineGate(markers: TranscriptFormat<unknown>["lineMarkers"]) {
+  const gates = markers.map((entry) =>
+    typeof entry === "string"
+      ? { marker: Buffer.from(entry), unless: null }
+      : { marker: Buffer.from(entry.marker), unless: Buffer.from(entry.unless) },
+  );
+  return (line: Buffer) =>
+    gates.some(
+      ({ marker, unless }) => line.includes(marker) && (unless === null || !line.includes(unless)),
+    );
 }
 
 /**
@@ -160,44 +164,23 @@ export async function readTranscript<State>(
     };
 
     let resumeOffset = start;
-    let scanOffset = start;
-    let pending: Buffer[] = [];
-    let pendingBytes = 0;
-    let oversized = false;
-    const input = handle.createReadStream({
-      start,
-      autoClose: compressed,
-      highWaterMark: 256 * 1024,
+    const lines = byteLines({
+      maxLineBytes: MAX_LINE_BYTES,
+      onLine: (line, offset) => {
+        parse(line);
+        resumeOffset = start + offset + line.length + 1;
+      },
     });
-    const stream = compressed ? input.compose(NodeZlib.createZstdDecompress()) : input;
-    for await (const chunk of stream as AsyncIterable<Buffer>) {
-      let lineStart = 0;
-      while (lineStart < chunk.length) {
-        const newlineIndex = chunk.indexOf(NEWLINE, lineStart);
-        if (newlineIndex === -1) {
-          const segment = chunk.subarray(lineStart);
-          pendingBytes += segment.length;
-          if (pendingBytes > MAX_LINE_BYTES) {
-            oversized = true;
-            pending = [];
-          } else pending.push(segment);
-          break;
-        }
-        const segment = chunk.subarray(lineStart, newlineIndex);
-        if (pendingBytes === 0) parse(segment);
-        else if (!oversized && pendingBytes + segment.length <= MAX_LINE_BYTES) {
-          parse(Buffer.concat([...pending, segment], pendingBytes + segment.length));
-        }
-        pending = [];
-        pendingBytes = 0;
-        oversized = false;
-        lineStart = newlineIndex + 1;
-        resumeOffset = scanOffset + lineStart;
-      }
-      scanOffset += chunk.length;
+    if (compressed) {
+      const stream = handle
+        .createReadStream({ highWaterMark: READ_BYTES })
+        .compose(NodeZlib.createZstdDecompress());
+      for await (const chunk of stream as AsyncIterable<Buffer>) lines.push(chunk);
+      // A compressed snapshot is complete, so its last line counts even without a newline.
+      lines.end();
+    } else {
+      await readChunks(handle, { start, chunkBytes: READ_BYTES }, lines.push);
     }
-    // A compressed snapshot is complete, so its last line counts even without a newline.
-    if (compressed && pendingBytes > 0 && !oversized) parse(Buffer.concat(pending, pendingBytes));
 
     const guardLength = compressed ? 0 : Math.min(GUARD_LENGTH, resumeOffset);
     let guardHash = 0;
