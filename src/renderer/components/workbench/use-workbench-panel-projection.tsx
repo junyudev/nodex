@@ -17,7 +17,6 @@ import {
   type MutableRefObject,
 } from "react";
 import { ApplicationSurface, lazySurface } from "@/bootstrap/application-surface";
-import { type MotionValue } from "motion/react";
 import {
   AutomationsIcon,
   SidePanelSideChatIcon,
@@ -189,7 +188,6 @@ interface WorkbenchPanelProjectionInput {
   readonly panelGroupTabsRef: MutableRefObject<PanelGroupTabsByPanel>;
   readonly terminalSessionVersion: number;
   readonly browserTabSnapshotByKey: ReadonlyMap<string, BrowserSidebarTabSnapshot>;
-  readonly browserBoundsSyncTriggerByPanel: Partial<Record<PanelId, MotionValue<number>>>;
   readonly lifecycle: PanelLifecycle;
   readonly openers: PanelOpeners;
   readonly sessionCommands: SessionCommands;
@@ -311,7 +309,6 @@ export function useWorkbenchPanelProjection({
   panelGroupTabsRef,
   terminalSessionVersion,
   browserTabSnapshotByKey,
-  browserBoundsSyncTriggerByPanel,
   lifecycle,
   openers,
   sessionCommands,
@@ -1032,7 +1029,7 @@ export function useWorkbenchPanelProjection({
                 await openAttachedThreadSessionById(threadId);
               }}
               onOpenPageStageHistoryModal={onOpenPageStageHistoryModal}
-              browserBoundsSyncTrigger={browserBoundsSyncTriggerByPanel[tab.panelId]}
+              isMountedPanelTab={panelContext.active}
               isActivePanelTab={
                 panelContext.active &&
                 (tab.panelId === "right" ? model.sidePanelOpen : model.bottomPanelOpen)

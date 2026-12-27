@@ -4125,10 +4125,6 @@ export function WorkbenchRuntime({
       panelGroupTabsRef,
       terminalSessionVersion,
       browserTabSnapshotByKey,
-      browserBoundsSyncTriggerByPanel: {
-        right: rightPanelMotion.animatedSize,
-        bottom: bottomPanelMotion.animatedSize,
-      },
       lifecycle: panelLifecycle,
       openers: panelOpeners,
       sessionCommands,
@@ -6065,11 +6061,6 @@ export function WorkbenchRuntime({
               },
             };
           }}
-          boundsSyncTrigger={
-            context.panelId === "right"
-              ? rightPanelMotion.animatedSize
-              : bottomPanelMotion.animatedSize
-          }
           onOpenBrowserSettings={openBrowserSettings}
           activeForContentSearch={context.active}
           isVisible={context.active}

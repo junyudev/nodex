@@ -1,6 +1,5 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, vi, test } from "vite-plus/test";
 import { act } from "@testing-library/react";
-import type { MotionValue } from "motion/react";
 import type {
   BrowserSidebarBrowserUseStateSnapshot,
   BrowserSidebarBrowserUseViewportEvent,
@@ -298,8 +297,7 @@ describe("BrowserSidebarPanel chrome", () => {
     view.unmount();
   });
 
-  test("hides the guest immediately when the animated panel becomes logically closed", async () => {
-    const boundsSyncTrigger = createBoundsSyncTrigger();
+  test("hides the guest immediately when its tab stops being shown", async () => {
     const loadedSession = {
       ...activeSession,
       tabs: [loadedBrowserTab],
@@ -312,7 +310,6 @@ describe("BrowserSidebarPanel chrome", () => {
         browserViewScopeId="window-session-1"
         isVisible={isVisible}
         onRefreshSessions={onRefreshSessions}
-        boundsSyncTrigger={boundsSyncTrigger}
       />
     );
     const view = render(renderPanel(true));
@@ -328,7 +325,10 @@ describe("BrowserSidebarPanel chrome", () => {
       width: 320,
       height: 240,
     });
-    await emitBoundsSync(boundsSyncTrigger);
+    await act(async () => {
+      window.dispatchEvent(new Event("resize"));
+      await Promise.resolve();
+    });
 
     const managerRoot = document.body.querySelector<HTMLElement>(
       "[data-browser-sidebar-webview-manager-root]",
@@ -349,31 +349,6 @@ describe("BrowserSidebarPanel chrome", () => {
     });
   });
 });
-
-type TestBoundsSyncTrigger = MotionValue<number> & {
-  emit: () => void;
-};
-
-function createBoundsSyncTrigger(): TestBoundsSyncTrigger {
-  const listeners = new Set<(latest: number) => void>();
-  return {
-    on: (eventName: string, listener: (latest: number) => void) => {
-      if (eventName === "change") listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    emit: () => {
-      for (const listener of listeners) listener(Date.now());
-    },
-  } as unknown as TestBoundsSyncTrigger;
-}
-
-async function emitBoundsSync(boundsSyncTrigger: TestBoundsSyncTrigger) {
-  await act(async () => {
-    boundsSyncTrigger.emit();
-    await Promise.resolve();
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  });
-}
 
 async function emitApiEvent(channel: string, payload: unknown) {
   await act(async () => {

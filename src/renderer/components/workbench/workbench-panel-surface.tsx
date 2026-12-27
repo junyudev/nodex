@@ -12,7 +12,6 @@ import {
 import type { OpenPageInNewWindowHandler } from "@/lib/workbench-shell-operations";
 import type { PluginAppBinding } from "../../../shared/agent-plugins/app-entrypoints";
 import type { ComponentProps, MutableRefObject, ReactNode, RefObject } from "react";
-import type { MotionValue } from "motion/react";
 import type { PageStageSessionSnapshot } from "@/components/board/page-stage/types";
 import { updateWorkbenchPageFileConfig } from "@/lib/workbench-page-file-surface-state";
 import {
@@ -101,9 +100,9 @@ export function WorkbenchTabProjectionPanel({
   onOpenPluginFile,
   onOpenThread,
   onOpenPageStageHistoryModal,
-  browserBoundsSyncTrigger,
   onOpenBrowserSettings,
   isActivePanelTab,
+  isMountedPanelTab,
 }: {
   tab: WorkbenchTabProjectionPanelTab;
   activeSession: WorkbenchSessionRenderProjection;
@@ -183,9 +182,11 @@ export function WorkbenchTabProjectionPanel({
   ) => void;
   onOpenThread: (threadId: string) => Promise<void>;
   onOpenPageStageHistoryModal: (context: PageStageHistoryModalContext) => void;
-  browserBoundsSyncTrigger?: MotionValue<number>;
   onOpenBrowserSettings: (sectionId: BrowserSettingsDestination) => void;
+  /** The selected tab of an open panel. */
   isActivePanelTab: boolean;
+  /** The selected tab of a panel on screen, including one still closing. */
+  isMountedPanelTab: boolean;
 }) {
   const intl = useIntl();
   const workbenchOwner = useWorkbenchWindowOwner();
@@ -517,10 +518,9 @@ export function WorkbenchTabProjectionPanel({
         browserViewScopeId={browserViewScopeId}
         onRefreshSessions={onRefreshSessions}
         onUpdateTab={onUpdateTab}
-        boundsSyncTrigger={browserBoundsSyncTrigger}
         onOpenBrowserSettings={onOpenBrowserSettings}
         activeForContentSearch={isActivePanelTab}
-        isVisible={isActivePanelTab}
+        isVisible={isMountedPanelTab}
       />
     );
   }

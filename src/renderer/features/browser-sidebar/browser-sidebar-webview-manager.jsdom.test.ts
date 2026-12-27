@@ -174,6 +174,82 @@ describe("BrowserSidebarRendererWebviewManager", () => {
     );
   });
 
+  test("follows and leaves its closing panel while Main is still answering", async () => {
+    let answer: (() => void) | null = null;
+    let stalled = false;
+    installBrowserCommandHandler((command) =>
+      stalled && command.type === "sync-host"
+        ? new Promise((resolve) => {
+            answer = () => resolve({ ok: true });
+          })
+        : { ok: true },
+    );
+    const manager = createManager();
+    const claim = {
+      ...retainedClaim,
+      browserTabId: "tab-browser",
+      hostKind: "panel" as const,
+      presentation: { bounds: visibleBounds, isVisible: true, shouldPaint: true },
+    };
+    const lease = manager.claimHost(claim);
+    await settleHostReconciliation();
+    const root = getManagerRoot();
+    expect(root?.style.clipPath).toBe("");
+
+    stalled = true;
+    for (const clippedPx of [80, 200]) {
+      lease.update({
+        ...claim,
+        presentation: {
+          ...claim.presentation,
+          clip: {
+            ...visibleBounds,
+            x: visibleBounds.x + clippedPx,
+            width: visibleBounds.width - clippedPx,
+          },
+          opacity: 1 - clippedPx / visibleBounds.width,
+        },
+      });
+      await settleHostReconciliation();
+    }
+    expect(answer).not.toBeNull();
+    expect(root?.style.width).toBe("320px");
+    expect(root?.style.clipPath).toBe("inset(0px 0px 0px 200px)");
+    expect(root?.style.opacity).toBe("0.375");
+
+    lease.release();
+    await settleHostReconciliation();
+    expect(root?.getAttribute("data-browser-sidebar-webview-visible")).toBe("false");
+    expect(root?.style.visibility).toBe("hidden");
+  });
+
+  test("never shows a page whose panel closed while Main was registering it", async () => {
+    let register: (() => void) | null = null;
+    installBrowserCommandHandler((command) =>
+      command.type === "register-host"
+        ? new Promise((resolve) => {
+            register = () => resolve({ ok: true });
+          })
+        : { ok: true },
+    );
+    const manager = createManager();
+    const lease = manager.claimHost({
+      ...retainedClaim,
+      hostKind: "panel",
+      presentation: { bounds: visibleBounds, isVisible: true, shouldPaint: true },
+    });
+    await settleHostReconciliation();
+    lease.release();
+    expect(register).not.toBeNull();
+    (register as (() => void) | null)?.();
+    await settleHostReconciliation();
+    expect(
+      getManagerRoot(retainedClaim.browserTabId)?.getAttribute(
+        "data-browser-sidebar-webview-visible",
+      ),
+    ).toBe("false");
+  });
+
   test("partitions equal browser tab ids by window view scope", () => {
     const manager = createManager();
     const browserTabId = "browser:shared";

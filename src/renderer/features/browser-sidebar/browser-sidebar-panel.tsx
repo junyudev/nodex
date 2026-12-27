@@ -8,6 +8,7 @@ import {
   type BrowserAnnotationFlow,
 } from "../../../shared/browser-annotation-interaction";
 import { useBrowserAnnotationKeymap } from "./browser-annotation-keyboard";
+import { observeAnchoredSurface, readAnchoredSurfaceGeometry } from "@/lib/anchored-surface";
 import { keyboardActionHasContext } from "@/lib/keyboard-action-runtime";
 import {
   ANNOTATE_COMMAND_ID,
@@ -39,7 +40,6 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
-import type { MotionValue } from "motion/react";
 import {
   AlertTriangle,
   ContactRound,
@@ -305,7 +305,6 @@ export function BrowserSidebarPanel({
   browserViewScopeId,
   onUpdateTab = ignoreBrowserTabUpdate,
   onOpenBrowserSettings,
-  boundsSyncTrigger,
   activeForContentSearch = false,
   isVisible,
   renderNewTabPage,
@@ -318,7 +317,6 @@ export function BrowserSidebarPanel({
   onRefreshSessions: (projectId: string | null) => Promise<WorkbenchSessionRenderProjection[]>;
   onUpdateTab?: (tabId: string, patch: WorkbenchTabUpdateInput) => WorkbenchTabProjection | null;
   onOpenBrowserSettings?: (sectionId: BrowserSettingsDestination) => void;
-  boundsSyncTrigger?: MotionValue<number>;
   activeForContentSearch?: boolean;
   isVisible: boolean;
   /** Composes a blank tab with the Browser's search field and local servers. */
@@ -1264,7 +1262,6 @@ export function BrowserSidebarPanel({
     if (!container) return undefined;
 
     let disposed = false;
-    let animationFrame: number | null = null;
     const makeClaimInput = (presentation = readPresentation()): BrowserSidebarHostClaimInput => {
       const { isVisible: visible, themeVariant } = presentation;
       return {
@@ -1281,7 +1278,7 @@ export function BrowserSidebarPanel({
         // The route effect above owns registration and snapshot installation for a panel.
         tabRegistration: "preestablished",
         presentation: {
-          bounds: visible ? readWebviewHostBounds(container) : null,
+          ...(visible ? readWebviewHostPlacement(container) : { bounds: null }),
           isVisible: visible,
           shouldPaint: visible,
         },
@@ -1298,34 +1295,16 @@ export function BrowserSidebarPanel({
       lease.update(makeClaimInput(presentation));
     };
     syncWebviewPresentationRef.current = syncCurrentPresentation;
-    const syncBounds = () => {
-      animationFrame = null;
-      syncCurrentPresentation();
-    };
-    const scheduleSyncBounds = () => {
-      if (animationFrame !== null) return;
-      animationFrame = window.requestAnimationFrame(syncBounds);
-    };
-    const resizeObserver =
-      typeof ResizeObserver === "undefined" ? null : new ResizeObserver(scheduleSyncBounds);
-    resizeObserver?.observe(container);
-    const unsubscribeBoundsSyncTrigger = boundsSyncTrigger?.on("change", scheduleSyncBounds);
-    window.addEventListener("resize", scheduleSyncBounds);
-    window.addEventListener("scroll", scheduleSyncBounds, true);
-    scheduleSyncBounds();
+    const stopFollowing = observeAnchoredSurface(container, document.body, () =>
+      syncCurrentPresentation(),
+    );
 
     return () => {
       disposed = true;
       if (syncWebviewPresentationRef.current === syncCurrentPresentation) {
         syncWebviewPresentationRef.current = null;
       }
-      if (animationFrame !== null) {
-        window.cancelAnimationFrame(animationFrame);
-      }
-      unsubscribeBoundsSyncTrigger?.();
-      resizeObserver?.disconnect();
-      window.removeEventListener("resize", scheduleSyncBounds);
-      window.removeEventListener("scroll", scheduleSyncBounds, true);
+      stopFollowing();
       if (webviewHostLeaseRef.current === lease) webviewHostLeaseRef.current = null;
       lease.release();
     };
@@ -1334,7 +1313,6 @@ export function BrowserSidebarPanel({
     browserIdentityKey,
     browserPagePersistence,
     browserStorageId,
-    boundsSyncTrigger,
     browserRuntimeAvailable,
     downloadsOpen,
     profileImportOpen,
@@ -4706,13 +4684,17 @@ function showBrowserStatus(message: string): void {
   toast.info(message, { id: "browser-status" });
 }
 
-function readWebviewHostBounds(element: HTMLElement) {
-  const rect = element.getBoundingClientRect();
+function readWebviewHostPlacement(element: HTMLElement) {
+  const { bounds, visible, opacity } = readAnchoredSurfaceGeometry(element, document.body);
   return {
-    x: rect.left,
-    y: rect.top,
-    width: rect.width,
-    height: rect.height,
+    bounds,
+    clip: {
+      x: visible.left,
+      y: visible.top,
+      width: Math.max(0, visible.right - visible.left),
+      height: Math.max(0, visible.bottom - visible.top),
+    },
+    opacity,
   };
 }
 

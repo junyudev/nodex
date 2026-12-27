@@ -297,9 +297,6 @@
   "src/renderer/features/acp-agents/acp-agents-settings-section.test.tsx": {
     "nodex(no-real-time-wait-in-tests)": 1
   },
-  "src/renderer/features/browser-sidebar/browser-sidebar-panel.test.tsx": {
-    "nodex(no-real-time-wait-in-tests)": 1
-  },
   "src/renderer/features/inbox/inbox-message.browser.test.tsx": {
     "nodex(no-real-time-wait-in-tests)": 2
   },

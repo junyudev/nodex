@@ -1,5 +1,6 @@
 import { createContext, useContext, useLayoutEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { observeAnchoredSurface, readAnchoredSurfaceGeometry } from "@/lib/anchored-surface";
 
 const WorkbenchTitlebarContext = createContext<HTMLElement | null>(null);
 
@@ -56,32 +57,14 @@ export function WorkbenchPaneTitlebar({
   useLayoutEffect(() => {
     const anchor = anchorRef.current;
     const chrome = chromeRef.current;
-    const view = portalHost?.ownerDocument.defaultView;
-    if (!portalHost || !anchor || !chrome || !view) return;
+    if (!portalHost || !anchor || !chrome) return;
 
     const syncGeometry = () => {
       const hostBounds = portalHost.getBoundingClientRect();
       const anchorBounds = anchor.getBoundingClientRect();
       const scale = portalHost.clientWidth > 0 ? hostBounds.width / portalHost.clientWidth : 1;
       const zoom = Number.isFinite(scale) && scale > 0 ? scale : 1;
-      let visibleLeft = anchorBounds.left;
-      let visibleRight = anchorBounds.right;
-      let opacity = 1;
-      for (
-        let element = anchor.parentElement;
-        element && !element.contains(portalHost);
-        element = element.parentElement
-      ) {
-        const style = view.getComputedStyle(element);
-        const ancestorOpacity = Number.parseFloat(style.opacity);
-        if (Number.isFinite(ancestorOpacity)) opacity *= ancestorOpacity;
-        if (!["hidden", "clip", "auto", "scroll"].includes(style.overflowX)) continue;
-        const bounds = element.getBoundingClientRect();
-        const elementScale = element.offsetWidth > 0 ? bounds.width / element.offsetWidth : zoom;
-        const clipLeft = bounds.left + element.clientLeft * elementScale;
-        visibleLeft = Math.max(visibleLeft, clipLeft);
-        visibleRight = Math.min(visibleRight, clipLeft + element.clientWidth * elementScale);
-      }
+      const { opacity, visible } = readAnchoredSurfaceGeometry(anchor, portalHost);
       // A pane that starts inside the main surface carries its column seam through the titlebar.
       // The pane's 1px column border sits just before its content, so the chrome reaches back over
       // it and draws the seam on the same pixel column while its content keeps the pane's start.
@@ -89,41 +72,19 @@ export function WorkbenchPaneTitlebar({
       const startsInsideSurface =
         mainSurface !== null && anchorBounds.left - mainSurface.getBoundingClientRect().left > 1;
       const seam = startsInsideSurface ? PANE_COLUMN_SEAM_WIDTH_PX : 0;
-      const clipStart = Math.max(0, visibleLeft - anchorBounds.left) / zoom;
+      const clipStart = Math.max(0, visible.left - anchorBounds.left) / zoom;
       chrome.style.left = `${(anchorBounds.left - hostBounds.left) / zoom - seam}px`;
       chrome.style.width = `${anchorBounds.width / zoom + seam}px`;
       chrome.style.paddingInlineStart = `${seam}px`;
-      chrome.style.clipPath = `inset(0px ${Math.max(0, anchorBounds.right - visibleRight) / zoom}px 0px ${clipStart > 0 ? clipStart + seam : 0}px)`;
+      chrome.style.clipPath = `inset(0px ${Math.max(0, anchorBounds.right - visible.right) / zoom}px 0px ${clipStart > 0 ? clipStart + seam : 0}px)`;
       chrome.style.opacity = String(opacity);
-      chrome.style.visibility = visibleRight > visibleLeft && opacity > 0 ? "visible" : "hidden";
+      chrome.style.visibility = visible.right > visible.left && opacity > 0 ? "visible" : "hidden";
       chrome.toggleAttribute("data-workbench-pane-titlebar-divider", startsInsideSurface);
       projectPaneScope(anchor, chrome);
     };
     syncGeometry();
 
-    const observed = new Set<Element>([portalHost]);
-    for (let element: HTMLElement | null = anchor; element; element = element.parentElement) {
-      observed.add(element);
-    }
-    const resizeObserver =
-      typeof ResizeObserver === "undefined" ? null : new ResizeObserver(syncGeometry);
-    const mutationObserver =
-      typeof MutationObserver === "undefined" ? null : new MutationObserver(syncGeometry);
-    for (const element of observed) {
-      resizeObserver?.observe(element);
-      mutationObserver?.observe(element, {
-        attributes: true,
-        attributeFilter: ["style", "class", ...PANE_CHROME_SCOPE_ATTRIBUTES],
-      });
-    }
-    view.addEventListener("resize", syncGeometry);
-    view.addEventListener("scroll", syncGeometry, true);
-    return () => {
-      resizeObserver?.disconnect();
-      mutationObserver?.disconnect();
-      view.removeEventListener("resize", syncGeometry);
-      view.removeEventListener("scroll", syncGeometry, true);
-    };
+    return observeAnchoredSurface(anchor, portalHost, syncGeometry, PANE_CHROME_SCOPE_ATTRIBUTES);
   }, [portalHost]);
 
   if (!portalHost) return children;
