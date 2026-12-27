@@ -66,7 +66,7 @@ describe("sidebar Runtime placement query", () => {
         projectId: "project",
         sectionId: "inherited",
         unread: false,
-        snoozedUntil: null,
+        snooze: null,
       },
     ];
     mocks.read.mockReset().mockImplementation(async () => placements);
@@ -93,7 +93,7 @@ describe("sidebar Runtime placement query", () => {
           projectId: "moved",
           sectionId: "direct",
           unread: true,
-          snoozedUntil: null,
+          snooze: null,
         },
       ];
       await act(async () => {

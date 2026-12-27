@@ -161,6 +161,7 @@ import type {
 import { ComposerActionTooltipContent } from "./composer-submit-tooltip";
 import { QueuedFollowUpSendDialog } from "./queued-follow-up-send-dialog";
 import { ComposerNoticeRail } from "./composer-notice-rail";
+import { ComposerRestLine, readChatRest } from "./composer-rest-line";
 import { ComposerReviewRail, useChatReview } from "./composer-review-rail";
 import { ComposerTipLine } from "./composer-tip-line";
 import {
@@ -4383,12 +4384,12 @@ function HydratedThreadComposer({
   );
   const composerReview = composerNotice === null ? chatReview : null;
   const hasComposerRail = composerNotice !== null || composerReview !== null;
+  const lineAboveOpen = !hasComposerRail && !showPlanKeywordSuggestion && !isFloatingComposer;
+  const chatRest = lineAboveOpen ? readChatRest(model, actions) : null;
   // A tip speaks only into quiet: nothing holding the composer or waiting on the reader, no
-  // suggestion answering what is being typed, and a docked composer with room above it.
-  const composerTip =
-    !hasComposerRail && !showPlanKeywordSuggestion && !isFloatingComposer
-      ? (model.provider?.tip ?? null)
-      : null;
+  // suggestion answering what is being typed, no chat set aside, and a docked composer with room
+  // above it.
+  const composerTip = lineAboveOpen && !chatRest ? (model.provider?.tip ?? null) : null;
   const composerLayout = resolveComposerAdaptiveLayout({
     isFloatingComposer,
     hasAttachments,
@@ -4916,6 +4917,7 @@ function HydratedThreadComposer({
 
   return (
     <>
+      {chatRest ? <ComposerRestLine rest={chatRest} actions={actions} /> : null}
       {composerTip ? <ComposerTipLine tip={composerTip} /> : null}
       {composerNotice && !isFloatingComposer ? (
         <ComposerNoticeRail notice={composerNotice} placement="attached" />

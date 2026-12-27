@@ -1022,7 +1022,7 @@ pub struct InboxDecisionArgs {
     #[arg(long)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_page_id: Option<String>,
-    /// Future ISO 8601 instant with an offset for snooze.
+    /// Future ISO 8601 instant with an offset for snooze, or `woken` for a Turn with a chat.
     #[arg(long)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub until: Option<String>,

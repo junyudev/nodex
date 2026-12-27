@@ -446,7 +446,7 @@ test("HTTPS host calls retain each Member's Actor, attention and right to answer
         intent: {
           kind: "mutate_session",
           session_id: sessionId,
-          intent: { kind: "set_snooze", snoozed_until: bobSnooze },
+          intent: { kind: "set_snooze", until: bobSnooze },
         },
       },
     });
@@ -454,12 +454,12 @@ test("HTTPS host calls retain each Member's Actor, attention and right to answer
       host.workspaceRead({ kind: "agent_session", session_id: sessionId, provenance });
     expect((await agentAttention()).value).toMatchObject({
       kind: "agent_session",
-      session: { snoozed_until: bobSnooze },
+      session: { snooze: { until: bobSnooze } },
       member_requests: { personal: false, pending: [{ id: "question", kind: "question" }] },
     });
     expect(
       (await host.workspaceRead({ kind: "session_detail", session_id: sessionId })).value,
-    ).toMatchObject({ kind: "session_detail", session: { snoozed_until: null } });
+    ).toMatchObject({ kind: "session_detail", session: { snooze: null } });
     // Remove the snooze before reading the Member's Inbox below.
     await host.workspaceApply({
       operationId: operation(),
@@ -469,7 +469,7 @@ test("HTTPS host calls retain each Member's Actor, attention and right to answer
         intent: {
           kind: "mutate_session",
           session_id: sessionId,
-          intent: { kind: "set_snooze", snoozed_until: null },
+          intent: { kind: "end_snooze" },
         },
       },
     });

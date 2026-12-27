@@ -148,8 +148,7 @@ export function presentSidebarSnapshotIntents(
     if (patch.pinned !== undefined) next.pinned = patch.pinned;
     if (patch.pinnedOrder !== undefined) next.pinnedOrder = patch.pinnedOrder;
     if (patch.unread !== undefined) next.unread = patch.unread;
-    if (patch.snoozedUntil !== undefined) next.snoozedUntil = patch.snoozedUntil;
-    if (patch.snoozedAt !== undefined) next.snoozedAt = patch.snoozedAt;
+    if (patch.snooze !== undefined) next.snooze = patch.snooze;
     if (patch.wokeAt !== undefined) next.wokeAt = patch.wokeAt;
     if (patch.settledAt !== undefined) next.settledAt = patch.settledAt;
     if (patch.archived !== undefined) next.archived = patch.archived;

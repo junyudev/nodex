@@ -1,5 +1,6 @@
 import type { components } from "@nodex/core-protocol";
 import type { ThreadActiveFlag } from "@nodex/codex-app-server-protocol/v2";
+import { chatSnoozeFromCore, snoozedUntilForAgent } from "../../shared/chat-snooze";
 import {
   chatContinues,
   resolveChatAttentionLane,
@@ -26,6 +27,7 @@ export interface SessionAttention {
   readonly unread: boolean;
   readonly pinned: boolean;
   readonly attentionAt: number;
+  /** An ISO instant, or `woken` while the chat stays away until its Member wakes it. */
   readonly snoozedUntil: string | null;
   readonly snoozedAt: number | null;
   readonly wokeAt: number | null;
@@ -94,8 +96,8 @@ export function projectSessionAttention(
     unread: session.unread,
     pinned: session.pinned,
     attentionAt: session.attention_at,
-    snoozedUntil: session.snoozed_until ?? null,
-    snoozedAt: session.snoozed_at ?? null,
+    snoozedUntil: snoozedUntilForAgent(session.snooze),
+    snoozedAt: session.snooze?.set_at ?? null,
     wokeAt: session.woke_at ?? null,
   } satisfies Omit<SessionAttention, "lane" | "settledAt">;
   const settledAt = session.settled_at ?? null;
@@ -107,6 +109,7 @@ export function projectSessionAttention(
       : resolveChatAttentionLane(
           {
             ...attention,
+            snooze: chatSnoozeFromCore(session.snooze),
             settledAt,
             stopped: waitingOn !== null,
             // Native chats report only foreground work; Runtime chats and Waits share one rule.

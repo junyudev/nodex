@@ -32,8 +32,7 @@ describe("SessionSnoozes", () => {
     archived: false,
     archivedAt: null,
     unread: false,
-    snoozedUntil: DateTime.formatIso(DateTime.makeUnsafe(due)),
-    snoozedAt: null,
+    snooze: { until: DateTime.formatIso(DateTime.makeUnsafe(due)), setAt: null },
     wokeAt: null,
     pageTurn: null,
     canManage: true,
@@ -58,14 +57,14 @@ describe("SessionSnoozes", () => {
       next: Effect.sync(() => {
         state.reads++;
         const work = [...sessions.values()].flatMap((session): SessionSnoozeWork[] =>
-          session.snoozedUntil
+          session.snooze?.until
             ? [
                 {
                   session,
                   memberId: "member",
-                  snoozedUntil: session.snoozedUntil,
+                  snoozedUntil: session.snooze.until,
                   deliveryId: null,
-                  wakeAt: session.snoozedUntil,
+                  wakeAt: session.snooze.until,
                 },
               ]
             : [],
@@ -82,8 +81,8 @@ describe("SessionSnoozes", () => {
             return false;
           }
           const current = sessions.get(id);
-          if (current?.snoozedUntil !== expected) return false;
-          sessions.set(id, { ...current, snoozedUntil: null });
+          if (current?.snooze?.until !== expected) return false;
+          sessions.set(id, { ...current, snooze: null });
           if (deliver)
             pending.set(id, {
               session: current,
@@ -176,7 +175,7 @@ describe("SessionSnoozes", () => {
         const first = yield* make(f.options).pipe(Effect.provideService(Scope.Scope, firstScope));
         yield* first.activate;
         yield* settle;
-        assert.equal(f.sessions.get("visible")?.snoozedUntil, null);
+        assert.equal(f.sessions.get("visible")?.snooze, null);
         assert.lengthOf(f.notifications, 0);
         assert.lengthOf(f.unread, 0);
         f.state.presented = false;
@@ -205,7 +204,7 @@ describe("SessionSnoozes", () => {
       const first = yield* make(f.options).pipe(Effect.provideService(Scope.Scope, firstScope));
       yield* first.activate;
       yield* settle;
-      assert.equal(f.sessions.get("retry")?.snoozedUntil, null);
+      assert.equal(f.sessions.get("retry")?.snooze, null);
       assert.equal(f.pending.size, 1);
       assert.lengthOf(f.notifications, 0);
       f.state.failUnread = false;

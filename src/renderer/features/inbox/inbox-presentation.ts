@@ -26,6 +26,7 @@ import type { ContentRoutingContext } from "../../../shared/content-routing-cont
 import { USER_TURN_TIMESTAMP_GAP_MS } from "../local-conversation/projection/conversation-turn-timestamps";
 import type { SessionLiveIndicator } from "@/lib/session-execution";
 import { formatUsageCountdown } from "@/lib/usage-meter";
+import type { SnoozeEnd } from "@/lib/chat-snooze";
 import { describeInboxSnoozedOutcome, formatInboxSnoozeTime } from "./inbox-snooze";
 
 /** What the strip attached to a message in the Inbox shows: what Nodex made of it. */
@@ -737,7 +738,7 @@ export type InboxDecision =
   | { readonly kind: "keep" }
   | { readonly kind: "save_to_notes" }
   /** Set aside until a time; the message stays undecided and comes back then. */
-  | { readonly kind: "snooze"; readonly snoozedUntil: string }
+  | { readonly kind: "snooze"; readonly snoozedUntil: SnoozeEnd }
   | { readonly kind: "done" }
   /** An automation's waiting run, confirmed to run now. */
   | { readonly kind: "run"; readonly taskName: string }

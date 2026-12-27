@@ -255,8 +255,7 @@ describe("chat attention lanes", () => {
   const chat = {
     pinned: false,
     settledAt: null,
-    snoozedUntil: null,
-    snoozedAt: null,
+    snooze: null,
     attentionAt: 0,
     stopped: false,
     working: false,
@@ -264,8 +263,7 @@ describe("chat attention lanes", () => {
   it("defers old requests until an elapsed deadline or a new request brings the chat back", () => {
     const snoozed = {
       ...chat,
-      snoozedUntil: new Date(100).toISOString(),
-      snoozedAt: 50,
+      snooze: { until: new Date(100).toISOString(), setAt: 50 },
       attentionAt: 50,
       stopped: true,
       working: true,
@@ -289,13 +287,14 @@ describe("chat attention lanes", () => {
       entry("quiet", "active", { attentionAt: 100 }),
       entry("older stop", "active", { stopped: true, attentionAt: 1 }),
       entry("older work", "working", { attentionAt: 1 }),
-      entry("far snooze", "snoozed", { snoozedUntil: new Date(300).toISOString() }),
+      entry("far snooze", "snoozed", { snooze: { until: new Date(300).toISOString() } }),
+      entry("until woken", "snoozed", { snooze: { until: null } }),
       entry("older settled", "settled", { settledAt: 2 }),
       entry("newer settled", "settled", { settledAt: 3 }),
       entry("first pin", "pinned", { pinnedOrder: 0 }),
       entry("newer work", "working", { attentionAt: 2 }),
       entry("newer stop", "active", { stopped: true, attentionAt: 2 }),
-      entry("near snooze", "snoozed", { snoozedUntil: new Date(200).toISOString() }),
+      entry("near snooze", "snoozed", { snooze: { until: new Date(200).toISOString() } }),
     ];
     expect(rows.sort(compareChatAttention).map(({ id }) => id)).toEqual([
       "first pin",
@@ -307,6 +306,7 @@ describe("chat attention lanes", () => {
       "older work",
       "near snooze",
       "far snooze",
+      "until woken",
       "newer settled",
       "older settled",
     ]);

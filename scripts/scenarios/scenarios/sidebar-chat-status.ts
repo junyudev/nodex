@@ -1,3 +1,4 @@
+import { snoozeEndsAt } from "../../../src/shared/chat-snooze";
 import { createUuidV7 } from "../../../src/shared/uuid-v7";
 import {
   parseScenarioFacts,
@@ -184,12 +185,11 @@ const materialize = async (
     if (chat.threadId) entityIdsByKey[`${key}Thread`] = chat.threadId;
     if (recipe.unread) await port.setSessionUnread(chat.sessionId, true);
     if (recipe.snooze)
-      await port.setSessionSnooze(
-        chat.sessionId,
-        new Date(
+      await port.setSessionSnooze(chat.sessionId, {
+        until: new Date(
           Date.now() + (recipe.snooze === "pending" ? 60 * 60 * 1000 : -60 * 1000),
         ).toISOString(),
-      );
+      });
     if (!recipe.inReview) continue;
     await port.moveSidebarSectionItem({
       item: { kind: "session", sessionId: chat.sessionId },
@@ -227,14 +227,10 @@ const inspect = async (
     ) {
       throw new Error(`sidebar/chat-status Chat ${key} did not materialize`);
     }
-    if (recipe.snooze === "pending" && !session.snoozedUntil) {
+    if (recipe.snooze === "pending" && !session.snooze) {
       throw new Error(`sidebar/chat-status Chat ${key} must have a pending snooze`);
     }
-    if (
-      recipe.snooze === "due" &&
-      session.snoozedUntil &&
-      Date.parse(session.snoozedUntil) > Date.now()
-    ) {
+    if (recipe.snooze === "due" && session.snooze && snoozeEndsAt(session.snooze) > Date.now()) {
       throw new Error(`sidebar/chat-status Chat ${key} must have an overdue snooze`);
     }
     if (!recipe.thread && session.thread !== null) {

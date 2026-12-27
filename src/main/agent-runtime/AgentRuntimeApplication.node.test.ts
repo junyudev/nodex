@@ -7925,7 +7925,7 @@ it.effect("persists the first side title through the real Core boundary and rest
           intent: {
             kind: "mutate_session",
             session_id: source.sessionId,
-            intent: { kind: "set_snooze", snoozed_until: "2020-01-01T00:00:00.000Z" },
+            intent: { kind: "set_snooze", until: "2020-01-01T00:00:00.000Z" },
           },
         },
         undefined,
@@ -7970,11 +7970,11 @@ it.effect("persists the first side title through the real Core boundary and rest
           .read({ kind: "session", session_id: sessionId }, undefined, projectId)
           .pipe(
             Effect.map((snapshot) =>
-              snapshot.value.kind === "session" ? snapshot.value.session.snoozed_until : undefined,
+              snapshot.value.kind === "session" ? snapshot.value.session.snooze?.until : undefined,
             ),
           );
       assert.equal(yield* snoozeFor(source.sessionId), "2020-01-01T00:00:00.000Z");
-      assert.equal(yield* snoozeFor(side.sessionId), null);
+      assert.isUndefined(yield* snoozeFor(side.sessionId));
       yield* core.workspace.apply(
         {
           operationId: createOperationId("test.side-chat.rename"),

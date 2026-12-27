@@ -154,6 +154,7 @@ const fixture = (kind: Kind = "runtime") => {
                   pinned: state.pinned,
                   unread: state.unread,
                   attention_at: Date.parse(at),
+                  snooze: null,
                   execution_ref:
                     state.kind === "runtime"
                       ? { runtime_id: "runtime:a", thread_id: state.root }

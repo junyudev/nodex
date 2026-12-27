@@ -1,6 +1,13 @@
 import { getIntl } from "@/lib/i18n";
+import { snoozeEndsAt } from "../../../shared/chat-snooze";
 import type { InboxItem, InboxSnooze } from "../../../shared/inbox";
-import { formatChatSnoozeTime, localDayDistance } from "@/lib/chat-snooze";
+import {
+  formatChatSnoozeConfirmation,
+  formatChatSnoozeTime,
+  formatSnoozeWakeLabel,
+  localDayDistance,
+  type SnoozeEnd,
+} from "@/lib/chat-snooze";
 
 /**
  * Snoozed holds the messages a reader set aside until a time. Setting one aside decides nothing:
@@ -10,16 +17,21 @@ import { formatChatSnoozeTime, localDayDistance } from "@/lib/chat-snooze";
 
 /** When a set-aside message comes back, mid-sentence: "tomorrow at 9:00 AM". */
 export function formatInboxSnoozeTime(
-  snoozedUntil: string,
+  snoozedUntil: SnoozeEnd,
   now: Date,
   locale = getIntl().locale,
 ): string {
+  if (snoozedUntil === null)
+    return getIntl().formatMessage({
+      id: "inbox.inboxSnooze.untilWoken",
+      defaultMessage: "until you wake it",
+    });
   return formatChatSnoozeTime(snoozedUntil, now, locale) ?? "";
 }
 
 /** What a message says in its place once it is set aside: "Snoozed · tomorrow at 9:00 AM". */
 export const describeInboxSnoozedOutcome = (
-  snoozedUntil: string,
+  snoozedUntil: SnoozeEnd,
   now: Date,
   locale = getIntl().locale,
 ): string =>
@@ -30,11 +42,12 @@ export const describeInboxSnoozedOutcome = (
 
 /** Confirms setting messages aside: "Set aside until tomorrow at 9:00 AM". */
 export function describeInboxSnoozeConfirmation(
-  snoozedUntil: string,
+  snoozedUntil: SnoozeEnd,
   count: number,
   now: Date,
   locale = getIntl().locale,
 ): string {
+  if (snoozedUntil === null) return formatChatSnoozeConfirmation(null, now, locale);
   const subject =
     count > 1
       ? getIntl().formatMessage(
@@ -60,7 +73,7 @@ export function describeBackFromSnooze(
   now: Date,
   locale = getIntl().locale,
 ): string | null {
-  if (!snooze || Date.parse(snooze.until) > now.getTime()) return null;
+  if (!snooze || snoozeEndsAt(snooze) > now.getTime()) return null;
   const setAt = new Date(snooze.setAt);
   if (!Number.isFinite(setAt.getTime()))
     return getIntl().formatMessage({
@@ -100,7 +113,7 @@ export function describeBackFromSnooze(
 
 export interface SnoozedSection {
   readonly key: string;
-  /** The day its messages come back: "Today", "Tomorrow", "Thursday", "Nov 25". */
+  /** The day its messages come back: "Today", "Tomorrow", "Thursday", "Nov 25"; "Until woken" ends the list. */
   readonly label: string;
   readonly items: readonly InboxItem[];
 }
@@ -134,8 +147,11 @@ export function snoozedSections(
   const sections: { key: string; label: string; items: InboxItem[] }[] = [];
   for (const item of items) {
     if (!item.snooze) continue;
-    const date = new Date(item.snooze.until);
-    const label = snoozedDayLabel(date, now, locale);
+    const { until } = item.snooze;
+    const label =
+      until === null
+        ? (formatSnoozeWakeLabel(null, now, locale) ?? "")
+        : snoozedDayLabel(new Date(until), now, locale);
     const key = `day:${label}`;
     const current = sections.at(-1);
     if (current?.key === key) current.items.push(item);
@@ -145,7 +161,11 @@ export function snoozedSections(
 }
 
 /** The time of day a set-aside message comes back, for its row in a day's section. */
-export function formatSnoozeClock(snoozedUntil: string, locale = getIntl().locale): string | null {
+export function formatSnoozeClock(
+  snoozedUntil: SnoozeEnd,
+  locale = getIntl().locale,
+): string | null {
+  if (snoozedUntil === null) return null;
   const date = new Date(snoozedUntil);
   if (!Number.isFinite(date.getTime())) return null;
   return new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" }).format(date);

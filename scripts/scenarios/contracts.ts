@@ -38,7 +38,7 @@ import type {
   SidebarSectionSummary,
 } from "../../src/shared/sidebar-sections";
 import type { AutomationFailure } from "../../src/shared/automation-failure";
-import type { ProjectSession } from "../../src/shared/types";
+import type { ProjectSession, ProjectSessionSnoozeInput } from "../../src/shared/types";
 import type {
   LibraryFile,
   LibraryPageFileEntryReceipt,
@@ -333,7 +333,7 @@ export interface ScenarioSeedPort {
   readSession(sessionId: string): Promise<ProjectSession | null>;
   /** Threadless Session unread remains independent of native read-state identities. */
   setSessionUnread(sessionId: string, unread: boolean): Promise<void>;
-  setSessionSnooze(sessionId: string, snoozedUntil: string | null): Promise<void>;
+  setSessionSnooze(sessionId: string, snooze: ProjectSessionSnoozeInput["snooze"]): Promise<void>;
   /** Core-only fixture commands for completed chat lifecycle transitions. */
   settleSessions?(sessionIds: readonly string[]): Promise<void>;
   deliverDueSessionSnooze?(sessionId: string): Promise<void>;

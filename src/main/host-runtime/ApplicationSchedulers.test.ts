@@ -371,6 +371,7 @@ const buildHarness = (input: {
                 usageMeterSettingsChanges: Stream.empty,
                 composerPredictionSettingsChanges: Stream.empty,
                 inboxSettingsChanges: Stream.empty,
+                snoozeOptionsChanges: Stream.empty,
                 threadNotificationSettingsChanges: Stream.never,
                 telemetrySettingsChanges: Stream.empty,
                 linkOpeningSettingsChanges: Stream.empty,

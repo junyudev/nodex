@@ -220,11 +220,18 @@ export const makeMobileCatalog = Effect.gen(function* () {
     const [providers, snapshot] = yield* Effect.all([runtime.catalog(), settings.snapshot()]).pipe(
       Effect.mapError(runtimeUnavailable),
     );
-    return { providers, preference: snapshot.inbox.chatAgent };
+    return {
+      providers,
+      preference: snapshot.inbox.chatAgent,
+      snoozeOptions: [...snapshot.snoozeOptions],
+    };
   });
   const agents: MobileHandlers["agents.catalog"] = () =>
     readCatalog.pipe(
-      Effect.map(({ providers, preference }) => projectAgentCatalog(providers, preference)),
+      Effect.map(({ providers, preference, snoozeOptions }) => ({
+        ...projectAgentCatalog(providers, preference),
+        snoozeOptions,
+      })),
     );
   const agentChoice = Effect.fn("MobileCatalog.agentChoice")(function* (
     choice: Parameters<MobileHandlers["chats.start"]>[0]["agent"],

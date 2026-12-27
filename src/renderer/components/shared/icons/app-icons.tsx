@@ -111,6 +111,8 @@ import { useResolvedReducedMotion } from "@/lib/use-reduced-motion";
 import type { WorktreeEnvironmentActionIcon } from "@/lib/types";
 import type { ProjectMarkerIcon } from "../../../../shared/project-appearance";
 import {
+  ALARM_CLOCK_STROKE_PATH,
+  ALARM_CLOCK_STROKE_WIDTH,
   BRANCH_PATH,
   CLOCK_HAND_PATH,
   CLOCK_RING_PATH,
@@ -2629,6 +2631,27 @@ export function CodeIcon({ className }: IconProps) {
 
 export function SmallChevronDownIcon({ className }: IconProps) {
   return <ChevronDownXs12Icon className={cn("shrink-0", className)} />;
+}
+
+/** Setting something aside until it returns. */
+export function SnoozeIcon({ className, ...props }: SVGProps<SVGSVGElement>) {
+  return (
+    <svg
+      {...props}
+      width="16"
+      height="16"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={ALARM_CLOCK_STROKE_WIDTH}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={cn("shrink-0", className ?? "icon-xs")}
+      aria-hidden="true"
+    >
+      <path d={ALARM_CLOCK_STROKE_PATH} />
+    </svg>
+  );
 }
 
 /** The one clock face, for times, reminders, recency and scheduled work. */

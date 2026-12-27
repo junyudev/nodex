@@ -56,7 +56,7 @@ export function decisionOnTurn(
 export function settlesWhenAccepted(
   session: Pick<
     ProjectSessionSummary,
-    "archived" | "settledAt" | "pinned" | "unread" | "snoozedUntil" | "wokeAt" | "thread"
+    "archived" | "settledAt" | "pinned" | "unread" | "snooze" | "wokeAt" | "thread"
   >,
 ): boolean {
   return (
@@ -64,7 +64,7 @@ export function settlesWhenAccepted(
     session.settledAt == null &&
     !session.pinned &&
     !session.unread &&
-    session.snoozedUntil == null &&
+    session.snooze == null &&
     session.wokeAt == null &&
     session.thread?.statusType !== "active"
   );

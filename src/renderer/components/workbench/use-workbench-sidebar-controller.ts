@@ -67,7 +67,10 @@ import {
 import { showNativeContextMenu } from "@/lib/native-context-menu";
 import { acceptReviewWithUndo } from "@/lib/page-accept-undo";
 import { toast } from "@/components/ui/toast";
+import { openCustomSnooze } from "@/components/shared/snooze-menu";
 import { formatChatSnoozeConfirmation } from "@/lib/chat-snooze";
+import { useSnoozeOptions } from "@/lib/snooze-options";
+import type { ChatSnoozeRequest } from "../../../shared/chat-snooze";
 import { writeTextToClipboard } from "@/lib/clipboard";
 import { presentWorkbenchSessionDomainWithScene } from "@/lib/workbench-scene-presentation";
 import {
@@ -1131,14 +1134,15 @@ export function useWorkbenchSidebarController({
     [activeSessionId, openChatById, queryClient],
   );
 
+  const snoozeOptions = useSnoozeOptions();
   const setSessionSnooze = useCallback(
-    async (session: ProjectSessionDomain, snoozedUntil: string | null) => {
-      if (!snoozedUntil) {
+    async (session: ProjectSessionDomain, snooze: ChatSnoozeRequest | null) => {
+      if (!snooze) {
         await catalog.setSnooze(session, null).catch(reportWakeError);
         return;
       }
       const focus = beginWorkbenchFocus();
-      const previous = session.snoozedUntil;
+      const previous = session.snooze;
       // Snoozing the chat on screen sets it aside, so the reader moves on as Settle does.
       const successor =
         activeSessionId === session.id
@@ -1147,9 +1151,9 @@ export function useWorkbenchSidebarController({
               session.id,
             )
           : null;
-      const snoozing = catalog.setSnooze(session, snoozedUntil);
+      const snoozing = catalog.setSnooze(session, snooze);
       void openChatById(successor, focus);
-      const snoozedToast = toast.success(formatChatSnoozeConfirmation(snoozedUntil, new Date()), {
+      const snoozedToast = toast.success(formatChatSnoozeConfirmation(snooze.until, new Date()), {
         id: `snoozed-chat-${session.id}`,
         action: {
           label: getIntl().formatMessage({
@@ -1158,7 +1162,7 @@ export function useWorkbenchSidebarController({
           }),
           onClick: () => {
             const undoFocus = beginWorkbenchFocus();
-            const waking = catalog.setSnooze(session, previous);
+            const waking = catalog.setSnooze(session, previous && { until: previous.until });
             if (successor) selectSessionAndFocus(session, undoFocus);
             waking.catch(reportWakeError);
           },
@@ -1363,7 +1367,17 @@ export function useWorkbenchSidebarController({
     }
     const snoozedUntil = readSessionSnoozedUntilActionId(actionId);
     if (snoozedUntil) {
-      await setSessionSnooze(session, snoozedUntil);
+      await setSessionSnooze(session, { until: snoozedUntil });
+      return;
+    }
+    if (actionId === SESSION_CONTEXT_MENU_ACTION_IDS.snoozeUntilWoken) {
+      await setSessionSnooze(session, { until: null });
+      return;
+    }
+    if (actionId === SESSION_CONTEXT_MENU_ACTION_IDS.customSnooze) {
+      openCustomSnooze(appHandle, {
+        onChoose: (until) => void setSessionSnooze(session, { until }),
+      });
       return;
     }
     if (actionId === SESSION_CONTEXT_MENU_ACTION_IDS.copyWorkingDirectory) {
@@ -1464,6 +1478,7 @@ export function useWorkbenchSidebarController({
       directSectionId,
       openInTargets,
       location,
+      snoozeOptions,
       forkDestinations: sessionForkDestinations({
         isWorktree: Boolean(location?.managedWorktreePath),
         canCreateWorktree: repository !== null,

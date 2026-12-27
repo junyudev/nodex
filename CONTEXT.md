@@ -238,10 +238,14 @@ Run's questions go to its requester.
 ### Snooze
 
 A Member can snooze an open chat to defer its current request, including a question
-or approval. The snooze belongs to that Member. A new question, approval, or failed
-Run wakes the chat for the Member whose attention the event records. A completed Run
-leaves the snooze in place. Snoozing unpins the chat. A pin, a message from the
-Member, settling, archiving, or choosing Wake ends its snooze.
+or approval, until a time they choose or until they wake it. The snooze belongs to
+that Member. A new question, approval, or failed Run wakes the chat for the Member
+whose attention the event records. A completed Run leaves the snooze in place.
+Snoozing unpins the chat. A pin, a message from the Member, settling, archiving, or
+choosing Wake ends its snooze.
+
+The times a Member is offered are their Snooze options: one list for every place that
+snoozes.
 
 A chat whose time arrives has a Woke marker for that Member until they see it, send
 it a message, settle it, or snooze it again. When the Active chat carries a Member's

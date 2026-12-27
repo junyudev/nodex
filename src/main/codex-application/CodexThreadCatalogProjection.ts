@@ -1,4 +1,5 @@
 import path from "node:path";
+import { chatSnoozeFromCore } from "../../shared/chat-snooze";
 import { chatWaitFromSession } from "../../shared/chat-wait";
 import type { ThreadSource } from "@nodex/codex-app-server-protocol/v2/ThreadSource";
 import type {
@@ -198,8 +199,7 @@ export const projectCoreWorkspaceTask = (task: CoreWorkspaceTask): ProjectSessio
   archived: task.session.archived,
   archivedAt: task.session.archived_at ?? null,
   unread: task.session.unread,
-  snoozedUntil: task.session.snoozed_until ?? null,
-  snoozedAt: task.session.snoozed_at ?? null,
+  snooze: chatSnoozeFromCore(task.session.snooze),
   wokeAt: task.session.woke_at ?? null,
   pageTurn: task.session.page_turn,
   wait: chatWaitFromSession(task.session.wait),
@@ -378,8 +378,7 @@ export const archivedRuntimeChatItem = (
   pinned: task.pinned,
   pinnedOrder: task.pinnedOrder,
   unread: task.unread,
-  snoozedUntil: task.snoozedUntil,
-  snoozedAt: task.snoozedAt ?? null,
+  snooze: task.snooze,
   wokeAt: task.wokeAt ?? null,
   settledAt: task.settledAt ?? null,
   ...(task.attentionAt === undefined ? {} : { attentionAt: task.attentionAt }),

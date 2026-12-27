@@ -212,11 +212,18 @@ export function outcomeLabel(message: InboxEntry): string | null {
   return message.status === "done" ? "Done" : null;
 }
 
+type EntrySnooze = Extract<InboxEntry, { rowKind: "turn" }>["snooze"];
+
+/** Whether a row is still away; one without a return time waits until its Member wakes it. */
+export const isSetAside = (snooze: EntrySnooze, now: number): boolean =>
+  snooze !== null && (snooze.until === null || Date.parse(snooze.until) > now);
+
 /** Show when an Inbox row returns or when it was set aside. */
 export function snoozeLabel(message: InboxEntry, now: Date): string | null {
   if ((message.rowKind !== "intake" && message.rowKind !== "turn") || !message.snooze) return null;
   const { snooze } = message;
-  return Date.parse(snooze.until) > now.getTime()
+  if (snooze.until === null) return "Until you wake it";
+  return isSetAside(snooze, now.getTime())
     ? formatInboxSnoozeTime(snooze.until, now)
     : `Back from snooze · set ${formatSetAsideDate(new Date(snooze.setAt), now)}`;
 }

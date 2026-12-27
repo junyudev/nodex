@@ -37,7 +37,7 @@ export function resolveSidebarRowGlyph(input: {
   readonly live: SidebarRowLiveStatus | null;
   readonly wokeAt: number | null | undefined;
   readonly hasDraft: boolean;
-  readonly snoozedUntil: string | null | undefined;
+  readonly snoozed: boolean;
 }): SidebarRowStatus | null {
   if (input.live === "unread" && input.wokeAt != null) return "woke";
   return input.live ?? resolveSidebarRowRestingStatus(input);
@@ -108,10 +108,10 @@ export function resolveSideChatStatus(
  */
 export function resolveSidebarRowRestingStatus(input: {
   readonly hasDraft: boolean;
-  readonly snoozedUntil: string | null | undefined;
+  readonly snoozed: boolean;
 }): SidebarRowRestingStatus | null {
   if (input.hasDraft) return "draft";
-  return input.snoozedUntil ? "snoozed" : null;
+  return input.snoozed ? "snoozed" : null;
 }
 
 /**

@@ -7,6 +7,7 @@ import {
   type InboxFollowUpDestination,
   type InboxTurnDecision,
 } from "../../shared/inbox";
+import { snoozedUntilForAgent, snoozeEndFromAgent } from "../../shared/chat-snooze";
 import type { InboxDecisionItem } from "../../shared/nodex-app-tools/inbox-schema";
 import { CoreResponseError } from "../core-client/core-response-error";
 import {
@@ -78,7 +79,7 @@ export const inboxRowForAgent = (row: InboxRow) => {
           sessionId: "session_id" in row.batch.action ? row.batch.action.session_id : null,
         }
       : null,
-    snoozedUntil: row.snooze?.until ?? null,
+    snoozedUntil: snoozedUntilForAgent(row.snooze ?? null),
     suggestionState: row.suggestion_state,
     suggestionError: row.suggestion_error ? excerpt(row.suggestion_error, 350) : null,
     ...(row.row_kind === "intake"
@@ -195,7 +196,7 @@ export const makeInboxDecisions = Effect.gen(function* () {
           choice = { type: "reply", body: decision.body };
           break;
         case "snooze":
-          choice = { type: "snooze", until: decision.until };
+          choice = { type: "snooze", until: snoozeEndFromAgent(decision.until) };
           break;
         default:
           choice = { type: decision.type };
@@ -234,11 +235,17 @@ export const makeInboxDecisions = Effect.gen(function* () {
     if (decision.type === "todo") return (yield* inbox.keep({ pageIds }, operationId)).apply;
     if (decision.type === "done") return (yield* inbox.markDone({ pageIds }, operationId)).apply;
     if (decision.type === "wake") return (yield* inbox.wake({ pageIds }, operationId)).apply;
-    if (decision.type === "snooze")
-      return (yield* inbox.setSnooze({ pageIds, until: decision.until }, operationId, {
-        pageId,
-        episode: null,
-      })).apply;
+    if (decision.type === "snooze") {
+      const until = snoozeEndFromAgent(decision.until);
+      if (until === null)
+        return yield* Effect.fail(
+          new InboxDecisionError(
+            "invalid_decision",
+            "A message needs a time to come back. Add it to Todo to hold it without one.",
+          ),
+        );
+      return (yield* inbox.snoozeRow({ pageId, episode: null, until }, operationId)).apply;
+    }
 
     const destination = followUpDestination(decision, () =>
       deriveSessionDispatchIdentity(operationId, "inbox-batch", issuedAt),

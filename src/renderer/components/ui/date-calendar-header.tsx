@@ -7,12 +7,15 @@ export const addCalendarMonth = (month: Date, delta: number): Date =>
 const NAVIGATION_BUTTON_CLASS =
   "flex size-7 items-center justify-center rounded-md text-token-description-foreground enabled:hover:bg-token-list-hover-background enabled:hover:text-token-foreground focus-visible:ring-2 focus-visible:ring-token-focus-border focus-visible:outline-hidden disabled:opacity-40";
 
+const monthIndex = (date: Date): number => date.getFullYear() * 12 + date.getMonth();
+
 export function NodexDateCalendarHeader({
   month,
   onMonthChange,
   onToday,
   disabled = false,
   minDate,
+  maxDate,
 }: {
   readonly month: Date;
   readonly onMonthChange: (month: Date) => void;
@@ -20,11 +23,12 @@ export function NodexDateCalendarHeader({
   readonly disabled?: boolean;
   /** The earliest day that can be chosen; the header goes no further back than its month. */
   readonly minDate?: Date;
+  /** The latest day that can be chosen; the header goes no further than its month. */
+  readonly maxDate?: Date;
 }) {
   const intl = useIntl();
-  const atEarliestMonth =
-    minDate !== undefined &&
-    month.getFullYear() * 12 + month.getMonth() <= minDate.getFullYear() * 12 + minDate.getMonth();
+  const atEarliestMonth = minDate !== undefined && monthIndex(month) <= monthIndex(minDate);
+  const atLatestMonth = maxDate !== undefined && monthIndex(month) >= monthIndex(maxDate);
   return (
     <div className="flex h-9 items-center gap-1 px-2">
       <button
@@ -56,7 +60,7 @@ export function NodexDateCalendarHeader({
           id: "ui.dateCalendarHeader.nextMonth",
           defaultMessage: "Next month",
         })}
-        disabled={disabled}
+        disabled={disabled || atLatestMonth}
         className={NAVIGATION_BUTTON_CLASS}
         onClick={() => onMonthChange(addCalendarMonth(month, 1))}
       >

@@ -1,9 +1,5 @@
-import {
-  persistedAtom,
-  usePersistedAtomValue,
-  useSetPersistedAtom,
-  type PersistedAtomDefinition,
-} from "@/lib/maitai";
+import { persistedAtom } from "@/lib/maitai";
+import { usePersistedPreference } from "@/lib/persisted-preference";
 import { GITHUB_ACTIVITY_FILTERS, type GitHubActivityFilter } from "./github-thread-model";
 
 /** How a reader likes GitHub activity, kept for every GitHub tab in every window. */
@@ -27,21 +23,10 @@ const fileTreeOpenAtom = persistedAtom<boolean>({
   decode: (value) => value !== false,
 });
 
-function usePreference<Value>(atom: PersistedAtomDefinition<Value>) {
-  const { value } = usePersistedAtomValue(atom);
-  const write = useSetPersistedAtom(atom);
-  const set = (next: Value) => {
-    void write(next).catch(() => {
-      // The choice stays applied for this window; the next change retries the write.
-    });
-  };
-  return [value, set] as const;
-}
-
 export function useGitHubActivityFilter() {
-  return usePreference(activityFilterAtom);
+  return usePersistedPreference(activityFilterAtom);
 }
 
 export function useGitHubFileTreeOpen() {
-  return usePreference(fileTreeOpenAtom);
+  return usePersistedPreference(fileTreeOpenAtom);
 }

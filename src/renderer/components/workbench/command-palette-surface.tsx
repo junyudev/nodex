@@ -48,7 +48,7 @@ import {
 import {
   ActivitySpinnerIcon,
   BackIcon,
-  ClockIcon,
+  SnoozeIcon,
   InboxIcon,
   InstructionsIcon,
   NewPageIcon,
@@ -101,10 +101,8 @@ import {
   RENAME_THREAD_COMMAND_ID,
   TOGGLE_SIDEBAR_COMMAND_ID,
 } from "../../../shared/window-navigation";
-import {
-  isSnoozeThreadCommandId,
-  OPEN_DB_VIEW_TAB_COMMAND_ID,
-} from "@/lib/command-palette-commands";
+import { OPEN_DB_VIEW_TAB_COMMAND_ID } from "@/lib/command-palette-commands";
+import { isSnoozeCommandId, useSnoozePhraseCommand } from "@/lib/snooze-palette-commands";
 import type { Project } from "@/lib/types";
 import {
   buildCommandPaletteSectionsModel,
@@ -279,8 +277,7 @@ function CommandGlyph({ id, className }: { id: string; className: string }) {
   if (id === "newPage") return <NewPageIcon className={className} />;
   if (id === "importNotes") return <SettingsImportIcon className={className} />;
   if (id === TOGGLE_SIDEBAR_COMMAND_ID) return <SidebarVisibleIcon className={className} />;
-  if (id === "wakeThread" || isSnoozeThreadCommandId(id))
-    return <ClockIcon className={className} />;
+  if (id === "wakeThread" || isSnoozeCommandId(id)) return <SnoozeIcon className={className} />;
   if (id === OPEN_DB_VIEW_TAB_COMMAND_ID) return <BoardIcon className={className} />;
   if (id === "openAgentsTab") return <AerialViewIcon className={className} />;
   if (id === "openSideChat") return <SidePanelSideChatIcon className={className} />;
@@ -343,6 +340,11 @@ function CommandRow({ item, selected }: { item: CommandPaletteCommand; selected:
           </div>
         ) : null}
       </div>
+      {item.detail ? (
+        <span className="shrink-0 text-token-description-foreground tabular-nums">
+          {item.detail}
+        </span>
+      ) : null}
       {item.shortcut ? (
         <ShortcutKeycaps
           keys={[item.shortcut]}
@@ -818,6 +820,13 @@ export const CommandPaletteSurface = forwardRef<
   useEffect(() => {
     if (open && !activePage && (mode === "root" || mode === "files")) onQueryChange?.(query);
   }, [open, query, mode, activePage, onQueryChange]);
+  const spelledCommandFor = useSnoozePhraseCommand(
+    query,
+    !activePage &&
+      (mode === "root" || mode === "actions") &&
+      commands.some((command) => isSnoozeCommandId(command.id) && !command.disabled),
+  );
+  const spelledCommand = spelledCommandFor(query);
   const selectionScopeKey = JSON.stringify([
     mode,
     activePage,
@@ -839,6 +848,7 @@ export const CommandPaletteSurface = forwardRef<
       open &&
       hasFileScope &&
       !activePage &&
+      !spelledCommand &&
       (mode === "files" || (mode === "root" && query.trim().length > 0)),
     query,
     scope: searchScope,
@@ -852,7 +862,10 @@ export const CommandPaletteSurface = forwardRef<
   }));
   const textSearch = useWorkspaceTextSearch({
     enabled:
-      open && !activePage && (mode === "text" || (mode === "root" && query.trim().length > 0)),
+      open &&
+      !activePage &&
+      !spelledCommand &&
+      (mode === "text" || (mode === "root" && query.trim().length > 0)),
     scope: searchScope,
     query,
     fileMask: mode === "text" ? history.fileMask : "",
@@ -901,7 +914,7 @@ export const CommandPaletteSurface = forwardRef<
       preferredProjectId: activeProjectId ?? undefined,
       recentPageIds,
     },
-    { enabled: open && kinds.length > 0, refreshKey: openTriggerTick },
+    { enabled: open && kinds.length > 0 && !spelledCommand, refreshKey: openTriggerTick },
   );
   const pageSearchScopeKey = buildCommandPalettePageSearchScopeKey(
     selectedProject ? [selectedProject.id] : undefined,
@@ -949,6 +962,7 @@ export const CommandPaletteSurface = forwardRef<
     () =>
       buildCommandPaletteSectionsModel({
         query,
+        spelledCommand,
         mode: currentMode,
         commands: currentCommands,
         projects,
@@ -966,6 +980,7 @@ export const CommandPaletteSurface = forwardRef<
         pageSearchScopeKey,
       }),
     [
+      spelledCommand,
       pageSearchScopeKey,
       activeProjectId,
       pages,
@@ -1018,7 +1033,11 @@ export const CommandPaletteSurface = forwardRef<
     if (!openingInput.open) return;
     const rafId = window.requestAnimationFrame(() => {
       inputRef.current?.focus();
-      inputRef.current?.select();
+      const input = inputRef.current;
+      // A query to complete ends in a space, and typing goes on from there; any other is replaced.
+      if (input?.value.endsWith(" "))
+        input.setSelectionRange(input.value.length, input.value.length);
+      else input?.select();
     });
     return () => window.cancelAnimationFrame(rafId);
   }, [openingInput]);
@@ -1039,6 +1058,7 @@ export const CommandPaletteSurface = forwardRef<
     (nextQuery: string): readonly PaletteItem[] =>
       buildCommandPaletteSectionsModel({
         query: nextQuery,
+        spelledCommand: spelledCommandFor(nextQuery),
         files: nextQuery === query ? files : [],
         textMatches: nextQuery === query ? textMatches : [],
         textQueries: history.queries,
@@ -1055,6 +1075,7 @@ export const CommandPaletteSurface = forwardRef<
         pageSearchScopeKey,
       }).flatItems,
     [
+      spelledCommandFor,
       pageSearchScopeKey,
       activeProjectId,
       pages,

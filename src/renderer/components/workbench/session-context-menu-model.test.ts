@@ -1,10 +1,12 @@
 import { describe, expect, test } from "vite-plus/test";
 import type { Project, ProjectSession } from "@/lib/types";
 import { DEFAULT_PROJECT_APPEARANCE } from "../../../shared/project-appearance";
-import { chatSnoozePresets } from "@/lib/chat-snooze";
+import { DEFAULT_SNOOZE_OPTIONS, parseSnoozeOptions } from "@nodex/mobile-protocol/snooze-options";
+import { snoozeChoices } from "@/lib/chat-snooze";
+import type { ChatSnooze } from "../../../shared/chat-snooze";
 import {
   SESSION_CONTEXT_MENU_ACTION_IDS,
-  buildSessionContextMenuItems,
+  buildSessionContextMenuItems as buildMenuItems,
   readSessionMoveToProjectActionId,
   readSessionOpenInActionId,
   readSessionSnoozedUntilActionId,
@@ -15,6 +17,11 @@ import {
 
 /** Wednesday afternoon, local time. */
 const MENU_OPENED_AT = new Date(2026, 10, 4, 14, 0);
+const snoozeOptions = parseSnoozeOptions(DEFAULT_SNOOZE_OPTIONS);
+
+const buildSessionContextMenuItems = (
+  input: Omit<Parameters<typeof buildMenuItems>[0], "snoozeOptions">,
+) => buildMenuItems({ ...input, snoozeOptions });
 
 function makeSession(overrides: Partial<ProjectSession> = {}): ProjectSession {
   const now = "2026-06-08T00:00:00.000Z";
@@ -29,8 +36,7 @@ function makeSession(overrides: Partial<ProjectSession> = {}): ProjectSession {
     pinnedOrder: null,
     archived: false,
     archivedAt: null,
-    snoozedUntil: null,
-    snoozedAt: null,
+    snooze: null,
     wokeAt: null,
     pageTurn: null,
     canManage: true,
@@ -145,9 +151,12 @@ describe("session context menu model", () => {
       SESSION_CONTEXT_MENU_ACTION_IDS.markUnread,
       SESSION_CONTEXT_MENU_ACTION_IDS.toggleSettled,
       "session.snooze",
-      ...chatSnoozePresets(MENU_OPENED_AT).map((preset) =>
-        sessionSnoozedUntilActionId(preset.snoozedUntil),
+      ...snoozeChoices(snoozeOptions, MENU_OPENED_AT).map((choice) =>
+        sessionSnoozedUntilActionId(choice.until),
       ),
+      "separator",
+      SESSION_CONTEXT_MENU_ACTION_IDS.snoozeUntilWoken,
+      SESSION_CONTEXT_MENU_ACTION_IDS.customSnooze,
       "separator",
       "session.moveToProject",
       sessionMoveToProjectActionId("project-2"),
@@ -326,43 +335,44 @@ describe("session context menu model", () => {
     expect(items[2]?.type === "separator" ? null : items[2]?.label).toBe("Mark as read");
   });
 
-  test("offers snooze presets, and for a pending snooze says when and offers to cancel", () => {
-    const snoozeMenu = (snoozedUntil: string | null) => {
+  test("offers the reader's snooze options, and for a pending snooze says when and offers to wake", () => {
+    const snoozeMenu = (snooze: ChatSnooze | null) => {
       const item = buildSessionContextMenuItems({
-        session: makeSession({ snoozedUntil }),
+        session: makeSession({ snooze }),
         now: MENU_OPENED_AT,
       }).find((candidate) => candidate.type === "submenu" && candidate.id === "session.snooze");
       if (item?.type !== "submenu") throw new Error("Snooze submenu missing");
       return item;
     };
+    const labels = (snooze: ChatSnooze | null) =>
+      snoozeMenu(snooze).submenu.map((item) => (item.type === "separator" ? "—" : item.label));
+    const choices = [
+      "In 1 hour",
+      "In 3 hours",
+      "This evening, 6:00 PM",
+      "Tomorrow, 9:00 AM",
+      "Monday, 9:00 AM",
+      "—",
+      "Until I wake it",
+      "Snooze until…",
+    ];
 
     const fresh = snoozeMenu(null);
     expect(fresh).toMatchObject({ label: "Snooze", iconKey: "snooze" });
-    expect(fresh.submenu.map((item) => (item.type === "separator" ? "—" : item.label))).toEqual([
-      "In 1 hour",
-      "In 3 hours",
-      "Tomorrow, 9:00 AM",
-      "Next week, Mon 9:00 AM",
-    ]);
-    const tomorrow = fresh.submenu[2];
+    expect(labels(null)).toEqual(choices);
+    const tomorrow = fresh.submenu[3];
     expect(
       tomorrow?.type === "separator" ? null : readSessionSnoozedUntilActionId(tomorrow!.id),
     ).toBe(new Date(2026, 10, 5, 9).toISOString());
 
-    const pending = snoozeMenu(new Date(2026, 10, 5, 9).toISOString());
-    expect(pending.submenu.map((item) => (item.type === "separator" ? "—" : item.label))).toEqual([
+    const until = new Date(2026, 10, 5, 9).toISOString();
+    expect(labels({ until, setAt: null })).toEqual([
       "Snoozed until tomorrow at 9:00 AM",
       "Wake",
       "—",
-      "In 1 hour",
-      "In 3 hours",
-      "Tomorrow, 9:00 AM",
-      "Next week, Mon 9:00 AM",
+      ...choices,
     ]);
-    expect(pending.submenu[0]).toMatchObject({ enabled: false });
-    expect(pending.submenu[1]).toMatchObject({
-      id: SESSION_CONTEXT_MENU_ACTION_IDS.wake,
-    });
+    expect(labels({ until: null, setAt: null })[0]).toBe("Snoozed until you wake it");
     expect(readSessionSnoozedUntilActionId("session.snoozedUntil:not-a-time")).toBeNull();
     expect(readSessionSnoozedUntilActionId(SESSION_CONTEXT_MENU_ACTION_IDS.markUnread)).toBeNull();
   });

@@ -42,6 +42,7 @@ import {
 } from "@/lib/command-palette-commands";
 import { configureInteractivePageSearch } from "@/lib/interactive-page-search";
 import type { SpaceSwitchCommands } from "@/features/spaces/space-switching";
+import { readSnoozeCommand, type SnoozeCommand } from "@/lib/snooze-palette-commands";
 import type { Project } from "@/lib/types";
 import type { RecentPageSession } from "@/lib/use-workbench-profile-preferences";
 import { useCommandPaletteTheme } from "./command-palette-theme";
@@ -75,8 +76,10 @@ interface CommandPaletteProps {
   projects: readonly Project[];
   activeProjectId: string | null;
   recentPageSessions: readonly RecentPageSession[];
-  commandContext: Omit<CommandPaletteShellCommandContext, "isMac">;
+  commandContext: Omit<CommandPaletteShellCommandContext, "isMac" | "now">;
   commandHandlers: CommandPaletteShellCommandHandlers;
+  /** Runs a chosen snooze on the chat on screen. */
+  onSnooze: (command: SnoozeCommand) => void;
   /** Opens each Space other than this window's. */
   spaceCommands?: SpaceSwitchCommands;
   onOpenChange: (open: boolean) => void;
@@ -244,6 +247,7 @@ function CommandPaletteContents({
     recentPageSessions,
     commandContext,
     commandHandlers,
+    onSnooze,
     customizeResults,
     spaceCommands,
     onOpenPage,
@@ -256,6 +260,7 @@ function CommandPaletteContents({
   const openCustomizeItem = useContext(CustomizeItemOpenerContext);
   const offeredComponents = useOfferedAppComponentIds(open && onOpenSettingsSection !== undefined);
   const isMac = isMacPlatform();
+  const [openedAt] = useState(() => new Date());
   const theme = useCommandPaletteTheme();
   const recentPageIds = [...new Set(recentPageSessions.map((session) => session.pageId))];
   const commandKeymapState =
@@ -264,7 +269,10 @@ function CommandPaletteContents({
     customizeResults?.map((result) => [customizeItemKey(result.item), result] as const),
   );
   const commands = [
-    ...buildCommandPaletteCommands({ ...commandContext, commandKeymapState, isMac }, intl),
+    ...buildCommandPaletteCommands(
+      { ...commandContext, commandKeymapState, isMac, now: openedAt },
+      intl,
+    ),
     ...(onOpenSettingsSection
       ? resolveVisibleSettingsSections()
           .filter((section) => !section.disabled)
@@ -334,6 +342,11 @@ function CommandPaletteContents({
     if (item.id.startsWith("settings:")) {
       const target = resolveSettingsCommandTarget(item.id, query, offeredComponents);
       if (target) onOpenSettingsSection?.(target.sectionId, target.anchor);
+      return;
+    }
+    const snooze = readSnoozeCommand(item.id, new Date());
+    if (snooze) {
+      onSnooze(snooze);
       return;
     }
     if (!isCommandPaletteShellCommandId(item.id)) return;

@@ -1,4 +1,5 @@
 import { projectAutomationPromptPreview } from "../../shared/automation-heartbeat";
+import { chatSnoozeFromCore } from "../../shared/chat-snooze";
 import { chatWaitFromSession } from "../../shared/chat-wait";
 import type {
   CodexBackgroundProcessRecord,
@@ -84,7 +85,7 @@ export const projectWorkspaceSessionSidebarPlacementFromCore = (
   projectId: placement.project_id ?? null,
   sectionId: placement.section_id ?? null,
   unread: placement.unread,
-  snoozedUntil: placement.snoozed_until ?? null,
+  snooze: chatSnoozeFromCore(placement.snooze),
 });
 
 export const projectWorkspaceSidebarSectionSummaryFromCore = (
@@ -777,8 +778,7 @@ const fromCoreSessionSummary = (
   archived: session.archived,
   archivedAt: session.archived_at ?? null,
   unread: session.unread,
-  snoozedUntil: session.snoozed_until ?? null,
-  snoozedAt: session.snoozed_at ?? null,
+  snooze: chatSnoozeFromCore(session.snooze),
   wokeAt: session.woke_at ?? null,
   pageTurn: session.page_turn,
   wait: chatWaitFromSession(session.wait),

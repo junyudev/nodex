@@ -222,23 +222,23 @@ the batch a follow-up waits in.
 Nodex shell. The Host resolves chat and work delivery and records the calling chat as the
 actor for its Member. In a plain terminal, use Nodex to make the decision.
 
-| Inbox decision              | Options                                                                      |
-| --------------------------- | ---------------------------------------------------------------------------- |
-| `confirm` on a message      | `--proposal-id ID --revision N`                                              |
-| `new_chat`                  | `--prompt TEXT` and optionally `--project-id ID` or `--in-library`           |
-| `send_to_chat`, `fork_chat` | `--session-id ID --prompt TEXT`                                              |
-| `todo`, `done`, `wake`      | None                                                                         |
-| `notes`                     | Optional `--parent-page-id ID`                                               |
-| `move`                      | `--project-id ID`                                                            |
-| `snooze`                    | `--until INSTANT` in ISO 8601 with an offset, plus `--episode ID` for a Turn |
-| `batch`                     | `--batch-id ID`                                                              |
-| `new_batch`                 | `--name TEXT` and optionally `--with-page-id ID`, repeated for more          |
-| `ungroup`                   | None                                                                         |
-| `to_inbox`, `to_follow_ups` | None                                                                         |
-| `start_batch`               | None for the start the batch advises, or a chat's options as above           |
-| `reply`                     | `--episode ID --body TEXT`. Use the exact option label for a question.       |
-| `accept`, `start`           | `--episode ID`                                                               |
-| `confirm` on a Turn         | `--episode ID --advice-id ID`                                                |
+| Inbox decision              | Options                                                                                                                       |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `confirm` on a message      | `--proposal-id ID --revision N`                                                                                               |
+| `new_chat`                  | `--prompt TEXT` and optionally `--project-id ID` or `--in-library`                                                            |
+| `send_to_chat`, `fork_chat` | `--session-id ID --prompt TEXT`                                                                                               |
+| `todo`, `done`, `wake`      | None                                                                                                                          |
+| `notes`                     | Optional `--parent-page-id ID`                                                                                                |
+| `move`                      | `--project-id ID`                                                                                                             |
+| `snooze`                    | `--until INSTANT` in ISO 8601 with an offset, plus `--episode ID` for a Turn. A Turn with a chat also accepts `--until woken` |
+| `batch`                     | `--batch-id ID`                                                                                                               |
+| `new_batch`                 | `--name TEXT` and optionally `--with-page-id ID`, repeated for more                                                           |
+| `ungroup`                   | None                                                                                                                          |
+| `to_inbox`, `to_follow_ups` | None                                                                                                                          |
+| `start_batch`               | None for the start the batch advises, or a chat's options as above                                                            |
+| `reply`                     | `--episode ID --body TEXT`. Use the exact option label for a question.                                                        |
+| `accept`, `start`           | `--episode ID`                                                                                                                |
+| `confirm` on a Turn         | `--episode ID --advice-id ID`                                                                                                 |
 
 Use the Page ID from the list. Act only on the person's request and accept work only
 when they told you to. Check `results[0].ok` for the decision outcome. After a lost

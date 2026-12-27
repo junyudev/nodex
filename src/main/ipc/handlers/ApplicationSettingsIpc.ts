@@ -22,6 +22,8 @@ import {
   LinkOpeningSettingsSchema,
 } from "../../../shared/link-opening-settings";
 import { UpdateAgentRuntimeSettingsInputSchema } from "../../../shared/agent-runtime-settings";
+import { SnoozeOptionsSchema } from "@nodex/mobile-protocol/snooze-options";
+import { SNOOZE_OPTIONS_CHANGED_CHANNEL } from "../../../shared/snooze-options";
 import {
   USAGE_METER_SETTINGS_CHANGED_CHANNEL,
   UsageMeterSettingsSchema,
@@ -117,6 +119,7 @@ type SettingsReadChannel =
   | "settings:window-restore:get"
   | "settings:link-opening:get"
   | "settings:link-favicons:get"
+  | "settings:snooze-options:get"
   | "settings:model-policy:get"
   | "settings:usage-meters:get"
   | "settings:agent-runtime:get"
@@ -268,6 +271,14 @@ export const live: Layer.Layer<
         Effect.sync(() => {
           safeBroadcastToWindows(windows.all(), LINK_OPENING_SETTINGS_CHANGED_CHANNEL, [settings]);
         }),
+      ),
+      Effect.forkScoped({ startImmediately: true }),
+    );
+    yield* applicationSettings.snoozeOptionsChanges.pipe(
+      Stream.runForEach((options) =>
+        Effect.sync(() =>
+          safeBroadcastToWindows(windows.all(), SNOOZE_OPTIONS_CHANGED_CHANNEL, [options]),
+        ),
       ),
       Effect.forkScoped({ startImmediately: true }),
     );
@@ -907,6 +918,21 @@ export const live: Layer.Layer<
             "update-link-opening-settings",
             { type: "update-link-opening", input: parsed },
             (value) => value.linkOpening,
+          ),
+        ),
+      ),
+    );
+    yield* handleRead("settings:snooze-options:get", "Snooze options", (value) => [
+      ...value.snoozeOptions,
+    ]);
+    yield* ipc.handlePlainCommand("settings:snooze-options:update", (event, input: unknown) =>
+      authorize(event, "Snooze options").pipe(
+        Effect.andThen(parse("parse-snooze-options", () => SnoozeOptionsSchema.parse(input))),
+        Effect.flatMap((parsed) =>
+          update(
+            "update-snooze-options",
+            { type: "update-snooze-options", input: parsed },
+            (value) => [...value.snoozeOptions],
           ),
         ),
       ),

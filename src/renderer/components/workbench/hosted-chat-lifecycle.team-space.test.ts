@@ -1,3 +1,4 @@
+import { parseSnoozeOptions } from "@nodex/mobile-protocol/snooze-options";
 import { beforeAll, describe, expect, test } from "vite-plus/test";
 import { bindRendererSpace } from "@/lib/renderer-space";
 import { buildCommandPaletteCommands } from "@/lib/command-palette-commands";
@@ -20,8 +21,7 @@ const hosted: ProjectSession = {
   pinnedOrder: null,
   archived: false,
   archivedAt: null,
-  snoozedUntil: null,
-  snoozedAt: null,
+  snooze: null,
   wokeAt: null,
   pageTurn: null,
   canManage: true,
@@ -46,6 +46,7 @@ const ids = (items: readonly MenuItem[]): string[] =>
         ? [item.id, ...ids(item.submenu)]
         : [item.id],
   );
+const snoozeOptions = parseSnoozeOptions(["1h"]);
 const palette = (activeSessionCanManage: boolean) =>
   buildCommandPaletteCommands({
     canGoBack: false,
@@ -59,6 +60,8 @@ const palette = (activeSessionCanManage: boolean) =>
     activeSessionSettled: false,
     activeSessionCanManage,
     activeSessionSnoozed: true,
+    snoozeOptions,
+    now: new Date(2026, 10, 4, 14, 0),
     hasAttachedThread: true,
     canExportConversationMarkdown: true,
     panelActionAvailability: {} as never,
@@ -79,7 +82,7 @@ beforeAll(() => {
 
 describe("a hosted chat's lifecycle", () => {
   test("is renamed, archived and moved from the sidebar menu by its owner or a Space Owner", () => {
-    const offered = ids(buildSessionContextMenuItems({ session: hosted, projects }));
+    const offered = ids(buildSessionContextMenuItems({ session: hosted, projects, snoozeOptions }));
     for (const id of [
       SESSION_CONTEXT_MENU_ACTION_IDS.rename,
       SESSION_CONTEXT_MENU_ACTION_IDS.archive,
@@ -95,7 +98,11 @@ describe("a hosted chat's lifecycle", () => {
 
   test("leaves another Member's chat as it is, while its pin and snooze stay this reader's", () => {
     const offered = ids(
-      buildSessionContextMenuItems({ session: { ...hosted, canManage: false }, projects }),
+      buildSessionContextMenuItems({
+        session: { ...hosted, canManage: false },
+        projects,
+        snoozeOptions,
+      }),
     );
     for (const id of [
       SESSION_CONTEXT_MENU_ACTION_IDS.rename,
@@ -123,7 +130,7 @@ describe("a hosted chat's lifecycle", () => {
       expect.arrayContaining([
         "toggleThreadPin",
         "toggleThreadUnread",
-        "snoozeThreadInOneHour",
+        "snoozeThread:1h",
         "wakeThread",
         "copyConversationMarkdown",
       ]),

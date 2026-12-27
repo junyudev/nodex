@@ -47,6 +47,7 @@ export function NodexDateCalendar({
   onToday,
   disabled = false,
   minDate,
+  maxDate,
 }: {
   readonly selected?: Date;
   readonly month: Date;
@@ -56,6 +57,8 @@ export function NodexDateCalendar({
   readonly disabled?: boolean;
   /** The earliest day that can be chosen; earlier days and months are out of reach. */
   readonly minDate?: Date;
+  /** The latest day that can be chosen; later days and months are out of reach. */
+  readonly maxDate?: Date;
 }) {
   const intl = useIntl();
   return (
@@ -66,6 +69,7 @@ export function NodexDateCalendar({
         onToday={onToday}
         disabled={disabled}
         minDate={minDate}
+        maxDate={maxDate}
       />
       <DayPicker
         mode="single"
@@ -74,8 +78,14 @@ export function NodexDateCalendar({
         month={month}
         onMonthChange={onMonthChange}
         onSelect={onSelect}
-        disabled={disabled || (minDate ? { before: minDate } : undefined)}
+        disabled={
+          disabled || [
+            ...(minDate ? [{ before: minDate }] : []),
+            ...(maxDate ? [{ after: maxDate }] : []),
+          ]
+        }
         startMonth={minDate}
+        endMonth={maxDate}
         showOutsideDays
         fixedWeeks
         hideNavigation

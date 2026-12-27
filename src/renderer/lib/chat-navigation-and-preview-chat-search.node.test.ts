@@ -2,8 +2,9 @@ import { describe, expect, test, it, vi, beforeAll } from "vite-plus/test";
 import { chatHighlightSegments, chatFieldHighlightSegments } from "./chat-search";
 import { resolveChatSessionForThreadId } from "./chat-session-for-thread";
 import {
-  chatSnoozePresetTime,
-  chatSnoozePresets,
+  snoozeChoices,
+  describeSnoozeOptions,
+  formatSnoozeRemaining,
   describeChatSnooze,
   describeChatSnoozeAbsolute,
   formatChatSnoozeConfirmation,
@@ -13,14 +14,17 @@ import {
   resolveSnoozeHorizon,
 } from "./chat-snooze";
 import {
-  earliestSnoozeInstant,
-  initialSnoozeDraft,
+  customSnoozeInstant,
+  customSnoozeProblem,
+  initialCustomSnooze,
+  parseClockMinutes,
   parseSnoozePhrase,
   snoozeDraftInstant,
-  snoozeDraftIsPast,
   snoozeDraftOnDay,
-  snoozeTimeSlots,
+  switchCustomSnooze,
 } from "./custom-snooze-time";
+import { DEFAULT_SNOOZE_OPTIONS, parseSnoozeOptions } from "@nodex/mobile-protocol/snooze-options";
+import { readSnoozeCommand, readSnoozePhrase } from "./snooze-palette-commands";
 import type { CodexThreadSummary, ProjectSession } from "../../shared/types";
 import {
   conversationIdentityQueryOptions,
@@ -137,65 +141,45 @@ describe("chat session for thread", () => {
 describe("chat snooze", () => {
   const local = (y: number, m: number, d: number, h: number, min = 0, s = 0) =>
     new Date(y, m - 1, d, h, min, s);
-  const presetTimes = (now: Date) =>
-    Object.fromEntries(
-      chatSnoozePresets(now, "en-US").map((p) => [p.id, new Date(p.snoozedUntil)]),
-    );
+  const defaults = parseSnoozeOptions(DEFAULT_SNOOZE_OPTIONS);
 
-  describe("chatSnoozePresets", () => {
-    it("offers an hour, three hours, tomorrow morning and next Monday on an ordinary afternoon", () => {
+  describe("snoozeChoices", () => {
+    it("names each option by when it brings the chat back", () => {
       // Wednesday, Nov 4 2026, 2:15:30 PM
       const now = local(2026, 11, 4, 14, 15, 30);
-      const presets = chatSnoozePresets(now, "en-US");
-      expect(presets.map((p) => p.label)).toEqual([
+      const read = (locale: string) =>
+        snoozeChoices(defaults, now, locale).map(({ name, brief, when }) => [name, brief, when]);
+      expect(read("en-US")).toEqual([
+        ["In 1 hour", "1 hour", "3:16 PM"],
+        ["In 3 hours", "3 hours", "5:16 PM"],
+        ["This evening", "Evening", "6:00 PM"],
+        ["Tomorrow", "Tomorrow", "9:00 AM"],
+        ["Monday", "Mon", "9:00 AM"],
+      ]);
+      expect(snoozeChoices(defaults, now, "en-US").map((choice) => choice.label)).toEqual([
         "In 1 hour",
         "In 3 hours",
+        "This evening, 6:00 PM",
         "Tomorrow, 9:00 AM",
-        "Next week, Mon 9:00 AM",
+        "Monday, 9:00 AM",
       ]);
-      // A menu with a time column shows each name beside when it brings the chat back.
-      expect(presets.map((p) => [p.name, p.when])).toEqual([
-        ["In 1 hour", "3:16 PM"],
-        ["In 3 hours", "5:16 PM"],
-        ["Tomorrow", "9:00 AM"],
-        ["Next week", "Mon 9:00 AM"],
+    });
+
+    it("adds the time to brief names that would read the same", () => {
+      const now = local(2026, 11, 4, 14);
+      const options = parseSnoozeOptions(["tomorrow 9:00", "tomorrow 14:00", "2d"]);
+      expect(snoozeChoices(options, now, "en-US").map(({ brief, when }) => [brief, when])).toEqual([
+        ["Tomorrow 9:00 AM", "9:00 AM"],
+        ["Tomorrow 2:00 PM", "2:00 PM"],
+        ["2 days", "Nov 6 2:00 PM"],
       ]);
-      const times = presetTimes(now);
-      // Relative presets land on a whole minute, never earlier than asked.
-      expect(times["in-1-hour"]).toEqual(local(2026, 11, 4, 15, 16));
-      expect(times["in-3-hours"]).toEqual(local(2026, 11, 4, 17, 16));
-      expect(times["next-morning"]).toEqual(local(2026, 11, 5, 9));
-      expect(times["next-week"]).toEqual(local(2026, 11, 9, 9));
     });
 
-    it("keeps an exact whole minute instead of rounding it up", () => {
-      expect(presetTimes(local(2026, 11, 4, 14, 15))["in-1-hour"]).toEqual(
-        local(2026, 11, 4, 15, 15),
+    it("lists for Settings what menus leave out for now, after what they offer", () => {
+      // Friday, Nov 6 2026, 8 PM: this evening's time has passed.
+      expect(describeSnoozeOptions(defaults, local(2026, 11, 6, 20), "en-US")).toBe(
+        "In 1 hour · In 3 hours · Tomorrow, 9:00 AM · Monday, 9:00 AM · This evening, 6:00 PM",
       );
-    });
-
-    it("means this morning in the small hours, but tomorrow once 9 AM is under three hours away", () => {
-      const smallHours = chatSnoozePresets(local(2026, 11, 4, 1, 30), "en-US");
-      expect(smallHours.find((p) => p.id === "next-morning")?.label).toBe("This morning, 9:00 AM");
-      expect(new Date(smallHours.find((p) => p.id === "next-morning")!.snoozedUntil)).toEqual(
-        local(2026, 11, 4, 9),
-      );
-
-      const early = presetTimes(local(2026, 11, 4, 6, 30));
-      expect(early["next-morning"]).toEqual(local(2026, 11, 5, 9));
-    });
-
-    it("moves a Monday's next week a full week ahead", () => {
-      expect(presetTimes(local(2026, 11, 9, 10))["next-week"]).toEqual(local(2026, 11, 16, 9));
-    });
-
-    it("drops next week from the menu when it lands on the same time as tomorrow morning", () => {
-      // Sunday evening: tomorrow 9 AM is next week's Monday 9 AM.
-      const sunday = local(2026, 11, 8, 20);
-      const presets = chatSnoozePresets(sunday, "en-US");
-      expect(presets.map((p) => p.id)).toEqual(["in-1-hour", "in-3-hours", "next-morning"]);
-      // A surface that names next week by itself still gets that Monday.
-      expect(new Date(chatSnoozePresetTime("next-week", sunday))).toEqual(local(2026, 11, 9, 9));
     });
   });
 
@@ -258,10 +242,10 @@ describe("chat snooze", () => {
     it("folds the chats returning later and names when they return", () => {
       const lane = presentSnoozedLane(
         [
-          { id: "hour", snoozedUntil: at(2026, 11, 6, 19) },
-          { id: "morning", snoozedUntil: at(2026, 11, 7, 9) },
-          { id: "monday", snoozedUntil: at(2026, 11, 9, 9) },
-          { id: "month", snoozedUntil: at(2026, 12, 8, 9) },
+          { id: "hour", snooze: { until: at(2026, 11, 6, 19) } },
+          { id: "morning", snooze: { until: at(2026, 11, 7, 9) } },
+          { id: "monday", snooze: { until: at(2026, 11, 9, 9) } },
+          { id: "month", snooze: { until: at(2026, 12, 8, 9) } },
         ],
         now,
         "en-US",
@@ -276,9 +260,9 @@ describe("chat snooze", () => {
     it("never folds a sooner chat that a held lane lists below a later one", () => {
       const lane = presentSnoozedLane(
         [
-          { id: "december", snoozedUntil: at(2026, 12, 5, 9) },
-          { id: "tomorrow", snoozedUntil: at(2026, 11, 7, 9) },
-          { id: "monday", snoozedUntil: at(2026, 11, 9, 9) },
+          { id: "december", snooze: { until: at(2026, 12, 5, 9) } },
+          { id: "tomorrow", snooze: { until: at(2026, 11, 7, 9) } },
+          { id: "monday", snooze: { until: at(2026, 11, 9, 9) } },
         ],
         now,
         "en-US",
@@ -289,9 +273,9 @@ describe("chat snooze", () => {
 
     it("leaves the chat on screen out of what the fold counts and names", () => {
       const chats = [
-        { id: "monday", snoozedUntil: at(2026, 11, 9, 9) },
-        { id: "eighth", snoozedUntil: at(2026, 12, 8, 9) },
-        { id: "ninth", snoozedUntil: at(2026, 12, 9, 9) },
+        { id: "monday", snooze: { until: at(2026, 11, 9, 9) } },
+        { id: "eighth", snooze: { until: at(2026, 12, 8, 9) } },
+        { id: "ninth", snooze: { until: at(2026, 12, 9, 9) } },
       ];
       expect(presentSnoozedLane(chats, now, "en-US", "monday").fold).toEqual({
         from: 0,
@@ -303,13 +287,38 @@ describe("chat snooze", () => {
 
     it("reads again when a return comes within hours, before the day turns", () => {
       const lane = presentSnoozedLane(
-        [{ id: "late", snoozedUntil: at(2026, 11, 7, 1) }],
+        [{ id: "late", snooze: { until: at(2026, 11, 7, 1) } }],
         now,
         "en-US",
       );
       expect(lane.wakeLabels.get("late")).toBe("Tomorrow");
       expect(lane.nextChangeAt).toBe(local(2026, 11, 6, 19).getTime());
       expect(lane.fold).toBeNull();
+    });
+
+    it("folds a chat that waits for its reader without giving the fold a time", () => {
+      const lane = presentSnoozedLane(
+        [
+          { id: "morning", snooze: { until: at(2026, 11, 7, 9) } },
+          { id: "waiting", snooze: { until: null } },
+        ],
+        now,
+        "en-US",
+      );
+      expect(lane.fold).toEqual({ from: 1, count: 1, range: null });
+      expect(lane.wakeLabels.get("waiting")).toBe("Until woken");
+    });
+
+    it("rounds what is left to one unit and never says nothing is left", () => {
+      const left = (minutes: number) =>
+        formatSnoozeRemaining(new Date(now.getTime() + minutes * 60_000).toISOString(), now);
+      expect([0.2, 59, 18.6 * 60, 47 * 60, 3 * 24 * 60].map(left)).toEqual([
+        "1 minute",
+        "59 minutes",
+        "19 hours",
+        "47 hours",
+        "3 days",
+      ]);
     });
   });
 
@@ -320,8 +329,58 @@ describe("chat snooze", () => {
     const tomorrow = local(2026, 11, 27, 0);
     const fallbackMinutes = 10 * 60 + 45;
 
-    it("starts at the next morning", () => {
-      expect(initialSnoozeDraft(now)).toEqual({ day: tomorrow, minutes: 9 * 60 });
+    const problemAt = (draft: ReturnType<typeof snoozeDraftOnDay>, from: Date) =>
+      customSnoozeProblem(snoozeDraftInstant(draft), from);
+
+    it("starts at the next morning, or at two hours", () => {
+      expect(customSnoozeInstant(initialCustomSnooze("date", now), now)).toEqual(
+        local(2026, 11, 27, 9),
+      );
+      expect(customSnoozeInstant(initialCustomSnooze("length", now), now)).toEqual(
+        local(2026, 11, 26, 16, 16),
+      );
+    });
+
+    it("carries a changed choice to the other side, and a look changes nothing", () => {
+      const start = initialCustomSnooze("date", now);
+      expect(switchCustomSnooze(switchCustomSnooze(start, "length", now), "date", now)).toEqual(
+        start,
+      );
+      const picked = {
+        ...start,
+        draft: { day: local(2026, 12, 1, 0), minutes: 9 * 60 + 20 },
+        edited: "date" as const,
+      };
+      const asLength = switchCustomSnooze(picked, "length", now);
+      expect(asLength.length).toEqual({ count: "5", unit: "days" });
+      // The length rounds the time away, and coming back restores it.
+      expect(switchCustomSnooze(asLength, "date", now).draft).toEqual(picked.draft);
+      const edited = {
+        ...asLength,
+        length: { count: "3", unit: "hours" as const },
+        edited: "length" as const,
+      };
+      expect(switchCustomSnooze(edited, "date", now).draft).toEqual({
+        day: today,
+        minutes: 17 * 60 + 16,
+      });
+    });
+
+    it("says why a choice cannot be used", () => {
+      const length = (count: string, unit: "minutes" | "days") =>
+        customSnoozeProblem(
+          customSnoozeInstant(
+            { ...initialCustomSnooze("length", now), length: { count, unit } },
+            now,
+          ),
+          now,
+        );
+      expect(length("", "days")).toBe("missing");
+      expect(length("0", "minutes")).toBe("missing");
+      expect(length("366", "days")).toBeNull();
+      expect(length("367", "days")).toBe("far");
+      expect(problemAt({ day: today, minutes: 9 * 60 }, now)).toBe("past");
+      expect(problemAt({ day: local(2027, 11, 28, 0), minutes: 0 }, now)).toBe("far");
     });
 
     it("moves earlier selections to the first available slot of the earliest day", () => {
@@ -334,18 +393,43 @@ describe("chat snooze", () => {
       const late = local(2026, 11, 26, 23, 45, 30);
       const draft = snoozeDraftOnDay(today, 9 * 60, late);
       expect(draft).toEqual({ day: today, minutes: 23 * 60 + 47 });
-      expect(earliestSnoozeInstant(late)).toEqual(local(2026, 11, 26, 23, 47));
-      expect(snoozeDraftInstant(draft)).toEqual(earliestSnoozeInstant(late));
+      expect(problemAt(draft, late)).toBeNull();
+      expect(problemAt({ ...draft, minutes: draft.minutes - 1 }, late)).toBe("past");
     });
 
-    it("inserts the selected minute in order and disables times before the earliest instant", () => {
-      const slots = snoozeTimeSlots({ day: today, minutes: 14 * 60 + 17 }, now, "en-US");
-      expect(slots).toHaveLength(49);
-      expect(slots.slice(28, 31)).toEqual([
-        { minutes: 14 * 60, label: "2:00 PM", disabled: true },
-        { minutes: 14 * 60 + 17, label: "2:17 PM", disabled: false },
-        { minutes: 14 * 60 + 30, label: "2:30 PM", disabled: false },
-      ]);
+    it.each([
+      ["1520", "en-US", 15 * 60 + 20],
+      ["9:05", "en-US", 9 * 60 + 5],
+      ["9", "en-US", 9 * 60],
+      ["3", "en-US", 15 * 60],
+      ["3pm", "en-US", 15 * 60],
+      ["9:00\u202fAM", "en-US", 9 * 60],
+      ["下午3点", "zh-CN", 15 * 60],
+      ["2560", "en-US", null],
+      ["fri 3pm", "en-US", null],
+      ["in 2 hours", "en-US", null],
+      ["soon", "en-US", null],
+    ] as const)("reads %j as a time of day in %s", (typed, locale, minutes) => {
+      expect(parseClockMinutes(typed, locale)).toBe(minutes);
+    });
+
+    it("finds the time after the word that snoozes, and an option counts from when it runs", () => {
+      expect(
+        [
+          "Snooze fri 3pm",
+          "snooze until tomorrow",
+          "snooze for 2 hours",
+          "延后到周五下午3点",
+          "延后 明天",
+        ].map(readSnoozePhrase),
+      ).toEqual(["fri 3pm", "tomorrow", "in 2 hours", "周五下午3点", "明天"]);
+      expect(["snooze", "延后", "settle chat"].map(readSnoozePhrase)).toEqual([null, null, null]);
+      expect(readSnoozeCommand("snoozeThread:1h", now)).toEqual({
+        kind: "snooze",
+        until: local(2026, 11, 26, 15, 16).toISOString(),
+      });
+      expect(readSnoozeCommand("snoozeThread:woken", now)).toEqual({ kind: "snooze", until: null });
+      expect(readSnoozeCommand("wakeThread", now)).toBeNull();
     });
 
     it.each([
@@ -387,10 +471,10 @@ describe("chat snooze", () => {
       });
     });
 
-    it("preserves an explicit past time for the picker to flag", () => {
+    it("keeps an explicit past time, so it is never read as a later one", () => {
       const result = parseSnoozePhrase("today 9am", now, "en-US", fallbackMinutes);
       expect(result).toEqual({ kind: "time", draft: { day: today, minutes: 9 * 60 } });
-      expect(result.kind === "time" && snoozeDraftIsPast(result.draft, now)).toBe(true);
+      expect(result.kind === "time" && problemAt(result.draft, now)).toBe("past");
     });
   });
 });
@@ -515,8 +599,7 @@ describe("created thread navigation", () => {
     pinnedOrder: null,
     archived: false,
     archivedAt: null,
-    snoozedUntil: null,
-    snoozedAt: null,
+    snooze: null,
     wokeAt: null,
     pageTurn: null,
     canManage: true,

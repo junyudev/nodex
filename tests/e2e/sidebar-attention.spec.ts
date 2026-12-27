@@ -127,12 +127,13 @@ test("lists chats in Attention view and applies sidebar actions to their live la
         await expect(
           thread(snoozed, chats.snoozed).locator("[data-app-action-sidebar-thread-wake]"),
         ).toBeVisible();
-        await snoozed.getByRole("button", { name: /^2 later · / }).click();
+        await snoozed.getByRole("button", { name: /^3 later · / }).click();
         await expectChats(snoozed, [
           chats.snoozedSoon,
           chats.snoozed,
           chats.snoozedWeek,
           chats.snoozedMonth,
+          chats.snoozedOpen,
         ]);
         await expectChats(settled, initialSettled);
         await expect(
@@ -188,6 +189,7 @@ test("lists chats in Attention view and applies sidebar actions to their live la
             chats.quietCore,
             chats.workingCore,
             chats.releaseCore,
+            chats.snoozedOpen,
             chats.settledCore,
           ],
           expect.soft,
@@ -323,6 +325,7 @@ test("lists chats in Attention view and applies sidebar actions to their live la
           chats.quietWeb,
           chats.snoozedWeek,
           chats.snoozedMonth,
+          chats.snoozedOpen,
         ]);
       });
 

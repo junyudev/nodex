@@ -20,7 +20,14 @@ import {
   type SessionExecutionLocation,
 } from "@/lib/session-execution";
 import { sessionForkDestinations, type SessionForkDestination } from "@/lib/session-fork";
-import { chatSnoozePresets, describeChatSnooze } from "@/lib/chat-snooze";
+import {
+  describeChatSnooze,
+  SNOOZE_CUSTOM,
+  SNOOZE_UNTIL_WOKEN,
+  snoozeChoices,
+} from "@/lib/chat-snooze";
+import type { SnoozeOption } from "@nodex/mobile-protocol/snooze-options";
+import type { ChatSnooze } from "../../../shared/chat-snooze";
 import { isHostedChat } from "@/lib/hosted-chat";
 
 export const SESSION_CONTEXT_MENU_MOVE_TO_PROJECT_PREFIX = "session.moveToProject:";
@@ -37,6 +44,8 @@ export const SESSION_CONTEXT_MENU_ACTION_IDS = {
   forkInNewWorktree: "session.forkInNewWorktree",
   markUnread: "session.markUnread",
   toggleSettled: "session.toggleSettled",
+  snoozeUntilWoken: "session.snoozeUntilWoken",
+  customSnooze: "session.customSnooze",
   wake: "session.wake",
   copySessionId: "session.copySessionId",
   copyWorkingDirectory: "session.copyWorkingDirectory",
@@ -69,7 +78,9 @@ export interface SessionContextMenuInput {
   /** Runtime location comes from its execution owner; native location defaults to Core metadata. */
   location?: SessionExecutionLocation | null;
   forkDestinations?: readonly SessionForkDestination[];
-  /** Snooze presets and descriptions are relative to when the menu opens. */
+  /** The person's snooze options, offered with their times. */
+  snoozeOptions: readonly SnoozeOption[];
+  /** Snooze times and descriptions are relative to when the menu opens. */
   now?: Date;
   /** Showing the chat's place alone in Home. */
   scopeItems?: readonly NativeContextMenuItem[];
@@ -97,7 +108,7 @@ export function sessionOpenInActionId(openerId: FileLinkOpenerId): SessionContex
   return `${SESSION_CONTEXT_MENU_OPEN_IN_PREFIX}${openerId}`;
 }
 
-/** A snooze preset carries its instant, so the chosen time is the one the menu showed. */
+/** A snooze option carries its instant, so the chosen time is the one the menu showed. */
 export function sessionSnoozedUntilActionId(snoozedUntil: string): SessionContextMenuActionId {
   return `${SESSION_CONTEXT_MENU_SNOOZED_UNTIL_PREFIX}${snoozedUntil}`;
 }
@@ -108,14 +119,29 @@ export function readSessionSnoozedUntilActionId(actionId: string): string | null
   return snoozedUntil && Number.isFinite(Date.parse(snoozedUntil)) ? snoozedUntil : null;
 }
 
-/** A pending snooze shows its return time and Wake before the presets. */
-function buildSessionSnoozeSubmenu(snoozedUntil: string | null, now: Date): NativeContextMenuItem {
+/** A pending snooze shows its return time and Wake before the choices every snooze menu has. */
+function buildSessionSnoozeSubmenu({
+  current,
+  options,
+  now,
+}: ChatSnoozeMenuInput): NativeContextMenuItem {
   const intl = getIntl();
-  const presets: NativeContextMenuItem[] = chatSnoozePresets(now).map((preset) => ({
-    id: sessionSnoozedUntilActionId(preset.snoozedUntil),
-    label: preset.label,
-    enabled: true,
-  }));
+  const choices = joinNativeContextMenuGroups(
+    snoozeChoices(options, now).map((choice) => ({
+      id: sessionSnoozedUntilActionId(choice.until),
+      label: choice.label,
+    })),
+    [
+      {
+        id: SESSION_CONTEXT_MENU_ACTION_IDS.snoozeUntilWoken,
+        label: intl.formatMessage(SNOOZE_UNTIL_WOKEN),
+      },
+      {
+        id: SESSION_CONTEXT_MENU_ACTION_IDS.customSnooze,
+        label: intl.formatMessage(SNOOZE_CUSTOM),
+      },
+    ],
+  );
   return {
     id: "session.snooze",
     type: "submenu",
@@ -125,11 +151,11 @@ function buildSessionSnoozeSubmenu(snoozedUntil: string | null, now: Date): Nati
     }),
     iconKey: "snooze",
     commandId: "snoozeThread",
-    submenu: snoozedUntil
+    submenu: current
       ? [
           {
             id: "session.snoozeStatus",
-            label: describeChatSnooze(snoozedUntil, now),
+            label: describeChatSnooze(current.until, now),
             enabled: false,
           },
           {
@@ -141,9 +167,9 @@ function buildSessionSnoozeSubmenu(snoozedUntil: string | null, now: Date): Nati
             iconKey: "play",
           },
           { type: "separator" },
-          ...presets,
+          ...choices,
         ]
-      : presets,
+      : choices,
   };
 }
 
@@ -336,9 +362,11 @@ export function buildSessionContextMenuItems(
       pinned: session.pinned,
       unread: session.unread,
       settled: session.archived ? undefined : session.settledAt != null,
-      canSnooze: true,
-      snoozedUntil: session.snoozedUntil,
-      now: input.now ?? new Date(),
+      snooze: {
+        current: session.snooze,
+        options: input.snoozeOptions,
+        now: input.now ?? new Date(),
+      },
       forkDestinations,
       organizationItems,
       canCopyWorkingDirectory: Boolean(cwd),
@@ -351,14 +379,19 @@ export function buildSessionContextMenuItems(
   );
 }
 
+interface ChatSnoozeMenuInput {
+  readonly current: ChatSnooze | null;
+  readonly options: readonly SnoozeOption[];
+  readonly now: Date;
+}
+
 interface ChatActionGroupsInput {
   readonly canRename: boolean;
   readonly pinned?: boolean;
   readonly unread?: boolean;
   readonly settled?: boolean;
-  readonly canSnooze: boolean;
-  readonly snoozedUntil?: string | null;
-  readonly now: Date;
+  /** Left out where the chat cannot be snoozed. */
+  readonly snooze?: ChatSnoozeMenuInput;
   readonly forkDestinations: readonly SessionForkDestination[];
   readonly newSideChat?: NativeContextMenuItem;
   readonly clearContext?: NativeContextMenuItem;
@@ -431,8 +464,7 @@ export function buildChatActionGroups(input: ChatActionGroupsInput) {
       iconKey: input.settled ? "undo" : "markRead",
       commandId: "settleThread",
     });
-  if (input.canSnooze)
-    identity.push(buildSessionSnoozeSubmenu(input.snoozedUntil ?? null, input.now));
+  if (input.snooze) identity.push(buildSessionSnoozeSubmenu(input.snooze));
 
   const newWork: NativeContextMenuItem[] = [];
   if (input.newSideChat) newWork.push(input.newSideChat);

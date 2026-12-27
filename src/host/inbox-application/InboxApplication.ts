@@ -157,6 +157,13 @@ export interface InboxEntryName {
   readonly title: string;
 }
 
+/** One Inbox row to snooze as the reader saw it; without a time it waits to be woken. */
+interface InboxRowSnooze {
+  readonly pageId: string;
+  readonly episode: string | null;
+  readonly until: string | null;
+}
+
 type InboxEffect<A> = Effect.Effect<A, InboxApplicationError>;
 type InboxMutation<A = void> = InboxEffect<ProjectWorkspaceCommandResult<A>>;
 export type InboxSuggestionSettlement = Omit<
@@ -226,11 +233,9 @@ export class InboxApplication extends Context.Service<
       operationId?: string,
     ) => InboxMutation<InboxDecisionResult>;
     readonly wake: (input: InboxPageIdsInput, operationId?: string) => InboxMutation;
-    readonly setSnooze: (
-      input: InboxSetSnoozeInput,
-      operationId?: string,
-      row?: { readonly pageId: string; readonly episode: string | null },
-    ) => InboxMutation;
+    readonly setSnooze: (input: InboxSetSnoozeInput, operationId?: string) => InboxMutation;
+    /** Snoozes one row as the reader saw it: a message, or a Turn at its episode. */
+    readonly snoozeRow: (input: InboxRowSnooze, operationId?: string) => InboxMutation;
     readonly markDone: (
       input: InboxPageIdsInput,
       operationId?: string,
@@ -952,22 +957,19 @@ export const make = Effect.gen(function* () {
   const setSnooze = Effect.fn("InboxApplication.setSnooze")(function* (
     input: InboxSetSnoozeInput,
     operationId?: string,
-    row?: { readonly pageId: string; readonly episode: string | null },
   ) {
     const parsed = yield* parse("snooze", () => InboxSetSnoozeInputSchema.parse(input));
     return yield* mutate(
       "snooze",
-      row
-        ? {
-            kind: "snooze_inbox_row",
-            page_id: row.pageId,
-            episode: row.episode,
-            until: parsed.until,
-          }
-        : { kind: "set_inbox_snooze", page_ids: [...parsed.pageIds], until: parsed.until },
+      { kind: "set_inbox_snooze", page_ids: [...parsed.pageIds], until: parsed.until },
       operationId,
     );
   });
+
+  const snoozeRow = Effect.fn("InboxApplication.snoozeRow")(
+    ({ pageId, episode, until }: InboxRowSnooze, operationId?: string) =>
+      mutate("snooze", { kind: "snooze_inbox_row", page_id: pageId, episode, until }, operationId),
+  );
 
   const markDone = Effect.fn("InboxApplication.markDone")(function* (
     input: InboxPageIdsInput,
@@ -1130,10 +1132,7 @@ export const make = Effect.gen(function* () {
         .pipe(Effect.mapError(fail("decide-turn")));
       return { value: { sessionId: started.value.sessionId }, apply: started.apply };
     }
-    const snoozed = yield* setSnooze({ pageIds: [pageId], until: decision.until }, operationId, {
-      pageId,
-      episode,
-    });
+    const snoozed = yield* snoozeRow({ pageId, episode, until: decision.until }, operationId);
     return { value: { sessionId: null }, apply: snoozed.apply };
   });
 
@@ -1693,6 +1692,7 @@ export const make = Effect.gen(function* () {
     dispatch,
     keep,
     setSnooze,
+    snoozeRow,
     wake,
     markDone,
     returnMessages,

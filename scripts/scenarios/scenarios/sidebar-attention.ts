@@ -9,7 +9,7 @@ import {
 } from "../contracts";
 
 export const SIDEBAR_ATTENTION_SCENARIO_ID = "sidebar/attention" as const;
-const REVISION = 3;
+const REVISION = 4;
 const PROJECTS = { nodex: "Nodex", core: "Core", web: "Web" } as const;
 type ProjectKey = keyof typeof PROJECTS;
 type ChatRecipe = {
@@ -26,9 +26,10 @@ type ChatRecipe = {
   readonly pinned?: true;
 };
 
-type SnoozeReturn = "in-2-hours" | "tomorrow-morning" | "in-4-days" | "in-3-weeks";
+type SnoozeReturn = "in-2-hours" | "tomorrow-morning" | "in-4-days" | "in-3-weeks" | "until-woken";
 
-function snoozeReturn(when: SnoozeReturn, now: Date): Date {
+function snoozeReturn(when: SnoozeReturn, now: Date): Date | null {
+  if (when === "until-woken") return null;
   if (when === "in-2-hours") return new Date(now.getTime() + 2 * 60 * 60 * 1000);
   const days = when === "tomorrow-morning" ? 1 : when === "in-4-days" ? 4 : 21;
   const at = new Date(now);
@@ -70,6 +71,7 @@ export const SIDEBAR_ATTENTION_CHATS = {
   snoozed: { project: "web", title: "Check the analytics rollout", snooze: "tomorrow-morning" },
   snoozedWeek: { project: "web", title: "Plan the onboarding refresh", snooze: "in-4-days" },
   snoozedMonth: { project: null, title: "Revisit the pricing page copy", snooze: "in-3-weeks" },
+  snoozedOpen: { project: "core", title: "Compare storage engines", snooze: "until-woken" },
   woke: { project: "nodex", title: "Follow up on installer feedback", snooze: "due" },
   settledCore: { project: "core", title: "Verify the backup restore", settled: true },
   settledWeb: { project: "web", title: "Clean up unused routes", settled: true },
@@ -221,11 +223,14 @@ async function materialize(port: ScenarioSeedPort, workspace: string): Promise<S
       });
     }
     if (recipe.snooze && recipe.snooze !== "due") {
-      const returnsAt = snoozeReturn(recipe.snooze, new Date());
-      await port.setSessionSnooze(chat.sessionId, returnsAt.toISOString());
+      await port.setSessionSnooze(chat.sessionId, {
+        until: snoozeReturn(recipe.snooze, new Date())?.toISOString() ?? null,
+      });
     }
     if (recipe.snooze === "due") {
-      await port.setSessionSnooze(chat.sessionId, new Date(Date.now() - 60_000).toISOString());
+      await port.setSessionSnooze(chat.sessionId, {
+        until: new Date(Date.now() - 60_000).toISOString(),
+      });
       await port.deliverDueSessionSnooze(chat.sessionId);
     }
   }
@@ -284,7 +289,7 @@ async function inspect(
       session.pinned !== Boolean(recipe.pinned) ||
       session.unread !== Boolean(recipe.unread || recipe.snooze === "due") ||
       (session.settledAt != null) !== Boolean(recipe.settled) ||
-      Boolean(session.snoozedUntil) !== Boolean(recipe.snooze && recipe.snooze !== "due") ||
+      Boolean(session.snooze) !== Boolean(recipe.snooze && recipe.snooze !== "due") ||
       (session.wokeAt != null) !== (recipe.snooze === "due") ||
       session.pageTurn?.reason !== expectedTurn ||
       (expectedTurn && session.pageTurn?.page_id !== manifest.pageIdsByKey[expectedTurn])

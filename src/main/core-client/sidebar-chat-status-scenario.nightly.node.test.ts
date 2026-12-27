@@ -94,8 +94,8 @@ describe("sidebar/chat-status over the real Core transport", () => {
           dueSnooze: { displayTitle: "Snooze ended", unread: false, thread: null },
         });
         // Without a Desktop host nothing delivers snoozes, so the overdue one is still pending.
-        expect(Date.parse(chats.pendingSnooze.snoozedUntil)).toBeGreaterThan(Date.now());
-        expect(Date.parse(chats.dueSnooze.snoozedUntil)).toBeLessThanOrEqual(Date.now());
+        expect(Date.parse(chats.pendingSnooze.snooze!.until!)).toBeGreaterThan(Date.now());
+        expect(Date.parse(chats.dueSnooze.snooze!.until!)).toBeLessThanOrEqual(Date.now());
         const review = await seed.listSidebarSectionItems(observed.reviewSectionId);
         expect(
           review.items.map((item) => (item.kind === "session" ? item.session.id : null)),

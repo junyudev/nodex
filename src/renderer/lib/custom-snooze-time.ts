@@ -1,6 +1,16 @@
 import { casual as english, type Chrono, type ParsedResult } from "chrono-node/en";
 import { casual as chinese } from "chrono-node/zh";
-import { addMinutesRoundedUp, MORNING_HOUR, nextMorning } from "./chat-snooze";
+import {
+  addSnoozeMinutes,
+  latestSnoozeInstant,
+  MAX_SNOOZE_MINUTES,
+  MINUTES_PER_DAY,
+  MINUTES_PER_HOUR,
+  resolveSnoozeOption,
+  type SnoozeUnit,
+} from "@nodex/mobile-protocol/snooze-options";
+import { localDayDistance, startOfLocalDay } from "./chat-snooze";
+import type { SnoozeMode } from "./snooze-options";
 
 export interface SnoozeDraft {
   /** The local calendar day, at local midnight. */
@@ -9,25 +19,43 @@ export interface SnoozeDraft {
   readonly minutes: number;
 }
 
+export interface SnoozeLength {
+  /** As typed: a decimal number, or anything else while it is being written. */
+  readonly count: string;
+  readonly unit: SnoozeUnit;
+}
+
+/** A custom snooze is picked as a return date or as a length; only the shown one counts. */
+export interface CustomSnooze {
+  readonly mode: SnoozeMode;
+  readonly draft: SnoozeDraft;
+  readonly length: SnoozeLength;
+  /** The side the person last changed; the other one is derived from it when they switch. */
+  readonly edited: SnoozeMode | null;
+}
+
 export const SNOOZE_SLOT_STEP_MINUTES = 30;
 
-const MINUTES_PER_HOUR = 60;
 const NOON_MINUTES = 12 * MINUTES_PER_HOUR;
+const MORNING_MINUTES = 9 * MINUTES_PER_HOUR;
+const MINUTE_MS = 60_000;
+const DEFAULT_LENGTH: SnoozeLength = { count: "2", unit: "hours" };
 const SLOT_MINUTES = Array.from(
-  { length: (24 * MINUTES_PER_HOUR) / SNOOZE_SLOT_STEP_MINUTES },
+  { length: MINUTES_PER_DAY / SNOOZE_SLOT_STEP_MINUTES },
   (_, index) => index * SNOOZE_SLOT_STEP_MINUTES,
 );
-
-function localMidnight(date: Date): Date {
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate());
-}
+const UNIT_MINUTES: Readonly<Record<SnoozeUnit, number>> = {
+  minutes: 1,
+  hours: MINUTES_PER_HOUR,
+  days: MINUTES_PER_DAY,
+};
 
 function localMinutes(date: Date): number {
   return date.getHours() * MINUTES_PER_HOUR + date.getMinutes();
 }
 
 function draftFromInstant(instant: Date): SnoozeDraft {
-  return { day: localMidnight(instant), minutes: localMinutes(instant) };
+  return { day: startOfLocalDay(instant), minutes: localMinutes(instant) };
 }
 
 /** The instant a draft names, using the platform's local time zone. */
@@ -42,28 +70,82 @@ export function snoozeDraftInstant(draft: SnoozeDraft): Date {
   );
 }
 
-export function earliestSnoozeInstant(now: Date): Date {
-  return addMinutesRoundedUp(now, 1);
-}
+const earliestSnoozeInstant = (now: Date): Date =>
+  new Date(Math.ceil(now.getTime() / MINUTE_MS + 1) * MINUTE_MS);
 
-export function initialSnoozeDraft(now: Date): SnoozeDraft {
-  return draftFromInstant(nextMorning(now));
-}
+const isSelectable = (instant: Date, now: Date): boolean =>
+  instant >= earliestSnoozeInstant(now) && instant <= latestSnoozeInstant(now);
 
-/** Keep the chosen time when possible and otherwise snap to the first available slot. */
-export function snoozeDraftOnDay(day: Date, minutes: number, now: Date): SnoozeDraft {
-  const earliest = earliestSnoozeInstant(now);
-  const earliestDraft = draftFromInstant(earliest);
-  const selectedDay = localMidnight(day);
-  const draft = { day: selectedDay < earliestDraft.day ? earliestDraft.day : selectedDay, minutes };
-  if (snoozeDraftInstant(draft) >= earliest) return draft;
-
-  const firstSlot = SLOT_MINUTES.find(
-    (slot) =>
-      slot >= earliestDraft.minutes &&
-      snoozeDraftInstant({ day: draft.day, minutes: slot }) >= earliest,
+/** Starts at the next morning, or at two hours when the person last picked a length. */
+export function initialCustomSnooze(mode: SnoozeMode, now: Date): CustomSnooze {
+  const morning = resolveSnoozeOption(
+    { kind: "at", day: "tomorrow", minutes: MORNING_MINUTES },
+    now,
   );
-  return firstSlot === undefined ? earliestDraft : { day: draft.day, minutes: firstSlot };
+  return { mode, draft: draftFromInstant(morning), length: DEFAULT_LENGTH, edited: null };
+}
+
+/** When the shown side ends the snooze; null while its length does not read. */
+export function customSnoozeInstant({ mode, draft, length }: CustomSnooze, now: Date): Date | null {
+  if (mode === "date") return snoozeDraftInstant(draft);
+  const minutes = Number(length.count) * UNIT_MINUTES[length.unit];
+  if (!(minutes > 0) || !Number.isFinite(minutes)) return null;
+  // Beyond the limit the sum says how far, instead of settling on the last moment allowed.
+  return minutes > MAX_SNOOZE_MINUTES
+    ? new Date(now.getTime() + minutes * MINUTE_MS)
+    : addSnoozeMinutes(now, minutes);
+}
+
+export type CustomSnoozeProblem = "missing" | "past" | "far";
+
+export function customSnoozeProblem(instant: Date | null, now: Date): CustomSnoozeProblem | null {
+  if (!instant || Number.isNaN(instant.getTime())) return "missing";
+  if (instant < earliestSnoozeInstant(now)) return "past";
+  return instant > latestSnoozeInstant(now) ? "far" : null;
+}
+
+/** A return time as a length that reads well: minutes when near, then hours, then days. */
+function lengthUntil(instant: Date, now: Date): SnoozeLength {
+  const minutes = (instant.getTime() - now.getTime()) / MINUTE_MS;
+  if (minutes < 3 * MINUTES_PER_HOUR)
+    return { count: String(Math.max(1, Math.round(minutes))), unit: "minutes" };
+  if (minutes < 3 * MINUTES_PER_DAY)
+    return { count: String(Math.round(minutes / MINUTES_PER_HOUR)), unit: "hours" };
+  return { count: String(localDayDistance(instant, now)), unit: "days" };
+}
+
+/**
+ * Shows the other side. It takes over what was changed on this one, so looking at the other side
+ * and coming back changes nothing, even where a length rounds the time.
+ */
+export function switchCustomSnooze(state: CustomSnooze, mode: SnoozeMode, now: Date): CustomSnooze {
+  if (mode === state.mode) return state;
+  const instant = customSnoozeInstant(state, now);
+  if (state.edited !== state.mode || !instant || customSnoozeProblem(instant, now))
+    return { ...state, mode };
+  return mode === "date"
+    ? { ...state, mode, draft: draftFromInstant(instant) }
+    : { ...state, mode, length: lengthUntil(instant, now) };
+}
+
+/** Steps a length by one, never below one. */
+export function stepSnoozeLength(length: SnoozeLength, step: 1 | -1): SnoozeLength {
+  const next = Math.max(1, (Number(length.count) || 0) + step);
+  return { ...length, count: String(Math.round(next * 100) / 100) };
+}
+
+/** Keeps the chosen time on another day, or takes the first time that day still offers. */
+export function snoozeDraftOnDay(day: Date, minutes: number, now: Date): SnoozeDraft {
+  const earliest = draftFromInstant(earliestSnoozeInstant(now));
+  const selectedDay = startOfLocalDay(day);
+  const draft = { day: selectedDay < earliest.day ? earliest.day : selectedDay, minutes };
+  const instant = snoozeDraftInstant(draft);
+  if (instant > latestSnoozeInstant(now)) return draftFromInstant(latestSnoozeInstant(now));
+  if (isSelectable(instant, now)) return draft;
+  const firstSlot = SLOT_MINUTES.find((slot) =>
+    isSelectable(snoozeDraftInstant({ day: draft.day, minutes: slot }), now),
+  );
+  return firstSlot === undefined ? earliest : { day: draft.day, minutes: firstSlot };
 }
 
 export interface SnoozeTimeSlot {
@@ -72,21 +154,48 @@ export interface SnoozeTimeSlot {
   readonly disabled: boolean;
 }
 
-export function snoozeTimeSlots(
-  draft: SnoozeDraft,
-  now: Date,
-  locale: string,
-): readonly SnoozeTimeSlot[] {
-  const earliest = earliestSnoozeInstant(now);
-  const format = new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" });
-  const slots =
-    draft.minutes % SNOOZE_SLOT_STEP_MINUTES === 0
-      ? SLOT_MINUTES
-      : [...SLOT_MINUTES, draft.minutes].sort((a, b) => a - b);
-  return slots.map((minutes) => {
-    const instant = snoozeDraftInstant({ day: draft.day, minutes });
-    return { minutes, label: format.format(instant), disabled: instant < earliest };
-  });
+/** The half hours of a day, with the ones out of reach at `now` disabled. */
+export function snoozeTimeSlots(day: Date, now: Date, locale: string): readonly SnoozeTimeSlot[] {
+  return SLOT_MINUTES.map((minutes) => ({
+    minutes,
+    label: formatClockMinutes(minutes, locale),
+    disabled: !isSelectable(snoozeDraftInstant({ day, minutes }), now),
+  }));
+}
+
+/** A time of day as its field shows it. */
+export const formatClockMinutes = (minutes: number, locale: string): string =>
+  new Intl.DateTimeFormat(locale, {
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone: "UTC",
+  }).format(minutes * MINUTE_MS);
+
+/**
+ * Reads a time of day as people type one: "1520", "15:20", "9", "3pm", "下午3点". A bare hour up
+ * to six is the afternoon, as it is in a phrase. Null when the text names no time, or a day too.
+ */
+export function parseClockMinutes(text: string, locale: string): number | null {
+  // Formatted times put a narrow no-break space before AM and PM.
+  const typed = text.normalize("NFKC").replace(/\s+/gu, " ").trim();
+  const digits = /^(\d{1,2}):?(\d{2})$/u.exec(typed);
+  if (digits) {
+    const [hour, minute] = [Number(digits[1]), Number(digits[2])];
+    return hour < 24 && minute < 60 ? hour * MINUTES_PER_HOUR + minute : null;
+  }
+  if (/^\d{1,2}$/u.test(typed)) {
+    const hour = Number(typed);
+    if (hour >= 24) return null;
+    return (hour >= 1 && hour <= 6 ? hour + 12 : hour) * MINUTES_PER_HOUR;
+  }
+  const noon = new Date(2000, 0, 3, 12);
+  const start = parseLocalizedPhrase(typed, noon, locale);
+  if (!start?.isCertain("hour") || start.isCertain("day") || start.isCertain("weekday"))
+    return null;
+  const parsed = parseSnoozePhrase(typed, noon, locale, 0);
+  return parsed.kind === "time" && !isRelativeToNow(typed, start, noon, locale)
+    ? parsed.draft.minutes
+    : null;
 }
 
 export type SnoozePhraseResult =
@@ -167,8 +276,9 @@ export function parseSnoozePhrase(
     }
 
     // Chrono may have advanced an ambiguous morning time before we interpret it as PM.
-    const today = { day: localMidnight(now), minutes: pmMinutes };
-    if (!snoozeDraftIsPast(today, now)) return { kind: "time", draft: today };
+    const today = { day: startOfLocalDay(now), minutes: pmMinutes };
+    if (snoozeDraftInstant(today) >= earliestSnoozeInstant(now))
+      return { kind: "time", draft: today };
     const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
     return { kind: "time", draft: { day: tomorrow, minutes: pmMinutes } };
   }
@@ -180,10 +290,6 @@ export function parseSnoozePhrase(
 
   return {
     kind: "time",
-    draft: { day, minutes: minutes < NOON_MINUTES ? MORNING_HOUR * MINUTES_PER_HOUR : minutes },
+    draft: { day, minutes: minutes < NOON_MINUTES ? MORNING_MINUTES : minutes },
   };
-}
-
-export function snoozeDraftIsPast(draft: SnoozeDraft, now: Date): boolean {
-  return snoozeDraftInstant(draft) < earliestSnoozeInstant(now);
 }

@@ -8,7 +8,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactElement,
 } from "react";
-import { ClockIcon } from "@/components/shared/icons";
+import { SnoozeIcon } from "@/components/shared/icons";
 import { NodexButton } from "@/components/ui/button";
 import { NodexDialog, NodexDialogContent } from "@/components/ui/dialog";
 import { NodexTooltip } from "@/components/ui/tooltip";
@@ -17,10 +17,19 @@ import {
   NodexDropdownMenu,
   NodexDropdownSeparator,
 } from "@/components/ui/dropdown";
-import { chatSnoozePresets, describeChatSnooze, formatChatSnoozeTime } from "@/lib/chat-snooze";
-import { cn } from "@/lib/utils";
+import {
+  SNOOZE_CUSTOM,
+  SNOOZE_UNTIL_WOKEN,
+  describeChatSnooze,
+  describeSnoozeReturn,
+  formatChatSnoozeTime,
+  snoozeChoices,
+  type SnoozeEnd,
+} from "@/lib/chat-snooze";
 import { appScope, useScopeHandle } from "@/lib/maitai";
 import { openModal, type ModalCloseProps } from "@/lib/modal-registry";
+import { useSnoozeOptions } from "@/lib/snooze-options";
+import { cn } from "@/lib/utils";
 
 let customSnoozeFormPromise: Promise<typeof import("./custom-snooze-form")> | undefined;
 
@@ -34,37 +43,48 @@ const LazyCustomSnoozeForm = lazy(async () => ({
   default: (await preloadCustomSnoozeForm()).CustomSnoozeForm,
 }));
 
+const LazySnoozeOptionsEditor = lazy(async () => ({
+  default: (await import("./snooze-options-editor")).SnoozeOptionsEditor,
+}));
+
 /**
- * The snooze choices every menu offers, read at `now`: each preset with when it brings the item
- * back beside its name, then Custom for any other time.
+ * The snooze choices every menu offers, read at `now`: the person's own options with when each
+ * brings the item back, then waiting until it is woken, and any other time.
  */
 export function SnoozeMenuItems({
   now,
   onChoose,
+  onUntilWoken,
   onCustom,
 }: {
   readonly now: Date;
-  readonly onChoose: (snoozedUntil: string) => void;
+  readonly onChoose: (until: string) => void;
+  /** Sets the item aside without a return time; offered where that is possible. */
+  readonly onUntilWoken?: () => void;
   readonly onCustom: () => void;
 }) {
   const intl = useIntl();
+  const choices = snoozeChoices(useSnoozeOptions(), now, intl.locale);
   return (
     <>
-      {chatSnoozePresets(now, intl.locale).map((preset) => (
+      {choices.map((choice) => (
         <NodexDropdownItem
-          key={preset.id}
+          key={choice.id}
           rightSlot={
-            <span className="text-token-description-foreground tabular-nums">{preset.when}</span>
+            <span className="text-token-description-foreground tabular-nums">{choice.when}</span>
           }
-          onSelect={() => onChoose(preset.snoozedUntil)}
+          onSelect={() => onChoose(choice.until)}
         >
-          {preset.name}
+          {choice.name}
         </NodexDropdownItem>
       ))}
-      <NodexDropdownSeparator />
-      <NodexDropdownItem leftSlot={<ClockIcon className="icon-xs" />} onSelect={onCustom}>
-        {intl.formatMessage({ id: "shared.snoozeMenu.custom", defaultMessage: "Custom" })}
-      </NodexDropdownItem>
+      {choices.length > 0 ? <NodexDropdownSeparator /> : null}
+      {onUntilWoken ? (
+        <NodexDropdownItem onSelect={onUntilWoken}>
+          {intl.formatMessage(SNOOZE_UNTIL_WOKEN)}
+        </NodexDropdownItem>
+      ) : null}
+      <NodexDropdownItem onSelect={onCustom}>{intl.formatMessage(SNOOZE_CUSTOM)}</NodexDropdownItem>
     </>
   );
 }
@@ -74,8 +94,8 @@ export function SnoozeMenuItems({
  * returned focus to its trigger, then opens over it from the window's modal host, so a row that
  * holds the menu never receives the dialog's clicks; closing it returns focus to that trigger.
  */
-export function useCustomSnoozeHandoff(onChoose: (snoozedUntil: string) => void) {
-  const openCustomSnooze = useOpenCustomSnooze(onChoose);
+export function useCustomSnoozeHandoff(onChoose: (until: string) => void) {
+  const openCustomSnooze = useOpenCustomSnooze();
   const requested = useRef(false);
   return {
     /** Custom was chosen; the dialog opens as the menu finishes closing. */
@@ -91,31 +111,44 @@ export function useCustomSnoozeHandoff(onChoose: (snoozedUntil: string) => void)
       requested.current = false;
       requestAnimationFrame(() => {
         const focused = document.activeElement;
-        openCustomSnooze(focused instanceof HTMLElement ? focused : null);
+        openCustomSnooze({
+          onChoose,
+          returnFocus: focused instanceof HTMLElement ? focused : null,
+        });
       });
       return true;
     },
   };
 }
 
+interface CustomSnoozeRequest {
+  readonly onChoose: (until: string) => void;
+  readonly returnFocus?: HTMLElement | null;
+}
+
 /**
  * Opens the custom snooze dialog from the window's modal host, over whatever offered it; closing
  * it returns focus to `returnFocus` while that is still on screen.
  */
-export function useOpenCustomSnooze(onChoose: (snoozedUntil: string) => void) {
-  const appHandle = useScopeHandle(appScope);
-  return (returnFocus: HTMLElement | null) => {
-    openModal(appHandle, CustomSnoozeDialog, { onChoose, returnFocus });
-  };
+export function openCustomSnooze(
+  appHandle: Parameters<typeof openModal>[0],
+  { onChoose, returnFocus = null }: CustomSnoozeRequest,
+): void {
+  openModal(appHandle, CustomSnoozeDialog, { onChoose, returnFocus });
 }
 
-/** Picks any future date and time to snooze until, in the person's own time zone. */
+export function useOpenCustomSnooze() {
+  const appHandle = useScopeHandle(appScope);
+  return (request: CustomSnoozeRequest) => openCustomSnooze(appHandle, request);
+}
+
+/** Picks any later time to snooze until, in the person's own time zone. */
 function CustomSnoozeDialog({
   onClose,
   onChoose,
   returnFocus,
 }: ModalCloseProps & {
-  readonly onChoose: (snoozedUntil: string) => void;
+  readonly onChoose: (until: string) => void;
   /** Where focus returns when the dialog closes: the control that offered it. */
   readonly returnFocus: HTMLElement | null;
 }) {
@@ -130,13 +163,36 @@ function CustomSnoozeDialog({
         size="narrow"
         finalFocus={() => (returnFocus?.isConnected ? returnFocus : true)}
       >
-        <Suspense fallback={<div aria-hidden="true" className="h-[420px]" />}>
+        <Suspense fallback={<div aria-hidden="true" className="h-44" />}>
           <LazyCustomSnoozeForm
-            onChoose={(snoozedUntil) => {
-              onChoose(snoozedUntil);
+            onChoose={(until) => {
+              onChoose(until);
               onClose();
             }}
           />
+        </Suspense>
+      </NodexDialogContent>
+    </NodexDialog>
+  );
+}
+
+/** Opens the snooze options editor on its own, as Settings does. */
+export function useOpenSnoozeOptions() {
+  const appHandle = useScopeHandle(appScope);
+  return () => openModal(appHandle, SnoozeOptionsDialog, {});
+}
+
+function SnoozeOptionsDialog({ onClose }: ModalCloseProps) {
+  return (
+    <NodexDialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <NodexDialogContent size="narrow">
+        <Suspense fallback={<div aria-hidden="true" className="h-72" />}>
+          <LazySnoozeOptionsEditor />
         </Suspense>
       </NodexDialogContent>
     </NodexDialog>
@@ -148,12 +204,14 @@ const SNOOZE_STRIP_BUTTON_CLASS =
 
 /**
  * The snooze choices laid out on one line, for a surface that offers them without a menu, read at
- * `now`. A clock leads and opens Custom; each preset follows by its brief name and says, on hover,
- * when it brings the item back. While a snooze is set, the line says when the item returns and
+ * `now`. The icon leads and opens the custom dialog; each option follows by its brief name and
+ * says, on hover, when it brings the item back. While a snooze is set, the line says when the item returns and
  * offers Wake instead. Without `onChoose` the line only says when a set snooze returns.
  *
- * It lines up with facts listed beside 16px icons: the clock centers on their icon column and the
+ * It lines up with facts listed beside 16px icons: the icon centers on their icon column and the
  * text starts where theirs does, once the caller bleeds the line by `-mx-1` for hover padding.
+ * `data-snooze-strip-crowded` marks a line with every option in use, for a surface that has to
+ * make room for it.
  */
 export function SnoozeStrip({
   now,
@@ -164,8 +222,9 @@ export function SnoozeStrip({
   className,
 }: {
   readonly now: Date;
-  readonly current?: string | null;
-  readonly onChoose?: (snoozedUntil: string, event: ReactMouseEvent) => void;
+  /** When the set snooze ends; undefined while none is set. */
+  readonly current?: SnoozeEnd;
+  readonly onChoose?: (until: string, event: ReactMouseEvent) => void;
   /** Custom was chosen; the caller opens the picker, usually with `useOpenCustomSnooze`. */
   readonly onCustom?: () => void;
   /** Ends a snooze early; offered while one is set. */
@@ -173,12 +232,11 @@ export function SnoozeStrip({
   readonly className?: string;
 }) {
   const intl = useIntl();
-  if (!current && !onChoose) return null;
-  const customLabel = intl.formatMessage({
-    id: "shared.snoozeMenu.snoozeUntilEllipsis",
-    defaultMessage: "Snooze until…",
-  });
-  const clock =
+  const choices = snoozeChoices(useSnoozeOptions(), now, intl.locale);
+  const crowded = choices.length > 5;
+  if (current === undefined && !onChoose) return null;
+  const customLabel = intl.formatMessage(SNOOZE_CUSTOM);
+  const icon =
     onChoose && onCustom ? (
       <NodexTooltip tooltipContent={customLabel} side="bottom">
         <button
@@ -190,7 +248,7 @@ export function SnoozeStrip({
           onFocus={() => void preloadCustomSnoozeForm()}
           onClick={onCustom}
         >
-          <ClockIcon className="icon-xs" />
+          <SnoozeIcon className="icon-xs" />
         </button>
       </NodexTooltip>
     ) : (
@@ -198,13 +256,13 @@ export function SnoozeStrip({
         aria-hidden="true"
         className="ml-0.5 flex h-5 w-5 shrink-0 items-center justify-center text-token-description-foreground"
       >
-        <ClockIcon className="icon-xs" />
+        <SnoozeIcon className="icon-xs" />
       </span>
     );
-  if (current) {
+  if (current !== undefined) {
     return (
       <div className={cn("flex h-6 min-w-0 items-center", className)} data-snooze-strip="snoozed">
-        {clock}
+        {icon}
         <span className="min-w-0 flex-1 truncate pl-1 text-sm leading-5 text-token-foreground">
           {describeChatSnooze(current, now, intl.locale)}
         </span>
@@ -227,25 +285,26 @@ export function SnoozeStrip({
       aria-label={intl.formatMessage({ id: "shared.snoozeMenu.snooze", defaultMessage: "Snooze" })}
       className={cn("flex h-6 min-w-0 items-center", className)}
       data-snooze-strip="choices"
+      data-snooze-strip-crowded={crowded || undefined}
     >
-      {clock}
-      <div className="flex min-w-0 items-center gap-1.5">
-        {chatSnoozePresets(now, intl.locale).map((preset) => (
+      {icon}
+      <div className={cn("flex min-w-0 items-center", crowded ? "gap-0.5" : "gap-1.5")}>
+        {choices.map((choice) => (
           <NodexTooltip
-            key={preset.id}
+            key={choice.id}
             side="bottom"
             tooltipContent={intl.formatMessage(
               { id: "shared.snoozeMenu.snoozeUntil", defaultMessage: "Snooze until {time}" },
-              { time: formatChatSnoozeTime(preset.snoozedUntil, now, intl.locale) },
+              { time: formatChatSnoozeTime(choice.until, now, intl.locale) },
             )}
           >
             <button
               type="button"
               className={cn(SNOOZE_STRIP_BUTTON_CLASS, "px-1 text-token-text-secondary")}
-              data-snooze-strip-preset={preset.id}
-              onClick={(event) => onChoose?.(preset.snoozedUntil, event)}
+              data-snooze-strip-option={choice.id}
+              onClick={(event) => onChoose?.(choice.until, event)}
             >
-              {preset.brief}
+              {choice.brief}
             </button>
           </NodexTooltip>
         ))}
@@ -264,17 +323,21 @@ export function SnoozeMenu({
   trigger,
   align = "end",
   onChoose,
+  onUntilWoken,
   onWake,
   onOpenChange,
   shortcutLabel,
 }: {
   /** Names the trigger: its tooltip and accessible name. */
   readonly label?: string;
-  readonly current?: string;
-  /** Replaces the quiet clock button, where the menu completes a labeled decision. */
+  /** When the set snooze ends; undefined while none is set. */
+  readonly current?: SnoozeEnd;
+  /** Replaces the quiet icon button, where the menu completes a labeled decision. */
   readonly trigger?: ReactElement;
   readonly align?: "start" | "end";
-  readonly onChoose: (snoozedUntil: string) => void;
+  readonly onChoose: (until: string) => void;
+  /** Sets the item aside without a return time; offered where that is possible. */
+  readonly onUntilWoken?: () => void;
   /** Ends a snooze early; offered while one is set. */
   readonly onWake?: () => void;
   readonly onOpenChange?: (open: boolean) => void;
@@ -284,7 +347,7 @@ export function SnoozeMenu({
   const label =
     suppliedLabel ??
     intl.formatMessage({ id: "shared.snoozeMenu.snooze", defaultMessage: "Snooze" });
-  // The presets are read when the menu opens, so "in 1 hour" counts from then.
+  // The options are read when the menu opens, so "in 1 hour" counts from then.
   const [openedAt, setOpenedAt] = useState(() => new Date());
   const customSnooze = useCustomSnoozeHandoff(onChoose);
   return (
@@ -311,16 +374,15 @@ export function SnoozeMenu({
             aria-label={label}
             className="text-token-description-foreground hover:text-token-foreground"
           >
-            <ClockIcon className="icon-xs" />
+            <SnoozeIcon className="icon-xs" />
           </NodexButton>
         )
       }
     >
-      {current ? (
+      {current !== undefined ? (
         <>
           <NodexDropdownItem disabled>
-            {intl.formatMessage({ id: "shared.snoozeMenu.returns", defaultMessage: "Returns" })}{" "}
-            {formatChatSnoozeTime(current, openedAt, intl.locale)}
+            {describeSnoozeReturn(current, openedAt, intl.locale)}
           </NodexDropdownItem>
           {onWake ? (
             <NodexDropdownItem leftSlot={<NativeMenuIcon iconKey="play" />} onSelect={onWake}>
@@ -330,7 +392,12 @@ export function SnoozeMenu({
           <NodexDropdownSeparator />
         </>
       ) : null}
-      <SnoozeMenuItems now={openedAt} onChoose={onChoose} onCustom={customSnooze.request} />
+      <SnoozeMenuItems
+        now={openedAt}
+        onChoose={onChoose}
+        onUntilWoken={onUntilWoken}
+        onCustom={customSnooze.request}
+      />
     </NodexDropdownMenu>
   );
 }

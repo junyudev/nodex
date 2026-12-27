@@ -56,8 +56,7 @@ describe("sidebar chat lifecycle", () => {
       id,
       pinned: false,
       pinnedOrder: null,
-      snoozedUntil: null,
-      snoozedAt: null,
+      snooze: null,
       attentionAt: 0,
       status: null,
       ...overrides,
@@ -74,27 +73,34 @@ describe("sidebar chat lifecycle", () => {
       ["background work is still its Agent's move", chat("a", { status: "background" }), "working"],
       [
         "a snooze sets a chat aside",
-        chat("a", { snoozedUntil: "2026-01-02T00:00:00.000Z" }),
+        chat("a", { snooze: { until: "2026-01-02T00:00:00.000Z", setAt: null } }),
         "snoozed",
       ],
       [
         "a snooze sets a running chat aside too",
-        chat("a", { snoozedUntil: "2026-01-02T00:00:00.000Z", status: "running" }),
+        chat("a", {
+          snooze: { until: "2026-01-02T00:00:00.000Z", setAt: null },
+          status: "running",
+        }),
         "snoozed",
       ],
       [
         "a snooze defers the request it was set on",
-        chat("a", { snoozedUntil: SOON, snoozedAt: 20, attentionAt: 10, status: "attention" }),
+        chat("a", { snooze: { until: SOON, setAt: 20 }, attentionAt: 10, status: "attention" }),
         "snoozed",
       ],
       [
         "a request that comes after the snooze brings the chat back",
-        chat("a", { snoozedUntil: SOON, snoozedAt: 20, attentionAt: 30, status: "attention" }),
+        chat("a", { snooze: { until: SOON, setAt: 20 }, attentionAt: 30, status: "attention" }),
         "active",
       ],
       [
         "a pinned chat keeps its place whatever it is doing",
-        chat("a", { pinned: true, status: "attention", snoozedUntil: "2026-01-02T00:00:00.000Z" }),
+        chat("a", {
+          pinned: true,
+          status: "attention",
+          snooze: { until: "2026-01-02T00:00:00.000Z", setAt: null },
+        }),
         "pinned",
       ],
     ] as const)("%s", (_name, input, lane) => {
@@ -136,13 +142,18 @@ describe("sidebar chat lifecycle", () => {
       const lanes = partitionSidebarChats([
         chat("pin-2", { pinned: true, attentionAt: 1 }),
         chat("pin-1", { pinned: true, attentionAt: 99 }),
-        chat("next-week", { snoozedUntil: "2026-01-09T00:00:00.000Z" }),
-        chat("tomorrow", { snoozedUntil: "2026-01-02T00:00:00.000Z" }),
+        chat("next-week", { snooze: { until: "2026-01-09T00:00:00.000Z", setAt: null } }),
+        chat("until-woken", { snooze: { until: null, setAt: null } }),
+        chat("tomorrow", { snooze: { until: "2026-01-02T00:00:00.000Z", setAt: null } }),
         chat("working-old", { attentionAt: 1, status: "running" }),
         chat("working-new", { attentionAt: 2, status: "background" }),
       ]);
       expect(lanes.pinned.map((entry) => entry.id)).toEqual(["pin-2", "pin-1"]);
-      expect(lanes.snoozed.map((entry) => entry.id)).toEqual(["tomorrow", "next-week"]);
+      expect(lanes.snoozed.map((entry) => entry.id)).toEqual([
+        "tomorrow",
+        "next-week",
+        "until-woken",
+      ]);
       expect(lanes.working.map((entry) => entry.id)).toEqual(["working-new", "working-old"]);
     });
 
@@ -176,7 +187,7 @@ describe("sidebar chat lifecycle", () => {
     for (const immediate of [
       { status: "attention" as const },
       { pinned: true },
-      { snoozedUntil: SOON },
+      { snooze: { until: SOON, setAt: null } },
       { needsImmediateReturn: true },
     ])
       expect(observe(900, [chat("one", immediate)], bothQuiet).size).toBe(0);
@@ -309,14 +320,12 @@ describe("sidebar chat lifecycle", () => {
         chat("working", { status: "running" }),
         chat("read", { status: null }),
         chat("deferred", {
-          snoozedUntil: SOON,
-          snoozedAt: 20,
+          snooze: { until: SOON, setAt: 20 },
           attentionAt: 10,
           status: "attention",
         }),
         chat("asked again", {
-          snoozedUntil: SOON,
-          snoozedAt: 20,
+          snooze: { until: SOON, setAt: 20 },
           attentionAt: 30,
           status: "attention",
         }),
@@ -460,7 +469,7 @@ describe("sidebar runtime group activity", () => {
     unread = false,
     projectId: string | null = "project",
     sectionId: string | null = "section",
-  ): SessionSidebarPlacement => ({ sessionId, unread, projectId, sectionId, snoozedUntil: null });
+  ): SessionSidebarPlacement => ({ sessionId, unread, projectId, sectionId, snooze: null });
 
   const core = {
     projectId: "project",
@@ -805,10 +814,10 @@ describe("resolveSidebarRowStatus", () => {
 
 describe("resolveSidebarRowRestingStatus", () => {
   test.each([
-    [{ hasDraft: false, snoozedUntil: null }, null],
-    [{ hasDraft: false, snoozedUntil: "2026-11-05T09:00:00.000Z" }, "snoozed"],
-    [{ hasDraft: true, snoozedUntil: null }, "draft"],
-    [{ hasDraft: true, snoozedUntil: "2026-11-05T09:00:00.000Z" }, "draft"],
+    [{ hasDraft: false, snoozed: false }, null],
+    [{ hasDraft: false, snoozed: true }, "snoozed"],
+    [{ hasDraft: true, snoozed: false }, "draft"],
+    [{ hasDraft: true, snoozed: true }, "draft"],
   ] as const)("%j rests on %s", (input, expected) => {
     expect(resolveSidebarRowRestingStatus(input)).toBe(expected);
   });
@@ -856,8 +865,7 @@ describe("sidebar thread row live view", () => {
     pinned: false,
     pinnedOrder: null,
     unread: false,
-    snoozedUntil: null,
-    snoozedAt: null,
+    snooze: null,
     wokeAt: null,
     archived: false,
     statusType: "notLoaded",

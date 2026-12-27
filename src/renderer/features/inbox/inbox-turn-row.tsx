@@ -13,7 +13,7 @@ import { PageTurnChip } from "@/components/workbench/page-turn-chip";
 import {
   ChatIcon,
   CheckmarkIcon,
-  ClockIcon,
+  SnoozeIcon,
   CompactChevronDownIcon,
   NewChatIcon,
   OpenExternalIcon,
@@ -35,6 +35,7 @@ import { runWithCleanup } from "@/lib/run-with-cleanup";
 import { readMarkdown } from "../../../shared/nodex-markdown";
 import { readableIpcError } from "@/lib/ipc-error-message";
 import { cn } from "@/lib/utils";
+import { snoozeEndsAt } from "../../../shared/chat-snooze";
 import { describeBackFromSnooze, formatInboxSnoozeTime } from "./inbox-snooze";
 import { inboxCurrentTurnAdvice, inboxTurnDecisionOf } from "./inbox-tidy";
 import { AdviceSpinner, Decision, Notice, Settle, SolidIconAction } from "./inbox-row-parts";
@@ -137,7 +138,7 @@ export function InboxTurnRow({
       : null;
   const decide = (move: InboxTurnDecision, confirms: boolean) =>
     act(() => onDecide(move, confirms ? adviceId : null));
-  const snoozeTimePassed = decision?.type === "snooze" && Date.parse(decision.until) <= nowMs;
+  const snoozeTimePassed = decision?.type === "snooze" && snoozeEndsAt(decision) <= nowMs;
   const why = advice ? <AdviceWhy advice={advice} /> : null;
 
   // With a decision of its own, the row keeps one solid step: everything else steps back.
@@ -187,9 +188,16 @@ export function InboxTurnRow({
     </Settle>
   ) : null;
 
+  // Only a chat can wait without a return time.
+  const snoozeUntilWoken = data.active_chat
+    ? () => decide({ type: "snooze", until: null }, false)
+    : undefined;
   const snoozeIcon =
     decision?.type === "snooze" ? null : (
-      <SnoozeMenu onChoose={(until) => decide({ type: "snooze", until }, false)} />
+      <SnoozeMenu
+        onChoose={(until) => decide({ type: "snooze", until }, false)}
+        onUntilWoken={snoozeUntilWoken}
+      />
     );
   // A chat that only stopped asks nothing of its own: settling it sets the Turn aside with it
   // until the chat asks again, as the chat's own Settle does.
@@ -478,7 +486,7 @@ export function InboxTurnRow({
                 { id: "inbox.inboxPresentation.snoozeAt", defaultMessage: "Snooze · {time}" },
                 { time: formatInboxSnoozeTime(decision.until, new Date(nowMs)) },
               )}
-              icon={ClockIcon}
+              icon={SnoozeIcon}
               why={why}
               disabledReason={
                 snoozeTimePassed
@@ -496,6 +504,7 @@ export function InboxTurnRow({
                   })}
                   current={snoozeTimePassed ? undefined : decision.until}
                   onChoose={(until) => decide({ type: "snooze", until }, false)}
+                  onUntilWoken={snoozeUntilWoken}
                   trigger={
                     <NodexButton
                       size="xs"
@@ -537,7 +546,7 @@ export function InboxTurnRow({
           data-testid="inbox-back-from-snooze"
           className="flex max-w-[80%] items-center gap-1 px-1 text-xs text-token-description-foreground"
         >
-          <ClockIcon className="icon-2xs shrink-0" />
+          <SnoozeIcon className="icon-2xs shrink-0" />
           <span className="truncate">{backFromSnooze}</span>
         </p>
       ) : null}

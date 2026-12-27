@@ -59,6 +59,12 @@ import {
   DEFAULT_LINK_OPENING_SETTINGS,
   type LinkOpeningSettings,
 } from "../../shared/link-opening-settings";
+import { DEFAULT_SNOOZE_OPTIONS, SnoozeOptionsSchema } from "@nodex/mobile-protocol/snooze-options";
+import {
+  readSnoozeOptions,
+  sameSnoozeOptions,
+  type SnoozeOptionTexts,
+} from "../../shared/snooze-options";
 import {
   AgentRuntimeSettingsSchema,
   AgentRuntimeWritingModelSchema,
@@ -217,6 +223,7 @@ interface ServerTomlConfig {
   model_policy?: ModelPolicy;
   open_link_in_target?: LinkOpeningSettings["openLinkInTarget"];
   fetch_link_favicons?: boolean;
+  snooze_options?: string[];
   open_local_url_in_target?: LinkOpeningSettings["openLocalUrlInTarget"];
   external_browser_link_shortcut?: LinkOpeningSettings["externalBrowserLinkShortcut"];
   open_github_threads_in_nodex?: boolean;
@@ -1970,6 +1977,25 @@ export function updateLinkOpeningSettings(
     open_github_threads_in_nodex: settings.openGitHubThreadsInNodex,
   });
   return settings;
+}
+
+export function getSnoozeOptions(source: ApplicationSettingsDocumentSource): SnoozeOptionTexts {
+  return readSnoozeOptions(loadProfileServerTomlConfig(source).snooze_options);
+}
+
+export function updateSnoozeOptions(
+  input: SnoozeOptionTexts,
+  source: ApplicationSettingsDocumentSource,
+): void {
+  const { snooze_options: _previous, ...server } = loadProfileServerTomlConfig(source);
+  const options = SnoozeOptionsSchema.parse(input);
+  // A Profile on the defaults follows them when they change.
+  writeProfileServerTomlConfig(
+    source,
+    sameSnoozeOptions(options, DEFAULT_SNOOZE_OPTIONS)
+      ? server
+      : { ...server, snooze_options: options },
+  );
 }
 
 export function getTerminalShellSettings(

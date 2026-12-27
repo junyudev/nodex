@@ -36,6 +36,8 @@ import {
   type UsageMeterSettings,
 } from "../../shared/usage-meter-settings";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import { DEFAULT_SNOOZE_OPTIONS } from "@nodex/mobile-protocol/snooze-options";
+import { sameSnoozeOptions, type SnoozeOptionTexts } from "../../shared/snooze-options";
 import type { ComposerPredictionSettings } from "../../shared/composer-prediction-settings";
 import type { InboxSettings, UpdateInboxSettingsInput } from "../../shared/inbox";
 import { createHash } from "node:crypto";
@@ -116,6 +118,7 @@ import {
   getTerminalShellSettings,
   updateTerminalShellSettings,
   getComposerPredictionSettings,
+  getSnoozeOptions,
   getAgentRuntimeSettings,
   updateAgentRuntimeSettings,
   getUsageMeterSettings,
@@ -148,6 +151,7 @@ import {
   type MiniPlacementSettings,
   updateLanguagePreference,
   updateComposerPredictionSettings,
+  updateSnoozeOptions,
   updateInboxSettings,
   type ApplicationSettingsDocumentSource,
 } from "./application-settings-persistence";
@@ -185,6 +189,7 @@ export interface ApplicationSettingsSnapshot {
   readonly modelPolicy: ModelPolicy;
   readonly linkOpening: LinkOpeningSettings;
   readonly fetchLinkFavicons: boolean;
+  readonly snoozeOptions: SnoozeOptionTexts;
 }
 
 export type ProviderKeySettingsMutation =
@@ -241,6 +246,7 @@ export type ApplicationSettingsCommand =
   | { readonly type: "update-composer-predictions"; readonly input: ComposerPredictionSettings }
   | { readonly type: "update-link-opening"; readonly input: LinkOpeningSettings }
   | { readonly type: "update-link-favicons"; readonly input: boolean }
+  | { readonly type: "update-snooze-options"; readonly input: SnoozeOptionTexts }
   | { readonly type: "update-model-policy"; readonly input: ModelPolicy }
   | { readonly type: "update-usage-meters"; readonly input: UsageMeterSettings }
   | { readonly type: "update-inbox"; readonly input: UpdateInboxSettingsInput };
@@ -265,6 +271,7 @@ export class ApplicationSettings extends Context.Service<
     readonly linkOpeningSettingsChanges: Stream.Stream<LinkOpeningSettings>;
     readonly fetchLinkFavicons: Effect.Effect<boolean>;
     readonly linkFaviconSettingsChanges: Stream.Stream<boolean>;
+    readonly snoozeOptionsChanges: Stream.Stream<SnoozeOptionTexts>;
     readonly modelPolicyChanges: Stream.Stream<ModelPolicy>;
     readonly usageMeterSettingsChanges: Stream.Stream<UsageMeterSettings>;
     /** Latest saved preference; slow observers may coalesce intermediate invalidations. */
@@ -397,6 +404,7 @@ function makeSnapshot(
     modelPolicy: getModelPolicy(snapshotSource),
     linkOpening: getLinkOpeningSettings(snapshotSource),
     fetchLinkFavicons: getFetchLinkFavicons(snapshotSource),
+    snoozeOptions: getSnoozeOptions(snapshotSource),
   };
 }
 
@@ -491,6 +499,9 @@ function applyCommand(
     case "update-link-opening":
       updateLinkOpeningSettings(command.input, source);
       return;
+    case "update-snooze-options":
+      updateSnoozeOptions(command.input, source);
+      return;
     case "update-link-favicons":
       updateFetchLinkFavicons(command.input, source);
       return;
@@ -527,6 +538,7 @@ export const make = Effect.fn("ApplicationSettings.make")(function* (input: {
   const modelPolicy = yield* SubscriptionRef.make(DEFAULT_MODEL_POLICY);
   const usageMeters = yield* SubscriptionRef.make(DEFAULT_USAGE_METER_SETTINGS);
   const linkOpening = yield* SubscriptionRef.make(DEFAULT_LINK_OPENING_SETTINGS);
+  const snoozeOptions = yield* SubscriptionRef.make<SnoozeOptionTexts>(DEFAULT_SNOOZE_OPTIONS);
   // Observers invalidate predictions and reread settings before admitting new work.
   const composerPredictionChanges = yield* PubSub.sliding<ComposerPredictionSettings>(1);
   yield* Effect.addFinalizer(() => PubSub.shutdown(composerPredictionChanges));
@@ -585,6 +597,9 @@ export const make = Effect.fn("ApplicationSettings.make")(function* (input: {
     if (!sameLinkOpeningSettings(yield* SubscriptionRef.get(linkOpening), snapshot.linkOpening)) {
       yield* SubscriptionRef.set(linkOpening, snapshot.linkOpening);
     }
+    if (!sameSnoozeOptions(yield* SubscriptionRef.get(snoozeOptions), snapshot.snoozeOptions)) {
+      yield* SubscriptionRef.set(snoozeOptions, snapshot.snoozeOptions);
+    }
     if ((yield* SubscriptionRef.get(fetchLinkFavicons)) !== snapshot.fetchLinkFavicons) {
       yield* SubscriptionRef.set(fetchLinkFavicons, snapshot.fetchLinkFavicons);
     }
@@ -631,6 +646,7 @@ export const make = Effect.fn("ApplicationSettings.make")(function* (input: {
     linkOpeningSettingsChanges: SubscriptionRef.changes(linkOpening),
     fetchLinkFavicons: SubscriptionRef.get(fetchLinkFavicons),
     linkFaviconSettingsChanges: SubscriptionRef.changes(fetchLinkFavicons),
+    snoozeOptionsChanges: SubscriptionRef.changes(snoozeOptions),
     miniSettingsChanges,
     miniVisibilityChanges: miniSettingsChanges.pipe(
       Stream.map(({ settings }) => visibilityOf(settings)),

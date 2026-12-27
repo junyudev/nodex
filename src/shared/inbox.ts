@@ -419,7 +419,8 @@ export interface InboxRenameBatchInput {
 
 export interface InboxSnooze {
   readonly setAt: string;
-  readonly until: string;
+  /** Null while a Turn's work waits until its Member wakes it. */
+  readonly until: string | null;
 }
 
 export interface InboxItem {
@@ -729,7 +730,8 @@ export type InboxTurnDecision =
   | { readonly type: "reply"; readonly body: string }
   | { readonly type: "accept" }
   | { readonly type: "start" }
-  | { readonly type: "snooze"; readonly until: string }
+  /** Without a time, the Turn waits until its Member wakes it, which only its chat can hold. */
+  | { readonly type: "snooze"; readonly until: string | null }
   /** Settles the Turn's Active chat: a finished or failed chat waits until it asks again. */
   | { readonly type: "settle" };
 

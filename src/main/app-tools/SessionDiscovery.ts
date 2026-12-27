@@ -6,6 +6,7 @@ import {
 } from "../../shared/chat-attention-lane";
 import type { SessionActivity } from "../agent-runtime/AgentRuntimeSessionActivity";
 import { projectSessionAttention, type SessionAttention } from "./SessionAttention";
+import { snoozeFromAgent } from "../../shared/chat-snooze";
 import { resolveSessionScope } from "../../shared/nodex-app-tools/session-scope";
 import type { components } from "@nodex/core-protocol";
 import { createHash } from "node:crypto";
@@ -576,7 +577,7 @@ const attentionPlacement = ({ summary, pinnedOrder }: Candidate) =>
           lane: summary.attention.lane,
           id: summary.sessionId,
           attentionAt: summary.attention.attentionAt,
-          snoozedUntil: summary.attention.snoozedUntil,
+          snooze: snoozeFromAgent(summary.attention.snoozedUntil),
           settledAt:
             summary.attention.settledAt === null ? null : Date.parse(summary.attention.settledAt),
           stopped: summary.attention.waitingOn !== null,

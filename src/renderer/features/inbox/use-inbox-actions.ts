@@ -55,6 +55,7 @@ import { RendererCommandRejectedError } from "@/lib/renderer-command";
 import { inboxReceiptNeedsReview, type InboxDecision } from "./inbox-presentation";
 import { projectKnownOutsideGit } from "./inbox-chat-location";
 import { arrangeInboxItems, inboxIntentsFor, type InboxChange } from "./inbox-intents";
+import type { SnoozeEnd } from "@/lib/chat-snooze";
 import { describeInboxSnoozeConfirmation } from "./inbox-snooze";
 import { invalidateInbox } from "./use-inbox";
 import { useInboxCaptureState } from "./use-inbox-capture";
@@ -400,7 +401,7 @@ export function useInboxActions(
       () => commitReceipt(wakeInboxEntries({ pageIds })),
     );
 
-  const announceSnooze = (pageIds: readonly string[], snoozedUntil: string, undo: boolean) =>
+  const announceSnooze = (pageIds: readonly string[], snoozedUntil: SnoozeEnd, undo: boolean) =>
     toast.success(
       describeInboxSnoozeConfirmation(snoozedUntil, pageIds.length, new Date()),
       undo

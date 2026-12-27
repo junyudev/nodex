@@ -12,7 +12,7 @@ import {
   AutomationMoreIcon,
   AutomationsIcon,
   CheckmarkIcon,
-  ClockIcon,
+  SnoozeIcon,
   DeleteIcon,
   DispatchIcon,
   ForkIcon,
@@ -550,7 +550,7 @@ export function InboxMessage({
           data-testid="inbox-back-from-snooze"
           className="flex max-w-[80%] items-center gap-1 px-1 text-xs text-token-description-foreground"
         >
-          <ClockIcon className="icon-2xs shrink-0" />
+          <SnoozeIcon className="icon-2xs shrink-0" />
           <span className="truncate">{backFromSnooze}</span>
         </p>
       ) : null}

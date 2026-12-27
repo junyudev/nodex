@@ -13,6 +13,7 @@ import type {
   WorkbenchPluginSurfaceConfig,
 } from "./schemas/workbench-customize";
 import type { GitHubThreadSurfaceConfig } from "./github-thread";
+import type { ChatSnooze, ChatSnoozeRequest } from "./chat-snooze";
 import type { AgentsMapScope } from "./agents-map";
 import type { WorkbenchSkillSurfaceConfig } from "./schemas/workbench-skill";
 import type { PageTurn } from "./page-turn";
@@ -1123,9 +1124,8 @@ export interface ProjectSession {
   archived: boolean;
   archivedAt: string | null;
   unread: boolean;
-  snoozedUntil: string | null;
-  /** Unix milliseconds when this Member set their current snooze. */
-  snoozedAt: number | null;
+  /** This Member's pending snooze; null while none is set. */
+  snooze: ChatSnooze | null;
   /** Unix milliseconds when this Member's snooze came due and has yet to be seen. */
   wokeAt: number | null;
   /** This Page Turn currently asks the reader, and this is its Active chat. */
@@ -1175,9 +1175,8 @@ export interface ProjectSessionSummary {
   archived: boolean;
   archivedAt: string | null;
   unread: boolean;
-  snoozedUntil: string | null;
-  /** Unix milliseconds when this Member set their current snooze. */
-  snoozedAt: number | null;
+  /** This Member's pending snooze; null while none is set. */
+  snooze: ChatSnooze | null;
   /** Unix milliseconds when this Member's snooze came due and has yet to be seen. */
   wokeAt: number | null;
   /** This Page Turn currently asks the reader, and this is its Active chat. */
@@ -1307,8 +1306,9 @@ export interface ProjectSessionPinnedInput {
   pinned: boolean;
 }
 
+/** Sets a snooze, or wakes the chat when `snooze` is null. */
 export interface ProjectSessionSnoozeInput {
-  snoozedUntil: string | null;
+  snooze: ChatSnoozeRequest | null;
 }
 
 export interface ProjectSessionUnreadInput {
@@ -1450,9 +1450,8 @@ export interface CodexSidebarThreadItem {
   pinned: boolean;
   pinnedOrder: number | null;
   unread: boolean;
-  snoozedUntil: string | null;
-  /** Unix milliseconds when this Member set their current snooze. */
-  snoozedAt: number | null;
+  /** This Member's pending snooze; null while none is set. */
+  snooze: ChatSnooze | null;
   /** Unix milliseconds when this Member's snooze came due and has yet to be seen. */
   wokeAt: number | null;
   /** When this Member settled the chat, in Unix ms. */

@@ -207,7 +207,7 @@ export const ProjectSessionRenameInputSchema = z.object({
 }) satisfies z.ZodType<ProjectSessionRenameInput>;
 
 export const ProjectSessionSnoozeInputSchema = z.strictObject({
-  snoozedUntil: z.iso.datetime({ offset: true }).nullable(),
+  snooze: z.strictObject({ until: z.iso.datetime({ offset: true }).nullable() }).nullable(),
 }) satisfies z.ZodType<ProjectSessionSnoozeInput>;
 
 export const SessionSettlementIdsSchema = z

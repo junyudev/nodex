@@ -58,6 +58,7 @@ export const codexLinkedRootSessionFixture = ({
       no_thread_fallback_title: title,
       pinned: false,
       project_id: projectId,
+      snooze: null,
       thread_id: threadId,
       unread: false,
       updated_at: timestamp,

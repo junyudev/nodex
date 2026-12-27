@@ -3,13 +3,14 @@ import {
   resolveOpenChatAttentionLane,
   type ChatAttentionLane,
 } from "../../shared/chat-attention-lane";
+import { snoozeEndsAt, type ChatSnooze } from "../../shared/chat-snooze";
 import { presentChatReplyPreview } from "../../shared/chat-reply-preview-text";
 import type { SidebarRowLiveStatus } from "./sidebar-status";
 
 /**
  * Where an open chat sits for its reader, by whose move it is. Pinned chats are standing ones that
  * never finish. Everything else is `active` while it waits on the person, `working` while its Agent
- * works or holds a Wait Nodex will wake it from, and `snoozed` until its wake time.
+ * works or holds a Wait Nodex will wake it from, and `snoozed` until its wake time or its person wakes it.
  */
 export type SidebarChatLane = Exclude<ChatAttentionLane, "settled">;
 
@@ -20,9 +21,7 @@ export interface SidebarLifecycleChat {
   readonly pinned: boolean;
   /** Its place among the reader's pins, which they arrange themselves. */
   readonly pinnedOrder: number | null;
-  readonly snoozedUntil: string | null;
-  /** When the reader snoozed it, in Unix ms. */
-  readonly snoozedAt: number | null;
+  readonly snooze: ChatSnooze | null;
   /** When the chat last came back to a person, in Unix ms. */
   readonly attentionAt: number;
   readonly status: SidebarRowLiveStatus | null;
@@ -35,10 +34,7 @@ export interface SidebarLifecycleChat {
  * after it brings the chat back early. Unread is only a mark on a row: reading never moves it.
  */
 export function resolveSidebarChatLane(
-  chat: Pick<
-    SidebarLifecycleChat,
-    "pinned" | "snoozedUntil" | "snoozedAt" | "attentionAt" | "status"
-  >,
+  chat: Pick<SidebarLifecycleChat, "pinned" | "snooze" | "attentionAt" | "status">,
 ): SidebarChatLane {
   return resolveOpenChatAttentionLane({
     ...chat,
@@ -95,7 +91,7 @@ export function partitionSidebarChats<Chat extends SidebarLifecycleChat>(
     .map((chat) => ({
       chat,
       id: chat.id,
-      snoozedUntil: chat.snoozedUntil,
+      snooze: chat.snooze,
       // Core supplies the sidebar's pins in the reader's order.
       lane: place(chat),
       stopped: chat.status === "attention",
@@ -131,9 +127,9 @@ export function sidebarLaneOrder(
  * means they acted on it, so it moves at once even while the lanes hold still.
  */
 export function sidebarChatReaderMark(
-  chat: Pick<SidebarLifecycleChat, "pinned" | "pinnedOrder" | "snoozedUntil">,
+  chat: Pick<SidebarLifecycleChat, "pinned" | "pinnedOrder" | "snooze">,
 ): string {
-  return `${chat.pinned}|${chat.pinnedOrder ?? ""}|${chat.snoozedUntil ?? ""}`;
+  return `${chat.pinned}|${chat.pinnedOrder ?? ""}|${chat.snooze ? snoozeEndsAt(chat.snooze) : ""}`;
 }
 
 /**

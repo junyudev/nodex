@@ -1,4 +1,5 @@
 import type { components } from "@nodex/core-protocol";
+import type { ChatSnooze } from "./chat-snooze";
 import type { ProjectAppearance } from "./project-appearance";
 import type { Project, ProjectSessionSummary } from "./types";
 
@@ -38,7 +39,7 @@ export interface SessionSidebarPlacement {
   readonly projectId: string | null;
   readonly sectionId: string | null;
   readonly unread: boolean;
-  readonly snoozedUntil: string | null;
+  readonly snooze: ChatSnooze | null;
 }
 
 export interface SidebarSectionWindow {

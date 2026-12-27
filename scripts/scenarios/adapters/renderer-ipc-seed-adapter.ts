@@ -16,6 +16,7 @@ import type {
   PageChatWindow,
   Project,
   ProjectCreateInput,
+  ProjectSessionSnoozeInput,
 } from "../../../src/shared/types";
 import type {
   ScenarioBoardObservation,
@@ -773,11 +774,14 @@ export class RendererIpcSeedAdapter implements ScenarioSeedPort {
     return await this.#invoke("project-sessions:get", sessionId);
   }
 
-  async setSessionSnooze(sessionId: string, snoozedUntil: string | null): Promise<void> {
+  async setSessionSnooze(
+    sessionId: string,
+    snooze: ProjectSessionSnoozeInput["snooze"],
+  ): Promise<void> {
     unwrapCoreResult(
       await this.#invoke("project-sessions:set-snooze", {
         operationId: createBoundedOperationId("scenario.session.snooze"),
-        payload: { sessionId, snoozedUntil },
+        payload: { sessionId, snooze },
       }),
       "Session snooze",
     );

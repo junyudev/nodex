@@ -89,7 +89,7 @@ import type {
 } from "./use-workbench-session-catalog";
 import type { createThreadScopeIdentityRegistry } from "./workbench-ui-scopes";
 import type { CommandMenuMode, CommandMenuOpenRequest } from "./command-palette";
-import { snoozeCommandQuery } from "./command-palette-commands";
+import { snoozeCommandQuery } from "./snooze-palette-commands";
 import type {
   ContentSearchDomain,
   ContentSearchOpenRequest,

@@ -99,10 +99,11 @@ export const CLOCK_RING_PATH =
 export const CLOCK_FILLED_PATH =
   "M10.001 1.83496C14.5104 1.83498 18.166 5.49062 18.166 10C18.166 14.5094 14.5104 18.165 10.001 18.165C5.49157 18.165 1.83594 14.5094 1.83594 10C1.83595 5.49061 5.49158 1.83496 10.001 1.83496ZM10 5.16797C9.633 5.16814 9.33516 5.46602 9.33496 5.83301V9.72363L7.44629 11.6123C7.18665 11.8719 7.18677 12.294 7.44629 12.5537C7.70599 12.8134 8.128 12.8134 8.3877 12.5537L10.3486 10.5918C10.5513 10.389 10.665 10.1139 10.665 9.82715V5.83301C10.6648 5.46591 10.3671 5.16797 10 5.16797Z";
 
-export const CLOCK_ICON_PATHS = [
-  { d: CLOCK_HAND_PATH },
-  { d: CLOCK_RING_PATH, fillRule: "evenodd", clipRule: "evenodd" },
-] as const;
+/** An alarm clock, for time set aside until something returns; stroked on a 24-unit grid. */
+export const ALARM_CLOCK_STROKE_PATH =
+  "M20 13a8 8 0 1 1-16 0 8 8 0 0 1 16 0ZM12 9v4l2 2M5 3 2 6M22 6l-3-3M6.4 18.7 4 21M17.6 18.7 20 21";
+/** The stroke that matches the 1.33-unit lines of the 20-unit glyphs beside it. */
+export const ALARM_CLOCK_STROKE_WIDTH = 1.6;
 
 /** One line branching from another, for Git branches and forked chats. */
 export const BRANCH_PATH =

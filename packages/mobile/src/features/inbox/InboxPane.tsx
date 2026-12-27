@@ -36,6 +36,7 @@ import {
   entryChatSession,
   entrySignature,
   type EntrySignature,
+  isSetAside,
   snoozeLabel,
   outcomeLabel,
   proposalAction,
@@ -100,7 +101,7 @@ const MessageRow = ({ message, now }: { readonly message: InboxEntry; readonly n
       ? view.proposal
       : null;
   const intake = message.rowKind === "intake";
-  const deferred = intake && message.snooze && Date.parse(message.snooze.until) > now;
+  const deferred = intake && isSetAside(message.snooze, now);
   const metadata = [
     snoozeLabel(message, new Date(now)),
     intake && !deferred ? time : null,
@@ -404,7 +405,7 @@ export const EntryActions = ({
   const reply = view.reply
     ? () => (onReply ? onReply({ entryId: entry.id, episode, title: entry.title }) : openChat?.())
     : null;
-  const deferred = entry.snooze !== null && Date.parse(entry.snooze.until) > now;
+  const deferred = isSetAside(entry.snooze, now);
   const actions = [
     view.settle && chatSessionId ? (
       <Button
@@ -471,7 +472,12 @@ export const EntryActions = ({
       key="snoozed"
       icon="clock"
       label={deferred ? "Change time" : "Snooze"}
-      onPress={() => navigation.navigate("InboxSnoozePicker", { pageId: entry.pageId })}
+      onPress={() =>
+        navigation.navigate("InboxSnoozePicker", {
+          pageId: entry.pageId,
+          untilWoken: chatSessionId !== null,
+        })
+      }
     />,
     view.markDone ? (
       <IconButton

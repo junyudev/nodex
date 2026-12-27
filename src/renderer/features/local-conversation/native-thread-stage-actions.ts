@@ -30,6 +30,7 @@ export function composeNativeThreadStageActions(
     onArchiveThread: host.onArchiveThread,
     onToggleThreadPin: host.onToggleThreadPin,
     onSetThreadSnooze: host.onSetThreadSnooze,
+    onReopenThread: host.onReopenThread,
     onOpenThread: host.onOpenThread,
     onOpenTurnDiffReview: host.onOpenTurnDiffReview,
     onOpenTurnDiffFileInSidePanel: host.onOpenTurnDiffFileInSidePanel,

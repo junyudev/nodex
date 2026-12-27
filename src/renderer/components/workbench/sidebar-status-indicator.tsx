@@ -1,6 +1,6 @@
 import { useIntl } from "@/lib/i18n";
 import { ChatWaitingIcon } from "@/components/shared/chat-waiting-icon";
-import { ActivitySpinnerIcon, ClockIcon, EditIcon, WaitsForIcon } from "@/components/shared/icons";
+import { ActivitySpinnerIcon, SnoozeIcon, EditIcon, WaitsForIcon } from "@/components/shared/icons";
 import { sessionLiveIndicatorLabel, sideChatWorkingLabel } from "@/lib/session-execution";
 import type { SidebarRowStatus } from "@/lib/sidebar-status";
 
@@ -101,20 +101,20 @@ export function SidebarStatusIndicator({
           className={`${SLOT_CLASS} text-token-charts-blue`}
           data-sidebar-status="woke"
         >
-          <ClockIcon className="icon-2xs" />
+          <SnoozeIcon className="icon-2xs" />
         </span>
       );
     case "draft":
       return (
         <span aria-hidden="true" className={RESTING_SLOT_CLASS} data-sidebar-status="draft">
-          {/* The pencil's wider viewBox draws it smaller; 16px matches the clock's weight. */}
+          {/* The pencil's wider viewBox draws it smaller; 16px matches the alarm clock's weight. */}
           <EditIcon className="icon-xs" />
         </span>
       );
     case "snoozed":
       return (
         <span aria-hidden="true" className={RESTING_SLOT_CLASS} data-sidebar-status="snoozed">
-          <ClockIcon className="icon-2xs" />
+          <SnoozeIcon className="icon-2xs" />
         </span>
       );
   }

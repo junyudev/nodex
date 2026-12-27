@@ -67,10 +67,6 @@ const commandHandlers: CommandPaletteShellCommandHandlers = {
   toggleThreadPin: ignore,
   toggleThreadUnread: ignore,
   settleThread: ignore,
-  snoozeThreadInOneHour: ignore,
-  snoozeThreadInThreeHours: ignore,
-  snoozeThreadInTheMorning: ignore,
-  snoozeThreadNextWeek: ignore,
   wakeThread: ignore,
   openThreadInNewWindow: ignore,
   toggleSidebar: ignore,
@@ -110,6 +106,8 @@ const commandContext: Omit<CommandPaletteShellCommandContext, "isMac"> = {
   activeSessionUnread: false,
   activeSessionSettled: false,
   activeSessionSnoozed: false,
+  snoozeOptions: [],
+  now: new Date(2026, 10, 4, 14, 0),
   hasAttachedThread: true,
   canExportConversationMarkdown: true,
   panelActionAvailability: {
@@ -150,6 +148,7 @@ test.each([
         recentPageSessions={[]}
         commandContext={commandContext}
         commandHandlers={commandHandlers}
+        onSnooze={ignore}
         onOpenChange={ignore}
         onOpenPage={ignore}
         onOpenChat={ignore}

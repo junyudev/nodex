@@ -127,6 +127,7 @@ function SharedConnectedSessionThread({
   onArchiveThread,
   onToggleThreadPin,
   onSetThreadSnooze,
+  onReopenThread,
   commandKeymapState,
   isMac,
   presentation = "primary",
@@ -216,6 +217,7 @@ function SharedConnectedSessionThread({
   onArchiveThread: NonNullable<ThreadStageActions["onArchiveThread"]>;
   onToggleThreadPin: NonNullable<ThreadStageActions["onToggleThreadPin"]>;
   onSetThreadSnooze?: ThreadStageActions["onSetThreadSnooze"];
+  onReopenThread?: ThreadStageActions["onReopenThread"];
   commandKeymapState?: CommandKeymapState | null;
   isMac: boolean;
   presentation?: "primary" | "panel";
@@ -482,7 +484,7 @@ function SharedConnectedSessionThread({
       // Pins and snoozes are each Member's own; only the chat's owner or a Space Owner
       // renames or archives a chat every Member shares. A decision run is Nodex's record of one
       // decision, so it is neither organized nor managed like a chat.
-      ...(session.decisionRun ? {} : { onToggleThreadPin, onSetThreadSnooze }),
+      ...(session.decisionRun ? {} : { onToggleThreadPin, onSetThreadSnooze, onReopenThread }),
       ...(manageable ? { onRequestRenameThread, onArchiveThread } : {}),
       onOpenThread,
       onOpenTurnDiffReview,
@@ -524,7 +526,8 @@ function SharedConnectedSessionThread({
         ? { kind: "project-draft" as const, projectId: session.projectId, draftId: projectDraftId }
         : undefined,
     threadPinned: session.pinned ?? false,
-    threadSnoozedUntil: session.snoozedUntil ?? null,
+    threadSnooze: session.snooze ?? null,
+    threadSettledAt: session.settledAt ?? null,
     threadActionShortcuts,
     modelPickerShortcut,
     projectWorkspacePath: summary

@@ -419,6 +419,9 @@ export function createElectronRendererTransport(bridge: ElectronRendererBridge):
         if (payload) callback(payload);
       });
     },
+    subscribeSnoozeOptionsChanges(callback) {
+      return bridge.on("snooze-options-changed", () => callback());
+    },
     subscribeLinkFaviconSettingsChanges(callback) {
       return bridge.on("link-favicon-settings-changed", (enabled: unknown) => {
         if (typeof enabled === "boolean") callback(enabled);
