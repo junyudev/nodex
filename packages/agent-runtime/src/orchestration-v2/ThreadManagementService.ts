@@ -528,6 +528,7 @@ export interface ThreadManagementServiceShape {
   >;
   readonly getThreadEventSequence: Orchestrator.OrchestratorV2["Service"]["getThreadEventSequence"];
   readonly recoverDelegatedTask: Orchestrator.OrchestratorV2["Service"]["recoverDelegatedTask"];
+  readonly settleDelegatedTask: Orchestrator.OrchestratorV2["Service"]["settleDelegatedTask"];
   readonly getDelegatedTaskResultRun: Orchestrator.OrchestratorV2["Service"]["getDelegatedTaskResultRun"];
   readonly streamStoredEvents: Orchestrator.OrchestratorV2["Service"]["streamStoredEvents"];
   readonly streamStoredEventsFrom: Orchestrator.OrchestratorV2["Service"]["streamStoredEventsFrom"];
@@ -1486,6 +1487,7 @@ const make = Effect.gen(function* () {
     stopWorkflow,
     getThreadEventSequence: orchestrator.getThreadEventSequence,
     recoverDelegatedTask: orchestrator.recoverDelegatedTask,
+    settleDelegatedTask: orchestrator.settleDelegatedTask,
     getDelegatedTaskResultRun: orchestrator.getDelegatedTaskResultRun,
     streamStoredEvents: orchestrator.streamStoredEvents,
     streamStoredEventsFrom: orchestrator.streamStoredEventsFrom,

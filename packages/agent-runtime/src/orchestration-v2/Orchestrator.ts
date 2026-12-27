@@ -370,6 +370,13 @@ export interface OrchestratorV2Shape {
   readonly recoverContextRequests: Effect.Effect<void>;
   /** Settles a delegated child whose restart continuation of `sourceRunId` declined or failed. */
   readonly recoverDelegatedTask: (threadId: ThreadId, sourceRunId: RunId) => Effect.Effect<void>;
+  /**
+   * Records a settled child's result on its parent now. The reaction to the child's last Run does
+   * the same a moment later, but whoever already reads the result needs its delivery receipt.
+   */
+  readonly settleDelegatedTask: (
+    childThreadId: ThreadId,
+  ) => Effect.Effect<void, OrchestratorV2Error>;
   /** The result of a delegated turn after all of its work and completion wakes settle. */
   readonly getDelegatedTaskResultRun: (
     childThreadId: ThreadId,
@@ -16256,6 +16263,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     recoverDelegatedTasks,
     recoverContextRequests,
     recoverDelegatedTask,
+    settleDelegatedTask: (childThreadId) =>
+      finalizeParentTask(childThreadId).pipe(
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: childThreadId, cause }),
+        ),
+      ),
     getDelegatedTaskResultRun,
     dispatch: dispatchWithReceipt,
     searchThreadStream: (input) =>

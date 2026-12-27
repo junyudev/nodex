@@ -1128,6 +1128,10 @@ export const make = Effect.gen(function* () {
       const settledRun = yield* threadManagement
         .getDelegatedTaskResultRun(task.childThreadId, task.id)
         .pipe(Effect.mapError(threadManagementFailure));
+      if (settledRun !== undefined && task.result === null)
+        yield* threadManagement
+          .settleDelegatedTask(task.childThreadId)
+          .pipe(Effect.mapError(threadManagementFailure));
       const runs = [
         ...new Map(
           [originalRun, latest, terminal.runs[0], pending.runs[0], settledRun]
