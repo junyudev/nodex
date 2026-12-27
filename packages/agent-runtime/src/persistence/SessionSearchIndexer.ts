@@ -25,7 +25,7 @@ type StoredSegments = string | Uint8Array;
 // per transaction, so queued work shares slices; a lone change still publishes at once.
 const sliceItems = 128;
 const sliceBudgetMs = 100;
-const sliceText = 512 * 1024;
+const sliceText = 128 * 1024;
 
 interface Cursor {
   readonly scan: 0 | 1 | 2;

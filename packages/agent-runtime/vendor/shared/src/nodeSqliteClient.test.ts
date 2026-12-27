@@ -9,6 +9,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
+import { TestClock } from "effect/testing";
 import { vi } from "vite-plus/test";
 
 import * as SqliteClient from "./nodeSqliteClient.ts";
@@ -278,6 +279,25 @@ it.effect("gives a waiting writer its turn while another keeps writing", () =>
       yield* sql.withTransaction(add(sql, "waiting"));
       yield* Fiber.join(busy);
       assert.isBelow((yield* names(sql)).indexOf("waiting"), 5);
+    }),
+  ),
+);
+
+it.effect("tells an outside writer when it kept someone waiting", () =>
+  withWriterThread((sql) =>
+    Effect.gen(function* () {
+      const work = Effect.promise(() => new Promise((resolve) => setImmediate(resolve)));
+      assert.equal(yield* SqliteClient.withExternalWriter(sql, work), 0);
+      const waited = yield* SqliteClient.withExternalWriter(
+        sql,
+        Effect.andThen(
+          Effect.forkDetach(sql.withTransaction(add(sql, "one")), { startImmediately: true }),
+          work,
+        ),
+      ).pipe(TestClock.withLive);
+      assert.isAbove(waited, 0);
+      yield* sql.withTransaction(add(sql, "two"));
+      assert.deepEqual(yield* names(sql), ["one", "two"]);
     }),
   ),
 );

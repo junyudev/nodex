@@ -596,7 +596,10 @@ compared with. All its writes then travel with the `COMMIT`. A commit normally t
 trips whether it holds one event or sixty-four.
 
 Writers take turns in the order they asked, so a chat that commits one thing after another cannot
-keep the rest waiting until it is done.
+keep the rest waiting until it is done. The search index has its own connection and takes its turn
+in short slices; after a slice that kept a writer waiting, it leaves the database alone for nine
+times as long, so rebuilding the index takes about a tenth of the writer while Agents work and
+runs at full speed when they do not.
 
 A failure costs only the stream it happened in, which recovers its observation. A snapshot that
 fails as it is processed rolls back alone. A write the database refuses is found out only after
