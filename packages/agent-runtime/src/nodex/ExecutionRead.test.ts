@@ -346,7 +346,8 @@ it.effect(
           detail: "vp run typecheck",
           startedAt: "2026-10-27T10:00:00.000Z",
         },
-        plan: null,
+        runStatus: "running",
+        steps: null,
         failure: null,
       });
 
@@ -369,14 +370,21 @@ it.effect(
         heading: null,
       });
 
-      // The plan it keeps in this Run, and the subagent it delegated to by name.
+      // The steps it lists in this Run, and the subagent it delegated to by name.
       yield* sql`INSERT INTO orchestration_v2_projection_plans(plan_id,thread_id,run_id,node_id,kind,status,payload_json)
         VALUES('plan:old',${threadId},'run:old','node:plan','todo_list','active',${JSON.stringify({ steps: [{ text: "Stale", status: "running" }] })}),
           ('plan:live',${threadId},'run:live','node:plan','todo_list','active',${JSON.stringify({
             steps: [
               { id: "1", text: "Read the schema", status: "completed" },
               { id: "2", text: "Rewrite  the rewind path", status: "running" },
-              { id: "3", text: "Add a regression test", status: "pending" },
+              {
+                id: "3",
+                text: "Review the diff",
+                status: "running",
+                durationAnchorAt: "2026-10-27T10:00:00.000Z",
+                task: { taskId: "task:review", threadId: "thread:review" },
+              },
+              { id: "4", text: "Add a regression test", status: "pending" },
             ],
           })})`;
       yield* sql`INSERT INTO orchestration_v2_projection_subagents(subagent_id,thread_id,run_id,parent_node_id,provider,origin,status,updated_at,payload_json)
@@ -385,6 +393,16 @@ it.effect(
         subagentId: "subagent:review",
         prompt: "private",
       });
+      const steps = [
+        { text: "Read the schema", status: "completed" as const },
+        { text: "Rewrite the rewind path", status: "running" as const },
+        {
+          text: "Review the diff",
+          status: "running" as const,
+          task: { taskId: NodeId.make("task:review"), threadId: ThreadId.make("thread:review") },
+        },
+        { text: "Add a regression test", status: "pending" as const },
+      ];
       assert.deepInclude(unwrap(yield* readThreadNow(threadId)), {
         doing: {
           kind: "action",
@@ -392,7 +410,7 @@ it.effect(
           detail: "Review the migration",
           startedAt: null,
         },
-        plan: { done: 1, total: 3, step: "Rewrite the rewind path" },
+        steps,
       });
 
       yield* put("run:live", 2, "waiting");
@@ -402,7 +420,9 @@ it.effect(
       assert.deepEqual(yield* readThreadNow(threadId), {
         said: { itemId: "item:2", text: "Checking the build" },
         doing: null,
-        plan: null,
+        runStatus: "failed",
+        // Work that ended keeps the steps where it left them.
+        steps,
         failure: "Rate limited",
       });
       assert.isNull(yield* readThreadNow(ThreadId.make("thread:other")));
@@ -428,7 +448,8 @@ it.effect("reads a streaming message from its start and a streaming Thought from
     assert.deepEqual(yield* readThreadNow(threadId), {
       said: { itemId: "reply", text: "Opening words " + "🌳".repeat(305) + "…" },
       doing: { kind: "writing" },
-      plan: null,
+      runStatus: "running",
+      steps: null,
       failure: null,
     });
 

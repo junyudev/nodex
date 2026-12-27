@@ -1,6 +1,6 @@
 import { describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { act } from "react";
-import { fireEvent, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { NodexHoverCardProvider } from "@/components/ui/hover-card";
 import { NodexTooltipProvider } from "@/components/ui/tooltip";
 import { textContent } from "@/test/dom";
@@ -14,6 +14,7 @@ import {
   writeComposerDraft,
 } from "@/features/local-conversation/view/composer/composer-draft-state";
 import { EMPTY_COMPOSER_DRAFT } from "../../../shared/saved-composer-draft";
+import type { AgentThreadNow } from "@nodex/agent-runtime/contracts";
 import type { CodexSidebarThreadItem } from "@/lib/types";
 import { chatSnoozePresetTime } from "@/lib/chat-snooze";
 import { CodexSidebarSection, CodexSidebarThreadRow } from "./codex-sidebar";
@@ -484,43 +485,63 @@ describe("codex sidebar thread row", () => {
     expect(describedRow()).toBeNull();
   });
 
-  test("shows what a working Runtime chat said it would do in its hover card", async () => {
-    const readback = {
-      runId: "run-2",
-      itemId: "item-1",
-      text: "Two things to do; I'll redo the review covering **the whole branch**.",
-      startedByPerson: true,
-    };
-    const activityFor = (activeRunId: string | null): AgentRuntimeSessionActivity => ({
+  describe("a Runtime chat's hover card", () => {
+    const WORKING: AgentRuntimeSessionActivity = {
       sessionId: "session-test",
       threadId: "root-1",
-      status: activeRunId ? "running" : "background",
-      activeRunId,
+      status: "running",
+      activeRunId: "run-1",
       pendingRequestCount: 0,
       backgroundTasks: [],
-      readback,
+      readback: {
+        runId: "run-1",
+        itemId: "item-1",
+        text: "I'll **fix the report**, then ship it.",
+        startedByPerson: true,
+      },
       providerInstanceId: "claude",
       model: "claude-sonnet",
       updatedAt: "2026-11-09T00:00:00.000Z",
-    });
-    const listeners = new Set<(change: AgentRuntimeSessionActivityChange) => void>();
-    const store = createAgentRuntimeActivityStore({
-      read: async () => ({ sequence: 1, items: [activityFor("run-2")], complete: true }),
-      subscribe: (listener) => {
-        listeners.add(listener);
-        return () => listeners.delete(listener);
-      },
-      readConnection: async () => ({ status: "idle" }),
-      subscribeConnection: () => () => {},
-    });
-    let view!: ReturnType<typeof render>;
-    await act(async () => {
-      view = render(
-        <TestQueryProvider>
+    };
+    const NOW: AgentThreadNow = {
+      said: null,
+      doing: null,
+      runStatus: "running",
+      steps: null,
+      failure: null,
+    };
+
+    /** Opens the card over a working chat whose thread stands at `now`, and returns its owners. */
+    const openCard = async (now: AgentThreadNow) => {
+      const listeners = new Set<(change: AgentRuntimeSessionActivityChange) => void>();
+      const store = createAgentRuntimeActivityStore({
+        read: async () => ({ sequence: 1, items: [WORKING], complete: true }),
+        subscribe: (listener) => {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        },
+        readConnection: async () => ({ status: "idle" }),
+        subscribeConnection: () => () => {},
+      });
+      const originalApi = window.api;
+      onTestFinished(() => {
+        window.api = originalApi;
+      });
+      const thread = { now };
+      window.api = {
+        invoke: async (channel: string) => {
+          if (channel === "agent-runtime:thread:now") return thread.now;
+          throw new Error(`Unexpected invoke: ${channel}`);
+        },
+        on: () => () => {},
+      } as unknown as typeof window.api;
+      const client = createTestQueryClient();
+      const row = (item: CodexSidebarThreadItem) => (
+        <TestQueryProvider client={client}>
           <NodexHoverCardProvider>
             <NodexTooltipProvider>
               <CodexSidebarThreadRow
-                item={makeThreadItem()}
+                item={item}
                 runtime={{ sessionId: "session-test", rootThreadId: "root-1" }}
                 activityStore={store}
                 active={false}
@@ -529,22 +550,72 @@ describe("codex sidebar thread row", () => {
               />
             </NodexTooltipProvider>
           </NodexHoverCardProvider>
-        </TestQueryProvider>,
+        </TestQueryProvider>
       );
-    });
-    const readbackText = () =>
-      document.querySelector("[data-app-action-sidebar-thread-hover-card-readback]");
-    await waitFor(() => expect(readbackText()?.textContent ?? "").toContain("the whole branch"));
+      let view!: ReturnType<typeof render>;
+      await act(async () => {
+        view = render(row(makeThreadItem()));
+      });
+      return {
+        thread,
+        card: within(await screen.findByRole("dialog")),
+        show: (item: CodexSidebarThreadItem) =>
+          act(async () => {
+            view.rerender(row(item));
+          }),
+        push: (change: AgentRuntimeSessionActivityChange) =>
+          act(async () => {
+            for (const listener of listeners) listener(change);
+            await Promise.resolve();
+          }),
+      };
+    };
 
-    // A readback speaks only for its own Run.
-    await act(async () => {
-      for (const listener of listeners)
-        listener({ type: "upsert", sequence: 2, activity: activityFor("run-3") });
-      await Promise.resolve();
+    test("shows what the agent said it would do while it lists no steps", async () => {
+      const { card, push } = await openCard(NOW);
+      expect(await card.findByText("fix the report")).not.toBeNull();
+      // A readback speaks only for its own Run.
+      await push({
+        type: "upsert",
+        sequence: 2,
+        activity: { ...WORKING, activeRunId: "run-2" },
+      });
+      await waitFor(() => expect(card.queryByText("fix the report")).toBeNull());
     });
-    await waitFor(() => expect(readbackText()).toBeNull());
-    expect(document.querySelector("[data-app-action-sidebar-thread-hover-card]")).not.toBeNull();
-    expect(view.container.querySelector("[data-app-action-sidebar-thread-row]")).not.toBeNull();
+
+    test("shows the steps the work is on instead, and says once what it waits for", async () => {
+      const steps = (...statuses: readonly ("completed" | "running" | "pending")[]) =>
+        statuses.map((status, index) => ({ text: `Step ${index + 1}`, status }));
+      const { card, push, show, thread } = await openCard({
+        ...NOW,
+        steps: steps("completed", "completed", "running", "pending", "pending"),
+      });
+      const shown = () => card.queryAllByRole("listitem").map((item) => item.textContent);
+      await waitFor(() => expect(shown()).toEqual(["Step 2", "Step 33 / 5", "Step 4"]));
+      expect(card.queryByText("fix the report")).toBeNull();
+
+      // The reply ends on a Wait: the step stays, and the wait is said beneath it alone.
+      thread.now = {
+        ...NOW,
+        runStatus: "completed",
+        steps: steps("completed", "completed", "completed", "running", "pending"),
+      };
+      await push({ type: "remove", sequence: 2, sessionId: "session-test" });
+      await show(
+        makeThreadItem({
+          wait: {
+            waitId: "wait-1",
+            label: "PR #374",
+            condition: "checks",
+            sinceMs: Date.now(),
+            deadlineAtMs: Date.now() + 3_600_000,
+            summary: null,
+          },
+        }),
+      );
+      await waitFor(() => expect(card.getAllByRole("listitem")[1]?.textContent).toMatch(/^Step 4/));
+      expect(card.getAllByText(/^Waiting for CI on PR #374/)).toHaveLength(1);
+    });
   });
 
   test("shows the worktree glyph without changing the row accessible name", async () => {

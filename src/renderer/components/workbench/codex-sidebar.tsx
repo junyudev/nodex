@@ -102,6 +102,8 @@ import type {
 import { useProjectAppearanceMutation } from "@/lib/use-project-appearance-mutation";
 import { useRuntimeSessionLiveState } from "@/lib/use-session-execution";
 import { ReadbackText } from "@/features/readback/readback-text";
+import { TurnStepsGlance } from "@/features/local-conversation/view/shared/turn-steps";
+import { useChatSteps } from "@/features/local-conversation/view/use-turn-steps";
 import { useChatReplyPreview } from "@/lib/chat-reply-previews";
 import { resolveSidebarChatPreview } from "@/lib/sidebar-chat-lifecycle";
 import { chatWaitPhrase, chatWaitWakesBy, usageLimitWaitPhrase } from "@/lib/chat-wait";
@@ -116,6 +118,7 @@ import {
   runtimeSessionLiveIndicator,
   sessionLiveIndicatorLabel,
   sideChatWorkingLabel,
+  type SessionLiveIndicator,
 } from "@/lib/session-execution";
 import {
   useSessionLinkedPage,
@@ -2073,8 +2076,73 @@ function CodexSidebarThreadHoverCardLinkedPage({
   );
 }
 
+/**
+ * Where the chat's work is: the steps it is on, or else what its agent set out to do, and what it
+ * waits for. Undefined steps are still being read, and nothing stands in for them meanwhile.
+ */
+function CodexSidebarThreadHoverCardProgress({
+  steps,
+  readback,
+  waitLabel,
+}: {
+  steps: ReturnType<typeof useChatSteps>;
+  readback?: string | null;
+  waitLabel: string | null;
+}) {
+  return (
+    <>
+      {steps ? (
+        // Where the work is now says more than what the agent set out to do.
+        <div className="-mt-0.5 mb-1" data-app-action-sidebar-thread-hover-card-steps="">
+          <TurnStepsGlance model={steps.model} hold={steps.hold} />
+        </div>
+      ) : steps === null && readback ? (
+        <div className="-mt-0.5 mb-1" data-app-action-sidebar-thread-hover-card-readback="">
+          <ReadbackText text={readback} mode="scroll" />
+        </div>
+      ) : null}
+      {waitLabel !== null && steps !== undefined && steps?.hold?.label !== waitLabel ? (
+        <div data-app-action-sidebar-thread-hover-card-wait="">
+          <CodexSidebarThreadHoverCardMetadataRow
+            icon={<WaitsForIcon className="icon-xs" />}
+            label={waitLabel}
+          />
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+function CodexSidebarRuntimeThreadHoverCardProgress({
+  target,
+  indicator,
+  activityStore,
+  readback,
+  waitLabel,
+}: {
+  target: NonNullable<CodexSidebarThreadRowProps["runtime"]>;
+  indicator: SessionLiveIndicator | null;
+  activityStore?: AgentRuntimeActivityStore;
+  readback?: string | null;
+  waitLabel: string | null;
+}) {
+  const steps = useChatSteps({
+    sessionId: target.sessionId,
+    threadId: target.rootThreadId,
+    status: indicator,
+    wait: waitLabel,
+    activityStore,
+  });
+  return (
+    <CodexSidebarThreadHoverCardProgress steps={steps} readback={readback} waitLabel={waitLabel} />
+  );
+}
+
 function CodexSidebarThreadHoverCard({
   item,
+  runtime,
+  indicator,
+  activityStore,
   waiting,
   readback,
   wait,
@@ -2095,6 +2163,9 @@ function CodexSidebarThreadHoverCard({
   onDismiss,
 }: {
   item: CodexSidebarThreadItem;
+  runtime: CodexSidebarThreadRowProps["runtime"];
+  indicator: SessionLiveIndicator | null;
+  activityStore?: AgentRuntimeActivityStore;
   /** The chat waits on its person; hovering hides the row's own status glyph. */
   waiting: boolean;
   /** What the agent said it would do in the Run it is working on. */
@@ -2123,6 +2194,11 @@ function CodexSidebarThreadHoverCard({
 }) {
   const intl = useIntl();
   const cardRef = useRef<HTMLDivElement>(null);
+  const waitLabel = wait
+    ? chatWaitWakesBy(chatWaitPhrase(wait), wait)
+    : usageLimitWait
+      ? usageLimitWaitPhrase(usageLimitWait.until)
+      : null;
   const resolvedProjectLabel = resolveSidebarThreadHoverCardProjectLabel(intl, item, projectLabel);
   const resolvedBranchName = normalizeSidebarHoverCardText(branchName);
   const worktreeLabel = isCodexSidebarWorktreeLocation(item.runLocation)
@@ -2199,23 +2275,21 @@ function CodexSidebarThreadHoverCard({
           </div>
         ) : null}
       </div>
-      {readback ? (
-        <div className="-mt-0.5 mb-1" data-app-action-sidebar-thread-hover-card-readback="">
-          <ReadbackText text={readback} mode="scroll" />
-        </div>
-      ) : null}
-      {wait || usageLimitWait ? (
-        <div data-app-action-sidebar-thread-hover-card-wait="">
-          <CodexSidebarThreadHoverCardMetadataRow
-            icon={<WaitsForIcon className="icon-xs" />}
-            label={
-              wait
-                ? chatWaitWakesBy(chatWaitPhrase(wait), wait)
-                : usageLimitWaitPhrase(usageLimitWait!.until)
-            }
-          />
-        </div>
-      ) : null}
+      {runtime ? (
+        <CodexSidebarRuntimeThreadHoverCardProgress
+          target={runtime}
+          indicator={indicator}
+          activityStore={activityStore}
+          readback={readback}
+          waitLabel={waitLabel}
+        />
+      ) : (
+        <CodexSidebarThreadHoverCardProgress
+          steps={null}
+          readback={readback}
+          waitLabel={waitLabel}
+        />
+      )}
       {draftExcerpt ? (
         <div data-app-action-sidebar-thread-hover-card-draft="">
           <CodexSidebarThreadHoverCardMetadataRow
@@ -2585,6 +2659,8 @@ function ReplyPreviewCodexSidebarThreadRow(
 
 function CodexSidebarThreadRowView({
   live,
+  runtime,
+  activityStore,
   active,
   grouped = false,
   contextMenuOpen = false,
@@ -3146,6 +3222,9 @@ function CodexSidebarThreadRowView({
         hoverCardContent={
           <CodexSidebarThreadHoverCard
             item={item}
+            runtime={runtime}
+            indicator={live.indicator}
+            activityStore={activityStore}
             waiting={needsAttention}
             readback={live.readback}
             wait={live.waiting && !live.usageLimitWait ? item.wait : null}

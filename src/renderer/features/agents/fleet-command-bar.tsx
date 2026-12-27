@@ -1,14 +1,19 @@
 import { useIntl } from "@/lib/i18n";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState, type CSSProperties, type RefObject } from "react";
-import type { AgentThreadNow } from "@nodex/agent-runtime/contracts";
 import { WorkflowRunIcon } from "@/components/shared/icons";
 import { AgentInstanceIcon } from "@/components/shared/icons/provider-icons";
 import { ShortcutKeycaps } from "@/components/ui/shortcut-keycaps";
 import { NodexTooltip } from "@/components/ui/tooltip";
 import { conversationIdentityQueryOptions } from "@/lib/conversation-identity";
 import { formatCompactRelativeTime } from "@/lib/compact-relative-time";
-import { formatThreadDoing, threadSaidText, useThreadNow } from "@/lib/use-thread-now";
+import {
+  formatThreadDoing,
+  threadPlanProgress,
+  threadSaidText,
+  useThreadNow,
+  type ThreadPlanProgress,
+} from "@/lib/use-thread-now";
 import { cn } from "@/lib/utils";
 import type { AgentsMapChat } from "../../../shared/agents-map";
 import { agentIdentityText } from "../local-conversation/agent-identity-presentation";
@@ -144,14 +149,15 @@ export function FleetCommandBar({
   let openLabel;
   const doingLine = (liveSubagents: number): FleetNowLine | null => {
     if (!now?.doing) return null;
+    const plan = threadPlanProgress(now);
     const startedAt =
       now.doing.kind === "action" && now.doing.startedAt !== null
         ? Date.parse(now.doing.startedAt)
         : Number.NaN;
     return {
-      text: formatThreadDoing(now.doing, { step: now.plan?.step ?? null, liveSubagents }, intl),
+      text: formatThreadDoing(now.doing, { step: plan?.step ?? null, liveSubagents }, intl),
       tone: "plain",
-      plan: now.plan,
+      plan,
       elapsed: Number.isFinite(startedAt)
         ? formatSubagentElapsedTime(Math.max(0, nowMs - startedAt), intl)
         : null,
@@ -376,7 +382,7 @@ export function FleetCommandBar({
 interface FleetNowLine {
   readonly text: string;
   readonly tone: "plain" | "failed";
-  readonly plan: AgentThreadNow["plan"];
+  readonly plan: ThreadPlanProgress | null;
   /** How long the action under way has run. */
   readonly elapsed: string | null;
 }
@@ -393,7 +399,7 @@ function FleetPlanMeter({
   plan,
   accent,
 }: {
-  readonly plan: NonNullable<AgentThreadNow["plan"]>;
+  readonly plan: ThreadPlanProgress;
   readonly accent: string;
 }) {
   const intl = useIntl();

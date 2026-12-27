@@ -169,3 +169,14 @@ export function windowTurnSteps(
   // A line that hides one step takes the height that step would.
   return { start: start === 1 ? 0 : start, end: total - end === 1 ? total : end };
 }
+
+const GLANCE_STEPS = 3;
+
+/** The steps a small card has room for: the one to keep in sight, between its neighbours. */
+export function glanceTurnSteps(
+  total: number,
+  focusIndex: number | null,
+): { readonly start: number; readonly end: number } {
+  const start = Math.max(0, Math.min((focusIndex ?? total) - 1, total - GLANCE_STEPS));
+  return { start, end: Math.min(total, start + GLANCE_STEPS) };
+}

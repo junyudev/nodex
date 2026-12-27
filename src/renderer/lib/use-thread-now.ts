@@ -7,11 +7,15 @@ import { queryKeys } from "./query-keys";
 import { invokeRendererQuery } from "./renderer-command";
 
 /**
- * Where the selected thread's own work stands now. Pass null while the view is hidden or shows
- * nothing of it; `follow` keeps it current while the thread's work goes on. Work that ends is
- * read once more, so its final words arrive, and the earlier answer shows until they do.
+ * Where the selected thread's own work stands now, or undefined until it is first read. Pass null
+ * while the view is hidden or shows nothing of it; `follow` keeps it current while the thread's
+ * work goes on. Work that ends is read once more, so its final words arrive, and the earlier
+ * answer shows until they do.
  */
-export function useThreadNow(threadId: string | null, follow: boolean): AgentThreadNow | null {
+export function useThreadNow(
+  threadId: string | null,
+  follow: boolean,
+): AgentThreadNow | null | undefined {
   const query = useQuery({
     queryKey: queryKeys.agentRuntime.threadNow(threadId, follow),
     placeholderData: keepPreviousData,
@@ -19,14 +23,40 @@ export function useThreadNow(threadId: string | null, follow: boolean): AgentThr
       threadId === null
         ? skipToken
         : () => invokeRendererQuery("agent-runtime:thread:now", { threadId }),
+    // An answer is about its moment; one from an earlier look stands in only until the next.
+    staleTime: 0,
     refetchInterval: follow ? 2_000 : false,
     retry: false,
   });
-  return query.isSuccess ? query.data : null;
+  if (threadId === null) return null;
+  return query.isPending ? undefined : (query.data ?? null);
+}
+
+/** How far a thread has come through the steps it lists. */
+export interface ThreadPlanProgress {
+  readonly done: number;
+  readonly total: number;
+  /** The step the Agent itself is on; the tasks it delegated speak for themselves. */
+  readonly step: string | null;
+}
+
+/** The thread's progress while it works and steps remain, or null. */
+export function threadPlanProgress(
+  now: AgentThreadNow | null | undefined,
+): ThreadPlanProgress | null {
+  if (!now?.steps || now.doing === null) return null;
+  const done = now.steps.filter((step) => step.status === "completed").length;
+  if (done === now.steps.length) return null;
+  return {
+    done,
+    total: now.steps.length,
+    step:
+      now.steps.find((step) => step.status === "running" && step.task === undefined)?.text ?? null,
+  };
 }
 
 /** A thread's latest words as plain text for a line or two. */
-export const threadSaidText = (now: AgentThreadNow | null): string | null =>
+export const threadSaidText = (now: AgentThreadNow | null | undefined): string | null =>
   now?.said ? projectCodexMarkdownLabel(now.said.text) : null;
 
 /**

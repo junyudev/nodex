@@ -287,7 +287,7 @@ const isActionKind = (kind: AgentTurnItem["type"]): kind is keyof typeof ACTIONS
 
 /**
  * Where one thread's own work stands, from its latest Run that has begun: the Run's latest words,
- * the action under way or the Thought between actions, the to-do list it keeps and why it failed.
+ * the action under way or the Thought between actions, the steps it lists and why it failed.
  * A handful of indexed point reads; only bounded windows of text are ever decoded.
  */
 export const readThreadNow = Effect.fn("Runtime.readThreadNow")(function* (threadId: ThreadId) {
@@ -394,20 +394,14 @@ export const readThreadNow = Effect.fn("Runtime.readThreadNow")(function* (threa
           ? messageHead(yield* itemText(message, "start", SAID_WINDOW))
           : null;
         const ended = terminal(run.status);
-        const [plan] = ended
-          ? []
-          : yield* sql<{ steps: string | null }>`
+        const [list] = yield* sql<{ steps: string | null }>`
           SELECT json_extract(payload_json, '$.steps') AS steps
           FROM orchestration_v2_projection_plans
-          WHERE run_id = ${run.runId} AND thread_id = ${threadId}
-            AND kind = 'todo_list' AND status = 'active'
+          WHERE run_id = ${run.runId} AND thread_id = ${threadId} AND kind = 'todo_list'
           ORDER BY rowid DESC LIMIT 1`;
-        const steps = plan?.steps
-          ? (JSON.parse(plan.steps) as ReadonlyArray<
-              Pick<OrchestrationV2PlanStep, "text" | "status" | "task">
-            >)
+        const steps = list?.steps
+          ? (JSON.parse(list.steps) as ReadonlyArray<OrchestrationV2PlanStep>)
           : [];
-        const done = steps.filter((step) => step.status === "completed").length;
         const [failed] =
           run.status === "failed"
             ? yield* sql<{ message: string | null }>`
@@ -423,18 +417,16 @@ export const readThreadNow = Effect.fn("Runtime.readThreadNow")(function* (threa
             : run.status === "waiting"
               ? { kind: "waiting" }
               : yield* doingNow(run.runId),
-          plan:
-            done < steps.length
-              ? {
-                  done,
-                  total: steps.length,
-                  // The step the Agent itself is on; the tasks it delegated speak for themselves.
-                  step: subjectLine(
-                    steps.find((step) => step.status === "running" && step.task === undefined)
-                      ?.text,
-                  ),
-                }
-              : null,
+          runStatus: run.status,
+          steps:
+            steps.length === 0
+              ? null
+              : steps.map(({ text, status, task, finishedByReply }) => ({
+                  text: subjectLine(text) ?? text,
+                  status,
+                  ...(task ? { task } : {}),
+                  ...(finishedByReply ? { finishedByReply } : {}),
+                })),
           failure: subjectLine(failed?.message),
         } satisfies AgentThreadNow;
       }),

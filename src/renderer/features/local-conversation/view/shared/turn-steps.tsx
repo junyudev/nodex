@@ -12,10 +12,11 @@ import {
 } from "@/components/shared/icons";
 import { defineMessages, useIntl, type IntlShape } from "@/lib/i18n";
 import { useResolvedReducedMotion } from "@/lib/use-reduced-motion";
-import { formatThreadDoing, useThreadNow } from "@/lib/use-thread-now";
+import { formatThreadDoing, threadPlanProgress, useThreadNow } from "@/lib/use-thread-now";
 import { cn } from "@/lib/utils";
 import type { CodexConversationChildMembership } from "../../../../../shared/types";
 import {
+  glanceTurnSteps,
   windowTurnSteps,
   type TurnStepMark,
   type TurnStepsModel,
@@ -130,7 +131,7 @@ function StepAgentLine({
   const doing = failed
     ? intl.formatMessage(MARK_LABELS.failed)
     : follow
-      ? (now?.plan?.step ??
+      ? (threadPlanProgress(now)?.step ??
         (now?.doing ? formatThreadDoing(now.doing, { step: null, liveSubagents: 0 }, intl) : null))
       : null;
   const line = [name, doing].filter(Boolean).join(" · ");
@@ -300,6 +301,87 @@ export function TurnStepsCard({
   );
 }
 
+/** Which step of how many. */
+function StepPosition({ index, total }: { index: number; total: number }) {
+  const intl = useIntl();
+  return (
+    <span
+      data-turn-steps-position="true"
+      className="shrink-0 whitespace-nowrap text-token-text-secondary tabular-nums"
+    >
+      {intl.formatMessage(
+        { id: "conversation.turnSteps.position", defaultMessage: "{number} / {total}" },
+        { number: intl.formatNumber(index + 1), total: intl.formatNumber(total) },
+      )}
+    </span>
+  );
+}
+
+/**
+ * The steps on a small card beside other facts about the chat: the one the work is on and its
+ * neighbours, a line each, so the card keeps its height while the work moves along. The marks share
+ * a column with the facts' 16px icons.
+ */
+export function TurnStepsGlance({
+  model,
+  hold = null,
+}: {
+  model: TurnStepsModel;
+  hold?: TurnStepsHold | null;
+}) {
+  const intl = useIntl();
+  const total = model.steps.length;
+  const { start, end } = glanceTurnSteps(total, model.focusIndex);
+  return (
+    <ol
+      aria-label={intl.formatMessage({
+        id: "conversation.turnSteps.label",
+        defaultMessage: "Steps",
+      })}
+      className="m-0 flex list-none flex-col gap-0.5 p-0 text-sm leading-5"
+    >
+      {model.steps.slice(start, end).map((step, offset) => {
+        const index = start + offset;
+        const { mark } = step;
+        return (
+          <li
+            key={index}
+            aria-current={index === model.currentIndex ? "step" : undefined}
+            data-step-mark={mark}
+            className="flex min-w-0 items-start gap-1.5"
+          >
+            <span className="flex h-5 w-4 shrink-0 items-center justify-center">
+              <StepMark mark={mark} forPerson={hold?.forPerson} taskThreadId={step.taskThreadId} />
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="flex min-w-0 gap-3">
+                <span
+                  className={cn(
+                    "min-w-0 flex-1 truncate",
+                    mark === "running" || mark === "waiting" || mark === "delegated"
+                      ? "text-token-foreground"
+                      : "text-token-text-secondary",
+                  )}
+                >
+                  {step.text}
+                </span>
+                {index === model.focusIndex && end - start < total ? (
+                  <StepPosition index={index} total={total} />
+                ) : null}
+              </div>
+              {mark === "waiting" && hold !== null ? (
+                <div className="truncate text-xs leading-4 text-token-text-tertiary">
+                  {hold.label}
+                </div>
+              ) : null}
+            </div>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
 /**
  * Where the work stands, for where the card is out of sight: its own step, or whom it awaits.
  * It takes the place of the footer's catch-up arrow, so it carries that arrow and its name.
@@ -335,20 +417,7 @@ export function TurnStepsPillContent({
     >
       <StepMark mark={step?.mark ?? "waiting"} forPerson={hold?.forPerson} />
       <span className="max-w-80 min-w-0 truncate text-token-foreground">{text}</span>
-      {index === null ? null : (
-        <span
-          data-turn-steps-position="true"
-          className="shrink-0 whitespace-nowrap text-token-text-secondary tabular-nums"
-        >
-          {intl.formatMessage(
-            { id: "conversation.turnSteps.position", defaultMessage: "{number} / {total}" },
-            {
-              number: intl.formatNumber(index + 1),
-              total: intl.formatNumber(model.steps.length),
-            },
-          )}
-        </span>
-      )}
+      {index === null ? null : <StepPosition index={index} total={model.steps.length} />}
       <span
         role="img"
         aria-label={intl.formatMessage({

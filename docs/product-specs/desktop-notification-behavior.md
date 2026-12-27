@@ -501,8 +501,8 @@ whose card then tells how the Run ended, when the chat is archived or deleted, a
 is turned off. A Run that ends while the window is focused leaves its card to finish its time,
 its status glyph showing how the chat stands.
 
-A working chat's sidebar hover card shows its active Run's Readback whether or not a card was
-shown; see [Workbench Shell](workbench-shell.md).
+While a working chat lists no steps, its sidebar hover card shows its active Run's Readback,
+whether or not a card was shown; see [Workbench Shell](workbench-shell.md).
 
 ## App badge
 

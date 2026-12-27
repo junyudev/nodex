@@ -5,7 +5,13 @@ import type {
 } from "../../../../shared/codex-conversation-state/codex-conversation-state";
 import { projectCodexItemViewToTranscriptEntry } from "../../../../shared/codex-transcript-entry-projection";
 import { projectCodexCanonicalTurnItemViews } from "../../../../shared/codex-canonical-item-projector";
-import { buildTurnSteps, readTurnSteps, windowTurnSteps, type TurnStepsInput } from "./turn-steps";
+import {
+  buildTurnSteps,
+  glanceTurnSteps,
+  readTurnSteps,
+  windowTurnSteps,
+  type TurnStepsInput,
+} from "./turn-steps";
 
 const steps = (...statuses: CodexCanonicalStep["status"][]): CodexCanonicalStep[] =>
   statuses.map((status, index) => ({ step: `Step ${index + 1}`, status }));
@@ -205,5 +211,13 @@ describe("turn steps", () => {
     expect(windowTurnSteps(20, null)).toEqual({ start: 8, end: 20 });
     expect(windowTurnSteps(13, 0)).toEqual({ start: 0, end: 13 });
     expect(windowTurnSteps(13, 12)).toEqual({ start: 0, end: 13 });
+  });
+
+  test("show at a glance the step to keep in sight between its neighbours", () => {
+    expect(glanceTurnSteps(2, 1)).toEqual({ start: 0, end: 2 });
+    expect(glanceTurnSteps(9, 0)).toEqual({ start: 0, end: 3 });
+    expect(glanceTurnSteps(9, 3)).toEqual({ start: 2, end: 5 });
+    expect(glanceTurnSteps(9, 8)).toEqual({ start: 6, end: 9 });
+    expect(glanceTurnSteps(9, null)).toEqual({ start: 6, end: 9 });
   });
 });

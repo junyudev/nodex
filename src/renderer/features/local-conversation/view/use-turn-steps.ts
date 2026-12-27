@@ -1,12 +1,18 @@
 import { useEffect, useMemo, useState } from "react";
-import { useIntl } from "@/lib/i18n";
+import { useIntl, type IntlShape } from "@/lib/i18n";
 import { chatWaitPhrase, waitingForPhrase } from "@/lib/chat-wait";
 import { useLingering, useTimeReached } from "@/lib/use-elapsed";
 import { useSessionWaits } from "@/lib/use-session-waits";
-import { formatThreadDoing } from "@/lib/use-thread-now";
+import type { AgentRuntimeActivityStore } from "@/lib/agent-runtime-session-activity";
+import type { SessionLiveIndicator } from "@/lib/session-execution";
+import { formatThreadDoing, useThreadNow } from "@/lib/use-thread-now";
 import type { CodexConversationTurn } from "../../../lib/types";
 import { AGENT_APPROVAL_WAITING, type AgentPendingApproval } from "../agent-approval";
 import { useOwnBackgroundWork } from "../agent-runtime-background-tasks";
+import {
+  agentRuntimeTurnStatus,
+  agentRuntimeTurnStep,
+} from "../agent-runtime-transcript-projection";
 import { useConversationRuntimeOverride } from "../conversation-runtime";
 import {
   answersNewRequest,
@@ -111,43 +117,108 @@ export function useTurnSteps({
   );
   if (!shown && model?.placement === "live") setShown(true);
   if (model === null || model.placement === "early") return null;
-  if (model.currentIndex === null || model.steps[model.currentIndex]?.mark !== "waiting")
-    return { model, hold: null };
-  if (wait !== undefined)
-    return { model, hold: { label: chatWaitPhrase(wait), forPerson: false, atComposer: false } };
-  // A reply that ended waits for nobody else: the person's answer would have kept it going.
-  if (turnStatus === "completed")
-    return {
-      model,
-      hold: {
-        label:
-          background !== null && agentsAtWork === 0
-            ? waitingForPhrase(background)
-            : formatThreadDoing(
-                { kind: "waiting" },
-                { step: null, liveSubagents: agentsAtWork },
-                intl,
-              ),
-        forPerson: false,
-        atComposer: false,
-      },
-    };
   return {
     model,
-    hold: pendingApproval
-      ? {
-          label: intl.formatMessage(AGENT_APPROVAL_WAITING),
-          forPerson: true,
-          atComposer: false,
-        }
-      : {
-          label: intl.formatMessage({
-            id: "conversation.turnSteps.waitingForAnswer",
-            defaultMessage: "Waiting for your answer",
-          }),
-          forPerson: true,
-          atComposer: true,
-        },
+    hold: describeTurnStepsHold(
+      model,
+      {
+        turnStatus,
+        wait: wait === undefined ? null : chatWaitPhrase(wait),
+        background,
+        agentsAtWork,
+        needsApproval: pendingApproval !== undefined,
+      },
+      intl,
+    ),
+  };
+}
+
+/** Why a Turn's current step is not moving, in the words beneath it; null while it moves. */
+function describeTurnStepsHold(
+  model: TurnStepsModel,
+  facts: {
+    readonly turnStatus: CodexConversationTurn["status"];
+    readonly wait: string | null;
+    readonly background: string | null;
+    readonly agentsAtWork: number;
+    readonly needsApproval: boolean;
+  },
+  intl: IntlShape,
+): TurnStepsHold | null {
+  if (model.currentIndex === null || model.steps[model.currentIndex]?.mark !== "waiting")
+    return null;
+  if (facts.wait !== null) return { label: facts.wait, forPerson: false, atComposer: false };
+  // A reply that ended waits for nobody else: the person's answer would have kept it going.
+  if (facts.turnStatus === "completed")
+    return {
+      label:
+        facts.background !== null && facts.agentsAtWork === 0
+          ? waitingForPhrase(facts.background)
+          : formatThreadDoing(
+              { kind: "waiting" },
+              { step: null, liveSubagents: facts.agentsAtWork },
+              intl,
+            ),
+      forPerson: false,
+      atComposer: false,
+    };
+  return facts.needsApproval
+    ? { label: intl.formatMessage(AGENT_APPROVAL_WAITING), forPerson: true, atComposer: false }
+    : {
+        label: intl.formatMessage({
+          id: "conversation.turnSteps.waitingForAnswer",
+          defaultMessage: "Waiting for your answer",
+        }),
+        forPerson: true,
+        atComposer: true,
+      };
+}
+
+/**
+ * The steps a chat is on, by the same rules, for a card that speaks of the chat from elsewhere.
+ * Undefined until they are read, and null when the chat has none to show, as once its work is done.
+ */
+export function useChatSteps({
+  sessionId,
+  threadId,
+  status,
+  wait,
+  activityStore,
+}: {
+  readonly sessionId: string;
+  /** The chat's own thread, not a side chat's or a subagent's. */
+  readonly threadId: string;
+  readonly status: SessionLiveIndicator | null;
+  /** What the chat waits for while nothing runs, in words. */
+  readonly wait: string | null;
+  readonly activityStore?: AgentRuntimeActivityStore;
+}): { readonly model: TurnStepsModel; readonly hold: TurnStepsHold | null } | null | undefined {
+  const intl = useIntl();
+  const now = useThreadNow(threadId, status !== null);
+  const background = useOwnBackgroundWork(sessionId, threadId, activityStore);
+  if (now === undefined) return undefined;
+  if (!now?.steps) return null;
+  const turnStatus = agentRuntimeTurnStatus(now.runStatus);
+  const model = buildTurnSteps({
+    list: { goal: null, steps: now.steps.map(agentRuntimeTurnStep) },
+    turnStatus,
+    isLatestTurn: true,
+    awaitsPerson: status === "waiting" || status === "approval",
+    awaitsOutside: wait !== null,
+    // Work goes on without a Run and without a command of its own: an Agent it started does it.
+    agentsAtWork: status === "background" && background === null ? 1 : 0,
+    backgroundAtWork: background !== null,
+    // Someone looking at the chat wants its steps however new they are.
+    brief: false,
+  });
+  if (model.placement !== "live") return null;
+  return {
+    model,
+    hold: describeTurnStepsHold(
+      model,
+      { turnStatus, wait, background, agentsAtWork: 0, needsApproval: status === "approval" },
+      intl,
+    ),
   };
 }
 

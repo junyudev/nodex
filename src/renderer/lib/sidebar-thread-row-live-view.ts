@@ -25,6 +25,8 @@ export interface SidebarThreadRowRuntimeFacts {
 export interface SidebarThreadRowLiveView {
   /** The row item with its execution owner's location applied. */
   readonly item: CodexSidebarThreadItem;
+  /** What the chat's own Runtime work does; null at rest and for a native thread. */
+  readonly indicator: SessionLiveIndicator | null;
   readonly running: boolean;
   /** No foreground Run, but delegated or background work is live or will resume the chat. */
   readonly background: boolean;
@@ -82,6 +84,7 @@ export function projectSidebarThreadRowLiveView(
   if (!runtime)
     return withStatus({
       item,
+      indicator: null,
       running: item.statusType === "active",
       background: false,
       sideChatWorking: false,
@@ -106,6 +109,7 @@ export function projectSidebarThreadRowLiveView(
   const usageLimitWait = runtime.indicator === "running" ? (runtime.usageLimitWait ?? null) : null;
   return withStatus({
     item: located,
+    indicator: runtime.indicator,
     readback: runtime.readback,
     approvalPrompt: runtime.approvalPrompt,
     usageLimitWait,

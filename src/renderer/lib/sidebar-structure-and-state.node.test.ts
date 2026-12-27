@@ -870,6 +870,7 @@ describe("sidebar thread row live view", () => {
     test("keeps native rows on their Core thread status", () => {
       expect(projectSidebarThreadRowLiveView({ ...item, statusType: "active" }, null)).toEqual({
         item: { ...item, statusType: "active" },
+        indicator: null,
         running: true,
         waiting: false,
         usageLimitWait: null,

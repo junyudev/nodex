@@ -358,6 +358,7 @@ MCP and dynamic app-server tool calls are specialized `toolCall` rows with canon
 - Once the work ends, the card folds into the Turn's `Worked for …` row, which counts the steps: `Worked for 4m 12s · 6 steps`, or `4 of 6 steps` when some were left. Unfolding the row shows them above the work. Steps always give a settled Turn that row, even when it has no other work to fold, so past work never keeps a card open.
 - One list shows on one Turn. When a later Turn goes on with the steps, after a wake or because the person asked for more, that Turn shows them and the earlier one keeps only its `Worked for …` row, without a card or a count. Copied conversation details still list the steps each Turn had.
 - A list of more than 12 steps shows the 12 around the step under way; `3 earlier steps` and `5 more steps` show the rest.
+- The chat's [sidebar hover card](workbench-shell.md) shows three of the steps by the same rules, the one under way between its neighbours, so a person can see where a chat stands without opening it. It shows them from the start of the work, without the 30 seconds.
 - The marks turn and fade only when motion is allowed. Each mark has a name for assistive technology, and the step under way is the list's current step.
 - Copied conversation details list the steps as Markdown.
 

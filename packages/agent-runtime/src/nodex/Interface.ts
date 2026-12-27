@@ -19,6 +19,7 @@ import type {
   OrchestrationV2Command,
   OrchestrationV2Notification,
   OrchestrationV2NotificationSource,
+  OrchestrationV2PlanStep,
   OrchestrationV2StoredEvent,
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2ThreadShellSnapshot,
@@ -159,7 +160,7 @@ export type AgentThreadDoing =
 
 /**
  * Where one thread's own work stands now, for a person glancing at it from above: its latest
- * words, what it is doing this moment and how far the plan it keeps has come, all from its
+ * words, what it is doing this moment and the steps it works through, all from its
  * latest Run that has begun. Every text is a bounded excerpt, never a body: no command output,
  * tool arguments, diffs or thinking prose cross this boundary.
  */
@@ -171,12 +172,15 @@ export interface AgentThreadNow {
   readonly said: { readonly itemId: string; readonly text: string } | null;
   /** Null once the Run has ended. */
   readonly doing: AgentThreadDoing | null;
-  /** The to-do list the Run keeps while steps remain: steps done, all steps and the current one. */
-  readonly plan: {
-    readonly done: number;
-    readonly total: number;
-    readonly step: string | null;
-  } | null;
+  /** What the latest Run came to, or where it is. */
+  readonly runStatus: OrchestrationV2Run["status"];
+  /**
+   * The steps the Run lists in order, as it keeps them or as it left them when it ended, each on
+   * one line of at most 140 characters. Null when it lists none.
+   */
+  readonly steps: ReadonlyArray<
+    AgentWire<Pick<OrchestrationV2PlanStep, "text" | "status" | "task" | "finishedByReply">>
+  > | null;
   /** Why the Run failed, in the provider's words, at most 140 characters. */
   readonly failure: string | null;
 }

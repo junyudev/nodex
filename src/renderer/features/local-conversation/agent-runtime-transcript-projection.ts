@@ -12,13 +12,16 @@ import {
   readRuntimeThreadTextSelections,
   threadTextSelectionAdditionalContext,
 } from "../../../shared/thread-text-selection";
-import type { AgentSnapshot, AgentTurnItem } from "@nodex/agent-runtime/contracts";
+import type { AgentSnapshot, AgentThreadNow, AgentTurnItem } from "@nodex/agent-runtime/contracts";
 import type {
   AgentMessageModeration,
   CommandAction,
   UserInput,
 } from "@nodex/codex-app-server-protocol/v2";
-import type { CodexCanonicalHookRun } from "../../../shared/codex-conversation-state/codex-conversation-state";
+import type {
+  CodexCanonicalHookRun,
+  CodexCanonicalStep,
+} from "../../../shared/codex-conversation-state/codex-conversation-state";
 import type { CodexQuestionResponder } from "../../../shared/codex-question-response";
 import type {
   CodexCanonicalItem,
@@ -90,6 +93,16 @@ export function agentRuntimeTurnStatus(
   if (status === undefined || status === "completed") return "completed";
   return "inProgress";
 }
+
+/** A Runtime step as a Turn lists it. */
+export const agentRuntimeTurnStep = (
+  step: NonNullable<AgentThreadNow["steps"]>[number],
+): CodexCanonicalStep => ({
+  step: step.text,
+  status: step.status === "running" ? "inProgress" : step.status,
+  ...(step.task ? { taskThreadId: step.task.threadId } : {}),
+  ...(step.finishedByReply ? { finishedByReply: true } : {}),
+});
 
 /** Explicit export uses the same item projection without installing another transcript owner. */
 export function projectAgentRuntimeExportTurns(
@@ -1027,12 +1040,7 @@ export function projectAgentRuntimeItem(
         ...(item.goal ? { goal: item.goal } : {}),
         explanation: item.explanation ?? null,
         ...(item.continuesRunId ? { continuesTurnId: item.continuesRunId } : {}),
-        plan: item.steps.map((step) => ({
-          step: step.text,
-          status: step.status === "running" ? "inProgress" : step.status,
-          ...(step.task ? { taskThreadId: step.task.threadId } : {}),
-          ...(step.finishedByReply ? { finishedByReply: true } : {}),
-        })),
+        plan: item.steps.map(agentRuntimeTurnStep),
       };
     case "error":
       return {
