@@ -161,7 +161,7 @@ mod tests {
                     [],
                 )?;
                 connection.execute(
-                    "INSERT INTO member_session_unread SELECT member_id,'session:000' FROM local_profile_members WHERE library_id='library-1'",
+                    "INSERT INTO member_session_unread(member_id,session_id) SELECT member_id,'session:000' FROM local_profile_members WHERE library_id='library-1'",
                     [],
                 )?;
                 connection.execute(
@@ -170,7 +170,7 @@ mod tests {
                     [],
                 )?;
                 connection.execute(
-                    "INSERT INTO member_session_unread SELECT member_id,'session:001' FROM local_profile_members WHERE library_id='library-1'",
+                    "INSERT INTO member_session_unread(member_id,session_id) SELECT member_id,'session:001' FROM local_profile_members WHERE library_id='library-1'",
                     [],
                 )?;
                 connection.execute(
@@ -276,7 +276,7 @@ mod tests {
                     "UPDATE codex_threads SET status_type = 'active', status_active_flags_json = '[]';
                      UPDATE codex_threads SET status_active_flags_json = '[\"waitingOnUserInput\"]'
                        WHERE thread_id = 'thread:waiting';
-                     INSERT INTO member_session_unread
+                     INSERT INTO member_session_unread (member_id, session_id)
                        SELECT member_id, session.id FROM local_profile_members, project_sessions session
                        WHERE session.id IN ('session:waiting', 'session:unread');
                      INSERT INTO member_session_settled (member_id, session_id, settled_at)

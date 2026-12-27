@@ -270,27 +270,31 @@ mod tests {
         }
     }
 
+    fn read(workspace: &TestWorkspace, read: ProjectWorkspaceRead) -> ProjectWorkspaceReadValue {
+        // The human-facing read must not inherit the execution binding's Host-only gate.
+        let mut caller = context();
+        caller.adapter = AdapterKind::LoopbackHttp;
+        caller.project_id = None;
+        workspace
+            .module
+            .read(
+                &caller,
+                ModuleReadRequest {
+                    contract_version: PROJECT_WORKSPACE_CONTRACT_VERSION,
+                    read,
+                },
+            )
+            .unwrap()
+            .value
+    }
+
     fn list(
         workspace: &TestWorkspace,
         source: &str,
         after: Option<String>,
         first: u32,
     ) -> CollectionWindow<ProjectWorkspaceSessionSideChatSummary> {
-        // The human-facing read must not inherit the execution binding's Host-only gate.
-        let mut caller = context();
-        caller.adapter = AdapterKind::LoopbackHttp;
-        caller.project_id = None;
-        let value = workspace
-            .module
-            .read(
-                &caller,
-                ModuleReadRequest {
-                    contract_version: PROJECT_WORKSPACE_CONTRACT_VERSION,
-                    read: list_request(source, after, first),
-                },
-            )
-            .unwrap()
-            .value;
+        let value = read(workspace, list_request(source, after, first));
         let ProjectWorkspaceReadValue::SessionSideChats { side_chats } = value else {
             panic!("side chats")
         };
@@ -480,19 +484,20 @@ mod tests {
     fn a_side_chat_reply_seen_in_neither_chat_leads_back_through_its_source() {
         let workspace = seeded_workspace();
         tree(&workspace);
-        let reply = |id: &str, seen: bool, source_seen: bool| {
+        let attention = |id: &str, seen: bool, source_seen: bool, from_side_chat: bool| {
             workspace
                 .module
                 .apply(
                     &context(),
                     request(
-                        &format!("reply:{id}:{seen}:{source_seen}"),
+                        &format!("attention:{id}:{seen}:{source_seen}:{from_side_chat}"),
                         ProjectWorkspaceIntent::MutateSession {
                             session_id: id.into(),
                             intent: ProjectSessionIntent::RecordAttention {
                                 seen,
                                 asked_at: None,
                                 source_seen,
+                                from_side_chat,
                             },
                         },
                     ),
@@ -502,6 +507,8 @@ mod tests {
                 .value
                 .affected_session_ids
         };
+        let reply =
+            |id: &str, seen: bool, source_seen: bool| attention(id, seen, source_seen, false);
         let unread = |id: &str| {
             let id = id.to_owned();
             workspace
@@ -515,6 +522,25 @@ mod tests {
                     )?)
                 })
                 .unwrap()
+        };
+        // Every read of a chat agrees on whether its mark only leads to a side chat.
+        let marks = |id: &str| {
+            let session = ProjectWorkspaceRead::Session {
+                session_id: id.into(),
+            };
+            let ProjectWorkspaceReadValue::Session { session } = read(&workspace, session) else {
+                panic!("chat")
+            };
+            let rows = ProjectWorkspaceRead::TaskRows {
+                session_ids: vec![id.into()],
+            };
+            let ProjectWorkspaceReadValue::TaskRows { rows, .. } = read(&workspace, rows) else {
+                panic!("chat row")
+            };
+            let listed = &rows[0].task.session;
+            let marks = (session.unread, session.unread_from_side_chat);
+            assert_eq!((listed.unread, listed.unread_from_side_chat), marks);
+            marks
         };
         let listed_unread = |id: &str| {
             list(&workspace, "source", None, 50)
@@ -536,6 +562,15 @@ mod tests {
         affected.sort();
         assert_eq!(affected, ["sibling", "source"]);
         assert!(listed_unread("sibling") && unread("source"));
+        // The mark is only a lead until the source has news itself, which a later lead never hides.
+        assert_eq!(marks("source"), (true, true));
+        reply("source", false, false);
+        assert_eq!(marks("source"), (true, false));
+        reply("child", false, false);
+        assert_eq!(marks("source"), (true, false));
+        // A side chat that asks through its source marks it the same way.
+        attention("unrelated", false, false, true);
+        assert_eq!(marks("unrelated"), (true, true));
         // A nested side chat reports to its own source, and an archived source stays as it is.
         archive(&workspace, "child");
         assert_eq!(reply("grandchild", false, false), ["grandchild"]);

@@ -466,6 +466,8 @@ export const ChatSummarySchema = z.looseObject({
   attention: z.string().nullable(),
   progress: chatProgress,
   unread: z.boolean(),
+  /** The chat is unread only to lead to a side chat that replied or asked. */
+  unreadFromSideChat: z.boolean().default(false),
   pinned: z.boolean(),
   settledAt,
   archived: z.boolean(),

@@ -49,6 +49,9 @@ you, a Turn that is your move, and what each action does read exactly as they do
 - What a chat asked, and how its Run ended, is news until you have seen it: in Nodex, on your
   phone, or by dismissing its card, as the chat list's unread state tells. Once seen, its card
   stays away until the chat asks or ends again, even while its question still waits in the chat.
+- A card tells its chat's own conversation. A side chat's reply is told by the side chat's own
+  system notification, also while Mini rests, and brings no card for the chat it came from, whose
+  own last reply is old. What a side chat asks shows on that chat's card until it is answered.
 - A Page Turn is news the same way until you have seen it: by seeing its chat in Nodex, or by
   opening, answering or dismissing its card. Its card then stays away until the Turn moves on,
   while the Turn itself stays your move in the Inbox. A Turn without a chat is seen from its card.

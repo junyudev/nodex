@@ -67,6 +67,8 @@ export interface RootActivity {
   /** Temporary side chats surface user attention through their source Session. */
   readonly sideChatSourceThreadId?: string;
   readonly status: "running" | "waiting" | "background" | "queued";
+  /** What the root itself is doing while a side chat asks through it; absent when none does. */
+  readonly ownStatus?: RootActivity["status"] | "idle";
   /** Work can continue elsewhere in a tree that also has pending attention. */
   readonly hasWork: boolean;
   /**
@@ -191,6 +193,7 @@ export const readRootActivity = Effect.fn("ExecutionActivity.readRootActivity")(
         readonly root_thread_id: string;
         readonly active_runs: number;
         readonly pending_requests: number;
+        readonly side_chat_requests: number;
         readonly pending_request_ids_json: string;
         readonly latest_request_at: string | null;
         readonly has_approval: number;
@@ -261,27 +264,28 @@ export const readRootActivity = Effect.fn("ExecutionActivity.readRootActivity")(
             AND (facts.kind NOT IN (${sql.literal(ATTENTION_KIND_SQL_LIST)})
               OR (${sql.literal(OWN_ATTENTION_PREDICATE)})
               OR (${sql.literal(CHILD_ATTENTION_PREDICATE)}))
-        ), attention(root_thread_id, thread_id, kind, at, amount, request_id, progress_at) AS (
-          SELECT root_thread_id, thread_id, kind, at, amount, request_id, progress_at
+        ), attention(root_thread_id, thread_id, kind, at, amount, request_id, progress_at, from_side_chat) AS (
+          SELECT root_thread_id, thread_id, kind, at, amount, request_id, progress_at, 0
           FROM rooted WHERE kind IN (${sql.literal(ATTENTION_KIND_SQL_LIST)})
           UNION
           -- A side chat contributes its attention timestamp to the source.
           SELECT (${sql.literal(SIDE_CHAT_SOURCE_ROOT)}), attention.thread_id,
-            attention.kind, attention.at, attention.amount, attention.request_id, attention.at
+            attention.kind, attention.at, attention.amount, attention.request_id, attention.at, 1
           FROM attention CROSS JOIN orchestration_v2_projection_threads AS owner
             ON owner.thread_id = attention.root_thread_id
           WHERE json_extract(owner.payload_json, '$.sideChat.sourceThreadId') IS NOT NULL
         ), activity_facts AS MATERIALIZED (
           SELECT root_thread_id, thread_id, kind, progress_at, amount, NULL AS request_at,
-            quiet, acting_run, at FROM rooted
+            quiet, acting_run, at, 0 AS from_side_chat FROM rooted
           WHERE kind NOT IN (${sql.literal(ATTENTION_KIND_SQL_LIST)})
           UNION ALL
           SELECT root_thread_id, thread_id, kind, progress_at, amount, at AS request_at,
-            0, 0, at FROM attention
+            0, 0, at, from_side_chat FROM attention
         ), activity AS MATERIALIZED (
         SELECT root_thread_id,
           SUM(kind = 'run') AS active_runs,
           SUM(CASE WHEN kind IN (${sql.literal(ATTENTION_KIND_SQL_LIST)}) THEN amount ELSE 0 END) AS pending_requests,
+          SUM(CASE WHEN from_side_chat THEN amount ELSE 0 END) AS side_chat_requests,
           MAX(request_at) AS latest_request_at,
           MAX(kind = ${ATTENTION_KINDS.approval}) AS has_approval,
           MAX(kind IN (${ATTENTION_KINDS.input}, ${ATTENTION_KINDS.question})) AS has_input,
@@ -420,19 +424,24 @@ export const readRootActivity = Effect.fn("ExecutionActivity.readRootActivity")(
         if (head === undefined) continue;
         const run = head.active_run_id === null ? undefined : runOf.get(head.active_run_id);
         const backgroundTasks = yield* decodeBackgroundTasks(row.background_tasks_json);
+        const work =
+          row.active_runs > 0
+            ? "running"
+            : row.active_tasks > 0 || row.resumes > 0
+              ? "background"
+              : row.queue_position !== null
+                ? "queued"
+                : "idle";
         items.push({
           rootThreadId: row.root_thread_id,
           ...(head.side_chat_source_thread_id === null
             ? {}
             : { sideChatSourceThreadId: head.side_chat_source_thread_id }),
-          status:
-            row.pending_requests > 0
-              ? "waiting"
-              : row.active_runs > 0
-                ? "running"
-                : row.active_tasks > 0 || row.resumes > 0
-                  ? "background"
-                  : "queued",
+          // A root without work is only here because something asks.
+          status: row.pending_requests > 0 || work === "idle" ? "waiting" : work,
+          ...(row.side_chat_requests > 0
+            ? { ownStatus: row.pending_requests > row.side_chat_requests ? "waiting" : work }
+            : {}),
           hasWork: row.active_runs > 0 || row.active_tasks > 0 || row.resumes > 0,
           quietExpected: row.quiet_expected === 1,
           activeRunId: head.active_run_id,

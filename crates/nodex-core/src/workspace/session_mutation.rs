@@ -118,6 +118,7 @@ pub(super) fn mutate_session(
             seen,
             asked_at,
             source_seen,
+            from_side_chat,
         } => record_session_attention(
             connection,
             library_id,
@@ -130,6 +131,7 @@ pub(super) fn mutate_session(
             *seen,
             *asked_at,
             *source_seen,
+            *from_side_chat,
         ),
         ProjectSessionIntent::SetSnooze { .. }
         | ProjectSessionIntent::EndSnooze
@@ -681,6 +683,7 @@ fn record_session_attention(
     seen: bool,
     asked_at: Option<i64>,
     source_seen: bool,
+    from_side_chat: bool,
 ) -> Result<ProjectWorkspaceApplyOutcome, StoreError> {
     let now = sqlite_now(connection)?;
     if authority.archived {
@@ -713,6 +716,8 @@ fn record_session_attention(
     super::member_attention::reopen(connection, &member, session_id)?;
     if seen {
         super::member_attention::clear_woke(connection, &member, session_id)?;
+    } else if from_side_chat {
+        super::member_attention::set_unread_from_side_chat(connection, &member, session_id)?;
     } else {
         super::member_attention::set_unread(connection, &member, session_id, true)?;
     }
@@ -739,7 +744,7 @@ fn record_session_attention(
             now,
         );
     };
-    super::member_attention::set_unread(connection, &member, &source_id, true)?;
+    super::member_attention::set_unread_from_side_chat(connection, &member, &source_id)?;
     let mut scopes = vec![project_session_scope(authority.project_id.as_deref())];
     let source_scope = project_session_scope(source.project_id.as_deref());
     if !scopes.contains(&source_scope) {

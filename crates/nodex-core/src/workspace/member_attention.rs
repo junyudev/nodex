@@ -21,6 +21,14 @@ pub(super) fn unread_sql(session: &str, member: &str) -> String {
     )
 }
 
+/// Whether `member` keeps the chat `session` unread only to be led to one of its side chats, with
+/// nothing new in its own conversation. Arguments are SQL expressions.
+pub(super) fn unread_from_side_chat_sql(session: &str, member: &str) -> String {
+    format!(
+        "EXISTS(SELECT 1 FROM member_session_unread attention WHERE attention.session_id={session} AND attention.member_id={member} AND attention.from_side_chat=1)"
+    )
+}
+
 /// Whether `member` pinned the chat `session`. Arguments are SQL expressions.
 pub(super) fn pinned_sql(session: &str, member: &str) -> String {
     format!(
@@ -78,7 +86,8 @@ pub(super) fn attention_at_sql(session: &str) -> String {
     format!("max({session}.activity_at, {session}.returned_at)")
 }
 
-/// An unread chat asks for its Member again, so it reopens if they had settled it.
+/// An unread chat asks for its Member again, so it reopens if they had settled it. The mark is the
+/// chat's own, even when it already led to a side chat.
 pub(super) fn set_unread(
     c: &Connection,
     member: &str,
@@ -87,7 +96,8 @@ pub(super) fn set_unread(
 ) -> Result<(), StoreError> {
     if unread {
         c.execute(
-            "INSERT OR IGNORE INTO member_session_unread(member_id,session_id) VALUES(?1,?2)",
+            "INSERT INTO member_session_unread(member_id,session_id) VALUES(?1,?2) \
+             ON CONFLICT(member_id,session_id) DO UPDATE SET from_side_chat=0",
             params![member, session],
         )?;
         reopen(c, member, session)?;
@@ -98,6 +108,22 @@ pub(super) fn set_unread(
         params![member, session],
     )?;
     clear_woke(c, member, session)?;
+    Ok(())
+}
+
+/// Turns the chat `session` unread to lead `member` to a side chat that replied or asked. News of
+/// the chat's own that is already unread stays its own.
+pub(super) fn set_unread_from_side_chat(
+    c: &Connection,
+    member: &str,
+    session: &str,
+) -> Result<(), StoreError> {
+    c.execute(
+        "INSERT INTO member_session_unread(member_id,session_id,from_side_chat) VALUES(?1,?2,1) \
+         ON CONFLICT(member_id,session_id) DO NOTHING",
+        params![member, session],
+    )?;
+    reopen(c, member, session)?;
     Ok(())
 }
 

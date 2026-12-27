@@ -476,6 +476,7 @@ fn a_snooze_defers_the_current_ask_and_only_a_new_ask_wakes_it() {
                 seen: true,
                 asked_at,
                 source_seen: false,
+                from_side_chat: false,
             },
         )
     };
@@ -545,6 +546,7 @@ fn a_snooze_without_a_return_time_waits_for_the_member_or_a_new_ask() {
             seen: true,
             asked_at: Some(snoozed.set_at.unwrap() + 1),
             source_seen: false,
+            from_side_chat: false,
         },
     );
     assert!(held().is_none());

@@ -1,10 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
-import type {
-  AgentRuntimeSessionActivity,
-  AgentRuntimeSessionActivity as Activity,
-} from "../../shared/agent-runtime-api";
 import type { CodexThreadNotificationEvent } from "../../shared/codex-thread-notification";
 import type {
   DesktopNotificationHideSelector,
@@ -14,13 +10,13 @@ import type {
 import { makeCodexThreadNotificationHandler } from "../codex/codex-thread-notification-handler";
 import { CoreRuntimeError } from "../core-runtime/CoreRuntimeError";
 import type { AgentRuntimeProcessConnection } from "../platform/node/AgentRuntimeProcess";
-import type { AgentRuntimeActivityTransition } from "./AgentRuntimeSessionActivity";
+import type {
+  AgentRuntimeActivityTransition,
+  SessionActivity as Activity,
+} from "./AgentRuntimeSessionActivity";
 import { run, type AgentRuntimeNotificationSession } from "./AgentRuntimeSessionNotifications";
 
-const activity = (
-  status: Activity["status"],
-  overrides: Partial<AgentRuntimeSessionActivity> = {},
-): Activity => ({
+const activity = (status: Activity["status"], overrides: Partial<Activity> = {}): Activity => ({
   sessionId: "session:a",
   threadId: "thread:a",
   status,
@@ -83,6 +79,8 @@ const harness = (options: {
   const attention: string[] = [];
   const asks: (number | null)[] = [];
   const sourceSeen: boolean[] = [];
+  /** Chats that came back only for a side chat that asked through them. */
+  const leads: string[] = [];
   const events: CodexThreadNotificationEvent[] = [];
   const unreadAtCompletion: string[][] = [];
   const unreadAtQuestion: string[][] = [];
@@ -124,11 +122,12 @@ const harness = (options: {
               holdsWait,
               sideChatSource: sessionId === "session:a" ? (options.sideChatSource ?? null) : null,
             }),
-      recordAttention: (sessionId, seen, askedAt, inSource) =>
+      recordAttention: (sessionId, { seen, askedAt, sourceSeen: inSource, fromSideChat }) =>
         Effect.sync(() => {
           attention.push(sessionId);
           asks.push(askedAt);
           sourceSeen.push(inSource);
+          if (fromSideChat) leads.push(sessionId);
           if (!seen) unread.push(sessionId);
         }),
       readAutomationNotificationPolicy: (messageId) =>
@@ -156,6 +155,7 @@ const harness = (options: {
     attention,
     asks,
     sourceSeen,
+    leads,
     unreadAtCompletion,
     unreadAtQuestion,
     events,
@@ -564,7 +564,7 @@ it.effect.each(["question", "approval"] as const)(
       yield* h.deliver([
         transition(activity("running"), waiting, { runId: "run:1", status: "completed" }),
         {
-          ...transition(null, waiting),
+          ...transition(null, { ...waiting, ownStatus: "idle" }),
           sessionId: "session:source",
           rootThreadId: "thread:source",
         },
@@ -575,6 +575,8 @@ it.effect.each(["question", "approval"] as const)(
         ["thread:source"],
       );
       assert.deepEqual(h.unread, ["session:source"]);
+      // The source only leads to the side chat; its own conversation has nothing new.
+      assert.deepEqual(h.leads, ["session:source"]);
       assert.deepEqual(
         h.events.map((event) => [
           event.type,
@@ -586,6 +588,31 @@ it.effect.each(["question", "approval"] as const)(
         ],
       );
     }),
+);
+
+it.effect("a chat's own Run still ends while a side chat asks through it", () =>
+  Effect.gen(function* () {
+    const h = harness({});
+    const asking = activity("waiting", { activeFlags: ["waitingOnApproval"] });
+    yield* h.deliver([
+      transition(activity("running"), { ...asking, ownStatus: "running" }),
+      transition(
+        { ...asking, ownStatus: "running" },
+        { ...asking, activeRunId: null, ownStatus: "idle" },
+        { runId: "run:1", status: "completed" },
+      ),
+    ]);
+    assert.deepEqual(
+      h.shown.map(({ kind, body }) => [kind, body]),
+      [
+        ["question", h.shown[0]?.body],
+        ["turn-complete", "Done. The board is updated."],
+      ],
+    );
+    // The request only led to the side chat; the reply is the chat's own news.
+    assert.deepEqual(h.attention, ["session:a", "session:a"]);
+    assert.deepEqual(h.leads, ["session:a"]);
+  }),
 );
 
 it.effect("a failed Session binding read leaves later notifications deliverable", () =>

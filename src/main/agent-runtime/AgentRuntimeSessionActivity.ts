@@ -24,10 +24,15 @@ import type {
   AgentRuntimeProcessDelivery,
 } from "../platform/node/AgentRuntimeProcess";
 
-/** Request identities stay on the Host for its join with Core's answer entitlement. */
-export type SessionActivity = SidebarActivity & Pick<AgentRootActivity, "pendingRequestIds">;
+/**
+ * Request identities stay on the Host for its join with Core's answer entitlement, and what a chat
+ * does itself while a side chat asks through it for telling its person about each on its own.
+ */
+export type SessionActivity = SidebarActivity &
+  Pick<AgentRootActivity, "pendingRequestIds" | "ownStatus">;
 const sidebarActivity = ({
   pendingRequestIds: _pendingRequestIds,
+  ownStatus: _ownStatus,
   ...activity
 }: SessionActivity): SidebarActivity => activity;
 
@@ -129,6 +134,7 @@ const sameActivity = (left: SessionActivity | null, right: SessionActivity | nul
   (left !== null &&
     right !== null &&
     left.status === right.status &&
+    left.ownStatus === right.ownStatus &&
     left.sideChatSourceSessionId === right.sideChatSourceSessionId &&
     left.activeRunId === right.activeRunId &&
     left.readback?.runId === right.readback?.runId &&
@@ -175,6 +181,7 @@ const toSessionActivity = (
   ...(sideChatSourceSessionId === null ? {} : { sideChatSourceSessionId }),
   threadId: root.rootThreadId,
   status: root.status,
+  ...(root.ownStatus === undefined ? {} : { ownStatus: root.ownStatus }),
   activeRunId: root.activeRunId,
   ...(root.readback === undefined ? {} : { readback: root.readback }),
   pendingRequestCount: root.pendingRequestCount,

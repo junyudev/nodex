@@ -201,6 +201,18 @@ export interface SessionSnoozeWork {
   readonly wakeAt: string;
 }
 
+/** How a chat comes back to its person. */
+export interface ProjectSessionAttention {
+  /** They have the chat in view, so it stays read. */
+  readonly seen: boolean;
+  /** When a request or failure asked them, in Unix milliseconds; it also ends an earlier snooze. */
+  readonly askedAt: number | null;
+  /** For a side chat, they have its source chat in view. */
+  readonly sourceSeen: boolean;
+  /** Only a side chat asks, through this chat, whose own conversation has nothing new. */
+  readonly fromSideChat: boolean;
+}
+
 export interface ProjectWorkspaceCommandResult<Value> {
   readonly value: Value;
   readonly apply: ProjectWorkspaceApplyResult;
@@ -418,9 +430,7 @@ export interface ProjectWorkspaceService {
    */
   readonly recordProjectSessionAttention: (
     sessionId: string,
-    seen: boolean,
-    askedAt: number | null,
-    sourceSeen: boolean,
+    attention: ProjectSessionAttention,
   ) => ProjectWorkspaceEffect<void>;
   /** Settles every chat that asked nothing of the requesting Member since the given instant. */
   readonly settleIdleProjectSessions: (
@@ -1807,7 +1817,10 @@ export const make: Effect.Effect<ProjectWorkspaceService, never, CoreModules | S
 
     const recordProjectSessionAttention = Effect.fn(
       "ProjectWorkspace.recordProjectSessionAttention",
-    )(function* (sessionId: string, seen: boolean, askedAt: number | null, sourceSeen: boolean) {
+    )(function* (
+      sessionId: string,
+      { seen, askedAt, sourceSeen, fromSideChat }: ProjectSessionAttention,
+    ) {
       yield* apply("session.attention.record", {
         kind: "mutate_session",
         session_id: sessionId,
@@ -1815,6 +1828,7 @@ export const make: Effect.Effect<ProjectWorkspaceService, never, CoreModules | S
           kind: "record_attention",
           seen,
           source_seen: sourceSeen,
+          from_side_chat: fromSideChat,
           ...(askedAt === null ? {} : { asked_at: askedAt }),
         },
       });

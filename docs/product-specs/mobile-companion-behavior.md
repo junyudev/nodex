@@ -368,7 +368,8 @@ reviews and blocked reports still need their own decision. See [Settle](./inbox-
   ending, a chat Nodex could not wake when its wait ended, and a Page Turn becoming yours for a
   question, approval, review, block, failure or reply. Stalled and ready-to-start Turns stay quiet.
   Queued follow-ups, delegated work and waits that will wake the chat keep it active. Child and background work absent from the chat list stays
-  quiet, and a side chat's reply stays beside its source chat. A managed chat's notifications
+  quiet, and a side chat's reply stays beside its source chat, which the phone does not show as
+  unread for it. A managed chat's notifications
   come from its Page Turn. A newer notification for the same chat replaces the one waiting
   for you.
 - A notification reaches only the Member it concerns, by the same rule that decides who may answer:

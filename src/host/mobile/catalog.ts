@@ -124,6 +124,7 @@ export const projectChatRow = (
       entry.agent?.model ??
       (entry.binding?.kind === "native" ? "Codex" : null),
     unread: row.task.session.unread,
+    unreadFromSideChat: row.task.session.unread_from_side_chat,
     pinned: row.task.session.pinned,
     archived: entry.archived,
     settledAt: row.task.session.settled_at ?? null,

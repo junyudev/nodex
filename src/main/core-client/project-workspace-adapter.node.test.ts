@@ -100,6 +100,7 @@ test.each([reviewTurn, null])(
           managed: false,
           archived: false,
           unread: false,
+          unread_from_side_chat: false,
           snooze: null,
           page_turn: pageTurn,
           can_manage: true,

@@ -1,4 +1,4 @@
-import type { ChatShelf, ChatSummary } from "@nodex/mobile-protocol";
+import { chatHasNews, type ChatShelf, type ChatSummary } from "@nodex/mobile-protocol";
 import { useEffect, useMemo, useState } from "react";
 import { LegendList } from "@legendapp/list/react-native";
 import { RefreshControl, View } from "react-native";
@@ -33,6 +33,7 @@ const STATUS_WORDS: Partial<Record<ChatSummary["status"], string>> = {
 const ChatRow = ({ chat, now }: { readonly chat: ChatSummary; readonly now: number }) => {
   const navigation = useRootNavigation();
   const asking = chat.pendingRequestCount > 0;
+  const unread = chatHasNews(chat);
   const tone = asking ? "warning" : chatStatusTone(chat.status);
   const line = asking
     ? (chat.attention ?? "Waiting for you")
@@ -71,12 +72,12 @@ const ChatRow = ({ chat, now }: { readonly chat: ChatSummary; readonly now: numb
       }}
     >
       <View className="h-[23px] w-2 items-center justify-center">
-        {tone ? <StatusDot tone={tone} /> : chat.unread ? <StatusDot tone="accent" /> : null}
+        {tone ? <StatusDot tone={tone} /> : unread ? <StatusDot tone="accent" /> : null}
       </View>
       <View className="flex-1 gap-0.5">
         <View className="flex-row items-baseline gap-2">
           <Txt
-            className={cn("flex-1 leading-[22px]", chat.unread ? "font-semibold" : "font-medium")}
+            className={cn("flex-1 leading-[22px]", unread ? "font-semibold" : "font-medium")}
             numberOfLines={1}
           >
             {chat.title}

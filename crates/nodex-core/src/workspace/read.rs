@@ -45,6 +45,7 @@ struct SessionRow {
     archived: i64,
     archived_at: Option<String>,
     unread: i64,
+    unread_from_side_chat: bool,
     snooze: Option<nodex_core_contracts::workspace::SessionSnooze>,
     woke_at: Option<i64>,
     page_turn: Option<PageTurn>,
@@ -1257,7 +1258,8 @@ fn read_session(
                thread.thread_preview, session.created_at, session.updated_at, \
                execution.runtime_id, execution.runtime_thread_id, {}, \
                EXISTS(SELECT 1 FROM managed_chats managed WHERE managed.session_id = session.id), \
-               {}, {}, {}, {}, {}, {}, {}, {}, decision.kind AS decision_run_kind \
+               {}, {}, {}, {}, {}, {}, {}, {}, decision.kind AS decision_run_kind, \
+               {} AS unread_from_side_chat \
              FROM project_sessions session \
              LEFT JOIN nodex_decision_runs decision ON decision.session_id = session.id \
              LEFT JOIN project_session_threads link ON link.session_id = session.id \
@@ -1284,6 +1286,7 @@ fn read_session(
                 super::member_attention::woke_at_sql("session.id", "?3"),
                 super::page_turn::chat_turn_column("session.id", "?2", "?3"),
                 super::waits::session_wait_column("session.id"),
+                super::member_attention::unread_from_side_chat_sql("session.id", "?3"),
                 draft_filter,
             ),
             params![session_id, library_id,member],
@@ -1306,6 +1309,7 @@ fn session_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SessionRow> {
         archived: row.get(6)?,
         archived_at: row.get(7)?,
         unread: row.get(8)?,
+        unread_from_side_chat: row.get("unread_from_side_chat")?,
         snooze: super::member_attention::snooze_from_row(row, 16)?,
         woke_at: row.get(23)?,
         page_turn: super::page_turn::chat_turn_from_row(row)?,
@@ -1350,6 +1354,7 @@ fn session_summary(row: SessionRow) -> ProjectWorkspaceSessionSummary {
         archived: row.archived == 1,
         archived_at: row.archived_at,
         unread: row.unread == 1,
+        unread_from_side_chat: row.unread_from_side_chat,
         snooze: row.snooze,
         woke_at: row.woke_at,
         page_turn: row.page_turn,
@@ -1556,7 +1561,7 @@ mod tests {
                            ('session-projectless', NULL, 'Projectless', 1784431800000, 0, NULL, \
                             '2026-07-19T03:30:00.000Z', '2026-07-19T03:30:00.000Z'); \
                          INSERT INTO member_session_pins SELECT member_id, 'session-project', 0 FROM local_profile_members WHERE library_id='library-1'; \
-                         INSERT INTO member_session_unread SELECT member_id, 'session-project' FROM local_profile_members WHERE library_id='library-1'; \
+                         INSERT INTO member_session_unread(member_id,session_id) SELECT member_id, 'session-project' FROM local_profile_members WHERE library_id='library-1'; \
                          INSERT INTO codex_threads( \
                            thread_id, project_id, thread_name, thread_preview, \
                            managed_worktree_path, status_type, status_active_flags_json, archived, \

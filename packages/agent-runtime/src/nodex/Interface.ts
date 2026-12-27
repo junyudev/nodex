@@ -358,6 +358,11 @@ export interface AgentRootActivity {
    * Waiting takes precedence.
    */
   readonly status: "running" | "waiting" | "background" | "queued";
+  /**
+   * What the root itself is doing while a side chat asks through it, so its own work and requests
+   * stay apart from the side chat's; absent when no side chat asks.
+   */
+  readonly ownStatus?: AgentRootActivity["status"] | "idle";
   readonly hasWork: boolean;
   /**
    * A command or Monitor is running, or a reply is waiting out a usage limit, and no live Run owes

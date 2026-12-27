@@ -14,6 +14,7 @@ const chat = (sessionId: string, overrides: Partial<ChatSummary> = {}): ChatSumm
   pendingRequestCount: 0,
   attention: null,
   unread: false,
+  unreadFromSideChat: false,
   pinned: false,
   archived: false,
   settledAt: null,
