@@ -615,7 +615,18 @@ const complete = (
         event.payload.id === turn.runId &&
         event.payload.status === "waiting",
     );
-    yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+    const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+    yield* worker.drain();
+    const queued = projection.runs.filter((run) => run.status === "queued" && !run.queueHeld);
+    if (queued.length === 0) return;
+    // The end of a Run moves the queue on in a fiber of its own.
+    yield* waitEvent(
+      (event) =>
+        event.type === "run.updated" &&
+        event.payload.status !== "queued" &&
+        queued.some((run) => run.id === event.payload.id),
+    );
+    yield* worker.drain();
   });
 
 it.effect("recovers an overloaded root inside one reply with an empty native continuation", () =>
@@ -1737,7 +1748,6 @@ it.effect("a failed message holds the queue across restart until a chosen messag
       for (const count of [2, 3, 4]) {
         assert.equal(started.length, count);
         yield* complete(emit, started.at(-1)!);
-        yield* worker.drain();
       }
       assert.deepEqual(
         started.map((turn) => turn.runId),
@@ -1832,7 +1842,6 @@ it.effect(
           });
           assert.equal(started.length, 1);
           yield* complete(emit, started[0]!);
-          yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
           yield* waitEvent(
             (event) =>
               event.type === "run.updated" &&
@@ -1932,7 +1941,6 @@ it.effect(
           assert.equal(queued?.modelPolicyOrigin, "agent");
           yield* owner.replace({ policy: DEFAULT_MODEL_POLICY, providers });
           yield* complete(emit, started[0]!);
-          yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
           yield* waitEvent(
             (event) =>
               event.type === "run.updated" &&
@@ -2039,7 +2047,6 @@ it.effect.each([
         assert.equal(queued.status, "queued");
         assert.equal(queued.startedByPerson, expected);
         yield* complete(emit, started[0]!);
-        yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
         const next = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
           (run) => run.id === queued.id,
         )!;

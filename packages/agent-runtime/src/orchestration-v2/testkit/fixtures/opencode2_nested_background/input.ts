@@ -2,14 +2,14 @@ import { OPENCODE2_NESTED_BACKGROUND_PROMPT, type OrchestratorFixtureInput } fro
 
 /**
  * The thread's turn ends while a foreground subagent's own background
- * subagent still runs. The run completes only once that one has reported
- * back to the subagent that started it.
+ * subagent still runs. That one then reports back to the subagent that
+ * started it, which answers in a second turn: three subagent turns in all.
  */
 export function openCode2NestedBackgroundInput(): OrchestratorFixtureInput {
   return {
     steps: [
       { type: "message", text: OPENCODE2_NESTED_BACKGROUND_PROMPT },
-      { type: "await_run_status", targetRunIndex: 1, status: "completed" },
+      { type: "await_subagent_turns", count: 3 },
     ],
   };
 }

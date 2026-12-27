@@ -19,9 +19,9 @@ const texts = (projection: OrchestrationV2ThreadProjection | undefined) =>
 /**
  * A foreground subagent starts a background one and returns, so the
  * thread's turn ends while that grandchild runs. Ending the foreground call
- * leaves the grandchild running: the run waits on it, its report reaches
- * the subagent that started it, and that subagent's answer is a second turn
- * on its own thread. Only then does the run complete.
+ * leaves the grandchild running: its report reaches the subagent that
+ * started it, and that subagent's answer is a second turn on its own
+ * thread, recorded even if the run has completed by then.
  */
 export function assertOpenCode2NestedBackgroundOutput(
   result: OrchestratorV2ScenarioResult,
@@ -47,7 +47,6 @@ export function assertOpenCode2NestedBackgroundOutput(
   // The middle subagent answered the report in a turn of its own.
   assert.deepEqual(texts(middleThread), ["MIDDLE_OK", "GRANDCHILD_OK"]);
 
-  // The run waited on the grandchild: it completed after the grandchild did.
   const indexOf = (predicate: (event: (typeof result.domainEvents)[number]) => boolean) =>
     result.domainEvents.findIndex(predicate);
   const rootTurnEnded = indexOf(
@@ -62,15 +61,8 @@ export function assertOpenCode2NestedBackgroundOutput(
       event.payload.id === grandchild.id &&
       event.payload.status === "completed",
   );
-  const runCompleted = indexOf(
-    (event) =>
-      event.type === "run.updated" &&
-      event.payload.id === projection.runs[0]?.id &&
-      event.payload.status === "completed",
-  );
   assert.isAtLeast(rootTurnEnded, 0);
   assert.isAbove(grandchildDone, rootTurnEnded, "the thread's turn ends before the grandchild");
-  assert.isAbove(runCompleted, grandchildDone, "the run waits for the grandchild");
 
   const shell = result.shellSnapshot.threads.find((thread) => thread.id === projection.thread.id);
   assert.deepEqual(shell?.pendingBackgroundTasks ?? [], []);

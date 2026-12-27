@@ -222,6 +222,10 @@ export type OrchestratorFixtureInputStep =
       readonly targetRunIndex: number;
     }
   | {
+      readonly type: "await_subagent_turns";
+      readonly count: number;
+    }
+  | {
       readonly type: "await_run_status";
       readonly targetRunIndex: number;
       readonly status: OrchestrationV2RunStatus;
@@ -626,6 +630,9 @@ export function materializeFixtureInput(input: {
             threadId: ids.threadId,
             runId: runIdFor(step.targetRunIndex),
           });
+          break;
+        case "await_subagent_turns":
+          steps.push({ ...step, threadId: ids.threadId });
           break;
         case "await_run_status":
           steps.push({

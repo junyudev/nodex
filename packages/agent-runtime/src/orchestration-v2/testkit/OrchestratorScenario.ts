@@ -9,6 +9,7 @@ import type {
   OrchestrationV2TurnItem,
   ProviderUserInputAnswers,
   CommandId,
+  MessageId,
   ThreadId,
 } from "@nodex/runtime-contracts";
 import * as Clock from "effect/Clock";
@@ -50,6 +51,15 @@ export type OrchestratorV2ScenarioStep =
       /** Waits until the thread's Waiting strip lists no background work. */
       readonly type: "await_no_background_work";
       readonly threadId: ThreadId;
+    }
+  | {
+      /**
+       * Waits until this many turns of the thread's subagents have ended. A run completes without
+       * them, so a fixture whose subagents work on names how many turns it is about.
+       */
+      readonly type: "await_subagent_turns";
+      readonly threadId: ThreadId;
+      readonly count: number;
     }
   | {
       readonly type: "await_run_steerable";
@@ -382,6 +392,33 @@ export function runOrchestratorV2Scenario(
           return yield* waitForNoBackgroundWork(threadId, attemptsRemaining - 1, deadlineAt);
         });
 
+      const waitForSubagentTurns = (
+        threadId: ThreadId,
+        count: number,
+        attemptsRemaining = SCENARIO_WAIT_ATTEMPTS,
+        deadlineAt = scenarioWaitDeadline(),
+      ): Effect.Effect<void, OrchestratorV2ScenarioStepError> =>
+        Effect.gen(function* () {
+          const ended = new Set(
+            (yield* Ref.get(observedStoredEvents)).flatMap(({ event }) =>
+              event.type === "provider-turn.updated" &&
+              event.threadId !== threadId &&
+              event.payload.completedAt !== null
+                ? [event.payload.id]
+                : [],
+            ),
+          ).size;
+          if (ended >= count) return;
+          if (scenarioWaitExhausted(attemptsRemaining, deadlineAt)) {
+            return yield* new OrchestratorV2ScenarioStepError({
+              scenario: scenario.name,
+              step: `await_subagent_turns:${threadId}:${ended}/${count}`,
+            });
+          }
+          yield* yieldToRuntime;
+          return yield* waitForSubagentTurns(threadId, count, attemptsRemaining - 1, deadlineAt);
+        });
+
       const waitForRunSteerable = (
         threadId: ThreadId,
         runId: OrchestrationV2Run["id"],
@@ -438,6 +475,18 @@ export function runOrchestratorV2Scenario(
             deadlineAt,
           );
         });
+
+      const waitForMessage = Effect.fn("scenario.waitForMessage")(function* (
+        threadId: ThreadId,
+        messageId: MessageId,
+        dispatch: Fiber.Fiber<unknown, unknown>,
+      ) {
+        while (dispatch.pollUnsafe() === undefined) {
+          const { messages } = yield* orchestrator.getThreadProjection(threadId);
+          if (messages.some((message) => message.id === messageId)) return;
+          yield* yieldToRuntime;
+        }
+      });
 
       const waitForRunTurnItem = (
         threadId: ThreadId,
@@ -630,13 +679,14 @@ export function runOrchestratorV2Scenario(
 
             anonymousBackgroundDispatchIndex += 1;
             const key = step.key ?? `dispatch:${anonymousBackgroundDispatchIndex}`;
-            backgroundDispatches.set(
-              key,
-              yield* orchestrator.dispatch(step.command).pipe(
-                Effect.map((result) => result.storedEvents),
-                Effect.forkScoped,
-              ),
+            const fiber = yield* orchestrator.dispatch(step.command).pipe(
+              Effect.map((result) => result.storedEvents),
+              Effect.forkScoped,
             );
+            backgroundDispatches.set(key, fiber);
+            // Commands sent together have no order. A step after a message expects it recorded.
+            if (step.command.type === "message.dispatch")
+              yield* waitForMessage(step.command.threadId, step.command.messageId, fiber);
             break;
           }
           case "advance_clock":
@@ -655,6 +705,9 @@ export function runOrchestratorV2Scenario(
             break;
           case "await_no_background_work":
             yield* waitForNoBackgroundWork(step.threadId);
+            break;
+          case "await_subagent_turns":
+            yield* waitForSubagentTurns(step.threadId, step.count);
             break;
           case "await_run_steerable":
             yield* waitForRunSteerable(step.threadId, step.runId);
@@ -716,7 +769,12 @@ export function runOrchestratorV2Scenario(
         projections.set(threadId, yield* orchestrator.getThreadProjection(threadId));
       }
 
-      yield* Effect.yieldNow;
+      // The events must reach as far as the projections do.
+      for (const threadId of projectionThreadIds) {
+        const sequence = yield* orchestrator.getThreadEventSequence(threadId);
+        while ((yield* Ref.get(observedStoredEvents)).every((event) => event.sequence < sequence))
+          yield* yieldToRuntime;
+      }
 
       const observedEvents = yield* Ref.get(observedStoredEvents);
       const storedEvents = (

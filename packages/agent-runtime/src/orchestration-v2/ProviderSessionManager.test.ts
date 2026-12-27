@@ -3467,6 +3467,13 @@ it.effect.each([
         return;
       }
 
+      const released = yield* eventSink
+        .stream({
+          threadId,
+          afterSequence: yield* eventSink.latestSequence({ threadId }),
+          eventType: "provider-session.detached",
+        })
+        .pipe(Stream.runHead, Effect.forkScoped);
       yield* TestClock.adjust("1 minute");
       if (pinned) {
         assert.equal((yield* sessions).find(({ id }) => id === providerSessionId)?.status, "ready");
@@ -3480,7 +3487,7 @@ it.effect.each([
         yield* TestClock.adjust("1 minute");
       }
 
-      yield* Effect.yieldNow;
+      yield* Fiber.join(released);
       assert.isTrue(Option.isNone(yield* manager.get(providerSessionId)));
       assert.equal((yield* Ref.get(state)).closeCount, 1);
       const bound = yield* sessions;
@@ -3708,28 +3715,30 @@ it.effect("ProviderSessionManagerV2 keeps pinned work that reports progress", ()
       });
       const adapterQueue = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId));
       assert.isDefined(adapterQueue);
-      const step = (duration: Parameters<typeof TestClock.adjust>[0]) =>
-        Effect.gen(function* () {
-          yield* TestClock.adjust(duration);
-          for (let i = 0; i < 20; i += 1) yield* Effect.yieldNow;
-        });
+      const nextUpdate = Effect.gen(function* () {
+        const afterSequence = yield* eventSink.latestSequence({ threadId });
+        return yield* eventSink
+          .stream({ threadId, afterSequence, eventType: "provider-session.updated" })
+          .pipe(Stream.runHead, Effect.forkScoped);
+      });
 
       // A long workflow keeps reporting progress well past the pin cap.
       for (let tick = 0; tick < 12; tick += 1) {
-        yield* step("1500 millis");
+        yield* TestClock.adjust("1500 millis");
+        const recorded = yield* nextUpdate;
         yield* Queue.offer(adapterQueue!, {
           type: "provider_session.updated",
           driver: CODEX_DRIVER,
           providerSession: runtime.providerSession,
         });
-        for (let i = 0; i < 20; i += 1) yield* Effect.yieldNow;
+        yield* Fiber.join(recorded);
       }
       assert.equal((yield* Ref.get(state)).closeCount, 0);
 
       // Work that goes silent past the cap is still stopped.
-      for (let tick = 0; tick < 6; tick += 1) {
-        yield* step("1 second");
-      }
+      const stopped = yield* nextUpdate;
+      for (let tick = 0; tick < 6; tick += 1) yield* TestClock.adjust("1 second");
+      yield* Fiber.join(stopped);
       assert.equal((yield* Ref.get(state)).closeCount, 1);
     });
 
@@ -4293,7 +4302,11 @@ it.effect("ProviderSessionManagerV2 retries release records that failed to persi
           eventType: "provider-session.updated",
         })
         .pipe(Stream.runHead, Effect.forkScoped);
-      yield* TestClock.adjust("1 second");
+      // The next retry starts its timer once the failed write has rolled back.
+      yield* TestClock.adjust("1 second").pipe(
+        Effect.andThen(Effect.yieldNow),
+        Effect.repeat({ until: () => stopped.pollUnsafe() !== undefined }),
+      );
       yield* Fiber.join(stopped);
 
       const afterRetry = yield* projectionStore.getThreadProjection(threadId);
