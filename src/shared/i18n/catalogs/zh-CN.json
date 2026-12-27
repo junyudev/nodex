@@ -1748,6 +1748,7 @@
   "components.agentModelPicker.thinkingDescription": "回答前先推理。",
   "components.agentModelPicker.ultracodeDescription": "以任意推理强度为每项复杂任务规划并运行多智能体工作流。会大幅增加用量消耗。",
   "components.agentModelPicker.unavailable": "不可用",
+  "components.agentModelPicker.unverifiedEffort": "此网关不检查档位，部分档位可能不起作用。",
   "components.agentModelPicker.updateError": "无法更新模型选项",
   "components.agentRuntimeStatusNotice.restart": "重启",
   "components.agentRuntimeStatusNotice.restartError": "无法重启智能体执行服务",

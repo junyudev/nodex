@@ -82,6 +82,7 @@ export function providerKeyProviders(
                     label: "Reasoning",
                     type: "select" as const,
                     manualOnly: true,
+                    ...(model.requestEffortsUnverified ? { unverified: true } : {}),
                     options: model.requestEfforts.map((id) => ({ id, label: id })),
                   },
                 ],

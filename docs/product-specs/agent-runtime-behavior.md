@@ -933,11 +933,14 @@ keeps that model's highest level.
 
 Codex API key connections start at Provider default and can return to it to omit effort.
 When a custom Responses gateway omits effort metadata, Nodex checks its model group
-and, when necessary, sends short synthetic Responses requests in the background. An
-invalid control must be rejected before successful candidate values count. Discovered
-request values appear in a list, while a model's advertised ordered levels use the track.
-The connection stores results by model. Refreshing its catalog repeats discovery. During
-discovery or when no values can be verified, the model can run at Provider default.
+and, when necessary, sends short synthetic Responses requests in the background, starting
+with an invalid level. A gateway that rejects it offers the values it then accepts. A gateway
+that accepts it checks nothing, so the model offers Codex's standard levels with a note that
+some may have no effect: a model may still follow them, and many think only when asked.
+Discovered request values appear in a list, while a model's advertised ordered levels use the
+track. The connection stores results by model. Refreshing its catalog repeats discovery, and a
+model left without levels is asked again when Nodex starts or the connection changes. During
+discovery, or when the gateway takes no level, the model runs at Provider default.
 The gateway decides which requests it accepts and how it maps each level. The composer shows
 the next message’s choice. Hovering over a Run’s opening message shows its recorded model,
 followed by the explicit effort when present.

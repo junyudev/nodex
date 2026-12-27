@@ -96,6 +96,8 @@ export interface AgentIntelligenceMenu {
   readonly effort: {
     readonly label: string;
     readonly choices: readonly AgentIntelligenceOptionChoice[];
+    /** What to know about the levels as a whole, such as that nothing confirmed them. */
+    readonly note: string | null;
     readonly choose: (value: string) => Promise<void>;
   } | null;
   /** Codex's speeds: Standard and every faster tier the model offers. */
@@ -539,6 +541,12 @@ export function useAgentIntelligenceMenu(
           description: stop.description ?? null,
           current: stop.value === position.value,
         })),
+        note: currentModel?.unverifiedReasoningEffort
+          ? intl.formatMessage({
+              id: "components.agentModelPicker.unverifiedEffort",
+              defaultMessage: "This gateway doesn’t check levels. Some may have no effect.",
+            })
+          : null,
         choose: chooseEffort,
       }
     : null;

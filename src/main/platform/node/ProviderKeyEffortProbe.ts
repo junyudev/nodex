@@ -1,13 +1,16 @@
 /* @effect-diagnostics asyncFunction:off -- bounded provider HTTP is a Node platform boundary. */
 import { z } from "zod";
-import { CODEX_REQUEST_EFFORTS } from "../../../shared/agents/codex";
+import { CODEX_PERSISTENT_EFFORT, CODEX_REQUEST_EFFORTS } from "../../../shared/agents/codex";
 import {
   ProviderKeyModelSchema,
   isProviderKeyReasoningEffort,
+  type ProviderKeyModel,
 } from "../../../shared/provider-keys";
 import { readProviderJson } from "./ProviderKeyModelDiscovery";
 
 const sentinel = "nodex_unknown_effort";
+// Persistent changes how Codex works, so only a model that names it offers it.
+const standardLevels = CODEX_REQUEST_EFFORTS.filter((effort) => effort !== CODEX_PERSISTENT_EFFORT);
 const groupInfo = z.object({
   data: z.array(
     z
@@ -30,14 +33,16 @@ const responseResult = z.object({
   error: z.null().optional(),
 });
 
-// undefined is inconclusive and may be retried. [] means there are no verified choices.
+type GatewayEfforts = Pick<ProviderKeyModel, "requestEfforts" | "requestEffortsUnverified">;
+
+// undefined is inconclusive and may be retried. No levels means the gateway takes none.
 export async function probeGatewayEfforts(
   base: string,
   model: string,
   key: string,
   signal: AbortSignal,
   request = fetch,
-): Promise<readonly string[] | undefined> {
+): Promise<GatewayEfforts | undefined> {
   const read = async (url: string | URL, body?: unknown) => {
     const response = await request(url, {
       method: body === undefined ? "GET" : "POST",
@@ -56,7 +61,7 @@ export async function probeGatewayEfforts(
       ? groupInfo.safeParse(metadata.json).data?.data.find((row) => row.model_group === model)
           ?.supported_reasoning_efforts
       : undefined;
-  if (listed) return listed.filter((value) => !value.includes(key));
+  if (listed) return { requestEfforts: listed.filter((value) => !value.includes(key)) };
   if (metadata.status === 429) return undefined;
 
   const attempt = async (effort: string) => {
@@ -80,7 +85,9 @@ export async function probeGatewayEfforts(
   };
   const control = await attempt(sentinel);
   if (!control) return undefined;
-  if (control.accepted) return [];
+  // Accepting a made-up level proves only that names go unchecked. The model may still follow the
+  // real ones, and many think only when asked, so the person chooses instead of losing the control.
+  if (control.accepted) return { requestEfforts: standardLevels, requestEffortsUnverified: true };
   // Read quoted enum members after the validator's list marker, never echo arbitrary error text.
   const list =
     /(?:one of|must be|supported values|allowed values|input should be|supported_values)([\s\S]*)/iu.exec(
@@ -105,5 +112,5 @@ export async function probeGatewayEfforts(
     if (!result) return undefined;
     if (result.accepted) verified.push(effort);
   }
-  return verified;
+  return { requestEfforts: verified };
 }

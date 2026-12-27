@@ -11,6 +11,7 @@ export interface AgentModelOption {
   readonly hidden: boolean;
   readonly supportedReasoningEfforts: Array<{ reasoningEffort: string; description: string }>;
   readonly manualReasoningEffort?: boolean;
+  readonly unverifiedReasoningEffort?: boolean;
   readonly defaultReasoningEffort: string;
   readonly inputModalities: string[];
   readonly isDefault: boolean;

@@ -331,18 +331,26 @@ for (const { rendererCpuRate, unversioned } of [
 
 test("discovers and restores gateway reasoning effort @automatic", async ({}, testInfo) => {
   const id = "gateway-deepseek-flash";
+  const uncheckedId = "gateway-unchecked";
   const turns = [
     { prompt: "Use extra high effort", effort: "xhigh", reply: "First reply" },
     { prompt: "Use the gateway default", effort: null, reply: "Second reply" },
   ] as const;
   await withScriptedModelServer(
     {
-      modelsResponse: { data: [{ id }] },
+      modelsResponse: { data: [{ id }, { id: uncheckedId }] },
       exchanges: [
+        {
+          name: "accept an unknown effort",
+          match: (request: ScriptedModelRequest) =>
+            request.body.input === "Reply OK." && request.body.model === uncheckedId,
+          respond: { chunks: [JSON.stringify({ object: "response", status: "completed" })] },
+        },
         ...["nodex_unknown_effort", "low", "xhigh"].map((effort) => ({
           name: `probe ${effort}`,
           match: (request: ScriptedModelRequest) =>
             request.body.input === "Reply OK." &&
+            request.body.model === id &&
             (request.body.reasoning as { effort: string }).effort === effort,
           respond:
             effort === "nodex_unknown_effort"
@@ -398,10 +406,21 @@ test("discovers and restores gateway reasoning effort @automatic", async ({}, te
           harness.profile.projectsDirectory,
           "Gateway reasoning",
         );
-        await chooseComposerModel(page, id);
-        const search = await openComposerModelPicker(page);
         const effortRow = (label: string) =>
           page.getByRole("button", { name: `Effort ${label}`, exact: true });
+        await chooseComposerModel(page, uncheckedId);
+        const uncheckedSearch = await openComposerModelPicker(page);
+        await effortRow("Provider default").click();
+        await expect(page.getByRole("menuitem", { name: "Max", exact: true })).toBeVisible();
+        await expect(page.getByText(/doesn’t check levels/u)).toBeVisible();
+        await page.screenshot({
+          path: testInfo.outputPath("unverified-effort.png"),
+          animations: "disabled",
+        });
+        await page.getByRole("menuitem", { name: "Provider default", exact: true }).click();
+        await uncheckedSearch.press("Escape");
+        await chooseComposerModel(page, id);
+        const search = await openComposerModelPicker(page);
         await expect(effortRow("Provider default")).toBeVisible();
         await effortRow("Provider default").click();
         await expect(page.getByRole("menuitem", { name: "Extra High", exact: true })).toBeVisible();

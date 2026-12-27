@@ -540,6 +540,7 @@ describe("buildComposerSlashCommands", () => {
             { value: "medium", label: "Medium", description: null, current: true },
             { value: "high", label: "High", description: "Deep reasoning", current: false },
           ],
+          note: null,
           choose,
         },
       }),

@@ -269,16 +269,19 @@ describe("Responses gateway effort discovery", () => {
         ],
       }),
     );
-    expect(await run(request)).toEqual([]);
+    expect(await run(request)).toEqual({ requestEfforts: [] });
     expect(request).toHaveBeenCalledTimes(1);
   });
-  it("keeps permissive validators unknown and transient errors retryable", async () => {
+  it("offers standard levels as unverified when any name is accepted, and retries transient errors", async () => {
     const metadata = () => Response.json({ data: [] });
     const permissive = vi
       .fn<typeof fetch>()
       .mockResolvedValueOnce(metadata())
       .mockResolvedValueOnce(accepted());
-    expect(await run(permissive)).toEqual([]);
+    expect(await run(permissive)).toEqual({
+      requestEfforts: ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"],
+      requestEffortsUnverified: true,
+    });
     expect(permissive).toHaveBeenCalledTimes(2);
     const busy = vi
       .fn<typeof fetch>()

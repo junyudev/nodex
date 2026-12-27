@@ -90,12 +90,14 @@ function OptionRow({
   label,
   value,
   options,
+  note,
   disabled,
   onChange,
 }: {
   readonly label: string;
   readonly value: string;
   readonly options: readonly AgentIntelligenceOptionChoice[];
+  readonly note?: string | null;
   readonly disabled: boolean;
   readonly onChange: (value: string) => void;
 }) {
@@ -118,6 +120,13 @@ function OptionRow({
         setOpen(false);
         onChange(value);
       }}
+      footer={
+        note ? (
+          <NodexDropdownMessage compact tone="muted" className="max-w-52 text-xs">
+            {note}
+          </NodexDropdownMessage>
+        ) : null
+      }
       side="left"
       align="end"
       triggerButton={
@@ -610,6 +619,7 @@ export function AgentModelPickerView({
                   })}
                   value={reasoningEffort || "default"}
                   options={menu.effort.choices}
+                  note={menu.effort.note}
                   disabled={optionsDisabled}
                   onChange={(value) => void run(() => menu.effort?.choose(value))}
                 />

@@ -58,6 +58,8 @@ export interface ProviderKeyModel {
   readonly reasoningEfforts?: readonly string[];
   /** Unordered request values discovered on this Responses connection. */
   readonly requestEfforts?: readonly string[];
+  /** The gateway accepts any effort name, so `requestEfforts` are standard levels it never confirmed. */
+  readonly requestEffortsUnverified?: boolean;
   readonly defaultReasoningEffort?: string;
   /** The model reads images as well as text. */
   readonly images?: boolean;
@@ -300,6 +302,7 @@ export const ProviderKeyModelSchema = z
     contextWindow: z.number().int().min(1024).max(100_000_000).optional(),
     reasoningEfforts: z.array(effort).max(12).readonly().optional(),
     requestEfforts: z.array(effort).max(12).readonly().optional(),
+    requestEffortsUnverified: z.boolean().optional(),
     defaultReasoningEffort: effort.optional(),
     images: z.boolean().optional(),
   })

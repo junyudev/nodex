@@ -80,7 +80,8 @@ export const make = (discover = providerKeyModelDiscovery()) =>
           (model) =>
             model.reasoningEfforts === undefined &&
             !model.defaultReasoningEffort &&
-            model.requestEfforts === undefined,
+            // Finding no levels is cheap to ask again, and a gateway can start offering them.
+            !model.requestEfforts?.length,
         );
         if (!pending.length) return;
         const discoverEfforts = Effect.gen(function* () {
@@ -91,19 +92,20 @@ export const make = (discover = providerKeyModelDiscovery()) =>
             if (!pass.length) break;
             if (pass === retry) yield* Effect.sleep("30 seconds");
             for (const model of pass) {
-              const levels = yield* Effect.tryPromise((signal) =>
+              const found = yield* Effect.tryPromise((signal) =>
                 probeGatewayEfforts(baseUrl, model.id, Redacted.value(key), signal),
               ).pipe(Effect.catch(() => Effect.succeed(undefined)));
-              if (levels === undefined) {
+              if (found === undefined) {
                 if (pass !== retry) retry.push(model);
                 continue;
               }
+              if (model.requestEfforts && !found.requestEfforts?.length) continue;
               yield* writes.withPermit(
                 Effect.gen(function* () {
                   const current = (yield* keys.read).connections.find((entry) => entry.id === id);
                   if (!current?.enabled) return;
                   const models = current.models.map((entry) =>
-                    entry.id === model.id ? { ...entry, requestEfforts: levels } : entry,
+                    entry.id === model.id ? { ...entry, ...found } : entry,
                   );
                   const saved = yield* settings.update({
                     type: "update-provider-keys",
