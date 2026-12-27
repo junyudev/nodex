@@ -3,7 +3,6 @@ import {
   directsWork,
   type AgentInstruction,
   type AgentInstructionsSettings,
-  type ArtifactOpeningPolicy,
   type InstructionTarget,
   type InstructionWorkKind,
   INSTRUCTION_WORK_KINDS,
@@ -70,7 +69,6 @@ Nodex content tools work in every execution mode. The bundled \`nodex\` CLI runs
 - Answer or dismiss every delivered task question with \`task_question\` action respond or dismiss. Notices and waits include normal questions inline; read only when details were omitted. Ask the user only when their input is needed. A blocking delegation or task_wait returns early for a live or message question from any task owned by your Run; the awaited task keeps running and its completion will still wake you. Approvals end only their own task's wait and still need the user. Answering a task whose conversation needs a new turn starts a follow-up task whose result will wake you; keep its returned taskId.
 - ${listsOwnSteps ? OWN_STEP_LIST : NODEX_STEP_LIST}
 - When something outside this computer takes minutes or longer, such as CI on a pull request, a review or a merge, or you need a time that survives restarts, call \`wait_for\` and end your turn: Nodex wakes this chat once when it happens, when the wait passes its deadline, or if Nodex can no longer watch it. Do not poll or sleep for it, and never end a turn promising to check later without a wait. Commands, builds, tests and processes on this computer are not waits: run them with your own background tools, which tell you when they end. Waiting tells nobody: the person hears from this chat when you finish after the wake, so when you need them, ask instead of waiting.
-- \`open_in_nodex\` shows a result beside the chat; a local HTML file opens rendered in the Browser. Whether to open an artifact beside the chat follows the \`Your instructions\` section. Tell the user when its status is anything other than opened.
 - When you notice something worth doing outside your task, such as a defect, a recurring friction or a clearly better long-term design, leave it with \`send_to_inbox\` for the user or a later Agent instead of widening your change or burying it in your reply. Send one only when you have evidence for it, it matters beyond this task, and \`search\` finds no Page that already holds it. Related findings share one message. Nodex lists what you sent beneath your reply, where the person can hand it back to this chat or a fork of it, so mention it in a few words rather than restating it; your own task's progress, results and questions stay in this chat.
 - idempotencyKey is optional: choose any string from 1 to 128 characters. Nodex remembers a key for 7 days. Use a descriptive prefix and a unique random or timestamp suffix for each new intent. Reuse the key and identical arguments only after an uncertain result.
 - \`task_read\` without taskId reads your own conversation, for example after a context handoff. \`stop_workflow\` stops a Claude workflow your conversation started.
@@ -97,15 +95,6 @@ export function subagentInstructions(withheldByDelegator: boolean): string {
       : []),
   ].join("\n\n");
 }
-
-const ARTIFACT_OPENING_GUIDANCE: Record<ArtifactOpeningPolicy, string> = {
-  "when-helpful":
-    "After you create or edit an artifact, open it beside the chat with `open_in_nodex` when showing the result would help the person.",
-  "ask-first":
-    "Before you open an artifact beside the chat with `open_in_nodex`, ask the person whether they want it opened.",
-  never:
-    "Do not open artifacts beside the chat with `open_in_nodex` unless the person asks. Tell them where the artifact is instead.",
-};
 
 /** How each kind of work reads in a hand-off, for the Agent directing the work. */
 const WORK_PHRASES: Record<InstructionWorkKind, string> = {
@@ -251,8 +240,8 @@ export function deliverInstruction(
 }
 
 /**
- * The person's own instructions for one Agent turn in this Profile. Nodex appends them after its
- * guidance, so they win where the two conflict.
+ * The person's own instructions for one Agent turn in this Profile, or nothing when none apply.
+ * Nodex appends them after its guidance, so they win where the two conflict.
  */
 export function renderPersonalInstructions(
   settings: AgentInstructionsSettings,
@@ -262,11 +251,10 @@ export function renderPersonalInstructions(
     const delivery = deliverInstruction(instruction, recipient);
     return delivery.status === "sent" ? [`### ${delivery.heading}`, delivery.body] : [];
   });
+  if (sections.length === 0) return "";
   return [
     "## Your instructions",
     "These come from the person who owns this Nodex. Follow them over other Nodex guidance where they conflict.",
-    "### Preferences",
-    `- ${ARTIFACT_OPENING_GUIDANCE[settings.artifactOpening]}`,
     ...sections,
   ].join("\n\n");
 }

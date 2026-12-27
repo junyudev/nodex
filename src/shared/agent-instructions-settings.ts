@@ -2,11 +2,6 @@ import { z } from "zod";
 import { CODEX_BINDING } from "./agents/codex.ts";
 import { createUuidV7 } from "./uuid-v7.ts";
 
-/** Whether an Agent opens its artifacts beside the chat with `open_in_nodex`. */
-export const ARTIFACT_OPENING_POLICIES = ["when-helpful", "ask-first", "never"] as const;
-export const ArtifactOpeningPolicySchema = z.enum(ARTIFACT_OPENING_POLICIES);
-export type ArtifactOpeningPolicy = z.infer<typeof ArtifactOpeningPolicySchema>;
-
 /** Every enabled instruction joins each turn's prompt, so each one's text is bounded. */
 export const AGENT_INSTRUCTION_TEXT_MAX_LENGTH = 8000;
 /** A hand-off's own note is a few lines added to the guidance Nodex writes. */
@@ -118,7 +113,6 @@ export type AgentInstructionKind = AgentInstruction["kind"];
 /** The person's own instructions for every Agent in this Profile. */
 export const AgentInstructionsSettingsSchema = z
   .object({
-    artifactOpening: ArtifactOpeningPolicySchema,
     /** In the order the person keeps them, which is the order Agents read them. */
     instructions: z
       .array(AgentInstructionSchema)
@@ -182,7 +176,6 @@ export function newTextInstruction(id: string = createUuidV7()): TextInstruction
 
 /** A new Profile offers Nodex's suggestions switched off, ready to turn on and tune. */
 export const DEFAULT_AGENT_INSTRUCTIONS_SETTINGS: AgentInstructionsSettings = {
-  artifactOpening: "when-helpful",
   instructions: [
     { ...newHandOffInstruction(CODEX_TARGET, "hand-off-codex"), enabled: false },
     { ...newReviewInstruction(CODEX_TARGET, "independent-review"), enabled: false },

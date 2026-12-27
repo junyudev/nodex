@@ -1307,7 +1307,6 @@ it.effect("round trips ordered Agent instruction cards and an explicitly empty l
       options: { reasoning: "high", thinking: false },
     };
     const instructions: AgentInstructionsSettings = {
-      artifactOpening: "ask-first",
       instructions: [
         {
           ...newHandOffInstruction(exactTarget, "hand-off-custom"),
@@ -1347,12 +1346,11 @@ it.effect("round trips ordered Agent instruction cards and an explicitly empty l
 it.effect("loads legacy standing instructions after the disabled suggestions", () =>
   Effect.gen(function* () {
     const { root, settingsPath } = fixture(
-      '[server.agent_instructions]\nartifactOpening = "sometimes"\nstandingInstructions = "Keep replies short."\n',
+      '[server.agent_instructions]\nartifactOpening = "never"\nstandingInstructions = "Keep replies short."\n',
     );
     const source = { environment: {}, hostHomeDirectory: root, settingsPath };
     const settings = yield* makeApplicationSettings(source);
     const expected = {
-      artifactOpening: "when-helpful",
       instructions: [
         ...DEFAULT_AGENT_INSTRUCTIONS_SETTINGS.instructions,
         { ...newTextInstruction("legacy-standing-instructions"), text: "Keep replies short." },
@@ -1360,7 +1358,7 @@ it.effect("loads legacy standing instructions after the disabled suggestions", (
     };
     assert.deepEqual((yield* settings.snapshot()).agentRuntime.instructions, expected);
     yield* settings.update({ type: "update-agent-runtime", input: { defaultRuntimeMode: "auto" } });
-    assert.notInclude(readFileSync(settingsPath, "utf8"), "standingInstructions");
+    assert.notMatch(readFileSync(settingsPath, "utf8"), /standingInstructions|artifactOpening/u);
     assert.deepEqual(
       (yield* (yield* makeApplicationSettings(source)).snapshot()).agentRuntime.instructions,
       expected,
@@ -1379,7 +1377,6 @@ it.effect("reads the first valid instruction for each id up to the Profile limit
       stringifyToml({
         server: {
           agent_instructions: {
-            artifactOpening: "ask-first",
             instructions: [
               { ...first, audience: false },
               first,
@@ -1396,7 +1393,6 @@ it.effect("reads the first valid instruction for each id up to the Profile limit
       settingsPath,
     });
     assert.deepEqual((yield* settings.snapshot()).agentRuntime.instructions, {
-      artifactOpening: "ask-first",
       instructions: valid.slice(0, AGENT_INSTRUCTIONS_MAX_COUNT),
     });
     const before = readFileSync(settingsPath, "utf8");
@@ -1405,7 +1401,7 @@ it.effect("reads the first valid instruction for each id up to the Profile limit
         .update({
           type: "update-agent-runtime",
           input: {
-            instructions: { artifactOpening: "unknown" as never, instructions: [] },
+            instructions: { instructions: "unknown" as never },
           },
         })
         .pipe(Effect.result))._tag,

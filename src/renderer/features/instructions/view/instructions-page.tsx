@@ -1,10 +1,6 @@
-import { defineMessage, useIntl, type MessageDescriptor } from "@/lib/i18n";
+import { useIntl } from "@/lib/i18n";
 import { useState, type ReactNode } from "react";
-import {
-  AgentInstanceIcon,
-  InstructionsIcon,
-  PanelRightVisibleIcon,
-} from "@/components/shared/icons";
+import { AgentInstanceIcon, InstructionsIcon } from "@/components/shared/icons";
 import { ChevronDownMdIcon } from "@/components/shared/icons/customize-action-icons";
 import { NodexSwitch } from "@/components/ui/button";
 import {
@@ -14,7 +10,6 @@ import {
   NodexDropdownMessage,
   NodexDropdownSeparator,
   NodexOptionPicker,
-  NodexSettingsDropdownTrigger,
 } from "@/components/ui/dropdown";
 import { SearchablePageLayout } from "@/components/ui/searchable-page-layout";
 import { PageSection } from "@/components/ui/section-header";
@@ -28,7 +23,6 @@ import {
   newReviewInstruction,
   newTextInstruction,
   type AgentInstruction,
-  type ArtifactOpeningPolicy,
 } from "../../../../shared/agent-instructions-settings";
 import type {
   InstructionFileEntry,
@@ -65,43 +59,6 @@ import {
   setAsideFor,
 } from "./instruction-file-rows";
 import { InstructionGlyph } from "./instruction-glyph";
-
-export const ARTIFACT_OPENING_OPTIONS: readonly {
-  readonly value: ArtifactOpeningPolicy;
-  readonly label: MessageDescriptor;
-  readonly description: MessageDescriptor;
-}[] = [
-  {
-    value: "when-helpful",
-    label: defineMessage({
-      id: "instructions.artifactOpening.whenHelpful",
-      defaultMessage: "When helpful",
-    }),
-    description: defineMessage({
-      id: "instructions.artifactOpening.whenHelpfulDescription",
-      defaultMessage: "Agents open a result beside the chat when seeing it helps.",
-    }),
-  },
-  {
-    value: "ask-first",
-    label: defineMessage({
-      id: "instructions.artifactOpening.askFirst",
-      defaultMessage: "Ask first",
-    }),
-    description: defineMessage({
-      id: "instructions.artifactOpening.askFirstDescription",
-      defaultMessage: "Agents ask before opening anything beside the chat.",
-    }),
-  },
-  {
-    value: "never",
-    label: defineMessage({ id: "instructions.artifactOpening.never", defaultMessage: "Never" }),
-    description: defineMessage({
-      id: "instructions.artifactOpening.neverDescription",
-      defaultMessage: "Agents only say where a result is.",
-    }),
-  },
-];
 
 const ROW_CLASS =
   "group relative flex h-9 items-center gap-3 rounded-(--radius-token-row) px-(--padding-row-x) hover:bg-token-foreground/5";
@@ -417,9 +374,8 @@ export function InstructionsPage({
   const files = useInstructionFiles(context);
   const [lens, setLens] = useState<string | null>(null);
   const lensAgent = agents.find(({ instanceId }) => instanceId === lens) ?? null;
-  const { instructions, artifactOpening } = model.settings;
+  const { instructions } = model.settings;
   const defaultModel = intl.formatMessage(DEFAULT_MODEL_LABEL);
-  const artifact = ARTIFACT_OPENING_OPTIONS.find(({ value }) => value === artifactOpening);
   const fileEntries = files.data?.status === "ok" ? files.data.value.files : [];
 
   const sent = lensAgent
@@ -552,43 +508,6 @@ export function InstructionsPage({
                 />
               );
             })}
-            <ListRow
-              icon={<PanelRightVisibleIcon className="icon-xs" />}
-              label={intl.formatMessage({
-                id: "instructions.artifactOpening.label",
-                defaultMessage: "Open results beside the chat",
-              })}
-              detail={artifact ? intl.formatMessage(artifact.description) : null}
-              trailing={
-                <NodexOptionPicker
-                  search="none"
-                  align="end"
-                  value={artifactOpening}
-                  options={ARTIFACT_OPENING_OPTIONS.map((option) => ({
-                    value: option.value,
-                    label: intl.formatMessage(option.label),
-                    subText: intl.formatMessage(option.description),
-                  }))}
-                  onValueChange={(next) =>
-                    void model.change((current) => ({
-                      ...current,
-                      artifactOpening: next as ArtifactOpeningPolicy,
-                    }))
-                  }
-                  triggerButton={
-                    <NodexSettingsDropdownTrigger
-                      aria-label={intl.formatMessage({
-                        id: "instructions.artifactOpening.label",
-                        defaultMessage: "Open results beside the chat",
-                      })}
-                      className="min-w-32 justify-between"
-                    >
-                      {artifact ? intl.formatMessage(artifact.label) : null}
-                    </NodexSettingsDropdownTrigger>
-                  }
-                />
-              }
-            />
           </div>
         </PageSection>
 

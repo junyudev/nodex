@@ -336,7 +336,6 @@ it.effect("validates and persists settings with the owning window authority", ()
       continueAfterUsageLimits: true,
     });
     const instructions = {
-      artifactOpening: "ask-first",
       instructions: [{ ...newTextInstruction("ipc-guidance"), text: "Keep answers short." }],
     };
     assert.deepEqual(

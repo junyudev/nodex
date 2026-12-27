@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest";
 import {
+  DEFAULT_AGENT_INSTRUCTIONS_SETTINGS,
   newHandOffInstruction,
   newReviewInstruction,
   newTextInstruction,
@@ -20,21 +21,9 @@ const handOff = newHandOffInstruction(target, "handoff");
 const review = newReviewInstruction(target, "review");
 const freeText = newTextInstruction("free-text");
 
-it.each([
-  ["when-helpful", "After you create or edit an artifact, open it beside the chat"],
-  ["ask-first", "ask the person whether they want it opened"],
-  ["never", "Do not open artifacts beside the chat"],
-] as const)(
-  "the %s artifact preference tells the Agent how to open artifacts",
-  (artifactOpening, sentence) => {
-    expect(
-      renderPersonalInstructions(
-        { artifactOpening, instructions: [{ ...handOff, enabled: false }] },
-        recipient,
-      ),
-    ).toContain(sentence);
-  },
-);
+it("sends nothing when no instruction applies, so an Agent never reads Nodex's default as the person's", () => {
+  expect(renderPersonalInstructions(DEFAULT_AGENT_INSTRUCTIONS_SETTINGS, recipient)).toBe("");
+});
 
 it("skips disabled instructions and instructions outside the receiving Agent's audience", () => {
   expect(deliverInstruction({ ...handOff, enabled: false }, recipient)).toEqual({
@@ -89,10 +78,9 @@ it("treats blank custom wording and blank standing text as empty", () => {
   }
 });
 
-it("renders artifact guidance first and preserves the person's instruction order", () => {
+it("preserves the person's instruction order", () => {
   const text = renderPersonalInstructions(
     {
-      artifactOpening: "never",
       instructions: [
         { ...review, customText: "  Have DeepSeek check the result.  " },
         { ...freeText, title: "  Writing style  ", text: "\n  Keep answers short.  \n" },
@@ -105,7 +93,6 @@ it("renders artifact guidance first and preserves the person's instruction order
     "Have DeepSeek check the result.\n\n### Writing style\n\nKeep answers short.",
   );
   expect(text.match(/^### .+$/gmu)).toEqual([
-    "### Preferences",
     "### Independent review by DeepSeek",
     "### Writing style",
     "### Hand off work to DeepSeek",

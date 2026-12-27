@@ -71,7 +71,6 @@ import { AgentRuntimeModeSchema } from "../../shared/schemas/agent-runtime-api";
 import {
   AGENT_INSTRUCTIONS_MAX_COUNT,
   AgentInstructionSchema,
-  AgentInstructionsSettingsSchema,
   DEFAULT_AGENT_INSTRUCTIONS_SETTINGS,
   newTextInstruction,
   type AgentInstruction,
@@ -1817,19 +1816,13 @@ export function getAgentRuntimeSettings(
   };
 }
 
-/** Each field stands alone, so one damaged instruction never resets the others. */
+/** Each instruction stands alone, so a damaged one never resets the others. */
 function readAgentInstructionsSettings(stored: unknown): AgentInstructionsSettings {
   const record = (typeof stored === "object" && stored !== null ? stored : {}) as Record<
     string,
     unknown
   >;
-  const { shape } = AgentInstructionsSettingsSchema;
-  return {
-    artifactOpening:
-      shape.artifactOpening.safeParse(record.artifactOpening).data ??
-      DEFAULT_AGENT_INSTRUCTIONS_SETTINGS.artifactOpening,
-    instructions: readStoredInstructions(record),
-  };
+  return { instructions: readStoredInstructions(record) };
 }
 
 function readStoredInstructions(record: Record<string, unknown>): AgentInstruction[] {

@@ -2304,8 +2304,6 @@ export const SETTINGS_SEARCH_PANELS = {
               "hand off",
               "delegation",
               "review",
-              "Open results beside the chat",
-              "artifact",
               "Nodex guidance",
               "CLAUDE.md",
               "AGENTS.md",

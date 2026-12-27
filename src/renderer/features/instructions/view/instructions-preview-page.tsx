@@ -39,6 +39,15 @@ const REPRESENTATIVE_CODEX_THREAD = {
 const TEXT_CLASS =
   "overflow-x-auto rounded-lg bg-token-foreground/[0.035] px-3 py-2.5 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-token-text-secondary ring-[0.5px] ring-token-border ring-inset";
 
+/** A quiet line under a section's title. */
+function SectionNote({ children }: { readonly children: ReactNode }) {
+  return (
+    <p className="-mt-2 px-(--padding-row-x) text-sm text-token-description-foreground">
+      {children}
+    </p>
+  );
+}
+
 /** One layer of what the Agent reads: its title, size, and its text, folded when it is long. */
 function Layer({
   title,
@@ -71,7 +80,7 @@ function Layer({
         </ToolbarButton>
       }
     >
-      <p className="-mt-2 px-(--padding-row-x) text-sm text-token-description-foreground">{note}</p>
+      <SectionNote>{note}</SectionNote>
       {open ? <div className={TEXT_CLASS}>{text}</div> : null}
     </PageSection>
   );
@@ -123,6 +132,10 @@ export function InstructionsPreviewPage({
     directsWork: true,
     describeTarget: describeInstructionTarget(providers),
   });
+  const yoursTitle = intl.formatMessage({
+    id: "instructions.section.yours",
+    defaultMessage: "Your instructions",
+  });
   const icon = (
     <AgentInstanceIcon
       binding={{ driver: agent.driver, instanceId: agent.instanceId }}
@@ -132,12 +145,12 @@ export function InstructionsPreviewPage({
   let filesContent: ReactNode;
   if (read.length === 0) {
     filesContent = (
-      <p className="-mt-2 px-(--padding-row-x) text-sm text-token-description-foreground">
+      <SectionNote>
         {intl.formatMessage({
           id: "instructions.preview.noFiles",
           defaultMessage: "It reads no instruction files.",
         })}
-      </p>
+      </SectionNote>
     );
   } else {
     filesContent = (
@@ -239,18 +252,26 @@ export function InstructionsPreviewPage({
           }).trim()}
           initiallyOpen={false}
         />
-        <Layer
-          title={intl.formatMessage({
-            id: "instructions.section.yours",
-            defaultMessage: "Your instructions",
-          })}
-          note={intl.formatMessage({
-            id: "instructions.preview.yoursNote",
-            defaultMessage: "Sent last, so it wins where it and Nodex’s guidance disagree.",
-          })}
-          text={personal}
-          initiallyOpen
-        />
+        {personal ? (
+          <Layer
+            title={yoursTitle}
+            note={intl.formatMessage({
+              id: "instructions.preview.yoursNote",
+              defaultMessage: "Sent last, so it wins where it and Nodex’s guidance disagree.",
+            })}
+            text={personal}
+            initiallyOpen
+          />
+        ) : (
+          <PageSection title={yoursTitle}>
+            <SectionNote>
+              {intl.formatMessage({
+                id: "instructions.preview.noneOfYours",
+                defaultMessage: "None of your instructions are sent to it.",
+              })}
+            </SectionNote>
+          </PageSection>
+        )}
         {agent.driver === codexAgent.driver ? (
           <Layer
             title={intl.formatMessage({

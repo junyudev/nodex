@@ -1025,7 +1025,6 @@ it.effect("the Profile's Agent instructions end every turn's instructions, read 
       defaults.endsWith(renderPersonalInstructions(DEFAULT_AGENT_INSTRUCTIONS_SETTINGS, recipient)),
     );
     const settings: AgentInstructionsSettings = {
-      artifactOpening: "never",
       instructions: [{ ...newTextInstruction("brevity"), text: "Keep answers short." }],
     };
     f.setAgentInstructions(settings);
@@ -1076,7 +1075,6 @@ it.effect(
       });
       const target = { providerInstanceId: "deepseek", model: "deepseek-v4", options: {} };
       f.setAgentInstructions({
-        artifactOpening: "when-helpful",
         instructions: [
           newHandOffInstruction(target, "hand-off"),
           newReviewInstruction(target, "review"),

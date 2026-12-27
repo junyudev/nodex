@@ -386,7 +386,9 @@ describe("settings section catalog", () => {
       sectionId: "editor",
       anchor: "typing",
     });
-    expect(resolveSettingsCommandTarget(settingsCommandId("chats"), "Artifact")).toEqual({
+    expect(
+      resolveSettingsCommandTarget(settingsCommandId("chats"), "Standing instructions"),
+    ).toEqual({
       sectionId: "chats",
       anchor: "instructions",
     });

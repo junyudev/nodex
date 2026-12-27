@@ -31,8 +31,8 @@ rail's hover preview turns one on or off without leaving the current place.
 The Instructions page reads top to bottom:
 
 - **Your instructions**: every instruction in the order Agents read them, each with its kind's
-  glyph, its name, one line on what it does and its switch, then **Open results beside the
-  chat**. A row whose target cannot take work says why in place of its line.
+  glyph, its name, one line on what it does and its switch. A row whose target cannot take work
+  says why in place of its line.
 - **Files your Agents read**: the Agents' own files, then each Project folder's, each with the
   marks of the Agents that read it and its size. A file that does not exist yet, or that another
   file replaces while it exists, is dimmed.
@@ -57,22 +57,20 @@ the parts that apply to the receiving Agent after its own guidance and chat cont
 person's instructions take precedence where the two conflict. Every edit is saved as it is made
 and applies from the next turn.
 
-- **Open results beside the chat** is a preference Nodex turns into one sentence of guidance:
-  - **When helpful** (default): open an artifact beside the chat when showing it would help.
-  - **Ask first**: ask before opening anything beside the chat.
-  - **Never**: only say where an artifact is.
-- **Instructions** are an ordered list. Each has a switch and an audience, **All Agents** or the
-  Agents the person ticks, and the More menu moves, duplicates or deletes it; Undo restores a
-  deleted one in its place. Nodex sends the instructions that apply, in the person's order.
-  - **Hand off work to <Agent>** names the Agent and model that takes work, with that model's own
-    options such as reasoning effort; an option left unset follows the model's default. It says
-    how much to hand off (**Early and often**, which overrides an Agent's lean toward doing the
-    work itself, or **When it clearly helps**), splits kinds of work into **Hands off** and
-    **Keeps** (clicking a kind moves it to the other lane), and takes a note in the person's own
-    words.
-  - **Independent review by <Agent>** asks the Agent directing work to have another Agent review
-    a change, without its own conclusions, before reporting it finished.
-  - **Your own instruction** is a title and up to 8,000 characters of the person's own guidance.
+Instructions are an ordered list. Each has a switch and an audience, **All Agents** or the Agents
+the person ticks, and the More menu moves, duplicates or deletes it; Undo restores a deleted one in
+its place. Nodex sends the instructions that apply, in the person's order, and nothing when none do:
+only what the person chose goes out under their name, never a default of Nodex's.
+
+- **Hand off work to <Agent>** names the Agent and model that takes work, with that model's own
+  options such as reasoning effort; an option left unset follows the model's default. It says
+  how much to hand off (**Early and often**, which overrides an Agent's lean toward doing the
+  work itself, or **When it clearly helps**), splits kinds of work into **Hands off** and
+  **Keeps** (clicking a kind moves it to the other lane), and takes a note in the person's own
+  words.
+- **Independent review by <Agent>** asks the Agent directing work to have another Agent review
+  a change, without its own conclusions, before reporting it finished.
+- **Your own instruction** is a title and up to 8,000 characters of the person's own guidance.
 
 A hand-off or review page ends with **What Agents receive**: the text Nodex writes from its
 settings, updated as they change. **Edit wording** replaces it with the person's own text, which
