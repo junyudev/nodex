@@ -527,20 +527,14 @@ it.effect(
       yield* Effect.gen(function* () {
         const service = yield* ProjectService.ProjectService;
         const projectId = ProjectId.make("project:slow-enrichment");
-        const createFiber = yield* service
-          .create({
-            commandId: CommandId.make("command:slow-enrichment:create"),
-            projectId,
-            title: "Slow enrichment",
-            workspaceRoot: "/work/slow-enrichment",
-          })
-          .pipe(Effect.forkChild({ startImmediately: true }));
-
+        // Enrichment cannot finish before `releaseRepository`, so whatever waits for it never returns.
+        const created = yield* service.create({
+          commandId: CommandId.make("command:slow-enrichment:create"),
+          projectId,
+          title: "Slow enrichment",
+          workspaceRoot: "/work/slow-enrichment",
+        });
         yield* Deferred.await(repositoryStarted);
-        yield* Effect.yieldNow;
-        assert.isDefined(createFiber.pollUnsafe());
-
-        const created = yield* Fiber.join(createFiber);
         assert.isNull(created.repositoryIdentity);
         assert.isNull(created.faviconPath);
 
@@ -553,21 +547,11 @@ it.effect(
         assert.isNull(updated.repositoryIdentity);
         assert.equal(updated.faviconPath, "/work/slow-enrichment/favicon.svg");
 
-        const immediateReadFiber = yield* service
-          .getById(projectId)
-          .pipe(Effect.forkChild({ startImmediately: true }));
-        yield* Effect.yieldNow;
-        assert.isDefined(immediateReadFiber.pollUnsafe());
-        const immediateRead = Option.getOrThrow(yield* Fiber.join(immediateReadFiber));
+        const immediateRead = Option.getOrThrow(yield* service.getById(projectId));
         assert.isNull(immediateRead.repositoryIdentity);
         assert.equal(immediateRead.faviconPath, "/work/slow-enrichment/favicon.svg");
 
-        const snapshotFiber = yield* service.snapshot.pipe(
-          Effect.forkChild({ startImmediately: true }),
-        );
-        yield* Effect.yieldNow;
-        assert.isDefined(snapshotFiber.pollUnsafe());
-        const immediateSnapshot = yield* Fiber.join(snapshotFiber);
+        const immediateSnapshot = yield* service.snapshot;
         assert.isNull(immediateSnapshot.projects[0]?.repositoryIdentity ?? null);
 
         yield* Deferred.succeed(releaseRepository, undefined);

@@ -314,25 +314,26 @@ it.effect("makes a client whose cursor predates pruning reload instead of skippi
     yield* TestClock.adjust("1 day");
     yield* maintenance.pruneEventStore();
 
-    // Replay finishes and the stream stays open on live events, or it fails on the gap.
-    const replay = (afterSequence: number, id: ThreadId = threadId) =>
-      Effect.gen(function* () {
-        const fiber = yield* sink.stream({ threadId: id, afterSequence }).pipe(
-          Stream.runDrain,
-          // oxlint-disable-next-line nodex/no-explicit-test-timeout -- TestClock bounds the replay and proves the live stream stays open.
-          Effect.timeoutOption("1 second"),
-          Effect.forkChild,
-        );
-        yield* TestClock.adjust("1 second");
-        return yield* Fiber.join(fiber).pipe(Effect.exit);
-      });
-    assert.isTrue(Exit.isFailure(yield* replay(staleCursor)));
+    // A gap fails the stream, which otherwise stays open for live events.
+    const reload = (afterSequence: number) =>
+      sink.stream({ threadId, afterSequence }).pipe(Stream.runDrain, Effect.exit);
+    assert.isTrue(Exit.isFailure(yield* reload(staleCursor)));
     // A stored cursor past the log's head belongs to another database, so it reloads too.
-    assert.isTrue(Exit.isFailure(yield* replay(liveCursor + 1_000)));
+    assert.isTrue(Exit.isFailure(yield* reload(liveCursor + 1_000)));
 
     // A cursor at the boundary or later, or at an idle thread's own newest event, missed nothing.
-    assert.deepEqual(yield* replay(liveCursor), Exit.succeed(Option.none()));
-    assert.deepEqual(yield* replay(idleCursor, idleThreadId), Exit.succeed(Option.none()));
+    const event = commandItem(threadId, now, 3);
+    const live = yield* sink
+      .stream({ threadId, afterSequence: liveCursor })
+      .pipe(Stream.runHead, Effect.forkChild({ startImmediately: true }));
+    yield* sink.write({ events: [event] });
+    assert.equal(Option.getOrThrow(yield* Fiber.join(live)).event.id, event.id);
+    const idle = yield* sink
+      .stream({ threadId: idleThreadId, afterSequence: idleCursor })
+      .pipe(Stream.runDrain, Effect.forkChild({ startImmediately: true }));
+    // The same check, started later, has found its gap by now.
+    yield* reload(staleCursor);
+    assert.isUndefined(idle.pollUnsafe());
 
     // A reader that captured its cursor moments ago is not checked: another thread's cursor
     // can sit below the boundary without having missed anything.

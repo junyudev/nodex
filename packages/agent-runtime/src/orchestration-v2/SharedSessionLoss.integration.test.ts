@@ -344,6 +344,12 @@ const assertRecovering = (children: Turn[]) =>
           event.payload.id === child.runId &&
           event.payload.recovery !== undefined,
       );
+      yield* waitEvent(
+        (event) =>
+          event.type === "run-attempt.updated" &&
+          event.payload.id === child.attemptId &&
+          event.payload.status === "failed",
+      );
       const projection = yield* orchestrator.getThreadProjection(child.threadId);
       const run = projection.runs.find((candidate) => candidate.id === child.runId)!;
       assert.equal(run.status, "running");

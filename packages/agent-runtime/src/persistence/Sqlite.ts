@@ -1,5 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import * as DateTime from "effect/DateTime";
@@ -163,9 +164,26 @@ export const layerFromPathWithoutSearch = (
   options?: { readonly workerConnections: boolean },
 ) => Layer.provideMerge(layerSetup, NodeSqliteClient.layer({ filename: dbPath, ...options }));
 
-export const layerMemory = Layer.provideMerge(
-  layerSetup,
-  NodeSqliteClient.layer({ filename: ":memory:" }),
+/**
+ * A store of its own that disappears with its scope, for tests. It opens the connections the Runtime
+ * opens, on their own threads, so a test meets the same waits between statements, the same late
+ * write failures and the same separate reads. In-memory databases run on the calling thread and
+ * hide all of them.
+ */
+export const layerMemory = Layer.unwrap(
+  Effect.gen(function* () {
+    const directory = yield* Effect.acquireRelease(
+      Effect.sync(() => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "nodex-store-"))),
+      // A reader that was given up on may still be closing its files, so removal retries.
+      (path) =>
+        Effect.promise(() =>
+          NodeFS.promises.rm(path, { recursive: true, force: true, maxRetries: 5 }),
+        ),
+    );
+    return layerFromPathWithoutSearch(NodePath.join(directory, "runtime.sqlite"), {
+      workerConnections: true,
+    });
+  }),
 );
 
 export const layerConfig = Layer.unwrap(
