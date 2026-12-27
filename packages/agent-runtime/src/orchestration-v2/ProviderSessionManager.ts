@@ -2251,7 +2251,7 @@ export const layerWithOptions = (
             label: "Provider event subscription",
             ...BoundedQueue.AGENT_OUTPUT_BUDGET,
             sizeOf: ProviderAdapter.providerEventBytes,
-            joining: ProviderAdapter.joiningStreamedText,
+            joining: ProviderAdapter.joiningProgress,
             mapOverflow: (cause) =>
               new ProviderAdapter.ProviderAdapterEventStreamError({
                 driver: runtime.driver,

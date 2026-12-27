@@ -1,8 +1,13 @@
 import { assert, it } from "@effect/vitest";
 import {
   MessageId,
+  NodeId,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2Subagent,
   ProviderDriverKind,
+  ProviderInstanceId,
   ProviderSessionId,
+  RunId,
   ThreadId,
   TurnItemId,
 } from "@nodex/runtime-contracts";
@@ -87,6 +92,74 @@ it.effect("preserves FIFO causality across threads with independent admission bu
       assert.deepEqual(
         Array.from(yield* buffer.events.pipe(Stream.take(4), Stream.runCollect)),
         events,
+      );
+    }),
+  ),
+);
+
+it.effect("holds only the latest progress of a workflow while its reader is behind", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const buffer = yield* makeBuffer(4);
+      const coordinator = ThreadId.make("coordinator");
+      const progress = (
+        updatedAt: number,
+        newMember: string | undefined,
+        status: OrchestrationV2Subagent["status"] = "running",
+      ): Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "subagent.updated" }> => ({
+        type: "subagent.updated",
+        driver,
+        subagent: {
+          id: NodeId.make("workflow"),
+          threadId: ThreadId.make("root"),
+          runId: RunId.make("run"),
+          parentNodeId: NodeId.make("root"),
+          origin: "provider_native",
+          createdBy: "agent",
+          driver,
+          providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+          providerThreadId: null,
+          childThreadId: coordinator,
+          nativeTaskRef: null,
+          prompt: "",
+          title: null,
+          model: null,
+          status,
+          result: null,
+          startedAt: DateTime.makeUnsafe(0),
+          completedAt: null,
+          updatedAt: DateTime.makeUnsafe(updatedAt),
+        },
+        ...(newMember === undefined
+          ? {}
+          : {
+              workflowMemberThreads: [{ id: ThreadId.make(newMember) } as OrchestrationV2AppThread],
+            }),
+      });
+      yield* buffer.offer(progress(1, "first"));
+      yield* buffer.offer(event("root", "said meanwhile"));
+      for (let update = 2; update < 40; update++)
+        yield* buffer.offer(progress(update, update === 20 ? "second" : undefined));
+      yield* buffer.offer(progress(40, undefined, "completed"));
+      // The same task can be resumed: what it does then never joins what came before its end.
+      yield* buffer.offer(progress(41, undefined));
+      const received = yield* buffer.events.pipe(Stream.take(4), Stream.runCollect);
+      assert.deepEqual(
+        Array.from(received).map((next) =>
+          next.type === "subagent.updated"
+            ? [
+                next.subagent.status,
+                DateTime.toEpochMillis(next.subagent.updatedAt),
+                next.workflowMemberThreads?.map((thread) => thread.id),
+              ]
+            : next.type,
+        ),
+        [
+          ["running", 39, [ThreadId.make("first"), ThreadId.make("second")]],
+          "message.updated",
+          ["completed", 40, undefined],
+          ["running", 41, undefined],
+        ],
       );
     }),
   ),

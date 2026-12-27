@@ -103,7 +103,8 @@ export type ProviderEventAddresses = ReturnType<typeof makeProviderEventAddresse
 
 /**
  * FIFO delivery preserves cross-thread causality; admission budgets belong to individual threads.
- * Only streamed text can arrive early, with a waiting flush of the same text: nothing depends on it.
+ * Only streamed text and a subagent's progress can arrive early, with the waiting event of the same
+ * record that they join: nothing depends on either.
  */
 export const makeProviderEventBuffer = Effect.fnUntraced(function* (options: {
   readonly mapOverflow: (
@@ -140,7 +141,7 @@ export const makeProviderEventBuffer = Effect.fnUntraced(function* (options: {
         maxItems,
         maxBytes,
         sizeOf: ProviderAdapter.providerEventBytes,
-        joining: ProviderAdapter.joiningStreamedText,
+        joining: ProviderAdapter.joiningProgress,
       }),
     };
     lanes.set(key, lane);
