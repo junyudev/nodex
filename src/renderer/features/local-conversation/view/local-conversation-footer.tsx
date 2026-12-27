@@ -81,7 +81,7 @@ function LocalConversationFooterChrome({
 }) {
   return (
     <div
-      className="flex flex-col has-[[data-above-composer-fixed-spacer=floating]]:-mt-8"
+      className="group/footer flex flex-col has-[[data-above-composer-fixed-spacer=floating]]:-mt-8"
       data-thread-find-composer="true"
     >
       {catchUpControl}
@@ -412,7 +412,12 @@ function DockedLocalConversationFooter({
       getScrollElement() ?? editor?.closest<HTMLElement>("[data-new-thread-home-main]"),
     );
   const catchUpControl = (
-    <div className="relative h-0" data-thread-catch-up-control="true">
+    <div
+      // The step pill returns to the latest message too, and says more, so it takes the arrow's
+      // place. The arrow fades where it stood while the footer makes room for the pill.
+      className="relative h-0 transition-[opacity,visibility] duration-150 ease-in-out group-has-[[data-above-composer-fixed-spacer=floating]]/footer:top-8 group-has-[[data-turn-steps=pill]]/footer:invisible group-has-[[data-turn-steps=pill]]/footer:opacity-0 motion-reduce:transition-none"
+      data-thread-catch-up-control="true"
+    >
       <AnimatePresence initial={false}>
         {showCatchUpControl ? (
           <motion.div

@@ -267,8 +267,8 @@ function AboveComposerFixedContentLayer({
                   <motion.div
                     key="steps"
                     // The card names the step in full, so in a narrow pill its text gives way
-                    // first, down to its mark and position.
-                    className="min-w-18 shrink-[999]"
+                    // first, down to its mark, position and arrow.
+                    className="min-w-23 shrink-[999]"
                     initial={{ opacity: 0 }}
                     animate={{ opacity: 1 }}
                     exit={{ opacity: 0 }}

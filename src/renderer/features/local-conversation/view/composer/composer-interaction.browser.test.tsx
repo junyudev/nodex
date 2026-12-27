@@ -23,7 +23,13 @@ import { TestComposerScopePath, TestThreadRouteScopePath } from "@/test/maitai-s
 import { createCommandKeymapState } from "../../../../../shared/command-keybindings";
 import type { PersistedAtomEvent, PersistedAtomMutation } from "../../../../../shared/ipc-api";
 import type { ThreadFooterModel } from "../../thread-stage-types";
-import { LocalConversationAboveComposerQueuePortalHost } from "../local-conversation-above-composer-portal";
+import {
+  LocalConversationAboveComposerPortal,
+  LocalConversationAboveComposerQueuePortalHost,
+} from "../local-conversation-above-composer-portal";
+import { buildAboveComposerTurnDiffBlock } from "../local-conversation-above-composer-portal.test-fixtures";
+import { buildTurnSteps } from "../../projection/turn-steps";
+import { TurnStepsPillContent } from "../shared/turn-steps";
 import { LocalConversationComposerShell } from "./local-conversation-composer-shell";
 import { ThreadComposer } from "./local-conversation-thread-composer";
 import { LocalConversationFooter } from "../local-conversation-footer";
@@ -587,6 +593,74 @@ describe("local conversation thread composer", () => {
       right: reachesSide(box.right - frame.left - 1, -1),
     };
   }
+
+  test("the step pill takes the catch-up arrow's place, and changed files alone leave it", async () => {
+    const fixture = composerModel(true);
+    const model = { ...fixture, body: { ...fixture.body, turnCount: 1 } };
+    const onReturn = vi.fn();
+    const onReview = vi.fn();
+    const steps = buildTurnSteps({
+      list: { goal: null, steps: [{ step: "Patch the footer", status: "inProgress" }] },
+      turnStatus: "inProgress",
+      isLatestTurn: true,
+      awaitsPerson: false,
+      awaitsOutside: false,
+      agentsAtWork: 0,
+      brief: false,
+    });
+    const tree = (shows: { steps: boolean; diff: boolean }) => (
+      <AppProviders>
+        <TestThreadRouteScopePath>
+          <EnsureLocalConversationThreadScrollController>
+            <div style={{ width: 720, height: 480 }}>
+              <LocalConversationThreadScrollLayout
+                footer={<LocalConversationFooter model={model} actions={buildComposerActions()} />}
+              >
+                <div style={{ height: 2_000 }} />
+                <LocalConversationAboveComposerPortal
+                  blocks={shows.diff ? [buildAboveComposerTurnDiffBlock()] : []}
+                  steps={
+                    shows.steps ? <TurnStepsPillContent model={steps} onReturn={onReturn} /> : null
+                  }
+                  conversationId={model.threadId}
+                  isLatestTurn
+                  isStreamingTurn
+                  onOpenTurnDiffReview={onReview}
+                  threadCwd="/tmp/project"
+                />
+              </LocalConversationThreadScrollLayout>
+            </div>
+          </EnsureLocalConversationThreadScrollController>
+        </TestThreadRouteScopePath>
+      </AppProviders>
+    );
+    const view = render(tree({ steps: false, diff: true }));
+    const arrow = () =>
+      view.queryByRole("button", { name: "Scroll to latest message" }) as HTMLElement | null;
+    const pill = () => view.container.querySelector<HTMLElement>('[data-turn-steps="pill"]');
+    await act(async () => {
+      const viewport = view.container.querySelector<HTMLElement>(
+        "[data-local-conversation-thread-body]",
+      );
+      if (!viewport) throw new Error("Expected the conversation viewport");
+      viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: -600, bubbles: true }));
+      viewport.scrollTop -= 600;
+    });
+    await waitFor(() => expect(arrow()).toBeTruthy());
+
+    await act(async () => view.rerender(tree({ steps: true, diff: true })));
+    await waitFor(() => expect(arrow()).toBeNull());
+    // Its padding returns too, up to the changed files, which stay their own control.
+    const step = pill()!.getBoundingClientRect();
+    const at = (x: number, y: number) => document.elementFromPoint(x, y)?.closest("button");
+    await waitFor(() => expect(at(step.left - 8, step.top - 4)).toBe(pill()));
+    const review = view.getByRole("button", { name: "Review changed files" });
+    const reviewRect = review.getBoundingClientRect();
+    expect(at(reviewRect.left + 2, reviewRect.top + reviewRect.height / 2)).toBe(review);
+
+    await act(async () => view.rerender(tree({ steps: false, diff: false })));
+    await waitFor(() => expect(arrow()).toBeTruthy());
+  });
 
   test("the attached rail keeps its rounded border around a queued message in both themes", async () => {
     const root = document.documentElement;

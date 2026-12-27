@@ -2,6 +2,7 @@ import { motion } from "motion/react";
 import { useState, type ComponentType, type ReactNode, type Ref } from "react";
 import {
   ActivitySpinnerIcon,
+  DownArrowIcon,
   StepDoneIcon,
   StepFailedIcon,
   StepPendingIcon,
@@ -299,7 +300,10 @@ export function TurnStepsCard({
   );
 }
 
-/** Where the work stands, for where the card is out of sight: its own step, or whom it awaits. */
+/**
+ * Where the work stands, for where the card is out of sight: its own step, or whom it awaits.
+ * It takes the place of the footer's catch-up arrow, so it carries that arrow and its name.
+ */
 export function TurnStepsPillContent({
   model,
   hold = null,
@@ -325,13 +329,17 @@ export function TurnStepsPillContent({
     <button
       type="button"
       data-turn-steps="pill"
-      className="text-size-chat flex max-w-full min-w-0 cursor-interaction items-center gap-1.5 rounded-sm focus-visible:ring-1 focus-visible:ring-token-focus-border focus-visible:outline-none"
+      // The pill's padding around the step answers a click too, up to whatever stands beside it.
+      className="group/return text-size-chat relative flex max-w-full min-w-0 cursor-interaction items-center gap-1.5 rounded-sm before:absolute before:-inset-y-1.5 before:-start-3 before:-end-1 focus-visible:ring-1 focus-visible:ring-token-focus-border focus-visible:outline-none [:last-child>&]:before:-end-3"
       onClick={onReturn}
     >
       <StepMark mark={step?.mark ?? "waiting"} forPerson={hold?.forPerson} />
       <span className="max-w-80 min-w-0 truncate text-token-foreground">{text}</span>
       {index === null ? null : (
-        <span className="shrink-0 whitespace-nowrap text-token-text-secondary tabular-nums">
+        <span
+          data-turn-steps-position="true"
+          className="shrink-0 whitespace-nowrap text-token-text-secondary tabular-nums"
+        >
           {intl.formatMessage(
             { id: "conversation.turnSteps.position", defaultMessage: "{number} / {total}" },
             {
@@ -341,6 +349,16 @@ export function TurnStepsPillContent({
           )}
         </span>
       )}
+      <span
+        role="img"
+        aria-label={intl.formatMessage({
+          id: "conversation.footer.scrollToLatest",
+          defaultMessage: "Scroll to latest message",
+        })}
+        className="flex shrink-0 text-token-text-secondary group-hover/return:text-token-foreground"
+      >
+        <DownArrowIcon className="size-3.5" />
+      </span>
     </button>
   );
 }

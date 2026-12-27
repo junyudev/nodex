@@ -315,7 +315,7 @@ describe("local conversation above composer portal", () => {
         expect(pillRect.width).toBeGreaterThan(0);
         expect(pillRect.width).toBeLessThanOrEqual(boundaryRect.width + 0.5);
         // The step's text gives way first; how far the work got stays readable.
-        const position = step.lastElementChild as HTMLElement;
+        const position = step.querySelector<HTMLElement>("[data-turn-steps-position]")!;
         expect(position.textContent).toBe("2 / 3");
         expect(position.getBoundingClientRect().right).toBeLessThanOrEqual(
           step.getBoundingClientRect().right + 0.5,
