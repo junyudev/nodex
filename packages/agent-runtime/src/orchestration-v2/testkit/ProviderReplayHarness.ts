@@ -53,7 +53,6 @@ import * as McpAppModelContext from "../../mcpApps/McpAppModelContext.ts";
 import * as RunExecutionService from "../RunExecutionService.ts";
 import * as RunFinalizationService from "../RunFinalization.ts";
 import * as RuntimePolicy from "../RuntimePolicy.ts";
-import * as TurnItemPositionStore from "../TurnItemPositionStore.ts";
 import { RuntimeApprovals } from "../RuntimeApprovals.ts";
 import * as RuntimeApprovalsLive from "../RuntimeApprovalsLive.ts";
 import * as RuntimeRequestService from "../RuntimeRequestService.ts";
@@ -314,7 +313,6 @@ export function layerWithRegistry<Error>(
     ProjectStore.layer,
     CommandReceiptStore.layer,
     EffectOutbox.layer,
-    TurnItemPositionStore.layer,
   ).pipe(Layer.provide(layerDatabase));
   const layerEventSinkProvided = EventSink.layerFromStores.pipe(
     Layer.provide(Layer.mergeAll(layerStores, layerDatabase)),

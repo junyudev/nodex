@@ -41,7 +41,6 @@ import * as RuntimeApprovalsLive from "./RuntimeApprovalsLive.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ThreadForkService from "./ThreadForkService.ts";
-import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import * as ProviderContinuationService from "./ProviderContinuationService.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 
@@ -70,7 +69,6 @@ export const layerStores = Layer.mergeAll(
   ProjectStore.layer,
   layerCommandReceiptStoreProvided,
   EffectOutbox.layer,
-  TurnItemPositionStore.layer,
 );
 
 export const layerEventSink = EventSink.layerFromStores.pipe(Layer.provide(layerStores));

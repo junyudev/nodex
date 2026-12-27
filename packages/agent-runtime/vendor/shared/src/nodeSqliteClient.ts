@@ -32,6 +32,7 @@ import * as Statement from "effect/sql/Statement";
 
 import {
   type ConnectionStatement,
+  type DetachedSavepoint,
   makeTransactionBatch,
   type StatementsOutcome,
 } from "./sqliteTransactionBatch.ts";
@@ -375,6 +376,8 @@ interface ConnectionWorker {
   readonly connection: Connection;
   /** Runs the open transaction's writes that were kept back, so a failure among them surfaces. */
   readonly settle: Effect.Effect<void, SqlError>;
+  readonly check: Effect.Effect<void, SqlError>;
+  readonly detach: () => DetachedSavepoint;
   readonly started: Promise<WorkerStartup>;
   /** Closes the database before the thread ends, so its locks and WAL are released in order. */
   readonly close: () => Promise<void>;
@@ -557,7 +560,8 @@ const startConnectionWorker = (
     }
     await worker.terminate();
   };
-  const self: ConnectionWorker = { worker, connection, settle: batch.settle, started, close };
+  const { settle, check, detach } = batch;
+  const self: ConnectionWorker = { worker, connection, settle, check, detach, started, close };
   return self;
 };
 
@@ -1049,6 +1053,7 @@ const make = Effect.fn("makeWithDatabase")(function* (
   });
   if (writer !== undefined) {
     const { withTransaction } = client;
+    unsettled.set(client, { withTransaction, writer });
     // A savepoint is released only after its writes ran, so one that fails still rolls back.
     Object.assign(client, {
       withTransaction: <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -1064,6 +1069,40 @@ const make = Effect.fn("makeWithDatabase")(function* (
   writerLocks.set(client, semaphore);
   return client;
 });
+
+const unsettled = new WeakMap<
+  Client.SqlClient,
+  Pick<Client.SqlClient, "withTransaction"> & { readonly writer: ConnectionWorker }
+>();
+
+/**
+ * A savepoint for a caller that can lose it together with the enclosing level. It rolls back alone
+ * when `effect` fails, but does not make a trip to learn whether its writes did: one that fails
+ * afterwards fails the enclosing level.
+ */
+export const withUnsettledSavepoint = <A, E, R>(
+  client: Client.SqlClient,
+  effect: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E | SqlError, R> => {
+  const own = unsettled.get(client);
+  return own === undefined
+    ? client.withTransaction(effect)
+    : own.withTransaction(Effect.tap(effect, () => own.writer.check));
+};
+
+/**
+ * A savepoint that can be lost without the transaction around it, and costs no trip either. If one
+ * of its writes fails after it ended, it alone is rolled back. The result tells whether that
+ * happened, once the transaction has committed.
+ */
+export const withDetachedSavepoint = <A, E, R>(
+  client: Client.SqlClient,
+  effect: Effect.Effect<A, E, R>,
+): Effect.Effect<() => SqlError | undefined, E | SqlError, R> =>
+  Effect.suspend(() => {
+    const savepoint = unsettled.get(client)?.writer.detach();
+    return Effect.as(withUnsettledSavepoint(client, effect), () => savepoint?.lost);
+  });
 
 export const layer = (config: SqliteClientConfig): Layer.Layer<Client.SqlClient, SqlError> =>
   Layer.effect(Client.SqlClient, make(config)).pipe(Layer.provide(Reactivity.layer));

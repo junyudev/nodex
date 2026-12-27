@@ -585,17 +585,31 @@ stream replaces an earlier one. A lone snapshot on an idle writer commits at onc
 for a batch to fill. Requests and their cards, terminals, lifecycle changes and conditional writes
 run on their own after their stream's queued snapshots, and any other write waits only for queued
 snapshots of the Threads it writes, so a write that follows a snapshot also follows it in the
-log. A failed snapshot rolls back alone and fails only its stream, which recovers its
-observation. Code-owned row limits and event types are part of the statement text, so a
-prepared statement is never compiled again before it runs, and every connection keeps statement
-journals in memory. A separate connection checkpoints beside the writer once the WAL holds about
-32 MiB, so a page rewritten by many commits is copied into the database once per checkpoint and no
-commit waits for the checkpoint's sync; the writer checkpoints itself only as a backstop at four
-times that size. Checkpoints flush the drive's cache, so what they copy survives power loss; the
-commits since the last checkpoint are what a crash of the computer can lose. Chat search indexes
-each message and command separately, so a change re-indexes only what it touched. Tests gate the WAL pages a
-representative update costs, alone and shared across concurrent streams, and fail when a
-statement is compiled again; see
+log.
+
+Recording keeps up on a busy computer because a commit does not wait for the database once per
+statement. The writer runs on its own thread, and every trip there and back wakes two threads,
+which a busy computer delays by milliseconds each time while every other chat waits its turn. So
+one read brings everything a transaction must know before it writes, for every row it was announced
+to write: where the log ends, each item's position and the stored rows that repeated snapshots are
+compared with. All its writes then travel with the `COMMIT`. A commit normally takes those two
+trips whether it holds one event or sixty-four.
+
+A failure costs only the stream it happened in, which recovers its observation. A snapshot that
+fails as it is processed rolls back alone. A write the database refuses is found out only after
+its caller moved on, so it undoes its stream's whole part of the shared commit. Events are
+published once their commit has kept them, and the other streams' writes stand.
+
+Code-owned row limits and event types are part of the statement text, so a prepared statement is
+never compiled again before it runs, and every connection keeps statement journals in memory. A
+separate connection checkpoints beside the writer once the WAL holds about 32 MiB, so a page
+rewritten by many commits is copied into the database once per checkpoint and no commit waits for
+the checkpoint's sync; the writer checkpoints itself only as a backstop at four times that size.
+Checkpoints flush the drive's cache, so what they copy survives power loss; the commits since the
+last checkpoint are what a crash of the computer can lose. Chat search indexes each message and
+command separately, so a change re-indexes only what it touched. Tests gate the WAL pages and the
+trips to the writer a representative update costs, alone and shared across concurrent streams, and
+fail when a statement is compiled again; see
 [ADR 0094](adr/0094-execution-outlives-the-window-and-stores-each-fact-once.md) for the direction
 beyond this.
 

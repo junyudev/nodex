@@ -97,6 +97,7 @@ interface Job {
   readonly stream: StreamState;
   /** Still in its stream's queue, holding one of the backlog's `MAX_QUEUED` slots. */
   queued: boolean;
+  readonly snapshot: ProviderSnapshot;
   readonly key: string;
   /** The snapshot's Thread and its stream's owner, which its processing may also write. */
   readonly threadIds: ReadonlySet<string>;
@@ -200,13 +201,25 @@ const withoutParentSpan = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     (context: Context.Context<R>) => Context.omit(Tracer.ParentSpan)(context) as Context.Context<R>,
   );
 
+export type Work = Effect.Effect<void, ProviderCommitBatchError>;
+
 export const make = Effect.fnUntraced(function* (
-  commit: (
-    work: Effect.Effect<void, ProviderCommitBatchError>,
-  ) => Effect.Effect<void, ProviderCommitBatchError>,
-  isolate: (
-    work: Effect.Effect<void, ProviderCommitBatchError>,
-  ) => Effect.Effect<void, ProviderCommitBatchError> = (work) => work,
+  /** Runs `work` in one transaction, which is about to write `snapshots`. */
+  commit: (work: Work, snapshots: ReadonlyArray<ProviderSnapshot>) => Work,
+  isolate: {
+    /**
+     * Runs one stream's share of a commit, so that losing it costs no other stream anything. The
+     * share can be lost even after it ran; the result tells, once the transaction has committed.
+     */
+    readonly share: (
+      work: Work,
+    ) => Effect.Effect<() => ProviderCommitBatchError | undefined, ProviderCommitBatchError>;
+    /** Runs one snapshot of a share, so that its failure keeps the share's earlier ones. */
+    readonly snapshot: (work: Work) => Work;
+  } = {
+    share: Effect.as(() => undefined),
+    snapshot: (work) => work,
+  },
 ) {
   const wake = yield* Queue.sliding<void>(1);
   const backlog = yield* Semaphore.make(MAX_QUEUED);
@@ -227,8 +240,7 @@ export const make = Effect.fnUntraced(function* (
   const enqueue = Effect.fnUntraced(function* <A, E, R>(
     effect: Effect.Effect<A, E, R>,
     stream: StreamState,
-    entity: { readonly key: string; readonly threadId: string },
-    bytes: number,
+    snapshot: ProviderSnapshot,
     skipped: A,
   ) {
     const caller = yield* Effect.context<R>();
@@ -238,15 +250,17 @@ export const make = Effect.fnUntraced(function* (
     const release = () => {
       if (pending.delete(job)) stream.unsettled--;
     };
-    const threadIds = new Set([entity.threadId]);
+    const entity = snapshotEntity(snapshot);
+    const threadIds = new Set<string>([entity.threadId]);
     if (stream.priority !== undefined) threadIds.add(stream.priority.threadId);
     const job: Job = {
       stream,
       queued: false,
+      snapshot,
       key: entity.key,
       threadIds,
       queuedAt: yield* Clock.currentTimeMillis,
-      bytes,
+      bytes: snapshotBytes(snapshot),
       execute: effect.pipe(
         Effect.tapCause((cause) =>
           Effect.sync(() => {
@@ -314,8 +328,7 @@ export const make = Effect.fnUntraced(function* (
     const delegated = stream.priority?.delegated === true && !starved;
     return [delegated ? 1 : 0, stream.finishing ? 0 : 1, stream.servedAt];
   };
-  // A person's own conversations before delegated work; within a tier, streams finishing a
-  // control first, then the stream served longest ago.
+  // A person's conversations first, then delegated work; within a tier, streams finishing a control first, then the stream served longest ago.
   const nextBatch = (now: number): Batch | undefined => {
     const ready = Array.from(streams, (stream) =>
       stream.jobs.length === 0 ? [] : [{ stream, rank: rank(stream, now) }],
@@ -357,36 +370,45 @@ export const make = Effect.fnUntraced(function* (
     Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         const outcomes = new Map<Job, Exit.Exit<void, ProviderCommitBatchError>>();
+        const fail = (share: ReadonlyArray<Unit>, cause: Cause.Cause<ProviderCommitBatchError>) => {
+          for (const { job } of share) {
+            job.stream.owner.active = false;
+            if (Exit.isSuccess(outcomes.get(job) ?? Exit.void))
+              outcomes.set(job, Exit.failCause(cause));
+          }
+        };
+        let detached: Array<{
+          readonly share: ReadonlyArray<Unit>;
+          readonly lost: () => ProviderCommitBatchError | undefined;
+        }> = [];
         let taken = 0;
         const work = Effect.gen(function* () {
           // A retried transaction runs this again from the first unit.
           outcomes.clear();
+          detached = [];
           taken = 0;
           const startedAt = yield* Clock.monotonicTimeNanos;
-          for (const { job, superseded } of units) {
-            // Cutting only helps a write that needs none of the units still to run.
-            if (
-              taken > 0 &&
-              waitingWrites.size > 0 &&
-              (yield* Clock.monotonicTimeNanos) - startedAt >= MAX_HOLD_NANOS &&
-              Array.from(waitingWrites).some((jobs) =>
-                units
-                  .slice(taken)
-                  .every(
-                    (unit) => !jobs.has(unit.job) && !unit.superseded.some((j) => jobs.has(j)),
-                  ),
-              )
-            )
-              return;
+          // Cutting only helps a write that needs none of the units still to run.
+          const cut = Effect.map(Clock.monotonicTimeNanos, (now) => {
+            if (taken === 0 || now - startedAt < MAX_HOLD_NANOS) return false;
+            const rest = units.slice(taken);
+            return Array.from(waitingWrites).some((jobs) =>
+              rest.every(({ job, superseded }) => ![job, ...superseded].some((j) => jobs.has(j))),
+            );
+          });
+          const runUnit = Effect.fnUntraced(function* (
+            { job, superseded }: Unit,
+            isolated: boolean,
+          ) {
             taken++;
             if (!job.stream.owner.active) {
               yield* job.cancel;
               for (const replaced of superseded) yield* replaced.cancel;
-              continue;
+              return;
             }
             const running = yield* Deferred.make<void>();
             job.stream.running = running;
-            const outcome = yield* (units.length > 1 ? isolate(job.execute) : job.execute).pipe(
+            const outcome = yield* (isolated ? isolate.snapshot(job.execute) : job.execute).pipe(
               Effect.exit,
               Effect.ensuring(
                 Effect.suspend(() => {
@@ -396,15 +418,42 @@ export const make = Effect.fnUntraced(function* (
               ),
             );
             outcomes.set(job, outcome);
-            if (Exit.isFailure(outcome)) {
-              job.stream.owner.active = false;
-              if (units.length === 1) return yield* Effect.failCause(outcome.cause);
+            if (Exit.isSuccess(outcome)) return;
+            job.stream.owner.active = false;
+            // Without a savepoint of its own, its writes go with the level around it.
+            if (!isolated) yield* Effect.failCause(outcome.cause);
+          });
+          while (taken < units.length && !(yield* cut)) {
+            const { stream } = units[taken]!.job;
+            const other = units.findIndex(
+              (unit, index) => index > taken && unit.job.stream !== stream,
+            );
+            const share = units.slice(taken, other < 0 ? units.length : other);
+            const run = Effect.gen(function* () {
+              for (const unit of share) {
+                if (yield* cut) return;
+                yield* runUnit(unit, share.length > 1);
+              }
+            });
+            if (share.length === units.length) {
+              yield* run;
+              continue;
             }
+            const outcome = yield* Effect.exit(isolate.share(run));
+            if (Exit.isSuccess(outcome)) detached.push({ share, lost: outcome.value });
+            else fail(share, outcome.cause);
           }
         });
         const exit = yield* restore(
-          commit(work).pipe(Effect.provideService(CurrentWorker, yield* Effect.fiberId)),
+          commit(
+            work,
+            units.map(({ job }) => job.snapshot),
+          ).pipe(Effect.provideService(CurrentWorker, yield* Effect.fiberId)),
         ).pipe(Effect.exit);
+        for (const { share, lost } of detached) {
+          const cause = lost();
+          if (cause !== undefined) fail(share, Cause.fail(cause));
+        }
         const committed = taken === 0 ? units : units.slice(0, taken);
         const jobs = committed.flatMap((unit) => [unit.job, ...unit.superseded]);
         yield* Effect.annotateCurrentSpan({
@@ -432,13 +481,17 @@ export const make = Effect.fnUntraced(function* (
         return committed.length;
       }),
     ).pipe(Effect.withSpan("orchestrationV2.ProviderCommitBatch.flush"));
+  const commitBatch = Effect.fnUntraced(function* (batch: Batch) {
+    yield* backlog.release(batch.dequeued);
+    let units = batch.units;
+    while (units.length > 0) {
+      units = units.slice(yield* commitPrefix(units, batch.reason));
+    }
+  });
   yield* Effect.forever(
     Effect.gen(function* () {
       const batch = nextBatch(yield* Clock.currentTimeMillis);
-      if (batch === undefined) return yield* Queue.take(wake);
-      yield* backlog.release(batch.dequeued);
-      let units = batch.units;
-      while (units.length > 0) units = units.slice(yield* commitPrefix(units, batch.reason));
+      yield* batch === undefined ? Queue.take(wake) : commitBatch(batch);
     }),
   ).pipe(Effect.ensuring(shutdown), withoutParentSpan, Effect.forkScoped);
   /**
@@ -544,8 +597,7 @@ export const make = Effect.fnUntraced(function* (
             reply = yield* enqueue(
               process(snapshot).pipe(Effect.as(false)),
               stream,
-              snapshotEntity(snapshot),
-              snapshotBytes(snapshot),
+              snapshot,
               false,
             );
           } else {

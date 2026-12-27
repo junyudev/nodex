@@ -179,6 +179,7 @@ import {
   type ThreadPromptIndex,
 } from "./threadPromptIndex.ts";
 import * as PlanLiterals from "../persistence/PlanLiterals.ts";
+import { makeRecentMap } from "./recentMap.ts";
 
 export class ProjectionStoreApplyEventError extends Schema.TaggedError<ProjectionStoreApplyEventError>()(
   "ProjectionStoreApplyEventError",
@@ -2468,7 +2469,7 @@ const decodeRunPayload = Schema.decodeUnknownEffect(
 const decodeRunAttemptPayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2RunAttemptJsonSchema),
 );
-const decodeNodePayload = Schema.decodeUnknownEffect(
+export const decodeNodePayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2ExecutionNodeJsonSchema),
 );
 const decodeSubagentPayload = Schema.decodeUnknownEffect(
@@ -2486,12 +2487,12 @@ const decodeProviderTurnPayload = Schema.decodeUnknownEffect(
 const decodeRuntimeRequestPayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2RuntimeRequestJsonSchema),
 );
-const decodeMessagePayload = Schema.decodeUnknownEffect(
+export const decodeMessagePayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2ConversationMessageJsonSchema),
 );
 const decodePlanArtifact = Schema.decodeUnknownEffect(OrchestrationV2PlanArtifactSchema);
 const decodePlanPayload = (json: string) => decodePlanArtifact(parseEncodedPayload(json));
-const decodeTurnItemPayload = Schema.decodeUnknownEffect(
+export const decodeTurnItemPayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2TurnItemJsonSchema),
 );
 /** Read open imported items on the startup transaction before admitting a Runtime. */
@@ -2562,6 +2563,28 @@ interface TurnItemRow {
   readonly payload_json: string;
   readonly output: CompressedCommandOutput | null;
 }
+
+// `writeTurnItemRow` assigns these apart. Indexes hold an item's place and what moves as it runs.
+const TURN_ITEM_PLACE = [
+  "thread_id",
+  "run_id",
+  "node_id",
+  "provider_thread_id",
+  "provider_turn_id",
+  "ordinal",
+  "type",
+  "native_attachment_allowance",
+] as const satisfies ReadonlyArray<keyof TurnItemRow>;
+const TURN_ITEM_MOVING = ["status", "historical_text_bytes"] as const satisfies ReadonlyArray<
+  keyof TurnItemRow
+>;
+const TURN_ITEM_CONTENT = [
+  "parent_item_id",
+  "updated_at",
+  "text_length",
+  "text_json_bytes",
+  "payload_json",
+] as const satisfies ReadonlyArray<keyof TurnItemRow>;
 
 function stringField(payload: Record<string, unknown>, field: string): string {
   const value = payload[field];
@@ -3376,47 +3399,60 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         { discard: true },
       );
 
+    // What this store last wrote to the indexed columns that move while an item runs.
+    const recentTurnItems = makeRecentMap<
+      string,
+      Pick<TurnItemRow, "status" | "historical_text_bytes">
+    >(4096);
+
     /**
-     * Inserts a turn item, or assigns only the columns whose values changed. Nearly every column
-     * of this table feeds an index, and SQLite rewrites an index entry whenever its column is
-     * assigned, even to the same value. An update that only moves `status` and the payload
-     * therefore leaves the ordinal, run, node and provider indexes untouched, and an update that
-     * changes nothing writes nothing.
+     * Inserts a turn item, or updates it without reading it first. Nearly every column of this
+     * table feeds an index, and SQLite rewrites an index entry whenever a statement assigns its
+     * column, even to the same value. So the first statement assigns only what the last write of
+     * this item says has changed, and applies only while the item keeps its place. The second
+     * writes whatever then still differs, so a wrong guess costs index pages and never content. An
+     * update that changes nothing writes nothing.
      */
     const writeTurnItemRow = Effect.fnUntraced(function* (row: TurnItemRow) {
       const { output, ...columns } = row;
-      const current = yield* sql<Omit<TurnItemRow, "output"> & { readonly text_revision: number }>`
-        SELECT turn_item_id, thread_id, run_id, node_id, provider_thread_id, provider_turn_id,
-          parent_item_id, ordinal, type, status, updated_at, historical_text_bytes,
-          native_attachment_allowance, text_length, text_json_bytes, payload_json, text_revision
-        FROM orchestration_v2_projection_turn_items
-        WHERE turn_item_id = ${row.turn_item_id}
-      `;
-      const existing = current[0];
-      if (existing === undefined) {
-        yield* sql`INSERT INTO orchestration_v2_projection_turn_items ${sql.insert({
+      const recent = recentTurnItems.get(row.turn_item_id);
+      const moved = TURN_ITEM_MOVING.filter((name) => recent?.[name] !== row[name]);
+      const kept = TURN_ITEM_MOVING.filter((name) => recent?.[name] === row[name]);
+      const stored = (name: string) => sql`orchestration_v2_projection_turn_items.${sql(name)}`;
+      const same = (names: ReadonlyArray<string>) =>
+        sql.and(names.map((name) => sql`${stored(name)} IS excluded.${sql(name)}`));
+      const write = (indexed: ReadonlyArray<string>, when: Statement.Fragment) => sql`
+        INSERT INTO orchestration_v2_projection_turn_items ${sql.insert({
           ...columns,
           output_zstd: output?.zstd ?? null,
           output_bytes: output?.bytes ?? 0,
-        })}`;
-        return;
-      }
-      const changed: Record<string, unknown> = {};
-      for (const [column, value] of Object.entries(columns) as Array<
-        [keyof typeof columns, unknown]
-      >)
-        if (existing[column] !== value) changed[column] = value;
-      // A snapshot without output never erases the output already stored.
-      if (output !== null) {
-        changed.output_zstd = output.zstd;
-        changed.output_bytes = output.bytes;
-      }
-      // Every write of a text item is a new text revision, as appends are.
-      if (existing.text_length !== null || row.text_length !== null)
-        changed.text_revision = existing.text_revision + 1;
-      if (Object.keys(changed).length === 0) return;
-      yield* sql`UPDATE orchestration_v2_projection_turn_items SET ${sql.update(changed)}
-        WHERE turn_item_id = ${row.turn_item_id}`;
+        })}
+        ON CONFLICT(turn_item_id) DO UPDATE SET
+          ${sql.csv(
+            [
+              ...TURN_ITEM_CONTENT,
+              // A snapshot without output never erases the output already stored.
+              ...(output === null ? [] : ["output_zstd", "output_bytes"]),
+              ...indexed,
+            ].map((name) => sql`${sql(name)} = excluded.${sql(name)}`),
+          )},
+          -- Every write of a text item is a new text revision, as appends are.
+          text_revision = text_revision
+            + (${stored("text_length")} IS NOT NULL OR excluded.text_length IS NOT NULL)
+        WHERE ${when}`;
+      const unchanged =
+        moved.length === 0 && output === null && row.text_length === null
+          ? sql`${same(["payload_json"])} AND ${stored("text_length")} IS NULL`
+          : sql`0`;
+      yield* write(moved, sql`${same([...TURN_ITEM_PLACE, ...kept])} AND NOT (${unchanged})`);
+      yield* write(
+        [...TURN_ITEM_PLACE, ...TURN_ITEM_MOVING],
+        sql`NOT ${same([...TURN_ITEM_PLACE, ...TURN_ITEM_MOVING])}`,
+      );
+      recentTurnItems.set(row.turn_item_id, {
+        status: row.status,
+        historical_text_bytes: row.historical_text_bytes,
+      });
     });
 
     const apply: ProjectionStoreV2Shape["apply"] = (event) =>
@@ -4300,7 +4336,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             const { itemId, offset, revision, text, updatedAt } = event.payload;
             const chunk = encodeTextChunk(text);
             const now = DateTime.formatIso(updatedAt);
-            const rows = yield* sql<{ readonly turn_item_id: string }>`
+            // An append belongs after exactly the text it was written for. Without that base the
+            // chunk has no item to name, and the NOT NULL column refuses it.
+            const base = sql`thread_id = ${event.threadId} AND turn_item_id = ${itemId}
+              AND text_length = ${offset} AND text_revision = ${revision - 1}`;
+            yield* sql`INSERT INTO orchestration_v2_projection_turn_item_text_chunks
+              (thread_id, item_id, revision, text_json)
+              VALUES (${event.threadId},
+                (SELECT turn_item_id FROM orchestration_v2_projection_turn_items WHERE ${base}),
+                ${revision}, ${chunk})`;
+            yield* sql`
               UPDATE orchestration_v2_projection_turn_items
               SET text_length = text_length + ${text.length}, text_revision = ${revision},
                   text_json_bytes = text_json_bytes + ${Buffer.byteLength(chunk)},
@@ -4309,14 +4354,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                     + CASE WHEN text_length = 0 AND historical_text_bytes > 0 THEN 1 ELSE 0 END
                     ELSE 0 END,
                   updated_at = ${now}, payload_json = json_set(payload_json, '$.updatedAt', ${now})
-              WHERE thread_id = ${event.threadId} AND turn_item_id = ${itemId}
-                AND text_length = ${offset} AND text_revision = ${revision - 1}
-              RETURNING turn_item_id
+              WHERE ${base}
             `;
-            if (rows.length === 0)
-              return yield* Effect.fail(new Error("Turn item text append lost its durable base."));
-            yield* sql`INSERT INTO orchestration_v2_projection_turn_item_text_chunks
-              VALUES (${event.threadId}, ${itemId}, ${revision}, ${chunk})`;
             break;
           }
           case "turn-item.updated": {

@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Worker } from "node:worker_threads";
 
 import { assert, it } from "@effect/vitest";
 import {
@@ -17,9 +18,12 @@ import {
 import { fileChangeDetail, fileChangeItemFields } from "@nodex/runtime-shared/fileChanges";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
+import { vi } from "vite-plus/test";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as EventSink from "./EventSink.ts";
@@ -267,11 +271,12 @@ const COMMAND_HISTORY = 300;
 
 /**
  * Runs `writes` on a file store whose `threadCount` Threads each hold a few hundred command
- * items, and returns the WAL frames they cost. Each frame is a 4 KiB page a commit writes, and a
- * checkpoint writes it again. One connection and no search indexer write to the store, so the
- * WAL holds exactly what `writes` committed.
+ * items, and returns what they cost: WAL frames, and trips to the writer's thread. Each frame is a
+ * 4 KiB page a commit writes, and a checkpoint writes it again. Each trip wakes two threads, which
+ * a busy computer delays by milliseconds every time, while everyone else waits for the writer. No
+ * search indexer writes to the store, so the WAL holds exactly what `writes` committed.
  */
-const measureWalFrames = <E>(
+const measureWrites = <E>(
   threadCount: number,
   writes: (input: {
     readonly threadIds: ReadonlyArray<ThreadId>;
@@ -280,15 +285,32 @@ const measureWalFrames = <E>(
       index: number,
       revision: number,
     ) => OrchestrationV2DomainEvent & { readonly type: "turn-item.updated" };
-  }) => Effect.Effect<void, E, EventSink.EventSinkV2>,
+  }) => Effect.Effect<void, E, EventSink.EventSinkV2 | SqlClient.SqlClient>,
 ) =>
   Effect.gen(function* () {
+    let trips = 0;
+    const post = Worker.prototype.postMessage;
+    yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        vi.spyOn(Worker.prototype, "postMessage").mockImplementation(function (
+          this: Worker,
+          message: { readonly statements?: unknown },
+          ...rest
+        ) {
+          if (message.statements !== undefined) trips++;
+          return post.call(this, message, ...rest);
+        }),
+      ),
+      (spy) => Effect.sync(() => spy.mockRestore()),
+    );
     const directory = yield* Effect.acquireRelease(
       Effect.sync(() => mkdtempSync(join(tmpdir(), "nodex-item-writes-"))),
       (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
     );
     const dbPath = join(directory, "runtime.sqlite");
-    const database = SqlitePersistence.layerFromPathWithoutSearch(dbPath);
+    const database = SqlitePersistence.layerFromPathWithoutSearch(dbPath, {
+      workerConnections: true,
+    });
     const fileStores = Layer.mergeAll(
       database,
       EventStore.layer.pipe(Layer.provideMerge(database)),
@@ -327,13 +349,11 @@ const measureWalFrames = <E>(
 
       yield* sql`PRAGMA wal_autocheckpoint = 0`;
       yield* sql`PRAGMA wal_checkpoint(TRUNCATE)`;
+      trips = 0;
       yield* writes({ threadIds, update: item });
-      return Math.max(
-        0,
-        Math.floor(
-          ((statSync(`${dbPath}-wal`, { throwIfNoEntry: false })?.size ?? 32) - 32) / (4096 + 24),
-        ),
-      );
+      const spent = trips;
+      const wal = statSync(`${dbPath}-wal`, { throwIfNoEntry: false })?.size ?? 32;
+      return { trips: spent, frames: Math.max(0, Math.floor((wal - 32) / (4096 + 24))) };
     }).pipe(
       Effect.provide(
         Layer.fresh(Layer.mergeAll(fileStores, EventSink.layer.pipe(Layer.provide(fileStores)))),
@@ -351,11 +371,13 @@ const updatedItem = (update: number) => (update * 37) % COMMAND_HISTORY;
  * lower it when work is removed.
  */
 const MAX_WAL_FRAMES_PER_COMMAND_UPDATE = 19;
+/** One read of everything the update depends on, then every write with its `COMMIT`. */
+const MAX_TRIPS_PER_COMMIT = 2;
 
-it.effect("writes only the pages a command update changes", () =>
+it.effect("writes only the pages a command update changes, in two trips", () =>
   Effect.gen(function* () {
     const UPDATES = 100;
-    const frames = yield* measureWalFrames(1, ({ threadIds: [threadId], update }) =>
+    const { frames, trips } = yield* measureWrites(1, ({ threadIds: [threadId], update }) =>
       Effect.forEach(
         Array.from({ length: UPDATES }, (_, index) =>
           update(threadId!, updatedItem(index), index + 1),
@@ -365,6 +387,7 @@ it.effect("writes only the pages a command update changes", () =>
       ),
     );
     assert.isAtMost(frames / UPDATES, MAX_WAL_FRAMES_PER_COMMAND_UPDATE);
+    assert.isAtMost(trips / UPDATES, MAX_TRIPS_PER_COMMIT);
   }),
 );
 
@@ -376,42 +399,122 @@ it.effect("writes only the pages a command update changes", () =>
  * when work is removed.
  */
 const MAX_WAL_FRAMES_PER_SHARED_COMMAND_UPDATE = 4;
+/**
+ * A shared commit takes as many trips as a lone one, so these updates cost 0.04 each. Reading
+ * anything per event or per stream, or waiting at a savepoint, multiplies that.
+ */
+const MAX_TRIPS_PER_SHARED_COMMAND_UPDATE = 0.1;
 
-it.effect("shares commits across concurrent provider streams", () =>
+/** One stream per Thread, each delivering an update to a different item every time. */
+const consumeUpdates = Effect.fnUntraced(function* (
+  threadId: ThreadId,
+  updates: ReadonlyArray<OrchestrationV2DomainEvent & { readonly type: "turn-item.updated" }>,
+) {
+  const sink = yield* EventSink.EventSinkV2;
+  const events = new Map(updates.map((event) => [event.payload.id, event]));
+  yield* sink.consumeProviderEvents(
+    Stream.fromIterable(
+      updates.map((event) => ({
+        type: "turn_item.updated" as const,
+        driver: ProviderDriverKind.make("codex"),
+        turnItem: event.payload,
+      })),
+    ),
+    (provided) => sink.write({ events: [events.get(provided.turnItem.id)!] }),
+    Effect.succeed(false),
+    () => Effect.succeed(true),
+    { threadId, delegated: false },
+  );
+});
+
+it.effect("shares commits across concurrent provider streams, however many events they hold", () =>
   Effect.gen(function* () {
     const STREAMS = 8;
     const UPDATES = 25;
-    const driver = ProviderDriverKind.make("codex");
-    const frames = yield* measureWalFrames(STREAMS, ({ threadIds, update }) =>
-      Effect.gen(function* () {
-        const sink = yield* EventSink.EventSinkV2;
-        yield* Effect.forEach(
-          threadIds,
-          (threadId) => {
-            // Each update is a different item, as a provider stream's snapshots of its items are.
-            const events = new Map(
-              Array.from({ length: UPDATES }, (_, index) => {
-                const event = update(threadId, updatedItem(index), index + 1);
-                return [event.payload.id, event] as const;
-              }),
-            );
-            return sink.consumeProviderEvents(
-              Stream.fromIterable(
-                Array.from(events.values(), (event) => ({
-                  type: "turn_item.updated" as const,
-                  driver,
-                  turnItem: event.payload,
-                })),
-              ),
-              (provided) => sink.write({ events: [events.get(provided.turnItem.id)!] }),
-              Effect.succeed(false),
-              () => Effect.succeed(true),
-            );
-          },
-          { concurrency: "unbounded", discard: true },
-        );
-      }),
+    const { frames, trips } = yield* measureWrites(STREAMS, ({ threadIds, update }) =>
+      Effect.forEach(
+        threadIds,
+        (threadId) =>
+          consumeUpdates(
+            threadId,
+            Array.from({ length: UPDATES }, (_, index) =>
+              update(threadId, updatedItem(index), index + 1),
+            ),
+          ),
+        { concurrency: "unbounded", discard: true },
+      ),
     );
     assert.isAtMost(frames / (STREAMS * UPDATES), MAX_WAL_FRAMES_PER_SHARED_COMMAND_UPDATE);
+    assert.isAtMost(trips / (STREAMS * UPDATES), MAX_TRIPS_PER_SHARED_COMMAND_UPDATE);
+  }),
+);
+
+it.effect("loses only the stream whose write fails in a shared commit", () =>
+  Effect.gen(function* () {
+    yield* measureWrites(3, ({ threadIds, update }) =>
+      Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        const sql = yield* SqlClient.SqlClient;
+        const head = yield* sink.latestSequence();
+        const live = yield* Queue.unbounded<string>();
+        yield* sink.stream({ afterSequence: head }).pipe(
+          Stream.runForEach(({ event }) => Queue.offer(live, event.id)),
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        const probe = update(threadIds[0]!, COMMAND_HISTORY - 1, 1);
+        const later = DateTime.add(probe.occurredAt, { minutes: 1 });
+        yield* sink.write({ events: [probe] });
+        assert.equal(yield* Queue.take(live), probe.id);
+
+        const outcomes = yield* Effect.forEach(
+          threadIds,
+          (threadId, stream) =>
+            consumeUpdates(
+              threadId,
+              Array.from({ length: 5 }, (_, index) => {
+                const event = { ...update(threadId, index, 1), occurredAt: later };
+                // The log refuses an event it already holds. Nothing waits for this write, so its
+                // failure surfaces after the streams behind it have written too.
+                return stream === 1 && index === 3
+                  ? { ...event, id: EventId.make(`event:${threadId}:created`) }
+                  : event;
+              }),
+            ).pipe(Effect.exit),
+          { concurrency: "unbounded" },
+        );
+        assert.deepEqual(
+          outcomes.map(Exit.isSuccess),
+          threadIds.map((_, stream) => stream !== 1),
+        );
+        const recorded = yield* sql<{ readonly event_id: string; readonly thread_id: string }>`
+          SELECT event_id, stream_id AS thread_id FROM orchestration_events
+          WHERE sequence > ${head + 1} ORDER BY sequence
+        `;
+        const count = (threadId?: ThreadId) =>
+          recorded.filter((event) => event.thread_id === threadId).length;
+        assert.deepEqual([count(threadIds[0]), count(threadIds[2])], [5, 5]);
+        assert.isBelow(count(threadIds[1]), 4);
+        // Subscribers see exactly what was recorded, in the log's order.
+        assert.deepEqual(
+          yield* Queue.takeN(live, recorded.length),
+          recorded.map((event) => event.event_id),
+        );
+        const completed = yield* sql<{ readonly thread_id: string; readonly items: number }>`
+          SELECT thread_id, COUNT(*) AS items FROM orchestration_v2_projection_turn_items
+          WHERE status = 'completed' GROUP BY thread_id ORDER BY thread_id
+        `;
+        const kept = count(threadIds[1]);
+        assert.deepEqual(completed, [
+          { thread_id: threadIds[0]!, items: 6 },
+          ...(kept === 0 ? [] : [{ thread_id: threadIds[1]!, items: kept }]),
+          { thread_id: threadIds[2]!, items: 5 },
+        ]);
+        assert.deepEqual(
+          yield* sql`SELECT thread_id FROM orchestration_v2_projection_threads
+            WHERE updated_at = ${DateTime.formatIso(later)} ORDER BY thread_id`,
+          completed.map(({ thread_id }) => ({ thread_id })),
+        );
+      }).pipe(Effect.scoped),
+    );
   }),
 );

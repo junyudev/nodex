@@ -735,7 +735,7 @@ export const layer: Layer.Layer<
               isTurnItemText(offered) &&
               offered.streaming
             ) {
-              const head = yield* projections.getTurnItemTextHead(offered.threadId, offered.id);
+              const head = yield* eventSink.textHead(offered.threadId, offered.id);
               if (head !== null && head.offset === append.offset) {
                 const appended: OrchestrationV2DomainEvent[] = [];
                 // A late paragraph boundary can release a large suffix at once.

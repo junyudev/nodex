@@ -378,3 +378,69 @@ it.effect("keeps a failed write inside the savepoint that issued it", () =>
     }),
   ),
 );
+
+it.effect("loses a detached savepoint alone when a write in it fails after it ended", () =>
+  withWriterThread((sql, trips) =>
+    Effect.gen(function* () {
+      yield* add(sql, "taken");
+      trips();
+      const lost = yield* sql.withTransaction(
+        Effect.gen(function* () {
+          yield* add(sql, "outer");
+          const parts = [
+            yield* SqliteClient.withDetachedSavepoint(sql, add(sql, "first")),
+            yield* SqliteClient.withDetachedSavepoint(
+              sql,
+              Effect.gen(function* () {
+                yield* add(sql, "undone");
+                yield* SqliteClient.withUnsettledSavepoint(sql, add(sql, "taken"));
+                yield* add(sql, "also undone");
+              }),
+            ),
+            yield* SqliteClient.withDetachedSavepoint(sql, add(sql, "third")),
+          ];
+          yield* add(sql, "last");
+          return parts;
+        }),
+      );
+      assert.deepEqual(
+        lost.map((reason) => reason()?.reason._tag),
+        [undefined, "UniqueViolation", undefined],
+      );
+      // Everything went in one trip, and only the failure cost another.
+      assert.lengthOf(trips(), 2);
+      assert.deepEqual(yield* names(sql), ["taken", "outer", "first", "third", "last"]);
+
+      // The enclosing level still answers for its own writes, and a caller that ends a savepoint
+      // itself is told at once.
+      const enclosing = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            yield* SqliteClient.withDetachedSavepoint(sql, add(sql, "with outer"));
+            yield* add(sql, "taken");
+          }),
+        )
+        .pipe(Effect.flip);
+      assert.equal(enclosing.reason._tag, "UniqueViolation");
+      const failed = yield* sql.withTransaction(
+        SqliteClient.withDetachedSavepoint(
+          sql,
+          Effect.andThen(add(sql, "abandoned"), Effect.fail("no")),
+        ).pipe(Effect.flip),
+      );
+      assert.equal(failed, "no");
+      yield* sql.withTransaction(
+        SqliteClient.withDetachedSavepoint(
+          sql,
+          Effect.gen(function* () {
+            yield* add(sql, "before inner");
+            yield* SqliteClient.withUnsettledSavepoint(sql, add(sql, "inner"));
+            yield* SqliteClient.withUnsettledSavepoint(sql, add(sql, "second inner"));
+            return yield* Effect.fail("no");
+          }),
+        ).pipe(Effect.flip),
+      );
+      assert.deepEqual(yield* names(sql), ["taken", "outer", "first", "third", "last"]);
+    }),
+  ),
+);
