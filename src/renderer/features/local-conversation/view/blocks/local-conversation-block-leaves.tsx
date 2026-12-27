@@ -1,4 +1,8 @@
 import { readItemClientId } from "../../../conversation-launch/outgoing-message-owner";
+import {
+  OutgoingMessageStatus,
+  useSlowOutgoingMessage,
+} from "../../../conversation-launch/outgoing-message-status";
 import { FormattedMessage, defineMessage, useIntl, type IntlShape } from "@/lib/i18n";
 import { UserMessagePageReferences } from "../shared/user-message-page-references";
 import { ThreadTextSelectionAttachments } from "../thread-text-selection-attachments";
@@ -1165,7 +1169,7 @@ export function UserMessageBubble({
   const userActions = block.userMessageActions;
   const canEdit = userActions?.canEdit ?? false;
   const isNotSent = block.entry.deliveryStatus === "not-sent";
-  // A message on its way looks sent; its turn's thinking line says when its Agent is starting.
+  // A message on its way looks sent, unless a busy computer keeps it from leaving for long.
   const deliveryLabel =
     block.entry.deliveryStatus === "unknown"
       ? intl.formatMessage({
@@ -1192,8 +1196,15 @@ export function UserMessageBubble({
     sources: hookSources,
   });
   const hasMessageContent = content.trim().length > 0;
+  const clientUserMessageId = readItemClientId(block.entry);
+  const slowOutgoing = useSlowOutgoingMessage(
+    block.entry.deliveryStatus === "pending" || block.entry.steeringStatus === "pending"
+      ? clientUserMessageId
+      : null,
+  );
   const shouldRenderFooter =
     deliveryLabel !== null ||
+    slowOutgoing !== null ||
     isNotSent ||
     isGoalMessage ||
     isHookFeedback ||
@@ -1204,7 +1215,6 @@ export function UserMessageBubble({
   );
   // A draft outlives a moment when the message cannot be edited, such as a Turn running.
   const isEditing = canEdit && editDraft !== null;
-  const clientUserMessageId = readItemClientId(block.entry);
   // The opening prompt can reuse its render identity for a different native input.
   // Leave unknown prefixes ineligible rather than anchoring their changing search ordinal.
   const userMessageAnchorIdentity =
@@ -1326,6 +1336,9 @@ export function UserMessageBubble({
             )}
             {shouldRenderFooter ? (
               <div className="flex flex-row-reverse items-center gap-1">
+                {slowOutgoing ? (
+                  <OutgoingMessageStatus message={slowOutgoing} className="mr-1" />
+                ) : null}
                 {deliveryLabel ? (
                   <span className="mr-1 text-xs text-token-description-foreground" role="status">
                     {deliveryLabel}

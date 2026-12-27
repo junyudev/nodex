@@ -1,8 +1,11 @@
 import { describe, expect, test, vi } from "vite-plus/test";
 
 import type { CodexConversationTurn } from "../../lib/types";
+import type { AgentRuntimeOutgoingMessage } from "../../../shared/agent-runtime-api";
+import type { OutgoingMessageOutbox } from "./outgoing-message-outbox";
 import {
   createOutgoingMessageOwner,
+  OutgoingMessageWithdrawnError,
   hasDurableCanonicalOutgoingMessage,
   selectOutgoingFollowUps,
   projectOutgoingFollowUps,
@@ -402,5 +405,196 @@ describe("OutgoingMessageOwner", () => {
     await expect(first).rejects.toThrow("Couldn't reach the Agent");
     await expect(second).resolves.toBe("stopped");
     expect(order).toEqual(["other chat", "first", "second"]);
+  });
+
+  const keptOutbox = (overrides: Partial<OutgoingMessageOutbox> = {}) => {
+    let settle!: Parameters<OutgoingMessageOutbox["subscribe"]>[0];
+    const outbox = {
+      keepsOrder: () => true,
+      read: vi.fn(async () => []),
+      subscribe: vi.fn((listener) => {
+        settle = listener;
+        return () => {};
+      }),
+      withdraw: vi.fn(async () => ({ withdrawn: true })),
+      discard: vi.fn(async () => {}),
+      ...overrides,
+    } satisfies OutgoingMessageOutbox;
+    return { outbox, settle: (settlement: Parameters<typeof settle>[0]) => settle(settlement) };
+  };
+  const inChat = (prompt: string) => ({
+    originProjectId: null,
+    originSessionId: "session_1",
+    threadId: "thread_1",
+    prompt,
+  });
+  const recipient = { sessionId: "session_1", threadId: "thread_1" };
+
+  test("a chat's next message goes once the one before it left the window", async () => {
+    const { outbox } = keptOutbox();
+    const owner = createOutgoingMessageOwner({ outbox });
+    const submitted: string[] = [];
+    let answerFirst!: () => void;
+    const first = owner.send({ messageId: "first", threadId: "thread_1" }, (handOver) =>
+      handOver(recipient, () => {
+        submitted.push("first");
+        return new Promise<void>((resolve) => {
+          answerFirst = resolve;
+        });
+      }),
+    );
+    await owner.send({ messageId: "second", threadId: "thread_1" }, (handOver) =>
+      handOver(recipient, async () => {
+        submitted.push("second");
+      }),
+    );
+    expect(submitted).toEqual(["first", "second"]);
+    answerFirst();
+    await first;
+  });
+
+  test("a message taken back never leaves the window, or ends where the chat holds it", async () => {
+    let refuse!: (error: Error) => void;
+    const { outbox } = keptOutbox({
+      withdraw: vi.fn(async () => {
+        refuse(new Error("Taken back"));
+        return { withdrawn: true };
+      }),
+    });
+    const owner = createOutgoingMessageOwner({ outbox });
+    const submit = vi.fn(
+      () =>
+        new Promise<void>((_, reject) => {
+          refuse = reject;
+        }),
+    );
+
+    const waiting = owner.begin(inChat("Still loading its images"));
+    let loaded!: () => void;
+    const loading = new Promise<void>((resolve) => {
+      loaded = resolve;
+    });
+    const unsent = owner.send(
+      { messageId: waiting.clientUserMessageId, threadId: "thread_1" },
+      async (handOver) => {
+        await loading;
+        await handOver(recipient, submit);
+      },
+    );
+    await owner.withdraw(waiting.clientUserMessageId);
+    await expect(unsent).rejects.toBeInstanceOf(OutgoingMessageWithdrawnError);
+    loaded();
+    await Promise.resolve();
+    expect(submit).not.toHaveBeenCalled();
+    expect(outbox.withdraw).not.toHaveBeenCalled();
+
+    const kept = owner.begin(inChat("Already with Main"));
+    const messageId = kept.clientUserMessageId;
+    const sent = owner.send({ messageId, threadId: "thread_1" }, (handOver) =>
+      handOver(recipient, submit),
+    );
+    sent.catch(() => {});
+    await vi.waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    await owner.withdraw(messageId);
+    await expect(sent).rejects.toBeInstanceOf(OutgoingMessageWithdrawnError);
+    expect(outbox.withdraw).toHaveBeenCalledWith({ ...recipient, messageId });
+  });
+
+  const kept = (
+    messageId: string,
+    overrides: Partial<AgentRuntimeOutgoingMessage> = {},
+  ): AgentRuntimeOutgoingMessage => ({
+    kind: "message",
+    messageId,
+    launchId: null,
+    sessionId: "session_1",
+    threadId: "thread_1",
+    projectId: null,
+    steer: null,
+    acceptedAt: 10,
+    text: messageId,
+    images: [],
+    files: [],
+    refusal: null,
+    ...overrides,
+  });
+
+  test("shows messages kept from before the window opened until their chats answer", async () => {
+    const { outbox, settle } = keptOutbox({
+      read: async () => [
+        kept("sent"),
+        kept("behind"),
+        kept("steered", { steer: { runId: "turn_1", openingMessageId: null } }),
+        kept("queued", { kind: "queue" }),
+        kept("refused", { refusal: "This chat is archived" }),
+      ],
+    });
+    const owner = createOutgoingMessageOwner({ outbox });
+    owner.subscribe(() => {});
+    await vi.waitFor(() => expect(owner.getSnapshot().submissions).toHaveLength(5));
+    const row = (messageId: string) =>
+      owner.getSnapshot().submissions.find((entry) => entry.clientUserMessageId === messageId);
+    expect(row("sent")).toMatchObject({
+      withdrawal: "available",
+      failure: null,
+      followUp: null,
+    });
+    // The transcript shows one message on its way; those behind it stand in the queue.
+    expect(row("behind")?.followUp).toBe("queue");
+    expect(row("steered")).toMatchObject({ followUp: "steer", steerTarget: { turnId: "turn_1" } });
+    expect(row("refused")?.failure?.message).toBe("This chat is archived");
+
+    settle({ messageId: "sent", outcome: "delivered", threadId: "thread_1" });
+    expect(row("sent")?.withdrawal).toBeUndefined();
+    settle({ messageId: "queued", outcome: "refused", reason: "The queue is full" });
+    expect(row("queued")?.failure?.message).toBe("The queue is full");
+
+    owner.complete("refused");
+    owner.complete("queued");
+    expect(vi.mocked(outbox.discard).mock.calls).toEqual([["refused"], ["queued"]]);
+  });
+
+  test("shows a refusal that arrives while the window still reads the kept messages", async () => {
+    let answer!: (messages: readonly AgentRuntimeOutgoingMessage[]) => void;
+    const { outbox, settle } = keptOutbox({
+      read: () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    });
+    const owner = createOutgoingMessageOwner({ outbox });
+    owner.subscribe(() => {});
+    settle({ messageId: "late", outcome: "refused", reason: "This chat is archived" });
+    settle({ messageId: "gone", outcome: "delivered", threadId: "thread_1" });
+    answer([kept("late"), kept("gone")]);
+    await vi.waitFor(() =>
+      expect(owner.getSnapshot().submissions).toEqual([
+        expect.objectContaining({
+          clientUserMessageId: "late",
+          failure: expect.objectContaining({ message: "This chat is archived" }),
+        }),
+      ]),
+    );
+  });
+
+  test("gives back the words of a kept message, or leaves them where they stood", async () => {
+    const { outbox } = keptOutbox({ read: async () => [kept("first"), kept("second")] });
+    const owner = createOutgoingMessageOwner({ outbox });
+    owner.subscribe(() => {});
+    await vi.waitFor(() => expect(owner.getSnapshot().submissions).toHaveLength(2));
+
+    const returned: string[] = [];
+    const stop = owner.onReturned((message) => {
+      returned.push(message.prompt);
+      return true;
+    });
+    await owner.withdraw("first");
+    expect(returned).toEqual(["first"]);
+    stop();
+    // Its composer is closed or holds a newer draft.
+    await owner.withdraw("second");
+    expect(owner.getSnapshot().submissions).toEqual([
+      expect.objectContaining({ clientUserMessageId: "second", phase: "failed", prompt: "second" }),
+    ]);
   });
 });

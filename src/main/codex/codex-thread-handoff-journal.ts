@@ -1,5 +1,5 @@
 import type { AgentDispatchModeLimit } from "@nodex/agent-runtime/contracts";
-import { AgentRuntimeModeSchema } from "../../shared/schemas/agent-runtime-api";
+import { AgentRuntimeModeSchema } from "../../shared/schemas/agent-runtime-mode";
 import type {
   CodexThreadHandoffBranches,
   ThreadHandoffSource,

@@ -3,6 +3,7 @@ import { CHAT_REPLY_PREVIEW_BATCH_LIMIT } from "../chat-reply-preview";
 import { PROMPT_TURN_READ_LIMIT } from "../prompt-turn";
 import { MAX_IMAGE_DATA_URL_LENGTH } from "../managed-assets";
 import { AGENT_RUNTIME_ATTACHMENT_VARIANTS } from "../agent-runtime-attachments";
+import { AgentRuntimeInteractionModeSchema, AgentRuntimeModeSchema } from "./agent-runtime-mode";
 import { AudioInputSchema } from "./audio-input";
 import { z } from "zod";
 import { RUNTIME_WORK_ID_PATTERN } from "../diagnostics/runtime-work";
@@ -11,7 +12,6 @@ import type {
   AgentRuntimeHostLaunchField,
   AgentRuntimeLaunch,
   AgentRuntimeMessage,
-  RuntimeMode,
 } from "../agent-runtime-api";
 import { AGENT_RUNTIME_CONTROL_EVENT_TYPES } from "../agent-runtime-api";
 import { WorktreeStartingStateSchema } from "./worktree-starting-state";
@@ -65,12 +65,6 @@ export const AgentRuntimeModelSelectionSchema = z
       .optional(),
   })
   .strict();
-export const AgentRuntimeModeSchema = z.enum([
-  "approval-required",
-  "auto",
-  "full-access",
-]) satisfies z.ZodType<RuntimeMode>;
-export const AgentRuntimeInteractionModeSchema = z.enum(["default", "plan"]);
 const AgentConfigsSchema = z
   .array(
     z
@@ -178,7 +172,10 @@ export const AgentRuntimeMessageInputSchema = AgentRuntimeTargetSchema.extend({
     ])
     .optional(),
   presentationTicket: CodexTurnPresentationTicketSchema.optional(),
+  submittedAt: z.number().int().nonnegative().optional(),
 });
+export const AgentRuntimeWithdrawSchema = AgentRuntimeTargetSchema.extend({ messageId: id });
+export const AgentRuntimeDiscardSchema = z.object({ messageId: id }).strict();
 export const AgentRuntimeGoalSchema = AgentRuntimeTargetSchema.extend({
   action: z.enum(["pause", "clear"]),
 });

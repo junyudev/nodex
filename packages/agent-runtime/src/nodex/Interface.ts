@@ -1493,6 +1493,8 @@ export type AgentHostResult =
         readonly code?:
           | typeof NODEX_FAILURE_CODES.claudeCodeUnavailable
           | typeof NODEX_FAILURE_CODES.messageAdmissionMissing;
+        /** False when the Host will refuse the same request again. */
+        readonly retryable?: boolean;
       };
     };
 

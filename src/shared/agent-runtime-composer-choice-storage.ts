@@ -4,7 +4,7 @@ import { AgentBackendBindingSchema } from "./schemas/agent-backend";
 import {
   AgentRuntimeInteractionModeSchema,
   AgentRuntimeModeSchema,
-} from "./schemas/agent-runtime-api";
+} from "./schemas/agent-runtime-mode";
 
 export const AGENT_RUNTIME_COMPOSER_CHOICES_STORAGE_KEY = "agent-runtime-composer-choices-v1";
 export const AGENT_RUNTIME_MODEL_OPTIONS_STORAGE_KEY = "agent-runtime-model-options-v1";

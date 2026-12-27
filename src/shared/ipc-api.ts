@@ -3366,6 +3366,7 @@ export interface IpcEvents extends DeepLinkOpenEvents {
   "agent-runtime:activity-changed": import("./agent-runtime-api").AgentRuntimeSessionActivityChange;
   "agent-runtime:providers:changed": void;
   "agent-runtime:connection-changed": import("./agent-runtime-api").AgentRuntimeConnectionState;
+  "agent-runtime:outgoing:settled": import("./agent-runtime-api").AgentRuntimeOutgoingSettlement;
   "agent-runtime:subscription-usage-changed": import("./agent-runtime-api").SubscriptionUsageSnapshot;
   "workspace-file:changed": import("./types").WorkspaceFileChangedEvent;
   "document-sync:event": DocumentSyncRealtimeEvent;

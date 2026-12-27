@@ -63,9 +63,10 @@ export const makeMobileChatCommands = Effect.fn("MobileChatCommands.make")(funct
   const commands = yield* Effect.serviceOption(ProjectSessionCommands);
   const nativeUnread = yield* Effect.serviceOption(CodexThreadReadState);
   const setUnread = yield* makeSetSessionUnreadWithNative(Option.getOrNull(nativeUnread));
-  const session = (sessionId: string) => messages.session(sessionId).pipe(Effect.mapError(refusal));
+  const session = (sessionId: string) =>
+    messages.session(sessionId).pipe(Effect.catch(memberCommandError));
   const writable = (sessionId: string) =>
-    messages.writable(sessionId).pipe(Effect.mapError(refusal));
+    messages.writable(sessionId).pipe(Effect.catch(memberCommandError));
 
   // A phone starts a chat as a desktop does, through the host's one owner of Members' chats.
   const start: MobileHandlers["chats.start"] = (input) =>

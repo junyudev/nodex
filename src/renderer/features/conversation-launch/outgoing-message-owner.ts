@@ -4,9 +4,15 @@ import type {
   CodexPromptInput,
   CodexUserAttachment,
 } from "../../lib/types";
+import type {
+  AgentRuntimeOutgoingMessage,
+  AgentRuntimeOutgoingSettlement,
+  AgentRuntimeSessionTarget,
+} from "../../../shared/agent-runtime-api";
 import { createUuidV7 } from "../../../shared/uuid-v7";
 import type { CodexTranscriptStructure } from "../local-conversation/normalized-transcript-read-owner";
 import { markOutgoingMessageEntrance } from "./outgoing-message-entrance";
+import { outgoingMessageOutbox, type OutgoingMessageOutbox } from "./outgoing-message-outbox";
 
 export type OutgoingMessagePhase =
   | "accepted"
@@ -53,6 +59,8 @@ export interface OutgoingMessage extends OutgoingMessageIdentity {
   readonly steerAdmissionStarted?: true;
   readonly queueVisible: boolean;
   readonly queueAdmissionSequence?: number;
+  /** While the message is being sent, whether the person can take it back or already asked to. */
+  readonly withdrawal?: "available" | "requested" | undefined;
   readonly originProjectId: string | null;
   readonly originSessionId: string;
   readonly targetProjectId: string | null;
@@ -67,6 +75,43 @@ export interface OutgoingMessage extends OutgoingMessageIdentity {
   readonly failure: OutgoingMessageFailure | null;
 }
 
+/** The person took the message back before its chat received it. */
+export class OutgoingMessageWithdrawnError extends Error {
+  constructor() {
+    super("This message was taken back before it was sent");
+    this.name = "OutgoingMessageWithdrawnError";
+  }
+}
+
+/**
+ * Hands the message to the process that delivers it. `submit` runs only while the person has not
+ * taken the message back, and from then on the message no longer depends on this window.
+ */
+export type HandOverOutgoingMessage = <T>(
+  recipient: AgentRuntimeSessionTarget,
+  submit: () => Promise<T>,
+) => Promise<T>;
+
+interface OutgoingDelivery {
+  /** Set once the message left this window; taking it back is then the outbox's to decide. */
+  recipient: AgentRuntimeSessionTarget | null;
+  withdrawn: boolean;
+  /** Ends the wait of the send in this window; null for a message this window did not send. */
+  readonly abandon: (() => void) | null;
+  /** Settles with the send, whatever became of it. */
+  readonly settled: Promise<void>;
+  /** The outbox keeps a refused message until the person resends, edits or dismisses it. */
+  refused: boolean;
+}
+
+const IDLE_DELIVERY: OutgoingDelivery = {
+  recipient: null,
+  withdrawn: false,
+  abandon: null,
+  settled: Promise.resolve(),
+  refused: false,
+};
+
 export type OutgoingFollowUpIntent = "queue" | "steer";
 
 interface OutgoingSteerTarget {
@@ -76,10 +121,14 @@ interface OutgoingSteerTarget {
 }
 
 export const QUEUE_VISIBILITY_DELAY_MS = 250;
+/** A view asks about the message it just showed, so only the latest ones matter. */
+const REMEMBERED_DISMISSALS = 32;
 
 export interface OutgoingMessagesSnapshot {
   readonly submissions: readonly OutgoingMessage[];
   readonly confirmedQueueTimes?: ReadonlyMap<string, number>;
+  /** Messages that left their chat instead of arriving in it, by their identity. */
+  readonly dismissed?: ReadonlySet<string>;
 }
 
 export interface OutgoingMessagePresentationTarget {
@@ -106,6 +155,7 @@ export interface BeginOutgoingMessageInput {
 interface OutgoingMessageOwnerDependencies {
   readonly createId?: () => string;
   readonly now?: () => number;
+  readonly outbox?: OutgoingMessageOutbox;
 }
 
 function submissionNow(): number {
@@ -128,6 +178,7 @@ type OutgoingMessagePatch = Partial<
     | "queueVisible"
     | "queueAdmissionSequence"
     | "steerAdmissionStarted"
+    | "withdrawal"
   >
 >;
 
@@ -500,7 +551,13 @@ export interface OutgoingMessageOwner {
     failure: OutgoingMessageFailure,
     onlyWaiting?: boolean,
   ) => void;
+  /** Ends a message its chat now shows itself. */
   readonly complete: (launchId: string) => void;
+  /**
+   * Takes a message out of its chat, which never shows it: its words went back to the person, or
+   * they no longer want it.
+   */
+  readonly dismiss: (launchId: string) => void;
   /** Retires the message its chat now holds elsewhere, such as in its queue. */
   readonly retire: (clientUserMessageId: string) => void;
   readonly admitQueue: (clientUserMessageId: string, sequence: number) => void;
@@ -509,6 +566,26 @@ export interface OutgoingMessageOwner {
    * Stop takes its place after earlier admissions, which release the lane before steering delivery.
    */
   readonly deliver: <T>(threadId: string, delivery: () => Promise<T>) => Promise<T>;
+  /**
+   * Sends one message in its chat's order, for as long as that takes. The chat's next message goes
+   * once this one is handed over. Taking the message back rejects with
+   * `OutgoingMessageWithdrawnError`.
+   */
+  readonly send: <T>(
+    message: { readonly messageId: string; readonly threadId: string | null },
+    delivery: (handOver: HandOverOutgoingMessage) => Promise<T>,
+  ) => Promise<T>;
+  /**
+   * Takes a message back. One its chat never received ends its send; one the chat already holds
+   * stops what it started there.
+   */
+  readonly withdraw: (messageId: string) => Promise<void>;
+  /**
+   * Offers a message taken back in this window whose own send is gone, such as one kept across a
+   * reload, to the composers. The one that gives its words back answers true; without any, the
+   * message stays where it stood, marked Not sent.
+   */
+  readonly onReturned: (listener: (message: OutgoingMessage) => boolean) => () => void;
   readonly projectTurns: (
     target: OutgoingMessagePresentationTarget,
     canonicalTurns: readonly CodexConversationTurn[],
@@ -522,20 +599,33 @@ export function createOutgoingMessageOwner(
   const createId = dependencies.createId ?? createUuidV7;
   const now = dependencies.now ?? submissionNow;
   const listeners = new Set<() => void>();
+  const returnListeners = new Set<(message: OutgoingMessage) => boolean>();
   const deliveryTails = new Map<string, Promise<void>>();
+  const { outbox } = dependencies;
+  const deliveries = new Map<string, OutgoingDelivery>();
   const queueTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const receiptTimers = new Map<string, ReturnType<typeof setTimeout>>();
   let confirmedQueueTimes = new Map<string, number>();
+  let dismissed: ReadonlySet<string> = new Set();
   const clearQueueTimer = (launchId: string) => {
     clearTimeout(queueTimers.get(launchId));
     queueTimers.delete(launchId);
   };
   let snapshot = EMPTY_SNAPSHOT;
 
+  const discard = (messageId: string) => {
+    void outbox?.discard(messageId).catch(() => {});
+  };
   const publish = (submissions: readonly OutgoingMessage[]): void => {
+    for (const { clientUserMessageId: messageId } of snapshot.submissions) {
+      if (submissions.some((submission) => submission.clientUserMessageId === messageId)) continue;
+      if (deliveries.get(messageId)?.refused) discard(messageId);
+      deliveries.delete(messageId);
+    }
     snapshot = Object.freeze({
       submissions: Object.freeze([...submissions]),
       ...(confirmedQueueTimes.size ? { confirmedQueueTimes } : {}),
+      ...(dismissed.size ? { dismissed } : {}),
     });
     for (const listener of listeners) listener();
   };
@@ -558,12 +648,232 @@ export function createOutgoingMessageOwner(
     if (changed) publish(submissions);
   };
 
+  const fail = (launchId: string, failure: OutgoingMessageFailure) =>
+    update(launchId, { phase: "failed", failure });
+  const rowOf = (messageId: string) =>
+    snapshot.submissions.find((submission) => submission.clientUserMessageId === messageId);
+  const updateMessage = (messageId: string, patch: OutgoingMessagePatch) => {
+    const row = rowOf(messageId);
+    if (row) update(row.launchId, patch);
+  };
+  const complete = (launchId: string) => {
+    clearQueueTimer(launchId);
+    const submissions = snapshot.submissions.filter(
+      (submission) => submission.launchId !== launchId,
+    );
+    if (submissions.length === snapshot.submissions.length) return;
+    publish(submissions);
+  };
+  const dismiss = (launchId: string) => {
+    const row = snapshot.submissions.find((submission) => submission.launchId === launchId);
+    if (!row) return;
+    dismissed = new Set([...dismissed, row.clientUserMessageId].slice(-REMEMBERED_DISMISSALS));
+    complete(launchId);
+  };
+  const deliver: OutgoingMessageOwner["deliver"] = (threadId, delivery) => {
+    const delivered = (deliveryTails.get(threadId) ?? Promise.resolve()).then(delivery);
+    const tail = delivered.then(
+      () => {},
+      () => {},
+    );
+    deliveryTails.set(threadId, tail);
+    void tail.then(() => {
+      if (deliveryTails.get(threadId) === tail) deliveryTails.delete(threadId);
+    });
+    return delivered;
+  };
+
+  const send: OutgoingMessageOwner["send"] = async ({ messageId, threadId }, delivery) => {
+    if (deliveries.get(messageId)?.withdrawn) throw new OutgoingMessageWithdrawnError();
+    let leaveLane = () => {};
+    let reject = (_error: Error) => {};
+    let settle = () => {};
+    const abandoned = new Promise<never>((_, rejected) => {
+      reject = rejected;
+    });
+    abandoned.catch(() => {});
+    const entry: OutgoingDelivery = {
+      recipient: null,
+      withdrawn: false,
+      abandon: () => {
+        leaveLane();
+        reject(new OutgoingMessageWithdrawnError());
+      },
+      settled: new Promise((resolve) => {
+        settle = resolve;
+      }),
+      refused: false,
+    };
+    if (rowOf(messageId)) {
+      deliveries.set(messageId, entry);
+      updateMessage(messageId, { withdrawal: "available" });
+    }
+    const start = async (release: () => void) => {
+      if (entry.withdrawn) throw new OutgoingMessageWithdrawnError();
+      leaveLane = release;
+      return await delivery(async (recipient, submit) => {
+        if (entry.withdrawn) throw new OutgoingMessageWithdrawnError();
+        entry.recipient = recipient;
+        const answer = submit();
+        if (outbox?.keepsOrder()) release();
+        try {
+          return await answer;
+        } catch (error) {
+          if (entry.withdrawn) throw new OutgoingMessageWithdrawnError();
+          entry.refused = true;
+          if (!rowOf(messageId)) discard(messageId);
+          throw error;
+        }
+      });
+    };
+    try {
+      const delivered = await Promise.race([
+        threadId === null ? start(() => {}) : admitInOrder(deliver, threadId, start),
+        abandoned,
+      ]);
+      updateMessage(messageId, { withdrawal: undefined });
+      return delivered;
+    } finally {
+      settle();
+    }
+  };
+
+  const withdraw: OutgoingMessageOwner["withdraw"] = async (messageId) => {
+    const entry = deliveries.get(messageId);
+    if (!entry) {
+      // Its send has not begun, and now never will.
+      if (rowOf(messageId)) deliveries.set(messageId, { ...IDLE_DELIVERY, withdrawn: true });
+      return;
+    }
+    if (entry.withdrawn || entry.refused) return;
+    entry.withdrawn = true;
+    const { recipient } = entry;
+    const row = rowOf(messageId);
+    if (!recipient || !outbox) {
+      entry.abandon?.();
+      return;
+    }
+    updateMessage(messageId, { withdrawal: "requested" });
+    // Without an ordered outbox, only a chat that holds the message can stop it.
+    if (!outbox.keepsOrder()) await entry.settled;
+    try {
+      const { withdrawn } = await outbox.withdraw({ ...recipient, messageId });
+      if (!withdrawn) return;
+      if (entry.abandon) return entry.abandon();
+      if (!row) return;
+      if ([...returnListeners].some((listener) => listener(row))) dismiss(row.launchId);
+      else {
+        const { message } = new OutgoingMessageWithdrawnError();
+        fail(row.launchId, { message, stage: "startingTurn" });
+      }
+    } catch (error) {
+      entry.withdrawn = false;
+      updateMessage(messageId, { withdrawal: "available" });
+      throw error;
+    }
+  };
+
+  /** A message kept from before this window opened stands where the person sent it. */
+  const restore = (message: AgentRuntimeOutgoingMessage) => {
+    const launch = message.kind === "launch";
+    if (rowOf(message.messageId) || (!launch && message.threadId === null)) return;
+    // A chat's transcript shows one message on its way; the ones behind it wait in the queue.
+    const waits =
+      message.kind === "queue" ||
+      snapshot.submissions.some(
+        ({ followUp, threadId }) => followUp === null && threadId === message.threadId,
+      );
+    deliveries.set(message.messageId, {
+      ...IDLE_DELIVERY,
+      recipient: {
+        sessionId: message.sessionId,
+        ...(message.threadId === null ? {} : { threadId: message.threadId }),
+      },
+      refused: message.refusal !== null,
+    });
+    publish([
+      ...snapshot.submissions,
+      Object.freeze<OutgoingMessage>({
+        launchId: message.launchId ?? message.messageId,
+        clientUserMessageId: message.messageId,
+        launch,
+        followUp: message.steer ? "steer" : !launch && waits ? "queue" : null,
+        steerTarget: message.steer && {
+          turnId: message.steer.runId,
+          clientUserMessageId: message.steer.openingMessageId,
+        },
+        queueVisible: true,
+        withdrawal: "available",
+        originProjectId: message.projectId,
+        originSessionId: message.sessionId,
+        targetProjectId: message.projectId,
+        targetSessionId: message.sessionId,
+        threadId: message.threadId,
+        clientThreadId: null,
+        prompt: message.text,
+        promptInput: {
+          text: message.text,
+          images: [...message.images],
+          addedFiles: message.files.map((file) => ({ ...file, fsPath: file.path })),
+        },
+        phase: message.refusal === null ? "startingThread" : "failed",
+        acceptedAt: message.acceptedAt,
+        updatedAt: message.acceptedAt,
+        failure:
+          message.refusal === null ? null : { message: message.refusal, stage: "startingTurn" },
+      }),
+    ]);
+  };
+  const applySettlement = (settlement: AgentRuntimeOutgoingSettlement) => {
+    const row = rowOf(settlement.messageId);
+    const entry = deliveries.get(settlement.messageId);
+    // A send in this window answers for itself.
+    if (!row || !entry || entry.abandon) return;
+    if (settlement.outcome === "delivered")
+      update(row.launchId, {
+        phase: "startingTurn",
+        withdrawal: undefined,
+        ...(settlement.threadId === null ? {} : { threadId: settlement.threadId }),
+      });
+    else if (settlement.outcome === "refused") {
+      entry.refused = true;
+      fail(row.launchId, { message: settlement.reason, stage: "startingTurn" });
+    } else if (!entry.withdrawn) dismiss(row.launchId);
+  };
+  let detachOutbox: (() => void) | null = null;
+  const attachOutbox = async () => {
+    if (!outbox || detachOutbox) return;
+    const settledWhileReading = new Map<string, AgentRuntimeOutgoingSettlement>();
+    let reading = true;
+    detachOutbox = outbox.subscribe((settlement) => {
+      if (reading) settledWhileReading.set(settlement.messageId, settlement);
+      applySettlement(settlement);
+    });
+    const kept = await outbox.read();
+    reading = false;
+    for (const message of kept) {
+      const settlement = settledWhileReading.get(message.messageId);
+      if (settlement && settlement.outcome !== "refused") continue;
+      restore(message);
+      if (settlement) applySettlement(settlement);
+    }
+  };
+
   return {
     getSnapshot: () => snapshot,
     subscribe: (listener) => {
       listeners.add(listener);
+      // Messages kept from before this window opened appear with its first reader.
+      attachOutbox().catch(() => {});
       return () => listeners.delete(listener);
     },
+    send,
+    withdraw,
+    onReturned: (listener) => {
+      returnListeners.add(listener);
+      return () => returnListeners.delete(listener);
+    },
+    deliver,
     begin: (input) => {
       const launchId = input.identity?.launchId ?? createId();
       const clientUserMessageId = input.identity?.clientUserMessageId ?? createId();
@@ -628,7 +938,7 @@ export function createOutgoingMessageOwner(
       };
     },
     update,
-    fail: (launchId, failure) => update(launchId, { phase: "failed", failure }),
+    fail,
     rejectDependentSteers: (openingMessageId, failure, onlyWaiting) => {
       for (const submission of snapshot.submissions) {
         if (
@@ -640,25 +950,14 @@ export function createOutgoingMessageOwner(
           update(submission.launchId, { phase: "failed", failure });
       }
     },
-    complete: (launchId) => {
-      clearQueueTimer(launchId);
-      const submissions = snapshot.submissions.filter(
-        (submission) => submission.launchId !== launchId,
-      );
-      if (submissions.length === snapshot.submissions.length) return;
-      publish(submissions);
-    },
+    complete,
+    dismiss,
     admitQueue: (clientUserMessageId, queueAdmissionSequence) => {
-      const row = snapshot.submissions.find(
-        (submission) =>
-          submission.clientUserMessageId === clientUserMessageId && submission.followUp === "queue",
-      );
-      if (row) update(row.launchId, { queueAdmissionSequence });
+      const row = rowOf(clientUserMessageId);
+      if (row?.followUp === "queue") update(row.launchId, { queueAdmissionSequence });
     },
     retire: (clientUserMessageId) => {
-      const submission = snapshot.submissions.find(
-        (row) => row.clientUserMessageId === clientUserMessageId,
-      );
+      const submission = rowOf(clientUserMessageId);
       if (!submission) return;
       clearQueueTimer(submission.launchId);
       if (submission.followUp === "queue") {
@@ -679,48 +978,47 @@ export function createOutgoingMessageOwner(
       }
       publish(snapshot.submissions.filter((row) => row !== submission));
     },
-    deliver: (threadId, delivery) => {
-      const delivered = (deliveryTails.get(threadId) ?? Promise.resolve()).then(delivery);
-      const tail = delivered.then(
-        () => {},
-        () => {},
-      );
-      deliveryTails.set(threadId, tail);
-      void tail.then(() => {
-        if (deliveryTails.get(threadId) === tail) deliveryTails.delete(threadId);
-      });
-      return delivered;
-    },
     projectTurns: (target, canonicalTurns) =>
       projectOutgoingMessageTurns(snapshot, target, canonicalTurns),
     dispose: () => {
       listeners.clear();
+      returnListeners.clear();
+      detachOutbox?.();
+      deliveries.clear();
       deliveryTails.clear();
       for (const timer of queueTimers.values()) clearTimeout(timer);
       queueTimers.clear();
       for (const timer of receiptTimers.values()) clearTimeout(timer);
       receiptTimers.clear();
       confirmedQueueTimes = new Map();
+      dismissed = new Set();
       snapshot = EMPTY_SNAPSHOT;
     },
   };
 }
 
-export const outgoingMessageOwner = createOutgoingMessageOwner();
+export const outgoingMessageOwner = createOutgoingMessageOwner({ outbox: outgoingMessageOutbox });
 
-/** Release the per-chat lane once a start is known to its owner. Its receipt can arrive later. */
-export async function admitOutgoingTurn<T>(
+/** Runs `start` in a chat's lane, which it leaves once `release` is called or it settles. */
+async function admitInOrder<T>(
+  deliver: OutgoingMessageOwner["deliver"],
   threadId: string,
-  start: (onAdmitted: () => void) => Promise<T>,
+  start: (release: () => void) => Promise<T>,
 ): Promise<T> {
-  const { result } = await outgoingMessageOwner.deliver(
+  const { result } = await deliver(
     threadId,
     () =>
       new Promise<{ result: Promise<T> }>((resolve) => {
         const result = Promise.resolve().then(() => start(() => resolve({ result })));
-        const admit = () => resolve({ result });
-        void result.then(admit, admit);
+        const release = () => resolve({ result });
+        void result.then(release, release);
       }),
   );
   return result;
 }
+
+/** Release the per-chat lane once a start is known to its owner. Its receipt can arrive later. */
+export const admitOutgoingTurn = <T>(
+  threadId: string,
+  start: (onAdmitted: () => void) => Promise<T>,
+): Promise<T> => admitInOrder(outgoingMessageOwner.deliver, threadId, start);

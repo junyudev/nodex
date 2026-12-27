@@ -1,6 +1,7 @@
 import { firstMessageChatTitle } from "../../shared/session-title";
 import type { AgentRuntimeLaunchResult, AgentRuntimeLaunch } from "../../shared/agent-runtime-api";
 import type { CodexPromptInput } from "../../shared/types";
+import type { HandOverOutgoingMessage } from "../features/conversation-launch/outgoing-message-owner";
 import { createUuidV7 } from "../../shared/uuid-v7";
 import { readPastedTextAttachment } from "./api";
 import { workspaceSessionCommands } from "./workspace-catalog-commands";
@@ -42,6 +43,8 @@ export async function launchAgentRuntimeSession(
     readonly launchIdentity?: Pick<AgentRuntimeLaunch, "launchId" | "acceptedAt"> & {
       readonly messageId: string;
     };
+    /** Hands over a launch whose first message stands in the chat, so it can still be taken back. */
+    readonly handOver?: HandOverOutgoingMessage;
   },
   transport: AgentRuntimeRendererTransport = agentRuntimeRuntime,
 ): Promise<AgentRuntimeLaunchResult> {
@@ -70,7 +73,7 @@ export async function launchAgentRuntimeSession(
     messageId: createUuidV7(),
     acceptedAt: Date.now(),
   };
-  return await transport.launch({
+  const launch: AgentRuntimeLaunch = {
     sessionId: input.sessionId,
     projectId: input.projectId,
     launchId: identity.launchId,
@@ -90,5 +93,7 @@ export async function launchAgentRuntimeSession(
       images: agentRuntimePromptImages(input.promptInput),
       ...(input.promptInput?.agentConfigs ? { agentConfigs: input.promptInput.agentConfigs } : {}),
     },
-  });
+  };
+  const submit = () => transport.launch(launch);
+  return await (input.handOver?.({ sessionId: input.sessionId }, submit) ?? submit());
 }

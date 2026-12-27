@@ -64,6 +64,12 @@ export function useOutgoingMessage(
   return selectOutgoingMessage(snapshot, target);
 }
 
+/** Whether a message left its chat instead of arriving in it, so no view waits for it any more. */
+export function useOutgoingMessageDismissed(messageId: string | null): boolean {
+  const { dismissed } = useOutgoingMessagesSnapshot();
+  return messageId !== null && dismissed?.has(messageId) === true;
+}
+
 /** Follow-ups whose delivery is still being observed. */
 export function useOutgoingFollowUps(threadId: string | null): readonly OutgoingMessage[] {
   return selectOutgoingFollowUps(useOutgoingMessagesSnapshot(), threadId);

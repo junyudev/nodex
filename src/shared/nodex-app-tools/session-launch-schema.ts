@@ -1,7 +1,7 @@
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import { CODEX_REQUEST_EFFORTS } from "../agents/codex";
 import { z } from "zod";
-import { AgentRuntimeModeSchema } from "../schemas/agent-runtime-api";
+import { AgentRuntimeModeSchema } from "../schemas/agent-runtime-mode";
 import { AgentWorktreeStartingStateSchema } from "../schemas/worktree-starting-state";
 import { idempotencyKeySchema } from "./idempotency-key";
 import { toolInputSchema } from "./tool-input-schema";

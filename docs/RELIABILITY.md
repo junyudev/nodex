@@ -189,6 +189,15 @@ waited for a connection and kept one, and deadline/cancellation/overload counts.
 Core logs a read that waited or held its connection for over a second with the
 operation that did, at most once every ten seconds.
 
+A person's message is the one intent the desktop host keeps durably before Core or the Agent Runtime
+admits it, because nobody can be asked to send it again after a stall, a restart or a crash. The
+host's outbox stores one private file per message and tries again while the disk refuses it. It
+delivers each chat's messages in the order it accepted them, also after a restart, repeats only
+failures marked retryable, and asks whether the chat already has the message before any repeat.
+Core and the Runtime recognize the message identity, so a lost answer cannot send it twice. The
+outbox holds no chat history: a message leaves it once its chat takes it, the person takes it back,
+or a refusal has been shown.
+
 Store migrations accept only exact catalog identities. Core validates the
 source, creates a content-addressed SQLite Online Backup, applies the selected
 forward step in one atomic live-Store transaction, and validates exact current

@@ -149,7 +149,11 @@ import type {
   ConversationProviderPresentation,
 } from "./thread-stage-types";
 import type { AgentModelPickerEntry } from "../../components/shared/agent-runtime/agent-model-picker";
-import { outgoingMessageOwner } from "../conversation-launch/outgoing-message-owner";
+import {
+  outgoingMessageOwner,
+  OutgoingMessageWithdrawnError,
+  type OutgoingMessage,
+} from "../conversation-launch/outgoing-message-owner";
 import { setLocalConversationThreadPresented } from "./local-conversation-store";
 import { resolveComposerInventoryIconUrl } from "../../../shared/codex-composer-inventory-icon";
 import { threadWorkspaceAvailabilityQuery } from "@/lib/managed-worktree-runtime";
@@ -593,21 +597,11 @@ export function createAgentRuntimeStageActions(input: {
     },
   ) => {
     const target = requireTarget();
-    const deliver = <T>(delivery: () => Promise<T>) =>
-      target.threadId ? outgoingMessageOwner.deliver(target.threadId, delivery) : delivery();
-    const admitted = await deliver(async () => {
+    const messageId = admission?.messageId ?? createUuidV7();
+    const lane = { messageId, threadId: target.threadId ?? null };
+    const admitted = await outgoingMessageOwner.send(lane, async (handOver) => {
       await admission?.ready;
-      if (
-        admission?.steerTarget &&
-        outgoingMessageOwner
-          .getSnapshot()
-          .submissions.some(
-            (submission) =>
-              submission.clientUserMessageId === admission.messageId &&
-              submission.phase === "failed",
-          )
-      )
-        return;
+      if (admission?.steerTarget && outgoingMessage(messageId)?.phase === "failed") return;
       const approvalRuntime = input.owner()?.approvals;
       // Choose before Send releases the typing hold, so a held request is not refused unseen.
       const approvals = approvalRuntime
@@ -625,11 +619,10 @@ export function createAgentRuntimeStageActions(input: {
         );
       if (plan.responses.length && plan.steerMessage === null && !hasSupplementalInput) {
         // The words answered the approvals; no message of their own reaches the chat.
-        if (admission) outgoingMessageOwner.retire(admission.messageId);
+        if (admission) outgoingMessageOwner.retire(messageId);
         return;
       }
       if (plan.responses.length) intent = plan.steer ? "steer" : undefined;
-      const messageId = admission?.messageId ?? createUuidV7();
       const presentationTicket =
         admission?.presentationTicket ??
         (target.threadId
@@ -646,30 +639,34 @@ export function createAgentRuntimeStageActions(input: {
       );
       admission?.assertCurrent?.();
       const owner = input.owner();
-      if (intent === "steer" && admission) {
-        const pending = outgoingMessageOwner
-          .getSnapshot()
-          .submissions.find((row) => row.clientUserMessageId === admission.messageId);
-        if (pending?.phase === "failed") return;
-        if (pending) outgoingMessageOwner.update(pending.launchId, { steerAdmissionStarted: true });
+      const row = outgoingMessage(messageId);
+      if (intent === "steer" && row) {
+        if (row.phase === "failed") return;
+        outgoingMessageOwner.update(row.launchId, { steerAdmissionStarted: true });
       }
-      const accepted = await transport.message({
-        ...target,
-        presentationTicket,
-        message: {
-          messageId,
-          ...prepared,
-          images: agentRuntimePromptImages(promptInput, appMessage),
-          ...(promptInput?.agentConfigs !== undefined
-            ? { agentConfigs: promptInput.agentConfigs }
+      const accepted = await handOver(target, () =>
+        transport.message({
+          ...target,
+          presentationTicket,
+          message: {
+            messageId,
+            ...prepared,
+            images: agentRuntimePromptImages(promptInput, appMessage),
+            ...(promptInput?.agentConfigs !== undefined
+              ? { agentConfigs: promptInput.agentConfigs }
+              : {}),
+            ...chosenSelection(),
+          },
+          ...submissionTime(row),
+          ...(intent ? { intent } : {}),
+          ...(intent === "steer" && admission?.steerTarget
+            ? {
+                steerTarget: admission.steerTarget,
+                steerSubmittedAtMs: admission.steerSubmittedAtMs,
+              }
             : {}),
-          ...chosenSelection(),
-        },
-        ...(intent ? { intent } : {}),
-        ...(intent === "steer" && admission?.steerTarget
-          ? { steerTarget: admission.steerTarget, steerSubmittedAtMs: admission.steerSubmittedAtMs }
-          : {}),
-      });
+        }),
+      );
       return { accepted, owner };
     });
     if (!admitted) return;
@@ -825,45 +822,51 @@ export function createAgentRuntimeStageActions(input: {
     messageId: string = createUuidV7(),
     ready?: Promise<void>,
   ) => {
-    const { accepted, owner } = await outgoingMessageOwner.deliver(threadId, async () => {
-      await ready;
-      const target = exactTarget(threadId);
-      const owner = input.owner();
-      const lease = owner?.contentSource?.();
-      const assertCurrent = () => {
-        const current = exactTarget(threadId);
-        if (
-          current.sessionId !== target.sessionId ||
-          input.owner() !== owner ||
-          (lease && !lease.isCurrent())
-        )
-          throw new Error(
-            getIntl().formatMessage({
-              id: "conversation.agentRuntimeConversationAdapter.sourceChanged",
-              defaultMessage: "Conversation source changed",
-            }),
-          );
-      };
-      const presentationTicket = await input.capturePresentation?.({ kind: "thread", threadId });
-      const prepared = await input.prepare(prompt, promptInput, appMessage);
-      assertCurrent();
-      const accepted = await transport.queueMessage({
-        ...target,
-        presentationTicket,
-        message: {
-          messageId,
-          ...prepared,
-          images: agentRuntimePromptImages(promptInput, appMessage),
-          ...(promptInput?.agentConfigs !== undefined
-            ? { agentConfigs: promptInput.agentConfigs }
-            : {}),
-          ...chosenSelection(),
-        },
-      });
-      outgoingMessageOwner.admitQueue(messageId, accepted.sequence);
-      owner?.refreshQueueAfterAdmission?.();
-      return { accepted, owner };
-    });
+    const { accepted, owner } = await outgoingMessageOwner.send(
+      { messageId, threadId },
+      async (handOver) => {
+        await ready;
+        const target = exactTarget(threadId);
+        const owner = input.owner();
+        const lease = owner?.contentSource?.();
+        const assertCurrent = () => {
+          const current = exactTarget(threadId);
+          if (
+            current.sessionId !== target.sessionId ||
+            input.owner() !== owner ||
+            (lease && !lease.isCurrent())
+          )
+            throw new Error(
+              getIntl().formatMessage({
+                id: "conversation.agentRuntimeConversationAdapter.sourceChanged",
+                defaultMessage: "Conversation source changed",
+              }),
+            );
+        };
+        const presentationTicket = await input.capturePresentation?.({ kind: "thread", threadId });
+        const prepared = await input.prepare(prompt, promptInput, appMessage);
+        assertCurrent();
+        const accepted = await handOver(target, () =>
+          transport.queueMessage({
+            ...target,
+            presentationTicket,
+            message: {
+              messageId,
+              ...prepared,
+              images: agentRuntimePromptImages(promptInput, appMessage),
+              ...(promptInput?.agentConfigs !== undefined
+                ? { agentConfigs: promptInput.agentConfigs }
+                : {}),
+              ...chosenSelection(),
+            },
+            ...submissionTime(outgoingMessage(messageId)),
+          }),
+        );
+        outgoingMessageOwner.admitQueue(messageId, accepted.sequence);
+        owner?.refreshQueueAfterAdmission?.();
+        return { accepted, owner };
+      },
+    );
     if (accepted.sideChatTitle === undefined) return;
     await owner?.whenObserved?.(accepted.sequence);
     input.onSideChatTitle?.(accepted.sideChatTitle);
@@ -1230,11 +1233,12 @@ export function createAgentRuntimeStageActions(input: {
           },
           true,
         );
+      if (openingMessageId) {
+        // A message its chat has not received yet never starts; otherwise its reply stops.
+        await outgoingMessageOwner.withdraw(openingMessageId);
+        return;
+      }
       const stop = async () => {
-        if (openingMessageId) {
-          await transport.stop({ ...target, openingMessageId });
-          return;
-        }
         const selected =
           runId ??
           input
@@ -1273,6 +1277,14 @@ export function createAgentRuntimeStageActions(input: {
     ...(input.manage === true ? [] : MANAGE_ACTIONS),
   ]);
 }
+
+const outgoingMessage = (messageId: string) =>
+  outgoingMessageOwner
+    .getSnapshot()
+    .submissions.find((submission) => submission.clientUserMessageId === messageId);
+/** Says the person sent this message, and when; work sent on their behalf has no such time. */
+const submissionTime = (row: OutgoingMessage | undefined) =>
+  row ? { submittedAt: Math.floor(row.acceptedAt) } : {};
 
 const composerSkillsKey = (instanceId: string | null, cwd: string | null) =>
   spaceQueryKey(["agent-runtime", "composer-skills", instanceId, cwd]);
@@ -2196,101 +2208,113 @@ export function useAgentRuntimeConversationAdapter(input: {
         promptInput: request.promptInput,
         identity: request.submissionIdentity,
       });
-      const sessionId =
-        request.projectDraftId && request.projectId && input.materializeDraft
-          ? (
-              await input.materializeDraft({
-                projectId: request.projectId,
-                draftId: request.projectDraftId,
-              })
-            ).id
-          : request.sessionId;
-      if (request.projectDraftId && !input.materializeDraft)
-        throw new Error(
-          getIntl().formatMessage({
-            id: "conversation.agentRuntimeConversationAdapter.projectDraftUnavailable",
-            defaultMessage: "Project draft materialization is unavailable",
-          }),
-        );
-      outgoingMessageOwner.update(submission.launchId, {
-        targetSessionId: sessionId,
-        targetProjectId: request.projectId,
-        phase: "startingThread",
-      });
-      claimFirstMessageDraft(
-        sessionId,
-        firstMessageChatTitle(request.prompt, request.promptInput?.textAnnotations),
-      );
       const launched = await runWithCleanup(
-        async () => {
-          const launchSelection = pendingSelection ? await pendingSelection : selection;
-          const modelSelection = modelOf(launchSelection);
-          if (!modelSelection)
-            throw new Error(
-              getIntl().formatMessage({
-                id: "conversation.agentRuntimeConversationAdapter.chooseConfiguredAgent",
-                defaultMessage: "Choose a configured Agent and model",
-              }),
-            );
-          const launchProviders = catalogState.loading
-            ? withCurrentPolicy(
-                await agentRuntimeRuntime.catalog({ instanceIds: [modelSelection.instanceId] }),
-              )
-            : catalogState.providers;
-          const resolved = requireAgentRuntimeModelSelection(launchProviders, modelSelection);
-          const presentationTicket =
-            request.presentationTicket ??
-            (await captureCodexTurnPresentation(
-              workbenchOwner,
-              { kind: "session", sessionId, launchId: submission.launchId },
-              submittedPresentation,
-            ));
-          const prepared = await prepareFor(launchSelection, resolved.provider)(
-            request.prompt,
-            request.promptInput,
-          );
-          const result = await agentRuntimeRuntime.launch({
-            sessionId,
-            projectId: request.projectId,
-            launchId: submission.launchId,
-            acceptedAt: Math.floor(submission.acceptedAt),
-            presentationTicket,
-            title: firstMessageChatTitle(request.prompt, request.promptInput?.textAnnotations),
-            modelSelection,
-            interactionMode:
-              resolved.provider.showInteractionModeToggle === false ? "default" : draftMode,
-            runtimeMode: draft.runtimeMode,
-            runInTarget: request.runInTarget === "newWorktree" ? "newWorktree" : "localProject",
-            runInEnvironmentPath: request.runInEnvironmentPath,
-            worktreeStartingState: request.worktreeStartingState,
-            message: {
-              messageId: submission.clientUserMessageId,
-              ...prepared,
-              images: agentRuntimePromptImages(request.promptInput),
-              ...(request.promptInput?.agentConfigs !== undefined
-                ? { agentConfigs: request.promptInput.agentConfigs }
-                : {}),
+        () =>
+          outgoingMessageOwner.send(
+            { messageId: submission.clientUserMessageId, threadId: null },
+            async (handOver) => {
+              if (request.projectDraftId && !input.materializeDraft)
+                throw new Error(
+                  getIntl().formatMessage({
+                    id: "conversation.agentRuntimeConversationAdapter.projectDraftUnavailable",
+                    defaultMessage: "Project draft materialization is unavailable",
+                  }),
+                );
+              const sessionId =
+                request.projectDraftId && request.projectId && input.materializeDraft
+                  ? (
+                      await input.materializeDraft({
+                        projectId: request.projectId,
+                        draftId: request.projectDraftId,
+                      })
+                    ).id
+                  : request.sessionId;
+              outgoingMessageOwner.update(submission.launchId, {
+                targetSessionId: sessionId,
+                targetProjectId: request.projectId,
+                phase: "startingThread",
+              });
+              const title = firstMessageChatTitle(
+                request.prompt,
+                request.promptInput?.textAnnotations,
+              );
+              claimFirstMessageDraft(sessionId, title);
+              const launchSelection = pendingSelection ? await pendingSelection : selection;
+              const modelSelection = modelOf(launchSelection);
+              if (!modelSelection)
+                throw new Error(
+                  getIntl().formatMessage({
+                    id: "conversation.agentRuntimeConversationAdapter.chooseConfiguredAgent",
+                    defaultMessage: "Choose a configured Agent and model",
+                  }),
+                );
+              const launchProviders = catalogState.loading
+                ? withCurrentPolicy(
+                    await agentRuntimeRuntime.catalog({ instanceIds: [modelSelection.instanceId] }),
+                  )
+                : catalogState.providers;
+              const resolved = requireAgentRuntimeModelSelection(launchProviders, modelSelection);
+              const presentationTicket =
+                request.presentationTicket ??
+                (await captureCodexTurnPresentation(
+                  workbenchOwner,
+                  { kind: "session", sessionId, launchId: submission.launchId },
+                  submittedPresentation,
+                ));
+              const prepared = await prepareFor(launchSelection, resolved.provider)(
+                request.prompt,
+                request.promptInput,
+              );
+              const result = await handOver({ sessionId }, () =>
+                agentRuntimeRuntime.launch({
+                  sessionId,
+                  projectId: request.projectId,
+                  launchId: submission.launchId,
+                  acceptedAt: Math.floor(submission.acceptedAt),
+                  presentationTicket,
+                  title,
+                  modelSelection,
+                  interactionMode:
+                    resolved.provider.showInteractionModeToggle === false ? "default" : draftMode,
+                  runtimeMode: draft.runtimeMode,
+                  runInTarget:
+                    request.runInTarget === "newWorktree" ? "newWorktree" : "localProject",
+                  runInEnvironmentPath: request.runInEnvironmentPath,
+                  worktreeStartingState: request.worktreeStartingState,
+                  message: {
+                    messageId: submission.clientUserMessageId,
+                    ...prepared,
+                    images: agentRuntimePromptImages(request.promptInput),
+                    ...(request.promptInput?.agentConfigs !== undefined
+                      ? { agentConfigs: request.promptInput.agentConfigs }
+                      : {}),
+                  },
+                }),
+              );
+              if (request.projectDraftId && request.projectId)
+                input.commitDraft?.({
+                  projectId: request.projectId,
+                  draftId: request.projectDraftId,
+                  sessionId: result.sessionId,
+                });
+              setCreatedTarget({ sessionId: result.sessionId, threadId: result.threadId });
+              outgoingMessageOwner.update(submission.launchId, {
+                threadId: result.threadId,
+                phase: "startingTurn",
+              });
+              return result;
             },
-          });
-          if (request.projectDraftId && request.projectId)
-            input.commitDraft?.({
-              projectId: request.projectId,
-              draftId: request.projectDraftId,
-              sessionId: result.sessionId,
-            });
-          setCreatedTarget({ sessionId: result.sessionId, threadId: result.threadId });
-          outgoingMessageOwner.update(submission.launchId, {
-            threadId: result.threadId,
-            phase: "startingTurn",
-          });
-          return result;
-        },
+          ),
         {
           onError: (cause) => {
-            outgoingMessageOwner.fail(submission.launchId, {
-              stage: "startingThread",
-              message: cause instanceof Error ? cause.message : String(cause),
-            });
+            // A message taken back leaves the chat; its words return to the composer.
+            if (cause instanceof OutgoingMessageWithdrawnError)
+              outgoingMessageOwner.dismiss(submission.launchId);
+            else
+              outgoingMessageOwner.fail(submission.launchId, {
+                stage: "startingThread",
+                message: cause instanceof Error ? cause.message : String(cause),
+              });
             throw cause;
           },
         },

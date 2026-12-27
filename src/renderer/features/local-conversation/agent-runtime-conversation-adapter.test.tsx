@@ -23,8 +23,10 @@ import {
 } from "./agent-runtime-conversation-adapter";
 import {
   outgoingMessageOwner,
+  OutgoingMessageWithdrawnError,
   projectOutgoingFollowUps,
 } from "../conversation-launch/outgoing-message-owner";
+import { outgoingMessageOutbox } from "../conversation-launch/outgoing-message-outbox";
 import {
   acquireAgentRuntimeConversationOwner,
   coolWarmConversations,
@@ -116,7 +118,7 @@ it("keeps the queued message across lag or read failure until the page proves it
   }
 });
 
-it("Stop follows the opening admission without waiting for its transcript or sending its dependent steer", async () => {
+it("Stop takes back an opening its chat has not received, and the steer that waits for it", async () => {
   const target = { sessionId: "stop-admission-session", threadId: "stop-admission-thread" };
   const opening = outgoingMessageOwner.begin({
     originProjectId: null,
@@ -132,62 +134,63 @@ it("Stop follows the opening admission without waiting for its transcript or sen
     prompt: "Dependent steer",
     steerTarget: { turnId: null, clientUserMessageId: opening.clientUserMessageId },
   });
-  const deferred = () => {
-    let resolve!: () => void;
-    const promise = new Promise<void>((done) => {
-      resolve = done;
-    });
-    return { promise, resolve };
-  };
-  const entered = deferred();
-  const admission = deferred();
-  const transcript = deferred();
-  const message = vi.spyOn(agentRuntimeRuntime, "message").mockImplementation(async (request) => {
-    entered.resolve();
-    await admission.promise;
-    return { sessionId: request.sessionId, threadId: target.threadId, sequence: 1 };
+  // Main holds the message while its computer is busy, until the person takes it back.
+  let refuse!: (error: Error) => void;
+  const handedOver = new Promise<never>((_, reject) => {
+    refuse = reject;
   });
-  const stop = vi.spyOn(agentRuntimeRuntime, "stop").mockResolvedValue({ stopped: true });
-  const newActions = () =>
-    createAgentRuntimeStageActions({
-      target: () => target,
-      owner: () =>
-        ({ whenObserved: () => transcript.promise }) as unknown as AgentRuntimeConversationOwner,
-      prepare: async (text) => ({ text }),
-    });
-  const openingSend = newActions().onSendPrompt!("Opening", {
-    submissionIdentity: {
-      clientUserMessageId: opening.clientUserMessageId,
-      startedAtMs: opening.acceptedAt,
-    },
+  handedOver.catch(() => {});
+  let received!: () => void;
+  const inMain = new Promise<void>((resolve) => {
+    received = resolve;
+  });
+  const message = vi.spyOn(agentRuntimeRuntime, "message").mockImplementation(() => {
+    received();
+    return handedOver;
+  });
+  const withdraw = vi.spyOn(outgoingMessageOutbox, "withdraw").mockImplementation(async () => {
+    refuse(new Error("Taken back"));
+    return { withdrawn: true };
+  });
+  const actions = createAgentRuntimeStageActions({
+    target: () => target,
+    owner: () => null,
+    prepare: async (text) => ({ text }),
   });
   try {
-    await entered.promise;
-    const steerSend = newActions().onSteerPrompt!({
+    const openingSend = actions.onSendPrompt!("Opening", {
+      submissionIdentity: {
+        clientUserMessageId: opening.clientUserMessageId,
+        startedAtMs: opening.acceptedAt,
+      },
+    });
+    openingSend.catch(() => {});
+    await inMain;
+    let ready!: () => void;
+    const steerSend = actions.onSteerPrompt!({
       prompt: "Dependent steer",
       expectedOpeningMessageId: opening.clientUserMessageId,
       submissionIdentity: {
         clientUserMessageId: steer.clientUserMessageId,
         startedAtMs: steer.acceptedAt,
       },
+      ready: new Promise<void>((resolve) => {
+        ready = resolve;
+      }),
     });
-    const stopped = newActions().onInterruptTurn!();
-    expect(stop).not.toHaveBeenCalled();
-    admission.resolve();
-    await stopped;
+    await actions.onInterruptTurn!();
+    ready();
     await steerSend;
-    expect(stop).toHaveBeenCalledWith({ ...target, openingMessageId: opening.clientUserMessageId });
+    await expect(openingSend).rejects.toBeInstanceOf(OutgoingMessageWithdrawnError);
+    expect(withdraw).toHaveBeenCalledWith({ ...target, messageId: opening.clientUserMessageId });
     expect(message).toHaveBeenCalledTimes(1);
     expect(
       outgoingMessageOwner.getSnapshot().submissions.find((row) => row.launchId === steer.launchId)
         ?.failure,
     ).not.toBeNull();
   } finally {
-    admission.resolve();
-    transcript.resolve();
-    await openingSend;
     message.mockRestore();
-    stop.mockRestore();
+    withdraw.mockRestore();
     outgoingMessageOwner.complete(opening.launchId);
     outgoingMessageOwner.complete(steer.launchId);
   }

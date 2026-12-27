@@ -18,6 +18,7 @@ import {
   AgentRuntimeApplicationError,
 } from "../../agent-runtime/AgentRuntimeApplication";
 import { getMainIntl } from "../../i18n/main-intl";
+import { AgentMessageOutbox } from "../../agent-runtime/AgentMessageOutbox";
 import { AgentRuntimeSessionActivity } from "../../agent-runtime/AgentRuntimeSessionActivity";
 import { AgentRuntimeSupervisor } from "../../agent-runtime/AgentRuntimeSupervisor";
 import { MainConfig } from "../../app/MainConfig";
@@ -75,6 +76,7 @@ export const live = Layer.effectDiscard(
     const ownerScope = yield* Effect.scope;
     const ledger = yield* AgentRuntimeWorkLedger;
     const readers = yield* ReaderGrants.make;
+    const outbox = yield* AgentMessageOutbox;
     const watchers = new Map<
       string,
       { readonly sender: IpcMainInvokeEvent["sender"]; readonly scope: Scope.Closeable }
@@ -165,6 +167,16 @@ export const live = Layer.effectDiscard(
       ),
       Effect.forkScoped,
     );
+    yield* outbox.settlements.pipe(
+      Stream.runForEach((settlement) =>
+        Effect.sync(() =>
+          safeBroadcastToPersonalWindows(windows.all(), "agent-runtime:outgoing:settled", [
+            settlement,
+          ]),
+        ),
+      ),
+      Effect.forkScoped,
+    );
     yield* application.predictionChanges.pipe(
       Stream.runForEach((threadId) =>
         Effect.sync(() =>
@@ -213,7 +225,7 @@ export const live = Layer.effectDiscard(
       ),
     );
     yield* ipc.handlePlainCommand("agent-runtime:session:launch", (event, value) =>
-      handle(event, Inputs.AgentRuntimeLaunchSchema, value, application.launch),
+      handle(event, Inputs.AgentRuntimeLaunchSchema, value, outbox.launch),
     );
     yield* ipc.handleQuery("agent-runtime:session:read", (event, value) =>
       handle(event, Inputs.AgentRuntimeTargetSchema, value, application.read),
@@ -244,10 +256,21 @@ export const live = Layer.effectDiscard(
       handle(event, Inputs.AgentRuntimePrewarmInputSchema, value, application.prewarm),
     );
     yield* ipc.handlePlainCommand("agent-runtime:session:message", (event, value) =>
-      handle(event, Inputs.AgentRuntimeMessageInputSchema, value, application.message),
+      handle(event, Inputs.AgentRuntimeMessageInputSchema, value, outbox.message),
     );
     yield* ipc.handlePlainCommand("agent-runtime:session:queue-message", (event, value) =>
-      handle(event, Inputs.AgentRuntimeMessageInputSchema, value, application.queueMessage),
+      handle(event, Inputs.AgentRuntimeMessageInputSchema, value, outbox.queueMessage),
+    );
+    yield* ipc.handleQuery("agent-runtime:outgoing:read", (event) =>
+      authorize(event).pipe(Effect.andThen(outbox.read)),
+    );
+    yield* ipc.handlePlainCommand("agent-runtime:outgoing:withdraw", (event, value) =>
+      handle(event, Inputs.AgentRuntimeWithdrawSchema, value, outbox.withdraw),
+    );
+    yield* ipc.handlePlainCommand("agent-runtime:outgoing:discard", (event, value) =>
+      handle(event, Inputs.AgentRuntimeDiscardSchema, value, ({ messageId }) =>
+        outbox.discard(messageId),
+      ),
     );
     yield* ipc.handlePlainCommand("agent-runtime:session:queue", (event, value) =>
       handle(event, Inputs.AgentRuntimeQueueSchema, value, application.queue),

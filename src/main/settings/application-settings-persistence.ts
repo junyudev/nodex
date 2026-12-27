@@ -67,7 +67,7 @@ import {
   type AgentRuntimeWritingModel,
   type UpdateAgentRuntimeSettingsInput,
 } from "../../shared/agent-runtime-settings";
-import { AgentRuntimeModeSchema } from "../../shared/schemas/agent-runtime-api";
+import { AgentRuntimeModeSchema } from "../../shared/schemas/agent-runtime-mode";
 import {
   AGENT_INSTRUCTIONS_MAX_COUNT,
   AgentInstructionSchema,

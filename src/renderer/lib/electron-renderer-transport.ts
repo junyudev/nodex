@@ -547,6 +547,14 @@ export function createElectronRendererTransport(bridge: ElectronRendererBridge):
         if (payload) callback(payload);
       });
     },
+    subscribeAgentRuntimeOutgoingSettlements(callback) {
+      return bridge.on("agent-runtime:outgoing:settled", (...args: unknown[]) => {
+        const payload = args[0] as
+          | import("../../shared/agent-runtime-api").AgentRuntimeOutgoingSettlement
+          | undefined;
+        if (payload) callback(payload);
+      });
+    },
     subscribeSubscriptionUsageChanges(callback) {
       return bridge.on("agent-runtime:subscription-usage-changed", (...args: unknown[]) => {
         const payload = args[0] as

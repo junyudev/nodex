@@ -507,6 +507,12 @@ const VERSION_SURFACES: readonly Surface[] = [
     "record the schema identity used to validate the generation result",
   ],
   [
+    "src/main/agent-runtime/AgentMessageOutbox.ts:RECORD_VERSION",
+    "durableFormat",
+    "Outgoing messages kept until their chat has them",
+    "deliver current records and leave unreadable ones on disk",
+  ],
+  [
     "src/main/browser-use/chrome/ChromeNativeHostInstaller.ts:APP_SERVER_PROTOCOL_VERSION",
     "runtimeCompatibility",
     "Chrome native host registry app-server protocol",

@@ -43,6 +43,7 @@ import { makeTestElectronIpc } from "../platform/electron/ElectronIpc.test-suppo
 import { acquireAgentRuntimeProcess } from "../platform/node/AgentRuntimeProcess";
 import { ProjectWorkspace } from "../project-application/ProjectWorkspace";
 import { WindowRuntime } from "../window-runtime/WindowRuntime";
+import { AgentMessageOutbox } from "./AgentMessageOutbox";
 import { AgentRuntimeApplication, make as makeApplication } from "./AgentRuntimeApplication";
 import * as SessionActivity from "./AgentRuntimeSessionActivity";
 import { AgentRuntimeSessionActivity } from "./AgentRuntimeSessionActivity";
@@ -211,6 +212,10 @@ export const conversationWorkHarness = Effect.fn("test.conversationWorkHarness")
             predictionChanges: Stream.never,
             catalogInvalidations: Stream.never,
           } as AgentRuntimeApplication["Service"]),
+          Layer.succeed(AgentMessageOutbox, {
+            ...application,
+            settlements: Stream.never,
+          } as unknown as AgentMessageOutbox["Service"]),
           Layer.succeed(AgentRuntimeSupervisor, { get: () => Effect.succeed(runtime) } as never),
           Layer.succeed(AgentRuntimeSessionActivity, SessionActivity.inactive),
           Layer.succeed(

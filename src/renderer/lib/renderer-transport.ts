@@ -47,6 +47,11 @@ export interface RendererTransport {
   subscribeAgentRuntimeConnectionChanges?: (
     callback: (state: import("../../shared/agent-runtime-api").AgentRuntimeConnectionState) => void,
   ) => () => void;
+  subscribeAgentRuntimeOutgoingSettlements?: (
+    callback: (
+      settlement: import("../../shared/agent-runtime-api").AgentRuntimeOutgoingSettlement,
+    ) => void,
+  ) => () => void;
   subscribeSubscriptionUsageChanges?: (
     callback: (
       snapshot: import("../../shared/agent-runtime-api").SubscriptionUsageSnapshot,

@@ -71,7 +71,10 @@ import {
   type CodexTimelineViewEntry,
 } from "../projection/normalized-timeline-entries";
 import { readConversationFollowUpTurns } from "../use-conversation-body-presentation";
-import { useOutgoingFollowUps } from "../../conversation-launch/use-outgoing-message";
+import {
+  useOutgoingFollowUps,
+  useOutgoingMessageDismissed,
+} from "../../conversation-launch/use-outgoing-message";
 import {
   projectOutgoingFollowUps,
   readCanonicalClientUserMessageId,
@@ -918,9 +921,11 @@ export function LocalConversationThreadBodyOwner({
   const presentationClientId = submittedTurnPresentation
     ? readCanonicalClientUserMessageId(submittedTurnPresentation)
     : null;
+  const outgoingMessageDismissed = useOutgoingMessageDismissed(presentationClientId);
   const shouldRetireOutgoingMessage = Boolean(
     submittedTurnPresentation &&
-    ((submittedTurnPresentation.threadId !== threadId && !outgoingMessageTurn) ||
+    (outgoingMessageDismissed ||
+      (submittedTurnPresentation.threadId !== threadId && !outgoingMessageTurn) ||
       transcriptStructure?.turns.some(
         (row) => row.value.details.params.clientUserMessageId === presentationClientId,
       )),

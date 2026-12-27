@@ -102,6 +102,7 @@ import {
   isRetryableCoreTransportError,
 } from "../core-client/local-http";
 import { CoreRuntimeError, isTransientCoreFailure } from "../core-runtime/CoreRuntimeError";
+import { MESSAGE_WITHDRAWN, type MessageWithdrawals } from "./MessageWithdrawals";
 import { readActionableErrorMessage } from "../actionable-error-message";
 import { ProjectWorkspace } from "../project-application/ProjectWorkspace";
 import type { CodexTurnPresentation } from "../../host/TurnPresentation";
@@ -240,6 +241,7 @@ export interface AgentRuntimeApplicationOptions {
   readonly currentConnection: Effect.Effect<AgentRuntimeApplicationConnection | null, unknown>;
   readonly defaultRuntimeMode?: Effect.Effect<RuntimeMode, unknown>;
   readonly notifyExecutionHoldTarget?: (sessionId: string) => Effect.Effect<void>;
+  readonly withdrawals?: Pick<MessageWithdrawals["Service"], "admit">;
   /** Current history identity for the source on this physical Runtime lease. */
   readonly nativeImportSourceHome?: (
     connection: AgentRuntimeApplicationConnection,
@@ -343,7 +345,8 @@ export class AgentRuntimeApplicationError extends Schema.TaggedError<AgentRuntim
     admissionRejected: Schema.optionalKey(Schema.Literal(true)),
     executionHeld: Schema.optionalKey(Schema.Literal(true)),
     code: Schema.optionalKey(Schema.Literals(["model_off", "credit_requires_person"])),
-    retryable: Schema.optionalKey(Schema.Literal(false)),
+    /** True when only something busy or restarting failed this attempt, so it can be repeated. */
+    retryable: Schema.optionalKey(Schema.Boolean),
     /** Actionable source-owned search continuation failure; transport outages omit this field. */
     cursorReason: Schema.optionalKey(Schema.Literals(["invalid_cursor", "cursor_stale"])),
     adoptionReason: Schema.optionalKey(Schema.Literal("active_source_busy")),
@@ -365,10 +368,26 @@ export type ExecutionWorkspace =
     }
   | { readonly available: false; readonly reason: string };
 
+const isTransientProcessFailure = (error: AgentRuntimeProcessError): boolean =>
+  error.reason === "closed" ||
+  error.reason === "pressure" ||
+  error.engineReason === "member_admission_unavailable";
+/**
+ * Whether an attempt failed only because something it needs was busy or restarting. The same
+ * request, under the same identity, can succeed later; every other failure is an answer.
+ */
+export const isTransientAttemptFailure = (error: unknown): boolean => {
+  if (Schema.is(AgentRuntimeApplicationError)(error)) return error.retryable === true;
+  if (error instanceof AgentRuntimeSupervisorError)
+    return error.profileBusyMessage === undefined && error.operation !== "recovery-exhausted";
+  if (Schema.is(AgentRuntimeProcessError)(error)) return isTransientProcessFailure(error);
+  return isTransientCoreFailure(error);
+};
 const failure = (operation: string, message: string, cause?: unknown) =>
   new AgentRuntimeApplicationError({
     operation,
     message,
+    ...(isTransientAttemptFailure(cause) ? { retryable: true } : {}),
     ...(readModelPolicyFailure(cause) ?? {}),
     ...(cause === undefined ? {} : { cause }),
   });
@@ -421,10 +440,13 @@ const AGENT_OPERATION_FAILED = "Agent operation could not be completed";
 const OPEN_READ_MAX_ATTEMPTS = 5;
 const OPEN_READ_RETRY_BASE_DELAY_MS = 750;
 
-const isTransientOpenReadFailure = (error: unknown): boolean =>
-  Schema.is(AgentRuntimeProcessError)(error)
-    ? error.reason === "closed" || error.reason === "pressure"
+const isTransientOpenReadFailure = (error: unknown): boolean => {
+  // The Supervisor repeats what it can before it fails, so a reader hears of it at once.
+  if (error instanceof AgentRuntimeSupervisorError) return false;
+  return Schema.is(AgentRuntimeProcessError)(error)
+    ? isTransientProcessFailure(error)
     : isTransientCoreFailure(error);
+};
 /** A Core refusal can arrive wrapped by both the Workspace and Core application owners. */
 const workspaceFailureEvidence = (error: unknown) => {
   let cause = error;
@@ -672,6 +694,7 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
         if (
           Schema.is(AgentRuntimeProcessError)(cause) &&
           (cause.engineReason === "member_admission_unavailable" ||
+            cause.engineReason === "member_admission_refused" ||
             cause.engineTag === "SessionGoalError" ||
             cause.engineTag === "ProviderUpdateError")
         )
@@ -1976,6 +1999,10 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
             }
             if (input.sourceRoot !== undefined && !scope.sourceRoots.includes(input.sourceRoot))
               return yield* failure("workspace", "Choose a configured Project source workspace");
+            // From here the Session is this chat, and its first message belongs to it. Taking the
+            // message back any later would leave a chat that can no longer be started.
+            if (options.withdrawals && !options.withdrawals.admit(input.message.messageId))
+              return yield* failure("launch", MESSAGE_WITHDRAWN);
             yield* bindExecution({
               binding,
               operation: {
@@ -1998,6 +2025,9 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
         );
         // No Project lifecycle permit crosses an engine request that can await host admission.
         const existing = yield* connection.request("thread.read", { threadId });
+        // An earlier attempt can leave the Thread without its first message. The launch still has
+        // everything to do for it, including the worktree the person asked for and the title.
+        const unopened = !existing || existing.latestRunId === null;
         if (existing)
           yield* reconcileExecution(
             connection,
@@ -2098,7 +2128,7 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
                 baseRef: pageWorkspace.workspace.base_commit_oid,
                 branch: pageWorkspace.workspace.branch_name,
               }
-          : !existing && input.runInTarget === "newWorktree"
+          : unopened && input.runInTarget === "newWorktree"
             ? {
                 baseRef:
                   input.worktreeStartingState?.type === "branch"
@@ -2175,12 +2205,12 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
             },
             input.modeLimit,
           );
-        return { scope, existing, sourceCwd, workLaunch, lease, cwd, deferred };
+        return { scope, existing, unopened, sourceCwd, workLaunch, lease, cwd, deferred };
       }),
     );
     // A repeated launch whose message the Thread already accepted has nothing left to do.
     if (!admitted) return { sessionId: input.sessionId, threadId, projectId };
-    const { scope, existing, sourceCwd, workLaunch, lease, cwd, deferred } = admitted;
+    const { scope, existing, unopened, sourceCwd, workLaunch, lease, cwd, deferred } = admitted;
     const current = yield* targetInfo(connection, { sessionId: input.sessionId, threadId }, true);
     if (input.messageFingerprint)
       yield* connection.request("thread.message-admit", {
@@ -2220,7 +2250,6 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
             scheduledTaskId: input.automationExecution.automationId,
           }),
     };
-    const firstLaunch = !existing && !previousBinding;
     yield* requireAutomationExecution(input.automationExecution);
     const eventDecision =
       workLaunch?.value.kind === "page_work_launch"
@@ -2283,7 +2312,7 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
       }
     }
     // An Agent names the chats it starts; a person's opening prompt is titled once.
-    if (firstLaunch && !provenance)
+    if (unopened && !provenance)
       yield* titleSession(connection, {
         sessionId: input.sessionId,
         projectId: current.binding.project_id ?? null,
@@ -4147,24 +4176,27 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
     const connection = yield* options.connect;
     yield* authorizeSession(input.sessionId);
     const loaded = yield* targetInfo(connection, input);
-    const activeRunId = loaded.thread.activeRunId;
-    if (activeRunId == null) return { stopped: false };
+    const { threadId } = loaded;
     if (input.openingMessageId !== undefined) {
-      const { projection } = yield* connection.request("thread.control", {
-        threadId: loaded.threadId,
-        runId: activeRunId,
+      const run = yield* connection.request("run.outcome", {
+        threadId,
+        messageId: input.openingMessageId,
       });
-      if (
-        !projection.runs.some(
-          (run) => run.id === activeRunId && run.userMessageId === input.openingMessageId,
-        )
-      )
-        return { stopped: false };
-    } else {
-      if (!validId(input.runId)) return yield* failure("stop", "Run identity is required");
-      if (activeRunId !== input.runId) return { stopped: false };
+      if (!run || run.completedAt !== null) return { stopped: false };
+      if (run.status === "queued")
+        yield* dispatch(connection, {
+          type: "queued-run.cancel",
+          commandId: commandId("retract", { threadId, runId: run.runId }),
+          threadId,
+          runId: run.runId,
+        });
+      else yield* interruptReply(connection, threadId, run.runId, true);
+      return { stopped: true };
     }
-    yield* interruptReply(connection, loaded.threadId, activeRunId, true);
+    if (!validId(input.runId)) return yield* failure("stop", "Run identity is required");
+    const activeRunId = loaded.thread.activeRunId;
+    if (activeRunId == null || activeRunId !== input.runId) return { stopped: false };
+    yield* interruptReply(connection, threadId, activeRunId, true);
     return { stopped: true };
   });
 
@@ -5975,6 +6007,8 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
     messageAdmission: (input: {
       readonly sessionId: string;
       readonly messageId: string;
+      /** The Session's own Thread unless the message went to one of its side chats or subagents. */
+      readonly threadId?: string;
       readonly expectedExecutionRef?: { readonly runtimeId: string; readonly threadId: string };
       readonly launchId?: string;
     }) =>
@@ -5995,6 +6029,7 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
           const runtimeId = input.expectedExecutionRef?.runtimeId ?? binding?.runtime_id;
           const threadId =
             input.expectedExecutionRef?.threadId ??
+            input.threadId ??
             (input.launchId
               ? launchThreadId(input.launchId, input.sessionId)
               : binding?.runtime_thread_id);
@@ -6035,6 +6070,14 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
               }
             : null;
         }),
+      ),
+    /** Whether a launch already made its Session this chat; from then on only the launch finishes it. */
+    launchBegan: (input: { readonly sessionId: string; readonly launchId: string }) =>
+      owned(
+        "launch-began",
+        lookupDestinationBinding(input.sessionId).pipe(
+          Effect.map((binding) => binding?.launch_request_id === input.launchId),
+        ),
       ),
     queueMessage: (input: Parameters<typeof message>[0]) =>
       ownedWrite("queue-message", message(input, true).pipe(Effect.scoped)),

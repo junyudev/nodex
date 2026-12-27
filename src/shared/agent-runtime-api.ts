@@ -214,6 +214,11 @@ export type AgentRuntimeMessageInput = AgentRuntimeSessionTarget & {
   readonly steerTarget?: DispatchMessage["steerTarget"];
   readonly steerSubmittedAtMs?: number;
   readonly presentationTicket?: import("./schemas/agent-runtime-api").CodexTurnPresentationTicket;
+  /**
+   * When the person sent it. A message that carries this stands in the chat as theirs, so a refusal
+   * keeps it for them; without it, a refused message is only the caller's failure.
+   */
+  readonly submittedAt?: number;
 };
 
 export type AgentRuntimeSendMessageResult = AgentRuntimeOperations["thread.send"]["output"] & {
@@ -225,11 +230,46 @@ export type AgentRuntimeGoalInput = AgentRuntimeSessionTarget & {
   readonly action: "pause" | "clear";
 };
 
+/**
+ * Stops the reply in progress, or whatever one message started: the reply it opened, or its place
+ * in the queue. A message that steered a reply already running leaves that reply alone.
+ */
 export type AgentRuntimeStopInput = AgentRuntimeSessionTarget &
   (
     | { readonly runId: string; readonly openingMessageId?: never }
     | { readonly openingMessageId: string; readonly runId?: never }
   );
+/**
+ * A message the person sent that its chat has not taken yet. Main keeps it on this computer and
+ * delivers it until the chat takes it, the chat refuses it or the person takes it back.
+ */
+export interface AgentRuntimeOutgoingMessage {
+  readonly kind: "launch" | "message" | "queue";
+  readonly messageId: string;
+  readonly launchId: string | null;
+  readonly sessionId: string;
+  /** Null for a message that starts its chat. */
+  readonly threadId: string | null;
+  readonly projectId: string | null;
+  /** The reply it joins, named by its Run or by the message that opens it; null for its own reply. */
+  readonly steer: {
+    readonly runId: string | null;
+    readonly openingMessageId: string | null;
+  } | null;
+  readonly acceptedAt: number;
+  readonly text: string;
+  readonly images: readonly import("./types").CodexPromptImageInput[];
+  readonly files: readonly { readonly label: string; readonly path: string }[];
+  /** Why the chat refused it; null while it is still being delivered. */
+  readonly refusal: string | null;
+}
+/** How a kept message left its delivery, for every window that shows it. */
+export type AgentRuntimeOutgoingSettlement = { readonly messageId: string } & (
+  | { readonly outcome: "delivered"; readonly threadId: string | null }
+  | { readonly outcome: "refused"; readonly reason: string }
+  | { readonly outcome: "withdrawn" }
+);
+export type AgentRuntimeWithdrawInput = AgentRuntimeSessionTarget & { readonly messageId: string };
 /** The reply waiting out a usage limit that should try again now instead of at the reset. */
 export type AgentRuntimeContinueNowInput = AgentRuntimeSessionTarget & { readonly runId: string };
 /** The fork Session whose newest finished Run merges back into the chat it came from. */
@@ -567,6 +607,24 @@ export interface AgentRuntimeIpcApi {
   "agent-runtime:session:queue-message": {
     args: [input: AgentRuntimeMessageInput];
     result: { readonly sequence: number; readonly sideChatTitle?: string };
+  };
+  /** Messages kept on this computer for their chats, oldest first. */
+  "agent-runtime:outgoing:read": {
+    args: [];
+    result: readonly AgentRuntimeOutgoingMessage[];
+  };
+  /**
+   * Takes a message back. `withdrawn` means its chat never received it; otherwise the chat had it
+   * already, and what it started there is stopped.
+   */
+  "agent-runtime:outgoing:withdraw": {
+    args: [input: AgentRuntimeWithdrawInput];
+    result: { readonly withdrawn: boolean };
+  };
+  /** Forgets a refused message once the person has resent, edited or dismissed it. */
+  "agent-runtime:outgoing:discard": {
+    args: [input: { readonly messageId: string }];
+    result: { readonly discarded: boolean };
   };
   "agent-runtime:session:queue": {
     args: [input: AgentRuntimeQueueInput];

@@ -197,6 +197,20 @@ export const live = Layer.effectDiscard(
           ),
         ),
     );
+    // This Space's Host keeps what its Members send. Here a send is only on its way to that Host,
+    // so taking one back stops what it started there.
+    yield* ipc.handleQuery("agent-runtime:outgoing:read", () => Effect.succeed([]));
+    yield* ipc.handlePlainCommand(
+      "agent-runtime:outgoing:withdraw",
+      (_, { messageId, ...target }) =>
+        call<"agent-runtime:session:stop">("session_stop", {
+          ...target,
+          openingMessageId: messageId,
+        }).pipe(Effect.as({ withdrawn: false })),
+    );
+    yield* ipc.handlePlainCommand("agent-runtime:outgoing:discard", () =>
+      Effect.succeed({ discarded: false }),
+    );
     yield* ipc.handlePlainCommand("agent-runtime:session:queue", (_, input) =>
       hostedInput
         .queue(input)

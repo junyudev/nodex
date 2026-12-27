@@ -357,6 +357,7 @@ const setup = (
     failMessage: false,
     questionResponseReason: null as "not_found" | "not_pending" | "unsupported" | null,
     taskOperationError: null as AgentRuntimeProcessError | null,
+    messageDispatchError: null as AgentRuntimeProcessError | null,
     admitMessageRuns: false,
     holdMessages: false,
     failTitleWrite: false,
@@ -894,6 +895,8 @@ const setup = (
             engineTag: "OrchestratorDispatchError",
             engineReason: state.questionResponseReason,
           });
+        if (command.type === "message.dispatch" && state.messageDispatchError)
+          return yield* state.messageDispatchError;
         if (command.type === "thread.delete" && state.failEngineDelete)
           return yield* Effect.fail(new Error("Engine disconnected before deletion"));
         if (command.type === "thread.archive" && state.failEngineArchive)
@@ -1175,6 +1178,7 @@ const setup = (
         return {
           ...value.projection.thread,
           activeRunId: active?.id ?? null,
+          latestRunId: value.projection.runs.at(-1)?.id ?? null,
           status: active?.status ?? "idle",
         } as AgentRuntimeOperations[M]["output"];
       }
@@ -4667,6 +4671,58 @@ it.effect(
       );
       assert.equal(prepared.length, 1, "Receipt replay never prepares a second workspace");
     }),
+);
+
+it.effect("a launch that a busy computer cut short still opens its chat in a new worktree", () =>
+  Effect.gen(function* () {
+    let prepared = 0;
+    const fixture = setup({
+      prepareWorkspace: () =>
+        Effect.sync(() => {
+          prepared += 1;
+          return {
+            location: {
+              cwd: "/worktrees/task",
+              workspaceRoots: ["/worktrees/task"],
+              managedWorktreePath: "/worktrees/task",
+              projectlessOutputDirectory: null,
+              projectlessWorkspaceBrowserRoot: null,
+            },
+            retain: Effect.void,
+            attach: () => Effect.void,
+          };
+        }),
+    });
+    const owner = yield* fixture.owner;
+    fixture.state.messageDispatchError = new AgentRuntimeProcessError({
+      reason: "rejected",
+      message: "Couldn’t confirm who sent this message",
+      engineReason: "member_admission_unavailable",
+    });
+    const input = {
+      ...launch,
+      runInTarget: "newWorktree" as const,
+      worktreeStartingState: { type: "branch" as const, branchName: "feature" },
+    };
+    const interrupted = yield* owner.launch(input).pipe(Effect.flip);
+    assert.isTrue(interrupted.retryable);
+    assert.include(
+      [...fixture.commands.values()].map(({ type }) => type),
+      "thread.create",
+    );
+
+    fixture.state.messageDispatchError = null;
+    yield* owner.launch(input);
+    yield* awaitCommand(fixture, "prepared-run.release");
+    const dispatched = yield* awaitCommand(fixture, "message.dispatch");
+    assert.deepInclude(dispatched, {
+      dispatchMode: {
+        type: "defer_start",
+        workspaceStrategy: { type: "worktree", baseRef: "feature" },
+      },
+    });
+    assert.equal(prepared, 1);
+  }),
 );
 
 for (const [code, expectedClass, expectedCode] of [
