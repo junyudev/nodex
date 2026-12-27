@@ -1,3 +1,4 @@
+import { snoozeEndsAt } from "../../../src/shared/chat-snooze";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { claudeAgent } from "../../../src/shared/agents/claude";
@@ -664,7 +665,7 @@ const inspectInboxTriage = async (
     !snoozed.find((item) => item.pageId === manifest.pageIdsByKey[PAGE_KEYS.snoozedTimed])?.snooze
       ?.until ||
     !returned?.snooze ||
-    Date.parse(returned.snooze.until) > Date.now()
+    snoozeEndsAt(returned.snooze) > Date.now()
   )
     throw new Error("inbox/triage Snoozed fixtures are missing");
 

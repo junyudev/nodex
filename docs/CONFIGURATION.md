@@ -480,6 +480,7 @@ The `[server]` table currently owns these product setting families:
 - `automatic_work_at_once` for concurrent automatic work trees (1–16, default 4), controlled by Settings → Agents;
 - `subagents_may_delegate` for whether subagents may delegate or start chats where a conversation has not chosen (default true), controlled by Settings → Agents;
 - `continue_after_usage_limits` for whether a reply stopped by a subscription usage limit continues once the limit resets (default true), controlled by Settings → Chats;
+- `snooze_options` for the times snooze menus offer, up to six of `90m`, `3h`, `2d`, `today 18:00`, `tomorrow 9:00` or a weekday such as `monday 9:00`, controlled by the snooze dialog and Settings → Chats;
 - `writing_model` for the selected Agent instance and model used to write chat titles, commit messages and pull request descriptions, controlled by Settings → General;
 - automatic backup enablement, interval, count retention, and automatic-snapshot byte budget;
 - deleted-content history retention compatibility setting;

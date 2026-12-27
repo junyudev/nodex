@@ -528,7 +528,8 @@ closing the Profile clears it.
 A Member can snooze any open chat, including one asking for a question or approval.
 The snooze defers that request. Core records when it was set, unpins the chat, and
 sets the same return time on the Member's current Inbox Turn if this is its Active
-chat. Wake on either surface ends both deferrals. Pinning, settling, archiving, or
+chat. A snooze may have no return time: it then ends only when the Member wakes the chat
+or one of the events below ends it, and it delivers no notification. Wake on either surface ends both deferrals. Pinning, settling, archiving, or
 the Member sending a message ends their chat snooze.
 
 A new question, approval, or failed Run after that time wakes the snooze for the
@@ -543,7 +544,7 @@ An early Wake leaves no Woke marker. Core retains unfinished unread delivery acr
 a host restart or unavailable native identity. A concurrent reschedule survives and
 another timer, window or restarted host cannot deliver the consumed snooze again.
 
-One Profile-scoped Desktop owner arms a single timer for the earliest snooze. Core
+One Profile-scoped Desktop owner arms a single timer for the earliest return time. Core
 organization changes re-arm it. Startup, restored Core connectivity and system resume
 catch up overdue snoozes without periodic polling. A seen conversation consumes the
 snooze without an unread write or notification, using the same [presence](#presence)

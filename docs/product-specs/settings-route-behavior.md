@@ -102,8 +102,8 @@ Permissions (Default permissions, Let subagents delegate, Automatic chats at onc
 after usage limits reset),
 Instructions (one row that opens Customize → Instructions, described in
 [Agent Instructions](agent-instructions-behavior.md)) and In a chat
-(Command output, Show predictions, the long-prompt send key, Queue follow-ups and
-Writing model). A team Space window shows only In a chat's presentation rows, because
+(Command output, Show predictions, the long-prompt send key, Queue follow-ups,
+[Snooze options](inbox-behavior.md#snooze-options) and Writing model). A team Space window shows only In a chat's presentation rows, because
 permissions, instructions and the Agents behind predictions and writing belong to this
 desktop.
 

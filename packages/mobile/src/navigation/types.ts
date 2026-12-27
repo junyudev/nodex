@@ -32,6 +32,8 @@ export type RootStack = {
   InboxSnoozePicker: {
     readonly pageId: string;
     readonly expired?: boolean;
+    /** The work has a chat, so it can also wait until its Member wakes it. */
+    readonly untilWoken?: boolean;
     readonly proposal?: { readonly proposalId: string; readonly revision: number };
   };
   Suggestion: { readonly pageId: string; readonly initial?: InboxEntry };

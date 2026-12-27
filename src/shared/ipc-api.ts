@@ -1783,6 +1783,14 @@ export interface IpcApi
     args: [input: import("./agent-runtime-settings").UpdateAgentRuntimeSettingsInput];
     result: import("./agent-runtime-settings").AgentRuntimeSettings;
   };
+  "settings:snooze-options:get": {
+    args: [];
+    result: import("./snooze-options").SnoozeOptionTexts;
+  };
+  "settings:snooze-options:update": {
+    args: [input: import("./snooze-options").SnoozeOptionTexts];
+    result: import("./snooze-options").SnoozeOptionTexts;
+  };
   "settings:composer-predictions:get": {
     args: [];
     result: import("./composer-prediction-settings").ComposerPredictionSettings;
@@ -3432,6 +3440,7 @@ export interface IpcEvents extends DeepLinkOpenEvents {
   "chrome-control-settings-changed": ChromeControlRuntimeSnapshot;
   "agent-settings-changed": void;
   "terminal-shell-settings-changed": import("./terminal-shell-settings").TerminalShellSettings;
+  "snooze-options-changed": import("./snooze-options").SnoozeOptionTexts;
   "link-opening-settings-changed": import("./link-opening-settings").LinkOpeningSettings;
   "link-favicon-settings-changed": boolean;
   "mini-settings-changed": MiniSettingsSnapshot;

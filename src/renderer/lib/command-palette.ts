@@ -15,6 +15,8 @@ export interface CommandPaletteCommand {
   id: string;
   title: string;
   subtitle: string;
+  /** A fact beside the title, such as when a snooze ends. */
+  detail?: string;
   keywords: string[];
   /** Longer searchable text, such as a skill's description, matched only in the Actions scope. */
   description?: string;

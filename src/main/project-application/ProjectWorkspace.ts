@@ -1839,14 +1839,14 @@ export const make: Effect.Effect<ProjectWorkspaceService, never, CoreModules | S
     const setProjectSessionSnooze = Effect.fn("ProjectWorkspace.setProjectSessionSnooze")(
       function* (command: ProjectSessionSnoozeCommandInput) {
         const { sessionId } = command.payload;
-        const { snoozedUntil } = yield* evaluate("session.snooze.validate", () =>
-          ProjectSessionSnoozeInputSchema.parse({ snoozedUntil: command.payload.snoozedUntil }),
+        const { snooze } = yield* evaluate("session.snooze.validate", () =>
+          ProjectSessionSnoozeInputSchema.parse({ snooze: command.payload.snooze }),
         );
         yield* requireSession(sessionId, true);
         const applied = yield* applyWithId("session.snooze.set", command.operationId, {
           kind: "mutate_session",
           session_id: sessionId,
-          intent: { kind: "set_snooze", snoozed_until: snoozedUntil },
+          intent: snooze ? { kind: "set_snooze", until: snooze.until } : { kind: "end_snooze" },
         });
         return { value: yield* requireSession(sessionId, true), apply: applied };
       },
@@ -1912,11 +1912,13 @@ export const make: Effect.Effect<ProjectWorkspaceService, never, CoreModules | S
             return Effect.succeed(null);
           const session = value.session;
           const memberId = value.member_id;
+          const snoozedUntil = value.delivery?.snoozed_until ?? session.snooze?.until;
+          if (!snoozedUntil) return Effect.succeed(null);
           return requireSession(session.id).pipe(
             Effect.map((current) => ({
               session: current,
               memberId,
-              snoozedUntil: value.delivery?.snoozed_until ?? session.snoozed_until!,
+              snoozedUntil,
               deliveryId: value.delivery?.delivery_id ?? null,
               wakeAt: value.next_wake_at!,
             })),

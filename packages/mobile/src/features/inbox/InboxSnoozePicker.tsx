@@ -4,11 +4,13 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import type { ScreenProps } from "../../navigation/types";
 import { Row, RowGroup, SectionLabel, Txt } from "../../ui/primitives";
-import { inboxSnoozePresets } from "./inbox-snooze-time";
+import { useAgentCatalog } from "../../runtime";
+import { offeredInboxSnoozes } from "./inbox-snooze-time";
 import { handlePassedReturnTime, useDecide } from "./use-decide";
 
 export const InboxSnoozePicker = ({ route, navigation }: ScreenProps<"InboxSnoozePicker">) => {
-  const { pageId, expired, proposal } = route.params;
+  const { pageId, expired, proposal, untilWoken } = route.params;
+  const { catalog } = useAgentCatalog();
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
   const [now, setNow] = useState(() => new Date());
@@ -16,12 +18,14 @@ export const InboxSnoozePicker = ({ route, navigation }: ScreenProps<"InboxSnooz
   const [saving, setSaving] = useState(false);
   const decide = useDecide();
 
-  const choose = async (until: string) => {
+  const choose = async (until: string | null) => {
     if (saving) return;
     setSaving(true);
     const saved = await decide(
       pageId,
-      proposal ? { type: "accept", ...proposal, snoozedUntil: until } : { type: "snooze", until },
+      proposal && until
+        ? { type: "accept", ...proposal, snoozedUntil: until }
+        : { type: "snooze", until },
       "Snoozed",
       (cause) =>
         handlePassedReturnTime(cause, () => {
@@ -47,7 +51,7 @@ export const InboxSnoozePicker = ({ route, navigation }: ScreenProps<"InboxSnooz
         </Txt>
       ) : null}
       <RowGroup>
-        {inboxSnoozePresets(now).map(({ label, snoozedUntil }) => (
+        {offeredInboxSnoozes(catalog?.snoozeOptions, now).map(({ label, snoozedUntil }) => (
           <Row
             key={label}
             label={label}
@@ -55,6 +59,9 @@ export const InboxSnoozePicker = ({ route, navigation }: ScreenProps<"InboxSnooz
             onPress={() => void choose(snoozedUntil)}
           />
         ))}
+        {untilWoken ? (
+          <Row label="Until I wake it" disabled={saving} onPress={() => void choose(null)} />
+        ) : null}
       </RowGroup>
     </ScrollView>
   );

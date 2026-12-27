@@ -36,7 +36,7 @@ import {
   BranchStatusIcon,
   CheckmarkIcon,
   ArchiveIcon,
-  ClockIcon,
+  SnoozeIcon,
   EditIcon,
   NewPageIcon,
   PageIcon,
@@ -151,7 +151,8 @@ import {
   SIDEBAR_GROUP_STATUS_LABELS,
   type SidebarGroupStatus,
 } from "@/lib/sidebar-status";
-import { describeChatSnoozeAbsolute } from "@/lib/chat-snooze";
+import { describeChatSnoozeAbsolute, type SnoozeEnd } from "@/lib/chat-snooze";
+import type { ChatSnooze } from "../../../shared/chat-snooze";
 import { useSessionComposerDraftExcerpt } from "@/features/local-conversation/view/composer/composer-draft-state";
 import { cn } from "@/lib/utils";
 import {
@@ -226,6 +227,9 @@ const CODEX_SIDEBAR_THREAD_ACTION_BUTTON_CLASS =
   "no-drag pointer-events-auto flex size-5 shrink-0 cursor-interaction items-center justify-center rounded-md leading-none text-token-foreground/70 enabled:hover:text-token-foreground focus-visible:text-token-foreground disabled:cursor-not-allowed disabled:opacity-40 [&>svg]:!h-4 [&>svg]:!w-4";
 export const CODEX_SIDEBAR_ROW_LABEL_CLASS =
   "flex min-w-0 flex-1 cursor-interaction items-center whitespace-nowrap rounded-md py-1 pl-1 pr-0 text-left text-base text-token-foreground";
+/** The card's content caps its own width: wider only for a snooze line with every option in use. */
+const THREAD_HOVER_CARD_SURFACE_STYLE = { maxWidth: "none" };
+
 const THREAD_HOVER_CARD_PROJECT_FALLBACK = {
   id: "workbench.codexSidebar.hoverCardChat",
   defaultMessage: "Chat",
@@ -1789,25 +1793,25 @@ function CodexSidebarThreadHoverCardMetadataRow({
 }
 
 /**
- * The card's last word on the chat: when it comes back. An open chat offers each snooze time in
+ * The card's last word on the chat: when it comes back. An open chat offers each snooze option in
  * one click, since the card is where its person reads the chat and decides it can wait; a snoozed
- * chat says when it returns and offers Wake. The clock reads when the card opens, so "in 1 hour"
+ * chat says when it returns and offers Wake. The time is read when the card opens, so "in 1 hour"
  * and "tomorrow" count from that moment.
  */
 function CodexSidebarThreadHoverCardSnooze({
-  snoozedUntil,
+  snooze,
   onSnooze,
   onWake,
   onDismiss,
 }: {
-  snoozedUntil: string | null;
-  onSnooze?: (snoozedUntil: string, takeover: NodexHoverCardTakeover | null) => void;
+  snooze: ChatSnooze | null;
+  onSnooze?: (until: string, takeover: NodexHoverCardTakeover | null) => void;
   onWake?: () => void;
   onDismiss?: () => void;
 }) {
   const [openedAt] = useState(Date.now);
-  const openCustomSnooze = useOpenCustomSnooze((until) => onSnooze?.(until, null));
-  if (!snoozedUntil && !onSnooze) return null;
+  const openCustomSnooze = useOpenCustomSnooze();
+  if (!snooze && !onSnooze) return null;
   return (
     <div
       className="mt-0.5 border-t-[0.5px] border-token-border pt-1"
@@ -1817,7 +1821,7 @@ function CodexSidebarThreadHoverCardSnooze({
       <SnoozeStrip
         className="-mx-1"
         now={new Date(openedAt)}
-        current={snoozedUntil}
+        current={snooze?.until}
         onChoose={
           onSnooze ? (until, event) => onSnooze(until, hoverCardTakeoverFrom(event)) : undefined
         }
@@ -1825,7 +1829,7 @@ function CodexSidebarThreadHoverCardSnooze({
         // The picker opens over the window; the card it came from steps aside first.
         onCustom={() => {
           onDismiss?.();
-          openCustomSnooze(null);
+          openCustomSnooze({ onChoose: (until) => onSnooze?.(until, null) });
         }}
       />
     </div>
@@ -2187,7 +2191,7 @@ function CodexSidebarThreadHoverCard({
   onCreateLinkedPage?: () => void;
   onStatusPickerOpenChange?: (open: boolean) => void;
   /** Sets the chat aside until a time, from a click the next chat's card may take over. */
-  onSnooze?: (snoozedUntil: string, takeover: NodexHoverCardTakeover | null) => void;
+  onSnooze?: (until: string, takeover: NodexHoverCardTakeover | null) => void;
   /** Ends the chat's snooze early. */
   onWake?: () => void;
   onDismiss?: () => void;
@@ -2229,7 +2233,7 @@ function CodexSidebarThreadHoverCard({
   return (
     <div
       ref={cardRef}
-      className="flex w-fit max-w-[min(20rem,calc(100vw-16px))] min-w-56 flex-col gap-1 px-row-x py-1.5 text-token-foreground"
+      className="flex w-fit max-w-[min(20rem,calc(100vw-16px))] min-w-56 flex-col gap-1 px-row-x py-1.5 text-token-foreground has-data-snooze-strip-crowded:max-w-[min(22rem,calc(100vw-16px))]"
       data-app-action-sidebar-thread-hover-card=""
     >
       <div className="flex w-full min-w-0 items-center gap-3 pb-0.5">
@@ -2383,7 +2387,7 @@ function CodexSidebarThreadHoverCard({
         </button>
       ) : null}
       <CodexSidebarThreadHoverCardSnooze
-        snoozedUntil={item.snoozedUntil}
+        snooze={item.snooze}
         onSnooze={onSnooze}
         onWake={onWake}
         onDismiss={onDismiss}
@@ -2530,8 +2534,8 @@ type CodexSidebarThreadRowProps = {
    * Settle: accepting the work settles its chat.
    */
   onAccept?: (item: CodexSidebarThreadItem) => void | Promise<void>;
-  /** Sets the chat aside until a time; offered on the reader's open chats that are not pinned. */
-  onSnooze?: (item: CodexSidebarThreadItem, snoozedUntil: string) => void | Promise<void>;
+  /** Sets the chat aside; offered on the reader's open chats that are not pinned. */
+  onSnooze?: (item: CodexSidebarThreadItem, until: SnoozeEnd) => void | Promise<void>;
   /** A click in this chat's card set the chat aside: its card goes on to the next chat. */
   onPassCard?: (takeover: NodexHoverCardTakeover) => void;
   /** Where this row takes the card another chat passes on. */
@@ -2743,13 +2747,14 @@ function CodexSidebarThreadRowView({
   const draftExcerpt = useSessionComposerDraftExcerpt(item.sessionId);
   // An unread chat back from its snooze says so; with nothing live, a chat rests on what its
   // person left behind: a draft, then a snooze.
-  // A row that names when its chat returns needs no clock beside the time.
-  const wake = wakeLabel && item.snoozedUntil ? { label: wakeLabel, at: item.snoozedUntil } : null;
+  // A row that names when its chat returns needs no second mark for the snooze.
+  const wake =
+    wakeLabel && item.snooze ? { label: wakeLabel, at: item.snooze.until ?? undefined } : null;
   const status = resolveSidebarRowGlyph({
     live: live.status,
     wokeAt: item.wokeAt,
     hasDraft: draftExcerpt !== null,
-    snoozedUntil: wake ? null : item.snoozedUntil,
+    snoozed: !wake && item.snooze !== null,
   });
   // Otherwise a settled chat rests on its linked Page's status.
   const pageStatus = status ? null : (linkedPage?.status ?? null);
@@ -2770,7 +2775,7 @@ function CodexSidebarThreadRowView({
           defaultMessage: "Unsent draft",
         })
       : null,
-    item.snoozedUntil ? describeChatSnoozeAbsolute(item.snoozedUntil, intl.locale) : null,
+    item.snooze ? describeChatSnoozeAbsolute(item.snooze.until, intl.locale) : null,
     pageStatus
       ? intl.formatMessage(
           { id: "workbench.codexSidebar.pageStatus", defaultMessage: "Page status: {status}" },
@@ -2856,7 +2861,7 @@ function CodexSidebarThreadRowView({
   };
   // Only a chat that can be snoozed in turn takes the card; on any other it would be in the way.
   const takeCard = useEffectEvent((takeover: NodexHoverCardTakeover) => {
-    if (!snoozable || item.snoozedUntil || actionsOpen) return;
+    if (!snoozable || item.snooze || actionsOpen) return;
     setCardTakeover(takeover);
     handleHoverCardOpenChange(true);
   });
@@ -3014,7 +3019,7 @@ function CodexSidebarThreadRowView({
                 </SidebarRowActionTooltip>
               ) : null}
               {wake ? (
-                // The row's description names the return in full; this is its glance. The clock
+                // The row's description names the return in full; this is its glance. The icon
                 // keeps the time apart from the Project's name beside it.
                 <time
                   aria-hidden="true"
@@ -3025,7 +3030,7 @@ function CodexSidebarThreadRowView({
                   )}
                   data-app-action-sidebar-thread-wake=""
                 >
-                  <ClockIcon className="icon-2xs shrink-0" />
+                  <SnoozeIcon className="icon-2xs shrink-0" />
                   {wake.label}
                 </time>
               ) : null}
@@ -3128,9 +3133,10 @@ function CodexSidebarThreadRowView({
                   defaultMessage: "Snooze",
                 })}
                 shortcutLabel={shortcutOnScreen(snoozeShortcutLabel)}
-                current={item.snoozedUntil ?? undefined}
-                onChoose={(snoozedUntil) => void onSnooze?.(item, snoozedUntil)}
-                onWake={item.snoozedUntil && onWake ? () => void onWake(item) : undefined}
+                current={item.snooze?.until}
+                onChoose={(until) => void onSnooze?.(item, until)}
+                onUntilWoken={() => void onSnooze?.(item, null)}
+                onWake={item.snooze && onWake ? () => void onWake(item) : undefined}
                 onOpenChange={setSnoozeMenuOpen}
                 trigger={
                   <button
@@ -3142,7 +3148,7 @@ function CodexSidebarThreadRowView({
                     className={CODEX_SIDEBAR_THREAD_ACTION_BUTTON_CLASS}
                     data-app-action-sidebar-thread-snooze=""
                   >
-                    <ClockIcon />
+                    <SnoozeIcon />
                   </button>
                 }
               />
@@ -3219,6 +3225,7 @@ function CodexSidebarThreadRowView({
           { id: "workbench.codexSidebar.chatDetails", defaultMessage: "Chat details for {title}" },
           { title },
         )}
+        contentStyle={THREAD_HOVER_CARD_SURFACE_STYLE}
         hoverCardContent={
           <CodexSidebarThreadHoverCard
             item={item}
@@ -3263,17 +3270,17 @@ function CodexSidebarThreadRowView({
             onStatusPickerOpenChange={setStatusPickerOpen}
             onSnooze={
               snoozable
-                ? (snoozedUntil, takeover) => {
+                ? (until, takeover) => {
                     // The next chat's card opens before this one closes, so a sidebar that stays
                     // out only while a card is open never sees them both gone.
                     if (takeover) onPassCard?.(takeover);
                     handleHoverCardOpenChange(false);
-                    void onSnooze?.(item, snoozedUntil);
+                    void onSnooze?.(item, until);
                   }
                 : undefined
             }
             onWake={
-              snoozable && item.snoozedUntil && onWake
+              snoozable && item.snooze && onWake
                 ? () => {
                     handleHoverCardOpenChange(false);
                     void onWake(item);

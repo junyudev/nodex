@@ -916,12 +916,12 @@ describe("SessionControlAppTools", () => {
             },
           })),
         setProjectSessionSnooze: (input: {
-          payload: { sessionId: string; snoozedUntil: string | null };
+          payload: { sessionId: string; snooze: { until: string | null } | null };
         }) =>
           Effect.sync(() => {
             record("core-snooze", input);
             return {
-              value: { snoozedUntil: input.payload.snoozedUntil },
+              value: { snooze: input.payload.snooze },
               apply: { receipt: "core-receipt" },
             };
           }),
@@ -1318,7 +1318,7 @@ describe("SessionControlAppTools", () => {
         const f = yield* fixture;
         for (const backend of ["runtime", "native", "draft"] as const) {
           f.setBackend(backend);
-          for (const snoozedUntil of ["2026-11-02T09:00:00.000Z", null]) {
+          for (const snoozedUntil of ["2026-11-02T09:00:00.000Z", "woken", null]) {
             const args = {
               sessionId: "target",
               until: snoozedUntil,
@@ -1332,7 +1332,7 @@ describe("SessionControlAppTools", () => {
         }
         assert.lengthOf(
           f.calls.filter((call) => call.name === "core-snooze"),
-          6,
+          9,
         );
         assert.lengthOf(
           f.calls.filter((call) => call.name === "native-unread" || call.name === "core-unread"),

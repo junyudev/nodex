@@ -1,3 +1,4 @@
+import type { ChatSnoozeRequest } from "../../shared/chat-snooze";
 import { NEW_CHAT_TITLE } from "../../shared/session-title";
 import type { HomeScopeFilter } from "../../shared/home-scope";
 import { getIntl } from "@/lib/i18n";
@@ -205,7 +206,7 @@ export interface WorkbenchSessionCatalog {
    */
   readonly setSnooze: (
     session: ProjectSession,
-    snoozedUntil: string | null,
+    snooze: ChatSnoozeRequest | null,
   ) => Promise<ProjectSession | null>;
   readonly markUnread: (
     session: ProjectSession,
@@ -787,8 +788,8 @@ export function useWorkbenchSessionCatalog({
     [queryClient],
   );
   const setSnooze = useCallback(
-    (session: ProjectSession, snoozedUntil: string | null) =>
-      setChatSnooze(queryClient, session.id, snoozedUntil),
+    (session: ProjectSession, snooze: ChatSnoozeRequest | null) =>
+      setChatSnooze(queryClient, session.id, snooze),
     [queryClient],
   );
   const markUnread = useCallback(

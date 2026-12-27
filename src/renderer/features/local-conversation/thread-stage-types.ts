@@ -1,3 +1,4 @@
+import type { ChatSnooze, ChatSnoozeRequest } from "../../../shared/chat-snooze";
 import type { AgentRuntimeSessionTarget } from "../../../shared/agent-runtime-api";
 import type { ComposerChatKey } from "@/lib/composer-draft-intents";
 import type { SidebarRowLiveStatus } from "@/lib/sidebar-status";
@@ -450,8 +451,10 @@ export interface ThreadStageRouteInput {
   projectId: string | null;
   sessionId?: string | null;
   threadPinned?: boolean;
-  /** When the chat becomes unread again, if its person asked to be snoozed. */
-  threadSnoozedUntil?: string | null;
+  /** The chat's pending snooze. */
+  threadSnooze?: ChatSnooze | null;
+  /** When its reader settled the chat, in Unix ms; null while it is open. */
+  threadSettledAt?: number | null;
   threadActionShortcuts?: ThreadStageHeaderModel["shortcuts"];
   modelPickerShortcut?: CommandShortcutPresentation | null;
   projectWorkspacePath?: string | null;
@@ -629,7 +632,9 @@ export interface ThreadStageActions {
   onArchiveThread?: () => void | Promise<void>;
   onToggleThreadPin?: () => void | Promise<void>;
   /** Snoozes the chat or wakes it with null. */
-  onSetThreadSnooze?: (snoozedUntil: string | null) => void | Promise<void>;
+  onSetThreadSnooze?: (snooze: ChatSnoozeRequest | null) => void | Promise<void>;
+  /** Brings a settled chat back to its reader's list. */
+  onReopenThread?: () => void | Promise<void>;
   onCopyConversationMarkdown?: () => Promise<void>;
   onSteerPrompt: (
     input: Omit<CodexSteerTurnInput, "threadId"> & {
@@ -766,6 +771,7 @@ export type ThreadStageHostActions = Pick<
   | "onArchiveThread"
   | "onToggleThreadPin"
   | "onSetThreadSnooze"
+  | "onReopenThread"
   | "onOpenThread"
   | "onOpenTurnDiffReview"
   | "onOpenTurnDiffFileInSidePanel"
@@ -1411,7 +1417,7 @@ export interface ThreadStageHeaderModel {
   title: string;
   cwd: string | null;
   pinned?: boolean;
-  snoozedUntil?: string | null;
+  snooze?: ChatSnooze | null;
   subagentName?: string | null;
   shortcuts?: {
     togglePin?: string;
@@ -1506,6 +1512,9 @@ export interface ThreadFooterModel {
   newThreadProjectSelector?: ThreadStageRouteInput["newThreadProjectSelector"];
   newThreadStartInSelector?: ThreadStageRouteInput["newThreadStartInSelector"];
   newThreadStartBlockedReason?: string | null;
+  /** Why the chat is away from its reader's list: their snooze, or when they settled it. */
+  snooze?: ChatSnooze | null;
+  settledAt?: number | null;
   /** What holds sending in this chat, or null when it can take a message. */
   readonly sendGate?: ComposerSendGate | null;
   composerShell: ThreadComposerShellModel;

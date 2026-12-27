@@ -463,7 +463,7 @@ test("starts a clone with copied standing grants paused and dispatch queues sett
       await workspace({
         kind: "mutate_session",
         session_id: sessionId,
-        intent: { kind: "set_snooze", snoozed_until: new Date(Date.now() + 60_000).toISOString() },
+        intent: { kind: "set_snooze", until: new Date(Date.now() + 60_000).toISOString() },
       });
 
       const listAutomations = async (core: typeof client) => {

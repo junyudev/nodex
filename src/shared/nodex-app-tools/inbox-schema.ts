@@ -1,9 +1,9 @@
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
+import { AgentSnoozedUntilSchema } from "../chat-snooze";
 import { idempotencyKeySchema } from "./idempotency-key";
 import {
   InboxSendInputSchema,
-  InboxSnoozedUntilSchema,
   MAX_INBOX_MESSAGE_BYTES,
   MAX_INBOX_PROMPT_BYTES,
 } from "../schemas/inbox";
@@ -103,7 +103,7 @@ const inboxDecision = z.union([
   z.strictObject({ type: z.literal("move"), projectId: id }),
   z.strictObject({
     type: z.literal("snooze"),
-    until: InboxSnoozedUntilSchema,
+    until: AgentSnoozedUntilSchema.describe('"woken" is only for a Turn with a chat.'),
     episode: episode.optional().describe("Required for a Turn."),
   }),
   z.strictObject({ type: z.literal("reply"), body: reply, episode }),

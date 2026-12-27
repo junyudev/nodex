@@ -21,6 +21,7 @@ import {
   canAskForSuggestion,
   entryBrief,
   entryChatSession,
+  isSetAside,
   snoozeLabel,
   messageChat,
   outcomeLabel,
@@ -138,7 +139,7 @@ export const MessageScreen = ({ route, navigation }: ScreenProps<"Message">) => 
   const chooseSnooze = () => navigation.navigate("InboxSnoozePicker", { pageId });
   const headline = entryBrief(message)?.headline ?? null;
   const canMarkDone = message.waiting;
-  const deferred = message.snooze != null && Date.parse(message.snooze.until) > now;
+  const deferred = isSetAside(message.snooze, now);
 
   const startChatFromMessage = () => {
     lightTap();

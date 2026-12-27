@@ -53,7 +53,9 @@ import type {
   CommandPaletteShellCommandContext,
   CommandPaletteShellCommandHandlers,
 } from "@/lib/command-palette-commands";
-import { chatSnoozePresetTime } from "@/lib/chat-snooze";
+import { useOpenCustomSnooze } from "@/components/shared/snooze-menu";
+import { useSnoozeOptions } from "@/lib/snooze-options";
+import type { SnoozeCommand } from "@/lib/snooze-palette-commands";
 import type { useWorkbenchSidebarController } from "./use-workbench-sidebar-controller";
 import { CommandPalette, type CustomizePaletteResult } from "./command-palette";
 import {
@@ -229,9 +231,11 @@ export function WorkbenchCommandPaletteHost({
     return () => window.removeEventListener("keydown", handleShortcut);
   }, []);
   const libraryImport = useLibraryImportLauncher();
+  const snoozeOptions = useSnoozeOptions();
+  const openCustomSnooze = useOpenCustomSnooze();
   const panelCapabilities = panelCommands.resolveActivePanelCapabilities("right");
   const activeLineBlame = useWorkspaceFileActiveLineBlame();
-  const commandContext: Omit<CommandPaletteShellCommandContext, "isMac"> = {
+  const commandContext: Omit<CommandPaletteShellCommandContext, "isMac" | "now"> = {
     canReloadSkills: skillsReloadControl !== null,
     canSearchFiles: true,
     canSearchText: true,
@@ -246,7 +250,8 @@ export function WorkbenchCommandPaletteHost({
     activeSessionCanManage: activeSession?.canManage ?? true,
     activeSessionUnread: activeSession?.unread ?? false,
     activeSessionSettled: activeSession?.settledAt != null,
-    activeSessionSnoozed: Boolean(activeSession?.snoozedUntil),
+    activeSessionSnoozed: activeSession?.snooze != null,
+    snoozeOptions,
     hasAttachedThread: hasSessionConversation(activeSession),
     canExportConversationMarkdown: activeSession
       ? resolveSessionMarkdownExport(resolveSessionExecution(activeSession)) !== null
@@ -266,12 +271,13 @@ export function WorkbenchCommandPaletteHost({
     homeScopeNarrowed,
     canReturnToHomeScope,
   };
-  const snoozeThread = (presetId: Parameters<typeof chatSnoozePresetTime>[0]) => {
+  const snoozeThread = (command: SnoozeCommand) => {
     if (!activeSession) return;
-    void sidebarCommands.setSessionSnooze(
-      activeSession,
-      chatSnoozePresetTime(presetId, new Date()),
-    );
+    if (command.kind === "custom")
+      openCustomSnooze({
+        onChoose: (until) => void sidebarCommands.setSessionSnooze(activeSession, { until }),
+      });
+    else void sidebarCommands.setSessionSnooze(activeSession, { until: command.until });
   };
 
   const commandHandlers: CommandPaletteShellCommandHandlers = {
@@ -326,10 +332,6 @@ export function WorkbenchCommandPaletteHost({
       if (!activeSession) return;
       void sidebarCommands.toggleSessionSettled(activeSession);
     },
-    snoozeThreadInOneHour: () => snoozeThread("in-1-hour"),
-    snoozeThreadInThreeHours: () => snoozeThread("in-3-hours"),
-    snoozeThreadInTheMorning: () => snoozeThread("next-morning"),
-    snoozeThreadNextWeek: () => snoozeThread("next-week"),
     wakeThread: () => {
       if (!activeSession) return;
       void sidebarCommands.setSessionSnooze(activeSession, null);
@@ -479,6 +481,7 @@ export function WorkbenchCommandPaletteHost({
       onOpenSettingsSection={openSettingsSection}
       commandContext={commandContext}
       commandHandlers={commandHandlers}
+      onSnooze={snoozeThread}
       spaceCommands={spaceCommands}
       onOpenChange={setOpen}
       onOpenPage={(projectId, pageId, titleSnapshot, reveal) => {

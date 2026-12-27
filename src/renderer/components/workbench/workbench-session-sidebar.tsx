@@ -1,3 +1,4 @@
+import type { ChatSnoozeRequest } from "../../../shared/chat-snooze";
 import type { WorkbenchFocusAttempt } from "@/lib/workbench-focus-landing";
 import { getIntl, useIntl } from "@/lib/i18n";
 import { localProjectSourceRoots } from "../../../shared/project-sources";
@@ -307,10 +308,10 @@ export interface SidebarChatLifecycle {
   /** Every Project's settled chats, read only while their shelf is open. */
   readonly settledLane: WorkbenchLibrarySessionLane;
   readonly onToggleSessionSettled: (session: ProjectSessionDomain) => void | Promise<void>;
-  /** Snoozes a chat until a time, or wakes it with null. */
+  /** Snoozes a chat, or wakes it with null. */
   readonly onSnoozeSession: (
     session: ProjectSessionDomain,
-    snoozedUntil: string | null,
+    snooze: ChatSnoozeRequest | null,
   ) => void | Promise<void>;
   /** Accepts the work a chat's Page waits for the reader to review; that settles the chat. */
   readonly onAcceptSessionWork: (session: ProjectSessionDomain) => void | Promise<void>;
@@ -1014,7 +1015,7 @@ const SessionRowContent = memo(
         }
         onSnooze={
           session && !session.archived && hasSessionConversation(session)
-            ? (_item, snoozedUntil) => onSnoozeSession(session, snoozedUntil)
+            ? (_item, until) => onSnoozeSession(session, { until })
             : undefined
         }
         onPassCard={session ? (takeover) => passCardFrom(session.id, takeover) : undefined}
@@ -1421,8 +1422,7 @@ function SidebarThreadOrganizerSections({
           pinned: session.pinned,
           pinnedOrder: session.pinnedOrder,
           unread: session.unread,
-          snoozedUntil: session.snoozedUntil,
-          snoozedAt: session.snoozedAt,
+          snooze: session.snooze,
           wokeAt: session.wokeAt,
           settledAt: session.settledAt ?? null,
           ...(session.attentionAt === undefined ? {} : { attentionAt: session.attentionAt }),
@@ -1954,8 +1954,7 @@ function SidebarThreadOrganizerSections({
         threadKey,
         pinned: session.pinned,
         pinnedOrder: session.pinnedOrder,
-        snoozedUntil: session.snoozedUntil,
-        snoozedAt: session.snoozedAt,
+        snooze: session.snooze,
         attentionAt: session.attentionAt ?? session.activityAt,
         status: live.status,
         needsImmediateReturn: item.statusType === "systemError" || readerTurn(session) !== null,
@@ -2007,7 +2006,7 @@ function SidebarThreadOrganizerSections({
   });
   // The Snoozed lane reads each chat by its row's key.
   const snoozedLane = useSnoozedLanePresentation(
-    chatLanes.snoozed.map((chat) => ({ id: chat.threadKey, snoozedUntil: chat.snoozedUntil })),
+    chatLanes.snoozed.map((chat) => ({ id: chat.threadKey, snooze: chat.snooze })),
     activeThreadKey,
   );
   const settledThreadKeys = useMemo(

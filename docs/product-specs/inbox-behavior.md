@@ -569,37 +569,59 @@ Active chat in Snoozed. Waking either brings both back.
 A new Turn episode retires its deferral and releases the chat if no other current
 Turn still defers it.
 
-- `Snooze`, the clock in a message's action row, in a Turn row's actions and in the selection
-  bar, opens one menu: `In 1 hour`, `In 3 hours`, the next 9:00 AM at least three hours away,
-  and Monday 9:00 AM of the following week, each with the time it brings the item back beside
-  its name, then `Custom` for any later date and time. They are the times chat Snooze offers,
-  counted from when the menu opens. A message still waiting for advice can be set aside at once. An
-  Automation's waiting run offers no Snooze. Answers and Problems also keep their own actions.
-- `Custom` opens `Snooze until`, in the Member's own time zone. They type a time such as
-  `fri 3pm`, `in 2 hours` or `明天下午3点`, or choose a day on its calendar and a time from the
-  half-hour list beside it; whichever they used last decides. A typed day without a time keeps
-  the time the list shows, which starts at the next 9:00 AM, and a bare hour from 1 to 6 means the
-  afternoon. Nothing before the next minute can be chosen. Beside `Snooze`, the dialog says when
-  the item returns, or that it can't read the text or the time has passed.
+- `Snooze`, the alarm clock in a message's action row, in a Turn row's actions and in the selection
+  bar, opens one menu: the Member's [snooze options](#snooze-options), each with the time it brings
+  the item back beside its name, then `Snooze until…` for any other time. They are the choices chat
+  Snooze offers, counted from when the menu opens. A message still waiting for advice can be set
+  aside at once. An Automation's waiting run offers no Snooze. Answers and Problems also keep their
+  own actions.
+- A Turn with a chat also offers `Until I wake it`. Its chat holds that snooze, so nothing brings
+  either back but the Member or a new question, approval or failure. A message, and a Turn whose
+  Page has no chat, always needs a time: holding one without a time is Add to Todo.
+- `Snooze until…` opens a small dialog in the Member's own time zone. `Date` offers a day on its
+  calendar and a time of day, typed or picked from a half-hour list; it starts at the next 9:00 AM.
+  `Length` offers a number of minutes, hours or days. Switching between them carries the chosen
+  moment over, and the dialog opens the way it was last used. One line below says what the fields
+  leave out: how far off a chosen time is, or when a length ends. It says instead when the time
+  can't be read, has passed, or is more than 366 days ahead, and `Snooze` waits until that is fixed.
+  `Edit options` turns the same dialog to the Member's snooze options and back.
 - A message then says `Snoozed · tomorrow at 9:00 AM` in its place before it folds away; a Turn
   row simply leaves. Either way a toast confirms the time and offers `Undo`.
 - The header's `Snoozed` view, between Inbox and Activity, lists what the reader set aside in the
   order it comes back: grouped by day (`Today`, `Tomorrow`, a weekday within the week, then a
-  date), each line with its time of day, title and Page key. Its count sits beside its name and
+  date), each line with its time of day, title and Page key. What waits to be woken comes last. Its count sits beside its name and
   never adds to the Inbox's. Hovering a line offers `Change time` and `Return to Inbox`.
   Opening it shows what was set aside with `Open page`, `Copy`, `Change time` and `Return to
   Inbox`; a message can also be decided there without bringing it back first, with `Add to
   Todo`, `Save to Notes`, `Mark done` and `Delete`. `Change time` names the current time above
   the same menu. The view has no composer and explains snoozing while it is empty.
-- A row that has come back says so above its card, beside a clock: `Back from snooze · set
+- A row that has come back says so above its card, beside an alarm clock: `Back from snooze · set
   yesterday`, until it is handled. A message takes its place in the stream at the time it
   was set aside until, and the stream's centered times read that time. Whatever Nodex suggested
   before is still on it.
 - A Turn set aside is that one move. When its Page needs the reader for a new reason, the new
   row shows at once.
-- When Nodex suggests Snooze, the decision reads `Snooze · <time>` with the clock, and its menu
+- When Nodex suggests Snooze, the decision reads `Snooze · <time>` with the alarm clock, and its menu
   half, `Choose another time`, confirms the suggestion with a different time. The row offers no
   second Snooze. A suggested time that has passed disables the decision and says to choose another.
+
+### Snooze options
+
+Every snooze menu offers the same list, which each person edits for themselves: up to six options,
+each a length (`In 3 hours`) or a time of day on a day (`Today`, `Tomorrow`, a weekday). It starts
+as one hour, three hours, this evening at 6:00 PM, tomorrow at 9:00 AM and Monday at 9:00 AM.
+
+- Menus list the options in the order they return. An option whose time has passed today, or that
+  returns with an earlier one, is left out until it means something again. A weekday is the next one
+  after today. `Tomorrow` with a morning time means the morning about to come while it is still
+  before 6:00 AM and at least three hours away.
+- `Edit options` in the snooze dialog and Settings → Chats → `Snooze options` open the same editor.
+  Each row says what its fields leave out, such as the time a length ends at or the date behind a
+  weekday, or why menus leave it out. Changes save as they are made, and `Restore defaults` brings
+  the first list back. With no options left, menus still offer `Snooze until…` and, for chats,
+  `Until I wake it`.
+- The list belongs to the Profile. Every window shows a change at once, and paired phones offer the
+  same options.
 
 ## Settle
 
@@ -1091,7 +1113,7 @@ names one of the moves the Turn already offers, or none:
   check now or to register the wait before it ends its turn. Review, question, approval and
   blocked Turns are never settled.
 - **Start:** for ready work.
-- **Snooze:** until a time the reader's words give.
+- **Snooze:** until a time the reader's words give; advice never suggests waiting without one.
 - **None:** the move is the reader's. Nodex says in one line what they need to decide,
   such as what to look at before accepting. Approval Turns are never advised: execution
   approvals stay with the reader's permission mode.

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/tes
 
 import { NodexTooltipProvider } from "@/components/ui/tooltip";
 import { NodexModalHost } from "@/lib/modal-registry";
+import { TestQueryProvider } from "../../test/query";
 import { renderWithMaitai } from "../../test/thread-maitai";
 
 import { SnoozeMenu } from "./snooze-menu";
@@ -16,18 +17,20 @@ function SnoozeRow({
   onRowPointerDown,
 }: {
   readonly showRow: boolean;
-  readonly onChoose: (snoozedUntil: string) => void;
+  readonly onChoose: (until: string) => void;
   readonly onRowPointerDown: () => void;
 }) {
   return (
-    <NodexTooltipProvider>
-      {showRow ? (
-        <div data-testid="row" onPointerDown={onRowPointerDown}>
-          <SnoozeMenu onChoose={onChoose} />
-        </div>
-      ) : null}
-      <NodexModalHost />
-    </NodexTooltipProvider>
+    <TestQueryProvider>
+      <NodexTooltipProvider>
+        {showRow ? (
+          <div data-testid="row" onPointerDown={onRowPointerDown}>
+            <SnoozeMenu onChoose={onChoose} />
+          </div>
+        ) : null}
+        <NodexModalHost />
+      </NodexTooltipProvider>
+    </TestQueryProvider>
   );
 }
 
@@ -50,13 +53,13 @@ describe("Custom snooze", () => {
       fireEvent.mouseDown(screen.getByRole("button", { name: "Snooze" }), { button: 0 });
       await Promise.resolve();
     });
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Custom" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Snooze until…" }));
 
     const dialog = await screen.findByRole("dialog", { name: "Snooze until" });
-    const field = await within(dialog).findByRole("textbox", { name: "Date and time" });
     // It starts at the next morning, and its clicks never reach the row that offered it.
-    expect(within(dialog).getByText("tomorrow at 9:00 AM")).toBeTruthy();
-    fireEvent.pointerDown(field);
+    const field = await within(dialog).findByRole("combobox", { name: "Time" });
+    expect(field).toHaveProperty("value", "9:00 AM");
+    expect(within(dialog).getByText("Returns in 18 hours 45 min")).toBeTruthy();
     expect(onRowPointerDown).not.toHaveBeenCalled();
 
     view.rerender(
@@ -65,16 +68,22 @@ describe("Custom snooze", () => {
     expect(screen.getByRole("dialog", { name: "Snooze until" })).toBe(dialog);
 
     const snooze = within(dialog).getByRole("button", { name: "Snooze" });
-    fireEvent.change(field, { target: { value: "tom 3pm" } });
+    fireEvent.change(field, { target: { value: "soon" } });
     expect(within(dialog).getByText("Couldn’t read that time")).toBeTruthy();
     expect(snooze).toHaveProperty("disabled", true);
+    fireEvent.change(field, { target: { value: "15:20" } });
+    expect(snooze).toHaveProperty("disabled", false);
 
-    fireEvent.change(field, { target: { value: "fri 3pm" } });
-    expect(within(dialog).getByText("Fri, Nov 27 at 3:00 PM")).toBeTruthy();
-    expect(within(dialog).getByRole("option", { name: "3:00 PM" }).ariaSelected).toBe("true");
+    // Editing the options happens in place, and the unfinished choice is still there after it.
+    fireEvent.click(within(dialog).getByRole("button", { name: "Edit options" }));
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Back" }));
+    expect(await within(dialog).findByRole("combobox", { name: "Time" })).toHaveProperty(
+      "value",
+      "3:20 PM",
+    );
 
-    fireEvent.click(snooze);
-    expect(onChoose).toHaveBeenCalledWith(new Date(2026, 10, 27, 15, 0).toISOString());
+    fireEvent.click(within(dialog).getByRole("button", { name: "Snooze" }));
+    expect(onChoose).toHaveBeenCalledWith(new Date(2026, 10, 26, 15, 20).toISOString());
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 });

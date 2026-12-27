@@ -39,7 +39,7 @@ import {
   BoardIcon,
   AerialViewIcon,
   CheckmarkIcon,
-  ClockIcon,
+  SnoozeIcon,
   ListLayoutIcon,
   InboxIcon,
   MoreActionsIcon,
@@ -144,7 +144,7 @@ const INBOX_VIEWS = {
   },
   snoozed: {
     label: defineMessage({ id: "inbox.inboxRoute.snoozed", defaultMessage: "Snoozed" }),
-    icon: ClockIcon,
+    icon: SnoozeIcon,
   },
   activity: {
     label: defineMessage({ id: "inbox.inboxRoute.activity", defaultMessage: "Activity" }),

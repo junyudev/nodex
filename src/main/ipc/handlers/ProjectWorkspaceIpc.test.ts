@@ -134,7 +134,7 @@ it.effect("owns Project and Project Session ingress with the Main Scope", () =>
         projectId: project.id,
         sectionId: "section:one",
         unread: true,
-        snoozedUntil: null,
+        snooze: null,
       },
     ];
     const workspace = ProjectWorkspace.of({

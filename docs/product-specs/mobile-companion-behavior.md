@@ -173,9 +173,9 @@ Space's computer works with stays at its foot.
 - Opening intake shows its whole message, with `Start chat`, `Mark done`, `Keep`, `Snooze`,
   `Important`, `Ask for a suggestion` and `Delete`. Its chat starts in the message's own Project,
   or for a message without one in the phone's New chat Project. Choosing another Project there
-  applies to that message alone and takes the message along. `Snoozed` offers one hour, three hours, the next
-  9:00 AM at least three hours away, and Monday at 9:00 AM of the following week.
-  Duplicate times appear once. Decisions that can be undone offer `Undo` for a few seconds.
+  applies to that message alone and takes the message along. `Snooze` offers the
+  [snooze options](./inbox-behavior.md#snooze-options) kept on the desktop, or their defaults until
+  it has read them, and `Until I wake it` for a Turn with a chat. Decisions that can be undone offer `Undo` for a few seconds.
   At the end of the Inbox or a chat, the newest message and its actions stay above the Undo prompt.
   On a team Space, its host starts the chat with your authority, even while your laptop is closed.
 - The pencil on an open message rewrites it while it still waits, under the desktop's

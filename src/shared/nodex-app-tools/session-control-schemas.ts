@@ -1,3 +1,4 @@
+import { AgentSnoozedUntilSchema } from "../chat-snooze";
 import { SessionSettlementIdsSchema } from "../schemas/project-sessions";
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
@@ -64,7 +65,7 @@ export const sessionControlSchemas = {
   }),
   set_session_snooze: z.strictObject({
     sessionId: id.optional(),
-    until: z.iso.datetime({ offset: true }).nullable(),
+    until: AgentSnoozedUntilSchema.nullable(),
     idempotencyKey,
   }),
   set_session_unread: z.strictObject({
@@ -83,7 +84,7 @@ const descriptions: Record<keyof typeof sessionControlSchemas, string> = {
   stop_session:
     "Stop a Session's running work as the user's Stop does, including queued messages and delegated tasks. Use only when the user authorized it. A Session cannot stop itself.",
   set_session_snooze:
-    "Snooze a chat for the Member you act for until an ISO 8601 instant up to 366 days ahead, or null to wake it. It returns unread then, or earlier on a question, approval request, failure or message. Omit sessionId for your own.",
+    'Snooze a chat for the Member you act for until an ISO 8601 instant up to 366 days ahead, "woken" to wait until they wake it, or null to wake it now. It returns unread then, or earlier on a question, approval request, failure or message. Omit sessionId for your own.',
   set_session_unread: "Mark a Session read or unread; omit sessionId for your own.",
   set_session_settled:
     "Settle 1 to 200 chats for the Member you act for, or reopen them with settled false. Settling unpins them and ends their snooze.",

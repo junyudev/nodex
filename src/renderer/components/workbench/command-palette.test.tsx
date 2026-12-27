@@ -157,6 +157,8 @@ function makeCommandContext(
     activeSessionUnread: false,
     activeSessionSettled: false,
     activeSessionSnoozed: false,
+    snoozeOptions: [],
+    now: new Date(2026, 10, 4, 14, 0),
     hasAttachedThread: true,
     canExportConversationMarkdown: true,
     panelActionAvailability: {
@@ -603,6 +605,7 @@ test.each([
           recentPageSessions={[]}
           commandContext={makeCommandContext()}
           commandHandlers={{} as CommandPaletteShellCommandHandlers}
+          onSnooze={() => undefined}
           customizeResults={[
             {
               item,
@@ -667,6 +670,7 @@ describe("CommandPaletteSurface", () => {
           recentPageSessions={[]}
           commandContext={makeCommandContext()}
           commandHandlers={{} as CommandPaletteShellCommandHandlers}
+          onSnooze={() => undefined}
           onOpenChange={() => undefined}
           onOpenPage={onOpenPage}
           onOpenChat={() => undefined}

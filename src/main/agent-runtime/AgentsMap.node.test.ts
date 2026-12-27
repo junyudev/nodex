@@ -51,7 +51,7 @@ const placement = (
   projectId: "project",
   sectionId: null,
   unread: false,
-  snoozedUntil: null,
+  snooze: null,
   ...patch,
 });
 

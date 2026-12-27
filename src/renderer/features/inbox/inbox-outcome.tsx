@@ -3,7 +3,7 @@ import {
   NoteIcon,
   TodoIcon,
   CheckmarkIcon,
-  ClockIcon,
+  SnoozeIcon,
   InboxIcon,
   MoveToIcon,
   ChatIcon,
@@ -39,7 +39,7 @@ function InboxOutcomeGlyph({
     case "notes":
       return <NoteIcon className={shared} />;
     case "snooze":
-      return <ClockIcon className={shared} />;
+      return <SnoozeIcon className={shared} />;
     case "done":
       return <CheckmarkIcon className={shared} />;
     case "inbox":

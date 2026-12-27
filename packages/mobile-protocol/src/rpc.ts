@@ -22,7 +22,7 @@ import { PushRegistrationSchema } from "./push";
 import { UsageAccountSchema } from "./usage";
 
 /** Increment on any change an older peer cannot ignore. A mismatch asks the person to update. */
-export const MOBILE_PROTOCOL_REVISION = 6;
+export const MOBILE_PROTOCOL_REVISION = 7;
 /** Core and native adapters reject a complete frame above this bound. */
 export const MOBILE_MAX_MESSAGE_BYTES = 1024 * 1024;
 

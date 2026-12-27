@@ -454,7 +454,8 @@ snooze or wake. Follow-up decisions add one to a batch (`batch`), start a batch 
 (`new_batch`), take one out (`ungroup`), move one to the Inbox or back (`to_inbox`,
 `to_follow_ups`), or start the message's whole batch in one chat (`start_batch`), by default the
 one the batch advises. Turn decisions can reply or answer, accept, start, snooze, settle
-a reply or failed Turn's chat, or confirm advice. Use the observed proposal ID and revision for a proposal.
+a reply or failed Turn's chat, or confirm advice. A Turn with a chat can be snoozed until `woken`;
+any other snooze needs a time. Use the observed proposal ID and revision for a proposal.
 Use the observed episode for a Turn and its advice ID when confirming advice.
 An `idempotencyKey` with identical input replays committed items.
 Activity records the calling Agent. Consent and confirmation as Nodex belong
@@ -588,12 +589,12 @@ Member's snooze and unread state. Archived chats are left unchanged. The result
 contains `operationId`, `changedSessionIds`, and the Workspace owner's `receipt`.
 Undo can reverse exactly the IDs in `changedSessionIds`.
 
-`set_session_snooze` accepts `until` (an ISO 8601 instant with an offset, or `null` to wake
-the chat), optional `sessionId` (the caller by default), and optional `idempotencyKey`.
+`set_session_snooze` accepts `until` (an ISO 8601 instant with an offset, `woken` to keep the
+chat away until its Member wakes it, or `null` to wake it now), optional `sessionId` (the caller by default), and optional `idempotencyKey`.
 Each Member keeps one snooze per root Session. Setting it replaces the previous time.
 Core normalizes the time to a UTC millisecond string and accepts past times as immediately
 due. Times more than 366 days ahead are rejected. The result contains `operationId`,
-`sessionId`, the accepted `snoozedUntil`, and the Workspace owner's `receipt`. It uses
+`sessionId`, the accepted `snoozedUntil` in the same form, and the Workspace owner's `receipt`. It uses
 the same captured execution authority and durable exact-retry admission as `set_session_unread`.
 
 The chat becomes unread for that Member when its snooze comes due while they are
@@ -660,7 +661,7 @@ Every row has an `attention` block for the Member the calling Turn represents. I
 or `background`), `waitingFor` (`{ label, until }` while nothing runs but the chat holds a
 [Wait](chat-waits-behavior.md), or `{ condition: "usage_limit", until }` while its reply waits
 for a usage limit to reset; either puts it in the Working lane), `unread`, and `pinned`. `attentionAt`, `snoozedAt`, and `wokeAt` are in Unix
-milliseconds. `snoozedUntil` and `settledAt` are ISO timestamps. An archived chat has a null lane.
+milliseconds. `settledAt` is an ISO timestamp, and `snoozedUntil` is one or `woken`. An archived chat has a null lane.
 A Runtime child inherits the root chat's attention. Read and unread marks do not move a chat between lanes.
 
 `list_sessions` accepts `lanes` to select any of `pinned`, `active`, `working`, `snoozed`,

@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { renderWithAppMaitai } from "@/test/app-maitai";
 import { openNodexMenu } from "@/test/dom";
+import { TestQueryProvider } from "@/test/query";
 import { InboxTurnRow } from "./inbox-turn-row";
 import { turnRow as row, turnRowHandlers as props } from "./inbox-turn-row.test-support";
 vi.mock("@/lib/space-host-runtime", () => ({ useSpaceHostAvailable: () => true }));
@@ -153,7 +154,11 @@ test("a reply turn quotes the chat and answers it from the Inbox", async () => {
 });
 test("a move that can wait is set aside until a chosen time", async () => {
   const handlers = props();
-  renderWithAppMaitai(<InboxTurnRow item={row("review")} {...handlers} />);
+  renderWithAppMaitai(
+    <TestQueryProvider>
+      <InboxTurnRow item={row("review")} {...handlers} />
+    </TestQueryProvider>,
+  );
   await openNodexMenu(screen.getByRole("button", { name: "Snooze" }));
   const option = await screen.findByRole("menuitem", { name: /^In 1 hour/ });
   await act(async () => {

@@ -47,8 +47,14 @@ export const live = Layer.effect(
     const projectsChanged = database.projectInvalidations.pipe(
       Stream.map((): readonly Topic[] => ["projects", "chats"]),
     );
-    const agentsChanged = Stream.merge(runtime.catalogChanges, settings.inboxSettingsChanges).pipe(
-      Stream.map((): readonly Topic[] => ["agents"]),
+    const agentsTopic = Stream.map((): readonly Topic[] => ["agents"]);
+    const agentsChanged = Stream.mergeAll(
+      [
+        runtime.catalogChanges.pipe(agentsTopic),
+        settings.inboxSettingsChanges.pipe(agentsTopic),
+        settings.snoozeOptionsChanges.pipe(agentsTopic),
+      ],
+      { concurrency: 3 },
     );
     const workChanged = database.workInvalidations.pipe(
       Stream.map((): readonly Topic[] => ["inbox", "projects", "chats"]),

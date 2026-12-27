@@ -16,7 +16,6 @@ import {
 import { EMPTY_COMPOSER_DRAFT } from "../../../shared/saved-composer-draft";
 import type { AgentThreadNow } from "@nodex/agent-runtime/contracts";
 import type { CodexSidebarThreadItem } from "@/lib/types";
-import { chatSnoozePresetTime } from "@/lib/chat-snooze";
 import { CodexSidebarSection, CodexSidebarThreadRow } from "./codex-sidebar";
 import { chooseSession, readChosenSessionId } from "./session-choice";
 import type { WorkbenchLocation } from "../../../shared/workbench-layout";
@@ -52,8 +51,7 @@ function makeThreadItem(overrides: Partial<CodexSidebarThreadItem> = {}): CodexS
     pinned: false,
     pinnedOrder: null,
     unread: false,
-    snoozedUntil: null,
-    snoozedAt: null,
+    snooze: null,
     wokeAt: null,
     archived: false,
     statusType: "notLoaded",
@@ -74,18 +72,20 @@ function OpenThreadHoverCard({
   branchName?: string | null;
 }) {
   return (
-    <NodexHoverCardProvider>
-      <NodexTooltipProvider>
-        <CodexSidebarThreadRow
-          item={item}
-          active={false}
-          hoverCardOpen
-          hoverCardProjectLabel={projectLabel}
-          hoverCardBranchName={branchName}
-          onSelect={() => {}}
-        />
-      </NodexTooltipProvider>
-    </NodexHoverCardProvider>
+    <TestQueryProvider>
+      <NodexHoverCardProvider>
+        <NodexTooltipProvider>
+          <CodexSidebarThreadRow
+            item={item}
+            active={false}
+            hoverCardOpen
+            hoverCardProjectLabel={projectLabel}
+            hoverCardBranchName={branchName}
+            onSelect={() => {}}
+          />
+        </NodexTooltipProvider>
+      </NodexHoverCardProvider>
+    </TestQueryProvider>
   );
 }
 
@@ -126,19 +126,25 @@ describe("codex sidebar thread hover card", () => {
 
   test("rests a quiet chat on its unsent draft, then on its snooze, and lists both", async () => {
     const store = createMaitaiStore();
-    const snoozedUntil = new Date(Date.now() + 60 * 60 * 1_000).toISOString();
+    const snooze = {
+      until: new Date(Date.now() + 60 * 60 * 1_000).toISOString(),
+      setAt: null,
+    };
+    const queryClient = createTestQueryClient();
     const renderRow = (item: CodexSidebarThreadItem) => (
       <TestMaitaiRoot store={store}>
-        <NodexHoverCardProvider>
-          <NodexTooltipProvider>
-            <CodexSidebarThreadRow item={item} active={false} hoverCardOpen onSelect={() => {}} />
-          </NodexTooltipProvider>
-        </NodexHoverCardProvider>
+        <TestQueryProvider client={queryClient}>
+          <NodexHoverCardProvider>
+            <NodexTooltipProvider>
+              <CodexSidebarThreadRow item={item} active={false} hoverCardOpen onSelect={() => {}} />
+            </NodexTooltipProvider>
+          </NodexHoverCardProvider>
+        </TestQueryProvider>
       </TestMaitaiRoot>
     );
     let view!: ReturnType<typeof renderWithoutRoot>;
     await act(async () => {
-      view = renderWithoutRoot(renderRow(makeThreadItem({ snoozedUntil })));
+      view = renderWithoutRoot(renderRow(makeThreadItem({ snooze })));
     });
     const slotStatus = () =>
       view.container
@@ -184,7 +190,7 @@ describe("codex sidebar thread hover card", () => {
 
       // News outranks anything the person left behind.
       await act(async () => {
-        view.rerender(renderRow(makeThreadItem({ snoozedUntil, unread: true })));
+        view.rerender(renderRow(makeThreadItem({ snooze, unread: true })));
       });
       expect(slotStatus()).toBe("unread");
     } finally {
@@ -194,35 +200,36 @@ describe("codex sidebar thread hover card", () => {
   });
 
   test("snoozes an open chat in one click from its card, and wakes a snoozed one", async () => {
-    // From 6 AM on a Sunday, Tomorrow and Next week land on the same Monday morning and the strip
-    // offers only one of them; a weekday morning offers every preset.
+    // On a Wednesday morning every default option is still to come and none repeats another.
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(2026, 10, 25, 10, 0));
     onTestFinished(() => {
       vi.useRealTimers();
     });
-    const snoozed: [string, string][] = [];
+    const snoozed: [string, string | null][] = [];
     const woken: string[] = [];
     const openChanges: boolean[] = [];
     const renderRow = (item: CodexSidebarThreadItem) =>
       render(
-        <NodexHoverCardProvider>
-          <NodexTooltipProvider>
-            <CodexSidebarThreadRow
-              item={item}
-              active={false}
-              hoverCardOpen
-              onHoverCardOpenChange={(open) => openChanges.push(open)}
-              onSelect={() => {}}
-              onSnooze={(chat, until) => {
-                snoozed.push([chat.key, until]);
-              }}
-              onWake={(chat) => {
-                woken.push(chat.key);
-              }}
-            />
-          </NodexTooltipProvider>
-        </NodexHoverCardProvider>,
+        <TestQueryProvider>
+          <NodexHoverCardProvider>
+            <NodexTooltipProvider>
+              <CodexSidebarThreadRow
+                item={item}
+                active={false}
+                hoverCardOpen
+                onHoverCardOpenChange={(open) => openChanges.push(open)}
+                onSelect={() => {}}
+                onSnooze={(chat, until) => {
+                  snoozed.push([chat.key, until]);
+                }}
+                onWake={(chat) => {
+                  woken.push(chat.key);
+                }}
+              />
+            </NodexTooltipProvider>
+          </NodexHoverCardProvider>
+        </TestQueryProvider>,
       );
     const footer = () =>
       document.body.querySelector<HTMLElement>(
@@ -233,15 +240,15 @@ describe("codex sidebar thread hover card", () => {
     await act(async () => {
       view = renderRow(makeThreadItem());
     });
-    const nextWeek = footer()!.querySelector<HTMLButtonElement>(
-      'button[data-snooze-strip-preset="next-week"]',
+    const monday = footer()!.querySelector<HTMLButtonElement>(
+      'button[data-snooze-strip-option="monday 9:00"]',
     )!;
-    expect(textContent(nextWeek)).toBe("Next week");
+    expect(textContent(monday)).toBe("Mon");
     await act(async () => {
-      fireEvent.click(nextWeek);
+      fireEvent.click(monday);
       await Promise.resolve();
     });
-    expect(snoozed).toEqual([["local:test-thread", chatSnoozePresetTime("next-week", new Date())]]);
+    expect(snoozed).toEqual([["local:test-thread", new Date(2026, 10, 30, 9).toISOString()]]);
     // The chat leaves for its lane, so its card steps aside with it.
     expect(openChanges).toEqual([false]);
     view.unmount();
@@ -253,11 +260,14 @@ describe("codex sidebar thread hover card", () => {
     expect(footer()).toBeNull();
     view.unmount();
 
-    const snoozedUntil = new Date(Date.now() + 60 * 60 * 1_000).toISOString();
+    const snooze = {
+      until: new Date(Date.now() + 60 * 60 * 1_000).toISOString(),
+      setAt: null,
+    };
     await act(async () => {
-      view = renderRow(makeThreadItem({ snoozedUntil }));
+      view = renderRow(makeThreadItem({ snooze }));
     });
-    expect(footer()!.querySelector("[data-snooze-strip-preset]")).toBeNull();
+    expect(footer()!.querySelector("[data-snooze-strip-option]")).toBeNull();
     expect(textContent(footer()!)).toMatch(/^Snoozed until (today|tomorrow) at .+Wake$/);
     await act(async () => {
       fireEvent.click(footer()!.querySelector<HTMLButtonElement>("[data-snooze-strip-wake]")!);

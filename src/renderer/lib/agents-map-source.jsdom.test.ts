@@ -84,7 +84,7 @@ it("keeps queued work visible in the pulse and excludes hidden chat attention", 
     hidden,
     sectionId: null,
     unread: false,
-    snoozedUntil: null,
+    snooze: null,
   });
   mocks.placements.mockResolvedValue([
     placed("queued", "project"),

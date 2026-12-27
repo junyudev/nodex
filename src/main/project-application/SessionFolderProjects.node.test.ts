@@ -376,13 +376,11 @@ describe("SessionSnoozeScenario", () => {
       const facts = requireSidebarChatStatusFacts(scenario.facts);
       const pending = await scenario.seed.readSession(facts.sessionIdsByKey.pendingSnooze);
       const due = await scenario.seed.readSession(facts.sessionIdsByKey.dueSnooze);
-      expect(Date.parse(pending!.snoozedUntil!)).toBeGreaterThan(Date.now());
-      expect(Date.parse(due!.snoozedUntil!)).toBeLessThanOrEqual(Date.now());
+      expect(Date.parse(pending!.snooze!.until!)).toBeGreaterThan(Date.now());
+      expect(Date.parse(due!.snooze!.until!)).toBeLessThanOrEqual(Date.now());
       await scenario.withStoppedCore(async () => {});
-      expect((await scenario.seed.readSession(pending!.id))?.snoozedUntil).toBe(
-        pending!.snoozedUntil,
-      );
-      expect((await scenario.seed.readSession(due!.id))?.snoozedUntil).toBe(due!.snoozedUntil);
+      expect((await scenario.seed.readSession(pending!.id))?.snooze).toEqual(pending!.snooze);
+      expect((await scenario.seed.readSession(due!.id))?.snooze).toEqual(due!.snooze);
     });
   });
 });

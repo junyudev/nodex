@@ -90,8 +90,7 @@ function makeSummary(
     pinnedOrder: null,
     archived: false,
     archivedAt: null,
-    snoozedUntil: null,
-    snoozedAt: null,
+    snooze: null,
     wokeAt: null,
     pageTurn: null,
     canManage: true,
@@ -222,8 +221,7 @@ function legacyWorkspaceSessionArgs(channel: string, payload: Record<string, unk
   if (channel === "project-sessions:place") {
     return [payload.sessionId, payload.placement];
   }
-  if (channel === "project-sessions:set-snooze")
-    return [payload.sessionId, { snoozedUntil: payload.snoozedUntil }];
+  if (channel === "project-sessions:set-snooze") return [payload.sessionId, payload.snooze];
   if (channel === "project-sessions:mark-unread") {
     return [payload.sessionId, { unread: payload.unread }];
   }
@@ -1179,36 +1177,34 @@ describe("useWorkbenchSessionCatalog", () => {
 
   test("commits accepted reminder times and clearing to detail and summary", async () => {
     const current = makeSummary("session:alpha", "alpha") as ProjectSession;
-    const snoozedUntil = "2026-11-02T09:00:00.000Z";
+    const snooze = { until: "2026-11-02T09:00:00.000Z" };
     invokeMock.mockImplementation(
-      (channel: string, value: string | null, input?: { snoozedUntil: string | null }) => {
+      (channel: string, value: string | null, input?: { until: string | null } | null) => {
         if (channel === "workspace:tasks:list")
           return Promise.resolve(makeWindow(value === "alpha" ? [current] : []));
         if (channel === "project-sessions:get") return Promise.resolve(current);
         if (channel === "project-sessions:set-snooze")
-          return Promise.resolve({ ...current, snoozedUntil: input!.snoozedUntil });
+          return Promise.resolve({ ...current, snooze: input && { ...input, setAt: 1 } });
         throw new Error(`Unexpected channel: ${channel}`);
       },
     );
     const { client, hook } = createHarness(makeWindowPort());
     await waitFor(() => expect(hook.result.current.selectedDetailReady).toBe(true));
     await act(async () => {
-      await hook.result.current.setSnooze(current, snoozedUntil);
+      await hook.result.current.setSnooze(current, snooze);
     });
     expect(
-      client.getQueryData<ProjectSession>(queryKeys.projectSessions.detail(current.id))
-        ?.snoozedUntil,
-    ).toBe(snoozedUntil);
+      client.getQueryData<ProjectSession>(queryKeys.projectSessions.detail(current.id))?.snooze,
+    ).toMatchObject(snooze);
     expect(
       client.getQueryData<ProjectSessionSummaryWindow>(queryKeys.projectSessions.summaries("alpha"))
-        ?.items[0]?.snoozedUntil,
-    ).toBe(snoozedUntil);
+        ?.items[0]?.snooze,
+    ).toMatchObject(snooze);
     await act(async () => {
       await hook.result.current.setSnooze(current, null);
     });
     expect(
-      client.getQueryData<ProjectSession>(queryKeys.projectSessions.detail(current.id))
-        ?.snoozedUntil,
+      client.getQueryData<ProjectSession>(queryKeys.projectSessions.detail(current.id))?.snooze,
     ).toBeNull();
   });
 

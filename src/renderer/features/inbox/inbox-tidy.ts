@@ -1,3 +1,4 @@
+import { snoozeEndsAt } from "../../../shared/chat-snooze";
 import {
   isSettleableTurnReason,
   type InboxItem,
@@ -164,7 +165,7 @@ export function inboxConfirmableMove(item: InboxItem, nowMs: number): InboxConfi
         verb: "start",
       };
     case "snooze":
-      if (Date.parse(decision.until) <= nowMs) return null;
+      if (snoozeEndsAt(decision) <= nowMs) return null;
       return {
         kind: "turn",
         item,

@@ -1,3 +1,4 @@
+import type { ChatSnoozeRequest } from "../../shared/chat-snooze";
 import type { QueryClient } from "@tanstack/react-query";
 import type { SidebarSectionItemPlacement } from "../../shared/sidebar-sections";
 import type { ProjectSession, ProjectSessionSummary } from "../../shared/types";
@@ -132,8 +133,7 @@ export function setChatPinned(
           pinned,
           pinnedOrder: nextPinnedOrder(),
           settledAt: null,
-          snoozedUntil: null,
-          snoozedAt: null,
+          snooze: null,
         },
         place: { sectionId: null, placement: { kind: "end" } } satisfies SectionPlace,
       }
@@ -181,18 +181,23 @@ export function setChatUnread(
   });
 }
 
-/** Sets a chat aside until a time, which ends its pin, or brings it back now. */
+/** Sets a chat aside, which ends its pin, or brings it back now with null. */
 export function setChatSnooze(
   queryClient: QueryClient,
   sessionId: string,
-  snoozedUntil: string | null,
+  snooze: ChatSnoozeRequest | null,
 ): Promise<ProjectSession | null> {
-  const patch: ChatPatch = snoozedUntil
-    ? { snoozedUntil, snoozedAt: Date.now(), wokeAt: null, pinned: false, pinnedOrder: null }
-    : { snoozedUntil: null, snoozedAt: null };
+  const patch: ChatPatch = snooze
+    ? {
+        snooze: { ...snooze, setAt: Date.now() },
+        wokeAt: null,
+        pinned: false,
+        pinnedOrder: null,
+      }
+    : { snooze: null };
   return submitChats(queryClient, [sessionId], { patch }, () =>
     sendAndSeed(queryClient, sessionId, () =>
-      workspaceSessionCommands.setSnooze(sessionId, { snoozedUntil }),
+      workspaceSessionCommands.setSnooze(sessionId, { snooze }),
     ),
   );
 }

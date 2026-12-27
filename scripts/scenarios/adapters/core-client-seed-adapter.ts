@@ -31,6 +31,7 @@ import type {
   PageChatWindow,
   Project,
   ProjectCreateInput,
+  ProjectSessionSnoozeInput,
 } from "../../../src/shared/types";
 import { createUuidV7 } from "../../../src/shared/uuid-v7";
 import type {
@@ -1244,11 +1245,14 @@ export class CoreClientSeedAdapter implements ScenarioSeedPort {
     );
   }
 
-  async setSessionSnooze(sessionId: string, snoozedUntil: string | null): Promise<void> {
+  async setSessionSnooze(
+    sessionId: string,
+    snooze: ProjectSessionSnoozeInput["snooze"],
+  ): Promise<void> {
     await runScenarioProjectWorkspace(this.#runtime, (workspace) =>
       workspace.setProjectSessionSnooze({
         operationId: createBoundedOperationId("scenario.session.snooze"),
-        payload: { sessionId, snoozedUntil },
+        payload: { sessionId, snooze },
       }),
     );
   }

@@ -4,7 +4,7 @@ import type { InboxDispatchAction, InboxEntryKind } from "../../../shared/inbox"
 import {
   AutomationRunNowIcon,
   CheckmarkIcon,
-  ClockIcon,
+  SnoozeIcon,
   ForkIcon,
   MoveToIcon,
   NewChatIcon,
@@ -25,7 +25,7 @@ export const INBOX_ACTION_ICONS: Readonly<Record<InboxDispatchAction["type"], In
   keep: TodoIcon,
   mark_done: CheckmarkIcon,
   save_to_notes: NoteIcon,
-  snooze: ClockIcon,
+  snooze: SnoozeIcon,
   new_chat: NewChatIcon,
   send_to_chat: SendToChatIcon,
   fork_chat: ForkIcon,

@@ -658,6 +658,8 @@ export const makeMobileInbox = Effect.fn("MobileInbox.make")(function* (
               .pipe(refused);
             break;
           }
+          if (decision.until === null)
+            return yield* Effect.fail(rpcError("rejected", "A message needs a return time."));
           yield* inbox.setSnooze({ pageIds, until: decision.until }, operationId).pipe(refused);
           break;
         case "wake":

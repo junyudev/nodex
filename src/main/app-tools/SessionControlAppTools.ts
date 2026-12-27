@@ -2,6 +2,7 @@ import * as Schema from "effect/Schema";
 import { createHash } from "node:crypto";
 import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import * as Effect from "effect/Effect";
+import { snoozedUntilForAgent, snoozeFromAgent } from "../../shared/chat-snooze";
 import { sessionControlSchemas } from "../../shared/nodex-app-tools/session-control-schemas";
 import { runtimeSessionTarget } from "../../shared/nodex-app-tools/session-execution-target";
 import { stableStringifyBlockPropertyJson } from "../../shared/block-property-mutations";
@@ -128,12 +129,12 @@ export const makeWithPorts = (
             const args = sessionControlSchemas.set_session_snooze.parse(input.arguments);
             const result = yield* workspace.setProjectSessionSnooze({
               operationId,
-              payload: { sessionId, snoozedUntil: args.until },
+              payload: { sessionId, snooze: snoozeFromAgent(args.until) },
             });
             return toolSuccess({
               operationId,
               sessionId,
-              snoozedUntil: result.value.snoozedUntil,
+              snoozedUntil: snoozedUntilForAgent(result.value.snooze),
               receipt: result.apply,
             });
           }

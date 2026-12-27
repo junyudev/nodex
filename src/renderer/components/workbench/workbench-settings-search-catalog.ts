@@ -1567,6 +1567,11 @@ export const settingsMessages = defineMessages({
     defaultMessage:
       "A reply stopped by a subscription usage limit picks up where it left off once the limit resets, up to three times. Off, it ends and waits for you.",
   },
+  chatsSnoozeOptions: { id: "settings.chats.snoozeOptions", defaultMessage: "Snooze options" },
+  chatsSnoozeOptionsDescription: {
+    id: "settings.chats.snoozeOptionsDescription",
+    defaultMessage: "The times every snooze menu offers",
+  },
   chatsCommandOutput: { id: "settings.chats.commandOutput", defaultMessage: "Command output" },
   chatsCommandOutputDescription: {
     id: "settings.chats.commandOutputDescription",
@@ -2345,6 +2350,11 @@ export const SETTINGS_SEARCH_PANELS = {
             settingsMessages.generalQueueFollowUps,
             settingsMessages.generalWhileAThreadIsRunningQueue,
             ["steer", "composer"],
+          ),
+          entry(
+            settingsMessages.chatsSnoozeOptions,
+            settingsMessages.chatsSnoozeOptionsDescription,
+            ["snooze", "remind", "later", "wake", "set aside"],
           ),
           entry(settingsMessages.writingModelLabel, settingsMessages.writingModelDescription, [
             "title",

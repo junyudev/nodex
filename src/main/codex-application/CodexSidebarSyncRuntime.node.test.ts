@@ -90,7 +90,7 @@ describe("CodexSidebarSyncRuntime", () => {
         display_title: id,
         activity_at: 1,
         unread: false,
-        snoozed_until: null,
+        snooze: null,
       },
       thread: {
         thread_id: `thread-${id}`,

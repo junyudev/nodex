@@ -11,6 +11,8 @@ import {
   MoveToRightPaneIcon,
   SidePanelSideChatIcon,
 } from "@/components/shared/icons";
+import type { SnoozeEnd } from "@/lib/chat-snooze";
+import { useSnoozeOptions } from "@/lib/snooze-options";
 import { NativeMenuIcon } from "@/components/shared/icons/native-menu-icon";
 import {
   NodexDropdownFlyoutSubmenuItem,
@@ -71,7 +73,7 @@ function ThreadStageHeaderComponent({ model, actions, provider }: ThreadStageHea
   const intl = useIntl();
   const { variant, paneMove } = useThreadStageHeaderSlot();
   const [menuOpen, setMenuOpen] = useState(false);
-  // Reminder presets are relative to when the menu opens.
+  // Snooze times are relative to when the menu opens.
   const [menuOpenedAt, setMenuOpenedAt] = useState(() => new Date());
   const handleMenuOpenChange = useCallback((open: boolean) => {
     if (open) {
@@ -90,9 +92,9 @@ function ThreadStageHeaderComponent({ model, actions, provider }: ThreadStageHea
     provider?.diagnostics ||
     paneMove,
   );
-  const snoozeChat = (snoozedUntil: string) =>
+  const snoozeChat = (until: SnoozeEnd) =>
     void handleAction(
-      () => actions.onSetThreadSnooze?.(snoozedUntil),
+      () => actions.onSetThreadSnooze?.({ until }),
       getIntl().formatMessage({
         id: "conversation.stageHeader.snoozeFailed",
         defaultMessage: "Couldn’t snooze the chat",
@@ -226,7 +228,7 @@ function ChatActionItems({
 }: ThreadStageHeaderProps & {
   menuOpenedAt: Date;
   forkThread: (target: "local" | "newWorktree") => void;
-  snoozeChat: (until: string) => void;
+  snoozeChat: (until: SnoozeEnd) => void;
   onCustomSnooze: () => void;
   afterClose: (show: () => void) => void;
 }) {
@@ -244,6 +246,7 @@ function ChatActionItems({
   const canRenameThread = Boolean(model.threadId && actions.onRequestRenameThread);
   const canArchiveThread = Boolean(model.threadId && actions.onArchiveThread);
   const canTogglePin = Boolean(model.threadId && actions.onToggleThreadPin);
+  const snoozeOptions = useSnoozeOptions();
   const canSetSnooze = Boolean(model.threadId && actions.onSetThreadSnooze);
   const canForkThread = Boolean(model.threadId && actions.onForkThread);
   const forking = useChatForkPending(model.threadId ?? null);
@@ -266,9 +269,9 @@ function ChatActionItems({
   const [identity, newWork, organization, copy, windows, archive] = buildChatActionGroups({
     canRename: canRenameThread,
     pinned: canTogglePin ? model.pinned === true : undefined,
-    canSnooze: canSetSnooze,
-    snoozedUntil: model.snoozedUntil,
-    now: menuOpenedAt,
+    snooze: canSetSnooze
+      ? { current: model.snooze ?? null, options: snoozeOptions, now: menuOpenedAt }
+      : undefined,
     forkDestinations: canForkThread
       ? (model.forkDestinations ??
         sessionForkDestinations({ isWorktree: false, canCreateWorktree: false }))
@@ -422,8 +425,13 @@ function ChatActionItems({
             leftSlot={leftSlot}
             value={shortcut}
           >
-            {model.snoozedUntil ? item.submenu.slice(0, 3).map(renderItem) : null}
-            <SnoozeMenuItems now={menuOpenedAt} onChoose={snoozeChat} onCustom={onCustomSnooze} />
+            {model.snooze ? item.submenu.slice(0, 3).map(renderItem) : null}
+            <SnoozeMenuItems
+              now={menuOpenedAt}
+              onChoose={snoozeChat}
+              onUntilWoken={() => snoozeChat(null)}
+              onCustom={onCustomSnooze}
+            />
           </NodexDropdownSummarySubmenuItem>
         );
       }
@@ -566,7 +574,7 @@ export const ThreadStageHeader = memo(
     left.model.subagentName === right.model.subagentName &&
     left.model.cwd === right.model.cwd &&
     left.model.pinned === right.model.pinned &&
-    left.model.snoozedUntil === right.model.snoozedUntil &&
+    left.model.snooze?.until === right.model.snooze?.until &&
     left.model.forkDestinations === right.model.forkDestinations &&
     left.model.showSideChatAction === right.model.showSideChatAction,
 );

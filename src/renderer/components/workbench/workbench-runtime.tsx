@@ -6884,8 +6884,11 @@ export function WorkbenchRuntime({
           onToggleThreadPin: async () => {
             await toggleSessionPin(activeRenderSession);
           },
-          onSetThreadSnooze: async (snoozedUntil) => {
-            await setSessionSnooze(activeRenderSession, snoozedUntil);
+          onSetThreadSnooze: async (snooze) => {
+            await setSessionSnooze(activeRenderSession, snooze);
+          },
+          onReopenThread: async () => {
+            await toggleSessionSettled(activeRenderSession);
           },
           commandKeymapState,
           isMac: isMacPlatform,

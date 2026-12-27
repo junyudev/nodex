@@ -44,9 +44,15 @@ test.each([
     project_id: "project:work",
     section_id: "section:direct",
     unread: true,
-    snoozed_until: "2026-11-02T09:00:00.000Z",
+    snooze: { until: "2026-11-02T09:00:00.000Z", set_at: 5 },
   },
-  { project_id: null, section_id: null, unread: false, snoozed_until: null },
+  {
+    project_id: null,
+    section_id: null,
+    unread: false,
+    snooze: { until: null, set_at: 5 },
+  },
+  { project_id: null, section_id: null, unread: false, snooze: null },
 ])("preserves nullable Session Sidebar placement and snoozes: %j", (placement) => {
   expect(
     projectWorkspaceSessionSidebarPlacementFromCore({
@@ -65,7 +71,7 @@ test.each([
     projectId: placement.project_id,
     sectionId: placement.section_id,
     unread: placement.unread,
-    snoozedUntil: placement.snoozed_until,
+    snooze: placement.snooze && { until: placement.snooze.until, setAt: 5 },
   });
 });
 
@@ -94,6 +100,7 @@ test.each([reviewTurn, null])(
           managed: false,
           archived: false,
           unread: false,
+          snooze: null,
           page_turn: pageTurn,
           can_manage: true,
           can_stop: true,

@@ -25,6 +25,7 @@ import {
   ThreadDetailLevelSettingControl,
   ThreadQueueFollowUpsSettingControl,
 } from "./workbench-settings-controls";
+import { SnoozeOptionsSettingRow } from "./snooze-options-setting-row";
 import { settingsMessages } from "./workbench-settings-search-catalog";
 import type { SettingsSectionPageProps } from "./workbench-settings-page-registry";
 import { WritingModelSettingRow } from "./writing-model-setting-row";
@@ -127,6 +128,7 @@ export function ChatsSettingsPage({
             onChange={onThreadQueueFollowUpsEnabledChange}
           />
         </SettingRow>
+        <SnoozeOptionsSettingRow />
         {local ? <WritingModelSettingRow /> : null}
       </SectionBlock>
     </SettingsPageSurface>

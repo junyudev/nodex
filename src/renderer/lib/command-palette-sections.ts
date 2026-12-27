@@ -132,6 +132,8 @@ interface CommandPaletteSectionsInput {
   textQueries?: readonly string[];
   query: string;
   mode: CommandMenuMode;
+  /** The one command the query spells out, such as snoozing until a typed time. */
+  spelledCommand?: CommandPaletteCommand | null;
   commands: readonly CommandPaletteCommand[];
   pages: readonly CommandPalettePage[];
   projects: readonly Project[];
@@ -176,9 +178,24 @@ export function buildCommandPaletteSectionsModel(
     textMatches = [],
     textQueries = [],
     discoveryLimits = DEFAULT_DISCOVERY_LIMITS,
+    spelledCommand = null,
   }: CommandPaletteSectionsInput,
   intl: IntlShape = getIntl(),
 ): CommandPaletteSectionsModel {
+  if (spelledCommand)
+    return {
+      query,
+      sections: [{ title: spelledCommand.group, items: [spelledCommand] }],
+      flatItems: [spelledCommand],
+      pageSearchError: null,
+      pageSearchPending: false,
+      pageSearchTruncated: false,
+      pageSearchIndexing: false,
+      showPageSearchStatus: false,
+      chatStatus: null,
+      chatSearchTruncated: false,
+      chatsPending: false,
+    };
   const results = filterCommandPaletteItems({
     query,
     mode,

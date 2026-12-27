@@ -1,3 +1,4 @@
+import { DEFAULT_SNOOZE_OPTIONS } from "@nodex/mobile-protocol/snooze-options";
 import { type CSSProperties, useState } from "react";
 import { act, waitFor } from "@testing-library/react";
 import { describe, expect, test, vi } from "vite-plus/test";
@@ -6,6 +7,7 @@ import type { Project, CodexSidebarThreadItem } from "@/lib/types";
 import { NodexHoverCardProvider } from "@/components/ui/hover-card";
 import { NodexTooltipProvider } from "@/components/ui/tooltip";
 import { renderWithMaitai as render } from "../../test/thread-maitai";
+import { installWindowApi } from "../../test/browser-globals";
 import { TestQueryProvider } from "../../test/query";
 import { CodexProjectRow, CodexSidebarThreadRow } from "./codex-sidebar";
 import "../../globals.css";
@@ -258,8 +260,7 @@ describe("codex sidebar actions", () => {
     pinned: true,
     pinnedOrder: null,
     unread: false,
-    snoozedUntil: null,
-    snoozedAt: null,
+    snooze: null,
     wokeAt: null,
     archived: false,
     statusType: "notLoaded",
@@ -325,11 +326,15 @@ describe("codex sidebar actions", () => {
   );
 
   test("a card whose chat is snoozed goes on to the next chat and waits for the pointer", async () => {
+    installWindowApi({ invoke: async () => DEFAULT_SNOOZE_OPTIONS, on: () => () => {} });
     const cardRelay = createSidebarCardRelay();
     const chats = [
-      { title: "First", snoozedUntil: null },
-      { title: "Second", snoozedUntil: null },
-      { title: "Snoozed", snoozedUntil: new Date(Date.now() + 3_600_000).toISOString() },
+      { title: "First", snooze: null },
+      { title: "Second", snooze: null },
+      {
+        title: "Snoozed",
+        snooze: { until: new Date(Date.now() + 3_600_000).toISOString(), setAt: null },
+      },
     ].map((chat) => ({ ...THREAD, ...chat, key: chat.title, threadId: chat.title, pinned: false }));
     const snoozed: string[] = [];
     const view = render(

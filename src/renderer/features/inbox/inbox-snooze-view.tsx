@@ -15,7 +15,8 @@ import { NodexTooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { InboxCopyAction } from "./inbox-copy-action";
 import { InboxIconAction, InboxIconActions } from "./inbox-icon-action";
-import { formatSnoozeClock, formatInboxSnoozeTime, snoozedSections } from "./inbox-snooze";
+import { describeSnoozeReturn } from "@/lib/chat-snooze";
+import { formatSnoozeClock, snoozedSections } from "./inbox-snooze";
 import { SnoozeMenu } from "@/components/shared/snooze-menu";
 import { InboxMessageDocument } from "./inbox-message-document";
 import { INBOX_HOLD_LABELS, type InboxHold } from "./inbox-presentation";
@@ -86,12 +87,14 @@ function SnoozedRow({
           )}
         >
           {/* A day's section names the date, so its rows only add the time of day. */}
-          <time
-            dateTime={snoozedUntil}
-            className="w-16 shrink-0 text-xs whitespace-nowrap text-token-description-foreground tabular-nums"
-          >
-            {clock}
-          </time>
+          {clock ? (
+            <time
+              dateTime={snoozedUntil ?? undefined}
+              className="w-16 shrink-0 text-xs whitespace-nowrap text-token-description-foreground tabular-nums"
+            >
+              {clock}
+            </time>
+          ) : null}
           <span className="min-w-0 flex-1 truncate text-token-foreground">{item.title}</span>
         </button>
         {/* The mark waits with the message and returns with it. */}
@@ -140,18 +143,17 @@ function SnoozedRow({
       </div>
       {expanded ? (
         // Aligned with the title: the time and its gap come before it.
-        <div className="flex flex-col gap-2 pr-1 pb-2 pl-[4.75rem] text-xs text-token-description-foreground">
+        <div
+          className={cn(
+            "flex flex-col gap-2 pr-1 pb-2 text-xs text-token-description-foreground",
+            clock ? "pl-[4.75rem]" : "pl-1",
+          )}
+        >
           <div className="border-l-2 border-token-border pl-3 text-sm text-token-foreground/85">
             <InboxMessageDocument item={item} />
           </div>
           <div className="flex min-h-6 items-center gap-2">
-            <span className="truncate">
-              {intl.formatMessage({
-                id: "inbox.inboxSnoozeView.returns",
-                defaultMessage: "Returns",
-              })}{" "}
-              {formatInboxSnoozeTime(snoozedUntil, now, intl.locale)}
-            </span>
+            <span className="truncate">{describeSnoozeReturn(snoozedUntil, now, intl.locale)}</span>
             <InboxIconActions>
               <InboxIconAction
                 label={intl.formatMessage({

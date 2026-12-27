@@ -20,51 +20,12 @@ import {
   TOGGLE_FULL_VIEW_COMMAND_ID,
 } from "../../shared/workbench-commands";
 import type { CommandPaletteCommand, CommandPaletteCommandGroup } from "./command-palette";
-import type { ChatSnoozePresetId } from "./chat-snooze";
+import type { SnoozeOption } from "@nodex/mobile-protocol/snooze-options";
+import { buildSnoozeCommands } from "./snooze-palette-commands";
 import type { WorkbenchPanelActionKind } from "./workbench-panel-capabilities";
 import { formatToggleFullViewShortcutLabel } from "./workbench-command-shortcuts";
 
 export const OPEN_DB_VIEW_TAB_COMMAND_ID = "openDbViewTab";
-
-/** A snooze preset is resolved to its instant when the command runs, never when it is listed. */
-export const SNOOZE_THREAD_COMMAND_IDS = {
-  "in-1-hour": "snoozeThreadInOneHour",
-  "in-3-hours": "snoozeThreadInThreeHours",
-  "next-morning": "snoozeThreadInTheMorning",
-  "next-week": "snoozeThreadNextWeek",
-} as const satisfies Record<ChatSnoozePresetId, string>;
-
-type SnoozeThreadCommandId = (typeof SNOOZE_THREAD_COMMAND_IDS)[ChatSnoozePresetId];
-
-export function isSnoozeThreadCommandId(id: string): id is SnoozeThreadCommandId {
-  return Object.values(SNOOZE_THREAD_COMMAND_IDS).some((commandId) => commandId === id);
-}
-
-/** The word every snooze command starts with, so a palette opened on it lists only those. */
-export const snoozeCommandQuery = () =>
-  getIntl().formatMessage({
-    id: "lib.commandPaletteCommands.snoozeQuery",
-    defaultMessage: "Snooze",
-  });
-
-const SNOOZE_THREAD_COMMAND_TITLES: Readonly<Record<ChatSnoozePresetId, MessageDescriptor>> = {
-  "in-1-hour": {
-    id: "lib.commandPaletteCommands.snoozeOneHour",
-    defaultMessage: "Snooze for 1 hour",
-  },
-  "in-3-hours": {
-    id: "lib.commandPaletteCommands.snoozeThreeHours",
-    defaultMessage: "Snooze for 3 hours",
-  },
-  "next-morning": {
-    id: "lib.commandPaletteCommands.snoozeMorning",
-    defaultMessage: "Snooze until the morning",
-  },
-  "next-week": {
-    id: "lib.commandPaletteCommands.snoozeNextWeek",
-    defaultMessage: "Snooze until next week",
-  },
-};
 
 export type CommandPaletteShellCommandId =
   | typeof NAVIGATE_BACK_COMMAND_ID
@@ -81,7 +42,6 @@ export type CommandPaletteShellCommandId =
   | "toggleThreadPin"
   | "toggleThreadUnread"
   | "settleThread"
-  | SnoozeThreadCommandId
   | "wakeThread"
   | "openThreadInNewWindow"
   | typeof TOGGLE_SIDEBAR_COMMAND_ID
@@ -131,6 +91,9 @@ export interface CommandPaletteShellCommandContext {
   activeSessionCanManage: boolean;
   /** Whether the active chat has a pending snooze. */
   activeSessionSnoozed: boolean;
+  /** The person's snooze options, offered with their times at `now`. */
+  snoozeOptions: readonly SnoozeOption[];
+  now: Date;
   hasAttachedThread: boolean;
   canExportConversationMarkdown: boolean;
   panelActionAvailability: Record<WorkbenchPanelActionKind, boolean>;
@@ -165,7 +128,6 @@ export function isCommandPaletteShellCommandId(id: string): id is CommandPalette
     id === "toggleThreadPin" ||
     id === "toggleThreadUnread" ||
     id === "settleThread" ||
-    isSnoozeThreadCommandId(id) ||
     id === "wakeThread" ||
     id === "openThreadInNewWindow" ||
     id === TOGGLE_SIDEBAR_COMMAND_ID ||
@@ -598,22 +560,7 @@ export function buildCommandPaletteCommands(
         disabled: sessionCommandDisabled,
       },
     ),
-    ...(
-      Object.entries(SNOOZE_THREAD_COMMAND_IDS) as [ChatSnoozePresetId, SnoozeThreadCommandId][]
-    ).map(([presetId, commandId], index) =>
-      command(
-        commandId,
-        "Chat",
-        SNOOZE_THREAD_COMMAND_TITLES[presetId],
-        {
-          id: "lib.commandPaletteCommands.snoozeDescription",
-          defaultMessage: "Make the active chat unread again then",
-        },
-        ["snooze", "unread", "chat"],
-        1066 - index,
-        { disabled: sessionCommandDisabled },
-      ),
-    ),
+    ...buildSnoozeCommands(context.snoozeOptions, context.now, sessionCommandDisabled),
     ...(context.activeSessionSnoozed
       ? [
           command(
@@ -628,7 +575,7 @@ export function buildCommandPaletteCommands(
               defaultMessage: "Wake the active chat",
             },
             ["wake", "snooze", "chat"],
-            1061,
+            1066.5,
           ),
         ]
       : []),

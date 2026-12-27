@@ -222,7 +222,8 @@ tabs look exactly as they do without it.
 - **Once.** A tip is settled for good when the person acts on it, dismisses it with its `×`,
   or carries on past it by sending their next message. It never returns, in any window.
 - **Never in the way.** A tip gives way to every condition that holds the Composer (an Agent to sign
-  in, a model that is off, paused work) and to a suggestion answering what is being typed, and never
+  in, a model that is off, paused work), to the line that says a chat is snoozed or settled, and to a
+  suggestion answering what is being typed, and never
   holds sending itself. Only a person's own chats speak; an Agent's helpers, side chats and a
   floating Composer stay quiet.
 - **Hands-on.** `Ask <Agent>` adds `Ask <Agent> to review your work above, then tell me what you’d

@@ -1073,7 +1073,10 @@ describe("catalog", () => {
           } as unknown as CoreModules["Service"]),
           Effect.provideService(ApplicationSettings, {
             snapshot: () =>
-              Effect.sync(() => ({ inbox: { ...DEFAULT_INBOX_SETTINGS, chatAgent: preference } })),
+              Effect.sync(() => ({
+                inbox: { ...DEFAULT_INBOX_SETTINGS, chatAgent: preference },
+                snoozeOptions: ["90m"],
+              })),
           } as unknown as ApplicationSettings["Service"]),
           Effect.provideService(ProjectWorkspace, {} as ProjectWorkspace["Service"]),
           Effect.provideService(InboxApplication, {} as InboxApplication["Service"]),
@@ -1081,7 +1084,10 @@ describe("catalog", () => {
         );
         const preferred = yield* catalog.agentChoice(null);
         expect(preferred).toEqual({ ...preference, instanceId: "codex", model: "model" });
-        expect((yield* catalog.agents({})).defaultChoice?.reasoningEffort).toBe("high");
+        expect(yield* catalog.agents({})).toMatchObject({
+          defaultChoice: { reasoningEffort: "high" },
+          snoozeOptions: ["90m"],
+        });
         preference = { ...preference, model: "missing" };
         const fallback = yield* catalog.agentChoice(null);
         expect(fallback).toEqual({

@@ -1,3 +1,5 @@
+import { compareSnoozeEnds, snoozeEndsAt, type ChatSnooze } from "./chat-snooze";
+
 export const CHAT_ATTENTION_LANES = ["pinned", "active", "working", "snoozed", "settled"] as const;
 export type ChatAttentionLane = (typeof CHAT_ATTENTION_LANES)[number];
 
@@ -16,8 +18,7 @@ export function chatContinues(
 interface ChatAttentionState {
   readonly pinned: boolean;
   readonly settledAt?: number | null;
-  readonly snoozedUntil: string | null;
-  readonly snoozedAt: number | null;
+  readonly snooze: ChatSnooze | null;
   readonly attentionAt: number;
   readonly stopped: boolean;
   readonly working: boolean;
@@ -34,9 +35,11 @@ export function resolveOpenChatAttentionLane(
   now?: number,
 ): Exclude<ChatAttentionLane, "settled"> {
   if (chat.pinned) return "pinned";
-  const asksAnew = chat.stopped && (chat.snoozedAt === null || chat.attentionAt > chat.snoozedAt);
-  if (chat.snoozedUntil && !asksAnew && (now === undefined || Date.parse(chat.snoozedUntil) > now))
-    return "snoozed";
+  const { snooze } = chat;
+  if (snooze) {
+    const asksAnew = chat.stopped && (snooze.setAt === null || chat.attentionAt > snooze.setAt);
+    if (!asksAnew && (now === undefined || snoozeEndsAt(snooze) > now)) return "snoozed";
+  }
   return !chat.stopped && chat.working ? "working" : "active";
 }
 
@@ -46,7 +49,7 @@ export interface ChatAttentionPlacement {
   readonly pinnedOrder?: number | null;
   readonly stopped: boolean;
   readonly attentionAt: number;
-  readonly snoozedUntil: string | null;
+  readonly snooze: Pick<ChatSnooze, "until"> | null;
   readonly settledAt?: number | null;
 }
 
@@ -62,8 +65,7 @@ export function compareChatAttention(
     return (
       (left.pinnedOrder ?? Number.MAX_SAFE_INTEGER) - (right.pinnedOrder ?? Number.MAX_SAFE_INTEGER)
     );
-  if (left.lane === "snoozed")
-    return Date.parse(left.snoozedUntil ?? "") - Date.parse(right.snoozedUntil ?? "") || byId();
+  if (left.lane === "snoozed") return compareSnoozeEnds(left.snooze, right.snooze) || byId();
   if (left.lane === "settled") return (right.settledAt ?? 0) - (left.settledAt ?? 0) || byId();
   const newestFirst = right.attentionAt - left.attentionAt || byId();
   if (left.lane === "active") return Number(right.stopped) - Number(left.stopped) || newestFirst;

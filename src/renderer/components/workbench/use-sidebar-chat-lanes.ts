@@ -1,3 +1,4 @@
+import type { ChatSnooze } from "../../../shared/chat-snooze";
 import { useCallback, useState, useSyncExternalStore, type FocusEvent } from "react";
 import { presentSnoozedLane, type SnoozedLanePresentation } from "@/lib/chat-snooze";
 import { useIntl } from "@/lib/i18n";
@@ -150,7 +151,7 @@ export function useSidebarLaneHold() {
  * what the fold after the last sooner chat hides. It reads again as each day turns and as a return comes within hours.
  */
 export function useSnoozedLanePresentation(
-  chats: readonly { readonly id: string; readonly snoozedUntil: string | null }[],
+  chats: readonly { readonly id: string; readonly snooze: ChatSnooze | null }[],
   shownId: string | null,
 ): SnoozedLanePresentation {
   const intl = useIntl();

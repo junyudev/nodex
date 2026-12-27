@@ -104,6 +104,8 @@ export const AgentCatalogSchema = z.looseObject({
   providers: z.array(AgentProviderSchema),
   /** What a new chat runs on when the phone chooses nothing. */
   defaultChoice: AgentChoiceSchema.nullable(),
+  /** The times this Space's desktop offers for a snooze, as `parseSnoozeOption` reads them. */
+  snoozeOptions: z.array(z.string()).optional(),
 });
 export type AgentCatalog = z.infer<typeof AgentCatalogSchema>;
 
@@ -242,7 +244,8 @@ const inboxEntry = {
   scope: InboxScopeSchema,
   revision: z.number().int(),
 };
-const inboxSnooze = z.looseObject({ setAt: isoTime, until: isoTime }).nullable();
+/** `until` is null while the work waits for its Member to wake it. */
+const inboxSnooze = z.looseObject({ setAt: isoTime, until: isoTime.nullable() }).nullable();
 /** Follow-ups one change can finish. Its members carry it, side by side in the window. */
 export const InboxBatchSchema = z.looseObject({
   id: z.string(),
@@ -409,7 +412,8 @@ export const InboxDecisionSchema = z.discriminatedUnion("type", [
   z.looseObject({ type: z.literal("keep") }),
   z.looseObject({
     type: z.literal("snooze"),
-    until: z.iso.datetime({ offset: true }),
+    /** Null waits until its Member wakes it, which only a Turn with a chat can. */
+    until: z.iso.datetime({ offset: true }).nullable(),
   }),
   z.looseObject({ type: z.literal("wake") }),
   z.looseObject({ type: z.literal("save_to_notes") }),

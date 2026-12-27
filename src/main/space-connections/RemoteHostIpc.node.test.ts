@@ -1382,7 +1382,7 @@ describe("RemoteMemberAttentionIpc", () => {
           };
           const snooze = {
             operationId,
-            payload: { sessionId: "chat", snoozedUntil: "2026-11-09T09:00:00.000Z" },
+            payload: { sessionId: "chat", snooze: { until: "2026-11-09T09:00:00.000Z" } },
           };
           // A New chat opens the Member's own default draft in the Space's Core.
           const draft = { operationId, payload: { projectId: null, candidateSessionId: "draft" } };
