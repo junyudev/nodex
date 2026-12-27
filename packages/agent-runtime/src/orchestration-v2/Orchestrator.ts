@@ -1780,7 +1780,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const stepsEvents = (
     run: OrchestrationV2Run,
     { goal, steps }: Pick<TodoListPlan, "goal" | "steps">,
-    item: { readonly ordinal: number; readonly startedAt: DateTime.Utc },
+    item: {
+      readonly ordinal: number;
+      readonly startedAt: DateTime.Utc;
+      readonly continuesRunId: RunId | null | undefined;
+    },
     now: DateTime.Utc,
   ) =>
     stepListEvents(
@@ -1801,6 +1805,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         updatedAt: now,
         type: "todo_list",
         planId: idAllocator.derive.runSteps({ runId: run.id }),
+        ...(item.continuesRunId ? { continuesRunId: item.continuesRunId } : {}),
         ...(goal === undefined ? {} : { goal }),
         steps,
       },
@@ -1832,7 +1837,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...stepsEvents(
         run,
         { ...unfinished.list, steps: startNextStep(unfinished.list.steps) },
-        { ordinal, startedAt: now },
+        { ordinal, startedAt: now, continuesRunId: unfinished.list.runId },
         now,
       ),
     ];
@@ -9419,6 +9424,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const item = {
       ordinal: existing?.ordinal ?? (yield* nextTurnItemOrdinal(projection)),
       startedAt: existing?.startedAt ?? now,
+      continuesRunId: own?.continuesRunId ?? earlier?.list.runId,
     };
     yield* Effect.forEach(
       [

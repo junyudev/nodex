@@ -2229,6 +2229,7 @@
   "conversation.agentReadinessNotice.signIn": "登录",
   "conversation.agentReadinessNotice.tryAgain": "重试",
   "conversation.agentRuntimeBackgroundTasks.command": "后台命令",
+  "conversation.agentRuntimeBackgroundTasks.count": "{count, plural, other {# 个后台任务}}",
   "conversation.agentRuntimeBackgroundTasks.monitor": "监控",
   "conversation.agentRuntimeBackgroundTasks.task": "后台任务",
   "conversation.agentRuntimeConversationAdapter.agent": "智能体",

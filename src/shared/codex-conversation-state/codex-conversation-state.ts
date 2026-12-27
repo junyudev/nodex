@@ -548,6 +548,8 @@ export interface CodexCanonicalTodoListItem {
   readonly goal?: string;
   readonly explanation: string | null;
   readonly plan: readonly CodexCanonicalStep[];
+  /** The Turn whose list this one goes on with, so only this one still shows those steps. */
+  readonly continuesTurnId?: string;
 }
 
 export interface CodexCanonicalModelReroutedItem {

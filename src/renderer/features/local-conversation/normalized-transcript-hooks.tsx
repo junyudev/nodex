@@ -99,6 +99,15 @@ export function useCodexTranscriptStructure() {
   return { owner, structure };
 }
 
+/** Whether a later Turn goes on with a Turn's steps. Only that later one still shows them. */
+export function useAreTurnStepsContinued(turnId: string | null): boolean {
+  const owner = useContext(CodexTranscriptReadOwnerContext);
+  return useSyncExternalStore(
+    owner?.subscribeStructure ?? subscribeNothing,
+    () => turnId !== null && owner?.readStructure()?.continuedTurnIds.has(turnId) === true,
+  );
+}
+
 /** Generated image presentation shares the resident index without subscribing to unrelated transcript text. */
 export function useCodexTranscriptGeneratedImages(owner: CodexTranscriptReadOwner | null) {
   return useSyncExternalStore(

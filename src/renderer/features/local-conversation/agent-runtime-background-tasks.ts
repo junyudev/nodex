@@ -4,7 +4,11 @@ import {
   agentRuntimeRuntime,
   type AgentRuntimeRendererTransport,
 } from "../../lib/agent-runtime-runtime";
-import { useAgentRuntimeSessionActivity } from "../../lib/agent-runtime-session-activity";
+import {
+  agentRuntimeActivityStore,
+  useAgentRuntimeSessionActivity,
+  type AgentRuntimeActivityStore,
+} from "../../lib/agent-runtime-session-activity";
 import { useRunStopCapabilities } from "../../lib/use-chat-capabilities";
 import { createUuidV7 } from "../../../shared/uuid-v7";
 import type { AgentRuntimeSessionActivity } from "../../../shared/agent-runtime-api";
@@ -30,6 +34,12 @@ const UNNAMED = defineMessages({
   task: { id: "conversation.agentRuntimeBackgroundTasks.task", defaultMessage: "Background task" },
 });
 
+const taskKind = (task: ActivityTask) =>
+  task.kind === "background_task" ? ("task" as const) : task.kind;
+
+const taskLabel = (task: ActivityTask, intl: IntlShape) =>
+  task.description ?? task.command ?? intl.formatMessage(UNNAMED[taskKind(task)]);
+
 /**
  * A Stop the Runtime accepted ends the task through the Agent, which removes it from the list.
  * One that is still listed after this long can be stopped again.
@@ -48,13 +58,13 @@ export function projectAgentRuntimeBackgroundTasks(
   intl: IntlShape = getIntl(),
 ): readonly ConversationBackgroundTask[] {
   return tasks.map((task) => {
-    const kind = task.kind === "background_task" ? "task" : task.kind;
+    const kind = taskKind(task);
     const stoppable = task.stoppable !== false;
     const startedAtMs = task.startedAt === null ? NaN : Date.parse(task.startedAt);
     return {
       id: task.taskId,
       kind,
-      label: task.description ?? task.command ?? intl.formatMessage(UNNAMED[kind]),
+      label: taskLabel(task, intl),
       command: task.command,
       owner: task.threadTitle,
       startedAtMs: Number.isFinite(startedAtMs) ? startedAtMs : null,
@@ -151,6 +161,35 @@ export function createAgentRuntimeBackgroundTasks(
       return output && { text: output.text, truncated: output.truncated };
     },
   };
+}
+
+/**
+ * What one conversation left running in the background, in words: the task's name, or how many
+ * there are. Null while nothing runs. Only its own work counts, since only that wakes it.
+ */
+export function useOwnBackgroundWork(
+  sessionId: string | null,
+  threadId: string | null,
+  store: AgentRuntimeActivityStore = agentRuntimeActivityStore,
+): string | null {
+  const intl = useIntl();
+  return useSyncExternalStore(
+    (listener) => (sessionId ? store.subscribeSession(sessionId, listener) : () => {}),
+    () => {
+      const own = (sessionId ? store.read(sessionId)?.backgroundTasks : undefined)?.filter(
+        (task) => task.threadId === threadId,
+      );
+      if (!own?.[0]) return null;
+      if (own.length === 1) return taskLabel(own[0], intl);
+      return intl.formatMessage(
+        {
+          id: "conversation.agentRuntimeBackgroundTasks.count",
+          defaultMessage: "{count, plural, one {# background task} other {# background tasks}}",
+        },
+        { count: own.length },
+      );
+    },
+  );
 }
 
 /** A Session root's background work, or null while it has none. */

@@ -27,3 +27,15 @@ export function useElapsed(active: boolean, delayMs: number): boolean {
   }, [active, delayMs]);
   return active && elapsed;
 }
+
+/** A value that outlasts its end by `lingerMs`, so a short gap before what follows never shows. */
+export function useLingering<T>(value: T | null, lingerMs: number): T | null {
+  const [last, setLast] = useState(value);
+  if (value !== null && value !== last) setLast(value);
+  useEffect(() => {
+    if (value !== null || last === null) return;
+    const timer = setTimeout(() => setLast(null), lingerMs);
+    return () => clearTimeout(timer);
+  }, [last, lingerMs, value]);
+  return value ?? last;
+}

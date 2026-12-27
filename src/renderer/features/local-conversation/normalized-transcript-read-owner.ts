@@ -54,7 +54,11 @@ export interface CodexTranscriptStructure extends CodexTranscriptMetadata {
     readonly hasMcpApp: boolean;
     readonly isStartupPrewarm: boolean;
     readonly quietHeartbeat?: QuietHeartbeat;
+    /** The Turn whose steps this one goes on with. */
+    readonly continuesTurnId?: string;
   }[];
+  /** Turns whose steps a later Turn goes on with, and so shows in their place. */
+  readonly continuedTurnIds: ReadonlySet<string>;
 }
 
 export interface CodexTranscriptGeneratedImage {
@@ -1135,6 +1139,7 @@ export class CodexTranscriptReadOwner {
         newSlots === undefined ? [] : [...(cached?.row.userMessageIdentities ?? [])];
       let hasAssistantMessage = newSlots !== undefined && cached?.row.hasAssistantMessage === true;
       let hasMcpApp = newSlots !== undefined && cached?.row.hasMcpApp === true;
+      let continuesTurnId = newSlots === undefined ? undefined : cached?.row.continuesTurnId;
       let isStartupPrewarm = value.details.params.input.some(
         (input) => input.type === "text" && isCodexStartupToolPrewarmText(input.text),
       );
@@ -1180,6 +1185,7 @@ export class CodexTranscriptReadOwner {
           });
         hasUserMessage ||= item?.type === "userMessage";
         hasAssistantMessage ||= item?.type === "agentMessage";
+        if (item?.type === "todo-list") continuesTurnId ??= item.continuesTurnId;
         hasMcpApp ||=
           item?.type === "mcpToolCall" &&
           (item.mcpAppResourceUri != null || item.mcpAppUi?.resourceUri != null);
@@ -1195,6 +1201,7 @@ export class CodexTranscriptReadOwner {
       const row = {
         entityKey,
         ...(quietHeartbeat ? { quietHeartbeat } : {}),
+        ...(continuesTurnId === undefined ? {} : { continuesTurnId }),
         value,
         itemIds,
         hasUserMessage,
@@ -1226,7 +1233,11 @@ export class CodexTranscriptReadOwner {
       );
       return [row];
     });
-    this.structure = { ...this.metadata, turns };
+    this.structure = {
+      ...this.metadata,
+      turns,
+      continuedTurnIds: new Set(turns.flatMap(({ continuesTurnId }) => continuesTurnId ?? [])),
+    };
   }
 
   private notify(

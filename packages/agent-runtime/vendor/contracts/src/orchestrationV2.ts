@@ -2126,6 +2126,8 @@ export const OrchestrationV2TurnItem = Schema.Union([
     ...OrchestrationV2TurnItemBaseFields,
     type: Schema.Literal("todo_list"),
     planId: PlanId,
+    /** The Run whose list this one goes on with. The conversation shows that work's steps here. */
+    continuesRunId: Schema.optional(RunId),
     /** What the steps lead to, in the Agent's own sentence. */
     goal: Schema.optional(Schema.String),
     steps: Schema.Array(OrchestrationV2PlanStep),
@@ -3017,6 +3019,8 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     ...OrchestrationV2TurnItemJsonBaseFields,
     type: Schema.Literal("todo_list"),
     planId: PlanId,
+    /** The Run whose list this one goes on with. The conversation shows that work's steps here. */
+    continuesRunId: Schema.optional(RunId),
     /** What the steps lead to, in the Agent's own sentence. */
     goal: Schema.optional(Schema.String),
     steps: Schema.Array(OrchestrationV2PlanStep),

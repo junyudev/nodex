@@ -1,9 +1,9 @@
-import { defineMessage, getIntl, type MessageDescriptor } from "@/lib/i18n";
+import { defineMessage, getIntl, messageTable, type MessageDescriptor } from "@/lib/i18n";
 import { isWaitMomentLabel, type ChatWait } from "../../shared/chat-wait";
 
 type WaitWording = Pick<ChatWait, "label" | "condition">;
 
-const PHRASE = {
+const PHRASE = messageTable({
   checks: defineMessage({ id: "lib.chatWait.checks", defaultMessage: "Waiting for CI on {what}" }),
   review: defineMessage({
     id: "lib.chatWait.review",
@@ -12,7 +12,7 @@ const PHRASE = {
   merge: defineMessage({ id: "lib.chatWait.merge", defaultMessage: "Waiting for {what} to merge" }),
   for: defineMessage({ id: "lib.chatWait.for", defaultMessage: "Waiting for {what}" }),
   until: defineMessage({ id: "lib.chatWait.until", defaultMessage: "Waiting until {time}" }),
-};
+});
 
 const STOP = {
   checks: defineMessage({
@@ -58,6 +58,11 @@ export function usageLimitWaitPhrase(until: string): string {
  */
 export function chatWaitPhrase(wait: WaitWording): string {
   return wordWait(wait, PHRASE);
+}
+
+/** What a chat waits for that is not a Wait, such as a command it left running. */
+export function waitingForPhrase(what: string): string {
+  return getIntl().formatMessage(PHRASE.for, { what });
 }
 
 /** The name of the action that stops a Wait, such as "Stop waiting for CI on PR #374". */

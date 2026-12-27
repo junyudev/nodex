@@ -1026,6 +1026,7 @@ export function projectAgentRuntimeItem(
         id,
         ...(item.goal ? { goal: item.goal } : {}),
         explanation: item.explanation ?? null,
+        ...(item.continuesRunId ? { continuesTurnId: item.continuesRunId } : {}),
         plan: item.steps.map((step) => ({
           step: step.text,
           status: step.status === "running" ? "inProgress" : step.status,

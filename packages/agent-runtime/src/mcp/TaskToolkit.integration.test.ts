@@ -949,15 +949,21 @@ describe("task tools", () => {
 
           // Steps belong to the reply that lists them, and a step may be a delegated task's.
           const stepsOf = (threadId: ThreadId) =>
-            orchestrator
-              .getThreadProjection(threadId)
-              .pipe(
-                Effect.map(({ turnItems }) =>
-                  turnItems.flatMap((item) =>
-                    item.type === "todo_list" ? [{ runId: item.runId, steps: item.steps }] : [],
-                  ),
+            orchestrator.getThreadProjection(threadId).pipe(
+              Effect.map(({ turnItems }) =>
+                turnItems.flatMap((item) =>
+                  item.type === "todo_list"
+                    ? [
+                        {
+                          runId: item.runId,
+                          steps: item.steps,
+                          continuesRunId: item.continuesRunId,
+                        },
+                      ]
+                    : [],
                 ),
-              );
+              ),
+            );
           expect(declaredFailure(yield* invoke("update_steps", { steps: ["Look"] }))).toMatchObject(
             { code: "capability_denied" },
           );
@@ -1223,7 +1229,8 @@ describe("task tools", () => {
           });
           // The follow-up took the step up again and finished it.
           expect(yield* stepsOf(parentThreadId)).toMatchObject(delegatedStep(followUp.taskId!));
-          // A later reply can move an unfinished list along; the earlier reply keeps its record.
+          // A later reply can move an unfinished list along; the earlier reply keeps its record, and
+          // the later list names it, so the conversation shows those steps once.
           const [firstRun, laterRun] = (yield* orchestrator.getThreadProjection(childThreadId))
             .runs;
           for (const [index, { runId, change }] of [
@@ -1241,6 +1248,7 @@ describe("task tools", () => {
             { runId: firstRun!.id, steps: [{ status: "completed" }, { status: "running" }] },
             {
               runId: laterRun!.id,
+              continuesRunId: firstRun!.id,
               steps: [
                 { text: "Inspect", status: "completed" },
                 { text: "Report", status: "completed" },
@@ -1271,8 +1279,10 @@ describe("task tools", () => {
             createdBy: "system",
             creationSource: "server",
           });
-          expect((yield* stepsOf(childThreadId)).slice(2)).toMatchObject([
+          expect((yield* stepsOf(childThreadId)).slice(1)).toMatchObject([
+            { runId: laterRun!.id, continuesRunId: firstRun!.id },
             {
+              continuesRunId: laterRun!.id,
               steps: [
                 { text: "Inspect", status: "completed" },
                 { text: "Report", status: "completed" },

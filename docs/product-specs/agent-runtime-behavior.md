@@ -1733,8 +1733,10 @@ from its scripts instead, so the Agent's rules also say how to call this one.
   to carry on earlier work, for a delegated result, a Wait or a background task, starts with the
   unfinished list of that work, so the steps never vanish between a reply and the wake that
   continues it. A last step that only the end of the earlier reply finished is under way again, in
-  both records. A list from work the person has moved on from stays behind. When the newer work has
-  no steps left, a delegated result brings back the unfinished list that handed over its task.
+  both records. The new list names the Run it goes on with, so the conversation
+  [shows the steps once](codex-thread-transcript-behavior.md#steps). A list from work the person has
+  moved on from stays behind. When the newer work has no steps left, a delegated result brings back
+  the unfinished list that handed over its task.
 - A Run the person starts has no list until the Agent touches one: moving steps along without
   sending `steps` continues the latest unfinished list, and sending `steps` starts a new one.
 - A call that names a missing step, moves a list that does not exist, or links a second task to a step

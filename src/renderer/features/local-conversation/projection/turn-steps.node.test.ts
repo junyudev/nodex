@@ -18,6 +18,7 @@ const buildModel = (list: readonly CodexCanonicalStep[], input: Partial<TurnStep
     awaitsPerson: false,
     awaitsOutside: false,
     agentsAtWork: 0,
+    backgroundAtWork: false,
     brief: false,
     ...input,
   });
@@ -96,6 +97,24 @@ describe("turn steps", () => {
     ).toBe("live");
     const linked = [{ ...midway[2]!, taskThreadId: "child" }, midway[3]!];
     expect(build(linked, brief).placement).toBe("live");
+  });
+
+  test("stay in place for work left running only while a step is left", () => {
+    const left = { turnStatus: "completed", backgroundAtWork: true } as const;
+    expect(build(midway, left)).toEqual({
+      marks: "done done waiting pending",
+      currentIndex: 2,
+      placement: "live",
+    });
+    expect(build(midway, { ...left, isLatestTurn: false }).placement).toBe("settled");
+    // A server left running never ends, so it must not keep finished work open.
+    const finished = steps("completed", "completed");
+    finished[1] = { ...finished[1]!, finishedByReply: true };
+    expect(build(finished, left)).toEqual({
+      marks: "done done",
+      currentIndex: null,
+      placement: "settled",
+    });
   });
 
   test("keep the Agent's own step apart from those other Agents do", () => {

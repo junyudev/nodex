@@ -50,6 +50,8 @@ export interface TurnStepsInput {
   readonly awaitsOutside: boolean;
   /** How many Agents this one started are still at work, on a step or beside the list. */
   readonly agentsAtWork: number;
+  /** The Agent left commands or other work of its own running, which wakes it when it ends. */
+  readonly backgroundAtWork: boolean;
   /** The Turn answers a new request and has not worked on it for long, or did not before it ended. */
   readonly brief: boolean;
 }
@@ -94,7 +96,7 @@ export function buildTurnSteps(input: TurnStepsInput): TurnStepsModel {
   const steps = input.list.steps.map((step) =>
     step.finishedByReply && goesOn ? { ...step, status: "inProgress" as const } : step,
   );
-  // The Agent may end its reply and be woken to go on, by a Wait or by a task it delegated.
+  // The Agent may end its reply and be woken to go on, by a Wait, a task or a command that ends.
   const mayGoOn =
     input.turnStatus === "completed" && input.isLatestTurn && hasUnfinishedSteps({ steps });
   const isDelegated = (step: (typeof steps)[number]) =>
@@ -102,12 +104,15 @@ export function buildTurnSteps(input: TurnStepsInput): TurnStepsModel {
   const delegated = steps.filter(isDelegated).length;
   // A provider's own list cannot link a step to its task, so the Agent waits on its own step.
   const awaitsUnlinked = input.agentsAtWork > 0 && delegated === 0;
-  const held = mayGoOn && (input.awaitsOutside || awaitsUnlinked);
   // The Agent stands on one step. A provider may mark several of its own list, or none; then the
   // first is meant.
   const own =
     steps.find((step) => step.status === "inProgress" && !isDelegated(step)) ??
     (delegated > 0 ? undefined : steps.find((step) => step.status === "pending"));
+  // A command left running, such as a server, may never end, so it holds only a step that is left:
+  // one the end of the reply finished stays done.
+  const awaitsBackground = input.backgroundAtWork && own !== undefined;
+  const held = mayGoOn && (input.awaitsOutside || awaitsUnlinked || awaitsBackground);
   const waits = held || (running && input.awaitsPerson);
 
   const markOf = (step: (typeof steps)[number]): TurnStepMark => {

@@ -606,6 +606,7 @@ describe("local conversation thread composer", () => {
       awaitsPerson: false,
       awaitsOutside: false,
       agentsAtWork: 0,
+      backgroundAtWork: false,
       brief: false,
     });
     const tree = (shows: { steps: boolean; diff: boolean }) => (

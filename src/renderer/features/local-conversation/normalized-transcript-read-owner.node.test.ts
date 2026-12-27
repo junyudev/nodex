@@ -997,6 +997,46 @@ describe("normalized transcript read owner", () => {
     expect(owner.readItem("turn:two", "first")).toBe(retainedItem);
   });
 
+  test("a Turn's steps are continued while a later Turn that goes on with them is there", () => {
+    const owner = new CodexTranscriptReadOwner(key);
+    owner.applyEvent({ type: "reset", value: fixture() });
+    const continued = () => [...(owner.readStructure()?.continuedTurnIds ?? [])];
+    expect(continued()).toEqual([]);
+    // The list arrives after its Turn, as the next item of it.
+    owner.applyEvent({
+      type: "changes",
+      changes: [
+        {
+          type: "item",
+          key: { ...key, entityKey: "turn:two", itemId: "steps" },
+          value: {
+            type: "todo-list",
+            id: "steps",
+            explanation: null,
+            plan: [{ step: "Ship", status: "inProgress" }],
+            continuesTurnId: "one",
+          },
+        },
+        {
+          type: "item-slots-append",
+          key: { ...key, entityKey: "turn:two" },
+          previousLength: 1,
+          length: 2,
+          entries: [{ index: 1, itemId: "steps" }],
+        },
+      ],
+    });
+    expect(continued()).toEqual(["one"]);
+    owner.applyEvent({
+      type: "changes",
+      changes: [
+        { type: "remove-turn", key: { ...key, entityKey: "turn:two" } },
+        { type: "structure", timeline: null, turnEntityKeys: ["turn:one"] },
+      ],
+    });
+    expect(continued()).toEqual([]);
+  });
+
   test("a reader arriving as the last one leaves takes over its connection", async () => {
     const deliveries: Array<(event: CodexTranscriptEvent) => Promise<void>> = [];
     let disconnects = 0;

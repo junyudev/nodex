@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { useIntl } from "@/lib/i18n";
-import { chatWaitPhrase } from "@/lib/chat-wait";
-import { useTimeReached } from "@/lib/use-elapsed";
+import { chatWaitPhrase, waitingForPhrase } from "@/lib/chat-wait";
+import { useLingering, useTimeReached } from "@/lib/use-elapsed";
 import { useSessionWaits } from "@/lib/use-session-waits";
 import { formatThreadDoing } from "@/lib/use-thread-now";
 import type { CodexConversationTurn } from "../../../lib/types";
 import { AGENT_APPROVAL_WAITING, type AgentPendingApproval } from "../agent-approval";
+import { useOwnBackgroundWork } from "../agent-runtime-background-tasks";
 import { useConversationRuntimeOverride } from "../conversation-runtime";
 import {
   answersNewRequest,
@@ -18,6 +19,12 @@ import {
 import { useOptionalLocalConversationThreadScrollController } from "./local-conversation-thread-scroll-controller";
 import type { ThreadComposerShellBackgroundAgentRowModel } from "../thread-stage-types";
 import type { TurnStepsHold } from "./shared/turn-steps";
+
+/** An Agent takes a moment to go on once a command it left running ends; the card stays for it. */
+const BACKGROUND_WAKE_MS = 5_000;
+
+/** What a reply leaves running is reported apart from its end, and may arrive just after it. */
+const REPLY_END_SETTLE_MS = 400;
 
 const NO_AGENTS: readonly ThreadComposerShellBackgroundAgentRowModel[] = [];
 
@@ -41,13 +48,27 @@ export function useTurnSteps({
   const list = useMemo(() => (turn === null ? null : readTurnSteps(turn.items)), [turn]);
   const turnStatus = turn?.status ?? "completed";
   // Read while the reply still runs, so the card knows how to settle the moment it ends.
-  const waits = useSessionWaits(
-    list !== null && isLatestTurn && hasUnfinishedSteps(list) ? sessionId : null,
+  const heldSessionId =
+    list !== null && isLatestTurn && hasUnfinishedSteps(list) ? sessionId : null;
+  const waits = useSessionWaits(heldSessionId);
+  const background = useLingering(
+    useOwnBackgroundWork(heldSessionId, turn?.threadId ?? null),
+    BACKGROUND_WAKE_MS,
   );
   const wait = turnStatus === "completed" ? waits.live[0] : undefined;
   const awaitsPerson = pendingApproval !== undefined || awaitsAnswer;
   const awaitsOutside = wait !== undefined;
   const agentsAtWork = agents.filter((row) => row.status !== "done").length;
+  const backgroundAtWork = background !== null;
+  const justEnded =
+    useLingering(turnStatus === "inProgress" ? true : null, REPLY_END_SETTLE_MS) !== null &&
+    turnStatus === "completed";
+  const settling =
+    justEnded &&
+    !awaitsOutside &&
+    !backgroundAtWork &&
+    agentsAtWork === 0 &&
+    list?.steps.some((step) => step.status !== "completed") === true;
   const startedAtMs = turn?.turnStartedAtMs ?? null;
   const workedLong = useTimeReached(
     startedAtMs === null ? null : startedAtMs + TURN_STEPS_CARD_DELAY_MS,
@@ -68,14 +89,25 @@ export function useTurnSteps({
         ? null
         : buildTurnSteps({
             list,
-            turnStatus,
+            turnStatus: settling ? "inProgress" : turnStatus,
             isLatestTurn,
             awaitsPerson,
             awaitsOutside,
             agentsAtWork,
+            backgroundAtWork,
             brief,
           }),
-    [agentsAtWork, awaitsOutside, awaitsPerson, brief, isLatestTurn, list, turnStatus],
+    [
+      agentsAtWork,
+      awaitsOutside,
+      awaitsPerson,
+      backgroundAtWork,
+      brief,
+      isLatestTurn,
+      list,
+      settling,
+      turnStatus,
+    ],
   );
   if (!shown && model?.placement === "live") setShown(true);
   if (model === null || model.placement === "early") return null;
@@ -88,11 +120,14 @@ export function useTurnSteps({
     return {
       model,
       hold: {
-        label: formatThreadDoing(
-          { kind: "waiting" },
-          { step: null, liveSubagents: agentsAtWork },
-          intl,
-        ),
+        label:
+          background !== null && agentsAtWork === 0
+            ? waitingForPhrase(background)
+            : formatThreadDoing(
+                { kind: "waiting" },
+                { step: null, liveSubagents: agentsAtWork },
+                intl,
+              ),
         forPerson: false,
         atComposer: false,
       },

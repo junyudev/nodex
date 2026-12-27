@@ -208,6 +208,7 @@ describe("local conversation above composer portal", () => {
     awaitsPerson: false,
     awaitsOutside: false,
     agentsAtWork: 0,
+    backgroundAtWork: false,
     brief: false,
   });
 

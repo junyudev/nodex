@@ -15,6 +15,7 @@ import {
 import {
   CodexTranscriptTurnEntityContext,
   CodexTranscriptTurnStatusContext,
+  useAreTurnStepsContinued,
   useCodexTranscriptTurn,
 } from "../normalized-transcript-hooks";
 import { isCodexTimelineTurnEntry } from "../projection/normalized-timeline-entries";
@@ -222,8 +223,9 @@ function LocalConversationTurnEntryComponent({
   const scrollController = useOptionalLocalConversationThreadScrollController();
   const [focusStep, setFocusStep] = useState<HTMLLIElement | null>(null);
   const focusStepInView = useInThreadView(focusStep);
+  const stepsContinued = useAreTurnStepsContinued(entry.turnId);
   const steps = useTurnSteps({
-    turn: includeTurnExtras ? resourceTurn : null,
+    turn: includeTurnExtras && !stepsContinued ? resourceTurn : null,
     isLatestTurn: entry.isMostRecentTurn,
     pendingApproval: pendingApprovals[0],
     awaitsAnswer: turnModel?.isBlocked === true,
