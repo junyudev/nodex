@@ -26,7 +26,7 @@ import * as Tracer from "effect/Tracer";
  */
 const MAX_EVENTS = 64;
 const MAX_BYTES = 1024 * 1024;
-// While another write waits, a shared transaction stops taking jobs after this long.
+// While another write or a reader waits, a shared transaction stops taking jobs after this long.
 const MAX_HOLD_NANOS = 100_000_000n;
 // A stream waiting this long ranks like a main Thread, so delegated work cannot starve.
 const STARVATION_MILLIS = 30_000;
@@ -323,14 +323,21 @@ export const make = Effect.fnUntraced(function* (
     );
     return Deferred.await(reply);
   });
+  // How many readers have each Thread open.
+  const readers = new Map<string, number>();
+  const isRead = (stream: StreamState, job = stream.jobs[0]) =>
+    readers.size > 0 &&
+    job !== undefined &&
+    Array.from(job.threadIds).some((threadId) => readers.has(threadId));
   const rank = (stream: StreamState, now: number) => {
     const starved = now - stream.jobs[0]!.queuedAt >= STARVATION_MILLIS;
     const delegated = stream.priority?.delegated === true && !starved;
-    return [delegated ? 1 : 0, stream.finishing ? 0 : 1, stream.servedAt];
+    return [isRead(stream) ? 0 : delegated ? 2 : 1, stream.finishing ? 0 : 1, stream.servedAt];
   };
-  // A person's conversations first, then delegated work; within a tier, streams finishing a control first, then the stream served longest ago.
-  const nextBatch = (now: number): Batch | undefined => {
-    const ready = Array.from(streams, (stream) =>
+  // The conversation someone is reading first, then a person's other conversations, then delegated
+  // work; within a tier, streams finishing a control first, then the stream served longest ago.
+  const nextBatch = (now: number, from: Iterable<StreamState> = streams): Batch | undefined => {
+    const ready = Array.from(from, (stream) =>
       stream.jobs.length === 0 ? [] : [{ stream, rank: rank(stream, now) }],
     )
       .flat()
@@ -365,6 +372,12 @@ export const make = Effect.fnUntraced(function* (
     }
     return { units, reason, dequeued };
   };
+  // Streams whose next snapshot someone waits to read, except one with snapshots still in `rest`,
+  // which come before anything it queued since.
+  const readBefore = (rest: ReadonlyArray<Unit>) => {
+    const owners = new Set(rest.map(({ job }) => job.stream));
+    return Array.from(streams).filter((stream) => !owners.has(stream) && isRead(stream));
+  };
   // Commits a prefix of `units` in one transaction and returns how many it took.
   const commitPrefix = (units: ReadonlyArray<Unit>, reason: Batch["reason"]) =>
     Effect.uninterruptibleMask((restore) =>
@@ -388,12 +401,18 @@ export const make = Effect.fnUntraced(function* (
           detached = [];
           taken = 0;
           const startedAt = yield* Clock.monotonicTimeNanos;
-          // Cutting only helps a write that needs none of the units still to run.
+          // Cutting only helps a write or a reader that needs none of the units still to run.
           const cut = Effect.map(Clock.monotonicTimeNanos, (now) => {
             if (taken === 0 || now - startedAt < MAX_HOLD_NANOS) return false;
             const rest = units.slice(taken);
-            return Array.from(waitingWrites).some((jobs) =>
+            const writeWaits = Array.from(waitingWrites).some((jobs) =>
               rest.every(({ job, superseded }) => ![job, ...superseded].some((j) => jobs.has(j))),
+            );
+            const read = ({ job }: Unit) => isRead(job.stream, job);
+            return (
+              writeWaits ||
+              ((units.slice(0, taken).some(read) || readBefore(rest).length > 0) &&
+                !rest.some(read))
             );
           });
           const runUnit = Effect.fnUntraced(function* (
@@ -486,6 +505,15 @@ export const make = Effect.fnUntraced(function* (
     let units = batch.units;
     while (units.length > 0) {
       units = units.slice(yield* commitPrefix(units, batch.reason));
+      if (units.length === 0) return;
+      // What someone is reading goes between the parts of a batch that was cut, so it waits for
+      // one part of other work and the rest of that work still advances after it.
+      const read = nextBatch(yield* Clock.currentTimeMillis, readBefore(units));
+      if (read !== undefined) {
+        yield* backlog.release(read.dequeued);
+        let first = read.units;
+        while (first.length > 0) first = first.slice(yield* commitPrefix(first, read.reason));
+      }
     }
   });
   yield* Effect.forever(
@@ -494,6 +522,19 @@ export const make = Effect.fnUntraced(function* (
       yield* batch === undefined ? Queue.take(wake) : commitBatch(batch);
     }),
   ).pipe(Effect.ensuring(shutdown), withoutParentSpan, Effect.forkScoped);
+  /** Someone is reading this Thread while the scope is open, so its snapshots commit first. */
+  const read = (threadId: string) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        readers.set(threadId, (readers.get(threadId) ?? 0) + 1);
+      }),
+      () =>
+        Effect.sync(() => {
+          const left = readers.get(threadId)! - 1;
+          if (left > 0) readers.set(threadId, left);
+          else readers.delete(threadId);
+        }),
+    );
   /**
    * Runs `effect` after queued snapshots that may write `threadIds` commit; omitted, after every
    * queued snapshot. Other Threads' snapshots never delay it.
@@ -648,5 +689,5 @@ export const make = Effect.fnUntraced(function* (
       ),
     );
   });
-  return { barrier, consume };
+  return { barrier, consume, read };
 });

@@ -38,7 +38,7 @@
     },
     {
       "revision": "db51b6719f116de156401ed264b5d732f35b2c93",
-      "scope": "Backlog ranking of provider streams, without viewed-Thread focus, and coalescing of superseded snapshots"
+      "scope": "Backlog ranking of provider streams, with viewed Threads taken from open transcript observations, and coalescing of superseded snapshots"
     },
     {
       "revision": "eeb19512f0c3b0de5068951545f723e79e8bfe37",

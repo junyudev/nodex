@@ -2674,7 +2674,16 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
                   }),
                 ),
               );
-        yield* consume.pipe(
+        // A transcript is open only while someone can see it, so what its Agent writes goes first.
+        const reading =
+          input.method === "events.observe" &&
+          input.input.delivery === "transcript" &&
+          input.input.threadId !== undefined
+            ? eventSink.readThread(input.input.threadId)
+            : Effect.void;
+        yield* reading.pipe(
+          Effect.andThen(consume),
+          Effect.scoped,
           Effect.catchCause((cause) =>
             client.notify({
               type: "event.error",
