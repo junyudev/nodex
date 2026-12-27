@@ -27,7 +27,6 @@ const DEFAULT_MAX_QUEUE_BYTES: usize = 8 * 1024 * 1024;
 const DEFAULT_MAX_STRING_LENGTH: usize = 1_200;
 const DEFAULT_RETENTION_DAYS: u64 = 14;
 const DEFAULT_FLUSH_TIMEOUT: Duration = Duration::from_secs(2);
-const LOG_DIRECTORY_MODE: u32 = 0o700;
 const LOG_FILE_MODE: u32 = 0o600;
 const LOG_PREFIX: &str = "core-";
 const LOG_SUFFIX: &str = ".log";
@@ -844,26 +843,16 @@ impl SegmentWriter {
     }
 }
 
+/// The folder may predate this rule, or another process may have made it readable by others. Core
+/// makes its own folder private instead of going without a log.
 fn prepare_log_directory(path: &Path) -> io::Result<()> {
-    match fs::symlink_metadata(path) {
-        Ok(metadata) => validate_log_directory(path, &metadata),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            nodex_platform::private_fs::create_dir_all(path)?;
-            nodex_platform::private_fs::set_mode(path, LOG_DIRECTORY_MODE)?;
-            let metadata = fs::symlink_metadata(path)?;
-            validate_log_directory(path, &metadata)
-        }
-        Err(error) => Err(error),
+    if !path.try_exists()? {
+        nodex_platform::private_fs::create_dir_all(path)?;
     }
-}
-
-fn validate_log_directory(path: &Path, _metadata: &fs::Metadata) -> io::Result<()> {
-    nodex_platform::private_fs::checked_metadata(
+    nodex_platform::private_fs::prepare_private_path(
         path,
         nodex_platform::private_fs::EntryKind::Directory,
-        Some(LOG_DIRECTORY_MODE),
     )
-    .map(|_| ())
 }
 
 fn open_segment(config: &LoggingConfig, date: &str) -> io::Result<(File, PathBuf)> {
@@ -1194,6 +1183,8 @@ mod tests {
     fn segment_writer_rotates_and_uses_private_modes() {
         let temporary = tempdir().expect("temporary directory");
         let log_dir = temporary.path().join("logs");
+        // A folder with default permissions must not cost Core its log.
+        fs::create_dir(&log_dir).expect("existing log directory");
         let config = config(log_dir.clone());
         let mut writer = SegmentWriter::open(config.clone()).expect("segment writer");
         for index in 0..20 {
