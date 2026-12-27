@@ -4,6 +4,7 @@ import * as NodeZlib from "node:zlib";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -265,6 +266,21 @@ const names = (sql: SqlClient.SqlClient) =>
     sql<{ readonly name: string }>`SELECT name FROM entries ORDER BY rowid`,
     (rows) => rows.map((row) => row.name),
   );
+
+it.effect("gives a waiting writer its turn while another keeps writing", () =>
+  withWriterThread((sql) =>
+    Effect.gen(function* () {
+      const busy = yield* Effect.forEach(
+        Array.from({ length: 200 }, (_, index) => `busy ${index}`),
+        (name) => sql.withTransaction(add(sql, name)),
+        { discard: true },
+      ).pipe(Effect.forkChild({ startImmediately: true }));
+      yield* sql.withTransaction(add(sql, "waiting"));
+      yield* Fiber.join(busy);
+      assert.isBelow((yield* names(sql)).indexOf("waiting"), 5);
+    }),
+  ),
+);
 
 it.effect("waits for the writer's thread only when a transaction needs a result", () =>
   withWriterThread((sql, trips) =>

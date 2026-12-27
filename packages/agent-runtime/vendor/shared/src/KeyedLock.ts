@@ -1,6 +1,8 @@
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
-import * as Semaphore from "effect/Semaphore";
+import type * as Semaphore from "effect/Semaphore";
+
+import * as FairSemaphore from "./FairSemaphore.ts";
 
 export interface KeyedLock<Key> {
   /** Runs `effect` once no other holder of `key` is running. Queued waiters go first-in, first-out. */
@@ -27,7 +29,7 @@ export const make = <Key>(): Effect.Effect<KeyedLock<Key>> =>
     const locks = yield* Ref.make<ReadonlyMap<Key, LockEntry>>(new Map());
 
     const acquire = (key: Key) =>
-      Effect.flatMap(Semaphore.make(1), (candidate) =>
+      Effect.flatMap(FairSemaphore.make(1), (candidate) =>
         Ref.modify(locks, (current) => {
           const existing = current.get(key);
           const semaphore = existing?.semaphore ?? candidate;

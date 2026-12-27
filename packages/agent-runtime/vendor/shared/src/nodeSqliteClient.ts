@@ -21,7 +21,7 @@ import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
-import * as Semaphore from "effect/Semaphore";
+import type * as Semaphore from "effect/Semaphore";
 import * as Context from "effect/Context";
 import * as Stream from "effect/Stream";
 import * as Reactivity from "effect/reactivity/Reactivity";
@@ -30,6 +30,7 @@ import type { Borrower, Connection } from "effect/sql/SqlConnection";
 import { SqlError, classifySqliteError } from "effect/sql/SqlError";
 import * as Statement from "effect/sql/Statement";
 
+import * as FairSemaphore from "./FairSemaphore.ts";
 import {
   type ConnectionStatement,
   type DetachedSavepoint,
@@ -970,7 +971,8 @@ const make = Effect.fn("makeWithDatabase")(function* (
     });
   });
 
-  const semaphore = yield* Semaphore.make(1);
+  // Writers take turns: one that commits back to back must not keep the others waiting.
+  const semaphore = yield* FairSemaphore.make(1);
   const fileDatabase = options.filename !== ":memory:" && options.filename !== "";
   const threaded = options.workerConnections === true && fileDatabase && options.readonly !== true;
   const writer = threaded ? yield* makeWriter(options) : undefined;
@@ -983,7 +985,7 @@ const make = Effect.fn("makeWithDatabase")(function* (
   const makeLane = (readers: number) => Effect.gen(function* () {
     const idle: Array<Reader> = [];
     for (let index = 0; index < readers; index += 1) idle.push(yield* makeReader(options));
-    return { permits: yield* Semaphore.make(readers), idle } satisfies Lane;
+    return { permits: yield* FairSemaphore.make(readers), idle } satisfies Lane;
   });
   // A permit always finds an idle reader, because each reader returns before its permit does.
   // The most recently returned reader goes first, so more start only for overlapping reads.

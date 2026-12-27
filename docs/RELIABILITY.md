@@ -595,6 +595,9 @@ to write: where the log ends, each item's position and the stored rows that repe
 compared with. All its writes then travel with the `COMMIT`. A commit normally takes those two
 trips whether it holds one event or sixty-four.
 
+Writers take turns in the order they asked, so a chat that commits one thing after another cannot
+keep the rest waiting until it is done.
+
 A failure costs only the stream it happened in, which recovers its observation. A snapshot that
 fails as it is processed rolls back alone. A write the database refuses is found out only after
 its caller moved on, so it undoes its stream's whole part of the shared commit. Events are

@@ -45,6 +45,31 @@ describe("KeyedLock", () => {
     }),
   );
 
+  it.effect("lets a waiter in before a holder that takes the key again at once", () =>
+    Effect.gen(function* () {
+      const lock = yield* KeyedLock.make<string>();
+      const events: Array<string> = [];
+      const record = (event: string) => Effect.sync(() => void events.push(event));
+      const queued = yield* Deferred.make<void>();
+
+      const busy = yield* lock.withLock("key", Deferred.await(queued)).pipe(
+        Effect.andThen(Effect.repeat(lock.withLock("key", record("busy")), { times: 2 })),
+        Effect.forkChild({ startImmediately: true }),
+      );
+      // A waiter that gives up passes its turn on.
+      const gone = yield* lock
+        .withLock("key", record("gone"))
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      const waiter = yield* lock
+        .withLock("key", record("waiter"))
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Fiber.interrupt(gone);
+      yield* Deferred.succeed(queued, undefined);
+      yield* Fiber.joinAll([busy, waiter]);
+      assert.deepStrictEqual(events, ["waiter", "busy", "busy", "busy"]);
+    }),
+  );
+
   it.effect("runs holders of different keys concurrently", () =>
     Effect.gen(function* () {
       const lock = yield* KeyedLock.make<string>();
