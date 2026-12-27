@@ -672,7 +672,9 @@ Apple signing, updater, Agent runtime, Browser runtime, or provenance changes.
 ### Promotion path
 
 The Release Module validates the immutable Nightly prerelease, protected-main
-source, successful producing run and retained artifacts. Both app and build
+source, successful producing run and retained artifacts. It finds that run by
+its artifacts, which name the source they were built from, because `main` can
+move past the candidate before the run starts. Both app and build
 versions must advance beyond the latest published Stable. An existing Stable
 tag must point to the exact source. Before feed signing, the retained Bundle
 and every public asset must match the published Nightly SHA-256 digests.

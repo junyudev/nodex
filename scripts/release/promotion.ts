@@ -125,25 +125,29 @@ interface WorkflowRun {
   readonly id: number;
   readonly path: string;
   readonly head_branch: string;
-  readonly head_sha: string;
   readonly conclusion: string | null;
   readonly event: string;
 }
 
+/**
+ * The main runs that still retain a source's assembled Bundle, newest first. Artifacts name the
+ * source they were built from; a run's own head can be a later commit on main.
+ */
+function* bundleRuns(repo: string, sha: string, workflow: string): Generator<WorkflowRun> {
+  const name = artifact("release-bundle", sha);
+  const pages = api<
+    { artifacts: { name: string; expired: boolean; workflow_run: { id: number } }[] }[]
+  >(`repos/${repo}/actions/artifacts?name=${name}&per_page=100`, "--paginate", "--slurp");
+  for (const item of pages.flatMap((page) => page.artifacts)) {
+    if (item.name !== name || item.expired) continue;
+    const run = api<WorkflowRun>(`repos/${repo}/actions/runs/${item.workflow_run.id}`);
+    if (run.path === `.github/workflows/${workflow}.yml` && run.head_branch === "main") yield run;
+  }
+}
+
 function nightlyRun(repo: string, sha: string): number {
-  const pages = api<{ workflow_runs: WorkflowRun[] }[]>(
-    `repos/${repo}/actions/workflows/nightly-release.yml/runs?branch=main&status=success&head_sha=${sha}&per_page=100`,
-    "--paginate",
-    "--slurp",
-  );
-  for (const run of pages.flatMap((page) => page.workflow_runs)) {
-    if (
-      run.head_branch !== "main" ||
-      run.head_sha !== sha ||
-      run.conclusion !== "success" ||
-      run.path !== ".github/workflows/nightly-release.yml" ||
-      !["schedule", "workflow_dispatch"].includes(run.event)
-    )
+  for (const run of bundleRuns(repo, sha, "nightly-release")) {
+    if (run.conclusion !== "success" || !["schedule", "workflow_dispatch"].includes(run.event))
       continue;
     const { artifacts } = api<{ artifacts: { name: string; expired: boolean }[] }>(
       `repos/${repo}/actions/runs/${run.id}/artifacts?per_page=100`,
@@ -161,19 +165,8 @@ function nightlyRun(repo: string, sha: string): number {
 }
 
 function stableResumeRun(repo: string, sha: string): number | null {
-  const name = artifact("release-bundle", sha);
-  const pages = api<
-    { artifacts: { name: string; expired: boolean; workflow_run: { id: number } }[] }[]
-  >(`repos/${repo}/actions/artifacts?name=${name}&per_page=100`, "--paginate", "--slurp");
-  for (const item of pages.flatMap((page) => page.artifacts)) {
-    if (item.name !== name || item.expired) continue;
-    const run = api<WorkflowRun>(`repos/${repo}/actions/runs/${item.workflow_run.id}`);
-    if (
-      run.path === ".github/workflows/release.yml" &&
-      run.head_branch === "main" &&
-      run.event === "workflow_dispatch" &&
-      String(run.id) !== process.env.GITHUB_RUN_ID
-    )
+  for (const run of bundleRuns(repo, sha, "release")) {
+    if (run.event === "workflow_dispatch" && String(run.id) !== process.env.GITHUB_RUN_ID)
       return run.id;
   }
   return null;
