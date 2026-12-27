@@ -2690,6 +2690,27 @@ export function RepeatIcon({ className }: IconProps) {
   );
 }
 
+export function FlagIcon({ className }: IconProps) {
+  return (
+    <svg
+      width="12"
+      height="12"
+      viewBox="0 0 12 12"
+      fill="none"
+      className={cn("shrink-0", className)}
+      aria-hidden="true"
+    >
+      <path
+        d="M3 11V1.6M3 2h6.4L8 4.3l1.4 2.3H3"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 export function BellIcon({ className }: IconProps) {
   return <Bell16Glyph width={14} height={14} className={cn("shrink-0", className)} />;
 }

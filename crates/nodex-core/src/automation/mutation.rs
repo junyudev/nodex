@@ -7,8 +7,7 @@ use nodex_core_contracts::automation::{
     AutomationExecutionEnvironment, AutomationExecutionKind, AutomationInitialStatus,
     AutomationInput, AutomationIntent, AutomationLease, AutomationLeaseStatus, AutomationMode,
     AutomationNotificationPolicy, AutomationReceipt, AutomationRun, AutomationRunBulkResult,
-    AutomationStatus, AutomationTrigger, AutomationTriggerInput, PageOccurrenceMutationResult,
-    ReminderLease, ReminderSnooze,
+    AutomationStatus, AutomationTrigger, AutomationTriggerInput, ReminderLease, ReminderSnooze,
 };
 use nodex_core_contracts::{
     AdapterKind, BoundModuleContext, CoreModuleEventPayload, ModuleApplyRequest,
@@ -82,7 +81,6 @@ struct MutationEffects {
     reminder_snoozes: Vec<ReminderSnooze>,
     reminder_lease_ids: Vec<String>,
     snooze_ids: Vec<i64>,
-    page_occurrence_mutation: Option<PageOccurrenceMutationResult>,
     page_ids: Vec<String>,
     document_ids: Vec<String>,
     database_ids: Vec<String>,
@@ -182,12 +180,10 @@ pub(super) fn apply(
     library_id: &str,
     context: &BoundModuleContext,
     request: ModuleApplyRequest<AutomationIntent>,
-    assets_root: &Path,
 ) -> Result<AutomationApplyOutcome, StoreError> {
     let profile_id = profile_id.to_owned();
     let library_id = library_id.to_owned();
     let context = context.clone();
-    let assets_root = assets_root.to_path_buf();
     writer.call(move |connection| {
         let result = with_immediate_transaction(connection, |transaction| {
             assert_identity(transaction, &profile_id, &library_id)?;
@@ -242,15 +238,6 @@ pub(super) fn apply(
                         &request.store_epoch,
                         intent,
                     ))
-                } else if is_page_occurrence_intent(&request.intent) {
-                    serde_json::to_vec(&(
-                        &profile_id,
-                        &library_id,
-                        &context.project_id,
-                        request.contract_version,
-                        &request.store_epoch,
-                        &request.intent,
-                    ))
                 } else {
                     serde_json::to_vec(&(
                         &context.profile_id,
@@ -286,9 +273,6 @@ pub(super) fn apply(
                 .map_err(|_| corrupt("Stored Automation receipt is invalid"))?;
                 committed.receipt.mutation.duplicate = true;
                 committed.value.problem_opened = None;
-                if let Some(result) = committed.value.page_occurrence_mutation.as_mut() {
-                    result.duplicate = true;
-                }
                 return Ok(AutomationApplyOutcome {
                     committed,
                     event: None,
@@ -500,7 +484,6 @@ pub(super) fn apply(
                             reminder_snoozes: Vec::new(),
                             reminder_lease_ids: Vec::new(),
                             snooze_ids: Vec::new(),
-                            page_occurrence_mutation: None,
                             page_ids: Vec::new(),
                             document_ids: Vec::new(),
                             database_ids: Vec::new(),
@@ -569,82 +552,12 @@ pub(super) fn apply(
                             reminder_snoozes: effects.snoozes,
                             reminder_lease_ids: effects.lease_ids,
                             snooze_ids: effects.snooze_ids,
-                            page_occurrence_mutation: None,
                             page_ids: Vec::new(),
                             document_ids: Vec::new(),
                             database_ids: Vec::new(),
                             committed_at: effects.committed_at,
                         },
                     )
-                }
-                intent @ (AutomationIntent::CompletePageOccurrence { .. }
-                | AutomationIntent::SkipPageOccurrence { .. }
-                | AutomationIntent::UpdatePageOccurrence { .. }) => {
-                    let committed_at = sqlite_now(transaction)?;
-                    let result = durable_mutation::run(
-                        transaction,
-                        OperationIdentity {
-                            module: ModuleName::Automation,
-                            module_name: MODULE_NAME,
-                            operation_id: &request.operation_id,
-                            intent_hash: &request_hash,
-                            store_epoch: &store_epoch,
-                            committed_at: &committed_at,
-                            context: &context,
-                        },
-                        |scope| {
-                            let effects = super::occurrence_mutation::apply(
-                                super::occurrence_mutation::OccurrenceMutationInput {
-                                    connection: transaction,
-                                    commit_context: scope.evidence(),
-                                    library_id: &library_id,
-                                    context: &context,
-                                    store_epoch: &store_epoch,
-                                    operation_id: &request.operation_id,
-                                    intent,
-                                    assets_root: &assets_root,
-                                    committed_at: &committed_at,
-                                },
-                            )?;
-                            if !effects.result.success {
-                                return seal_occurrence_rejection(
-                                    scope,
-                                    &request.operation_id,
-                                    effects,
-                                );
-                            }
-                            seal_mutation(
-                                scope,
-                                &library_id,
-                                &context,
-                                &request.operation_id,
-                                MutationEffects {
-                                    dispatch_id: None,
-                                    problem_opened: None,
-                                    operation_kind: effects.operation_kind,
-                                    automation_ids: Vec::new(),
-                                    definitions: Vec::new(),
-                                    claimed_leases: Vec::new(),
-                                    lease_ids: Vec::new(),
-                                    runs: Vec::new(),
-                                    deleted_run_ids: Vec::new(),
-                                    run_ids: Vec::new(),
-                                    chat_list_sessions: Vec::new(),
-                                    run_bulk: None,
-                                    reminder_leases: Vec::new(),
-                                    reminder_snoozes: Vec::new(),
-                                    reminder_lease_ids: Vec::new(),
-                                    snooze_ids: Vec::new(),
-                                    page_occurrence_mutation: Some(effects.result),
-                                    page_ids: effects.page_ids,
-                                    document_ids: effects.document_ids,
-                                    database_ids: effects.database_ids,
-                                    committed_at: effects.committed_at,
-                                },
-                            )
-                        },
-                    )?;
-                    automation_commit_result(transaction, result)
                 }
                 intent @ (AutomationIntent::BeginRun { .. }
                 | AutomationIntent::RecordHistoricalRun { .. }
@@ -698,7 +611,6 @@ pub(super) fn apply(
                             reminder_snoozes: Vec::new(),
                             reminder_lease_ids: Vec::new(),
                             snooze_ids: Vec::new(),
-                            page_occurrence_mutation: None,
                             page_ids: Vec::new(),
                             document_ids: Vec::new(),
                             database_ids: Vec::new(),
@@ -797,7 +709,6 @@ fn reschedule_definition(
             reminder_snoozes: Vec::new(),
             reminder_lease_ids: Vec::new(),
             snooze_ids: Vec::new(),
-            page_occurrence_mutation: None,
             page_ids: Vec::new(),
             document_ids: Vec::new(),
             database_ids: Vec::new(),
@@ -881,7 +792,6 @@ fn dispatch_now(
             reminder_snoozes: Vec::new(),
             reminder_lease_ids: Vec::new(),
             snooze_ids: Vec::new(),
-            page_occurrence_mutation: None,
             page_ids: Vec::new(),
             document_ids: Vec::new(),
             database_ids: Vec::new(),
@@ -1020,7 +930,6 @@ fn create_definition(
             reminder_snoozes: Vec::new(),
             reminder_lease_ids: Vec::new(),
             snooze_ids: Vec::new(),
-            page_occurrence_mutation: None,
             page_ids: Vec::new(),
             document_ids: Vec::new(),
             database_ids: Vec::new(),
@@ -1281,7 +1190,6 @@ fn update_definition(
             reminder_snoozes: Vec::new(),
             reminder_lease_ids: Vec::new(),
             snooze_ids: Vec::new(),
-            page_occurrence_mutation: None,
             page_ids: Vec::new(),
             document_ids: Vec::new(),
             database_ids: Vec::new(),
@@ -1351,7 +1259,6 @@ fn delete_definition(
             reminder_snoozes: Vec::new(),
             reminder_lease_ids: Vec::new(),
             snooze_ids: Vec::new(),
-            page_occurrence_mutation: None,
             page_ids: Vec::new(),
             document_ids: Vec::new(),
             database_ids: Vec::new(),
@@ -1574,7 +1481,6 @@ fn claim_due(
             reminder_snoozes: Vec::new(),
             reminder_lease_ids: Vec::new(),
             snooze_ids: Vec::new(),
-            page_occurrence_mutation: None,
             page_ids: Vec::new(),
             document_ids: Vec::new(),
             database_ids: Vec::new(),
@@ -1751,7 +1657,6 @@ fn settle_lease(
             reminder_snoozes: Vec::new(),
             reminder_lease_ids: Vec::new(),
             snooze_ids: Vec::new(),
-            page_occurrence_mutation: None,
             page_ids: Vec::new(),
             document_ids: Vec::new(),
             database_ids: Vec::new(),
@@ -1814,9 +1719,6 @@ fn automation_commit_result(
         } => {
             committed.receipt.mutation.duplicate = true;
             committed.value.problem_opened = None;
-            if let Some(result) = committed.value.page_occurrence_mutation.as_mut() {
-                result.duplicate = true;
-            }
             Ok(AutomationApplyOutcome {
                 committed,
                 event: None,
@@ -1958,9 +1860,6 @@ fn seal_mutation(
         },
         commit,
     )?;
-    if let Some(result) = effects.page_occurrence_mutation.as_mut() {
-        result.commit_seq = Some(commit.commit_seq());
-    }
     let committed = crate::ModuleWriterResult {
         value: AutomationCommitValue {
             dispatch_id: effects.dispatch_id,
@@ -1973,7 +1872,6 @@ fn seal_mutation(
             run_bulk: effects.run_bulk,
             reminder_leases: effects.reminder_leases,
             reminder_snoozes: effects.reminder_snoozes,
-            page_occurrence_mutation: effects.page_occurrence_mutation,
         },
         receipt: AutomationReceipt {
             mutation: ModuleMutationReceipt {
@@ -2029,7 +1927,6 @@ fn seal_unchanged_mutation(
             run_bulk: None,
             reminder_leases: Vec::new(),
             reminder_snoozes: Vec::new(),
-            page_occurrence_mutation: None,
         },
         receipt: AutomationReceipt {
             mutation: ModuleMutationReceipt {
@@ -2057,72 +1954,6 @@ fn seal_unchanged_mutation(
             committed_at: &effects.committed_at,
         },
     ))
-}
-
-#[allow(clippy::too_many_arguments)]
-fn seal_occurrence_rejection(
-    scope: &DurableMutationScope<'_>,
-    operation_id: &str,
-    effects: super::occurrence_mutation::OccurrenceMutationEffects,
-) -> Result<
-    SealedOutcome<crate::ModuleWriterResult<AutomationCommitValue, AutomationReceipt>>,
-    StoreError,
-> {
-    let connection = scope.connection();
-    let commit_head =
-        connection.query_row("SELECT COALESCE(MAX(seq), 0) FROM change_log", [], |row| {
-            row.get::<_, i64>(0)
-        })?;
-    let commit_seq = crate::infrastructure::local_commit::head(connection)?;
-    let committed = crate::ModuleWriterResult {
-        value: AutomationCommitValue {
-            dispatch_id: None,
-            problem_opened: None,
-            affected_automation_ids: Vec::new(),
-            automations: Vec::new(),
-            claimed_leases: Vec::new(),
-            runs: Vec::new(),
-            deleted_run_ids: Vec::new(),
-            run_bulk: None,
-            reminder_leases: Vec::new(),
-            reminder_snoozes: Vec::new(),
-            page_occurrence_mutation: Some(effects.result),
-        },
-        receipt: AutomationReceipt {
-            mutation: ModuleMutationReceipt {
-                operation_id: operation_id.to_owned(),
-                duplicate: false,
-            },
-            affected_automation_ids: Vec::new(),
-            affected_lease_ids: Vec::new(),
-            affected_run_ids: Vec::new(),
-            affected_reminder_lease_ids: Vec::new(),
-            affected_snooze_ids: Vec::new(),
-            affected_page_ids: effects.page_ids,
-            affected_document_ids: Vec::new(),
-            affected_database_ids: Vec::new(),
-        },
-        commit_seq,
-        event_sequence: commit_head,
-        store_epoch: StoreEpoch(scope.store_epoch().to_owned()),
-    };
-    Ok(scope.no_op(
-        committed,
-        ReceiptMetadata {
-            operation_kind: effects.operation_kind,
-            event_sequence: None,
-            committed_at: &effects.committed_at,
-        },
-    ))
-}
-
-fn is_page_occurrence_intent(intent: &AutomationIntent) -> bool {
-    matches!(
-        intent,
-        AutomationIntent::CompletePageOccurrence { .. }
-            | AutomationIntent::SkipPageOccurrence { .. }
-            | AutomationIntent::UpdatePageOccurrence { .. }
-    )
 }
 
 fn normalize_definition(
@@ -2837,14 +2668,6 @@ fn internal(message: &str) -> StoreError {
     StoreError::new(StoreErrorCode::Internal, message, false)
 }
 
-fn sqlite_now(connection: &Connection) -> Result<String, StoreError> {
-    connection
-        .query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now')", [], |row| {
-            row.get(0)
-        })
-        .map_err(StoreError::from)
-}
-
 pub(super) fn mode_literal(mode: AutomationMode) -> &'static str {
     match mode {
         AutomationMode::Run => "run",
@@ -2861,26 +2684,21 @@ mod tests {
         Automation, AutomationDueWorkLane, AutomationExecutionEnvironment, AutomationExecutionKind,
         AutomationInput, AutomationIntent, AutomationLeaseStatus, AutomationRead,
         AutomationReadValue, AutomationRunState, AutomationStatus, AutomationTrigger,
-        AutomationTriggerInput, PageOccurrenceSchedulePatch, PageOccurrenceUpdateScope,
-        ReminderLeaseStatus,
+        AutomationTriggerInput,
     };
     use nodex_core_contracts::automation::{AutomationMode, AutomationNotificationPolicy};
-    use nodex_core_contracts::database::{
-        DATABASE_CONTRACT_VERSION, DatabaseIntent, DatabaseTransferTarget,
-    };
     use nodex_core_contracts::library::{
         LIBRARY_CONTRACT_VERSION, LibraryIntent, LibraryWriteParent,
     };
+    use nodex_core_contracts::schedule::{PageScheduleChange, PageScheduleEdit, ScheduleSlot};
     use nodex_core_contracts::{
         AUTOMATION_CONTRACT_VERSION, AdapterKind, BoundModuleContext, LibraryId,
-        ModuleApplyRequest, ModuleReadRequest, ProfileId, ProjectId, StoreEpoch,
+        ModuleApplyRequest, ModuleReadRequest, ProfileId, StoreEpoch,
     };
     use nodex_platform::test_support::{TempDir, tempdir};
-    use rusqlite::params;
-    use serde_json::{Value, json};
+    use serde_json::json;
 
     use crate::automation::AutomationModule;
-    use crate::database::DatabaseModule;
     use crate::infrastructure::sqlite::StoreErrorCode;
     use crate::infrastructure::store::SqliteStoreKernel;
     use crate::library::LibraryModule;
@@ -3117,43 +2935,100 @@ mod tests {
             .expect("Automation is due")
     }
 
-    fn reminder_work_token(harness: &Harness) -> String {
+    fn reminder_work_token(harness: &Harness) -> Option<String> {
+        let context = harness.context.clone();
         harness
             .kernel
             .readers()
-            .read_default(|connection| {
-                super::super::reminder::plan_due_work(connection, "library-1")
+            .read_default(move |connection| {
+                super::super::reminder::plan_due_work(connection, "library-1", &context)
             })
             .expect("plan Reminder due work")
             .work_token
-            .expect("Reminder is due")
     }
 
-    fn project_context(harness: &Harness) -> BoundModuleContext {
-        BoundModuleContext {
-            editor_history_owner: None,
-            principal: None,
-            agent_attribution: None,
-            project_id: Some(ProjectId("project:default".to_owned())),
-            ..harness.context.clone()
-        }
-    }
-
-    fn apply_with_context(
+    fn write(
         harness: &Harness,
-        context: &BoundModuleContext,
+        work: impl FnOnce(&rusqlite::Connection) -> rusqlite::Result<usize> + Send + 'static,
+    ) {
+        harness
+            .kernel
+            .writer()
+            .call(move |connection| Ok(work(connection)?))
+            .expect("prepare store state");
+    }
+
+    fn library(
+        harness: &Harness,
         operation_id: &str,
-        intent: AutomationIntent,
-    ) -> Result<crate::automation::AutomationApplyOutcome, nodex_core_contracts::CoreError> {
-        harness.module.apply(
-            context,
-            ModuleApplyRequest {
-                contract_version: AUTOMATION_CONTRACT_VERSION,
-                operation_id: operation_id.to_owned(),
-                store_epoch: harness.store_epoch.clone(),
-                intent,
+        intent: LibraryIntent,
+    ) -> nodex_core_contracts::library::LibraryCommitValue {
+        LibraryModule::new("profile-1", "library-1", &harness.kernel)
+            .apply(
+                &harness.context,
+                ModuleApplyRequest {
+                    contract_version: LIBRARY_CONTRACT_VERSION,
+                    operation_id: operation_id.to_owned(),
+                    store_epoch: harness.store_epoch.clone(),
+                    intent,
+                },
+            )
+            .expect("change the Library")
+            .committed
+            .value
+    }
+
+    fn change_schedule(
+        harness: &Harness,
+        operation_id: &str,
+        page_id: &str,
+        changes: Vec<PageScheduleChange>,
+    ) -> Vec<String> {
+        library(
+            harness,
+            operation_id,
+            LibraryIntent::ChangePageSchedules {
+                provenance: None,
+                zone: Some("UTC".to_owned()),
+                edits: changes
+                    .into_iter()
+                    .map(|change| PageScheduleEdit {
+                        page_id: page_id.to_owned(),
+                        change,
+                    })
+                    .collect(),
             },
         )
+        .page_schedules
+        .remove(0)
+        .keys
+    }
+
+    fn seed_schedule(
+        harness: &Harness,
+        operation_id: &str,
+        page_id: &str,
+        start: chrono::DateTime<Utc>,
+    ) -> String {
+        change_schedule(
+            harness,
+            operation_id,
+            page_id,
+            vec![
+                PageScheduleChange::Set {
+                    slot: ScheduleSlot {
+                        start: start.format("%Y-%m-%dT%H:%M").to_string(),
+                        length: 60,
+                    },
+                    repeat: None,
+                },
+                PageScheduleChange::SetZone {
+                    zone: Some("UTC".to_owned()),
+                },
+                PageScheduleChange::SetReminders { reminders: vec![0] },
+            ],
+        )
+        .remove(0)
     }
 
     fn seed_scheduled_page(
@@ -3161,143 +3036,18 @@ mod tests {
         page_id: &str,
         title: &str,
         start: chrono::DateTime<Utc>,
-        end: chrono::DateTime<Utc>,
-        recurrence: serde_json::Value,
-        reminders: serde_json::Value,
-    ) {
-        let context = project_context(harness);
-        LibraryModule::new("profile-1", "library-1", &harness.kernel)
-            .apply(
-                &context,
-                ModuleApplyRequest {
-                    contract_version: LIBRARY_CONTRACT_VERSION,
-                    operation_id: format!("create:{page_id}"),
-                    store_epoch: harness.store_epoch.clone(),
-                    intent: LibraryIntent::CreatePage {
-                        page_id: page_id.to_owned(),
-                        document_id: format!("document:{page_id}"),
-                        title: title.to_owned(),
-                        parent: LibraryWriteParent::Library { before: None },
-                    },
-                },
-            )
-            .expect("create scheduled Page");
-        let data_source_id = harness
-            .kernel
-            .readers()
-            .read_default(|connection| {
-                connection
-                    .query_row(
-                        "SELECT source.id FROM data_sources source \
-                         JOIN project_database_bindings binding \
-                           ON binding.database_block_id = source.home_database_block_id \
-                         WHERE binding.project_id = 'project:default' \
-                           AND binding.lifecycle = 'active' LIMIT 1",
-                        [],
-                        |row| row.get::<_, String>(0),
-                    )
-                    .map_err(Into::into)
-            })
-            .expect("default Data Source");
-        DatabaseModule::new("profile-1", "library-1", &harness.kernel)
-            .apply(
-                &context,
-                ModuleApplyRequest {
-                    contract_version: DATABASE_CONTRACT_VERSION,
-                    operation_id: format!("transfer:{page_id}"),
-                    store_epoch: harness.store_epoch.clone(),
-                    intent: vec![DatabaseIntent::TransferPage {
-                        page_id: page_id.to_owned(),
-                        expected_parent_revision: 1,
-                        expected_active_membership_revision: 0,
-                        target: DatabaseTransferTarget::DataSource {
-                            data_source_id: data_source_id.clone(),
-                        },
-                    }],
-                },
-            )
-            .expect("transfer Page to default Data Source");
-        let page_id = page_id.to_owned();
-        let start = start.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-        let end = end.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-        harness
-            .kernel
-            .writer()
-            .call(move |connection| {
-                let membership_id = connection.query_row(
-                    "SELECT id FROM data_source_page_memberships \
-                     WHERE page_block_id = ?1 AND removed_at IS NULL",
-                    [&page_id],
-                    |row| row.get::<_, String>(0),
-                )?;
-                for (property_id, value) in [
-                    ("scheduled_start", json!(start)),
-                    ("scheduled_end", json!(end)),
-                ] {
-                    connection.execute(
-                        "UPDATE data_source_property_values SET value_json = ?1, \
-                           revision = revision + 1, updated_at = '2026-07-18T00:00:00.000Z' \
-                         WHERE membership_id = ?2 AND data_source_id = ?3 AND property_id = ?4",
-                        params![value.to_string(), membership_id, data_source_id, property_id],
-                    )?;
-                }
-                let intrinsic = [
-                    ("run.target", "string", json!("localProject")),
-                    ("run.localPath", "string", serde_json::Value::Null),
-                    ("run.baseBranch", "string", serde_json::Value::Null),
-                    ("run.worktreePath", "string", serde_json::Value::Null),
-                    ("run.environmentPath", "string", serde_json::Value::Null),
-                    ("schedule.isAllDay", "boolean", json!(false)),
-                    ("schedule.timezone", "string", json!("UTC")),
-                    ("recurrence.config", "json", recurrence.clone()),
-                    ("reminders.config", "json", reminders.clone()),
-                ];
-                for (key, value_type, value) in intrinsic {
-                    connection.execute(
-                        "INSERT INTO block_properties( \
-                           block_id, library_id, property_key, value_type, value_json, revision, updated_at \
-                         ) VALUES (?1, 'library-1', ?2, ?3, ?4, 1, \
-                           '2026-07-18T00:00:00.000Z') \
-                         ON CONFLICT(block_id, property_key) DO UPDATE SET \
-                           value_type = excluded.value_type, \
-                           value_json = excluded.value_json, \
-                           revision = block_properties.revision + 1, \
-                           updated_at = excluded.updated_at",
-                        params![page_id, key, value_type, value.to_string()],
-                    )?;
-                }
-                let metadata_revision = connection.query_row(
-                    "UPDATE blocks SET metadata_revision = metadata_revision + 1, \
-                       updated_at = '2026-07-18T00:00:00.000Z' \
-                     WHERE id = ?1 RETURNING metadata_revision",
-                    [&page_id],
-                    |row| row.get::<_, i64>(0),
-                )?;
-                connection.execute(
-                    "UPDATE page_read_model SET metadata_revision = ?1, \
-                       updated_at = '2026-07-18T00:00:00.000Z' \
-                     WHERE page_block_id = ?2 AND library_id = 'library-1'",
-                    params![metadata_revision, page_id],
-                )?;
-                connection.execute(
-                    "INSERT INTO scheduled_page_index( \
-                       page_block_id, library_id, lifecycle, scheduled_start, scheduled_end, \
-                       is_all_day, recurrence_json, reminders_json, schedule_timezone, \
-                       source_metadata_revision, updated_at \
-                     ) VALUES (?1, 'library-1', 'active', ?2, ?3, 0, ?4, ?5, 'UTC', ?6, \
-                       '2026-07-18T00:00:00.000Z')",
-                    params![
-                        page_id,
-                        start,
-                        end,
-                        recurrence.to_string(),
-                        reminders.to_string(),
-                        metadata_revision,
-                    ],
-                )?;
-                Ok(())
-            })
-            .expect("seed scheduled Page properties");
+    ) -> String {
+        library(
+            harness,
+            &format!("create:{page_id}"),
+            LibraryIntent::CreatePage {
+                page_id: page_id.to_owned(),
+                document_id: format!("document:{page_id}"),
+                title: title.to_owned(),
+                parent: LibraryWriteParent::Library { before: None },
+            },
+        );
+        seed_schedule(harness, &format!("schedule:{page_id}"), page_id, start)
     }
 
     fn create(harness: &Harness) {
@@ -5815,831 +5565,40 @@ mod tests {
     }
 
     #[test]
-    fn scheduled_page_occurrences_are_authorized_current_head_snapshots() {
+    fn reminders_are_leased_retried_and_delivered_once_per_time() {
         let harness = harness();
-        seed_scheduled_page(
-            &harness,
-            "page:calendar",
-            "Calendar authority",
-            "2026-07-17T09:00:00Z".parse().expect("start"),
-            "2026-07-17T10:00:00Z".parse().expect("end"),
-            json!({ "frequency": "daily", "interval": 1 }),
-            json!([{ "offsetMinutes": 30 }]),
-        );
-        let context = project_context(&harness);
-        let snapshot = harness
-            .module
-            .read(
-                &context,
-                ModuleReadRequest {
-                    contract_version: AUTOMATION_CONTRACT_VERSION,
-                    read: AutomationRead::Occurrences {
-                        window_start_ms: "2026-07-18T00:00:00Z"
-                            .parse::<chrono::DateTime<Utc>>()
-                            .expect("window start")
-                            .timestamp_millis(),
-                        window_end_ms: "2026-07-20T00:00:00Z"
-                            .parse::<chrono::DateTime<Utc>>()
-                            .expect("window end")
-                            .timestamp_millis(),
-                        search_query: Some("nodex-1".to_owned()),
-                        window: Default::default(),
-                    },
-                },
-            )
-            .expect("read occurrences");
-        let AutomationReadValue::Occurrences { window } = snapshot.value else {
-            panic!("occurrence snapshot");
+        let started = Utc::now() - Duration::minutes(5);
+        let key = seed_scheduled_page(&harness, "page:reminder", "Durable reminder", started);
+        let claim = |operation: &str| AutomationIntent::ClaimDueReminders {
+            work_token: reminder_work_token(&harness).unwrap_or_else(|| operation.to_owned()),
+            limit: 10,
+            lease_duration_ms: 60_000,
         };
-        let items = window.items;
-        assert_eq!(items.len(), 2);
-        assert_eq!(items[0].title, "Calendar authority");
-        assert_eq!(items[0].page_key.as_deref(), Some("NODEX-1"));
-        assert_eq!(items[0].status.as_deref(), Some("triage"));
-        assert_eq!(items[0].status_name.as_deref(), Some("Triage"));
-        assert_eq!(items[0].reminders[0].offset_minutes, 30);
-        assert!(items[0].is_recurring);
-        assert!(!items[0].this_and_future_equivalent_to_all);
 
-        harness
-            .kernel
-            .writer()
-            .call(|connection| {
-                connection.execute(
-                    "UPDATE documents SET head_seq = head_seq + 1 \
-                     WHERE id = 'document:page:calendar'",
-                    [],
-                )?;
-                Ok(())
-            })
-            .expect("make materialization stale");
-        let stale = harness
-            .module
-            .read(
-                &context,
-                ModuleReadRequest {
-                    contract_version: AUTOMATION_CONTRACT_VERSION,
-                    read: AutomationRead::Occurrences {
-                        window_start_ms: "2026-07-18T00:00:00Z"
-                            .parse::<chrono::DateTime<Utc>>()
-                            .expect("window start")
-                            .timestamp_millis(),
-                        window_end_ms: "2026-07-20T00:00:00Z"
-                            .parse::<chrono::DateTime<Utc>>()
-                            .expect("window end")
-                            .timestamp_millis(),
-                        search_query: None,
-                        window: nodex_core_contracts::collection::CollectionWindowRequest {
-                            after: None,
-                            first: Some(10),
-                        },
-                    },
-                },
-            )
-            .expect_err("stale materialization is rejected");
-        assert_eq!(
-            stale.code,
-            nodex_core_contracts::CoreErrorCode::StoreCorrupt
-        );
-    }
-
-    #[test]
-    fn collection_occurrences_have_no_status_and_cannot_be_marked_done() {
-        const PAGE: &str = "page:scheduled-collection";
-        let harness = harness();
-        let start = "2026-07-17T09:00:00Z"
-            .parse::<chrono::DateTime<Utc>>()
-            .unwrap();
-        let end = "2026-07-17T10:00:00Z"
-            .parse::<chrono::DateTime<Utc>>()
-            .unwrap();
-        seed_scheduled_page(
-            &harness,
-            PAGE,
-            "Collection schedule",
-            start,
-            end,
-            Value::Null,
-            json!([]),
-        );
-        let context = project_context(&harness);
-        let (source_id, source_revision, property_revision) = harness
-            .kernel
-            .readers()
-            .read_default(|connection| {
-                Ok(connection.query_row(
-                    "SELECT source.id, source.schema_revision, property.schema_revision
-                     FROM pages page JOIN data_sources source ON source.id = page.parent_id
-                     JOIN data_source_properties property ON property.data_source_id = source.id
-                     WHERE page.block_id = ?1 AND property.id = 'status'",
-                    [PAGE],
-                    |row| {
-                        Ok((
-                            row.get::<_, String>(0)?,
-                            row.get::<_, i64>(1)?,
-                            row.get::<_, i64>(2)?,
-                        ))
-                    },
-                )?)
-            })
-            .unwrap();
-        crate::database::DatabaseModule::new("profile-1", "library-1", &harness.kernel)
-            .apply(
-                &context,
-                ModuleApplyRequest {
-                    contract_version: nodex_core_contracts::DATABASE_CONTRACT_VERSION,
-                    operation_id: "occurrence:remove-status".into(),
-                    store_epoch: harness.store_epoch.clone(),
-                    intent: vec![
-                        nodex_core_contracts::database::DatabaseIntent::DeleteProperty {
-                            data_source_id: source_id,
-                            property_id: "status".into(),
-                            expected_data_source_revision: source_revision,
-                            expected_property_revision: property_revision,
-                        },
-                    ],
-                },
-            )
-            .unwrap();
-        let snapshot = harness
-            .module
-            .read(
-                &context,
-                ModuleReadRequest {
-                    contract_version: AUTOMATION_CONTRACT_VERSION,
-                    read: AutomationRead::Occurrences {
-                        window_start_ms: start.timestamp_millis() - 1,
-                        window_end_ms: end.timestamp_millis() + 1,
-                        search_query: None,
-                        window: Default::default(),
-                    },
-                },
-            )
-            .unwrap();
-        let AutomationReadValue::Occurrences { window } = snapshot.value else {
-            panic!("Scheduled occurrences");
-        };
-        assert_eq!(window.items.len(), 1);
-        assert_eq!(window.items[0].status, None);
-        assert_eq!(window.items[0].status_name, None);
-
-        let completed = apply_with_context(
-            &harness,
-            &context,
-            "occurrence:complete-collection",
-            AutomationIntent::CompletePageOccurrence {
-                page_id: PAGE.into(),
-                occurrence_start_ms: start.timestamp_millis(),
-                created_page_id: "018f1000-0000-7000-8000-000000000110".into(),
-            },
-        )
-        .unwrap();
-        let result = completed.committed.value.page_occurrence_mutation.unwrap();
-        assert!(!result.success);
-        assert!(result.created_page_id.is_none());
-    }
-
-    #[test]
-    fn occurrence_order_preparation_survives_rollback_and_reaches_the_caller() {
-        let harness = harness();
-        let start = "2026-07-17T09:00:00Z"
-            .parse::<chrono::DateTime<Utc>>()
-            .unwrap();
-        let end = "2026-07-17T10:00:00Z"
-            .parse::<chrono::DateTime<Utc>>()
-            .unwrap();
-        seed_scheduled_page(
-            &harness,
-            "page:order-preparation",
-            "Order preparation",
-            start,
-            end,
-            json!({ "frequency": "daily", "interval": 1 }),
-            json!([]),
-        );
-        // Physical pressure fixture: no rank remains after the canonical source row.
-        harness.kernel.writer().call(|connection| {
-            connection.execute_batch(
-                "WITH RECURSIVE pressure(n) AS (VALUES(1) UNION ALL SELECT n + 1 FROM pressure WHERE n < 256) \
-                 INSERT INTO blocks(id, library_id, type, lifecycle, created_at, updated_at) \
-                 SELECT printf('a:retained:%03d', n), 'library-1', 'page', 'archived', 'created', 'updated' FROM pressure; \
-                 INSERT INTO database_view_order_rows(view_id, generation, page_block_id, rank_key, default_epoch, revision, is_active, is_task_root, created_at, updated_at) \
-                 SELECT position.view_id, position.generation, block.id, 'ffffffffffffffffffffffffffffffff', NULL, 1, 0, 1, 'created', 'updated' \
-                 FROM database_view_order_rows position CROSS JOIN blocks block \
-                 WHERE position.page_block_id = 'page:order-preparation' AND block.id LIKE 'a:retained:%';"
-            )?;
-            connection.execute("UPDATE database_view_order_rows SET rank_key = 'ffffffffffffffffffffffffffffffff' WHERE page_block_id = 'page:order-preparation'", [])?;
-            Ok(())
-        }).unwrap();
-        let created_page_id = "018f1000-0000-7000-8000-000000000199";
-        let error = apply_with_context(
-            &harness,
-            &project_context(&harness),
-            "occurrence:order-preparation",
-            AutomationIntent::CompletePageOccurrence {
-                page_id: "page:order-preparation".into(),
-                occurrence_start_ms: start.timestamp_millis(),
-                created_page_id: created_page_id.into(),
-            },
-        )
-        .expect_err("rank preparation required");
-        assert_eq!(
-            error.code,
-            nodex_core_contracts::CoreErrorCode::MaintenanceInProgress
-        );
-        let nodex_core_contracts::CoreErrorRecovery::DatabaseViewOrderPreparation { view_id } =
-            error.recovery
-        else {
-            panic!("Automation must preserve the exact preparation coordinate");
-        };
-        harness.kernel.readers().read_default(move |connection| {
-            let phase: String = connection.query_row("SELECT phase FROM database_view_order_state WHERE view_id = ?1", [view_id], |row| row.get(0))?;
-            assert_eq!(phase, "rebalance", "preparation survives semantic rollback");
-            let created: i64 = connection.query_row("SELECT count(*) FROM pages WHERE block_id = ?1", [created_page_id], |row| row.get(0))?;
-            assert_eq!(created, 0, "failed occurrence did not leave a copied Page");
-            let receipt: i64 = connection.query_row("SELECT count(*) FROM core_module_receipts WHERE operation_id = 'occurrence:order-preparation'", [], |row| row.get(0))?;
-            assert_eq!(receipt, 0, "failed occurrence has no success receipt");
-            Ok(())
-        }).unwrap();
-    }
-
-    #[test]
-    fn occurrence_mutations_clone_advance_reject_and_replay_atomically() {
-        for projectless in [false, true] {
-            assert_occurrence_mutations(projectless);
-        }
-    }
-
-    fn assert_occurrence_mutations(projectless: bool) {
-        let harness = harness();
-        let start = "2026-07-17T09:00:00Z"
-            .parse::<chrono::DateTime<Utc>>()
-            .expect("start");
-        let end = "2026-07-17T10:00:00Z"
-            .parse::<chrono::DateTime<Utc>>()
-            .expect("end");
-        seed_scheduled_page(
-            &harness,
-            "page:occurrence-mutation",
-            "Occurrence authority",
-            start,
-            end,
-            json!({ "frequency": "daily", "interval": 1 }),
-            json!([{ "offsetMinutes": 30 }]),
-        );
-        let mut context = project_context(&harness);
-        if projectless {
-            context.project_id = None;
-        }
-        let created_page_id = "018f1000-0000-7000-8000-000000000101";
-        let completed = apply_with_context(
-            &harness,
-            &context,
-            "occurrence:complete",
-            AutomationIntent::CompletePageOccurrence {
-                page_id: "page:occurrence-mutation".to_owned(),
-                occurrence_start_ms: start.timestamp_millis(),
-                created_page_id: created_page_id.to_owned(),
-            },
-        )
-        .expect("complete occurrence");
-        let result = completed
-            .committed
-            .value
-            .page_occurrence_mutation
-            .as_ref()
-            .expect("occurrence result");
-        assert!(result.success);
-        assert_eq!(result.created_page_id.as_deref(), Some(created_page_id));
-        assert_eq!(result.commit_seq, Some(completed.committed.commit_seq));
-        assert_eq!(
-            completed.committed.receipt.affected_page_ids,
-            vec![
-                created_page_id.to_owned(),
-                "page:occurrence-mutation".to_owned()
-            ]
-        );
-        let manifest = harness
-            .kernel
-            .readers()
-            .read_default(|connection| {
-                crate::infrastructure::local_commit::read_manifest(
-                    connection,
-                    completed.committed.commit_seq,
-                )
-            })
-            .expect("Page occurrence CommitManifest");
-        assert!(manifest.projection_effects.iter().any(|effect| {
-            matches!(
-                &effect.scope.scope,
-                nodex_core_contracts::LocalProjectionScope::Page {
-                    project_id,
-                    page_id,
-                } if project_id == "project:default" && page_id == "page:occurrence-mutation"
-            )
-        }));
-        assert!(manifest.projection_effects.iter().any(|effect| {
-            matches!(
-                &effect.scope.scope,
-                nodex_core_contracts::LocalProjectionScope::DatabaseView {
-                    project_id,
-                    ..
-                } if project_id == "project:default"
-            )
-        }));
-        assert!(!manifest.projection_effects.iter().any(|effect| {
-            matches!(
-                &effect.scope.scope,
-                nodex_core_contracts::LocalProjectionScope::Project { .. }
-            )
-        }));
-        let authority = harness
-            .kernel
-            .readers()
-            .read_default({
-                let created_page_id = created_page_id.to_owned();
-                move |connection| {
-                    connection
-                        .query_row(
-                            "SELECT source.scheduled_start, source.scheduled_end, clone.lifecycle, \
-                               clone_schedule.scheduled_start, clone_schedule.scheduled_end, \
-                               clone_schedule.recurrence_json, clone_schedule.reminders_json, \
-                               document.readiness, document.authority, materialization.title \
-                             FROM scheduled_page_index source \
-                             JOIN blocks clone ON clone.id = ?1 \
-                             JOIN scheduled_page_index clone_schedule ON clone_schedule.page_block_id = clone.id \
-                             JOIN block_documents ownership ON ownership.block_id = clone.id \
-                             JOIN documents document ON document.id = ownership.document_id \
-                             JOIN document_materializations materialization ON materialization.document_id = document.id \
-                             WHERE source.page_block_id = 'page:occurrence-mutation'",
-                            [created_page_id],
-                            |row| {
-                                Ok((
-                                    row.get::<_, String>(0)?,
-                                    row.get::<_, String>(1)?,
-                                    row.get::<_, String>(2)?,
-                                    row.get::<_, String>(3)?,
-                                    row.get::<_, String>(4)?,
-                                    row.get::<_, String>(5)?,
-                                    row.get::<_, String>(6)?,
-                                    row.get::<_, String>(7)?,
-                                    row.get::<_, String>(8)?,
-                                    row.get::<_, String>(9)?,
-                                ))
-                            },
-                        )
-                        .map_err(Into::into)
-                }
-            })
-            .expect("read occurrence authority");
-        assert_eq!(authority.0, "2026-07-18T09:00:00.000Z");
-        assert_eq!(authority.1, "2026-07-18T10:00:00.000Z");
-        assert_eq!(authority.2, "archived");
-        assert_eq!(authority.3, "2026-07-17T09:00:00.000Z");
-        assert_eq!(authority.4, "2026-07-17T10:00:00.000Z");
-        assert_eq!(authority.5, "null");
-        assert_eq!(authority.6, "[]");
-        assert_eq!(authority.7, "ready");
-        assert_eq!(authority.8, "ydoc_primary");
-        assert_eq!(authority.9, "Occurrence authority");
-
-        let replay = apply_with_context(
-            &harness,
-            &BoundModuleContext {
-                editor_history_owner: None,
-                agent_attribution: None,
-                connection_id: "another-connection".to_owned(),
-                adapter: AdapterKind::NativeCli,
-                ..context.clone()
-            },
-            "occurrence:complete",
-            AutomationIntent::CompletePageOccurrence {
-                page_id: "page:occurrence-mutation".to_owned(),
-                occurrence_start_ms: start.timestamp_millis(),
-                created_page_id: created_page_id.to_owned(),
-            },
-        )
-        .expect("cross-Adapter exact replay");
-        assert!(replay.committed.receipt.mutation.duplicate);
-        assert!(
-            replay
-                .committed
-                .value
-                .page_occurrence_mutation
-                .expect("replay outcome")
-                .duplicate
-        );
-
-        let rejected = apply_with_context(
-            &harness,
-            &context,
-            "occurrence:rejected",
-            AutomationIntent::UpdatePageOccurrence {
-                page_id: "page:occurrence-mutation".to_owned(),
-                occurrence_start_ms: start.timestamp_millis(),
-                scope: PageOccurrenceUpdateScope::All,
-                created_page_id: Some("018f1000-0000-7000-8000-000000000102".to_owned()),
-                updates: PageOccurrenceSchedulePatch {
-                    is_all_day: Some(false),
-                    ..PageOccurrenceSchedulePatch::default()
-                },
-            },
-        )
-        .expect("durable rejection");
-        assert!(rejected.event.is_none());
-        assert!(
-            !rejected
-                .committed
-                .value
-                .page_occurrence_mutation
-                .as_ref()
-                .expect("rejection outcome")
-                .success
-        );
-        let rejection_replay = apply_with_context(
-            &harness,
-            &context,
-            "occurrence:rejected",
-            AutomationIntent::UpdatePageOccurrence {
-                page_id: "page:occurrence-mutation".to_owned(),
-                occurrence_start_ms: start.timestamp_millis(),
-                scope: PageOccurrenceUpdateScope::All,
-                created_page_id: Some("018f1000-0000-7000-8000-000000000102".to_owned()),
-                updates: PageOccurrenceSchedulePatch {
-                    is_all_day: Some(false),
-                    ..PageOccurrenceSchedulePatch::default()
-                },
-            },
-        )
-        .expect("replay rejection");
-        assert!(
-            rejection_replay
-                .committed
-                .value
-                .page_occurrence_mutation
-                .expect("replayed rejection")
-                .duplicate
-        );
-    }
-
-    #[test]
-    fn occurrence_mutation_rolls_back_when_receipt_commit_fails() {
-        let harness = harness();
-        let start = "2026-07-17T09:00:00Z"
-            .parse::<chrono::DateTime<Utc>>()
-            .expect("start");
-        let end = start + Duration::hours(1);
-        seed_scheduled_page(
-            &harness,
-            "page:occurrence-rollback",
-            "Rollback authority",
-            start,
-            end,
-            json!({ "frequency": "daily", "interval": 1 }),
-            json!([{ "offsetMinutes": 30 }]),
-        );
-        harness
-            .kernel
-            .writer()
-            .call(|connection| {
-                connection.execute_batch(
-                    "CREATE TEMP TRIGGER fail_occurrence_receipt \
-                     BEFORE INSERT ON core_module_receipts \
-                     WHEN NEW.operation_id = 'occurrence:rollback' BEGIN \
-                       SELECT RAISE(ABORT, 'injected occurrence receipt failure'); \
-                     END;",
-                )?;
-                Ok(())
-            })
-            .expect("install receipt fault");
-        let created_page_id = "018f1000-0000-7000-8000-000000000199";
-
-        let error = apply_with_context(
-            &harness,
-            &project_context(&harness),
-            "occurrence:rollback",
-            AutomationIntent::CompletePageOccurrence {
-                page_id: "page:occurrence-rollback".to_owned(),
-                occurrence_start_ms: start.timestamp_millis(),
-                created_page_id: created_page_id.to_owned(),
-            },
-        )
-        .expect_err("receipt failure must roll back the occurrence aggregate");
-        assert_eq!(
-            error.code,
-            nodex_core_contracts::CoreErrorCode::CoreUnavailable
-        );
-
-        let evidence = harness
-            .kernel
-            .readers()
-            .read_default({
-                let created_page_id = created_page_id.to_owned();
-                move |connection| {
-                    connection
-                        .query_row(
-                            "SELECT schedule.scheduled_start, schedule.scheduled_end, \
-                               (SELECT count(*) FROM blocks WHERE id = ?1), \
-                               (SELECT count(*) FROM scheduled_page_index WHERE page_block_id = ?1), \
-                               (SELECT count(*) FROM core_module_receipts \
-                                 WHERE operation_id = 'occurrence:rollback'), \
-                               (SELECT count(*) FROM change_log \
-                                 WHERE operation_id = 'occurrence:rollback') \
-                             FROM scheduled_page_index schedule \
-                             WHERE schedule.page_block_id = 'page:occurrence-rollback'",
-                            [created_page_id],
-                            |row| {
-                                Ok((
-                                    row.get::<_, String>(0)?,
-                                    row.get::<_, String>(1)?,
-                                    row.get::<_, i64>(2)?,
-                                    row.get::<_, i64>(3)?,
-                                    row.get::<_, i64>(4)?,
-                                    row.get::<_, i64>(5)?,
-                                ))
-                            },
-                        )
-                        .map_err(Into::into)
-                }
-            })
-            .expect("read occurrence rollback evidence");
-        assert_eq!(evidence.0, "2026-07-17T09:00:00.000Z");
-        assert_eq!(evidence.1, "2026-07-17T10:00:00.000Z");
-        assert_eq!(
-            (evidence.2, evidence.3, evidence.4, evidence.5),
-            (0, 0, 0, 0)
-        );
-    }
-
-    #[test]
-    fn occurrence_update_scopes_and_skip_preserve_series_boundaries() {
-        let harness = harness();
-        let context = project_context(&harness);
-        let start = "2026-07-17T09:00:00Z"
-            .parse::<chrono::DateTime<Utc>>()
-            .expect("start");
-        let end = start + Duration::hours(1);
-
-        seed_scheduled_page(
-            &harness,
-            "page:detach-occurrence",
-            "Detach occurrence",
-            start,
-            end,
-            json!({ "frequency": "daily", "interval": 1 }),
-            json!([{ "offsetMinutes": 30 }]),
-        );
-        let detached_page_id = "018f1000-0000-7000-8000-000000000201";
-        let detached_occurrence = start + Duration::days(1);
-        let detached_start = detached_occurrence + Duration::hours(2);
-        let detached = apply_with_context(
-            &harness,
-            &context,
-            "occurrence:update-this",
-            AutomationIntent::UpdatePageOccurrence {
-                page_id: "page:detach-occurrence".to_owned(),
-                occurrence_start_ms: detached_occurrence.timestamp_millis(),
-                scope: PageOccurrenceUpdateScope::This,
-                created_page_id: Some(detached_page_id.to_owned()),
-                updates: PageOccurrenceSchedulePatch {
-                    scheduled_start_ms: Some(Some(detached_start.timestamp_millis())),
-                    scheduled_end_ms: Some(Some(
-                        (detached_start + Duration::hours(1)).timestamp_millis(),
-                    )),
-                    ..PageOccurrenceSchedulePatch::default()
-                },
-            },
-        )
-        .expect("detach one occurrence");
-        assert!(
-            detached
-                .committed
-                .value
-                .page_occurrence_mutation
-                .expect("detach result")
-                .success
-        );
-
-        seed_scheduled_page(
-            &harness,
-            "page:split-occurrence",
-            "Split occurrence",
-            start,
-            end,
-            json!({ "frequency": "daily", "interval": 1 }),
-            json!([]),
-        );
-        let split_page_id = "018f1000-0000-7000-8000-000000000202";
-        let split_occurrence = start + Duration::days(2);
-        let split_start = split_occurrence + Duration::hours(4);
-        let split = apply_with_context(
-            &harness,
-            &context,
-            "occurrence:update-this-and-future",
-            AutomationIntent::UpdatePageOccurrence {
-                page_id: "page:split-occurrence".to_owned(),
-                occurrence_start_ms: split_occurrence.timestamp_millis(),
-                scope: PageOccurrenceUpdateScope::ThisAndFuture,
-                created_page_id: Some(split_page_id.to_owned()),
-                updates: PageOccurrenceSchedulePatch {
-                    scheduled_start_ms: Some(Some(split_start.timestamp_millis())),
-                    scheduled_end_ms: Some(Some(
-                        (split_start + Duration::hours(1)).timestamp_millis(),
-                    )),
-                    ..PageOccurrenceSchedulePatch::default()
-                },
-            },
-        )
-        .expect("split series");
-        assert_eq!(
-            split
-                .committed
-                .value
-                .page_occurrence_mutation
-                .expect("split result")
-                .created_page_id
-                .as_deref(),
-            Some(split_page_id)
-        );
-
-        seed_scheduled_page(
-            &harness,
-            "page:skip-once",
-            "Skip once",
-            start,
-            end,
-            Value::Null,
-            json!([]),
-        );
-        let skipped = apply_with_context(
-            &harness,
-            &context,
-            "occurrence:skip-once",
-            AutomationIntent::SkipPageOccurrence {
-                page_id: "page:skip-once".to_owned(),
-                occurrence_start_ms: start.timestamp_millis(),
-            },
-        )
-        .expect("skip one-time Page");
-        assert!(
-            skipped
-                .committed
-                .value
-                .page_occurrence_mutation
-                .expect("skip result")
-                .success
-        );
-
-        let authority = harness
-            .kernel
-            .readers()
-            .read_default({
-                let detached_page_id = detached_page_id.to_owned();
-                let split_page_id = split_page_id.to_owned();
-                move |connection| {
-                    let detached = connection.query_row(
-                        "SELECT scheduled_start, recurrence_json FROM scheduled_page_index \
-                         WHERE page_block_id = ?1",
-                        [&detached_page_id],
-                        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
-                    )?;
-                    let exception_count =
-                        connection.query_row(
-                            "SELECT COUNT(*) FROM recurrence_exceptions \
-                         WHERE page_id = 'page:detach-occurrence' \
-                           AND occurrence_start = ?1 AND exception_type = 'skip'",
-                            [detached_occurrence
-                                .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)],
-                            |row| row.get::<_, i64>(0),
-                        )?;
-                    let source_recurrence = connection.query_row(
-                        "SELECT recurrence_json FROM scheduled_page_index \
-                         WHERE page_block_id = 'page:split-occurrence'",
-                        [],
-                        |row| row.get::<_, String>(0),
-                    )?;
-                    let split_clone = connection.query_row(
-                        "SELECT scheduled_start, recurrence_json FROM scheduled_page_index \
-                         WHERE page_block_id = ?1",
-                        [&split_page_id],
-                        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
-                    )?;
-                    let skipped_schedule = connection.query_row(
-                        "SELECT scheduled_start, scheduled_end FROM scheduled_page_index \
-                         WHERE page_block_id = 'page:skip-once'",
-                        [],
-                        |row| {
-                            Ok((
-                                row.get::<_, Option<String>>(0)?,
-                                row.get::<_, Option<String>>(1)?,
-                            ))
-                        },
-                    )?;
-                    Ok((
-                        detached,
-                        exception_count,
-                        source_recurrence,
-                        split_clone,
-                        skipped_schedule,
-                    ))
-                }
-            })
-            .expect("read occurrence scope authority");
-        assert_eq!(authority.0.0, "2026-07-18T11:00:00.000Z");
-        assert_eq!(authority.0.1, "null");
-        assert_eq!(authority.1, 1);
-        assert_eq!(
-            serde_json::from_str::<Value>(&authority.2)
-                .expect("source recurrence")
-                .pointer("/endCondition/untilDate")
-                .and_then(Value::as_str),
-            Some("2026-07-18")
-        );
-        assert_eq!(authority.3.0, "2026-07-19T13:00:00.000Z");
-        assert_eq!(
-            serde_json::from_str::<Value>(&authority.3.1)
-                .expect("clone recurrence")
-                .get("frequency")
-                .and_then(Value::as_str),
-            Some("daily")
-        );
-        assert_eq!(authority.4, (None, None));
-    }
-
-    #[test]
-    fn reminder_delivery_uses_reclaimable_leases_and_atomic_receipts() {
-        let harness = harness();
-        let now = Utc::now();
-        let occurrence_start = now - Duration::minutes(5);
-        seed_scheduled_page(
-            &harness,
-            "page:reminder",
-            "Durable reminder",
-            occurrence_start,
-            occurrence_start + Duration::hours(1),
-            serde_json::Value::Null,
-            json!([{ "offsetMinutes": 0 }]),
-        );
-
-        let first_work_token = reminder_work_token(&harness);
-        let first = apply(
-            &harness,
-            "claim-reminder-1",
-            AutomationIntent::ClaimDueReminders {
-                work_token: first_work_token.clone(),
-                limit: 10,
-                lease_duration_ms: 60_000,
-            },
-        )
-        .expect("claim due reminder");
-        assert_eq!(first.committed.value.reminder_leases.len(), 1);
+        let intent = claim("due");
+        let first = apply(&harness, "claim-1", intent.clone()).expect("claim due reminder");
         let first_lease = first.committed.value.reminder_leases[0].clone();
+        assert_eq!(first.committed.value.reminder_leases.len(), 1);
         assert_eq!(first_lease.attempt, 1);
-        assert_eq!(first_lease.status, ReminderLeaseStatus::Claimed);
+        assert_eq!(first_lease.occurrence_key, key);
         assert_eq!(first_lease.title, "Durable reminder");
-        let replay = apply(
-            &harness,
-            "claim-reminder-1",
-            AutomationIntent::ClaimDueReminders {
-                work_token: first_work_token,
-                limit: 10,
-                lease_duration_ms: 60_000,
-            },
-        )
-        .expect("replay reminder claim");
+        let replay = apply(&harness, "claim-1", intent).expect("replay reminder claim");
         assert!(replay.committed.receipt.mutation.duplicate);
-        assert_eq!(
-            replay.committed.value.reminder_leases,
-            vec![first_lease.clone()]
+        assert_eq!(replay.committed.value.reminder_leases[0], first_lease);
+        assert!(
+            reminder_work_token(&harness).is_none(),
+            "a claimed reminder waits"
         );
 
-        harness
-            .kernel
-            .writer()
-            .call({
-                let lease_id = first_lease.lease_id.clone();
-                move |connection| {
-                    connection.execute(
-                        "UPDATE core_reminder_leases SET claimed_at_ms = 0, expires_at_ms = 1 \
-                         WHERE lease_id = ?1",
-                        [lease_id],
-                    )?;
-                    Ok(())
-                }
-            })
-            .expect("expire reminder lease");
-        let reclaimed = apply(
-            &harness,
-            "claim-reminder-2",
-            AutomationIntent::ClaimDueReminders {
-                work_token: reminder_work_token(&harness),
-                limit: 10,
-                lease_duration_ms: 60_000,
-            },
-        )
-        .expect("reclaim reminder");
-        let second_lease = reclaimed.committed.value.reminder_leases[0].clone();
-        assert_eq!(second_lease.attempt, 2);
+        let lease_id = first_lease.lease_id.clone();
+        write(&harness, move |connection| {
+            connection.execute(
+                "UPDATE core_reminder_leases SET claimed_at_ms = 0, expires_at_ms = 1 \
+                 WHERE lease_id = ?1",
+                [lease_id],
+            )
+        });
+        let reclaimed = apply(&harness, "claim-2", claim("expired")).expect("reclaim reminder");
         assert!(
             reclaimed
                 .committed
@@ -6647,134 +5606,88 @@ mod tests {
                 .affected_reminder_lease_ids
                 .contains(&first_lease.lease_id)
         );
+        let second = reclaimed.committed.value.reminder_leases[0].clone();
+        assert_eq!(second.attempt, 2);
         apply(
             &harness,
-            "complete-reminder-2",
+            "complete-2",
             AutomationIntent::CompleteReminderLease {
-                lease_id: second_lease.lease_id,
+                lease_id: second.lease_id,
             },
         )
         .expect("complete reminder lease");
-        let completed_plan = harness
-            .kernel
-            .readers()
-            .read_default(|connection| {
-                crate::automation::reminder::plan_due_work(connection, "library-1")
-            })
-            .expect("plan completed Reminder");
-        assert!(!completed_plan.due_now);
-        assert!(completed_plan.work_token.is_none());
+        assert!(reminder_work_token(&harness).is_none());
 
-        let context = project_context(&harness);
-        let snoozed = apply_with_context(
+        // A snooze asks for the same occurrence again, and a failed delivery is retried.
+        apply(
             &harness,
-            &context,
-            "snooze-reminder",
+            "snooze",
             AutomationIntent::SnoozeReminder {
                 page_id: "page:reminder".to_owned(),
-                occurrence_start_ms: occurrence_start.timestamp_millis(),
+                occurrence_key: key,
                 snooze_minutes: 1,
             },
         )
         .expect("snooze reminder");
-        let snooze_id = snoozed.committed.value.reminder_snoozes[0].snooze_id;
-        harness
-            .kernel
-            .writer()
-            .call(move |connection| {
-                connection.execute(
-                    "UPDATE reminder_snoozes SET due_at = \
-                       strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 second') WHERE id = ?1",
-                    [snooze_id],
-                )?;
-                Ok(())
-            })
-            .expect("make snooze due");
-        let snooze_claim = apply(
-            &harness,
-            "claim-snooze-1",
-            AutomationIntent::ClaimDueReminders {
-                work_token: reminder_work_token(&harness),
-                limit: 10,
-                lease_duration_ms: 60_000,
-            },
-        )
-        .expect("claim due snooze");
-        let snooze_lease = snooze_claim
-            .committed
-            .value
-            .reminder_leases
-            .iter()
-            .find(|lease| lease.reminder_offset_minutes == -1)
-            .expect("snooze lease")
-            .clone();
+        assert!(reminder_work_token(&harness).is_none());
+        write(&harness, |connection| {
+            connection.execute(
+                "UPDATE reminder_receipts SET delivered_at_ms = delivered_at_ms - 60000",
+                [],
+            )?;
+            connection.execute(
+                "UPDATE reminder_snoozes SET due_at_ms = due_at_ms - 60000",
+                [],
+            )
+        });
+        let failing_token = reminder_work_token(&harness);
+        let snoozed = apply(&harness, "claim-3", claim("snoozed")).expect("claim snooze");
         apply(
             &harness,
-            "fail-snooze-1",
+            "fail-3",
             AutomationIntent::FailReminderLease {
-                lease_id: snooze_lease.lease_id,
+                lease_id: snoozed.committed.value.reminder_leases[0].lease_id.clone(),
                 retry_delay_ms: Some(0),
                 reason_code: "notification_unavailable".to_owned(),
             },
         )
         .expect("fail snooze delivery");
-        let retried = apply(
+        assert_ne!(
+            reminder_work_token(&harness),
+            failing_token,
+            "a retry is new work, not a replay of the failed claim"
+        );
+        let retried = apply(&harness, "claim-4", claim("retry")).expect("retry snooze");
+        apply(
             &harness,
-            "claim-snooze-2",
-            AutomationIntent::ClaimDueReminders {
-                work_token: reminder_work_token(&harness),
-                limit: 10,
-                lease_duration_ms: 60_000,
-            },
-        )
-        .expect("retry snooze delivery");
-        let retried_snooze = retried
-            .committed
-            .value
-            .reminder_leases
-            .iter()
-            .find(|lease| lease.reminder_offset_minutes == -1)
-            .expect("retried snooze")
-            .clone();
-        assert_eq!(retried_snooze.attempt, 2);
-        let completed = apply(
-            &harness,
-            "complete-snooze-2",
+            "complete-4",
             AutomationIntent::CompleteReminderLease {
-                lease_id: retried_snooze.lease_id,
+                lease_id: retried.committed.value.reminder_leases[0].lease_id.clone(),
             },
         )
         .expect("complete snooze");
-        assert!(
-            completed
-                .committed
-                .value
-                .reminder_snoozes
-                .iter()
-                .all(|snooze| snooze.consumed_at_ms.is_some())
-        );
+        assert!(reminder_work_token(&harness).is_none());
 
-        let lease_snapshot = harness
-            .module
-            .read(
-                &context,
-                ModuleReadRequest {
-                    contract_version: AUTOMATION_CONTRACT_VERSION,
-                    read: AutomationRead::ReminderLeases {
-                        include_settled: Some(true),
-                        window: nodex_core_contracts::collection::CollectionWindowRequest {
-                            after: None,
-                            first: Some(20),
-                        },
-                    },
-                },
+        // Moving the occurrence later reminds again; finishing it does not.
+        let later = seed_schedule(&harness, "move", "page:reminder", Utc::now());
+        assert_eq!(later, second.occurrence_key);
+        write(&harness, |connection| {
+            connection.execute(
+                "UPDATE reminder_receipts SET delivered_at_ms = delivered_at_ms - 300000",
+                [],
             )
-            .expect("read reminder leases");
-        let AutomationReadValue::ReminderLeases { window } = lease_snapshot.value else {
-            panic!("reminder lease snapshot");
-        };
-        let items = window.items;
-        assert_eq!(items.len(), 4);
+        });
+        assert!(reminder_work_token(&harness).is_some());
+        change_schedule(
+            &harness,
+            "finish",
+            "page:reminder",
+            vec![PageScheduleChange::SetOccurrenceDone {
+                key: later,
+                done: true,
+            }],
+        );
+        assert!(reminder_work_token(&harness).is_none());
     }
 
     #[test]

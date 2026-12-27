@@ -18,7 +18,7 @@ const DATABASE_INTRINSIC_FIELDS = [
   {
     field: "page_key",
     label: "ID",
-    layouts: ["board", "list"],
+    layouts: ["board", "list", "calendar"],
     slot: "identity",
   },
   {
@@ -29,7 +29,7 @@ const DATABASE_INTRINSIC_FIELDS = [
         defaultMessage: "Created",
       });
     },
-    layouts: ["board", "list"],
+    layouts: ["board", "list", "calendar"],
     slot: "metadata",
   },
   {
@@ -40,7 +40,7 @@ const DATABASE_INTRINSIC_FIELDS = [
         defaultMessage: "Updated",
       });
     },
-    layouts: ["board", "list"],
+    layouts: ["board", "list", "calendar"],
     slot: "metadata",
   },
 ] as const satisfies readonly DatabaseIntrinsicFieldDescriptor[];

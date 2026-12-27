@@ -7,6 +7,7 @@ import { composerDraftIntents, type ComposerChatKey } from "./composer-draft-int
 export type WorkbenchFocusPolicy = "composer" | "restore" | "none";
 export type WorkbenchFocusTarget =
   | { readonly kind: "session"; readonly sessionId: string }
+  | { readonly kind: "calendar" }
   | { readonly kind: "inbox"; readonly scopeKey: string }
   | { readonly kind: "inbox-entry"; readonly scopeKey: string; readonly pageId: string }
   | {
@@ -325,6 +326,13 @@ function readFocusDestination(doc: Document, target: WorkbenchFocusTarget) {
       surface: surface?.querySelector("[data-inbox-composer]") ?? null,
       focus: surface && findVisible(surface, "[data-inbox-composer] textarea"),
     };
+  }
+  if (target.kind === "calendar") {
+    const calendar = findVisible(
+      doc,
+      `${sceneSelector({ kind: "calendar" })} [data-calendar-root]`,
+    );
+    return { surface: calendar, focus: calendar };
   }
   const owner: WorkbenchSceneOwner =
     target.kind === "dock"

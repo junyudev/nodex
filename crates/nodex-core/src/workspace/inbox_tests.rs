@@ -10407,6 +10407,7 @@ fn ensure_notes_reuses_one_binding_for_open_and_save_in_the_same_inbox() {
                 operation_id: "notes:create-section".into(),
                 store_epoch: StoreEpoch("epoch-1".into()),
                 intent: LibraryIntent::CreatePageFromText {
+                    schedule: None,
                     title_markdown: "References".into(),
                     markdown: String::new(),
                     destination: LibraryPageWriteDestination::Page {

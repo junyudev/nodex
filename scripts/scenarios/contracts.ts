@@ -306,6 +306,16 @@ export interface ScenarioSeedPort {
     count: number,
   ): Promise<{ readonly commitSeq: number; readonly propertyCount: number }>;
   readPrimaryDataSourcePropertyCount(projectId: string): Promise<number>;
+  /** Plans Pages, or writes one straight onto the calendar, as a person does. */
+  applySchedules(
+    intent: import("../../src/shared/page-schedule").ScheduleIntent,
+  ): Promise<{ readonly createdPageId: string | null }>;
+  /** Subscribes to a calendar whose address already answered with this iCalendar text. Core seeding only. */
+  subscribeToCalendar?(input: {
+    readonly subscriptionId: string;
+    readonly url: string;
+    readonly feed: string;
+  }): Promise<void>;
   readDatabase(request: DatabaseModuleReadRequestV2): Promise<DatabaseModuleReadResultV2>;
   applyDatabase(request: DatabaseApplyV2): Promise<DatabaseApplyResultV2>;
   /** Created identities exclude retained Blocks; readPageBlockTree supplies committed order. */

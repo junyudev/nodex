@@ -262,11 +262,7 @@ export const databaseViewSortDirectionLabels = (
   const property = propertyId
     ? (properties.find((candidate) => candidate.propertyId === propertyId) ?? null)
     : null;
-  if (
-    sort.field.kind === "created" ||
-    property?.valueType === "date" ||
-    property?.valueType === "datetime"
-  ) {
+  if (sort.field.kind === "created" || property?.valueType === "date") {
     return [
       intl.formatMessage({
         id: "lib.databaseViewRuleSummary.earliestFirst",

@@ -134,6 +134,7 @@ function forkSurface(
     case "image_editor":
     case "conversation":
     case "inbox":
+    case "calendar":
     case "customize":
     case "plugin":
       return null;

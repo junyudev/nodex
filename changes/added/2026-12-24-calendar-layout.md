@@ -1,0 +1,1 @@
+Any database view can now be a calendar. Choose **Calendar** as its layout, place its pages by their schedule or by any date they carry, and color them by status, priority or another property. Dragging a page changes the date it is placed by.

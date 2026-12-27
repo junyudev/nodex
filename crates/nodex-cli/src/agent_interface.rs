@@ -925,6 +925,81 @@ const COMMANDS: &[CommandMetadata] = &[
         ],
     },
     CommandMetadata {
+        path: &["calendar"],
+        capability: "read",
+        effect: CommandEffect::Read,
+        validators: &[],
+        result: "calendar",
+        errors: READ_ERRORS,
+        example: "nodex --json calendar --from 2026-03-02 --to 2026-03-08",
+        example_argv: &[
+            "--json",
+            "calendar",
+            "--from",
+            "2026-03-02",
+            "--to",
+            "2026-03-08",
+        ],
+    },
+    CommandMetadata {
+        path: &["page", "schedule", "show"],
+        capability: "read",
+        effect: CommandEffect::Read,
+        validators: &[],
+        result: "page_schedule",
+        errors: READ_ERRORS,
+        example: "nodex --json page schedule show NODEX-12",
+        example_argv: &["--json", "page", "schedule", "show", "NODEX-12"],
+    },
+    CommandMetadata {
+        path: &["page", "schedule", "set"],
+        capability: "pageWrite",
+        effect: CommandEffect::Write,
+        validators: IDEMPOTENCY_VALIDATOR,
+        result: "page_schedule_receipt",
+        errors: WRITE_ERRORS,
+        example: "nodex page schedule set NODEX-12 --at 2026-03-02T09:00/2026-03-02T10:30 --remind 10",
+        example_argv: &[
+            "page",
+            "schedule",
+            "set",
+            "NODEX-12",
+            "--at",
+            "2026-03-02T09:00/2026-03-02T10:30",
+            "--remind",
+            "10",
+        ],
+    },
+    CommandMetadata {
+        path: &["page", "schedule", "suggest"],
+        capability: "pageWrite",
+        effect: CommandEffect::Write,
+        validators: IDEMPOTENCY_VALIDATOR,
+        result: "page_schedule_receipt",
+        errors: WRITE_ERRORS,
+        example: "nodex page schedule suggest NODEX-12 --at 2026-03-02T09:00/2026-03-02T10:30 --note 'Before the review'",
+        example_argv: &[
+            "page",
+            "schedule",
+            "suggest",
+            "NODEX-12",
+            "--at",
+            "2026-03-02T09:00/2026-03-02T10:30",
+            "--note",
+            "Before the review",
+        ],
+    },
+    CommandMetadata {
+        path: &["page", "schedule", "clear"],
+        capability: "pageWrite",
+        effect: CommandEffect::Write,
+        validators: IDEMPOTENCY_VALIDATOR,
+        result: "page_schedule_receipt",
+        errors: WRITE_ERRORS,
+        example: "nodex page schedule clear NODEX-12",
+        example_argv: &["page", "schedule", "clear", "NODEX-12"],
+    },
+    CommandMetadata {
         path: &["page", "create"],
         capability: "pageWrite",
         effect: CommandEffect::Write,
@@ -2091,6 +2166,14 @@ fn command_semantics(path: &[&str]) -> Vec<&'static str> {
         ["page", "accept"] => vec![
             "In Review moves to Done; every other stage stays unchanged. An Agent accepts for the person it works for: never accept your own work unless the person told you to.",
         ],
+        ["page", "schedule", "set"] => vec![
+            "The calendar is the time of the person you work for: suggest a time unless they named it or asked you to plan outright.",
+            "Replaces the times planned for the Page; finished occurrences stay. A due date is a separate Property.",
+            "A Page set to start automatically with an Agent Assignee waits for its scheduled time and starts then.",
+        ],
+        ["page", "schedule", "suggest"] => vec![
+            "The person accepts or declines each time on their calendar. Suggesting again replaces what was suggested before.",
+        ],
         ["work", "pause"] => vec![
             "The hold belongs to the person you work for; Agent work in its scope waits until it is resumed.",
         ],
@@ -2333,9 +2416,8 @@ fn machine_help_index(prefix: &[&str]) -> MachineHelpIndex {
 /// Root categories describe task intent; both text and JSON directories use them.
 fn command_category(name: &str) -> &'static str {
     match name {
-        "context" | "search" | "ls" | "tree" | "read" | "sed" | "rg" | "sql" | "history" => {
-            "Read and query"
-        }
+        "context" | "search" | "ls" | "tree" | "read" | "sed" | "rg" | "sql" | "history"
+        | "calendar" => "Read and query",
         "page" | "data-source" | "patch" | "block" | "draft" => "Edit and configure",
         "file" | "open" | "inbox" => "Files and desktop",
         _ => "Setup and maintenance",

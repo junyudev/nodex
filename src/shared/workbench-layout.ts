@@ -264,12 +264,13 @@ export interface WorkbenchLayoutSnapshotV8 {
 
 /**
  * Where a window shows a Scene: a Project, a Session, Space's Library Scene, the Library Inbox's
- * Scene, Customize, or nothing yet.
+ * Scene, the Calendar's, Customize, or nothing yet.
  */
 export type WorkbenchSceneLocation =
   | WorkbenchSceneLocationV5
   | { readonly kind: "library" }
   | { readonly kind: "inbox" }
+  | { readonly kind: "calendar" }
   | { readonly kind: "customize"; readonly path: string; readonly projectId: string | null };
 
 /** A location Back, Home, and cold reopen can return to. */
@@ -314,18 +315,28 @@ export type WorkbenchLocation =
     };
 
 /**
- * Home remembers its own routes; Space, Automations, Customize and Insights restore their own
+ * Home remembers its own routes; Space, Calendar, Automations, Customize and Insights restore their own
  * state, and Settled is a page over Home that closes back to it.
  */
 export type WorkbenchHomeLocation = Exclude<
   WorkbenchStableLocation,
-  { readonly kind: "library" | "automations" | "customize" | "insights" | "settled" | "plugin_app" }
+  {
+    readonly kind:
+      | "library"
+      | "calendar"
+      | "automations"
+      | "customize"
+      | "insights"
+      | "settled"
+      | "plugin_app";
+  }
 >;
 
 /** Rail destinations. Insights shares Home's sidebar; the others own a contextual sidebar. */
 export const WORKBENCH_PRIMARY_DESTINATIONS = [
   "home",
   "space",
+  "calendar",
   "automations",
   "customize",
   "insights",
@@ -453,6 +464,7 @@ export function getWorkbenchPrimaryDestination(
 ): WorkbenchPrimaryDestination {
   if (location.kind === "settings") return getWorkbenchPrimaryDestination(location.returnTo);
   if (location.kind === "library") return "space";
+  if (location.kind === "calendar") return "calendar";
   if (location.kind === "customize") return "customize";
   if (location.kind === "insights") return "insights";
   return location.kind === "automations" ? "automations" : "home";
@@ -465,6 +477,7 @@ export function getWorkbenchHomeLocation(
   if (location.kind === "settings") return getWorkbenchHomeLocation(location.returnTo);
   if (
     location.kind === "library" ||
+    location.kind === "calendar" ||
     location.kind === "automations" ||
     location.kind === "customize" ||
     location.kind === "plugin_app" ||

@@ -73,7 +73,7 @@ export const NODEX_AGENT_V3_TOOL_CONTRACTS = {
   }),
   create_pages: defineV3Contract({
     description:
-      "Create 1 to 16 complete Pages at one Library, Page or Data Source destination, with inline-Markdown titles and optional Nodex Markdown bodies. Set Status only where the Data Source tracks work.",
+      "Create 1 to 16 complete Pages at one Library, Page or Data Source destination, with inline-Markdown titles and optional Nodex Markdown bodies. Set Status only where the Data Source tracks work. Give a schedule only for a time the person named; suggest one with schedule_pages.",
     inputSchema: CreatePagesV3InputSchema,
     outputSchema: CreatePagesV3OutputSchema,
     deferLoading: true,

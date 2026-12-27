@@ -87,6 +87,7 @@ const effective: EffectiveDatabaseView = {
   },
   presentation: {
     conditionalColors: [],
+    calendar: { placeBy: "schedule" },
     group: null,
     subgroup: null,
     groupDirection: "asc",

@@ -25,6 +25,7 @@ import {
   type AgentsMapReadInput,
   type AgentsMapSnapshot,
 } from "../../shared/agents-map";
+import { joinWork, type AgentWorkReadInput, type AgentWorkSpan } from "../../shared/agent-work";
 import type { SessionSidebarPlacement } from "../../shared/sidebar-sections";
 import type { components } from "@nodex/core-protocol";
 
@@ -39,6 +40,8 @@ export class AgentsMap extends Context.Service<
   AgentsMap,
   {
     readonly read: (input: AgentsMapReadInput) => Effect.Effect<AgentsMapSnapshot, unknown>;
+    /** When the chats a person can see worked in a period, live work last. */
+    readonly work: (input: AgentWorkReadInput) => Effect.Effect<readonly AgentWorkSpan[], unknown>;
     readonly changes: Stream.Stream<number>;
   }
 >()("nodex/main/agent-runtime/AgentsMap") {}
@@ -254,6 +257,24 @@ export const make = Effect.fn("AgentsMap.make")(function* (sources: Sources) {
     Effect.forkScoped({ startImmediately: true }),
   );
 
+  const visiblePlacements = (sessionIds: readonly string[], projectId: string | null) =>
+    Effect.forEach(batches(sessionIds, PLACEMENT_BATCH_SIZE), sources.placements, {
+      concurrency: 2,
+    }).pipe(
+      Effect.map(
+        (results) =>
+          new Map(
+            results
+              .flat()
+              .flatMap((row) =>
+                row.hidden || (projectId !== null && projectId !== row.projectId)
+                  ? []
+                  : [[row.sessionId, row] as const],
+              ),
+          ),
+      ),
+    );
+
   const read = Effect.fn("AgentsMap.read")(function* ({ scope, recentLimit }: AgentsMapReadInput) {
     const observedRevision = yield* Ref.get(revision);
     const connection = yield* sources.connect;
@@ -268,22 +289,7 @@ export const make = Effect.fn("AgentsMap.make")(function* (sources: Sources) {
       } satisfies AgentsMapSnapshot;
     const live = yield* sources.activity;
     const placed = (sessionIds: readonly string[]) =>
-      Effect.forEach(batches(sessionIds, PLACEMENT_BATCH_SIZE), sources.placements, {
-        concurrency: 2,
-      }).pipe(
-        Effect.map(
-          (results) =>
-            new Map(
-              results
-                .flat()
-                .flatMap((row) =>
-                  row.hidden || (scope.projectId !== null && scope.projectId !== row.projectId)
-                    ? []
-                    : [[row.sessionId, row] as const],
-                ),
-            ),
-        ),
-      );
+      visiblePlacements(sessionIds, scope.projectId);
 
     const since = new Date(
       (yield* Clock.currentTimeMillis) - AGENTS_MAP_RECENT_WINDOW_MS,
@@ -393,5 +399,63 @@ export const make = Effect.fn("AgentsMap.make")(function* (sources: Sources) {
       complete: active.length + awaiting.length <= LIVE_LIMIT,
     } satisfies AgentsMapSnapshot;
   });
-  return { read, changes: Stream.fromPubSub(changes) } satisfies AgentsMap["Service"];
+
+  const work = Effect.fn("AgentsMap.work")(function* ({ from, to }: AgentWorkReadInput) {
+    const connection = yield* sources.connect;
+    if (!connection) return [];
+    const finished = yield* connection.request("execution.runs-between", { from, to });
+    const sessions = yield* sources.resolveSessions(connection.identity.runtimeId, [
+      ...new Set(finished.map((run) => run.rootThreadId)),
+    ]);
+    const now = yield* Clock.currentTimeMillis;
+    const chats = new Map<
+      string,
+      {
+        rootThreadId: string;
+        runs: { start: number; end: number }[];
+        live: "running" | "waiting" | null;
+      }
+    >();
+    for (const run of finished) {
+      const session = sessions.get(run.rootThreadId);
+      if (!session || session.sideChatSourceSessionId !== null) continue;
+      const chat = chats.get(session.sessionId) ?? {
+        rootThreadId: run.rootThreadId,
+        runs: [],
+        live: null,
+      };
+      chat.runs.push({ start: Date.parse(run.startedAt), end: Date.parse(run.completedAt) });
+      chats.set(session.sessionId, chat);
+    }
+    for (const activity of (yield* sources.activity).values()) {
+      const startedAt = activity.startedAt ?? activity.updatedAt;
+      if (activity.sideChatSourceSessionId || activity.status === "queued" || startedAt >= to)
+        continue;
+      const start = Date.parse(startedAt);
+      chats.set(activity.sessionId, {
+        rootThreadId: activity.threadId,
+        runs: [
+          ...(chats.get(activity.sessionId)?.runs ?? []),
+          { start, end: Math.max(start, now) },
+        ],
+        live: activity.status === "waiting" ? "waiting" : "running",
+      });
+    }
+    const placements = yield* visiblePlacements([...chats.keys()], null);
+    return [...chats].flatMap(([sessionId, { rootThreadId, runs, live }]): AgentWorkSpan[] =>
+      placements.has(sessionId)
+        ? joinWork(runs).map(({ start, end }, index, spans) => {
+            const open = live !== null && index === spans.length - 1;
+            return {
+              sessionId,
+              rootThreadId,
+              startedAt: new Date(start).toISOString(),
+              endedAt: open ? null : new Date(end).toISOString(),
+              state: open ? live : "finished",
+            };
+          })
+        : [],
+    );
+  });
+  return { read, work, changes: Stream.fromPubSub(changes) } satisfies AgentsMap["Service"];
 });

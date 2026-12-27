@@ -226,6 +226,7 @@ fn resolve(
                         show_description: *layout == DatabaseViewLayout::Board,
                     },
                     conditional_colors: vec![],
+                    calendar: Default::default(),
                 },
             };
             intents.push(DatabaseIntent::PutView {
@@ -270,11 +271,7 @@ fn resolve(
                 definition.presentation.group =
                     resolve_group(connection, source_id, group.as_deref())?;
             }
-            let layout = match layout.as_str() {
-                "board" => DatabaseViewLayout::Board,
-                "list" => DatabaseViewLayout::List,
-                _ => return Err(internal("Unknown View layout")),
-            };
+            let layout = super::super::view_contract::parse_layout(&layout).map_err(internal)?;
             intents.push(DatabaseIntent::PutView {
                 database_id: source.database_id,
                 data_source_id: source_id.into(),

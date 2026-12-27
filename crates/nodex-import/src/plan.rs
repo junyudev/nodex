@@ -184,7 +184,6 @@ pub enum PlanPropertySchema {
     Select,
     MultiSelect,
     Date,
-    Datetime,
     Relation {
         target_data_source_id: String,
         many: bool,
@@ -201,7 +200,6 @@ pub enum PlanPropertySchemaKind {
     Select,
     MultiSelect,
     Date,
-    Datetime,
     Relation,
     Tags,
     Status,
@@ -216,7 +214,6 @@ impl PlanPropertySchema {
             Self::Select => PlanPropertySchemaKind::Select,
             Self::MultiSelect => PlanPropertySchemaKind::MultiSelect,
             Self::Date => PlanPropertySchemaKind::Date,
-            Self::Datetime => PlanPropertySchemaKind::Datetime,
             Self::Relation { .. } => PlanPropertySchemaKind::Relation,
         }
     }
@@ -285,12 +282,9 @@ pub enum PlanPropertyValue {
     MultiSelect {
         option_ids: Vec<String>,
     },
-    /// `YYYY-MM-DD`.
+    /// `YYYY-MM-DD`, `YYYY-MM-DDTHH:MM` on the reader's clock, RFC 3339 with an offset, or two of
+    /// the same kind as `START/END`.
     Date {
-        value: String,
-    },
-    /// RFC 3339 with an offset.
-    Datetime {
         value: String,
     },
 }

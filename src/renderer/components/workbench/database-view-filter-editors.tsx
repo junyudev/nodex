@@ -66,6 +66,7 @@ import type {
   DatabaseViewFilterOperator,
 } from "../../../shared/database-kernel";
 import type { DataSourcePropertyRecordV2 } from "../../../shared/database-module-v2";
+import { parseDateValue } from "../../../shared/date-value";
 import { DatabaseViewSelect } from "./database-view-select";
 
 const filterValueMessage = defineMessage<{ property: string }>({
@@ -432,13 +433,9 @@ function AdvancedFilterNodeActions({
 const stringValue = (value: DatabaseJsonValue | undefined): string =>
   typeof value === "string" ? value : "";
 
-const datetimeLocalValue = (value: DatabaseJsonValue | undefined): string => {
-  if (typeof value !== "string") return "";
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return "";
-  const offset = parsed.getTimezoneOffset() * 60_000;
-  return new Date(parsed.getTime() - offset).toISOString().slice(0, 16);
-};
+/** The day a Date filter compares with. */
+const dayValue = (value: DatabaseJsonValue | undefined): string =>
+  parseDateValue(value)?.slot.start.slice(0, 10) ?? "";
 
 const jsonRecord = (
   value: DatabaseJsonValue | undefined,
@@ -1160,16 +1157,13 @@ export function DatabaseViewFilterValueField({
     );
   }
 
-  if (
-    presentation === "quick" &&
-    (property.valueType === "date" || property.valueType === "datetime")
-  ) {
+  if (presentation === "quick" && property.valueType === "date") {
     return (
       <DatePropertyEditor
         host="embedded"
         label={displayName}
-        mode={property.valueType}
-        value={stringValue(clause.value) || null}
+        dayOnly
+        value={dayValue(clause.value) || null}
         revision={property.revision}
         disabled={disabled}
         presentation="page"
@@ -1178,33 +1172,17 @@ export function DatabaseViewFilterValueField({
     );
   }
 
-  const type =
-    property.valueType === "date"
-      ? "date"
-      : property.valueType === "datetime"
-        ? "datetime-local"
-        : "text";
-  const value =
-    property.valueType === "datetime"
-      ? datetimeLocalValue(clause.value)
-      : stringValue(clause.value);
+  const isDate = property.valueType === "date";
   return (
     <DebouncedFilterTextInput
-      type={type}
+      type={isDate ? "date" : "text"}
       ariaLabel={intl.formatMessage(filterValueMessage, {
         property: displayName,
       })}
-      value={value}
+      value={isDate ? dayValue(clause.value) : stringValue(clause.value)}
       disabled={disabled}
       className={fillRow ? "w-full" : undefined}
-      onChange={(next) => {
-        if (property.valueType !== "datetime") {
-          onChange(next);
-          return;
-        }
-        const parsed = new Date(next);
-        onChange(Number.isNaN(parsed.getTime()) ? "" : parsed.toISOString());
-      }}
+      onChange={onChange}
     />
   );
 }

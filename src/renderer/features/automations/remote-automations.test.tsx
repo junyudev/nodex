@@ -25,6 +25,7 @@ test("team navigation hides Automations and does not acquire personal Automation
         destination="home"
         onHome={vi.fn()}
         onSpace={vi.fn()}
+        onCalendar={vi.fn()}
         onAutomations={vi.fn()}
         onInsights={vi.fn()}
         onCustomize={vi.fn()}

@@ -4,7 +4,11 @@ use crate::library::{LibraryIntent, LibraryRead};
 impl RemoteAdmission for LibraryRead {
     fn admits_remote_member(&self) -> bool {
         match self {
-            Self::Metadata { .. }
+            Self::PageSchedule { .. }
+            | Self::Calendar { .. }
+            | Self::UnscheduledPages { .. }
+            | Self::CalendarSources
+            | Self::Metadata { .. }
             | Self::LocalMember { .. }
             | Self::Members { .. }
             | Self::Files { .. }
@@ -60,7 +64,12 @@ impl RemoteAdmission for LibraryRead {
 impl RemoteAdmission for LibraryIntent {
     fn admits_remote_member(&self) -> bool {
         match self {
-            Self::PutPageFileEntry { .. }
+            Self::ChangePageSchedules { .. }
+            | Self::RestorePageSchedules { .. }
+            | Self::PutCalendarSubscription { .. }
+            | Self::RemoveCalendarSubscription { .. }
+            | Self::RecordCalendarFeed { .. }
+            | Self::PutPageFileEntry { .. }
             | Self::ApplyPageFileEntries { .. }
             | Self::TransferPageFileEntry { .. }
             | Self::ApplyFileChange { .. }

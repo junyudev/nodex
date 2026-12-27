@@ -78,6 +78,56 @@ pub(super) fn read(
         LibraryRead::LocalMember => Ok(LibraryReadValue::LocalMember {
             value: super::members::requesting(connection, context, library_id)?,
         }),
+        LibraryRead::PageSchedule { page_id, zone } => {
+            super::require_page_read_access(connection, library_id, &page_id)?;
+            Ok(LibraryReadValue::PageSchedule {
+                value: crate::schedule::page_schedule(
+                    connection,
+                    &page_id,
+                    crate::schedule::time::reader_zone(zone.as_deref())?,
+                )?
+                .map(Box::new),
+            })
+        }
+        LibraryRead::Calendar {
+            scope,
+            first_day,
+            last_day,
+            zone,
+        } => Ok(LibraryReadValue::Calendar {
+            value: Box::new(crate::schedule::calendar(
+                connection,
+                &crate::schedule::CalendarRequest {
+                    library_id,
+                    member_id: &crate::infrastructure::actors::requesting_member(
+                        connection, context,
+                    )?,
+                    scope: &scope,
+                    first_day: &first_day,
+                    last_day: &last_day,
+                    reader: crate::schedule::time::reader_zone(zone.as_deref())?,
+                },
+            )?),
+        }),
+        LibraryRead::CalendarSources => Ok(LibraryReadValue::CalendarSources {
+            value: crate::schedule::calendar_sources(
+                connection,
+                library_id,
+                &crate::infrastructure::actors::requesting_member(connection, context)?,
+            )?,
+        }),
+        LibraryRead::UnscheduledPages { scope, query, zone } => {
+            Ok(LibraryReadValue::UnscheduledPages {
+                value: crate::schedule::unscheduled_pages(
+                    connection,
+                    library_id,
+                    &crate::infrastructure::actors::requesting_member(connection, context)?,
+                    &scope,
+                    query.as_deref().unwrap_or_default(),
+                    crate::schedule::time::reader_zone(zone.as_deref())?,
+                )?,
+            })
+        }
         LibraryRead::PageFileInventory {
             page_id,
             query,

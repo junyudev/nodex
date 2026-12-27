@@ -843,6 +843,54 @@ function resolveMovePages(intl: MessageIntl, call: CodexDynamicToolCallView): No
   );
 }
 
+const SCHEDULE_MESSAGES = {
+  suggest: {
+    id: "conversation.nodexToolActivity.suggestTime",
+    defaultMessage:
+      "{phase, select, active {Suggesting a time for} failed {Couldn't suggest a time for} other {Suggested a time for}}",
+  },
+  set: {
+    id: "conversation.nodexToolActivity.schedule",
+    defaultMessage:
+      "{phase, select, active {Scheduling} failed {Couldn't schedule} other {Scheduled}}",
+  },
+  clear: {
+    id: "conversation.nodexToolActivity.unschedule",
+    defaultMessage:
+      "{phase, select, active {Taking off the calendar:} failed {Couldn't take off the calendar:} other {Took off the calendar:}}",
+  },
+} as const satisfies Record<string, MessageDescriptor>;
+
+function resolveSchedulePages(
+  intl: MessageIntl,
+  call: CodexDynamicToolCallView,
+): NodexToolActivity {
+  const args = asRecord(call.arguments);
+  const pageIds = asArray(args?.pages).flatMap(
+    (page) => stringValue(asRecord(page), "pageId") ?? [],
+  );
+  const mode = stringValue(args, "mode");
+  return activity(
+    intl,
+    call,
+    "schedule",
+    mode === "set" || mode === "clear" ? SCHEDULE_MESSAGES[mode] : SCHEDULE_MESSAGES.suggest,
+    [
+      pageIds.length === 1
+        ? pagePart(pageIds[0]!)
+        : text(
+            pageIds.length > 1
+              ? plural(intl, pageIds.length, "page")
+              : intl.formatMessage({
+                  id: "conversation.nodexToolActivity.pages",
+                  defaultMessage: "pages",
+                }),
+          ),
+    ],
+    { expandable: pageIds.length > 1 },
+  );
+}
+
 function resolveDuplicatePage(
   intl: MessageIntl,
   call: CodexDynamicToolCallView,
@@ -1865,6 +1913,12 @@ const NODEX_TOOL_ACTIVITY = {
     );
   },
   automations_update: resolveAutomation,
+  read_calendar: fixed("schedule", {
+    id: "conversation.nodexToolActivity.readCalendar",
+    defaultMessage:
+      "{phase, select, active {Reading the calendar} failed {Couldn't read the calendar} other {Read the calendar}}",
+  }),
+  schedule_pages: resolveSchedulePages,
   load_workspace_dependencies: fixed("account", {
     id: "conversation.nodexToolActivity.loadWorkspaceDependencies",
     defaultMessage:
@@ -2159,6 +2213,10 @@ function readResults(call: CodexDynamicToolCallView, data: UnknownRecord | null)
     case "move_pages":
       return asArray(args?.pageIds).flatMap((pageId) =>
         typeof pageId === "string" ? pageResult(pageId, null, null) : [],
+      );
+    case "schedule_pages":
+      return asArray(args?.pages).flatMap((value) =>
+        pageResult(stringValue(asRecord(value), "pageId"), null, null),
       );
     default:
       return [];

@@ -1,9 +1,5 @@
 import { readRelationValuePreview } from "./data-source-relation-value";
-import {
-  hasPageStageScheduleCapability,
-  type PageStageDataSourceProperty,
-  type PageStageSemanticProperties,
-} from "./page-stage-properties";
+import type { PageStageDataSourceProperty } from "./page-stage-properties";
 
 /** Typed emptiness for durable Page-layout visibility. Falsy scalar values remain meaningful. */
 export const isPageStagePropertyValueEmpty = (item: PageStageDataSourceProperty): boolean => {
@@ -22,66 +18,29 @@ export const isPageStagePropertyHiddenByLayout = (item: PageStageDataSourcePrope
   item.pageVisibility === "always_hide" ||
   (item.pageVisibility === "hide_when_empty" && isPageStagePropertyValueEmpty(item));
 
-export const PAGE_STAGE_SCHEDULE_ROW_KEY = "schedule";
+/** One Source Property of the Page property list, in Page-layout order. */
+export interface PageStagePropertyRow {
+  readonly key: string;
+  readonly item: PageStageDataSourceProperty;
+  readonly shownByLayout: boolean;
+  /** Nothing to read yet: the row has no value and no error to report. */
+  readonly empty: boolean;
+}
 
-/**
- * One row of the Page property list, in Source Page-layout order. A valid schedule pair
- * becomes one composite Schedule row at the position of its first boundary.
- */
-export type PageStagePropertyRow =
-  | {
-      readonly kind: "property";
-      readonly key: string;
-      readonly item: PageStageDataSourceProperty;
-      readonly shownByLayout: boolean;
-      /** Nothing to read yet: the row has no value and no error to report. */
-      readonly empty: boolean;
-    }
-  | {
-      readonly kind: "schedule";
-      readonly key: typeof PAGE_STAGE_SCHEDULE_ROW_KEY;
-      readonly shownByLayout: boolean;
-      readonly empty: boolean;
-    };
-
-const isQuietlyEmpty = (item: PageStageDataSourceProperty): boolean =>
-  item.error === null && isPageStagePropertyValueEmpty(item);
+/** Fields the Page itself owns. They have rows of their own, in a Database or outside one. */
+const PAGE_OWNED_FIELDS: ReadonlySet<string> = new Set(["schedule", "owner", "assignee"]);
 
 export const pageStagePropertyRows = (
   properties: readonly PageStageDataSourceProperty[],
-  semantic: PageStageSemanticProperties | null,
-): readonly PageStagePropertyRow[] => {
-  const schedulePair =
-    semantic && hasPageStageScheduleCapability(semantic)
-      ? [semantic.scheduledStart?.item, semantic.scheduledEnd?.item].filter(
-          (item): item is PageStageDataSourceProperty => item !== undefined,
-        )
-      : [];
-  const schedulePropertyIds = new Set(schedulePair.map((item) => item.property.propertyId));
-  const rows: PageStagePropertyRow[] = [];
-  let scheduleRowPlaced = false;
-  for (const item of properties) {
-    if (!schedulePropertyIds.has(item.property.propertyId)) {
-      rows.push({
-        kind: "property",
-        key: item.property.propertyId,
-        item,
-        shownByLayout: !isPageStagePropertyHiddenByLayout(item),
-        empty: isQuietlyEmpty(item),
-      });
-      continue;
-    }
-    if (scheduleRowPlaced) continue;
-    scheduleRowPlaced = true;
-    rows.push({
-      kind: "schedule",
-      key: PAGE_STAGE_SCHEDULE_ROW_KEY,
-      shownByLayout: schedulePair.some((boundary) => !isPageStagePropertyHiddenByLayout(boundary)),
-      empty: schedulePair.every(isQuietlyEmpty),
-    });
-  }
-  return rows;
-};
+): readonly PageStagePropertyRow[] =>
+  properties
+    .filter((item) => !PAGE_OWNED_FIELDS.has(item.property.propertyId))
+    .map((item) => ({
+      key: item.property.propertyId,
+      item,
+      shownByLayout: !isPageStagePropertyHiddenByLayout(item),
+      empty: item.error === null && isPageStagePropertyValueEmpty(item),
+    }));
 
 /** What the disclosure needs to know about one entry of the list, Property or Page capability. */
 export interface PageStagePropertyDisclosureEntry {

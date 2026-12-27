@@ -97,6 +97,7 @@ export const WorkbenchSceneOwnerSchema = z.discriminatedUnion("kind", [
       kind: z.literal("inbox"),
     })
     .strict(),
+  z.strictObject({ kind: z.literal("calendar") }),
   z.strictObject({ kind: z.literal("customize") }),
 ]) satisfies z.ZodType<WorkbenchSceneOwner>;
 
@@ -317,6 +318,11 @@ export const WorkbenchSurfaceDescriptorSchema = z
         config: z.object({ scope: InboxScopeSchema }).strict(),
       })
       .strict(),
+    z.strictObject({
+      ...surfaceBaseSchema,
+      kind: z.literal("calendar"),
+      config: z.strictObject({}),
+    }),
     z
       .object({
         ...surfaceBaseSchema,
@@ -817,6 +823,7 @@ function isRawScenePanelSurfaceAllowed(ownerKind: unknown, surface: unknown): bo
       record.kind !== "conversation" &&
       record.kind !== "review" &&
       record.kind !== "inbox" &&
+      record.kind !== "calendar" &&
       record.kind !== "customize" &&
       record.kind !== "plugin" &&
       record.kind !== "side_chat"
@@ -826,10 +833,11 @@ function isRawScenePanelSurfaceAllowed(ownerKind: unknown, surface: unknown): bo
     return (
       record.kind !== "conversation" &&
       record.kind !== "inbox" &&
+      record.kind !== "calendar" &&
       record.kind !== "customize" &&
       record.kind !== "plugin"
     );
-  if (ownerKind !== "library" && ownerKind !== "inbox") return true;
+  if (ownerKind !== "library" && ownerKind !== "inbox" && ownerKind !== "calendar") return true;
 
   if (
     record.kind === "skill" ||
@@ -1076,13 +1084,14 @@ export const WorkbenchSceneSnapshotSchema = z.preprocess(
       if (
         scene.owner.kind === "project" ||
         scene.owner.kind === "inbox" ||
+        scene.owner.kind === "calendar" ||
         scene.owner.kind === "customize"
       ) {
         const homeScope =
           scene.primary?.kind === "inbox" ? inboxScopeKey(scene.primary.config.scope) : null;
         const validHome =
-          scene.owner.kind === "customize"
-            ? scene.primary?.kind === "customize"
+          scene.owner.kind === "customize" || scene.owner.kind === "calendar"
+            ? scene.primary?.kind === scene.owner.kind
             : homeScope ===
               inboxScopeKey(
                 scene.owner.kind === "project"

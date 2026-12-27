@@ -185,48 +185,7 @@ export {
   type WorkflowStatus,
 } from "./workflow-status";
 import type { WorkflowStatus } from "./workflow-status";
-
-export type RecurrenceFrequency = "daily" | "weekly" | "monthly" | "yearly";
-
-export type RecurrenceEndCondition = { type: "never" } | { type: "untilDate"; untilDate: string };
-
-export interface RecurrenceConfig {
-  frequency: RecurrenceFrequency;
-  interval: number;
-  byWeekdays?: number[];
-  endCondition?: RecurrenceEndCondition;
-}
-
-export interface ReminderConfig {
-  offsetMinutes: number;
-}
-
-export interface PageOccurrenceActionInput {
-  /** Stable logical identity for exact retry across transport/session loss. */
-  operationId: string;
-  pageId: string;
-  occurrenceStart: Date;
-}
-
-export interface PageOccurrenceCompleteInput extends PageOccurrenceActionInput {
-  /** Preallocated identity for the archived Page created by completion. */
-  createdPageId: string;
-}
-
-export interface PageOccurrenceCommitCursor {
-  readonly storeEpoch: string;
-  readonly commitSeq: number;
-}
-
-export type PageOccurrenceMutationResult =
-  | {
-      readonly success: true;
-      readonly commitCursor: PageOccurrenceCommitCursor;
-    }
-  | {
-      readonly success: false;
-      readonly error?: string;
-    };
+import type { PageScheduleDraft, ScheduleSlot } from "./page-schedule";
 
 /** Compatibility projection for one Page row in a Database View. */
 export interface DatabasePage {
@@ -244,12 +203,8 @@ export interface DatabasePage {
   /** Canonical IDs of options owned by the built-in `tags` Property. */
   tags: string[];
   dueDate?: Date;
-  scheduledStart?: Date;
-  scheduledEnd?: Date;
-  isAllDay?: boolean;
-  recurrence?: RecurrenceConfig;
-  reminders?: ReminderConfig[];
-  scheduleTimezone?: string;
+  /** Where the current occurrence is on the reader's clock. */
+  schedule?: ScheduleSlot;
   assignee?: PageAssignee | null;
   owner?: string;
   work?: WorkSummary;
@@ -300,12 +255,6 @@ export interface PageInput {
   /** Canonical IDs of options owned by the built-in `tags` Property. */
   tags?: string[];
   dueDate?: Date | null;
-  scheduledStart?: Date | null;
-  scheduledEnd?: Date | null;
-  isAllDay?: boolean | null;
-  recurrence?: RecurrenceConfig | null;
-  reminders?: ReminderConfig[];
-  scheduleTimezone?: string | null;
   assignee?: PageAssignee | null;
   pageWork?: PageWork;
   runInTarget?: PageRunInTarget;
@@ -321,6 +270,8 @@ export interface PageCreateTagOptionInput {
 }
 
 export type PageCreateInput = Omit<PageInput, "tags"> & {
+  /** An existing Page's schedule changes through its own command. */
+  readonly schedule?: PageScheduleDraft;
   readonly id?: string;
   /**
    * Selected option identities. `name` is metadata only when this exact create

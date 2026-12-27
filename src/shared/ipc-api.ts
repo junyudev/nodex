@@ -45,6 +45,7 @@ import type { NativeResourceData, NativeResourceReadInput } from "./native-resou
 import type { McpAppDataIpcApi } from "./mcp-app/mcp-app-data";
 import type { AgentAccountIpcApi } from "./agent-accounts-api";
 import type { AcpIpcApi } from "./acp-api";
+import type { AgentWorkReadInput, AgentWorkSpan } from "./agent-work";
 import type { AgentsMapReadInput, AgentsMapSnapshot } from "./agents-map";
 import type { AgentRuntimeIpcApi } from "./agent-runtime-api";
 import type { RendererFrameHealth } from "./diagnostics/frame-health";
@@ -95,6 +96,12 @@ import type { CodexPersistedHistorySearchReadPage } from "./codex-persisted-hist
 
 import type { GitRepositoryIdentity } from "./git-repository-identity";
 import type { ContentRoutingContext } from "./content-routing-context";
+import type {
+  ScheduleApplyInput,
+  ScheduleApplyValue,
+  ScheduleRead,
+  ScheduleReadResult,
+} from "./page-schedule";
 import type { LocalPathPresentationContext } from "./local-path-presentation";
 import type {
   ManagedAssetImageBytes,
@@ -386,9 +393,6 @@ import type {
   UpdateCodexDeveloperInstructionSettingsInput,
   UpdateCodexGitSettingsInput,
   ClipboardPastePayload,
-  PageOccurrenceActionInput,
-  PageOccurrenceCompleteInput,
-  PageOccurrenceMutationResult,
   PageSearchMetadataSnapshot,
   BackupJobStatus,
   BackupStartResult,
@@ -727,6 +731,10 @@ export interface IpcApi
   "agent-runtime:agents-map:read": {
     args: [input: AgentsMapReadInput];
     result: AgentsMapSnapshot;
+  };
+  "agent-runtime:work:read": {
+    args: [input: AgentWorkReadInput];
+    result: readonly AgentWorkSpan[];
   };
   "codex:turn-presentation:capture": {
     args: [input: CodexTurnPresentationCaptureInput];
@@ -1481,13 +1489,13 @@ export interface IpcApi
     args: [projectFilterIds: string[] | undefined, pageIds?: string[]];
     result: PageSearchMetadataSnapshot;
   };
-  "page:occurrence:complete": {
-    args: [projectId: string | null, input: PageOccurrenceCompleteInput, sessionId?: string];
-    result: PageOccurrenceMutationResult;
+  "schedule:read": {
+    args: [read: ScheduleRead];
+    result: CoreResult<ScheduleReadResult>;
   };
-  "page:occurrence:skip": {
-    args: [projectId: string | null, input: PageOccurrenceActionInput, sessionId?: string];
-    result: PageOccurrenceMutationResult;
+  "schedule:apply": {
+    args: [input: ScheduleApplyInput];
+    result: CoreLocalCommitResult<ScheduleApplyValue>;
   };
   "backup:list": { args: []; result: BackupRecord[] };
   "backup:capacity:get": { args: []; result: BackupCapacity };
@@ -3377,12 +3385,6 @@ export interface IpcEvents extends DeepLinkOpenEvents {
   "project-sessions-changed": ProjectSessionsChangeEvent;
   "execution-holds-changed": import("./work-application").ExecutionHoldInvalidation;
   "inbox-changed": import("./inbox").InboxChangedEvent;
-  "reminder:open": {
-    spaceId?: string;
-    projectId: string;
-    pageId: string;
-    occurrenceStart: string;
-  };
   "terminal-data": TerminalDataEvent;
   "terminal-init-log": TerminalInitLogEvent;
   "terminal-attached": TerminalAttachedEvent;

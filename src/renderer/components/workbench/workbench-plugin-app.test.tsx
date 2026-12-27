@@ -55,6 +55,7 @@ test("only the current Project's enabled global app appears in the rail", async 
       onOpenPluginApp={onOpenPluginApp}
       onHome={noop}
       onSpace={noop}
+      onCalendar={noop}
       onAutomations={noop}
       onInsights={noop}
       onCustomize={noop}

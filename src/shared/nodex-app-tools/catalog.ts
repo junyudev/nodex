@@ -26,6 +26,7 @@ import {
 import { inboxDecideTool, inboxReadTool, sendToInboxTool } from "./inbox-schema";
 import { cancelWaitTool, waitForTool } from "./wait-schema";
 import { automationTool } from "./automation-schema";
+import { readCalendarTool, schedulePagesTool } from "./schedule-schema";
 import { workbenchObservationToolCatalog } from "./workbench-observation-schemas";
 import { workbenchControlToolCatalog } from "./workbench-control-schemas";
 import { sessionPresentationToolCatalog } from "./session-presentation-schemas";
@@ -61,6 +62,7 @@ export const appToolGroups = {
   messageHandback: [handBackMessageTool],
   decisions: decisionRunToolCatalog,
   automations: [automationTool],
+  schedules: [readCalendarTool, schedulePagesTool],
   workspace: [...sidebarToolCatalog, ...sessionToolCatalog],
   sessionControls: sessionControlToolCatalog,
   session: sessionObservationToolCatalog,

@@ -1,5 +1,6 @@
 import { getContentIntl } from "@/lib/i18n";
 import { propertyLabel } from "@/lib/database-labels";
+import { DEFAULT_DATABASE_VIEW_CALENDAR } from "../../shared/database-kernel";
 import type {
   DatabaseViewFilterGroup,
   DatabaseViewFilterNode,
@@ -94,6 +95,16 @@ export const databaseViewConfigWithoutProperty = (
     conditionalColors: config.presentation.conditionalColors.filter(
       (rule) => rule.propertyId !== propertyId,
     ),
+    calendar: {
+      placeBy:
+        config.presentation.calendar.placeBy === propertyId
+          ? DEFAULT_DATABASE_VIEW_CALENDAR.placeBy
+          : config.presentation.calendar.placeBy,
+      ...(config.presentation.calendar.colorBy &&
+      config.presentation.calendar.colorBy !== propertyId
+        ? { colorBy: config.presentation.calendar.colorBy }
+        : {}),
+    },
   },
 });
 

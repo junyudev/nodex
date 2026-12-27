@@ -66,6 +66,10 @@ function resolveLocationTitleParts(
       return [
         intl.formatMessage({ id: "lib.workbenchWindowTitle.inbox", defaultMessage: "Inbox" }),
       ];
+    case "calendar":
+      return [
+        intl.formatMessage({ id: "lib.workbenchWindowTitle.calendar", defaultMessage: "Calendar" }),
+      ];
     case "empty":
     case "pending-worktree":
       return [presentSessionTitle(null, intl)];

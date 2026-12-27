@@ -12,6 +12,7 @@ import { WorkbenchAppRail } from "./workbench-app-rail";
 test("rail entries remain keyboard reachable and reflect the selected destination", async () => {
   const onHome = vi.fn();
   const onSpace = vi.fn();
+  const onCalendar = vi.fn();
   const onAutomations = vi.fn();
   const onInsights = vi.fn();
   const onCustomize = vi.fn();
@@ -33,6 +34,10 @@ test("rail entries remain keyboard reachable and reflect the selected destinatio
           onSpace();
           setDestination("space");
         }}
+        onCalendar={() => {
+          onCalendar();
+          setDestination("calendar");
+        }}
         onAutomations={() => {
           onAutomations();
           setDestination("automations");
@@ -48,11 +53,12 @@ test("rail entries remain keyboard reachable and reflect the selected destinatio
   const view = render(<RailHarness />);
   const home = view.getByRole("button", { name: "Home" });
   const space = view.getByRole("button", { name: "Space" });
+  const calendar = view.getByRole("button", { name: "Calendar" });
   const automations = view.getByRole("button", { name: "Automations" });
   const insights = view.getByRole("button", { name: "Insights" });
   const plugins = view.getByRole("button", { name: "Customize" });
   const current = () =>
-    [home, space, automations, insights, plugins]
+    [home, space, calendar, automations, insights, plugins]
       .filter((button) => button.getAttribute("aria-current") === "page")
       .map((button) => button.getAttribute("aria-label"));
   expect(current()).toEqual(["Home"]);
@@ -70,6 +76,14 @@ test("rail entries remain keyboard reachable and reflect the selected destinatio
   expect(onSpace).toHaveBeenCalledOnce();
   expect(onHome).not.toHaveBeenCalled();
   expect(current()).toEqual(["Space"]);
+
+  await act(async () => {
+    await userEvent.tab();
+    await userEvent.keyboard("{Enter}");
+  });
+  expect(document.activeElement).toBe(calendar);
+  expect(onCalendar).toHaveBeenCalledOnce();
+  expect(current()).toEqual(["Calendar"]);
 
   await act(async () => {
     await userEvent.tab();
@@ -104,6 +118,7 @@ test("rail entries remain keyboard reachable and reflect the selected destinatio
   expect(insights.querySelector("[stroke]")).toBeNull();
 
   await act(async () => {
+    await userEvent.tab({ shift: true });
     await userEvent.tab({ shift: true });
     await userEvent.tab({ shift: true });
     await userEvent.tab({ shift: true });

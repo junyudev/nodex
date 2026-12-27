@@ -35,7 +35,7 @@ import { AutomationExecution, live } from "./AutomationExecution";
 import { AutomationRetryError } from "../../main/host-runtime/ClockAutomationPolicy";
 import { live as backendRegistryLive } from "../../main/agent-backend/AgentBackendRegistry";
 import { ApplicationSettings } from "../../main/settings/ApplicationSettings";
-import { readAutomationRunNowFailure } from "../../shared/automation-run-now-error";
+import { readAutomationRunNowFailure } from "../../shared/automation-failure";
 import {
   AutomationRunNowError,
   toElectronIpcRendererError,

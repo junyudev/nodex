@@ -427,7 +427,7 @@ fn assert_workflow_status_repair(predecessor_version: i64) {
         ).unwrap();
     let recurring = "019b0000-0000-7000-8000-000000000001";
     let unaffected = "019b0000-0000-7000-8000-000000000002";
-    let scheduled = "019b0000-0000-7000-8000-000000000003";
+    let other = "019b0000-0000-7000-8000-000000000003";
     drop(connection);
     {
         let kernel = SqliteStoreKernel::open_test(home.path()).unwrap();
@@ -446,29 +446,24 @@ fn assert_workflow_status_repair(predecessor_version: i64) {
             adapter: AdapterKind::Test,
         };
         let module = crate::library::LibraryModule::new(&profile, &library, &kernel);
-        for (page_id, repeats) in [(recurring, true), (unaffected, false), (scheduled, false)] {
+        for (page_id, finished) in [(recurring, true), (unaffected, false), (other, false)] {
             module.apply(
                 &context,
                 ModuleApplyRequest {
                     contract_version: LIBRARY_CONTRACT_VERSION,
-                    operation_id: operation_id("seed-scheduled-page"),
+                    operation_id: operation_id("seed-page"),
                     store_epoch: StoreEpoch(epoch.clone()),
                     intent: LibraryIntent::ApplyPageLifecycle {
                         mutation: Box::new(LibraryPageLifecycleMutation::CreatePage {
                             page_id: page_id.into(),
-                            title: format!("Scheduled {page_id}"),
+                            title: format!("Page {page_id}"),
                             rich_title: None,
                             markdown: String::new(),
-                            status: Some(if repeats { LibraryPageWorkflowStatus::Done } else { LibraryPageWorkflowStatus::Plan }),
+                            status: Some(if finished { LibraryPageWorkflowStatus::Done } else { LibraryPageWorkflowStatus::Plan }),
                             priority: None,
                             estimate: None,
                             due_date: None,
-                            scheduled_start: Some("2026-09-01T12:00:00.000Z".into()),
-                            scheduled_end: Some("2026-09-01T13:00:00.000Z".into()),
-                            is_all_day: false,
-                            recurrence: repeats.then(|| json!({"frequency":"daily","interval":1})),
-                            reminders: if repeats { vec![json!({"offsetMinutes":15})] } else { vec![] },
-                            schedule_timezone: Some("UTC".into()),
+                            schedule: None,
                             assignee: None,
                             run_in_target: "localProject".into(),
                             run_in_local_path: None,
@@ -547,8 +542,6 @@ fn assert_workflow_status_repair(predecessor_version: i64) {
              SELECT data_source_id,id,'status','select',json_quote('triage'),1,created_at
              FROM data_source_page_memberships WHERE id LIKE 'scale:%';
              CREATE TEMP TABLE migration_projection_writes(kind, page_id);
-             CREATE TEMP TRIGGER watch_schedule_repair AFTER UPDATE ON main.scheduled_page_index
-             BEGIN INSERT INTO migration_projection_writes VALUES ('schedule', NEW.page_block_id); END;
              CREATE TEMP TRIGGER watch_view_repair AFTER UPDATE ON main.page_read_model
              BEGIN INSERT INTO migration_projection_writes VALUES ('row', NEW.page_block_id); END;",
         )?;
@@ -559,6 +552,18 @@ fn assert_workflow_status_repair(predecessor_version: i64) {
     } else {
         super::rewind_page_search_to_v212(&connection).unwrap();
     }
+    connection
+        .execute(
+            "INSERT INTO scheduled_page_index(page_block_id, library_id, lifecycle, scheduled_start,
+               scheduled_end, recurrence_json, reminders_json, schedule_timezone,
+               source_metadata_revision, updated_at)
+             SELECT id, library_id, lifecycle, '2026-09-01T12:00:00.000Z', '2026-09-01T13:00:00.000Z',
+               '{\"frequency\":\"daily\",\"interval\":1}', '[{\"offsetMinutes\":15}]', 'Asia/Shanghai',
+               metadata_revision, updated_at
+             FROM blocks WHERE id = ?1",
+            [recurring],
+        )
+        .unwrap();
     let migrated = prepare_profile_store(&mut connection, home.path()).unwrap();
     assert_eq!(migrated.migrated_from_version, Some(predecessor_version));
     assert_eq!(migrated.schema_version, super::CURRENT_STORE_REVISION);
@@ -580,16 +585,18 @@ fn assert_workflow_status_repair(predecessor_version: i64) {
     );
     validate_store(&connection).unwrap();
     super::super::store_validation::validate_store_semantics(&connection).unwrap();
-    let schedules = json_column(&connection,
-        "SELECT json_group_array(json_array(index_row.page_block_id, scheduled_start, scheduled_end,
-           json(recurrence_json), json(reminders_json), index_row.source_metadata_revision = block.metadata_revision))
-         FROM scheduled_page_index index_row JOIN blocks block ON block.id = index_row.page_block_id
-         WHERE json_type(recurrence_json) = 'object'");
     assert_eq!(
-        schedules,
-        json!([[recurring, "2026-09-01T12:00:00.000Z",
-        "2026-09-01T13:00:00.000Z", {"frequency":"daily","interval":1},
-        [{"offsetMinutes":15}], 1]])
+        json_column(
+            &connection,
+            "SELECT json_group_array(json_array(page_id, json(rules_json), json(reminders_json)))
+             FROM page_schedules"
+        ),
+        json!([[
+            recurring,
+            [{"start": "2026-09-01T20:00", "length": 60,
+              "repeat": {"frequency": "daily", "interval": 1}}],
+            [15]
+        ]])
     );
     let repaired: i64 = connection
         .query_row(
@@ -620,21 +627,14 @@ fn assert_workflow_status_repair(predecessor_version: i64) {
         ),
         json!(["2099-01-01T00:00:00.000Z", "2099-01-01T00:00:00.000Z"])
     );
+    // One write repairs the status; the other drops the old schedule fields.
     assert_eq!(
         json_column(
             &connection,
             "SELECT json_group_array(kind) FROM migration_projection_writes
          WHERE page_id = '019b0000-0000-7000-8000-000000000002'"
         ),
-        json!(["row"])
-    );
-    assert_eq!(
-        json_column(
-            &connection,
-            "SELECT json_array(count(*), count(DISTINCT page_id)) FROM migration_projection_writes
-         WHERE kind = 'schedule'"
-        ),
-        json!([2, 2])
+        json!(["row", "row"])
     );
     assert_eq!(
         crate::database::repair_required_workflow_statuses(&connection, "2026-01-01T00:00:00.000Z")

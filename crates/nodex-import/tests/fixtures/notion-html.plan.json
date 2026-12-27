@@ -529,14 +529,14 @@
           "id": "p-12",
           "name": "Created",
           "schema": {
-            "kind": "datetime"
+            "kind": "date"
           }
         },
         {
           "id": "p-13",
           "name": "Last edited",
           "schema": {
-            "kind": "datetime"
+            "kind": "date"
           }
         }
       ],
@@ -723,7 +723,7 @@
           "kind": "property",
           "property_id": "p-12",
           "value": {
-            "kind": "datetime",
+            "kind": "date",
             "value": "2024-02-01T08:00:00Z"
           }
         },
@@ -731,7 +731,7 @@
           "kind": "property",
           "property_id": "p-13",
           "value": {
-            "kind": "datetime",
+            "kind": "date",
             "value": "2024-02-02T09:10:00Z"
           }
         }

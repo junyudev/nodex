@@ -74,6 +74,7 @@ import {
   parseDatabaseViewRulesOverride,
   databaseViewFilterOperatorsForValueType,
   isDatabaseViewFilterOperator,
+  isDatabaseViewLayout,
   type DatabaseJsonValue,
   type DatabasePropertyValueType,
   type DatabaseViewLayout,
@@ -240,9 +241,7 @@ const readPropertyValueType = (value: unknown, label: string): DatabasePropertyV
 };
 
 const readViewLayout = (value: unknown, label: string): DatabaseViewLayout => {
-  if (value === "board" || value === "list") {
-    return value;
-  }
+  if (isDatabaseViewLayout(value)) return value;
   throw new TypeError(`${label} is unsupported`);
 };
 
@@ -366,20 +365,6 @@ const parsePropertySchema = (
     throw new TypeError(`${label}.format.kind is unsupported`);
   }
   if (kind === "date") {
-    assertExactKeys(schema, label, ["kind"], ["dateFormat"]);
-    const dateFormat = schema.dateFormat ?? "full";
-    if (
-      dateFormat !== "full" &&
-      dateFormat !== "month_day_year" &&
-      dateFormat !== "day_month_year" &&
-      dateFormat !== "year_month_day" &&
-      dateFormat !== "relative"
-    ) {
-      throw new TypeError(`${label}.dateFormat is unsupported`);
-    }
-    return { kind, dateFormat };
-  }
-  if (kind === "datetime") {
     assertExactKeys(schema, label, ["kind"], ["dateFormat", "timeFormat"]);
     const dateFormat = schema.dateFormat ?? "full";
     const timeFormat = schema.timeFormat ?? "twelve_hour";
@@ -524,7 +509,7 @@ const parsePropertyValueInput = (
     // Text is content, not an identity: preserve empty values and whitespace exactly.
     return { kind, value: input.value };
   }
-  if (kind === "date" || kind === "datetime") {
+  if (kind === "date") {
     assertExactKeys(input, label, ["kind", "value"]);
     return { kind, value: readString(input.value, `${label}.value`, 64 * 1024) };
   }

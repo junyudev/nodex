@@ -1,0 +1,1 @@
+See your other calendars beside your work. Calendar can subscribe to the iCal address that Google Calendar, iCloud and Outlook offer in a calendar's sharing settings. Only you see those events, Nodex never changes them, and one click turns an event into a page.

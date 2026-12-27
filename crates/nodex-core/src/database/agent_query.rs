@@ -103,18 +103,18 @@ fn properties(
             },
         ));
     }
-    for property_id in super::page_work_fields::IDS {
+    for property_id in super::page_fields::IDS {
         if !projected.contains(property_id) {
             continue;
         }
-        let (name, rank_key) = super::page_work_fields::presentation(property_id)
-            .ok_or_else(|| internal("Page work field has no presentation"))?;
+        let (name, rank_key) = super::page_fields::presentation(property_id)
+            .ok_or_else(|| internal("Built-in field has no presentation"))?;
         ranked.push((
             rank_key.to_owned(),
             DatabaseAgentProperty {
                 property_id: property_id.to_owned(),
                 name: name.to_owned(),
-                schema: DatabasePropertySchema::Assignment,
+                schema: super::page_fields::schema(property_id),
                 options: Vec::new(),
             },
         ));

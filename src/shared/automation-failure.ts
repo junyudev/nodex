@@ -1,4 +1,5 @@
 import type { IntlShape } from "@formatjs/intl";
+import { AUTOMATION_RUN_NOW_FAILURE_MARKER } from "./automation-run-now-error";
 import { defineMessages, type MessageDescriptor } from "./i18n/messages";
 
 /**
@@ -47,10 +48,6 @@ export const AUTOMATION_FAILURE_CATALOG = {
 >;
 
 export type AutomationFailureCode = keyof typeof AUTOMATION_FAILURE_CATALOG;
-
-export const AUTOMATION_FAILURE_CODES = Object.keys(
-  AUTOMATION_FAILURE_CATALOG,
-) as readonly AutomationFailureCode[];
 
 /**
  * A failure as Core records it. `params` holds the values its sentence names: `model` and
@@ -246,6 +243,20 @@ export function parseAutomationFailure(value: unknown): AutomationFailure | null
     params,
     detail: typeof value.detail === "string" && value.detail ? value.detail : null,
   };
+}
+
+/** Why "Run now" was refused, read back from the rejection the renderer received. */
+export function readAutomationRunNowFailure(error: unknown): AutomationFailure | null {
+  const message = error instanceof Error ? error.message : String(error);
+  const index = message.lastIndexOf(AUTOMATION_RUN_NOW_FAILURE_MARKER);
+  if (index < 0) return null;
+  try {
+    return parseAutomationFailure(
+      JSON.parse(message.slice(index + AUTOMATION_RUN_NOW_FAILURE_MARKER.length)),
+    );
+  } catch {
+    return null;
+  }
 }
 
 /** What a failing Automation's Problem carries, so every reader can name and fix it. */

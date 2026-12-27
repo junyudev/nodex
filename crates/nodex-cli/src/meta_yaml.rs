@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use chrono::{DateTime, NaiveDate};
+use chrono::{DateTime, NaiveDate, NaiveDateTime};
 pub use nodex_core_contracts::library::{
     PageMetaProjectionV2, ProjectedIdentityV1, ProjectedPropertyTypeV1, ProjectedPropertyV1,
     ProjectedPropertyValueV1, ProjectedRelationSummaryV1, ProjectedScheduleV1,
@@ -596,7 +596,6 @@ fn validate_property(
         "select" => ProjectedPropertyTypeV1::Select,
         "multi_select" => ProjectedPropertyTypeV1::MultiSelect,
         "date" => ProjectedPropertyTypeV1::Date,
-        "datetime" => ProjectedPropertyTypeV1::Datetime,
         "relation" => ProjectedPropertyTypeV1::Relation,
         "assignment" => ProjectedPropertyTypeV1::Assignment,
         _ => return Err(invalid("unsupported Property type").at_path(type_path)),
@@ -731,13 +730,8 @@ fn validate_property_value(
             ))
         }
         (ProjectedPropertyTypeV1::Date, Value::String(value)) => {
-            NaiveDate::parse_from_str(&value, "%Y-%m-%d")
-                .map_err(|_| invalid("date value must use YYYY-MM-DD").at_path(path))?;
+            validate_date(&value, path)?;
             Ok(ProjectedPropertyValueV1::Date(value))
-        }
-        (ProjectedPropertyTypeV1::Datetime, Value::String(value)) => {
-            validate_rfc3339(&value, path)?;
-            Ok(ProjectedPropertyValueV1::Datetime(value))
         }
         _ => Err(at_span(
             invalid("Property value does not match its declared type").at_path(path),
@@ -802,66 +796,43 @@ fn validate_identity(
 fn validate_schedule(value: SpannedValue) -> Result<ProjectedScheduleV1, CliError> {
     let span = value.span;
     let mut schedule = expect_mapping(value, "schedule", "schedule")?;
-    expect_exact_keys(
-        &schedule,
-        &["start", "end", "timezone", "all_day"],
-        span,
-        "schedule",
-    )?;
-    let start = expect_bounded_string(
-        take(&mut schedule, "start", "schedule")?,
-        "schedule.start",
-        128,
-    )?;
-    let end = expect_bounded_string(take(&mut schedule, "end", "schedule")?, "schedule.end", 128)?;
-    let start_date = validate_rfc3339(&start, "schedule.start")?;
-    let end_date = validate_rfc3339(&end, "schedule.end")?;
-    if end_date <= start_date {
-        return Err(invalid("schedule end must be later than start").at_path("schedule.end"));
-    }
-    let timezone = match take(&mut schedule, "timezone", "schedule")? {
-        SpannedValue {
-            value: Value::Null, ..
-        } => None,
-        value => {
-            let timezone = expect_bounded_string(value, "schedule.timezone", 128)?;
-            timezone.parse::<chrono_tz::Tz>().map_err(|_| {
-                invalid("schedule timezone must be an IANA name").at_path("schedule.timezone")
-            })?;
-            Some(timezone)
-        }
-    };
-    let all_day_node = take(&mut schedule, "all_day", "schedule")?;
-    let all_day = match all_day_node.value {
-        Value::Bool(value) => value,
-        _ => {
-            return Err(at_span(
-                invalid("schedule all_day must be boolean").at_path("schedule.all_day"),
-                all_day_node.span,
-            ));
+    expect_exact_keys(&schedule, &["when", "timezone", "repeat"], span, "schedule")?;
+    let mut text = |key: &str| -> Result<Option<String>, CliError> {
+        match take(&mut schedule, key, "schedule")? {
+            SpannedValue {
+                value: Value::Null, ..
+            } => Ok(None),
+            value => expect_bounded_string(value, &format!("schedule.{key}"), 512).map(Some),
         }
     };
     Ok(ProjectedScheduleV1 {
-        start,
-        end,
-        timezone,
-        all_day,
+        when: text("when")?
+            .ok_or_else(|| invalid("schedule when must be a date").at_path("schedule.when"))?,
+        timezone: text("timezone")?,
+        repeat: text("repeat")?,
     })
 }
 
-fn validate_rfc3339(value: &str, path: &str) -> Result<DateTime<chrono::FixedOffset>, CliError> {
-    if !has_explicit_offset(value) {
-        return Err(invalid("datetime must include an explicit RFC 3339 offset").at_path(path));
+/// A day, a wall-clock time or an instant, or two of the same kind as `START/END`.
+fn validate_date(value: &str, path: &str) -> Result<(), CliError> {
+    let form = |part: &str| match part.len() {
+        10 => NaiveDate::parse_from_str(part, "%Y-%m-%d").ok().map(|_| 0),
+        16 => NaiveDateTime::parse_from_str(part, "%Y-%m-%dT%H:%M")
+            .ok()
+            .map(|_| 1),
+        _ => DateTime::parse_from_rfc3339(part).ok().map(|_| 2),
+    };
+    let valid = match value.split_once('/') {
+        Some((start, end)) => form(start).is_some() && form(start) == form(end),
+        None => form(value).is_some(),
+    };
+    if valid {
+        return Ok(());
     }
-    DateTime::parse_from_rfc3339(value)
-        .map_err(|_| invalid("datetime must be valid RFC 3339").at_path(path))
-}
-
-fn has_explicit_offset(value: &str) -> bool {
-    value.ends_with('Z')
-        || value.get(10..).is_some_and(|tail| {
-            tail.contains('+') || tail.rfind('-').is_some_and(|index| index > 0)
-        })
+    Err(invalid(
+        "date value must be YYYY-MM-DD, YYYY-MM-DDTHH:MM or RFC 3339, alone or as START/END",
+    )
+    .at_path(path))
 }
 
 fn expect_mapping(
@@ -977,10 +948,9 @@ properties:
     type: "number"
     value: 1.25
 schedule:
-  start: "2026-07-20T09:00:00+08:00"
-  end: "2026-07-20T10:00:00+08:00"
-  timezone: "Asia/Shanghai"
-  all_day: false
+  when: "2026-07-20T09:00/2026-07-20T10:00"
+  timezone: null
+  repeat: "FREQ=DAILY"
 "#;
 
     #[test]
@@ -989,10 +959,9 @@ schedule:
         let reordered = parse(
             br#"# formatting is not semantic
 schedule:
-  all_day: false
-  timezone: "Asia/Shanghai"
-  end: "2026-07-20T10:00:00+08:00"
-  start: "2026-07-20T09:00:00+08:00"
+  repeat: "FREQ=DAILY"
+  timezone: null
+  when: "2026-07-20T09:00/2026-07-20T10:00"
 properties:
   p_score000: { value: 1.25, type: number, name: Score }
   status:

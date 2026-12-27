@@ -30,6 +30,7 @@ mod page_files;
 mod page_lifecycle;
 mod page_mutation;
 mod page_properties;
+mod page_schedule;
 pub mod patch;
 pub mod presentation;
 mod retry_key;

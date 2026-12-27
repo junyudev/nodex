@@ -18,7 +18,11 @@ export function DateCalendarTestSurface({
       <button type="button" disabled={disabled} onClick={onToday}>
         Today
       </button>
-      <button type="button" disabled={disabled} onClick={() => onSelect(new Date(2026, 7, 21))}>
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={() => onSelect(new Date(2026, 7, 21), new Date(2026, 7, 21))}
+      >
         Select Aug 21
       </button>
     </div>

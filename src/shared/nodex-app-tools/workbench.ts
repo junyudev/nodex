@@ -93,6 +93,11 @@ export const WorkbenchSurfaceReferenceSchema = z.discriminatedUnion("kind", [
   }),
   z.strictObject({
     ...referenceBase,
+    kind: z.literal("calendar"),
+    config: z.strictObject({}),
+  }),
+  z.strictObject({
+    ...referenceBase,
     kind: z.literal("db_view"),
     config: WorkbenchDbViewSurfaceConfigSchema,
   }),
@@ -508,6 +513,7 @@ function observedTargetKey(surface: WorkbenchSurfaceReference): string {
   const { kind, config } = surface;
   if (kind === "conversation") return JSON.stringify([kind, config.sessionId]);
   if (kind === "inbox") return JSON.stringify([kind, inboxScopeKey(config.scope)]);
+  if (kind === "calendar") return kind;
   if (kind === "github_thread") return gitHubThreadKey(config.thread);
   if (kind === "browser") return JSON.stringify([kind, config.browserTabId]);
   if (

@@ -13,6 +13,7 @@ import { AERIAL_VIEW_TITLE, PANEL_TOOL_TITLE_MESSAGES } from "./workbench-panel-
 
 const messages = defineMessages({
   inbox: { id: "lib.workbenchSceneTabPresentation.inbox", defaultMessage: "Inbox" },
+  calendar: { id: "lib.workbenchWindowTitle.calendar", defaultMessage: "Calendar" },
   page: { id: "workbench.workbenchPageFileSurface.page", defaultMessage: "Page" },
   file: { id: "workbench.useWorkbenchPanelProjection.file", defaultMessage: "File" },
 });
@@ -42,6 +43,8 @@ export function presentWorkbenchPanelTabTitle(
   switch (tab.kind) {
     case "inbox":
       return intl.formatMessage(messages.inbox);
+    case "calendar":
+      return intl.formatMessage(messages.calendar);
     case "conversation":
     case "side_chat":
       return presentSessionTitle(snapshot, intl);

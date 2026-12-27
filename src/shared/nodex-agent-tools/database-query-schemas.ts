@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   DATABASE_PROPERTY_VALUE_TYPES,
+  DATABASE_VIEW_LAYOUTS,
   type DatabasePropertyValueType,
   type DatabaseViewFilterClause,
   type DatabaseViewFilterGroup,
@@ -15,7 +16,7 @@ export const DatabasePropertyValueTypeSchema = z.enum(
   DATABASE_PROPERTY_VALUE_TYPES,
 ) satisfies z.ZodType<DatabasePropertyValueType>;
 
-export const DatabaseViewLayoutSchema = z.enum(["board", "list"]);
+export const DatabaseViewLayoutSchema = z.enum(DATABASE_VIEW_LAYOUTS);
 
 const DatabaseViewFilterOperatorSchema = z.enum([
   "equals",

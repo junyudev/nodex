@@ -16,7 +16,6 @@ describe("database/settings-configuration authoritative scenario", () => {
         expect(facts.customPropertyKinds).toEqual([
           "checkbox",
           "date",
-          "datetime",
           "multi_select",
           "number",
           "relation",

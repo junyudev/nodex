@@ -1,4 +1,5 @@
 import {
+  DEFAULT_DATABASE_VIEW_CALENDAR,
   stableStringifyDatabaseJson,
   type DatabaseJsonValue,
   type DatabaseViewFilterClause,
@@ -45,6 +46,7 @@ export const emptyDatabaseViewConfig = (): DatabaseViewConfigV6 => ({
       showDescription: true,
     },
     conditionalColors: [],
+    calendar: DEFAULT_DATABASE_VIEW_CALENDAR,
   },
 });
 

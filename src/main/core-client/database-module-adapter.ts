@@ -50,7 +50,7 @@ import {
   toCoreDatabaseViewPreferencesOverride,
   toCoreDatabaseViewPresentationOverride,
   toCoreDatabaseViewRulesOverride,
-} from "./database-presentation-adapter";
+} from "../../shared/core-database-view-preferences";
 import type {
   CoreClientPort,
   CoreRequestOptions,
@@ -385,11 +385,8 @@ const toCorePropertySchema = (
     };
   }
   if (schema.kind === "date") {
-    return { kind: "date", date_format: schema.dateFormat };
-  }
-  if (schema.kind === "datetime") {
     return {
-      kind: "datetime",
+      kind: "date",
       date_format: schema.dateFormat,
       time_format: schema.timeFormat,
     };
@@ -1060,18 +1057,9 @@ const mapCorePropertySchema = (
         DataSourcePropertyRecordV2["schema"],
         { readonly kind: "date" }
       >["dateFormat"],
-    };
-  }
-  if (schemaKind === "datetime") {
-    return {
-      kind: "datetime",
-      dateFormat: (schema.date_format ?? "full") as Extract<
-        DataSourcePropertyRecordV2["schema"],
-        { readonly kind: "datetime" }
-      >["dateFormat"],
       timeFormat: (schema.time_format ?? "twelve_hour") as Extract<
         DataSourcePropertyRecordV2["schema"],
-        { readonly kind: "datetime" }
+        { readonly kind: "date" }
       >["timeFormat"],
     };
   }
@@ -1091,7 +1079,6 @@ export const mapCorePropertyDescriptor = (input: unknown): DataSourcePropertyRec
       "select",
       "multi_select",
       "date",
-      "datetime",
       "relation",
     ].includes(schemaKind)
   ) {

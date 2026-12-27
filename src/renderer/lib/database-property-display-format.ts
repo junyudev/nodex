@@ -4,6 +4,14 @@ import type {
   DatabaseNumberFormatV2,
   DatabaseTimeFormatV2,
 } from "../../shared/database-module-v2";
+import { firstDay, lastDay, type DateValue } from "../../shared/date-value";
+import {
+  DAY_MINUTES,
+  instantOf,
+  isAllDaySlot,
+  slotEnd,
+  slotStart,
+} from "../../shared/page-schedule";
 
 export const formatDatabaseNumber = (
   value: number,
@@ -77,6 +85,14 @@ const localeForDateFormat = (format: DatabaseDateFormatV2, locale?: string): str
   return locale;
 };
 
+const timeOptions = (format: DatabaseTimeFormatV2): Intl.DateTimeFormatOptions =>
+  format === "twelve_hour"
+    ? { hour: "numeric", minute: "2-digit", hourCycle: "h12" }
+    : { hour: "2-digit", minute: "2-digit", hourCycle: "h23" };
+
+const formatTimeOfDay = (date: Date, format: DatabaseTimeFormatV2, locale?: string): string =>
+  new Intl.DateTimeFormat(locale ?? getIntl().locale, timeOptions(format)).format(date);
+
 export const formatDatabaseDate = (input: {
   readonly date: Date;
   readonly dateFormat: DatabaseDateFormatV2;
@@ -87,24 +103,45 @@ export const formatDatabaseDate = (input: {
   if (input.dateFormat === "relative") {
     const relative = relativeDate(input.date, input.now ?? new Date());
     if (!input.timeFormat) return relative;
-    const time = new Intl.DateTimeFormat(input.locale ?? getIntl().locale, {
-      hour: "numeric",
-      minute: "2-digit",
-      hour12: input.timeFormat === "twelve_hour",
-    }).format(input.date);
-    return `${relative}, ${time}`;
+    return getIntl().formatMessage(
+      { id: "lib.databasePropertyDisplayFormat.dayAndTime", defaultMessage: "{day}, {time}" },
+      { day: relative, time: formatTimeOfDay(input.date, input.timeFormat, input.locale) },
+    );
   }
   return new Intl.DateTimeFormat(
     localeForDateFormat(input.dateFormat, input.locale ?? getIntl().locale),
     {
       ...dateOptions(input.dateFormat),
-      ...(input.timeFormat
-        ? {
-            hour: "numeric" as const,
-            minute: "2-digit" as const,
-            hour12: input.timeFormat === "twelve_hour",
-          }
-        : {}),
+      ...(input.timeFormat && timeOptions(input.timeFormat)),
     },
   ).format(input.date);
+};
+
+/** A Date Property value: a day, a moment, or where it starts and ends. */
+export const formatDatabaseDateValue = ({
+  value,
+  timeFormat,
+  ...format
+}: {
+  readonly value: DateValue;
+  readonly dateFormat: DatabaseDateFormatV2;
+  readonly timeFormat: DatabaseTimeFormatV2;
+  readonly locale?: string;
+  readonly now?: Date;
+}): string => {
+  const { slot, ended } = value;
+  if (isAllDaySlot(slot)) {
+    const day = (number: number) =>
+      formatDatabaseDate({ ...format, date: instantOf(number * DAY_MINUTES) });
+    const first = day(firstDay(value));
+    return ended ? `${first} → ${day(lastDay(value))}` : first;
+  }
+  const [start, end] = [instantOf(slotStart(slot)), instantOf(slotEnd(slot))];
+  const from = formatDatabaseDate({ ...format, date: start, timeFormat });
+  if (!ended) return from;
+  const until =
+    localDay(start).getTime() === localDay(end).getTime()
+      ? formatTimeOfDay(end, timeFormat, format.locale)
+      : formatDatabaseDate({ ...format, date: end, timeFormat });
+  return `${from} → ${until}`;
 };

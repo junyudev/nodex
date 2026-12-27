@@ -6,14 +6,7 @@ import type {
   DataSourceDescriptorV2,
   DatabaseViewQueryResultV2,
 } from "./database-module-v2";
-import type {
-  DatabasePageSummary,
-  Estimate,
-  PageRunInTarget,
-  Priority,
-  RecurrenceConfig,
-  ReminderConfig,
-} from "./types";
+import type { DatabasePageSummary, Estimate, PageRunInTarget, Priority } from "./types";
 import type { components } from "@nodex/core-protocol";
 import {
   evaluateDatabaseViewRows,
@@ -23,6 +16,7 @@ import {
 } from "./database-views";
 import { isWorkflowStatus } from "./workflow-status";
 import { isPriority } from "./priority";
+import { parseDateValue } from "./date-value";
 import { assertValidPageInput } from "./page-input-validation";
 import { projectCoreDatabaseQueryRow } from "./core-database-row-projection";
 import { parseDataSourceOptionId } from "./database-identities";
@@ -36,10 +30,6 @@ const INTRINSIC_PROPERTY_KEYS = [
   "run.baseBranch",
   "run.worktreePath",
   "run.environmentPath",
-  "schedule.isAllDay",
-  "schedule.timezone",
-  "recurrence.config",
-  "reminders.config",
 ] as const;
 
 const ESTIMATES = new Set<Estimate>(["xs", "s", "m", "l", "xl"]);
@@ -52,8 +42,7 @@ type DatabasePropertyId =
   | "estimate"
   | "tags"
   | "due_date"
-  | "scheduled_start"
-  | "scheduled_end"
+  | "schedule"
   | "assignee";
 type IntrinsicPropertyKey = (typeof INTRINSIC_PROPERTY_KEYS)[number];
 
@@ -163,29 +152,6 @@ const coreRunTarget = (row: CoreDatabaseRowSummary, value: unknown): PageRunInTa
   return fail(row.page_id, "has an invalid run target");
 };
 
-const coreRecurrence = (
-  row: CoreDatabaseRowSummary,
-  value: unknown,
-): RecurrenceConfig | undefined => {
-  if (value === null) return undefined;
-  if (typeof value === "object" && !Array.isArray(value)) {
-    return value as RecurrenceConfig;
-  }
-  return fail(row.page_id, "intrinsic Property recurrence.config must be an object or null");
-};
-
-const coreReminders = (row: CoreDatabaseRowSummary, value: unknown): ReminderConfig[] => {
-  if (
-    Array.isArray(value) &&
-    value.every(
-      (item) => typeof item === "object" && item !== null && typeof item.offsetMinutes === "number",
-    )
-  ) {
-    return value as ReminderConfig[];
-  }
-  return fail(row.page_id, "intrinsic Property reminders.config must be an array of reminders");
-};
-
 export const projectCoreDatabaseRowSummary = (
   row: CoreDatabaseRowSummary,
   order = row.position_order ?? UNPOSITIONED_PAGE_ORDER,
@@ -196,10 +162,6 @@ export const projectCoreDatabaseRowSummary = (
   }
   if (!Array.isArray(row.rich_title)) {
     return fail(row.page_id, "has an invalid rich title");
-  }
-  const isAllDay = requireCoreIntrinsicValue(row, "schedule.isAllDay");
-  if (typeof isAllDay !== "boolean") {
-    return fail(row.page_id, "intrinsic Property schedule.isAllDay must be a boolean");
   }
   const page: DatabasePageSummary = {
     id: row.page_id,
@@ -219,24 +181,7 @@ export const projectCoreDatabaseRowSummary = (
       "Database Property due_date",
       coreDatabaseValueOr(row, "due_date", null),
     ),
-    scheduledStart: coreOptionalDate(
-      row,
-      "Database Property scheduled_start",
-      coreDatabaseValueOr(row, "scheduled_start", null),
-    ),
-    scheduledEnd: coreOptionalDate(
-      row,
-      "Database Property scheduled_end",
-      coreDatabaseValueOr(row, "scheduled_end", null),
-    ),
-    isAllDay,
-    recurrence: coreRecurrence(row, requireCoreIntrinsicValue(row, "recurrence.config")),
-    reminders: coreReminders(row, requireCoreIntrinsicValue(row, "reminders.config")),
-    scheduleTimezone: coreNullableString(
-      row,
-      "intrinsic Property schedule.timezone",
-      requireCoreIntrinsicValue(row, "schedule.timezone"),
-    ),
+    schedule: parseDateValue(coreDatabaseValueOr(row, "schedule", null))?.slot,
     assignee: parsePageAssignee(row.work.assignee),
     owner: row.work.owner ?? undefined,
     runInTarget: coreRunTarget(row, requireCoreIntrinsicValue(row, "run.target")),
@@ -273,12 +218,6 @@ export const projectCoreDatabaseRowSummary = (
         estimate: page.estimate,
         tags: page.tags,
         dueDate: page.dueDate,
-        scheduledStart: page.scheduledStart,
-        scheduledEnd: page.scheduledEnd,
-        isAllDay: page.isAllDay,
-        recurrence: page.recurrence,
-        reminders: page.reminders,
-        scheduleTimezone: page.scheduleTimezone,
         assignee: page.assignee,
         runInTarget: page.runInTarget,
         runInLocalPath: page.runInLocalPath,

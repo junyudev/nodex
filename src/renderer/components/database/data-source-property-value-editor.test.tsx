@@ -55,7 +55,7 @@ describe("DataSourcePropertyValueEditor", () => {
       name: "Search Workflow target pages",
     },
     { id: "p_date____", valueType: "date", role: "textbox", name: "Workflow date" },
-    { id: "p_datetime", valueType: "datetime", role: "textbox", name: "Workflow date" },
+    { id: "due_date", valueType: "date", role: "textbox", name: "Workflow date" },
   ] as const;
 
   test.each(popoverCases)(

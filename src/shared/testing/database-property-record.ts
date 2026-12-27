@@ -23,16 +23,7 @@ export const testPropertyManagement = (): Pick<
     canRestore: false,
     canPermanentlyDelete: false,
     canManageOptions: true,
-    allowedTypes: [
-      "text",
-      "number",
-      "checkbox",
-      "select",
-      "multi_select",
-      "date",
-      "datetime",
-      "relation",
-    ],
+    allowedTypes: ["text", "number", "checkbox", "select", "multi_select", "date", "relation"],
     blockedReasons: [],
   },
 });
@@ -59,10 +50,8 @@ export const testPropertySemantics = (
       };
     }
     if (valueType === "number") return { kind: "number", format: { kind: "plain" } };
-    if (valueType === "date") return { kind: "date", dateFormat: "full" };
-    if (valueType === "datetime") {
-      return { kind: "datetime", dateFormat: "full", timeFormat: "twelve_hour" };
-    }
+    if (valueType === "date")
+      return { kind: "date", dateFormat: "full", timeFormat: "twelve_hour" };
     return { kind: valueType };
   })();
   const capabilities: DatabasePropertyCapabilitiesV2 = {

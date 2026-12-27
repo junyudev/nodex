@@ -31,8 +31,8 @@ derived; callers must never parse ownership from it.
 
 Property identity is local to one Data Source. The complete unbound address is
 `{ dataSourceId, propertyId }`. Built-in capabilities reserve semantic IDs:
-`status`, `priority`, `estimate`, `tags`, `due_date`, `scheduled_start`,
-`scheduled_end`, and `assignee`. A custom Property uses `p_` followed by eight
+`status`, `priority`, `estimate`, `tags`, `due_date`, `schedule`, `owner`,
+and `assignee`. A custom Property uses `p_` followed by eight
 base64url characters. The persisted and public Property record has no second
 machine `key`; its display name may change without changing identity.
 

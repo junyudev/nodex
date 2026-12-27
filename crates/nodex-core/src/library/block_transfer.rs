@@ -1485,6 +1485,7 @@ fn apply_with_authority(
                 context,
                 operation_id,
                 MutationEffects {
+                    page_schedules: Vec::new(),
                     page_file_entries: Vec::new(),
                     file_revisions: BTreeMap::new(),
                     file_mutation: Default::default(),
@@ -3000,6 +3001,7 @@ fn apply_page_ownership_transfer(
             context,
             operation_id,
             MutationEffects {
+                page_schedules: Vec::new(),
                 page_file_entries: Vec::new(),
                 file_revisions: BTreeMap::new(),
                 file_mutation: Default::default(),
@@ -3221,6 +3223,7 @@ fn apply_page_ownership_copy(
         context,
         operation_id,
         MutationEffects {
+            page_schedules: Vec::new(),
             page_file_entries: Vec::new(),
             file_revisions: BTreeMap::new(),
             file_mutation: Default::default(),
@@ -4493,6 +4496,7 @@ fn apply_page_parent_transfer(
                 context,
                 operation_id,
                 MutationEffects {
+                    page_schedules: Vec::new(),
                     page_file_entries: Vec::new(),
                     file_revisions: BTreeMap::new(),
                     file_mutation: Default::default(),
@@ -6329,11 +6333,11 @@ fn purge_promoted_page(
         [&root.result_page_id],
     )?;
     connection.execute(
-        "DELETE FROM page_read_model WHERE page_block_id = ?1",
+        "DELETE FROM page_schedules WHERE page_id = ?1",
         [&root.result_page_id],
     )?;
     connection.execute(
-        "DELETE FROM scheduled_page_index WHERE page_block_id = ?1",
+        "DELETE FROM page_read_model WHERE page_block_id = ?1",
         [&root.result_page_id],
     )?;
 
@@ -7075,6 +7079,7 @@ fn undo_promotion(
                 context,
                 operation_id,
                 MutationEffects {
+                    page_schedules: Vec::new(),
                     page_file_entries: Vec::new(),
                     file_revisions: BTreeMap::new(),
                     file_mutation: Default::default(),

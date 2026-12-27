@@ -1,12 +1,5 @@
 import { parsePageAssignee, parsePageWork } from "./work-graph";
-import type {
-  PageInput,
-  Estimate,
-  RecurrenceConfig,
-  RecurrenceEndCondition,
-  RecurrenceFrequency,
-  ReminderConfig,
-} from "./types";
+import type { PageInput, Estimate } from "./types";
 import { isPriority } from "./priority";
 import { parseDataSourceOptionId } from "./database-identities";
 import {
@@ -22,10 +15,6 @@ const RUN_IN_TARGET_VALUES: Array<NonNullable<PageInput["runInTarget"]>> = [
   "newWorktree",
   "cloud",
 ];
-
-const RECURRENCE_FREQUENCY_VALUES: RecurrenceFrequency[] = ["daily", "weekly", "monthly", "yearly"];
-
-const MAX_REMINDER_OFFSET_MINUTES = 365 * 24 * 60;
 
 export function assertValidPageInput(input: Partial<PageInput>, mode: "create" | "update"): void {
   if (mode === "create") {
@@ -47,14 +36,6 @@ export function assertValidPageInput(input: Partial<PageInput>, mode: "create" |
   assertOptionalEstimate(input.estimate);
   assertOptionalTags(input.tags);
   assertOptionalDueDate(input.dueDate);
-  assertOptionalDatetime("scheduledStart", input.scheduledStart);
-  assertOptionalDatetime("scheduledEnd", input.scheduledEnd);
-  assertOptionalBoolean("isAllDay", input.isAllDay);
-  assertScheduledRange(input.scheduledStart, input.scheduledEnd);
-  assertAllDaySchedulePair(input.isAllDay, input.scheduledStart, input.scheduledEnd);
-  assertOptionalRecurrence(input.recurrence);
-  assertOptionalReminders(input.reminders);
-  assertOptionalScheduleTimezone(input.scheduleTimezone);
   if (input.assignee !== undefined) parsePageAssignee(input.assignee);
   if (input.pageWork !== undefined && !parsePageWork(input.pageWork))
     throw new TypeError("Page work requires an Owner");
@@ -73,12 +54,6 @@ function assertOptionalString(fieldName: string, value: unknown, maxLength: numb
   if (value.length <= maxLength) return;
 
   throw new Error(`${fieldName} exceeds ${maxLength} characters`);
-}
-
-function assertOptionalBoolean(fieldName: string, value: unknown): void {
-  if (value === undefined) return;
-  if (typeof value === "boolean") return;
-  throw new Error(`Invalid ${fieldName} value`);
 }
 
 function assertOptionalPriority(value: unknown): void {
@@ -135,70 +110,6 @@ function assertOptionalDueDate(value: unknown): void {
   }
 }
 
-function assertOptionalDatetime(fieldName: string, value: unknown): void {
-  if (value === undefined || value === null) return;
-  if (!(value instanceof Date)) {
-    throw new Error(`Invalid ${fieldName} value`);
-  }
-  if (!Number.isFinite(value.getTime())) {
-    throw new Error(`Invalid ${fieldName} value`);
-  }
-}
-
-function assertScheduledRange(start: unknown, end: unknown): void {
-  if (!(start instanceof Date) || !(end instanceof Date)) return;
-  if (end.getTime() <= start.getTime()) {
-    throw new Error("scheduledEnd must be after scheduledStart");
-  }
-}
-
-function assertAllDaySchedulePair(isAllDay: unknown, start: unknown, end: unknown): void {
-  if (isAllDay !== true) return;
-  if (start instanceof Date && end instanceof Date) return;
-  throw new Error("isAllDay requires scheduledStart and scheduledEnd");
-}
-
-function assertOptionalRecurrence(value: unknown): void {
-  if (value === undefined || value === null) return;
-  if (!isRecurrenceConfig(value)) {
-    throw new Error("Invalid recurrence value");
-  }
-}
-
-function assertOptionalReminders(value: unknown): void {
-  if (value === undefined) return;
-  if (!Array.isArray(value)) {
-    throw new Error("Invalid reminders value");
-  }
-
-  const seen = new Set<number>();
-  for (const reminder of value) {
-    if (!isReminderConfig(reminder)) {
-      throw new Error("Invalid reminders value");
-    }
-    if (seen.has(reminder.offsetMinutes)) {
-      throw new Error("Duplicate reminder offsets are not allowed");
-    }
-    if (reminder.offsetMinutes > MAX_REMINDER_OFFSET_MINUTES) {
-      throw new Error(`reminder offset exceeds ${MAX_REMINDER_OFFSET_MINUTES} minutes`);
-    }
-    seen.add(reminder.offsetMinutes);
-  }
-}
-
-function assertOptionalScheduleTimezone(value: unknown): void {
-  if (value === undefined || value === null) return;
-  if (typeof value !== "string" || value.trim().length === 0) {
-    throw new Error("Invalid scheduleTimezone value");
-  }
-
-  try {
-    Intl.DateTimeFormat(undefined, { timeZone: value });
-  } catch {
-    throw new Error(`Invalid scheduleTimezone "${value}"`);
-  }
-}
-
 function assertOptionalRunInTarget(value: unknown): void {
   if (value === undefined) return;
   if (typeof value !== "string") {
@@ -243,55 +154,4 @@ function assertOptionalRunInEnvironmentPath(value: unknown): void {
   if (typeof value !== "string") {
     throw new Error("Invalid runInEnvironmentPath value");
   }
-}
-
-function isReminderConfig(value: unknown): value is ReminderConfig {
-  if (typeof value !== "object" || value === null) return false;
-  const candidate = value as { offsetMinutes?: unknown };
-  return Number.isInteger(candidate.offsetMinutes) && (candidate.offsetMinutes as number) >= 0;
-}
-
-function isRecurrenceConfig(value: unknown): value is RecurrenceConfig {
-  if (typeof value !== "object" || value === null) return false;
-  const recurrence = value as {
-    frequency?: unknown;
-    interval?: unknown;
-    byWeekdays?: unknown;
-    endCondition?: unknown;
-  };
-
-  if (typeof recurrence.frequency !== "string") return false;
-  if (!RECURRENCE_FREQUENCY_VALUES.includes(recurrence.frequency as RecurrenceFrequency))
-    return false;
-  if (!Number.isInteger(recurrence.interval) || (recurrence.interval as number) < 1) return false;
-
-  if (recurrence.byWeekdays !== undefined) {
-    if (!Array.isArray(recurrence.byWeekdays)) return false;
-    if (recurrence.byWeekdays.length === 0) return false;
-    const unique = new Set<number>();
-    for (const day of recurrence.byWeekdays) {
-      if (!Number.isInteger(day) || (day as number) < 0 || (day as number) > 6) return false;
-      unique.add(day as number);
-    }
-    if (unique.size !== recurrence.byWeekdays.length) return false;
-  }
-
-  if (recurrence.frequency === "weekly" && recurrence.byWeekdays === undefined) {
-    return false;
-  }
-
-  if (recurrence.endCondition !== undefined && !isRecurrenceEndCondition(recurrence.endCondition)) {
-    return false;
-  }
-
-  return true;
-}
-
-function isRecurrenceEndCondition(value: unknown): value is RecurrenceEndCondition {
-  if (typeof value !== "object" || value === null) return false;
-  const condition = value as { type?: unknown; untilDate?: unknown };
-  if (condition.type === "never") return true;
-  if (condition.type !== "untilDate") return false;
-  if (typeof condition.untilDate !== "string") return false;
-  return /^\d{4}-\d{2}-\d{2}$/.test(condition.untilDate);
 }

@@ -31,6 +31,8 @@ const api = vi.hoisted(() => ({
   subscribeAutomationRunsUpdates: vi.fn(() => () => undefined),
 }));
 const turnState = vi.hoisted(() => ({ turn: null as PageTurn | null }));
+vi.mock("@/features/schedule/schedule-property", () => ({ PageScheduleValue: () => null }));
+vi.mock("@/features/schedule/schedule-runtime", () => ({ usePageSchedule: () => null }));
 vi.mock("@/lib/page-turn-runtime", () => ({
   usePageTurn: () => ({
     data: turnState.turn ? { turn: turnState.turn, activeChat: null } : undefined,
@@ -129,9 +131,7 @@ const page = {
   archived: false,
   title: "Nested Page",
   richTitle: [],
-  isAllDay: false,
   pageWork: { owner: "person", assignee: null, auto_start: false },
-  reminders: [],
   revision: 1,
   created: new Date("2026-07-15T00:00:00.000Z"),
 } satisfies PageStageCorePage;
@@ -213,7 +213,7 @@ const statusControls: PageStagePropertyControls = {
   ...emptyPropertyControls,
   pageId: "nested-page",
   properties: [statusItem],
-  rows: [{ kind: "property", key: "status", item: statusItem, shownByLayout: false, empty: true }],
+  rows: [{ key: "status", item: statusItem, shownByLayout: false, empty: true }],
 };
 
 describe("PageStagePropertiesSection", () => {
@@ -236,7 +236,7 @@ describe("PageStagePropertiesSection", () => {
         controller={buildController({ propertyControls: statusControls })}
       />,
     );
-    const found1 = await view.findByRole("button", { name: "3 more properties" });
+    const found1 = await view.findByRole("button", { name: "4 more properties" });
     await act(async () => {
       fireEvent.click(found1);
       await Promise.resolve();
@@ -247,13 +247,13 @@ describe("PageStagePropertiesSection", () => {
     });
 
     expect(view.container.querySelector('[data-page-stage-property-id="status"]')).toBeTruthy();
-    const hide = view.getByRole("button", { name: "Hide 2 properties" });
+    const hide = view.getByRole("button", { name: "Hide 3 properties" });
     await act(async () => {
       fireEvent.click(hide);
       await Promise.resolve();
     });
     expect(view.container.querySelector('[data-page-stage-property-id="status"]')).toBeTruthy();
-    expect(view.getByRole("button", { name: "2 more properties" })).toBeTruthy();
+    expect(view.getByRole("button", { name: "3 more properties" })).toBeTruthy();
   });
 
   test("switching language updates a mounted disclosure without losing the chosen Property", async () => {
@@ -262,19 +262,19 @@ describe("PageStagePropertiesSection", () => {
         controller={buildController({ propertyControls: statusControls })}
       />,
     );
-    const disclosure = await view.findByRole("button", { name: "3 more properties" });
+    const disclosure = await view.findByRole("button", { name: "4 more properties" });
     await act(async () => {
       fireEvent.click(disclosure);
     });
     try {
       await act(() => activateAppLocale("zh-CN"));
-      expect(view.getByRole("button", { name: "隐藏 3 个属性" })).toBeTruthy();
+      expect(view.getByRole("button", { name: "隐藏 4 个属性" })).toBeTruthy();
       await act(async () => {
         fireEvent.click(view.getByRole("button", { name: "状态" }));
       });
       await act(() => activateAppLocale("en-US"));
       expect(view.getByText("Status")).toBeTruthy();
-      expect(view.getByRole("button", { name: "Hide 2 properties" })).toBeTruthy();
+      expect(view.getByRole("button", { name: "Hide 3 properties" })).toBeTruthy();
     } finally {
       await act(async () => resetAppLocaleForTests());
     }
@@ -328,7 +328,7 @@ describe("PageStagePropertiesSection", () => {
       />,
     );
 
-    await view.findByRole("button", { name: "2 more properties" });
+    await view.findByRole("button", { name: "3 more properties" });
 
     expect(view.queryByText("Nodex")).toBeNull();
     expect(view.queryByText("No thread yet")).toBeNull();
@@ -380,7 +380,7 @@ describe("PageStagePropertiesSection", () => {
     );
 
     const view = renderProperties(<PageStagePropertiesSection controller={buildController()} />);
-    const more = await view.findByRole("button", { name: "2 more properties" });
+    const more = await view.findByRole("button", { name: "3 more properties" });
     expect(view.queryByRole("treeitem", { name: "image.png" })).toBeNull();
 
     await act(async () => {
@@ -396,7 +396,7 @@ describe("PageStagePropertiesSection", () => {
       within(view.getByRole("group", { name: "Empty properties" }))
         .getAllByRole("button")
         .map((choice) => choice.textContent),
-    ).toEqual(["Assignee"]);
+    ).toEqual(["Schedule", "Assignee"]);
     expect(view.queryByText("Empty", { exact: true })).toBeNull();
   });
 });

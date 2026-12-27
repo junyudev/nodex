@@ -578,12 +578,12 @@ test("scalar codecs, set patches, cross-Project inverses and option/schema guard
       { schema: { kind: "select" }, value: { kind: "select", optionId } },
       { schema: { kind: "multi_select" }, value: { kind: "multi_select", optionIds: [optionId] } },
       {
-        schema: { kind: "date", dateFormat: "year_month_day" },
-        value: { kind: "date", value: "2026-09-05" },
+        schema: { kind: "date", dateFormat: "full", timeFormat: "twelve_hour" },
+        value: { kind: "date", value: "2026-09-05/2026-09-08" },
       },
       {
-        schema: { kind: "datetime", dateFormat: "year_month_day", timeFormat: "twenty_four_hour" },
-        value: { kind: "datetime", value: "2026-09-05T00:00:00.000Z" },
+        schema: { kind: "date", dateFormat: "year_month_day", timeFormat: "twenty_four_hour" },
+        value: { kind: "date", value: "2026-09-05T00:00:00.000Z" },
       },
     ];
     const properties: Array<
@@ -661,7 +661,7 @@ test("scalar codecs, set patches, cross-Project inverses and option/schema guard
       false,
       optionId,
       [optionId],
-      "2026-09-05",
+      "2026-09-05/2026-09-08",
       "2026-09-05T00:00:00.000Z",
     ]);
     const redo = db.recipe(await db.reverse(gesture));

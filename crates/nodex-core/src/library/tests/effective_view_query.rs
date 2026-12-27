@@ -251,6 +251,7 @@ impl ViewFixture {
 
 fn draft(title: &str) -> LibraryAgentCreatePageDraft {
     LibraryAgentCreatePageDraft {
+        schedule: None,
         title_markdown: title.into(),
         markdown: String::new(),
         values: vec![],
@@ -558,10 +559,9 @@ fn captured_property_order_preserves_overrides_and_completes_fields_before_sourc
                 "status",
                 "priority",
                 "due_date",
-                "scheduled_start",
-                "scheduled_end",
                 "task_parent",
                 "blocked_by",
+                "schedule",
                 "assignee",
                 "owner",
             ],
@@ -575,10 +575,9 @@ fn captured_property_order_preserves_overrides_and_completes_fields_before_sourc
                 "tags",
                 "status",
                 "due_date",
-                "scheduled_start",
-                "scheduled_end",
                 "task_parent",
                 "blocked_by",
+                "schedule",
                 "assignee",
                 "owner",
             ],
@@ -692,6 +691,7 @@ fn observed_rows_require_the_captured_membership_document_and_value_conditions()
         "observed",
         SOURCE,
         vec![LibraryAgentCreatePageDraft {
+            schedule: None,
             values: vec![
                 LibraryPageCopyValue {
                     property_id: "p_text0001".into(),
@@ -878,6 +878,7 @@ fn effective_search_uses_displayed_text_option_labels_and_current_page_keys() {
         SOURCE,
         vec![
             LibraryAgentCreatePageDraft {
+                schedule: None,
                 title_markdown: "Café Résumé".into(),
                 markdown: "- Distributed queues\n".into(),
                 values: vec![LibraryPageCopyValue {
@@ -1124,6 +1125,7 @@ fn effective_list_queries_preserve_duplicate_hierarchy_occurrences_and_ignore_co
         SOURCE,
         vec![
             LibraryAgentCreatePageDraft {
+                schedule: None,
                 values: vec![LibraryPageCopyValue {
                     property_id: "p_group001".into(),
                     value: json!(["o_group001"]),
@@ -1131,6 +1133,7 @@ fn effective_list_queries_preserve_duplicate_hierarchy_occurrences_and_ignore_co
                 ..draft("Parent")
             },
             LibraryAgentCreatePageDraft {
+                schedule: None,
                 values: vec![LibraryPageCopyValue {
                     property_id: "p_group001".into(),
                     value: json!(["o_group001", "o_group002"]),
@@ -1349,6 +1352,7 @@ fn effective_queries_fail_completely_on_input_budgets_and_honor_cancellation() {
         SOURCE,
         (0..4)
             .map(|index| LibraryAgentCreatePageDraft {
+                schedule: None,
                 values: vec![LibraryPageCopyValue {
                     property_id: "p_large001".into(),
                     value: json!("x".repeat(1024)),
@@ -1427,6 +1431,7 @@ fn effective_queries_fail_completely_on_input_budgets_and_honor_cancellation() {
 fn database_view_search_composes_scope_filter_groups_and_keyset_windows() {
     let fixture = ViewFixture::new();
     let searchable = |title: &str, status: &str| LibraryAgentCreatePageDraft {
+        schedule: None,
         title_markdown: title.into(),
         markdown: format!("First paragraph.\n\nBody evidence: zirconium 数据库 refinery {title}"),
         values: vec![nodex_core_contracts::library::LibraryPageCopyValue {
@@ -1624,6 +1629,7 @@ fn database_view_search_matches_across_blocks_and_reveals_one_body_unit() {
         "distributed-body-match",
         SOURCE,
         vec![LibraryAgentCreatePageDraft {
+            schedule: None,
             title_markdown: "Field notes".into(),
             markdown: "The zirconium sample arrived.\n\nWe visited the refinery.\n\nThe zirconium sample left.".into(),
             values: vec![],
@@ -1686,6 +1692,7 @@ fn displayed_view_replay_matches_persons_body_and_historical_key_searches() {
         vec![
             draft("An ordinary earlier Page"),
             LibraryAgentCreatePageDraft {
+                schedule: None,
                 title_markdown: "Independent title".into(),
                 markdown: format!(
                     "{}

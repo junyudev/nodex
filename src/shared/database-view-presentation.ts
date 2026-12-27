@@ -1,3 +1,4 @@
+import { DEFAULT_DATABASE_VIEW_CALENDAR, type DatabaseViewCalendarConfig } from "./database-kernel";
 import type {
   DatabaseViewCompletedRange,
   DatabaseViewConfigV2,
@@ -177,6 +178,7 @@ const overlayPresentation = (
     showDescription: override?.display?.showDescription ?? durable.display.showDescription,
   },
   conditionalColors: durable.conditionalColors,
+  calendar: durable.calendar,
 });
 
 const EMPTY_DATABASE_VIEW_RULES: DatabaseViewRules = {
@@ -195,6 +197,17 @@ const overlayRules = (
       ? (override.advancedFilter ?? null)
       : durable.advancedFilter,
   sorts: override?.sorts ?? durable.sorts,
+});
+
+/** A Calendar keeps drawing when the Property it was built on goes away. */
+const normalizedCalendar = (
+  calendar: DatabaseViewCalendarConfig,
+  properties: ReadonlyMap<string, unknown>,
+): DatabaseViewCalendarConfig => ({
+  placeBy: properties.has(calendar.placeBy)
+    ? calendar.placeBy
+    : DEFAULT_DATABASE_VIEW_CALENDAR.placeBy,
+  ...(calendar.colorBy && properties.has(calendar.colorBy) ? { colorBy: calendar.colorBy } : {}),
 });
 
 /**
@@ -252,6 +265,7 @@ export const resolveEffectiveDatabaseView = (
       conditionalColors: overlaid.conditionalColors.filter((rule) =>
         properties.has(rule.propertyId),
       ),
+      calendar: normalizedCalendar(overlaid.calendar, properties),
     },
   };
 };
@@ -421,6 +435,7 @@ export const upgradeDatabaseViewConfigV2 = (config: DatabaseViewConfigV2): Datab
         showDescription: true,
       },
       conditionalColors: [],
+      calendar: DEFAULT_DATABASE_VIEW_CALENDAR,
     },
   };
 };

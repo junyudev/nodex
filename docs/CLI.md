@@ -452,6 +452,22 @@ Agent's calls carry its Member's authority under the same rules; for a change on
 Member may make, it proposes the change through `automations_update` for that Owner to review.
 See [Automations behavior](product-specs/automations-behavior.md).
 
+## Calendar
+
+`nodex page schedule show <page>` shows when a Page happens, including suggested times.
+`page schedule set <page> --at <time>` gives a Page its time, replacing what was planned; repeat `--at` to
+split the work, and add a repeat with `--repeat`, `--until` and `--remind`. `page schedule suggest` leaves
+the time for the person to accept, and is the right command for an Agent that was not asked to decide.
+`page schedule clear` takes a Page off the calendar and keeps what was finished.
+`page create --at <time>` creates a Page with a time.
+
+A time is `2026-03-02`, `2026-03-02/2026-03-04` or `2026-03-02T09:00/2026-03-02T10:30`, on the clock of
+the computer that runs the command unless `--timezone` names another.
+
+`nodex calendar --from <day> --to <day>` lists what a person has on their calendar. `--everyone` adds
+other people's work, and `--view <view>` reads a Database View placed the way that View places it.
+See [Schedules and Reminders](product-specs/schedules-and-reminders-behavior.md).
+
 ## Pause Agent work
 
 `nodex work pause --page <selector>`, `--project <selector>`, or `--space` creates a

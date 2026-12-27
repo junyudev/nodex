@@ -178,6 +178,7 @@ pub(crate) fn publish(
         mutation::resolve_library_mutation_authority(connection, context, &context.library_id.0)?;
     let revisions = restored.created_revisions.clone();
     let effects = MutationEffects {
+        page_schedules: Vec::new(),
         committed_revisions: revisions
             .iter()
             .map(|(id, revision)| (format!("file:{id}"), *revision))

@@ -37,6 +37,7 @@ pub(crate) use files::capture_snapshot as capture_file_snapshot;
 pub use membership::{DEVICE_SEEN_INTERVAL_SECONDS, LibraryMembership, default_owner_name};
 mod agent_surface;
 mod block_search;
+mod calendar_subscription_mutation;
 mod file_blobs;
 mod mutation_ledger;
 mod page_file_attachment;
@@ -44,6 +45,8 @@ mod page_file_entries;
 mod page_file_entry_mutation;
 mod page_file_inventory;
 mod page_projection;
+mod page_schedule_mutation;
+pub(crate) use page_schedule_mutation::touch_page_metadata;
 pub(crate) mod page_search;
 pub(crate) mod query;
 mod search_match;
@@ -1542,12 +1545,7 @@ mod tests {
                     priority: None,
                     estimate: None,
                     due_date: None,
-                    scheduled_start: None,
-                    scheduled_end: None,
-                    is_all_day: false,
-                    recurrence: None,
-                    reminders: Vec::new(),
-                    schedule_timezone: None,
+                    schedule: None,
                     assignee: None,
                     run_in_target: "localProject".to_owned(),
                     run_in_local_path: None,
@@ -7383,12 +7381,7 @@ mod tests {
                             priority: None,
                             estimate: None,
                             due_date: None,
-                            scheduled_start: None,
-                            scheduled_end: None,
-                            is_all_day: false,
-                            recurrence: None,
-                            reminders: Vec::new(),
-                            schedule_timezone: None,
+                            schedule: None,
                             assignee: None,
                             run_in_target: "localProject".to_owned(),
                             run_in_local_path: None,
@@ -7613,35 +7606,29 @@ mod tests {
             store_epoch: StoreEpoch("epoch-1".to_owned()),
             intent: LibraryIntent::ApplyPageMetadataProperties {
                 database_intents: vec![DatabaseIntent::EditPropertyValues {
-                    edits: [
-                        ("scheduled_start", "2026-07-21T01:00:00.000Z"),
-                        ("scheduled_end", "2026-07-21T02:00:00.000Z"),
-                    ]
-                    .into_iter()
-                    .map(|(property_id, value)| DatabasePropertyValueMutation {
+                    edits: vec![DatabasePropertyValueMutation {
                         expected_membership_revision: None,
                         address: DatabasePagePropertyAddress {
                             page_id: PAGE.to_owned(),
                             data_source_id: SOURCE.to_owned(),
-                            property_id: property_id.to_owned(),
+                            property_id: "due_date".to_owned(),
                         },
                         edit: DatabasePropertyValueEdit::Replace {
                             expected_value_revision: 1,
-                            value: DatabasePropertyValueInput::Datetime {
-                                value: value.to_owned(),
+                            value: DatabasePropertyValueInput::Date {
+                                value: "2026-07-21".to_owned(),
                             },
                         },
-                    })
-                    .collect(),
+                    }],
                 }],
                 intrinsic_mutation: Box::new(LibraryBlockPropertyMutation {
                     actor: serde_json::json!({ "kind": "test" }),
                     client_session_id: None,
                     fields: vec![LibraryBlockPropertyFieldMutation::IntrinsicSet {
                         block_id: PAGE.to_owned(),
-                        property_key: "schedule.isAllDay".to_owned(),
+                        property_key: "run.baseBranch".to_owned(),
                         expected_revision: 1,
-                        value: serde_json::json!(true),
+                        value: serde_json::json!("main"),
                     }],
                 }),
             },
@@ -7673,9 +7660,9 @@ mod tests {
                             client_session_id: None,
                             fields: vec![LibraryBlockPropertyFieldMutation::IntrinsicSet {
                                 block_id: PAGE.to_owned(),
-                                property_key: "schedule.isAllDay".to_owned(),
+                                property_key: "run.baseBranch".to_owned(),
                                 expected_revision: 2,
-                                value: serde_json::json!(false),
+                                value: serde_json::json!("next"),
                             }],
                         }),
                     },
@@ -7690,12 +7677,12 @@ mod tests {
                 address: DatabasePagePropertyAddress {
                     page_id: PAGE.to_owned(),
                     data_source_id: SOURCE.to_owned(),
-                    property_id: "scheduled_end".to_owned(),
+                    property_id: "due_date".to_owned(),
                 },
                 edit: DatabasePropertyValueEdit::Replace {
                     expected_value_revision: 2,
-                    value: DatabasePropertyValueInput::Datetime {
-                        value: "2026-07-21T04:00:00.000Z".to_owned(),
+                    value: DatabasePropertyValueInput::Date {
+                        value: "2026-07-24".to_owned(),
                     },
                 },
             }],
@@ -7725,9 +7712,9 @@ mod tests {
                             client_session_id: None,
                             fields: vec![LibraryBlockPropertyFieldMutation::IntrinsicSet {
                                 block_id: PAGE.to_owned(),
-                                property_key: "schedule.isAllDay".to_owned(),
+                                property_key: "run.baseBranch".to_owned(),
                                 expected_revision: 2,
-                                value: serde_json::json!(false),
+                                value: serde_json::json!("next"),
                             }],
                         }),
                     },
@@ -7753,12 +7740,12 @@ mod tests {
                                 address: DatabasePagePropertyAddress {
                                     page_id: PAGE.to_owned(),
                                     data_source_id: SOURCE.to_owned(),
-                                    property_id: "scheduled_start".to_owned(),
+                                    property_id: "due_date".to_owned(),
                                 },
                                 edit: DatabasePropertyValueEdit::Replace {
-                                    expected_value_revision: 2,
-                                    value: DatabasePropertyValueInput::Datetime {
-                                        value: "2026-07-21T01:30:00.000Z".to_owned(),
+                                    expected_value_revision: 3,
+                                    value: DatabasePropertyValueInput::Date {
+                                        value: "2026-07-25".to_owned(),
                                     },
                                 },
                             }],
@@ -7768,8 +7755,8 @@ mod tests {
                             client_session_id: None,
                             fields: vec![LibraryBlockPropertyFieldMutation::IntrinsicSet {
                                 block_id: PAGE.to_owned(),
-                                property_key: "schedule.timezone".to_owned(),
-                                expected_revision: 1,
+                                property_key: "run.baseBranch".to_owned(),
+                                expected_revision: 2,
                                 value: serde_json::json!(42),
                             }],
                         }),
@@ -7782,15 +7769,15 @@ mod tests {
             .readers()
             .read_default(|connection| {
                 let evidence = connection.query_row(
-                    "SELECT start.value_json, start.revision, all_day.value_json, all_day.revision, \
+                    "SELECT due.value_json, due.revision, branch.value_json, branch.revision, \
                        (SELECT count(*) FROM core_module_receipts \
                          WHERE operation_id = 'property:metadata-rollback') \
                      FROM data_source_page_memberships membership \
-                     JOIN data_source_property_values start ON start.membership_id = membership.id \
-                       AND start.data_source_id = membership.data_source_id \
-                       AND start.property_id = 'scheduled_start' \
-                     JOIN block_properties all_day ON all_day.block_id = membership.page_block_id \
-                       AND all_day.property_key = 'schedule.isAllDay' \
+                     JOIN data_source_property_values due ON due.membership_id = membership.id \
+                       AND due.data_source_id = membership.data_source_id \
+                       AND due.property_id = 'due_date' \
+                     JOIN block_properties branch ON branch.block_id = membership.page_block_id \
+                       AND branch.property_key = 'run.baseBranch' \
                      WHERE membership.page_block_id = ?1 AND membership.removed_at IS NULL",
                     [PAGE],
                     |row| {
@@ -7805,13 +7792,7 @@ mod tests {
                 )?;
                 assert_eq!(
                     evidence,
-                    (
-                        "\"2026-07-21T01:00:00.000Z\"".to_owned(),
-                        2,
-                        "true".to_owned(),
-                        2,
-                        0,
-                    )
+                    ("\"2026-07-24\"".to_owned(), 3, "\"main\"".to_owned(), 2, 0,)
                 );
                 Ok(())
             })
@@ -7860,21 +7841,6 @@ mod tests {
                 .map(|receipt| &receipt.outcome),
             Some(LibraryBlockPropertyMutationOutcome::Committed { .. })
         ));
-        kernel
-            .readers()
-            .read_default(|connection| {
-                let (metadata_revision, indexed_metadata_revision) = connection.query_row(
-                    "SELECT block.metadata_revision, schedule.source_metadata_revision \
-                     FROM blocks block \
-                     JOIN scheduled_page_index schedule ON schedule.page_block_id = block.id \
-                     WHERE block.id = ?1",
-                    [PAGE],
-                    |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
-                )?;
-                assert_eq!(indexed_metadata_revision, metadata_revision);
-                Ok(())
-            })
-            .expect("ordinary Property edits refresh scheduled Page source coordinates");
     }
 
     #[test]
@@ -8238,7 +8204,6 @@ pub(crate) use history::{
     require_canvas_lifecycle_read_access, require_canvas_read_access, require_canvas_write_access,
     require_page_read_access, require_page_write_access,
 };
-pub(crate) use page_copy::{OccurrencePageCloneInput, clone_page_for_occurrence};
 mod mutation;
 pub(crate) use mutation::validate_uuid_v7;
 pub(crate) use mutation::{

@@ -18,6 +18,7 @@ import {
 } from "../../shared/database-identities";
 import type { PageDetailResult, PageIntrinsicProperty } from "../../shared/page-detail";
 import type { DatabasePage } from "@/lib/types";
+import { scheduleValue } from "../../shared/page-schedule";
 import { testPropertySemantics } from "../../shared/testing/database-property-record";
 
 /** Builds a typed Page Detail read for isolated renderer ownership tests. */
@@ -103,8 +104,7 @@ export const buildPageDetailFixtureResult = (
       })),
     }),
     property("due_date", "date"),
-    property("scheduled_start", "datetime"),
-    property("scheduled_end", "datetime"),
+    property("schedule", "date"),
     property("assignee", "assignment"),
     property("owner", "assignment"),
     property("p_C0nf1d3n", "number", {}, "Confidence"),
@@ -127,8 +127,7 @@ export const buildPageDetailFixtureResult = (
   putValue("estimate", page.estimate ?? null);
   putValue("tags", page.tags);
   putValue("due_date", page.dueDate?.toISOString().slice(0, 10) ?? null);
-  putValue("scheduled_start", page.scheduledStart?.toISOString() ?? null);
-  putValue("scheduled_end", page.scheduledEnd?.toISOString() ?? null);
+  putValue("schedule", page.schedule ? scheduleValue(page.schedule) : null);
   putValue("assignee", page.pageWork?.assignee ?? page.assignee ?? null);
   putValue("owner", { kind: "member", member_id: page.pageWork?.owner ?? "member:local" });
   putValue("p_C0nf1d3n", 0.82);
@@ -175,10 +174,6 @@ export const buildPageDetailFixtureResult = (
           },
           revision: 1,
         },
-        intrinsic("schedule.isAllDay", Boolean(page.isAllDay)),
-        intrinsic("recurrence.config", page.recurrence ?? null),
-        intrinsic("reminders.config", page.reminders ?? []),
-        intrinsic("schedule.timezone", page.scheduleTimezone ?? null),
         intrinsic("run.target", page.runInTarget ?? "localProject"),
         intrinsic("run.localPath", page.runInLocalPath ?? null),
         intrinsic("run.baseBranch", page.runInBaseBranch ?? null),

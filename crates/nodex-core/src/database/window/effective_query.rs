@@ -440,7 +440,8 @@ fn select_observed(
         .collect::<BTreeMap<_, _>>();
     // The mounted row may contain more Properties than this query returns. Validate
     // their current revisions without loading hidden values or Relation previews.
-    // Owner and Assignee carry the revision of the Page work they project.
+    // Owner and Assignee carry the revision of the Page work they project, and the schedule
+    // its own.
     let mut revisions = connection.prepare(&format!(
         "SELECT value.property_id, value.revision FROM data_source_property_values value \
          JOIN json_each(?3) observed ON observed.value = value.property_id \
@@ -452,9 +453,15 @@ fn select_observed(
          JOIN block_properties work \
            ON work.block_id = membership.page_block_id AND work.property_key = 'work' \
          WHERE observed.value IN ('{owner}', '{assignee}') \
-           AND json_type(work.value_json) <> 'null'",
-        owner = super::super::page_work_fields::OWNER,
-        assignee = super::super::page_work_fields::ASSIGNEE,
+           AND json_type(work.value_json) <> 'null' \
+         UNION ALL \
+         SELECT '{schedule}', schedule.revision FROM data_source_page_memberships membership \
+         JOIN page_schedules schedule ON schedule.page_id = membership.page_block_id \
+         WHERE membership.id = ?2 AND membership.data_source_id = ?1 \
+           AND '{schedule}' IN (SELECT value FROM json_each(?3))",
+        schedule = super::super::page_fields::SCHEDULE,
+        owner = super::super::page_fields::OWNER,
+        assignee = super::super::page_fields::ASSIGNEE,
     ))?;
     let mut selected = BTreeSet::new();
     for occurrence in observed {

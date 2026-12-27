@@ -206,9 +206,7 @@ function SharedPropertyEditorContent({
 }) {
   const intl = useIntl();
   const embeddedOverlay =
-    binding.property.valueType === "date" ||
-    binding.property.valueType === "datetime" ||
-    binding.property.valueType === "relation";
+    binding.property.valueType === "date" || binding.property.valueType === "relation";
   return (
     <>
       {embeddedOverlay ? (
@@ -244,7 +242,7 @@ const propertySubmenuContentClassName = (
   if (descriptor.property.valueType === "relation") {
     return "pointer-events-auto m-0 w-[min(360px,calc(100vw-16px))] p-0";
   }
-  if (descriptor.property.valueType === "date" || descriptor.property.valueType === "datetime") {
+  if (descriptor.property.valueType === "date") {
     return "pointer-events-auto m-0 w-[280px] p-0";
   }
   if (

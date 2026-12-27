@@ -172,6 +172,7 @@ pub(crate) fn create_page(
             &arguments.data_source.group,
             arguments.data_source.unassigned,
             &values,
+            &arguments.at,
         ),
         Some(nodex_core_contracts::ModuleName::Library),
     )?;
@@ -190,6 +191,7 @@ pub(crate) fn create_page(
                 context.project_id(),
                 admitted.operation_id,
                 LibraryIntent::CreatePageFromText {
+                    schedule: arguments.at.map(crate::page_schedule::draft),
                     title_markdown,
                     markdown,
                     destination,

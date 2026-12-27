@@ -3,6 +3,7 @@ import type { ComponentType } from "react";
 import type { PageTurn, TurnReason } from "../../../shared/page-turn";
 import {
   ActivitySpinnerIcon,
+  CalendarIcon,
   ClockIcon,
   DeniedCircleIcon,
   PlayIcon,
@@ -36,6 +37,7 @@ const GLYPHS: Record<TurnReason, ComponentType<{ className?: string }>> = {
   failed: DeniedCircleIcon,
   stalled: WarningCircleIcon,
   ready_to_start: ClockIcon,
+  scheduled: CalendarIcon,
   starting: ClockIcon,
   // Every "Waiting for …" reads with the hourglass a Page's Waits for relation uses.
   waiting_on_prerequisite: WaitsForIcon,

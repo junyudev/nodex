@@ -11,8 +11,10 @@ import {
   updateAutomation,
 } from "@/lib/automations-runtime";
 import { readableIpcError } from "@/lib/ipc-error-message";
-import { formatAutomationFailure } from "../../../shared/automation-failure";
-import { readAutomationRunNowFailure } from "../../../shared/automation-run-now-error";
+import {
+  formatAutomationFailure,
+  readAutomationRunNowFailure,
+} from "../../../shared/automation-failure";
 import { queryKeys } from "@/lib/query-keys";
 import { useAutomationAttentionQuery, useAutomationsQuery } from "@/lib/use-automations-query";
 import type {

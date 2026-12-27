@@ -1,6 +1,8 @@
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
+import type { IpcMainInvokeEvent } from "electron";
+import { agentWorkReadSchema } from "../../../shared/agent-work";
 import { AgentsMapReadInputSchema } from "../../../shared/schemas/agents-map";
 import { AgentsMap } from "../../agent-runtime/AgentsMap";
 import { isTrustedAppRendererIpcSender } from "../../app-renderer-ipc-authorization";
@@ -15,7 +17,7 @@ export const live = Layer.effectDiscard(
     const ipc = yield* ElectronIpc;
     const config = yield* MainConfig;
     const windows = yield* WindowRuntime;
-    yield* ipc.handleQuery("agent-runtime:agents-map:read", (event, value) =>
+    const admit = <A>(event: IpcMainInvokeEvent, parse: () => A) =>
       Effect.try(() => {
         if (
           !isTrustedAppRendererIpcSender({
@@ -27,8 +29,13 @@ export const live = Layer.effectDiscard(
           })
         )
           throw new Error("Agents requires an active Nodex window.");
-        return AgentsMapReadInputSchema.parse(value);
-      }).pipe(Effect.flatMap(map.read)),
+        return parse();
+      });
+    yield* ipc.handleQuery("agent-runtime:agents-map:read", (event, value) =>
+      admit(event, () => AgentsMapReadInputSchema.parse(value)).pipe(Effect.flatMap(map.read)),
+    );
+    yield* ipc.handleQuery("agent-runtime:work:read", (event, value) =>
+      admit(event, () => agentWorkReadSchema.parse(value)).pipe(Effect.flatMap(map.work)),
     );
     yield* map.changes.pipe(
       Stream.runForEach((revision) =>

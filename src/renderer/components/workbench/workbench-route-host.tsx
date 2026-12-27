@@ -19,7 +19,7 @@ interface WorkbenchRouteHostProps {
   readonly pluginApp?: ReactNode;
   readonly insights: WorkbenchRouteSlot;
   readonly settled: WorkbenchRouteSlot;
-  /** The selected Scene: a Project, a Session, the Library, the Library Inbox, Customize, or empty. */
+  /** The selected Scene: a Project, a Session, the Library, the Library Inbox, Calendar, Customize, or empty. */
   readonly session: WorkbenchRouteSlot;
 }
 
@@ -146,6 +146,7 @@ export function WorkbenchRouteHost({
     location.kind === "session" ||
     location.kind === "library" ||
     location.kind === "inbox" ||
+    location.kind === "calendar" ||
     location.kind === "customize" ||
     location.kind === "empty"
   ) {

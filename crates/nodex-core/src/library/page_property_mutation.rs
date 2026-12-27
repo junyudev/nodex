@@ -1,7 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use chrono::{DateTime, SecondsFormat, Utc};
-use nodex_core_contracts::automation::{PageRecurrenceConfig, PageReminderConfig};
 use nodex_core_contracts::database::DatabaseReceipt;
 use nodex_core_contracts::library::{
     LibraryBlockPropertyFieldMutation, LibraryBlockPropertyFieldResult,
@@ -13,10 +11,6 @@ use nodex_core_contracts::{BoundModuleContext, ModuleMutationReceipt, ModuleName
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Map, Value, json};
 
-use crate::automation::{
-    refresh_scheduled_index, validate_recurrence_input, validate_reminders_input,
-    validate_timezone_input,
-};
 use crate::document::sha256;
 use crate::infrastructure::durable_mutation::{self, OperationIdentity, ReceiptMetadata};
 use crate::infrastructure::sqlite::{StoreError, StoreErrorCode};
@@ -33,13 +27,6 @@ const MAX_ID_LENGTH: usize = 512;
 const MAX_PROPERTY_KEY_LENGTH: usize = 128;
 const MAX_FIELDS: usize = 256;
 const MAX_ACTOR_BYTES: usize = 1_000_000;
-
-const INTRINSIC_SCHEDULE_KEYS: [&str; 4] = [
-    "schedule.isAllDay",
-    "schedule.timezone",
-    "recurrence.config",
-    "reminders.config",
-];
 
 #[derive(Clone)]
 struct PageAuthority {
@@ -67,12 +54,6 @@ impl ResolvedField {
     fn path(&self) -> &str {
         match self {
             Self::Intrinsic(field) => &field.path,
-        }
-    }
-
-    fn page_id(&self) -> &str {
-        match self {
-            Self::Intrinsic(field) => &field.page.page_id,
         }
     }
 
@@ -404,9 +385,6 @@ pub(super) fn apply(
                     params![now, page_id],
                 )?;
             }
-            for page_id in block_metadata_revisions.keys() {
-                refresh_scheduled_index(connection, page_id, &now)?;
-            }
 
             let outcome = LibraryBlockPropertyMutationOutcome::Committed {
                 fields: field_results.clone(),
@@ -459,6 +437,7 @@ pub(super) fn apply(
                 context,
                 operation_id,
                 MutationEffects {
+                    page_schedules: Vec::new(),
                     page_file_entries: Vec::new(),
                     file_revisions: BTreeMap::new(),
                     file_mutation: Default::default(),
@@ -626,7 +605,6 @@ fn resolve_fields(
         .map(|field| resolve_intrinsic(connection, context, library_id, operation_id, field))
         .collect::<Result<Vec<_>, _>>()?;
     fields.sort_by(|left, right| left.path().cmp(right.path()));
-    validate_schedule_after_mutation(connection, operation_id, &fields)?;
     Ok(fields)
 }
 
@@ -819,169 +797,11 @@ fn bump_page_metadata_revisions(
     Ok(revisions)
 }
 
-fn validate_schedule_after_mutation(
-    connection: &Connection,
-    operation_id: &str,
-    fields: &[ResolvedField],
-) -> Result<(), PropertyApplyError> {
-    let pages = schedule_pages(fields);
-    for page_id in pages {
-        let first_path = fields
-            .iter()
-            .find(|field| field.page_id() == page_id && affects_schedule(field))
-            .map(ResolvedField::path)
-            .unwrap_or("schedule")
-            .to_owned();
-        let database_values = connection
-            .prepare(
-                "SELECT value.property_id, value.value_json \
-                 FROM data_source_page_memberships membership \
-                 JOIN data_source_property_values value \
-                   ON value.data_source_id = membership.data_source_id \
-                  AND value.membership_id = membership.id \
-                 WHERE membership.page_block_id = ?1 AND membership.removed_at IS NULL \
-                   AND value.property_id IN ('scheduled_start', 'scheduled_end')",
-            )?
-            .query_map([&page_id], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?
-            .into_iter()
-            .map(|(key, value)| parse_canonical_json(&value, &first_path).map(|value| (key, value)))
-            .collect::<Result<BTreeMap<_, _>, _>>()?;
-        let mut intrinsic_values = connection
-            .prepare(
-                "SELECT property_key, value_json FROM block_properties \
-                 WHERE block_id = ?1 AND property_key IN ( \
-                   'schedule.isAllDay', 'schedule.timezone', \
-                   'recurrence.config', 'reminders.config' \
-                 )",
-            )?
-            .query_map([&page_id], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?
-            .into_iter()
-            .map(|(key, value)| parse_canonical_json(&value, &first_path).map(|value| (key, value)))
-            .collect::<Result<BTreeMap<_, _>, _>>()?;
-        for field in fields.iter().filter(|field| field.page_id() == page_id) {
-            let ResolvedField::Intrinsic(field) = field;
-            if INTRINSIC_SCHEDULE_KEYS.contains(&field.property_key.as_str()) {
-                intrinsic_values.insert(field.property_key.clone(), field.value.clone());
-            }
-        }
-        validate_schedule_values(
-            operation_id,
-            &first_path,
-            database_values.get("scheduled_start"),
-            database_values.get("scheduled_end"),
-            intrinsic_values.get("schedule.isAllDay"),
-            intrinsic_values.get("schedule.timezone"),
-            intrinsic_values.get("recurrence.config"),
-            intrinsic_values.get("reminders.config"),
-        )?;
-    }
-    Ok(())
-}
-
-#[allow(clippy::too_many_arguments)]
-fn validate_schedule_values(
-    _operation_id: &str,
-    path: &str,
-    start: Option<&Value>,
-    end: Option<&Value>,
-    all_day: Option<&Value>,
-    timezone: Option<&Value>,
-    recurrence: Option<&Value>,
-    reminders: Option<&Value>,
-) -> Result<(), PropertyApplyError> {
-    let start = optional_datetime(start, path)?;
-    let end = optional_datetime(end, path)?;
-    if start.is_some() != end.is_some() {
-        return Err(property_value_invalid(
-            path,
-            "scheduled_start and scheduled_end must be set or cleared together",
-        ));
-    }
-    if let (Some(start), Some(end)) = (start, end)
-        && end <= start
-    {
-        return Err(property_value_invalid(
-            path,
-            "scheduled_end must be after scheduled_start",
-        ));
-    }
-    let all_day = all_day.and_then(Value::as_bool).unwrap_or(false);
-    if all_day && start.is_none() {
-        return Err(property_value_invalid(
-            path,
-            "schedule.isAllDay requires a schedule range",
-        ));
-    }
-    let timezone = match timezone {
-        None | Some(Value::Null) => None,
-        Some(Value::String(value)) => Some(value.as_str()),
-        Some(_) => {
-            return Err(property_value_invalid(
-                path,
-                "schedule.timezone must be a string or null",
-            ));
-        }
-    };
-    validate_timezone_input(timezone)
-        .map_err(|error| property_value_invalid(path, &error.message))?;
-    if let Some(value) = recurrence.filter(|value| !value.is_null()) {
-        let recurrence = serde_json::from_value::<PageRecurrenceConfig>(value.clone())
-            .map_err(|_| property_value_invalid(path, "recurrence.config is invalid"))?;
-        validate_recurrence_input(&recurrence)
-            .map_err(|error| property_value_invalid(path, &error.message))?;
-    }
-    let reminders = reminders
-        .cloned()
-        .unwrap_or_else(|| Value::Array(Vec::new()));
-    let reminders = serde_json::from_value::<Vec<PageReminderConfig>>(reminders)
-        .map_err(|_| property_value_invalid(path, "reminders.config is invalid"))?;
-    validate_reminders_input(&reminders)
-        .map_err(|error| property_value_invalid(path, &error.message))?;
-    Ok(())
-}
-
-fn optional_datetime(
-    value: Option<&Value>,
-    path: &str,
-) -> Result<Option<DateTime<Utc>>, PropertyApplyError> {
-    match value {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(value)) => {
-            let parsed = DateTime::parse_from_rfc3339(value)
-                .map_err(|_| property_value_invalid(path, "scheduled datetime is invalid"))?
-                .with_timezone(&Utc);
-            if parsed.to_rfc3339_opts(SecondsFormat::Millis, true) != *value {
-                return Err(property_value_invalid(
-                    path,
-                    "scheduled datetime must be canonical UTC RFC 3339",
-                ));
-            }
-            Ok(Some(parsed))
-        }
-        Some(_) => Err(property_value_invalid(
-            path,
-            "scheduled datetime must be a string or null",
-        )),
-    }
-}
-
-fn schedule_pages(fields: &[ResolvedField]) -> BTreeSet<String> {
-    fields
-        .iter()
-        .filter(|field| affects_schedule(field))
-        .map(|field| field.page_id().to_owned())
-        .collect()
-}
-
-fn affects_schedule(field: &ResolvedField) -> bool {
-    let ResolvedField::Intrinsic(field) = field;
-    INTRINSIC_SCHEDULE_KEYS.contains(&field.property_key.as_str())
+fn is_retired_schedule_property(key: &str) -> bool {
+    matches!(
+        key,
+        "schedule.isAllDay" | "schedule.timezone" | "recurrence.config" | "reminders.config"
+    )
 }
 
 fn validate_intrinsic_value(
@@ -992,7 +812,8 @@ fn validate_intrinsic_value(
     if matches!(
         property_key,
         "agent.blocked" | "agent.status" | "agent.work"
-    ) {
+    ) || is_retired_schedule_property(property_key)
+    {
         return Err(rejected(
             LibraryBlockPropertyMutationErrorCode::PropertyNotFound,
             format!("Intrinsic Property {path} is retired"),
@@ -1012,23 +833,6 @@ fn validate_intrinsic_value(
             value.is_null() || value.is_string()
         }
         "run.baseBranch" => value.is_null() || value.as_str().is_some_and(valid_branch_name),
-        "schedule.isAllDay" => value.is_boolean(),
-        "schedule.timezone" => {
-            if value.is_null() {
-                true
-            } else if let Some(value) = value.as_str() {
-                validate_timezone_input(Some(value)).is_ok()
-            } else {
-                false
-            }
-        }
-        "recurrence.config" => {
-            value.is_null()
-                || serde_json::from_value::<PageRecurrenceConfig>(value.clone())
-                    .is_ok_and(|value| validate_recurrence_input(&value).is_ok())
-        }
-        "reminders.config" => serde_json::from_value::<Vec<PageReminderConfig>>(value.clone())
-            .is_ok_and(|value| validate_reminders_input(&value).is_ok()),
         _ => true,
     };
     if valid {
@@ -1571,6 +1375,7 @@ fn finish_rejection(
     let commit_seq = crate::infrastructure::local_commit::head(connection)?;
     let committed = crate::ModuleWriterResult {
         value: LibraryCommitValue {
+            page_schedules: Vec::new(),
             import: None,
             page_file_entries: Vec::new(),
             file_mutation: Default::default(),
@@ -1902,6 +1707,10 @@ pub(super) fn persist_captured_intrinsic(
             "Agent work is a Page assignment",
             false,
         ));
+    }
+    // History written before a Page owned its schedule still names the old Properties.
+    if is_retired_schedule_property(key) {
+        return Ok(());
     }
     if key == "work" {
         connection.execute(

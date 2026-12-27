@@ -231,12 +231,7 @@ const compileCreateOperation = (input: {
     priority: input.operation.priority ?? null,
     estimate: input.operation.estimate ?? null,
     dueDate: input.operation.dueDate ?? null,
-    scheduledStart: input.operation.scheduledStart ?? null,
-    scheduledEnd: input.operation.scheduledEnd ?? null,
-    isAllDay: input.operation.isAllDay ?? false,
-    recurrence: input.operation.recurrence ?? null,
-    reminders: input.operation.reminders ?? [],
-    scheduleTimezone: input.operation.scheduleTimezone ?? null,
+    schedule: input.operation.schedule ?? null,
     assignee: input.operation.assignee ?? null,
     runInTarget: input.operation.runInTarget ?? "localProject",
     runInLocalPath: input.operation.runInLocalPath ?? null,
@@ -453,9 +448,6 @@ const runtimeFail = (code: PageLifecycleRuntimeErrorCodeV2, message: string): ne
 const canonicalDate = (value: Date | null | undefined): string | null =>
   value ? value.toISOString().slice(0, 10) : null;
 
-const canonicalDateTime = (value: Date | null | undefined): string | null =>
-  value ? value.toISOString() : null;
-
 const primaryView = (preflight: PageLifecyclePreflightSnapshotV2) => {
   const value = preflight.value;
   if (!value) {
@@ -562,12 +554,7 @@ const createDisplayOperation = (
     estimate: input.estimate ?? null,
     tagOptions: input.tagOptions ?? [],
     dueDate: canonicalDate(input.dueDate),
-    scheduledStart: canonicalDateTime(input.scheduledStart),
-    scheduledEnd: canonicalDateTime(input.scheduledEnd),
-    isAllDay: input.isAllDay ?? false,
-    recurrence: input.recurrence ?? null,
-    reminders: input.reminders ?? [],
-    scheduleTimezone: input.scheduleTimezone ?? null,
+    schedule: input.schedule ?? null,
     assignee: input.assignee ?? null,
     runInTarget: input.runInTarget ?? "localProject",
     runInLocalPath: input.runInLocalPath ?? null,

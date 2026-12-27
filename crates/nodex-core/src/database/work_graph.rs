@@ -200,12 +200,19 @@ pub(crate) fn hydrate_summaries(
         }
     }
     let prs=connection.prepare("SELECT pr.page_id,pr.workspace_id,pr.repository,pr.number,pr.url,pr.state,pr.observed_at FROM json_each(?1) selected JOIN page_pull_requests pr ON pr.page_id=selected.value")?.query_map([json!(ids).to_string()],|r|Ok(nodex_core_contracts::workspace::PagePullRequest {page_id:r.get(0)?,workspace_id:r.get(1)?,repository:r.get(2)?,number:r.get(3)?,url:r.get(4)?,state:r.get(5)?,observed_at:r.get(6)?}))?.map(|r|r.map(|pr|(pr.page_id.clone(),pr))).collect::<rusqlite::Result<BTreeMap<_,_>>>()?;
+    let schedules = crate::schedule::store::field_values(connection, &ids)?;
     for row in rows {
+        if let Some((value, revision)) = schedules.get(&row.page_id) {
+            row.database_values
+                .insert(super::page_fields::SCHEDULE.into(), json!(value));
+            row.database_value_revisions
+                .insert(super::page_fields::SCHEDULE.into(), *revision);
+        }
         let prerequisites = summaries.get(&row.page_id).cloned().unwrap_or_default();
         let page_work = agents.get(&row.page_id).map(|(work, revision)| {
             // Owner and Assignee project the Page's work, so they share its revision,
             // exactly as single-Page projections report them.
-            for (property_id, value) in super::page_work_fields::values(work) {
+            for (property_id, value) in super::page_fields::work_values(work) {
                 row.database_values.insert(property_id.into(), value);
                 row.database_value_revisions
                     .insert(property_id.into(), *revision);
@@ -346,6 +353,7 @@ fn ready_work_filtered(
         AND NOT EXISTS (SELECT 1 FROM page_active_chats active WHERE active.page_id = page.block_id) \
         AND NOT EXISTS (SELECT 1 FROM inbox_intake intake WHERE intake.page_id=page.block_id AND (intake.triage OR intake.recovery)) \
         AND NOT {held} \
+        AND NOT (json_extract(work.value_json, '$.auto_start') IS 1 AND {ahead}) \
         AND NOT EXISTS (SELECT 1 FROM data_source_relation_edges edge \
           JOIN data_source_properties property ON property.data_source_id = edge.source_data_source_id AND property.id = 'blocked_by' AND property.lifecycle = 'active' \
           {TARGET_JOINS} WHERE edge.source_data_source_id = source.id AND edge.source_membership_id = membership.id \
@@ -354,6 +362,8 @@ fn ready_work_filtered(
         satisfied = prerequisite_satisfaction_sql().predicate,
         // Paused work is not ready: an effective hold keeps it out until its scope resumes.
         held = crate::workspace::execution_holds::page_predicate("page.block_id"),
+        // Work that starts by itself starts at the time planned for it.
+        ahead = crate::schedule::store::ahead_sql("page.block_id"),
     );
     let candidates = connection
         .prepare(&sql)?

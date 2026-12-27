@@ -47,12 +47,6 @@ export interface ApplicationWindowCoordinator {
     webContentsId: number,
     input: WindowSessionSaveLayoutInput,
   ) => { readonly session: WindowSessionRecord };
-  readonly sendReminderOpen: (payload: {
-    readonly spaceId?: string;
-    readonly projectId: string;
-    readonly pageId: string;
-    readonly occurrenceStart: string;
-  }) => void;
   readonly stop: () => void;
   readonly updateBounds: (webContentsId: number, bounds: WindowSessionBounds) => void;
 }
@@ -218,10 +212,6 @@ export const createApplicationWindowCoordinator = (
     requestNew,
     resolveSessionId: options.windows.resolveSessionId,
     saveLayout,
-    sendReminderOpen: (payload) => {
-      focusLast();
-      safeSendToWindow(options.windows.getLastFocused(), "reminder:open", [payload]);
-    },
     stop: () => {
       accepting = false;
       pendingRecording = null;

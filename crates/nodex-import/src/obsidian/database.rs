@@ -149,11 +149,14 @@ impl Schema {
                 {
                     KindOf::Number
                 }
-                _ if strings && !many && names.clone().all(frontmatter::is_date) => KindOf::Date,
-                _ if strings && !many && names.clone().all(frontmatter::is_datetime) => {
-                    KindOf::Datetime
+                _ if strings
+                    && !many
+                    && names
+                        .clone()
+                        .all(|value| frontmatter::date(value).is_some()) =>
+                {
+                    KindOf::Date
                 }
-                _ if !many && names.clone().any(frontmatter::is_local_datetime) => KindOf::Text,
                 _ if strings && names.clone().all(|name| Wiki::parse(name).is_some()) => {
                     let all_local = entries.iter().all(|(path, value)| {
                         value.items().iter().all(|item| {
@@ -356,12 +359,12 @@ impl Database {
                 (KindOf::Number, Value::Number(value, _)) => {
                     PlanPropertyValue::Number { value: *value }
                 }
-                (KindOf::Date, Value::String(value)) => PlanPropertyValue::Date {
-                    value: value.clone(),
-                },
-                (KindOf::Datetime, Value::String(value)) => PlanPropertyValue::Datetime {
-                    value: value.clone(),
-                },
+                (KindOf::Date, Value::String(value)) => {
+                    let Some(value) = frontmatter::date(value) else {
+                        continue;
+                    };
+                    PlanPropertyValue::Date { value }
+                }
                 (KindOf::Select, _) => {
                     let Some(option_id) = options.get(&value.display()).cloned() else {
                         continue;
@@ -389,7 +392,6 @@ fn property_schema(kind: KindOf, data_source_id: &str, many: bool) -> PlanProper
         KindOf::Number => PlanPropertySchema::Number,
         KindOf::Checkbox => PlanPropertySchema::Checkbox,
         KindOf::Date => PlanPropertySchema::Date,
-        KindOf::Datetime => PlanPropertySchema::Datetime,
         KindOf::Select => PlanPropertySchema::Select,
         KindOf::MultiSelect => PlanPropertySchema::MultiSelect,
         KindOf::Relation => PlanPropertySchema::Relation {

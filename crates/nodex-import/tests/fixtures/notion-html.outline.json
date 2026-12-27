@@ -71,11 +71,11 @@
             },
             {
               "name": "Created",
-              "kind": "datetime"
+              "kind": "date"
             },
             {
               "name": "Last edited",
-              "kind": "datetime"
+              "kind": "date"
             }
           ]
         },

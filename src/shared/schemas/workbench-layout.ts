@@ -745,6 +745,7 @@ const WorkbenchSceneLocationSchema = z.discriminatedUnion("kind", [
   ...WorkbenchSceneLocationV5Schema.options,
   z.object({ kind: z.literal("library") }).strict(),
   z.object({ kind: z.literal("inbox") }).strict(),
+  z.strictObject({ kind: z.literal("calendar") }),
   z.strictObject({
     kind: z.literal("customize"),
     path: z.string().min(1),

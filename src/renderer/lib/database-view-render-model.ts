@@ -32,6 +32,8 @@ import type { DatabaseId, DatabaseViewId, DataSourceId } from "../../shared/data
 import { readDatabasePropertyOptions } from "./database-view-authoring";
 import type { Estimate, Priority } from "./types";
 import { isPriority } from "../../shared/priority";
+import { parseDateValue } from "../../shared/date-value";
+import type { ScheduleSlot } from "../../shared/page-schedule";
 
 const ESTIMATES = new Set<Estimate>(["xs", "s", "m", "l", "xl"]);
 
@@ -74,8 +76,7 @@ export interface DatabaseViewRenderRow {
   readonly estimate?: Estimate;
   readonly tags: readonly string[];
   readonly dueDate?: Date;
-  readonly scheduledStart?: Date;
-  readonly scheduledEnd?: Date;
+  readonly schedule?: ScheduleSlot;
   readonly assignee?: import("../../shared/work-graph").PageAssignee | null;
   readonly work?: {
     readonly turn?: import("../../shared/page-turn").PageTurn | null;
@@ -245,8 +246,7 @@ export const projectDataSourcePageRowToDatabaseViewRenderRow = (
   const priorityValue = readNullableString(row, propertyById(properties, "priority"));
   const estimateValue = readNullableString(row, propertyById(properties, "estimate"));
   const dueDate = readDate(row, propertyById(properties, "due_date"));
-  const scheduledStart = readDate(row, propertyById(properties, "scheduled_start"));
-  const scheduledEnd = readDate(row, propertyById(properties, "scheduled_end"));
+  const schedule = parseDateValue(row.values["schedule"]?.value)?.slot;
   const assignee = row.work.assignee;
 
   return {
@@ -272,8 +272,7 @@ export const projectDataSourcePageRowToDatabaseViewRenderRow = (
       : {}),
     tags: readStringList(row, propertyById(properties, "tags")),
     ...(dueDate ? { dueDate } : {}),
-    ...(scheduledStart ? { scheduledStart } : {}),
-    ...(scheduledEnd ? { scheduledEnd } : {}),
+    ...(schedule ? { schedule } : {}),
     ...(assignee ? { assignee } : {}),
     work: {
       turn: row.work.turn,

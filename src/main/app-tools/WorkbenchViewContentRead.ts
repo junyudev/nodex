@@ -5,7 +5,7 @@ import { contentRoutingContextKey } from "../../shared/content-routing-context";
 import type { WorkbenchViewSnapshot } from "../../shared/nodex-app-tools/workbench-view-content";
 import { toCoreAgentExecutionAuthorization } from "../core-client/core-agent-execution-authorization";
 import { CoreModuleResponseError } from "../core-client/core-client";
-import { toCoreDatabaseViewPreferencesOverride } from "../core-client/database-presentation-adapter";
+import { toCoreDatabaseViewPreferencesOverride } from "../../shared/core-database-view-preferences";
 import { CoreAuthority } from "../core-runtime/CoreAuthority";
 import { CoreModules } from "../core-runtime/CoreModules";
 import { WorkbenchAgentBridge } from "./WorkbenchAgentBridge";

@@ -2,8 +2,10 @@ import { fireEvent } from "@testing-library/react";
 import { act } from "react";
 import { beforeAll, describe, expect, test, vi } from "vite-plus/test";
 import { render } from "@/test/dom";
-import { todayAsIsoDate } from "@/lib/data-source-property-date";
-import { DatePropertyEditor, preloadDatePropertyCalendar } from "./date-property-editor";
+import { preloadDateCalendar } from "@/components/ui/deferred-date-calendar";
+import { today } from "@/features/schedule/schedule-format";
+import { dayText } from "../../../shared/page-schedule";
+import { DatePropertyEditor } from "./date-property-editor";
 
 vi.mock("@/components/ui/date-calendar", async () => {
   const { DateCalendarTestSurface } = await import("./testkit/date-calendar-test-surface");
@@ -11,7 +13,7 @@ vi.mock("@/components/ui/date-calendar", async () => {
 });
 
 beforeAll(async () => {
-  await act(preloadDatePropertyCalendar);
+  await act(preloadDateCalendar);
 });
 
 describe("DatePropertyEditor", () => {
@@ -19,7 +21,7 @@ describe("DatePropertyEditor", () => {
     const view = render(
       <DatePropertyEditor
         label="Due date"
-        mode="date"
+        dayOnly
         value={null}
         revision={3}
         disabled={false}
@@ -38,7 +40,7 @@ describe("DatePropertyEditor", () => {
     const view = render(
       <DatePropertyEditor
         label="Due date"
-        mode="date"
+        dayOnly
         value="2026-08-04"
         revision={3}
         disabled={false}
@@ -71,7 +73,7 @@ describe("DatePropertyEditor", () => {
     const view = render(
       <DatePropertyEditor
         label="Due date"
-        mode="date"
+        dayOnly
         value="2026-08-04"
         revision={3}
         disabled={false}
@@ -98,7 +100,7 @@ describe("DatePropertyEditor", () => {
     const view = render(
       <DatePropertyEditor
         label="Due date"
-        mode="date"
+        dayOnly
         value="2026-08-04"
         revision={3}
         disabled={false}
@@ -125,7 +127,7 @@ describe("DatePropertyEditor", () => {
     const view = render(
       <DatePropertyEditor
         label="Due date"
-        mode="date"
+        dayOnly
         value="2026-08-04"
         revision={3}
         disabled={false}
@@ -138,23 +140,23 @@ describe("DatePropertyEditor", () => {
       await Promise.resolve();
     });
     const input = view.getByRole("textbox", { name: "Due date date" });
-    const today = view.getByRole("button", { name: "Today" });
+    const todayButton = view.getByRole("button", { name: "Today" });
     await act(async () => {
       fireEvent.change(input, { target: { value: "2026-08-19" } });
-      fireEvent.pointerDown(today);
+      fireEvent.pointerDown(todayButton);
       fireEvent.blur(input);
-      fireEvent.click(today);
+      fireEvent.click(todayButton);
       await Promise.resolve();
     });
     expect(onChange).toHaveBeenCalledOnce();
-    expect(onChange).toHaveBeenCalledWith(todayAsIsoDate());
+    expect(onChange).toHaveBeenCalledWith(dayText(today()));
   });
 
   test("closes an open editor when the Property becomes read-only", async () => {
     const onChange = vi.fn();
     const props = {
       label: "Due date",
-      mode: "date" as const,
+      dayOnly: true,
       value: "2026-08-04",
       revision: 3,
       presentation: "page" as const,
@@ -174,7 +176,7 @@ describe("DatePropertyEditor", () => {
     const onChange = vi.fn();
     const props = {
       label: "Due date",
-      mode: "date" as const,
+      dayOnly: true,
       value: "2026-08-04",
       revision: 3,
       disabled: false,
@@ -204,7 +206,7 @@ describe("DatePropertyEditor", () => {
     const view = render(
       <DatePropertyEditor
         label="Due date"
-        mode="date"
+        dayOnly
         value="2026-08-04"
         revision={3}
         disabled={false}
@@ -226,5 +228,47 @@ describe("DatePropertyEditor", () => {
       });
     }
     expect(onChange).toHaveBeenCalledTimes(2);
+  });
+
+  test("gives a day a time and an end, and takes them back", async () => {
+    const onChange = vi.fn();
+    const view = render(
+      <DatePropertyEditor
+        label="Launch"
+        value="2026-08-04"
+        revision={1}
+        disabled={false}
+        presentation="page"
+        onChange={onChange}
+      />,
+    );
+    const press = (role: "button" | "switch", name: string) =>
+      act(async () => {
+        fireEvent.click(view.getByRole(role, { name }));
+        await Promise.resolve();
+      });
+    const instant = (day: number, hour: number) => new Date(2026, 7, day, hour).toISOString();
+    await press("button", "Edit Launch");
+
+    await press("switch", "End date");
+    expect(onChange).toHaveBeenLastCalledWith("2026-08-04/2026-08-05");
+    await press("button", "Select Aug 21");
+    expect(onChange).toHaveBeenLastCalledWith("2026-08-04/2026-08-21");
+    await press("switch", "Time");
+    expect(onChange).toHaveBeenLastCalledWith(`${instant(4, 9)}/${instant(21, 10)}`);
+
+    const end = view.getByRole("textbox", { name: "Launch end date" });
+    await act(async () => {
+      fireEvent.change(end, { target: { value: "2026-08-03" } });
+      fireEvent.keyDown(end, { key: "Enter" });
+      await Promise.resolve();
+    });
+    expect(view.getByRole("alert").textContent).toContain("before the start");
+    expect(onChange).toHaveBeenCalledTimes(3);
+
+    await press("switch", "End date");
+    expect(onChange).toHaveBeenLastCalledWith(instant(4, 9));
+    await press("switch", "Time");
+    expect(onChange).toHaveBeenLastCalledWith("2026-08-04");
   });
 });

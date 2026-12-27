@@ -1,3 +1,4 @@
+import { gzipSync } from "node:zlib";
 import * as Clock from "effect/Clock";
 import {
   isLibraryImportActive,
@@ -945,6 +946,34 @@ export class CoreClientSeedAdapter implements ScenarioSeedPort {
 
   async readPrimaryDataSourcePropertyCount(projectId: string): Promise<number> {
     return await readPrimaryDataSourcePropertyCount(this.#databasePort(), projectId);
+  }
+
+  async applySchedules(intent: Parameters<ScenarioSeedPort["applySchedules"]>[0]) {
+    const { outcome } = await this.#runtime.rootClient.libraryApply({
+      operationId: createUuidV7(),
+      intent,
+    });
+    return { createdPageId: outcome.page_create?.page_id ?? null };
+  }
+
+  async subscribeToCalendar({
+    subscriptionId,
+    url,
+    feed,
+  }: Parameters<NonNullable<ScenarioSeedPort["subscribeToCalendar"]>>[0]) {
+    await this.applySchedules({
+      kind: "put_calendar_subscription",
+      subscription_id: subscriptionId,
+      url,
+    });
+    await this.#runtime.rootClient.libraryApply({
+      operationId: createUuidV7(),
+      intent: {
+        kind: "record_calendar_feed",
+        subscription_id: subscriptionId,
+        answer: { kind: "content", gzip: gzipSync(feed).toString("base64") },
+      },
+    });
   }
 
   async readDatabase(request: Parameters<ScenarioDatabasePort["read"]>[0]) {

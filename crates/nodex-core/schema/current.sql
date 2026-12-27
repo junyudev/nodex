@@ -1280,8 +1280,7 @@ CREATE TABLE "data_source_properties" (
   CHECK (length(id) BETWEEN 1 AND 128),
   CHECK (length(name) BETWEEN 1 AND 256),
   CHECK (value_type IN (
-    'text', 'number', 'checkbox', 'select', 'multi_select',
-    'date', 'datetime', 'relation'
+    'text', 'number', 'checkbox', 'select', 'multi_select', 'date', 'relation'
   )),
   CHECK (lifecycle IN ('active', 'deleted')),
   CHECK (json_valid(config_json) AND json_type(config_json) = 'object')
@@ -1330,8 +1329,7 @@ CREATE TABLE "data_source_property_values" (
     REFERENCES "data_source_properties"(data_source_id, id)
     ON UPDATE CASCADE ON DELETE CASCADE,
   CHECK (value_type IN (
-    'text', 'number', 'checkbox', 'select', 'multi_select',
-    'date', 'datetime', 'relation'
+    'text', 'number', 'checkbox', 'select', 'multi_select', 'date', 'relation'
   )),
   CHECK (json_valid(value_json)),
   CHECK (value_type <> 'relation' OR json_type(value_json) = 'null')
@@ -1440,7 +1438,7 @@ CREATE TABLE "database_views" (
   FOREIGN KEY (data_source_id, database_block_id)
     REFERENCES data_sources(id, home_database_block_id)
     ON UPDATE CASCADE ON DELETE CASCADE,
-  CHECK (layout IN ('board', 'list')),
+  CHECK (layout IN ('board', 'list', 'calendar')),
   CHECK (lifecycle IN ('active', 'deleted')),
   CHECK (json_valid(config_json) AND json_type(config_json) = 'object')
 ) WITHOUT ROWID, STRICT;
@@ -1897,74 +1895,90 @@ CREATE TABLE "page_read_model" (
   CHECK (json_valid(property_revisions_json) AND json_type(property_revisions_json) = 'object'),
   CHECK (length(created_at) > 0 AND length(updated_at) > 0)
 ) WITHOUT ROWID, STRICT;
-CREATE TABLE "recurrence_exceptions" (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
+CREATE TABLE page_schedules (
+  page_id TEXT PRIMARY KEY,
   library_id TEXT NOT NULL,
-  page_id TEXT NOT NULL,
-  occurrence_start TEXT NOT NULL,
-  exception_type TEXT NOT NULL,
-  override_start TEXT,
-  override_end TEXT,
-  override_reminders_json TEXT,
-  created TEXT NOT NULL,
-  FOREIGN KEY (page_id, library_id)
-    REFERENCES blocks(id, library_id) ON UPDATE CASCADE ON DELETE CASCADE,
-  CHECK (exception_type IN ('skip', 'override_time'))
-) STRICT;
-CREATE TABLE "reminder_receipts" (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-  library_id TEXT NOT NULL REFERENCES libraries(id) ON DELETE RESTRICT,
-  page_id TEXT NOT NULL,
-  occurrence_start TEXT NOT NULL,
-  reminder_offset_minutes INTEGER NOT NULL,
-  delivered_at TEXT NOT NULL,
-  FOREIGN KEY (page_id, library_id)
-    REFERENCES blocks(id, library_id) ON UPDATE CASCADE ON DELETE CASCADE
-) STRICT;
-CREATE TABLE "reminder_snoozes" (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-  library_id TEXT NOT NULL REFERENCES libraries(id) ON DELETE RESTRICT,
-  page_id TEXT NOT NULL,
-  occurrence_start TEXT NOT NULL,
-  due_at TEXT NOT NULL,
+  zone TEXT,
+  reminders_json TEXT NOT NULL,
+  rules_json TEXT NOT NULL,
+  first_day TEXT NOT NULL,
+  last_day TEXT,
+  revision INTEGER NOT NULL CHECK (revision >= 1),
   created_at TEXT NOT NULL,
-  consumed_at TEXT,
+  updated_at TEXT NOT NULL,
+  FOREIGN KEY (page_id, library_id)
+    REFERENCES blocks(id, library_id) ON UPDATE CASCADE ON DELETE CASCADE,
+  CHECK (length(first_day) = 10),
+  CHECK (last_day IS NULL OR (length(last_day) = 10 AND last_day >= first_day)),
+  CHECK (json_valid(reminders_json) AND json_type(reminders_json) = 'array'),
+  CHECK (json_valid(rules_json) AND json_type(rules_json) = 'array')
+) WITHOUT ROWID, STRICT;
+CREATE TABLE page_occurrences (
+  page_id TEXT NOT NULL REFERENCES page_schedules(page_id) ON DELETE CASCADE,
+  key TEXT NOT NULL CHECK (length(key) BETWEEN 1 AND 128),
+  start_local TEXT,
+  length INTEGER CHECK (length >= 1),
+  state TEXT CHECK (state IN ('done', 'skipped', 'proposed')),
+  settled_at TEXT,
+  proposal_json TEXT CHECK (json_valid(proposal_json)),
+  PRIMARY KEY (page_id, key),
+  CHECK ((start_local IS NULL) = (length IS NULL)),
+  CHECK ((start_local IS NULL) = (state IS 'skipped')),
+  CHECK ((settled_at IS NULL) = (state IS NOT 'done')),
+  CHECK ((proposal_json IS NULL) = (state IS NOT 'proposed'))
+) WITHOUT ROWID, STRICT;
+CREATE TABLE calendar_subscriptions (
+  id TEXT PRIMARY KEY CHECK (length(id) BETWEEN 1 AND 128),
+  library_id TEXT NOT NULL,
+  member_id TEXT NOT NULL,
+  url TEXT NOT NULL CHECK (length(url) BETWEEN 1 AND 2048),
+  name TEXT CHECK (length(trim(name)) BETWEEN 1 AND 256),
+  feed_name TEXT,
+  etag TEXT,
+  refreshed_at TEXT,
+  problem TEXT CHECK (problem IN ('unreachable', 'refused', 'not_a_calendar', 'too_large')),
+  created_at TEXT NOT NULL,
+  UNIQUE (member_id, library_id, url),
+  FOREIGN KEY (member_id, library_id)
+    REFERENCES members(id, library_id) ON DELETE CASCADE
+) WITHOUT ROWID, STRICT;
+CREATE TABLE calendar_events (
+  subscription_id TEXT NOT NULL REFERENCES calendar_subscriptions(id) ON DELETE CASCADE,
+  id TEXT NOT NULL,
+  first_day TEXT NOT NULL CHECK (length(first_day) = 10),
+  last_day TEXT CHECK (length(last_day) = 10),
+  event_json TEXT NOT NULL CHECK (json_valid(event_json)),
+  PRIMARY KEY (subscription_id, id)
+) WITHOUT ROWID, STRICT;
+CREATE TABLE reminder_receipts (
+  page_id TEXT NOT NULL,
+  library_id TEXT NOT NULL,
+  occurrence_key TEXT NOT NULL,
+  delivered_at_ms INTEGER NOT NULL CHECK (delivered_at_ms >= 0),
+  PRIMARY KEY (page_id, occurrence_key),
+  FOREIGN KEY (page_id, library_id)
+    REFERENCES blocks(id, library_id) ON UPDATE CASCADE ON DELETE CASCADE
+) WITHOUT ROWID, STRICT;
+CREATE TABLE reminder_snoozes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  library_id TEXT NOT NULL,
+  page_id TEXT NOT NULL,
+  occurrence_key TEXT NOT NULL,
+  due_at_ms INTEGER NOT NULL CHECK (due_at_ms >= 0),
+  created_at_ms INTEGER NOT NULL CHECK (created_at_ms >= 0),
+  consumed_at_ms INTEGER,
   FOREIGN KEY (page_id, library_id)
     REFERENCES blocks(id, library_id) ON UPDATE CASCADE ON DELETE CASCADE
 ) STRICT;
-CREATE TABLE "scheduled_page_index" (
-  page_block_id TEXT PRIMARY KEY,
-  library_id TEXT NOT NULL,
-  lifecycle TEXT NOT NULL,
-  scheduled_start TEXT,
-  scheduled_end TEXT,
-  is_all_day INTEGER NOT NULL DEFAULT 0 CHECK (is_all_day IN (0, 1)),
-  recurrence_json TEXT NOT NULL DEFAULT 'null',
-  reminders_json TEXT NOT NULL DEFAULT '[]',
-  schedule_timezone TEXT,
-  source_metadata_revision INTEGER NOT NULL CHECK (source_metadata_revision >= 1),
-  updated_at TEXT NOT NULL,
-  FOREIGN KEY (page_block_id, library_id)
-    REFERENCES blocks(id, library_id) ON UPDATE CASCADE ON DELETE CASCADE,
-  CHECK (lifecycle IN ('active', 'archived', 'deleted')),
-  CHECK (scheduled_end IS NULL OR scheduled_start IS NULL OR scheduled_end > scheduled_start),
-  CHECK (is_all_day = 0 OR (scheduled_start IS NOT NULL AND scheduled_end IS NOT NULL)),
-  CHECK (json_valid(recurrence_json) AND json_type(recurrence_json) IN ('null', 'object')),
-  CHECK (json_valid(reminders_json) AND json_type(reminders_json) = 'array')
-) WITHOUT ROWID, STRICT;
-CREATE TABLE "core_reminder_leases" (
+CREATE TABLE core_reminder_leases (
   lease_id TEXT PRIMARY KEY,
-  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-  receipt_project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-  library_id TEXT NOT NULL REFERENCES libraries(id) ON DELETE RESTRICT,
+  library_id TEXT NOT NULL,
   page_id TEXT NOT NULL,
-  occurrence_start_ms INTEGER NOT NULL CHECK (occurrence_start_ms >= 0),
-  reminder_offset_minutes INTEGER NOT NULL,
+  occurrence_key TEXT NOT NULL,
+  start_local TEXT NOT NULL,
+  length INTEGER NOT NULL CHECK (length >= 1),
   due_at_ms INTEGER NOT NULL CHECK (due_at_ms >= 0),
   title TEXT NOT NULL,
-  snooze_id INTEGER REFERENCES reminder_snoozes(id) ON DELETE CASCADE,
   attempt INTEGER NOT NULL CHECK (attempt BETWEEN 1 AND 4294967295),
   status TEXT NOT NULL CHECK (status IN ('claimed', 'completed', 'failed', 'cancelled')),
   claimed_at_ms INTEGER NOT NULL CHECK (claimed_at_ms >= 0),
@@ -1972,13 +1986,12 @@ CREATE TABLE "core_reminder_leases" (
   settled_at_ms INTEGER,
   retry_at_ms INTEGER,
   reason_code TEXT,
-  UNIQUE (receipt_project_id, page_id, occurrence_start_ms, reminder_offset_minutes, attempt),
+  UNIQUE (page_id, occurrence_key, attempt),
   FOREIGN KEY (page_id, library_id)
     REFERENCES blocks(id, library_id) ON UPDATE CASCADE ON DELETE CASCADE,
   CHECK (length(lease_id) BETWEEN 1 AND 512),
   CHECK (length(title) <= 16384),
   CHECK (settled_at_ms IS NULL OR settled_at_ms >= claimed_at_ms),
-  CHECK (retry_at_ms IS NULL OR retry_at_ms >= 0),
   CHECK (reason_code IS NULL OR length(reason_code) BETWEEN 1 AND 128),
   CHECK (
     (status = 'claimed' AND settled_at_ms IS NULL)
@@ -2579,25 +2592,14 @@ CREATE INDEX idx_page_read_model_view_order
   WHERE view_id IS NOT NULL;
 CREATE INDEX idx_page_read_model_document_freshness
   ON page_read_model(document_id, document_generation, document_projected_seq);
-CREATE INDEX idx_recurrence_exceptions_lookup
-  ON recurrence_exceptions(library_id, page_id, occurrence_start);
-CREATE UNIQUE INDEX idx_recurrence_exceptions_unique
-  ON recurrence_exceptions(library_id, page_id, occurrence_start);
-CREATE INDEX idx_reminder_receipts_lookup
-  ON reminder_receipts(project_id, delivered_at DESC);
-CREATE UNIQUE INDEX idx_reminder_receipts_unique
-  ON reminder_receipts(project_id, page_id, occurrence_start, reminder_offset_minutes);
-CREATE INDEX idx_reminder_snoozes_lookup
-  ON reminder_snoozes(project_id, due_at, consumed_at);
-CREATE INDEX idx_scheduled_page_index_due
-  ON scheduled_page_index(library_id, scheduled_start, page_block_id)
-  WHERE lifecycle = 'active' AND scheduled_start IS NOT NULL;
-CREATE UNIQUE INDEX idx_core_reminder_leases_active_coordinate
-  ON core_reminder_leases(
-    receipt_project_id, page_id, occurrence_start_ms, reminder_offset_minutes
-  ) WHERE status = 'claimed';
-CREATE INDEX idx_core_reminder_leases_inbox
-  ON core_reminder_leases(status, expires_at_ms, due_at_ms, lease_id);
+CREATE INDEX idx_page_schedules_days
+  ON page_schedules(library_id, first_day, last_day);
+CREATE INDEX idx_reminder_snoozes_pending
+  ON reminder_snoozes(library_id, due_at_ms) WHERE consumed_at_ms IS NULL;
+CREATE UNIQUE INDEX idx_core_reminder_leases_claimed
+  ON core_reminder_leases(page_id, occurrence_key) WHERE status = 'claimed';
+CREATE INDEX idx_core_reminder_leases_expiry
+  ON core_reminder_leases(status, expires_at_ms, lease_id);
 CREATE INDEX idx_retired_block_identities_library_time
   ON retired_block_identities(library_id, retired_at, block_id);
 CREATE INDEX idx_block_relocations_project_committed
@@ -3721,91 +3723,6 @@ WHEN NOT EXISTS (
   )
 ) BEGIN
   SELECT RAISE(ABORT, 'Page read model source coordinates are invalid or stale');
-END;
-CREATE TRIGGER recurrence_exceptions_require_page_insert BEFORE INSERT ON recurrence_exceptions
-WHEN NOT EXISTS (
-  SELECT 1 FROM blocks block
-  WHERE block.id = NEW.page_id AND block.library_id = NEW.library_id AND block.type = 'page'
-) BEGIN
-  SELECT RAISE(ABORT, 'Recurrence exception owner must be a Page in the Library');
-END;
-CREATE TRIGGER recurrence_exceptions_require_page_update
-BEFORE UPDATE OF page_id, library_id ON recurrence_exceptions
-WHEN NOT EXISTS (
-  SELECT 1 FROM blocks block
-  WHERE block.id = NEW.page_id AND block.library_id = NEW.library_id AND block.type = 'page'
-) BEGIN
-  SELECT RAISE(ABORT, 'Recurrence exception owner must be a Page in the Library');
-END;
-CREATE TRIGGER reminder_receipts_validate_insert BEFORE INSERT ON reminder_receipts
-WHEN NOT EXISTS (
-  SELECT 1 FROM projects project
-  JOIN blocks page ON page.id = NEW.page_id AND page.library_id = project.library_id
-  WHERE project.id = NEW.project_id AND project.library_id = NEW.library_id
-    AND page.type = 'page'
-) BEGIN
-  SELECT RAISE(ABORT, 'Reminder receipt Project and Page must share a Library');
-END;
-CREATE TRIGGER reminder_receipts_validate_update
-BEFORE UPDATE OF project_id, library_id, page_id ON reminder_receipts
-WHEN NOT EXISTS (
-  SELECT 1 FROM projects project
-  JOIN blocks page ON page.id = NEW.page_id AND page.library_id = project.library_id
-  WHERE project.id = NEW.project_id AND project.library_id = NEW.library_id
-    AND page.type = 'page'
-) BEGIN
-  SELECT RAISE(ABORT, 'Reminder receipt Project and Page must share a Library');
-END;
-CREATE TRIGGER reminder_snoozes_validate_insert BEFORE INSERT ON reminder_snoozes
-WHEN NOT EXISTS (
-  SELECT 1 FROM projects project
-  JOIN blocks page ON page.id = NEW.page_id AND page.library_id = project.library_id
-  WHERE project.id = NEW.project_id AND project.library_id = NEW.library_id
-    AND page.type = 'page'
-) BEGIN
-  SELECT RAISE(ABORT, 'Reminder snooze Project and Page must share a Library');
-END;
-CREATE TRIGGER reminder_snoozes_validate_update
-BEFORE UPDATE OF project_id, library_id, page_id ON reminder_snoozes
-WHEN NOT EXISTS (
-  SELECT 1 FROM projects project
-  JOIN blocks page ON page.id = NEW.page_id AND page.library_id = project.library_id
-  WHERE project.id = NEW.project_id AND project.library_id = NEW.library_id
-    AND page.type = 'page'
-) BEGIN
-  SELECT RAISE(ABORT, 'Reminder snooze Project and Page must share a Library');
-END;
-CREATE TRIGGER scheduled_page_index_require_page_insert BEFORE INSERT ON scheduled_page_index
-WHEN NOT EXISTS (
-  SELECT 1 FROM blocks block
-  JOIN pages page ON page.block_id = block.id AND page.library_id = block.library_id
-  JOIN block_documents ownership
-    ON ownership.block_id = page.block_id
-   AND ownership.document_id = page.document_id
-   AND ownership.library_id = page.library_id
-  WHERE block.id = NEW.page_block_id AND block.library_id = NEW.library_id
-    AND block.type = 'page'
-    AND block.lifecycle = NEW.lifecycle
-    AND block.metadata_revision = NEW.source_metadata_revision
-) BEGIN
-  SELECT RAISE(ABORT, 'Scheduled Page index owner must be a Page in the Library');
-END;
-CREATE TRIGGER scheduled_page_index_require_page_update
-BEFORE UPDATE OF page_block_id, library_id, lifecycle, source_metadata_revision
-ON scheduled_page_index
-WHEN NOT EXISTS (
-  SELECT 1 FROM blocks block
-  JOIN pages page ON page.block_id = block.id AND page.library_id = block.library_id
-  JOIN block_documents ownership
-    ON ownership.block_id = page.block_id
-   AND ownership.document_id = page.document_id
-   AND ownership.library_id = page.library_id
-  WHERE block.id = NEW.page_block_id AND block.library_id = NEW.library_id
-    AND block.type = 'page'
-    AND block.lifecycle = NEW.lifecycle
-    AND block.metadata_revision = NEW.source_metadata_revision
-) BEGIN
-  SELECT RAISE(ABORT, 'Scheduled Page index owner must be a Page in the Library');
 END;
 CREATE TRIGGER retired_block_identities_are_immutable_delete
 BEFORE DELETE ON retired_block_identities BEGIN
@@ -6455,4 +6372,4 @@ BEGIN
     WHERE chat_wait.id = NEW.wait_id ON CONFLICT DO NOTHING;
 END;
 
-PRAGMA user_version=241;
+PRAGMA user_version=242;

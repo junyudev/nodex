@@ -267,7 +267,9 @@ export function isWorkbenchTabKind(
 
 export function filterAvailablePanelActions(
   actions: readonly PanelNewTabAction[],
-  tabs: readonly { readonly kind: WorkbenchTabKind | "conversation" | "inbox" | "customize" }[],
+  tabs: readonly {
+    readonly kind: WorkbenchTabKind | "conversation" | "inbox" | "calendar" | "customize";
+  }[],
   panelId: PanelId,
   owner: Parameters<typeof resolveWorkbenchPanelCapabilities>[0]["owner"],
 ): PanelNewTabAction[] {
@@ -277,7 +279,10 @@ export function filterAvailablePanelActions(
     panelId,
     owner,
     existingTabKinds: tabs.flatMap((tab) =>
-      tab.kind === "conversation" || tab.kind === "inbox" || tab.kind === "customize"
+      tab.kind === "conversation" ||
+      tab.kind === "inbox" ||
+      tab.kind === "calendar" ||
+      tab.kind === "customize"
         ? []
         : [tab.kind],
     ),

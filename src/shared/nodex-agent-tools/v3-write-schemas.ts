@@ -3,6 +3,7 @@ import { uniqueScalarValues } from "../schema-constraints";
 import { z } from "zod";
 import {
   BlockIdSchema,
+  CalendarPlaceSchema,
   createToolSuccessSchema,
   DataSourceIdSchema,
   DocumentAnchorSchema,
@@ -32,6 +33,7 @@ const CreatePageDraftV3Schema = z
     title: InlineMarkdownTitleInputSchema,
     markdown: MarkdownInputSchema.optional(),
     values: z.array(DatabaseValueDraftV3Schema).max(512).optional(),
+    schedule: CalendarPlaceSchema.optional(),
   })
   .superRefine((page, context) => {
     checkContentText(InlineMarkdownTitleSchema, page.title, context, ["title"]);

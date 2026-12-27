@@ -259,6 +259,7 @@ const TURN_SIGNATURES: Readonly<Record<TurnReason, EntrySignature>> = {
   review: { label: "Ready for your review", icon: "check", tone: "accent" },
   reply: { label: "Needs your reply", icon: "chat", tone: "warning" },
   ready_to_start: { label: "Ready to start", icon: "clock", tone: "ink-3" },
+  scheduled: { label: "Starts at its time", icon: "clock", tone: "ink-3" },
   blocked: { label: "Blocked · needs you", icon: "warning", tone: "danger" },
   failed: { label: "Failed · needs you", icon: "warning", tone: "danger" },
   stalled: { label: "Stalled · needs you", icon: "warning", tone: "danger" },

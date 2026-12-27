@@ -44,6 +44,8 @@ pub(crate) struct PageBatchDraft {
     pub markdown: String,
     #[serde(default)]
     pub values: Vec<LibraryPageCopyValue>,
+    #[serde(default)]
+    pub schedule: Option<nodex_core_contracts::schedule::PageScheduleDraft>,
 }
 #[derive(Serialize, utoipa::ToSchema)]
 pub(crate) struct PageBatchOutput {
@@ -83,6 +85,7 @@ pub(crate) fn execute(
             .into_iter()
             .map(|page| {
                 Ok(LibraryAgentCreatePageDraft {
+                    schedule: page.schedule,
                     title_markdown: page.title_markdown,
                     markdown: page.markdown,
                     values: page.values,

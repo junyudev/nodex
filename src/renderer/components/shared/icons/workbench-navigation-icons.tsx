@@ -78,6 +78,55 @@ export function WorkbenchSpaceIcon({
   );
 }
 
+const CALENDAR_FRAME = {
+  x: 2.75,
+  y: 3.75,
+  width: 14.5,
+  height: 13.5,
+  rx: 3.4,
+  stroke: "currentColor",
+  strokeWidth: 1.33,
+} as const;
+
+/** A month's sheet with one day marked; its page fills while Calendar is the destination. */
+export function WorkbenchCalendarIcon({
+  className,
+  filled = false,
+  ...props
+}: WorkbenchNavigationIconProps) {
+  return (
+    <svg
+      width="20"
+      height="20"
+      viewBox="0 0 20 20"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+      focusable="false"
+      className={cn("size-5 shrink-0", className)}
+      {...props}
+    >
+      <rect {...CALENDAR_FRAME} />
+      <path
+        d="M6.6 2.35V5M13.4 2.35V5M3 8.1H17"
+        stroke="currentColor"
+        strokeWidth="1.33"
+        strokeLinecap="round"
+      />
+      {filled ? (
+        <path
+          d="M3 8.1H17V13.85A3.4 3.4 0 0 1 13.6 17.25H6.4A3.4 3.4 0 0 1 3 13.85ZM11.4 11.6A1 1 0 0 0 11.4 13.6H13A1 1 0 0 0 13 11.6Z"
+          fill="currentColor"
+          fillRule="evenodd"
+          clipRule="evenodd"
+        />
+      ) : (
+        <path d="M11.6 12.6H13" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+      )}
+    </svg>
+  );
+}
+
 /** The shared clock face; Automations fills it while it is the current destination. */
 export function WorkbenchAutomationsIcon({
   className,

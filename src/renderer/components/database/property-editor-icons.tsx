@@ -22,7 +22,6 @@ const TYPE_ICONS = {
   select: dataSourcePropertyTypeIcon("select"),
   multi_select: dataSourcePropertyTypeIcon("multi_select"),
   date: dataSourcePropertyTypeIcon("date"),
-  datetime: dataSourcePropertyTypeIcon("datetime"),
   relation: dataSourcePropertyTypeIcon("relation"),
 };
 

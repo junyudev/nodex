@@ -675,7 +675,6 @@ describe("Core Database Module Adapter", () => {
                   "select",
                   "multi_select",
                   "date",
-                  "datetime",
                   "relation",
                 ],
                 blocked_reasons: [],

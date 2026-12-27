@@ -1,7 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import {
-  reminderOpenToPageDeepLink,
   useWorkbenchCommandIngress,
   type WorkbenchCommandPort,
 } from "./use-workbench-command-ingress";
@@ -26,6 +25,7 @@ function makePort(): WorkbenchCommandPort {
     closePanelTab: vi.fn(),
     execute: vi.fn(() => true),
     openCommandPalette: vi.fn(),
+    goToCalendar: vi.fn(),
     goToInsights: vi.fn(),
     goToSettled: vi.fn(),
     toggleSettings: vi.fn(),
@@ -37,19 +37,6 @@ function makePort(): WorkbenchCommandPort {
 }
 
 describe("useWorkbenchCommandIngress", () => {
-  test("normalizes reminder notifications into the Page deep-link workflow", () => {
-    expect(
-      reminderOpenToPageDeepLink({
-        projectId: "alpha",
-        pageId: "page-1",
-        occurrenceStart: "2026-08-11T09:00:00.000Z",
-      }),
-    ).toEqual({
-      projectId: "alpha",
-      pageId: "page-1",
-    });
-  });
-
   test("reports whether the active command port accepted a command", () => {
     Object.defineProperty(window, "api", {
       configurable: true,
@@ -139,7 +126,6 @@ describe("useWorkbenchCommandIngress", () => {
 
   test("validates native navigation payloads before forwarding them", () => {
     const handlers: Record<string, (...args: unknown[]) => void> = {};
-    const onReminderOpen = vi.fn();
     const onPageDeepLinkOpen = vi.fn();
     const onSessionDeepLinkOpen = vi.fn();
     const onViewDeepLinkOpen = vi.fn();
@@ -160,7 +146,6 @@ describe("useWorkbenchCommandIngress", () => {
 
     renderHook(() =>
       useWorkbenchCommandIngress({
-        onReminderOpen,
         onPageDeepLinkOpen,
         onSessionDeepLinkOpen,
         onViewDeepLinkOpen,
@@ -168,11 +153,6 @@ describe("useWorkbenchCommandIngress", () => {
       }),
     );
     act(() => {
-      handlers["reminder:open"]?.({
-        projectId: "alpha",
-        pageId: "page-1",
-        occurrenceStart: "2026-07-28T10:00:00.000Z",
-      });
       handlers["deeplink:open-page"]?.({
         projectId: "beta",
         pageId: "page-2",
@@ -186,23 +166,12 @@ describe("useWorkbenchCommandIngress", () => {
         viewId: "view-2",
       });
       handlers["window:new"]?.();
-      handlers["reminder:open"]?.({
-        projectId: "alpha",
-        pageId: 42,
-        occurrenceStart: "invalid",
-      });
       handlers["deeplink:open-session"]?.({
         projectId: undefined,
         sessionId: "invalid",
       });
     });
 
-    expect(onReminderOpen).toHaveBeenCalledOnce();
-    expect(onReminderOpen).toHaveBeenCalledWith({
-      projectId: "alpha",
-      pageId: "page-1",
-      occurrenceStart: "2026-07-28T10:00:00.000Z",
-    });
     expect(onPageDeepLinkOpen).toHaveBeenCalledWith({
       projectId: "beta",
       pageId: "page-2",

@@ -1,6 +1,7 @@
 # ADR 0041: Database Views use Board and List layouts with personal presentation preferences
 
-- Status: Superseded in part by ADR 0053
+- Status: Superseded in part by ADR 0053, and for the Calendar layout by
+  [ADR 0098](0098-a-page-is-on-the-calendar-when-it-has-a-time.md)
 - Date: 2026-08-11
 - Owners: Nodex maintainers
 - Supersedes in part: ADR 0003 and ADR 0029

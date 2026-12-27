@@ -42,7 +42,7 @@ function resourceProjectId(
 function projectionConfig(
   surface: Exclude<
     WorkbenchSurfaceDescriptor,
-    { readonly kind: "conversation" | "inbox" | "customize" }
+    { readonly kind: "conversation" | "inbox" | "calendar" | "customize" }
   >,
 ): WorkbenchTabProjection["config"] {
   if (surface.kind !== "browser") return surface.config;
@@ -91,6 +91,7 @@ export function presentWorkbenchSessionPanelsWithScene(
           !surface ||
           surface.kind === "conversation" ||
           surface.kind === "inbox" ||
+          surface.kind === "calendar" ||
           surface.kind === "customize"
         )
           return null;

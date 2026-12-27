@@ -56,7 +56,7 @@ export const requireDatabaseSettingsConfigurationFacts = (
     candidate.boardViewId === candidate.listViewId ||
     candidate.distinctViewCount !== 2 ||
     !Array.isArray(candidate.customPropertyKinds) ||
-    candidate.customPropertyKinds.length !== 8 ||
+    candidate.customPropertyKinds.length !== 7 ||
     candidate.deletedPropertyCount !== 1 ||
     !Array.isArray(candidate.pageLayoutVisibilities) ||
     candidate.quickFilterCount !== 2 ||
@@ -145,8 +145,7 @@ const configureDatabase = async (
     { kind: "checkbox" },
     { kind: "select" },
     { kind: "multi_select" },
-    { kind: "date", dateFormat: "year_month_day" },
-    { kind: "datetime", dateFormat: "full", timeFormat: "twenty_four_hour" },
+    { kind: "date", dateFormat: "full", timeFormat: "twenty_four_hour" },
     {
       kind: "relation",
       targetDataSourceId: source.dataSourceId,
@@ -560,17 +559,7 @@ const configureDatabase = async (
                 edit: {
                   kind: "replace",
                   expectedValueRevision: 0,
-                  value: { kind: "date", value: "2026-08-29" },
-                },
-              },
-              {
-                pageId: pageIds[0]!,
-                dataSourceId: source.dataSourceId,
-                propertyId: value("datetime"),
-                edit: {
-                  kind: "replace",
-                  expectedValueRevision: 0,
-                  value: { kind: "datetime", value: "2026-08-29T09:30:00.000Z" },
+                  value: { kind: "date", value: "2026-08-29T09:30:00.000Z" },
                 },
               },
               {

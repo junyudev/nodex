@@ -50,7 +50,6 @@ export const databasePropertyReplacementValue = (
   switch (property.valueType) {
     case "text":
     case "date":
-    case "datetime":
       if (typeof value === "string") return { kind: property.valueType, value };
       break;
     case "number":

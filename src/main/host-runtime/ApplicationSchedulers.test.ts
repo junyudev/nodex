@@ -61,10 +61,9 @@ import {
 
 const reminderClaim = {
   leaseId: "reminder-lease:1",
-  projectId: "project:one",
   pageId: "page:one",
-  occurrenceStart: Date.parse("2026-07-20T01:00:00.000Z"),
-  reminderOffsetMinutes: 30,
+  occurrenceKey: "2026-07-20",
+  slot: { start: "2026-07-20T01:00", length: 60 },
   dueAt: Date.parse("2026-07-20T00:30:00.000Z"),
   title: "Planning session",
   attempt: 1,
@@ -162,8 +161,6 @@ const defaultAutomation = (input?: {
       delete: () => Effect.die("unused"),
       ...input?.runs,
     },
-
-    occurrences: {} as AutomationApplication["Service"]["occurrences"],
     reminders: {
       snooze: () => Effect.void,
       planDue: Effect.succeed({ dueNow: true, nextWakeAt: 100, workToken: "reminders:due" }),
@@ -418,7 +415,7 @@ it.effect("delivers reminder leases and routes notification actions through scop
     const completed: string[] = [];
     const snoozes: number[] = [];
     let claims = 0;
-    let opened = 0;
+    const opened: string[] = [];
     const automation = defaultAutomation({
       reminders: {
         claimDue: () =>
@@ -434,9 +431,7 @@ it.effect("delivers reminder leases and routes notification actions through scop
     const harness = yield* buildHarness({ automation });
 
     yield* harness.reminders.activate({
-      openReminder: () => {
-        opened += 1;
-      },
+      openReminder: (pageId) => Effect.sync(() => void opened.push(pageId)),
     });
     yield* waitUntil("initial reminder", () => harness.notifications.length === 1);
     assert.deepEqual(completed, ["reminder-lease:1"]);
@@ -445,7 +440,7 @@ it.effect("delivers reminder leases and routes notification actions through scop
     yield* harness.notifications[0]?.onClick ?? Effect.void;
     yield* harness.notifications[0]?.onAction?.(0) ?? Effect.void;
     yield* waitUntil("reminder snooze", () => snoozes.length === 1);
-    assert.strictEqual(opened, 1);
+    assert.deepEqual(opened, ["page:one"]);
     assert.deepEqual(snoozes, [10]);
 
     const powerResume = harness.powerResume();
@@ -479,7 +474,7 @@ it.effect("retains a reminder for retry when system authorization prevents prese
       automation,
       showNotification: () => Effect.succeed(false),
     });
-    yield* harness.reminders.activate({ openReminder: () => undefined });
+    yield* harness.reminders.activate({ openReminder: () => Effect.void });
     yield* waitUntil("unavailable notification deferral", () => failures.length === 1);
     assert.deepEqual(failures, ["reminder-lease:1:notification_failed"]);
     assert.deepEqual(completed, []);
@@ -513,7 +508,7 @@ it.effect("keeps idle scheduler probes read-only", () =>
       reminder: { intervalMs: 1 },
       scheduled: { intervalMs: 1 },
     });
-    yield* harness.reminders.activate({ openReminder: () => undefined });
+    yield* harness.reminders.activate({ openReminder: () => Effect.void });
     yield* harness.scheduled.activate;
     yield* waitUntil("idle due-work probes", () => definitionPlans >= 1 && reminderPlans >= 1);
     assert.strictEqual(claims, 0);
@@ -544,7 +539,7 @@ it.effect("defers reminder claims when Core authority is lost during the claim",
       automation,
       reminder: { retryDelayMs: 9_000 },
     });
-    yield* harness.reminders.activate({ openReminder: () => undefined });
+    yield* harness.reminders.activate({ openReminder: () => Effect.void });
     yield* waitUntil("reminder claim admission", () => resolveClaims !== null);
 
     yield* SubscriptionRef.set(harness.authorityState, {

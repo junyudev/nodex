@@ -29,8 +29,6 @@ describe("board keyboard navigation", () => {
     tags: [],
     assignee: undefined,
     dueDate: undefined,
-    scheduledStart: undefined,
-    scheduledEnd: undefined,
     order: 0,
     revision: 0,
     created: new Date(0),

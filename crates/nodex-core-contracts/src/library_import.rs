@@ -91,7 +91,6 @@ pub enum ImportPropertyKind {
     Select,
     MultiSelect,
     Date,
-    Datetime,
     Relation,
     Tags,
     Status,

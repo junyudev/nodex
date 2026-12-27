@@ -80,8 +80,7 @@ describe("page detail metadata runtime", () => {
       property("estimate", "select"),
       property("tags", "multi_select"),
       property("due_date", "date"),
-      property("scheduled_start", "datetime"),
-      property("scheduled_end", "datetime"),
+      property("schedule", "date"),
       property("assignee", "text"),
       property("p_C0nf1d3n", "number"),
     ];

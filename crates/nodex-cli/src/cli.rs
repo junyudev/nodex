@@ -106,6 +106,8 @@ pub enum HelpSchema {
 pub enum Command {
     /// Read and manage standing Automations and their clock dispatches.
     Automations(crate::automations::AutomationsArgs),
+    /// Show what is planned between two days, with due dates and subscribed events.
+    Calendar(crate::page_schedule::CalendarArgs),
     /// Pause or resume Agent work by Page, Project or Space.
     Work(crate::work::WorkArgs),
     /// Discover people in the current Library.
@@ -372,6 +374,8 @@ pub enum PageCommand {
     Rename(PageRenameArgs),
     /// Set Page Property values; use data-source configure for definitions.
     Properties(crate::page_properties::PagePropertiesArgs),
+    /// Show, set, suggest or clear when a Page happens.
+    Schedule(crate::page_schedule::PageScheduleArgs),
     /// Move a Page to a new parent or position.
     Move(PageMoveArgs),
     /// Copy a Page to an explicit destination.
@@ -674,6 +678,10 @@ pub struct PageCreateArgs {
     pub content: BodyInputArgs,
     #[command(flatten)]
     pub values: crate::page_properties::PropertyValuesArgs,
+    /// When the Page happens: 2026-03-02, 2026-03-02/2026-03-04 or
+    /// 2026-03-02T09:00/2026-03-02T10:30 on this computer's clock.
+    #[arg(long, value_name = "WHEN", value_parser = crate::page_schedule::parse_when)]
+    pub at: Option<nodex_core_contracts::schedule::ScheduleSlot>,
     #[command(flatten)]
     pub data_source: DataSourcePlacementArgs,
     #[command(flatten)]

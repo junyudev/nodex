@@ -26,6 +26,8 @@ const commonNames = new Set([
   "answer_inbox_question",
   "start_work",
   "automations_update",
+  "read_calendar",
+  "schedule_pages",
   "read_session_terminal",
 ]);
 

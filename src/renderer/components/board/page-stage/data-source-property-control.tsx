@@ -1,6 +1,7 @@
 import { getIntl, useIntl } from "@/lib/i18n";
 import { DataSourcePropertyValueEditor } from "@/components/database/data-source-property-value-editor";
 import { PropertyEditorFeedback } from "@/components/database/property-editor-feedback";
+import type { DatabasePropertyValuePresentation } from "@/components/database/property-value-chip";
 import { cn } from "@/lib/utils";
 import type { PageStageDataSourceProperty } from "@/lib/page-stage-properties";
 import type { PageStagePropertyControls } from "./use-page-stage-properties";
@@ -10,6 +11,7 @@ export function PageStageDataSourcePropertyControl({
   controls,
   showLabel = false,
   openOnMount = false,
+  presentation = "page",
   className,
 }: {
   readonly item: PageStageDataSourceProperty;
@@ -17,6 +19,7 @@ export function PageStageDataSourcePropertyControl({
   readonly showLabel?: boolean;
   /** Opens the value editor as this control mounts, for a property the person just chose. */
   readonly openOnMount?: boolean;
+  readonly presentation?: DatabasePropertyValuePresentation;
   readonly className?: string;
 }) {
   const intl = useIntl();
@@ -40,7 +43,7 @@ export function PageStageDataSourcePropertyControl({
         pending={pending}
         showLabel={showLabel}
         openOnMount={openOnMount}
-        presentation="page"
+        presentation={presentation}
         relationSourcePageId={controls.pageId ?? undefined}
         options={controls.options[propertyId] ?? []}
         optionRegistryState={controls.optionRegistryStates[propertyId] ?? "ready"}

@@ -3642,6 +3642,8 @@ pub enum TurnReason {
     Review,
     Reply,
     ReadyToStart,
+    /// The assigned Agent starts by itself when the scheduled time comes.
+    Scheduled,
     Starting,
     WaitingOnPrerequisite,
 }

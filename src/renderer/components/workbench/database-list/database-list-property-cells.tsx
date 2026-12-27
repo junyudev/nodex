@@ -141,7 +141,7 @@ const propertyIcon = (
   if (role.kind === "due_date") {
     return <DueDateValueIcon value={value} />;
   }
-  if (role.kind === "schedule_boundary") {
+  if (role.kind === "schedule") {
     return <CalendarIcon style={{ color: DATABASE_LIST_MUTED_ICON_COLOR }} />;
   }
   if (role.kind === "estimate") {

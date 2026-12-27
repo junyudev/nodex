@@ -59,11 +59,11 @@
             },
             {
               "name": "entered",
-              "kind": "datetime"
+              "kind": "date"
             },
             {
               "name": "local check-in",
-              "kind": "text"
+              "kind": "date"
             }
           ]
         },

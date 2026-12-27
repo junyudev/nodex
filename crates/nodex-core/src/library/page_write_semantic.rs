@@ -40,12 +40,24 @@ pub(super) fn create_page(
     markdown: &str,
     destination: &LibraryPageWriteDestination,
     values: &[LibraryPageCopyValue],
+    schedule: Option<&nodex_core_contracts::schedule::PageScheduleDraft>,
 ) -> Result<LibraryApplyOutcome, StoreError> {
     use nodex_core_contracts::library::{
         LibraryAgentCreatePageDraft, LibraryAgentCreatePagesRequest,
     };
     let native_destination = destination;
     let destination = agent_destination(native_destination)?;
+    let mut values = values.to_vec();
+    // A Page someone writes at a time is work they agreed to, so it does not wait for triage.
+    if schedule.is_some()
+        && !values.iter().any(|value| value.property_id == "status")
+        && has_status(connection, native_destination)?
+    {
+        values.push(LibraryPageCopyValue {
+            property_id: "status".to_owned(),
+            value: serde_json::json!("plan"),
+        });
+    }
     super::agent_page_create::create_native_pages(
         connection,
         context,
@@ -58,7 +70,8 @@ pub(super) fn create_page(
             pages: vec![LibraryAgentCreatePageDraft {
                 title_markdown: title_markdown.to_owned(),
                 markdown: markdown.to_owned(),
-                values: values.to_vec(),
+                values,
+                schedule: schedule.cloned(),
             }],
             include_block_ids: true,
             include_etags: true,
@@ -66,6 +79,27 @@ pub(super) fn create_page(
         true,
         Some(native_destination),
     )
+}
+
+fn has_status(
+    connection: &Connection,
+    destination: &LibraryPageWriteDestination,
+) -> Result<bool, StoreError> {
+    let LibraryPageWriteDestination::DataSource {
+        data_source_id,
+        group: None,
+        ..
+    } = destination
+    else {
+        return Ok(false);
+    };
+    Ok(connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM data_source_properties \
+         WHERE data_source_id = ?1 AND id = 'status' AND value_type = 'select' \
+           AND lifecycle = 'active')",
+        [data_source_id],
+        |row| row.get(0),
+    )?)
 }
 
 pub(super) fn agent_destination(

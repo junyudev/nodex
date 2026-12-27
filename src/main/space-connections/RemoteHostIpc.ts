@@ -13,6 +13,7 @@ import { registerGitHubThreadLinksQuery } from "../ipc/handlers/GitHubThreadLink
 import { createHash } from "node:crypto";
 import { ElectronIpc } from "../platform/electron/ElectronIpc";
 import { rendererLocalCommitApply } from "../core-client/types";
+import { agentWorkReadSchema } from "../../shared/agent-work";
 import { AgentsMapReadInputSchema } from "../../shared/schemas/agents-map";
 import { setExecutionHoldInputSchema } from "../../shared/work-application";
 import {
@@ -77,6 +78,11 @@ export const live = Layer.effectDiscard(
     );
     yield* ipc.handleQuery("agent-runtime:providers:read", (_, input) =>
       call<"agent-runtime:providers:read">("providers", input ?? {}),
+    );
+    yield* ipc.handleQuery("agent-runtime:work:read", (_, input) =>
+      Effect.try(() => agentWorkReadSchema.parse(input)).pipe(
+        Effect.flatMap((parsed) => call<"agent-runtime:work:read">("agent_work", parsed)),
+      ),
     );
     yield* ipc.handleQuery("agent-runtime:agents-map:read", (_, input) =>
       Effect.try(() => AgentsMapReadInputSchema.parse(input)).pipe(

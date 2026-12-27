@@ -139,6 +139,7 @@ describe("database view drag operations", () => {
           },
           presentation: {
             conditionalColors: [],
+            calendar: { placeBy: "schedule" },
             group: { propertyId: statusId },
             subgroup: { propertyId: priorityId },
             groupDirection: "asc",

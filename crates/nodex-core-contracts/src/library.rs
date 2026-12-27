@@ -353,6 +353,9 @@ pub struct LibraryAgentCreatePageDraft {
     pub title_markdown: String,
     pub markdown: String,
     pub values: Vec<LibraryPageCopyValue>,
+    /// When the new Page happens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schedule: Option<crate::schedule::PageScheduleDraft>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
@@ -954,6 +957,26 @@ pub struct LibraryStructuralEditResult {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum LibraryRead {
+    /// Slots are read in `zone`, or on the Core computer's clock.
+    PageSchedule {
+        page_id: String,
+        zone: Option<String>,
+    },
+    /// Everything a calendar shows between two days, both included.
+    Calendar {
+        scope: crate::schedule::CalendarScope,
+        first_day: String,
+        last_day: String,
+        zone: Option<String>,
+    },
+    /// Open Pages with nothing planned ahead.
+    UnscheduledPages {
+        scope: crate::schedule::CalendarScope,
+        query: Option<String>,
+        zone: Option<String>,
+    },
+    /// What the calendar of the whole Library can show.
+    CalendarSources,
     ImportPreview {
         source_path: String,
     },
@@ -1541,12 +1564,8 @@ pub enum LibraryPageLifecycleMutation {
         priority: Option<String>,
         estimate: Option<String>,
         due_date: Option<String>,
-        scheduled_start: Option<String>,
-        scheduled_end: Option<String>,
-        is_all_day: bool,
-        recurrence: Option<Value>,
-        reminders: Vec<Value>,
-        schedule_timezone: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        schedule: Option<crate::schedule::PageScheduleDraft>,
         assignee: Option<PageAssignee>,
         run_in_target: String,
         run_in_local_path: Option<String>,
@@ -2143,7 +2162,6 @@ pub enum ProjectedPropertyTypeV1 {
     Select,
     MultiSelect,
     Date,
-    Datetime,
     Relation,
 }
 
@@ -2173,7 +2191,6 @@ pub enum ProjectedPropertyValueV1 {
     Identities(Vec<ProjectedIdentityV1>),
     Relation(ProjectedRelationSummaryV1),
     Date(String),
-    Datetime(String),
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize, ToSchema)]
@@ -2186,10 +2203,11 @@ pub struct ProjectedPropertyV1 {
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 pub struct ProjectedScheduleV1 {
-    pub start: String,
-    pub end: String,
+    /// The current occurrence, written like a Date value.
+    pub when: String,
     pub timezone: Option<String>,
-    pub all_day: bool,
+    /// An iCalendar `RRULE` value.
+    pub repeat: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize, ToSchema)]
@@ -2946,6 +2964,18 @@ impl LibrarySearchCoverage {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize, ToSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum LibraryReadValue {
+    PageSchedule {
+        value: Option<Box<crate::schedule::PageSchedule>>,
+    },
+    Calendar {
+        value: Box<crate::schedule::Calendar>,
+    },
+    UnscheduledPages {
+        value: crate::schedule::UnscheduledPages,
+    },
+    CalendarSources {
+        value: crate::schedule::CalendarSources,
+    },
     ImportPreview {
         value: ImportPreviewResult,
     },
@@ -3140,6 +3170,35 @@ pub enum LibraryReadValue {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize, ToSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum LibraryIntent {
+    /// Change when Pages happen, as one commit. Slots are written in `zone`, or on the Core
+    /// computer's clock.
+    ChangePageSchedules {
+        zone: Option<String>,
+        edits: Vec<crate::schedule::PageScheduleEdit>,
+        /// The Agent turn that asks, when a Host carries the change for its tool.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        provenance: Option<Box<crate::agent::AgentTurnProvenance>>,
+    },
+    /// Put schedules back the way one change found them.
+    RestorePageSchedules {
+        zone: Option<String>,
+        snapshots: Vec<crate::schedule::PageScheduleSnapshot>,
+    },
+    /// Show the calendar published at an address next to the Member's work, or rename it.
+    PutCalendarSubscription {
+        subscription_id: String,
+        url: String,
+        /// `None` takes the name the calendar gives itself.
+        name: Option<String>,
+    },
+    RemoveCalendarSubscription {
+        subscription_id: String,
+    },
+    /// Keep what a subscribed address answered.
+    RecordCalendarFeed {
+        subscription_id: String,
+        answer: crate::schedule::CalendarFeedAnswer,
+    },
     StartImport {
         source_path: String,
         source_kind: ImportSourceKind,
@@ -3206,6 +3265,9 @@ pub enum LibraryIntent {
         destination: LibraryPageWriteDestination,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         values: Vec<LibraryPageCopyValue>,
+        /// When the new Page happens.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        schedule: Option<crate::schedule::PageScheduleDraft>,
     },
     CreateDatabase {
         database_id: String,
@@ -3363,6 +3425,8 @@ pub struct LibraryCommitValue {
     pub agent_page_copy: Option<LibraryAgentPageCopyResult>,
     pub agent_create_pages: Option<LibraryAgentCreatePagesResult>,
     pub agent_move_pages: Option<LibraryAgentMovePagesResult>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub page_schedules: Vec<crate::schedule::PageScheduleCommit>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]

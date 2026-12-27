@@ -483,5 +483,7 @@ Session, active or paused, in one page; Agents read it before adding a heartbeat
 with the same purpose instead of adding a near-duplicate. Proposed changes remain unsaved until the
 Owner selects Create or Apply changes.
 
-Page recurrence and reminders remain schedules for human work; they never start
-Agent execution. See [ADR 0082](../adr/0082-automations-replace-scheduled-tasks.md).
+A Page's schedule says when somebody works on it and never grants an Agent permission to start. It can
+only hold back a Page already set to start automatically until its time begins; see
+[Automatic work](schedules-and-reminders-behavior.md#automatic-work). Standing Agent work on a clock is
+an Automation. See [ADR 0082](../adr/0082-automations-replace-scheduled-tasks.md).

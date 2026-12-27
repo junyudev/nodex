@@ -91,8 +91,7 @@ describe("database-page-projection", () => {
     property("estimate", "select"),
     property("tags", "multi_select"),
     property("due_date", "date"),
-    property("scheduled_start", "datetime"),
-    property("scheduled_end", "datetime"),
+    property("schedule", "date"),
     property("assignee", "assignment"),
   ];
 
@@ -184,10 +183,6 @@ describe("database-page-projection", () => {
       "run.baseBranch": null,
       "run.worktreePath": null,
       "run.environmentPath": null,
-      "schedule.isAllDay": false,
-      "schedule.timezone": null,
-      "recurrence.config": null,
-      "reminders.config": [],
     },
     database_value_revisions: { status: 1, tags: 1 },
     task_parent_page_id: null,
@@ -235,8 +230,6 @@ describe("database-page-projection", () => {
         priority: undefined,
         estimate: undefined,
         dueDate: undefined,
-        scheduledStart: undefined,
-        scheduledEnd: undefined,
         assignee: { kind: "agent", instance_id: "codex", model: "gpt-6-luna", effort: null },
       });
       expect(

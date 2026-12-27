@@ -554,6 +554,7 @@ fn effects(
         )
         .collect();
     MutationEffects {
+        page_schedules: Vec::new(),
         page_file_entries: receipts,
         file_revisions: created,
         file_mutation: None,

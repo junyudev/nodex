@@ -4700,6 +4700,12 @@
                       }
                     ]
                   },
+                  "page_schedules": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/PageScheduleCommit"
+                    }
+                  },
                   "structural_edit": {
                     "oneOf": [
                       {
@@ -4960,6 +4966,12 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "page_schedules": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/PageScheduleCommit"
+                    }
                   },
                   "structural_edit": {
                     "oneOf": [
@@ -7679,7 +7691,7 @@
             "type": "object",
             "required": [
               "page_id",
-              "occurrence_start_ms",
+              "occurrence_key",
               "snooze_minutes",
               "kind"
             ],
@@ -7690,9 +7702,8 @@
                   "snooze_reminder"
                 ]
               },
-              "occurrence_start_ms": {
-                "type": "integer",
-                "format": "int64"
+              "occurrence_key": {
+                "type": "string"
               },
               "page_id": {
                 "type": "string"
@@ -7779,93 +7790,6 @@
                 ],
                 "format": "int64",
                 "minimum": 0
-              }
-            }
-          },
-          {
-            "type": "object",
-            "required": [
-              "page_id",
-              "occurrence_start_ms",
-              "created_page_id",
-              "kind"
-            ],
-            "properties": {
-              "created_page_id": {
-                "type": "string"
-              },
-              "kind": {
-                "type": "string",
-                "enum": [
-                  "complete_page_occurrence"
-                ]
-              },
-              "occurrence_start_ms": {
-                "type": "integer",
-                "format": "int64"
-              },
-              "page_id": {
-                "type": "string"
-              }
-            }
-          },
-          {
-            "type": "object",
-            "required": [
-              "page_id",
-              "occurrence_start_ms",
-              "kind"
-            ],
-            "properties": {
-              "kind": {
-                "type": "string",
-                "enum": [
-                  "skip_page_occurrence"
-                ]
-              },
-              "occurrence_start_ms": {
-                "type": "integer",
-                "format": "int64"
-              },
-              "page_id": {
-                "type": "string"
-              }
-            }
-          },
-          {
-            "type": "object",
-            "required": [
-              "page_id",
-              "occurrence_start_ms",
-              "scope",
-              "updates",
-              "kind"
-            ],
-            "properties": {
-              "created_page_id": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "kind": {
-                "type": "string",
-                "enum": [
-                  "update_page_occurrence"
-                ]
-              },
-              "occurrence_start_ms": {
-                "type": "integer",
-                "format": "int64"
-              },
-              "page_id": {
-                "type": "string"
-              },
-              "scope": {
-                "$ref": "#/components/schemas/PageOccurrenceUpdateScope"
-              },
-              "updates": {
-                "$ref": "#/components/schemas/PageOccurrenceSchedulePatch"
               }
             }
           }
@@ -9094,6 +9018,508 @@
           "auto",
           "pre-restore"
         ]
+      },
+      "Calendar": {
+        "type": "object",
+        "description": "Everything a calendar shows between two days, both included. Slots are in `zone`.",
+        "required": [
+          "zone",
+          "first_day",
+          "last_day",
+          "entries",
+          "pages",
+          "events",
+          "truncated"
+        ],
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CalendarEntry"
+            }
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CalendarEvent"
+            },
+            "description": "What the reader's subscribed calendars hold. Only the calendar of the whole Library\nshows them."
+          },
+          "first_day": {
+            "type": "string"
+          },
+          "last_day": {
+            "type": "string"
+          },
+          "pages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CalendarPage"
+            }
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "Whether the period holds more than one read returns."
+          },
+          "zone": {
+            "type": "string"
+          }
+        }
+      },
+      "CalendarColor": {
+        "type": "object",
+        "required": [
+          "option_id"
+        ],
+        "properties": {
+          "color": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "option_id": {
+            "type": "string"
+          }
+        }
+      },
+      "CalendarDatabase": {
+        "type": "object",
+        "required": [
+          "database_id",
+          "name",
+          "data_source_id",
+          "planned"
+        ],
+        "properties": {
+          "data_source_id": {
+            "type": "string"
+          },
+          "database_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "planned": {
+            "type": "boolean",
+            "description": "Whether any of its Pages has a schedule or a due date."
+          }
+        }
+      },
+      "CalendarEntry": {
+        "type": "object",
+        "required": [
+          "page_id",
+          "slot",
+          "placement"
+        ],
+        "properties": {
+          "page_id": {
+            "type": "string"
+          },
+          "placement": {
+            "$ref": "#/components/schemas/CalendarPlacement"
+          },
+          "slot": {
+            "$ref": "#/components/schemas/ScheduleSlot"
+          }
+        }
+      },
+      "CalendarEvent": {
+        "type": "object",
+        "description": "One event of a subscribed calendar. Nodex shows it and never changes it.",
+        "required": [
+          "event_id",
+          "subscription_id",
+          "title",
+          "slot"
+        ],
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "description": "Stable while the event keeps its place in its own calendar."
+          },
+          "location": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "notes": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "slot": {
+            "$ref": "#/components/schemas/ScheduleSlot"
+          },
+          "subscription_id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "CalendarFeedAnswer": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "An iCalendar text, compressed with gzip and encoded as Base64.",
+            "required": [
+              "gzip",
+              "kind"
+            ],
+            "properties": {
+              "etag": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "gzip": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "content"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "unchanged"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "problem",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "failed"
+                ]
+              },
+              "problem": {
+                "$ref": "#/components/schemas/CalendarFeedProblem"
+              }
+            }
+          }
+        ],
+        "description": "What asking a subscribed address came to."
+      },
+      "CalendarFeedProblem": {
+        "type": "string",
+        "enum": [
+          "unreachable",
+          "refused",
+          "not_a_calendar",
+          "too_large"
+        ]
+      },
+      "CalendarPage": {
+        "type": "object",
+        "required": [
+          "page_id",
+          "title",
+          "auto_start"
+        ],
+        "properties": {
+          "assignee": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PageAssignee"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "auto_start": {
+            "type": "boolean"
+          },
+          "color": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CalendarColor",
+                "description": "The option the View colors by."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "data_source_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "database_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "database_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "due_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "estimate": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "page_id": {
+            "type": "string"
+          },
+          "page_key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "priority": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "CalendarPlacement": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "key",
+              "repeating",
+              "done",
+              "kind"
+            ],
+            "properties": {
+              "done": {
+                "type": "boolean"
+              },
+              "key": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "occurrence"
+                ]
+              },
+              "proposal": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ScheduleProposal"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "repeating": {
+                "type": "boolean"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The value of a Date Property. It has no occurrences and never repeats.",
+            "required": [
+              "property_id",
+              "ranged",
+              "revision",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "property"
+                ]
+              },
+              "property_id": {
+                "type": "string"
+              },
+              "ranged": {
+                "type": "boolean",
+                "description": "Whether the value names an end as well."
+              },
+              "revision": {
+                "type": "integer",
+                "format": "int64"
+              }
+            }
+          }
+        ]
+      },
+      "CalendarScope": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Every readable Page of the Library.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "assigned_to_me": {
+                "type": "boolean"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "library"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The Pages one Database View shows, placed the way that View places them.",
+            "required": [
+              "view_id",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "view"
+                ]
+              },
+              "preferences_override": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/DatabaseViewPreferencesOverrideInput",
+                    "description": "How this reader sees the View, when they changed it only for themselves."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "view_id": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      },
+      "CalendarSources": {
+        "type": "object",
+        "description": "Everything the calendar of the whole Library can show, for its reader to choose from.",
+        "required": [
+          "databases",
+          "outside",
+          "subscriptions"
+        ],
+        "properties": {
+          "databases": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CalendarDatabase"
+            }
+          },
+          "outside": {
+            "type": "boolean",
+            "description": "Whether a Page outside every Database has a time."
+          },
+          "subscriptions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CalendarSubscription"
+            },
+            "description": "The reader's own subscriptions."
+          }
+        }
+      },
+      "CalendarSubscription": {
+        "type": "object",
+        "description": "A calendar published at an address, which one Member reads next to their work.",
+        "required": [
+          "subscription_id",
+          "name",
+          "url"
+        ],
+        "properties": {
+          "etag": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the address called the version Nodex holds."
+          },
+          "name": {
+            "type": "string"
+          },
+          "problem": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CalendarFeedProblem"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "refreshed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When its address last answered. `None` until the first time."
+          },
+          "subscription_id": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        }
       },
       "CanvasCompactionStats": {
         "type": "object",
@@ -12560,375 +12986,6 @@
                 "updated_at": {
                   "type": "integer",
                   "format": "int64"
-                }
-              }
-            }
-          },
-          "next_cursor": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        }
-      },
-      "CollectionWindow_ReminderLease": {
-        "type": "object",
-        "required": [
-          "items",
-          "authority"
-        ],
-        "properties": {
-          "authority": {
-            "$ref": "#/components/schemas/CollectionWindowAuthority"
-          },
-          "items": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "required": [
-                "lease_id",
-                "project_id",
-                "receipt_project_id",
-                "page_id",
-                "occurrence_start_ms",
-                "reminder_offset_minutes",
-                "due_at_ms",
-                "title",
-                "attempt",
-                "status",
-                "claimed_at_ms",
-                "expires_at_ms"
-              ],
-              "properties": {
-                "attempt": {
-                  "type": "integer",
-                  "format": "int32",
-                  "minimum": 0
-                },
-                "claimed_at_ms": {
-                  "type": "integer",
-                  "format": "int64"
-                },
-                "due_at_ms": {
-                  "type": "integer",
-                  "format": "int64"
-                },
-                "expires_at_ms": {
-                  "type": "integer",
-                  "format": "int64"
-                },
-                "lease_id": {
-                  "type": "string"
-                },
-                "occurrence_start_ms": {
-                  "type": "integer",
-                  "format": "int64"
-                },
-                "page_id": {
-                  "type": "string"
-                },
-                "project_id": {
-                  "type": "string"
-                },
-                "reason_code": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "receipt_project_id": {
-                  "type": "string"
-                },
-                "reminder_offset_minutes": {
-                  "type": "integer",
-                  "format": "int32"
-                },
-                "retry_at_ms": {
-                  "type": [
-                    "integer",
-                    "null"
-                  ],
-                  "format": "int64"
-                },
-                "settled_at_ms": {
-                  "type": [
-                    "integer",
-                    "null"
-                  ],
-                  "format": "int64"
-                },
-                "snooze_id": {
-                  "type": [
-                    "integer",
-                    "null"
-                  ],
-                  "format": "int64"
-                },
-                "status": {
-                  "$ref": "#/components/schemas/ReminderLeaseStatus"
-                },
-                "title": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "next_cursor": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        }
-      },
-      "CollectionWindow_ReminderSnooze": {
-        "type": "object",
-        "required": [
-          "items",
-          "authority"
-        ],
-        "properties": {
-          "authority": {
-            "$ref": "#/components/schemas/CollectionWindowAuthority"
-          },
-          "items": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "required": [
-                "snooze_id",
-                "project_id",
-                "page_id",
-                "occurrence_start_ms",
-                "due_at_ms",
-                "created_at_ms"
-              ],
-              "properties": {
-                "consumed_at_ms": {
-                  "type": [
-                    "integer",
-                    "null"
-                  ],
-                  "format": "int64"
-                },
-                "created_at_ms": {
-                  "type": "integer",
-                  "format": "int64"
-                },
-                "due_at_ms": {
-                  "type": "integer",
-                  "format": "int64"
-                },
-                "occurrence_start_ms": {
-                  "type": "integer",
-                  "format": "int64"
-                },
-                "page_id": {
-                  "type": "string"
-                },
-                "project_id": {
-                  "type": "string"
-                },
-                "snooze_id": {
-                  "type": "integer",
-                  "format": "int64"
-                }
-              }
-            }
-          },
-          "next_cursor": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        }
-      },
-      "CollectionWindow_ScheduledPageOccurrence": {
-        "type": "object",
-        "required": [
-          "items",
-          "authority"
-        ],
-        "properties": {
-          "authority": {
-            "$ref": "#/components/schemas/CollectionWindowAuthority"
-          },
-          "items": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "required": [
-                "occurrence_id",
-                "page_id",
-                "archived",
-                "title",
-                "rich_title",
-                "description",
-                "tags",
-                "occurrence_start_ms",
-                "occurrence_end_ms",
-                "is_all_day",
-                "reminders",
-                "metadata_revision",
-                "created_at",
-                "updated_at",
-                "order",
-                "is_recurring",
-                "this_and_future_equivalent_to_all"
-              ],
-              "properties": {
-                "archived": {
-                  "type": "boolean"
-                },
-                "assignee": {
-                  "oneOf": [
-                    {
-                      "$ref": "#/components/schemas/PageAssignee"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "created_at": {
-                  "type": "string"
-                },
-                "description": {
-                  "type": "string"
-                },
-                "due_date": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "estimate": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "is_all_day": {
-                  "type": "boolean"
-                },
-                "is_recurring": {
-                  "type": "boolean"
-                },
-                "metadata_revision": {
-                  "type": "integer",
-                  "format": "int64"
-                },
-                "occurrence_end_ms": {
-                  "type": "integer",
-                  "format": "int64"
-                },
-                "occurrence_id": {
-                  "type": "string"
-                },
-                "occurrence_start_ms": {
-                  "type": "integer",
-                  "format": "int64"
-                },
-                "order": {
-                  "type": "integer",
-                  "format": "int64"
-                },
-                "page_id": {
-                  "type": "string"
-                },
-                "page_key": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "priority": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "recurrence": {
-                  "oneOf": [
-                    {
-                      "$ref": "#/components/schemas/PageRecurrenceConfig"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "reminders": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/PageReminderConfig"
-                  }
-                },
-                "rich_title": {},
-                "run_in_base_branch": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "run_in_environment_path": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "run_in_local_path": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "run_in_target": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "run_in_worktree_path": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "schedule_timezone": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "status": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "status_name": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "tags": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  }
-                },
-                "this_and_future_equivalent_to_all": {
-                  "type": "boolean"
-                },
-                "title": {
-                  "type": "string"
-                },
-                "updated_at": {
-                  "type": "string"
                 }
               }
             }
@@ -17679,6 +17736,7 @@
           },
           {
             "type": "object",
+            "description": "A day, a time or an instant, alone or as a range.",
             "required": [
               "kind"
             ],
@@ -17690,23 +17748,6 @@
                 "type": "string",
                 "enum": [
                   "date"
-                ]
-              }
-            }
-          },
-          {
-            "type": "object",
-            "required": [
-              "kind"
-            ],
-            "properties": {
-              "date_format": {
-                "$ref": "#/components/schemas/DatabaseDateFormat"
-              },
-              "kind": {
-                "type": "string",
-                "enum": [
-                  "datetime"
                 ]
               },
               "time_format": {
@@ -17804,7 +17845,8 @@
           "status",
           "task_parent",
           "page_owner",
-          "page_assignee"
+          "page_assignee",
+          "page_schedule"
         ]
       },
       "DatabasePropertyType": {
@@ -17816,7 +17858,6 @@
           "select",
           "multi_select",
           "date",
-          "datetime",
           "relation"
         ]
       },
@@ -18021,6 +18062,7 @@
           },
           {
             "type": "object",
+            "description": "`YYYY-MM-DD`, `YYYY-MM-DDTHH:MM` on the reader's clock, an RFC 3339 instant, or two of the\nsame kind as `START/END`. The last day of an all-day range is part of it.",
             "required": [
               "value",
               "kind"
@@ -18030,24 +18072,6 @@
                 "type": "string",
                 "enum": [
                   "date"
-                ]
-              },
-              "value": {
-                "type": "string"
-              }
-            }
-          },
-          {
-            "type": "object",
-            "required": [
-              "value",
-              "kind"
-            ],
-            "properties": {
-              "kind": {
-                "type": "string",
-                "enum": [
-                  "datetime"
                 ]
               },
               "value": {
@@ -18491,6 +18515,25 @@
             }
           }
         ]
+      },
+      "DatabaseViewCalendar": {
+        "type": "object",
+        "description": "What a Calendar View puts on its days. `place_by` is the built-in schedule or a Date\nProperty; `color_by` is a Select or Multi-select Property.",
+        "required": [
+          "placeBy"
+        ],
+        "properties": {
+          "colorBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "placeBy": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
       },
       "DatabaseViewCollapsedOccurrences": {
         "type": "object",
@@ -19072,7 +19115,8 @@
         "type": "string",
         "enum": [
           "board",
-          "list"
+          "list",
+          "calendar"
         ]
       },
       "DatabaseViewLayoutDisplay": {
@@ -19233,6 +19277,9 @@
           "display"
         ],
         "properties": {
+          "calendar": {
+            "$ref": "#/components/schemas/DatabaseViewCalendar"
+          },
           "completion": {
             "$ref": "#/components/schemas/DatabaseViewCompletion"
           },
@@ -22485,6 +22532,7 @@
         "enum": [
           "activity",
           "agents_map",
+          "agent_work",
           "connection",
           "providers",
           "session_read",
@@ -22980,7 +23028,6 @@
           "select",
           "multi_select",
           "date",
-          "datetime",
           "relation",
           "tags",
           "status"
@@ -24292,6 +24339,17 @@
         "properties": {
           "markdown": {
             "type": "string"
+          },
+          "schedule": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PageScheduleDraft",
+                "description": "When the new Page happens."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "title_markdown": {
             "type": "string"
@@ -30546,8 +30604,6 @@
               "page_id",
               "title",
               "markdown",
-              "is_all_day",
-              "reminders",
               "run_in_target",
               "view_placement",
               "data_source_id",
@@ -30592,9 +30648,6 @@
                 "type": "integer",
                 "format": "int64"
               },
-              "is_all_day": {
-                "type": "boolean"
-              },
               "kind": {
                 "type": "string",
                 "enum": [
@@ -30618,11 +30671,6 @@
                   "string",
                   "null"
                 ]
-              },
-              "recurrence": {},
-              "reminders": {
-                "type": "array",
-                "items": {}
               },
               "rich_title": {},
               "run_in_base_branch": {
@@ -30652,22 +30700,14 @@
                   "null"
                 ]
               },
-              "schedule_timezone": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "scheduled_end": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "scheduled_start": {
-                "type": [
-                  "string",
-                  "null"
+              "schedule": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/PageScheduleDraft"
+                  },
+                  {
+                    "type": "null"
+                  }
                 ]
               },
               "status": {
@@ -35505,7 +35545,7 @@
                 "type": "object",
                 "required": [
                   "page_id",
-                  "occurrence_start_ms",
+                  "occurrence_key",
                   "snooze_minutes",
                   "kind"
                 ],
@@ -35516,9 +35556,8 @@
                       "snooze_reminder"
                     ]
                   },
-                  "occurrence_start_ms": {
-                    "type": "integer",
-                    "format": "int64"
+                  "occurrence_key": {
+                    "type": "string"
                   },
                   "page_id": {
                     "type": "string"
@@ -35607,93 +35646,6 @@
                     "minimum": 0
                   }
                 }
-              },
-              {
-                "type": "object",
-                "required": [
-                  "page_id",
-                  "occurrence_start_ms",
-                  "created_page_id",
-                  "kind"
-                ],
-                "properties": {
-                  "created_page_id": {
-                    "type": "string"
-                  },
-                  "kind": {
-                    "type": "string",
-                    "enum": [
-                      "complete_page_occurrence"
-                    ]
-                  },
-                  "occurrence_start_ms": {
-                    "type": "integer",
-                    "format": "int64"
-                  },
-                  "page_id": {
-                    "type": "string"
-                  }
-                }
-              },
-              {
-                "type": "object",
-                "required": [
-                  "page_id",
-                  "occurrence_start_ms",
-                  "kind"
-                ],
-                "properties": {
-                  "kind": {
-                    "type": "string",
-                    "enum": [
-                      "skip_page_occurrence"
-                    ]
-                  },
-                  "occurrence_start_ms": {
-                    "type": "integer",
-                    "format": "int64"
-                  },
-                  "page_id": {
-                    "type": "string"
-                  }
-                }
-              },
-              {
-                "type": "object",
-                "required": [
-                  "page_id",
-                  "occurrence_start_ms",
-                  "scope",
-                  "updates",
-                  "kind"
-                ],
-                "properties": {
-                  "created_page_id": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "kind": {
-                    "type": "string",
-                    "enum": [
-                      "update_page_occurrence"
-                    ]
-                  },
-                  "occurrence_start_ms": {
-                    "type": "integer",
-                    "format": "int64"
-                  },
-                  "page_id": {
-                    "type": "string"
-                  },
-                  "scope": {
-                    "$ref": "#/components/schemas/PageOccurrenceUpdateScope"
-                  },
-                  "updates": {
-                    "$ref": "#/components/schemas/PageOccurrenceSchedulePatch"
-                  }
-                }
               }
             ]
           },
@@ -35721,6 +35673,144 @@
           },
           "intent": {
             "oneOf": [
+              {
+                "type": "object",
+                "description": "Change when Pages happen, as one commit. Slots are written in `zone`, or on the Core\ncomputer's clock.",
+                "required": [
+                  "edits",
+                  "kind"
+                ],
+                "properties": {
+                  "edits": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/PageScheduleEdit"
+                    }
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "change_page_schedules"
+                    ]
+                  },
+                  "provenance": {
+                    "oneOf": [
+                      {
+                        "$ref": "#/components/schemas/AgentTurnProvenance",
+                        "description": "The Agent turn that asks, when a Host carries the change for its tool."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "zone": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "description": "Put schedules back the way one change found them.",
+                "required": [
+                  "snapshots",
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "restore_page_schedules"
+                    ]
+                  },
+                  "snapshots": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/PageScheduleSnapshot"
+                    }
+                  },
+                  "zone": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "description": "Show the calendar published at an address next to the Member's work, or rename it.",
+                "required": [
+                  "subscription_id",
+                  "url",
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "put_calendar_subscription"
+                    ]
+                  },
+                  "name": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "`None` takes the name the calendar gives itself."
+                  },
+                  "subscription_id": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "subscription_id",
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "remove_calendar_subscription"
+                    ]
+                  },
+                  "subscription_id": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "description": "Keep what a subscribed address answered.",
+                "required": [
+                  "subscription_id",
+                  "answer",
+                  "kind"
+                ],
+                "properties": {
+                  "answer": {
+                    "$ref": "#/components/schemas/CalendarFeedAnswer"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "record_calendar_feed"
+                    ]
+                  },
+                  "subscription_id": {
+                    "type": "string"
+                  }
+                }
+              },
               {
                 "type": "object",
                 "required": [
@@ -36058,6 +36148,17 @@
                   },
                   "markdown": {
                     "type": "string"
+                  },
+                  "schedule": {
+                    "oneOf": [
+                      {
+                        "$ref": "#/components/schemas/PageScheduleDraft",
+                        "description": "When the new Page happens."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "title_markdown": {
                     "type": "string"
@@ -42772,88 +42873,6 @@
                     "$ref": "#/components/schemas/CollectionWindowRequest"
                   }
                 }
-              },
-              {
-                "type": "object",
-                "required": [
-                  "window_start_ms",
-                  "window_end_ms",
-                  "window",
-                  "kind"
-                ],
-                "properties": {
-                  "kind": {
-                    "type": "string",
-                    "enum": [
-                      "occurrences"
-                    ]
-                  },
-                  "search_query": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "window": {
-                    "$ref": "#/components/schemas/CollectionWindowRequest"
-                  },
-                  "window_end_ms": {
-                    "type": "integer",
-                    "format": "int64"
-                  },
-                  "window_start_ms": {
-                    "type": "integer",
-                    "format": "int64"
-                  }
-                }
-              },
-              {
-                "type": "object",
-                "required": [
-                  "window",
-                  "kind"
-                ],
-                "properties": {
-                  "include_settled": {
-                    "type": [
-                      "boolean",
-                      "null"
-                    ]
-                  },
-                  "kind": {
-                    "type": "string",
-                    "enum": [
-                      "reminder_leases"
-                    ]
-                  },
-                  "window": {
-                    "$ref": "#/components/schemas/CollectionWindowRequest"
-                  }
-                }
-              },
-              {
-                "type": "object",
-                "required": [
-                  "window",
-                  "kind"
-                ],
-                "properties": {
-                  "include_consumed": {
-                    "type": [
-                      "boolean",
-                      "null"
-                    ]
-                  },
-                  "kind": {
-                    "type": "string",
-                    "enum": [
-                      "reminder_snoozes"
-                    ]
-                  },
-                  "window": {
-                    "$ref": "#/components/schemas/CollectionWindowRequest"
-                  }
-                }
               }
             ]
           }
@@ -43543,6 +43562,110 @@
           },
           "read": {
             "oneOf": [
+              {
+                "type": "object",
+                "description": "Slots are read in `zone`, or on the Core computer's clock.",
+                "required": [
+                  "page_id",
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "page_schedule"
+                    ]
+                  },
+                  "page_id": {
+                    "type": "string"
+                  },
+                  "zone": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "description": "Everything a calendar shows between two days, both included.",
+                "required": [
+                  "scope",
+                  "first_day",
+                  "last_day",
+                  "kind"
+                ],
+                "properties": {
+                  "first_day": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "calendar"
+                    ]
+                  },
+                  "last_day": {
+                    "type": "string"
+                  },
+                  "scope": {
+                    "$ref": "#/components/schemas/CalendarScope"
+                  },
+                  "zone": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "description": "Open Pages with nothing planned ahead.",
+                "required": [
+                  "scope",
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "unscheduled_pages"
+                    ]
+                  },
+                  "query": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "scope": {
+                    "$ref": "#/components/schemas/CalendarScope"
+                  },
+                  "zone": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "description": "What the calendar of the whole Library can show.",
+                "required": [
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "calendar_sources"
+                    ]
+                  }
+                }
+              },
               {
                 "type": "object",
                 "required": [
@@ -48247,120 +48370,107 @@
           }
         }
       },
-      "PageOccurrenceMutationCode": {
-        "type": "string",
-        "enum": [
-          "page_not_found",
-          "page_not_scheduled",
-          "page_not_recurring",
-          "invalid_occurrence_request"
-        ]
-      },
-      "PageOccurrenceMutationResult": {
-        "type": "object",
-        "required": [
-          "success",
-          "operation_id",
-          "duplicate"
-        ],
-        "properties": {
-          "code": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/PageOccurrenceMutationCode"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "commit_seq": {
-            "type": [
-              "integer",
-              "null"
+      "PageOccurrenceRecord": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "slot",
+              "state"
             ],
-            "format": "int64"
-          },
-          "created_page_id": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "duplicate": {
-            "type": "boolean"
-          },
-          "error": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "operation_id": {
-            "type": "string"
-          },
-          "success": {
-            "type": "boolean"
-          }
-        }
-      },
-      "PageOccurrenceSchedulePatch": {
-        "type": "object",
-        "properties": {
-          "is_all_day": {
-            "type": [
-              "boolean",
-              "null"
-            ]
-          },
-          "recurrence": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/PageRecurrenceConfig"
+            "properties": {
+              "slot": {
+                "$ref": "#/components/schemas/ScheduleSlot"
               },
-              {
-                "type": "null"
+              "state": {
+                "type": "string",
+                "enum": [
+                  "open"
+                ]
               }
-            ]
-          },
-          "reminders": {
-            "type": [
-              "array",
-              "null"
-            ],
-            "items": {
-              "$ref": "#/components/schemas/PageReminderConfig"
             }
           },
-          "schedule_timezone": {
-            "type": [
-              "string",
-              "null"
+          {
+            "type": "object",
+            "required": [
+              "slot",
+              "settled_at",
+              "state"
+            ],
+            "properties": {
+              "settled_at": {
+                "type": "string"
+              },
+              "slot": {
+                "$ref": "#/components/schemas/ScheduleSlot"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "done"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "state"
+            ],
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "skipped"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "slot",
+              "proposal",
+              "state"
+            ],
+            "properties": {
+              "proposal": {
+                "$ref": "#/components/schemas/ScheduleProposal"
+              },
+              "slot": {
+                "$ref": "#/components/schemas/ScheduleSlot"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "proposed"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "PageOccurrenceSnapshot": {
+        "type": "object",
+        "description": "A record as a change found it; `None` means there was no record.",
+        "required": [
+          "key"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "record": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PageOccurrenceRecord"
+              },
+              {
+                "type": "null"
+              }
             ]
-          },
-          "scheduled_end_ms": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64"
-          },
-          "scheduled_start_ms": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64"
           }
         }
-      },
-      "PageOccurrenceUpdateScope": {
-        "type": "string",
-        "enum": [
-          "this",
-          "this_and_future",
-          "all"
-        ]
       },
       "PagePullRequest": {
         "type": "object",
@@ -48400,14 +48510,370 @@
           }
         }
       },
-      "PageRecurrenceConfig": {
+      "PageSchedule": {
         "type": "object",
+        "description": "Slots are in the zone the reader asked for.",
         "required": [
-          "frequency",
-          "interval"
+          "page_id",
+          "revision",
+          "reminders",
+          "occurrences",
+          "done_count"
         ],
         "properties": {
-          "byWeekdays": {
+          "current": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ScheduleOccurrence",
+                "description": "The first open occurrence that has not ended, else the latest one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "done_count": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "occurrences": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScheduleOccurrence"
+            },
+            "description": "Every occurrence a person placed, the next few a repeat makes, and suggested times."
+          },
+          "page_id": {
+            "type": "string"
+          },
+          "reminders": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "description": "Minutes before the start. An all-day occurrence starts at 09:00 for this purpose."
+          },
+          "repeat": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ScheduleRepeat"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "zone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The zone timed occurrences are pinned to. `None` follows each reader's clock."
+          }
+        }
+      },
+      "PageScheduleChange": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Give the Page its schedule, or move the only open occurrence it has.",
+            "required": [
+              "slot",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "set"
+                ]
+              },
+              "repeat": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ScheduleRepeat"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "slot": {
+                "$ref": "#/components/schemas/ScheduleSlot"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Add one more sitting.",
+            "required": [
+              "slot",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "add_occurrence"
+                ]
+              },
+              "slot": {
+                "$ref": "#/components/schemas/ScheduleSlot"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "key",
+              "slot",
+              "kind"
+            ],
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "move_occurrence"
+                ]
+              },
+              "scope": {
+                "$ref": "#/components/schemas/ScheduleScope"
+              },
+              "slot": {
+                "$ref": "#/components/schemas/ScheduleSlot"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Skip an occurrence a repeat makes, or take a placed one off the calendar.",
+            "required": [
+              "key",
+              "kind"
+            ],
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "remove_occurrence"
+                ]
+              },
+              "scope": {
+                "$ref": "#/components/schemas/ScheduleScope"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The only open occurrence of a Page that does not repeat completes the Page itself.",
+            "required": [
+              "key",
+              "done",
+              "kind"
+            ],
+            "properties": {
+              "done": {
+                "type": "boolean"
+              },
+              "key": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "set_occurrence_done"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Repeat from this occurrence on, or stop repeating and keep only this occurrence.",
+            "required": [
+              "key",
+              "kind"
+            ],
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "set_repeat"
+                ]
+              },
+              "repeat": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ScheduleRepeat"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "set_zone"
+                ]
+              },
+              "zone": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "reminders",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "set_reminders"
+                ]
+              },
+              "reminders": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Suggest times for a person to accept, in place of what was suggested before. The first\nmoves the only open occurrence of a Page that does not repeat; others add sittings.\nMoving a suggested occurrence accepts it where it lands, and removing it declines it.",
+            "required": [
+              "slots",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "propose"
+                ]
+              },
+              "note": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "slots": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ScheduleSlot"
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "key",
+              "kind"
+            ],
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "accept_proposal"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "clear"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "PageScheduleCommit": {
+        "type": "object",
+        "required": [
+          "page_id",
+          "keys",
+          "undo"
+        ],
+        "properties": {
+          "keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The occurrences the changes placed, moved or settled, in order."
+          },
+          "page_id": {
+            "type": "string"
+          },
+          "schedule": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PageSchedule"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "undo": {
+            "$ref": "#/components/schemas/PageScheduleSnapshot"
+          }
+        }
+      },
+      "PageScheduleDraft": {
+        "type": "object",
+        "description": "The schedule a new Page starts with. The slot is written in `zone`, or on the Core\ncomputer's clock.",
+        "required": [
+          "slot"
+        ],
+        "properties": {
+          "reminders": {
             "type": "array",
             "items": {
               "type": "integer",
@@ -48415,80 +48881,110 @@
               "minimum": 0
             }
           },
-          "endCondition": {
+          "repeat": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/PageRecurrenceEndCondition"
+                "$ref": "#/components/schemas/ScheduleRepeat"
               },
               {
                 "type": "null"
               }
             ]
           },
-          "frequency": {
-            "$ref": "#/components/schemas/PageRecurrenceFrequency"
+          "slot": {
+            "$ref": "#/components/schemas/ScheduleSlot"
           },
-          "interval": {
-            "type": "integer",
-            "format": "int32",
-            "minimum": 0
+          "zone": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
-      "PageRecurrenceEndCondition": {
-        "oneOf": [
-          {
-            "type": "object",
-            "required": [
-              "type"
-            ],
-            "properties": {
-              "type": {
-                "type": "string",
-                "enum": [
-                  "never"
-                ]
-              }
-            }
-          },
-          {
-            "type": "object",
-            "required": [
-              "untilDate",
-              "type"
-            ],
-            "properties": {
-              "type": {
-                "type": "string",
-                "enum": [
-                  "untilDate"
-                ]
-              },
-              "untilDate": {
-                "type": "string"
-              }
-            }
-          }
-        ]
-      },
-      "PageRecurrenceFrequency": {
-        "type": "string",
-        "enum": [
-          "daily",
-          "weekly",
-          "monthly",
-          "yearly"
-        ]
-      },
-      "PageReminderConfig": {
+      "PageScheduleEdit": {
         "type": "object",
         "required": [
-          "offsetMinutes"
+          "page_id",
+          "change"
         ],
         "properties": {
-          "offsetMinutes": {
-            "type": "integer",
-            "format": "int32"
+          "change": {
+            "$ref": "#/components/schemas/PageScheduleChange"
+          },
+          "page_id": {
+            "type": "string"
+          }
+        }
+      },
+      "PageScheduleSettings": {
+        "type": "object",
+        "required": [
+          "reminders",
+          "rules"
+        ],
+        "properties": {
+          "reminders": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          "rules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScheduleRule"
+            }
+          },
+          "zone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "PageScheduleSnapshot": {
+        "type": "object",
+        "description": "What one change replaced. Restoring it is refused unless the schedule is as that change left\nit, so a row of changes can be taken back one after another.",
+        "required": [
+          "page_id",
+          "expected",
+          "occurrences"
+        ],
+        "properties": {
+          "expected": {
+            "type": "string",
+            "description": "Stands for the schedule the change left, and for the Status when it changed that too."
+          },
+          "occurrences": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PageOccurrenceSnapshot"
+            },
+            "description": "Only the records the change touched."
+          },
+          "page_id": {
+            "type": "string"
+          },
+          "settings": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PageScheduleSettings"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The Status the change replaced."
           }
         }
       },
@@ -59668,7 +60164,6 @@
           "select",
           "multi_select",
           "date",
-          "datetime",
           "relation"
         ]
       },
@@ -59858,24 +60353,6 @@
                 "type": "string"
               }
             }
-          },
-          {
-            "type": "object",
-            "required": [
-              "value",
-              "kind"
-            ],
-            "properties": {
-              "kind": {
-                "type": "string",
-                "enum": [
-                  "datetime"
-                ]
-              },
-              "value": {
-                "type": "string"
-              }
-            }
           }
         ]
       },
@@ -59910,25 +60387,25 @@
       "ProjectedScheduleV1": {
         "type": "object",
         "required": [
-          "start",
-          "end",
-          "all_day"
+          "when"
         ],
         "properties": {
-          "all_day": {
-            "type": "boolean"
-          },
-          "end": {
-            "type": "string"
-          },
-          "start": {
-            "type": "string"
+          "repeat": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An iCalendar `RRULE` value."
           },
           "timezone": {
             "type": [
               "string",
               "null"
             ]
+          },
+          "when": {
+            "type": "string",
+            "description": "The current occurrence, written like a Date value."
           }
         }
       },
@@ -61202,11 +61679,9 @@
         "type": "object",
         "required": [
           "lease_id",
-          "project_id",
-          "receipt_project_id",
           "page_id",
-          "occurrence_start_ms",
-          "reminder_offset_minutes",
+          "occurrence_key",
+          "slot",
           "due_at_ms",
           "title",
           "attempt",
@@ -61235,14 +61710,10 @@
           "lease_id": {
             "type": "string"
           },
-          "occurrence_start_ms": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "page_id": {
+          "occurrence_key": {
             "type": "string"
           },
-          "project_id": {
+          "page_id": {
             "type": "string"
           },
           "reason_code": {
@@ -61250,13 +61721,6 @@
               "string",
               "null"
             ]
-          },
-          "receipt_project_id": {
-            "type": "string"
-          },
-          "reminder_offset_minutes": {
-            "type": "integer",
-            "format": "int32"
           },
           "retry_at_ms": {
             "type": [
@@ -61272,12 +61736,9 @@
             ],
             "format": "int64"
           },
-          "snooze_id": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64"
+          "slot": {
+            "$ref": "#/components/schemas/ScheduleSlot",
+            "description": "Where the occurrence was when the lease was claimed, on the Core computer's clock."
           },
           "status": {
             "$ref": "#/components/schemas/ReminderLeaseStatus"
@@ -61292,28 +61753,19 @@
         "enum": [
           "claimed",
           "completed",
-          "failed",
-          "cancelled"
+          "failed"
         ]
       },
       "ReminderSnooze": {
         "type": "object",
         "required": [
           "snooze_id",
-          "project_id",
           "page_id",
-          "occurrence_start_ms",
+          "occurrence_key",
           "due_at_ms",
           "created_at_ms"
         ],
         "properties": {
-          "consumed_at_ms": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64"
-          },
           "created_at_ms": {
             "type": "integer",
             "format": "int64"
@@ -61322,14 +61774,10 @@
             "type": "integer",
             "format": "int64"
           },
-          "occurrence_start_ms": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "page_id": {
+          "occurrence_key": {
             "type": "string"
           },
-          "project_id": {
+          "page_id": {
             "type": "string"
           },
           "snooze_id": {
@@ -61872,16 +62320,6 @@
                               "null"
                             ]
                           },
-                          "page_occurrence_mutation": {
-                            "oneOf": [
-                              {
-                                "$ref": "#/components/schemas/PageOccurrenceMutationResult"
-                              },
-                              {
-                                "type": "null"
-                              }
-                            ]
-                          },
                           "problem_opened": {
                             "oneOf": [
                               {
@@ -62053,16 +62491,6 @@
                             "type": [
                               "string",
                               "null"
-                            ]
-                          },
-                          "page_occurrence_mutation": {
-                            "oneOf": [
-                              {
-                                "$ref": "#/components/schemas/PageOccurrenceMutationResult"
-                              },
-                              {
-                                "type": "null"
-                              }
                             ]
                           },
                           "problem_opened": {
@@ -62677,6 +63105,12 @@
                               }
                             ]
                           },
+                          "page_schedules": {
+                            "type": "array",
+                            "items": {
+                              "$ref": "#/components/schemas/PageScheduleCommit"
+                            }
+                          },
                           "structural_edit": {
                             "oneOf": [
                               {
@@ -62937,6 +63371,12 @@
                                 "type": "null"
                               }
                             ]
+                          },
+                          "page_schedules": {
+                            "type": "array",
+                            "items": {
+                              "$ref": "#/components/schemas/PageScheduleCommit"
+                            }
                           },
                           "structural_edit": {
                             "oneOf": [
@@ -64376,60 +64816,6 @@
                             "$ref": "#/components/schemas/CollectionWindow_AutomationRun"
                           }
                         }
-                      },
-                      {
-                        "type": "object",
-                        "required": [
-                          "window",
-                          "kind"
-                        ],
-                        "properties": {
-                          "kind": {
-                            "type": "string",
-                            "enum": [
-                              "occurrences"
-                            ]
-                          },
-                          "window": {
-                            "$ref": "#/components/schemas/CollectionWindow_ScheduledPageOccurrence"
-                          }
-                        }
-                      },
-                      {
-                        "type": "object",
-                        "required": [
-                          "window",
-                          "kind"
-                        ],
-                        "properties": {
-                          "kind": {
-                            "type": "string",
-                            "enum": [
-                              "reminder_leases"
-                            ]
-                          },
-                          "window": {
-                            "$ref": "#/components/schemas/CollectionWindow_ReminderLease"
-                          }
-                        }
-                      },
-                      {
-                        "type": "object",
-                        "required": [
-                          "window",
-                          "kind"
-                        ],
-                        "properties": {
-                          "kind": {
-                            "type": "string",
-                            "enum": [
-                              "reminder_snoozes"
-                            ]
-                          },
-                          "window": {
-                            "$ref": "#/components/schemas/CollectionWindow_ReminderSnooze"
-                          }
-                        }
                       }
                     ]
                   }
@@ -65066,6 +65452,84 @@
                   },
                   "value": {
                     "oneOf": [
+                      {
+                        "type": "object",
+                        "required": [
+                          "kind"
+                        ],
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "page_schedule"
+                            ]
+                          },
+                          "value": {
+                            "oneOf": [
+                              {
+                                "$ref": "#/components/schemas/PageSchedule"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "type": "object",
+                        "required": [
+                          "value",
+                          "kind"
+                        ],
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "calendar"
+                            ]
+                          },
+                          "value": {
+                            "$ref": "#/components/schemas/Calendar"
+                          }
+                        }
+                      },
+                      {
+                        "type": "object",
+                        "required": [
+                          "value",
+                          "kind"
+                        ],
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "unscheduled_pages"
+                            ]
+                          },
+                          "value": {
+                            "$ref": "#/components/schemas/UnscheduledPages"
+                          }
+                        }
+                      },
+                      {
+                        "type": "object",
+                        "required": [
+                          "value",
+                          "kind"
+                        ],
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "calendar_sources"
+                            ]
+                          },
+                          "value": {
+                            "$ref": "#/components/schemas/CalendarSources"
+                          }
+                        }
+                      },
                       {
                         "type": "object",
                         "required": [
@@ -69053,6 +69517,154 @@
           }
         ]
       },
+      "ScheduleFrequency": {
+        "type": "string",
+        "enum": [
+          "daily",
+          "weekly",
+          "monthly",
+          "yearly"
+        ]
+      },
+      "ScheduleOccurrence": {
+        "type": "object",
+        "required": [
+          "key",
+          "slot",
+          "done",
+          "repeating"
+        ],
+        "properties": {
+          "done": {
+            "type": "boolean"
+          },
+          "key": {
+            "type": "string",
+            "description": "Opaque and stable for the life of the occurrence."
+          },
+          "proposal": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ScheduleProposal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "repeating": {
+            "type": "boolean",
+            "description": "Whether a repeat rule makes this occurrence."
+          },
+          "slot": {
+            "$ref": "#/components/schemas/ScheduleSlot"
+          }
+        }
+      },
+      "ScheduleProposal": {
+        "type": "object",
+        "description": "Where a suggested time comes from. It is not part of the plan until a person accepts it.",
+        "properties": {
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why this time, in the words of whoever suggests it."
+          },
+          "replaces": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The occurrence that moves here when the suggestion is accepted."
+          },
+          "session_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The chat whose Agent suggested it."
+          }
+        }
+      },
+      "ScheduleRepeat": {
+        "type": "object",
+        "required": [
+          "frequency",
+          "interval"
+        ],
+        "properties": {
+          "frequency": {
+            "$ref": "#/components/schemas/ScheduleFrequency"
+          },
+          "interval": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The last day an occurrence may start on."
+          },
+          "weekdays": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "description": "Weekly only; 0 is Sunday. Empty means the weekday the repeat starts on."
+          }
+        }
+      },
+      "ScheduleRule": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ScheduleSlot"
+          },
+          {
+            "type": "object",
+            "required": [
+              "repeat"
+            ],
+            "properties": {
+              "repeat": {
+                "$ref": "#/components/schemas/ScheduleRepeat"
+              }
+            }
+          }
+        ],
+        "description": "A repeat from the occurrence it starts with. Rules of one schedule never overlap."
+      },
+      "ScheduleScope": {
+        "type": "string",
+        "enum": [
+          "one",
+          "following"
+        ]
+      },
+      "ScheduleSlot": {
+        "type": "object",
+        "description": "A place on a calendar in wall-clock time. An all-day `start` is `YYYY-MM-DD` and `length`\ncounts days. A timed `start` is `YYYY-MM-DDTHH:MM` and `length` counts minutes.",
+        "required": [
+          "start",
+          "length"
+        ],
+        "properties": {
+          "length": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "start": {
+            "type": "string"
+          }
+        }
+      },
       "SchemaOwner": {
         "type": "string",
         "enum": [
@@ -71995,9 +72607,61 @@
           "review",
           "reply",
           "ready_to_start",
+          "scheduled",
           "starting",
           "waiting_on_prerequisite"
         ]
+      },
+      "UnscheduledPage": {
+        "type": "object",
+        "required": [
+          "page"
+        ],
+        "properties": {
+          "missed": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ScheduleOccurrence",
+                "description": "The latest open occurrence, when its time has passed."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "page": {
+            "$ref": "#/components/schemas/CalendarPage"
+          },
+          "value_revision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "What writing the Date Property that places Pages here expects; `None` when their\nschedule places them."
+          }
+        }
+      },
+      "UnscheduledPages": {
+        "type": "object",
+        "description": "Open Pages with nothing planned ahead, most urgent first.",
+        "required": [
+          "items",
+          "total"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UnscheduledPage"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
       },
       "VersionRange": {
         "type": "object",

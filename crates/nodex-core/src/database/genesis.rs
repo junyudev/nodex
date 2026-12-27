@@ -188,8 +188,6 @@ fn initial_property_definitions(
         ),
         ("tags", "Tags", "multi_select", json!({ "options": [] })),
         ("due_date", "Due date", "date", json!({})),
-        ("scheduled_start", "Scheduled start", "datetime", json!({})),
-        ("scheduled_end", "Scheduled end", "datetime", json!({})),
     ];
     if include_status {
         definitions.insert(

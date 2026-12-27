@@ -20,13 +20,8 @@ import { isWorkflowStatus, type WorkflowStatus } from "./workflow-status";
 import { isPriority } from "./priority";
 import { isFractionalRankKey } from "./fractional-rank";
 import { parseLocalCommitApply, type LocalCommitCommandSuccess } from "./local-commit-delivery";
-import type {
-  Estimate,
-  PageRunInTarget,
-  Priority,
-  RecurrenceConfig,
-  ReminderConfig,
-} from "./types";
+import type { Estimate, PageRunInTarget, Priority } from "./types";
+import { pageScheduleDraftSchema, type PageScheduleDraft } from "./page-schedule";
 import {
   canonicalizePortableRichText,
   PortableRichTextError,
@@ -36,18 +31,10 @@ import {
 
 const MAX_ID_LENGTH = 512;
 const MAX_PATH_LENGTH = 32_768;
-const MAX_TIMEZONE_LENGTH = 256;
 const MAX_ACTOR_JSON_LENGTH = 1_000_000;
 const MAX_CANONICAL_REQUEST_LENGTH = 2_000_000;
-const MAX_REMINDERS = 10_000;
 const ESTIMATES = new Set<Estimate>(["xs", "s", "m", "l", "xl"]);
 const RUN_TARGETS = new Set<PageRunInTarget>(["localProject", "newWorktree", "cloud"]);
-const RECURRENCE_FREQUENCIES = new Set<RecurrenceConfig["frequency"]>([
-  "daily",
-  "weekly",
-  "monthly",
-  "yearly",
-]);
 const CREATE_PAGE_V2_REQUIRED_KEYS = [
   "kind",
   "pageId",
@@ -64,12 +51,7 @@ const CREATE_PAGE_V2_OPTIONAL_KEYS = [
   "priority",
   "estimate",
   "dueDate",
-  "scheduledStart",
-  "scheduledEnd",
-  "isAllDay",
-  "recurrence",
-  "reminders",
-  "scheduleTimezone",
+  "schedule",
   "assignee",
   "agentBlocked",
   "agentStatus",
@@ -116,12 +98,7 @@ export interface CreatePageOperationV2 {
   readonly priority: Priority | null;
   readonly estimate: Estimate | null;
   readonly dueDate: string | null;
-  readonly scheduledStart: string | null;
-  readonly scheduledEnd: string | null;
-  readonly isAllDay: boolean;
-  readonly recurrence: RecurrenceConfig | null;
-  readonly reminders: readonly ReminderConfig[];
-  readonly scheduleTimezone: string | null;
+  readonly schedule: PageScheduleDraft | null;
   readonly assignee: PageAssignee | null;
   readonly runInTarget: PageRunInTarget;
   readonly runInLocalPath: string | null;
@@ -407,100 +384,14 @@ const readCanonicalDate = (value: unknown, label: string): string | null => {
   throw new PageLifecycleV2ContractError(`${label} must be YYYY-MM-DD or null`);
 };
 
-const readCanonicalDateTime = (value: unknown, label: string): string | null => {
+const readSchedule = (value: unknown): PageScheduleDraft | null => {
   if (value === undefined || value === null) return null;
-  if (typeof value === "string") {
-    const parsed = new Date(value);
-    if (!Number.isNaN(parsed.getTime()) && parsed.toISOString() === value) {
-      return value;
-    }
-  }
-  throw new PageLifecycleV2ContractError(`${label} must be a canonical ISO timestamp or null`);
-};
-
-const readRecurrence = (value: unknown): RecurrenceConfig | null => {
-  if (value === undefined || value === null) return null;
-  const label = "pageLifecycleV2.operation.recurrence";
-  const recurrence = readRecord(value, label);
-  assertExactKeys(recurrence, label, ["frequency", "interval"], ["byWeekdays", "endCondition"]);
-  if (!RECURRENCE_FREQUENCIES.has(recurrence.frequency as RecurrenceConfig["frequency"])) {
-    throw new PageLifecycleV2ContractError(`${label}.frequency is invalid`);
-  }
-  if (!Number.isSafeInteger(recurrence.interval) || (recurrence.interval as number) < 1) {
-    throw new PageLifecycleV2ContractError(`${label}.interval must be an integer >= 1`);
-  }
-  let byWeekdays: number[] | undefined;
-  if (recurrence.byWeekdays !== undefined) {
-    if (
-      !Array.isArray(recurrence.byWeekdays) ||
-      recurrence.byWeekdays.length < 1 ||
-      !recurrence.byWeekdays.every(
-        (day) => Number.isInteger(day) && (day as number) >= 0 && (day as number) <= 6,
-      )
-    ) {
-      throw new PageLifecycleV2ContractError(`${label}.byWeekdays must contain weekdays 0-6`);
-    }
-    byWeekdays = [...new Set(recurrence.byWeekdays as number[])].sort(
-      (left, right) => left - right,
-    );
-    if (byWeekdays.length !== recurrence.byWeekdays.length) {
-      throw new PageLifecycleV2ContractError(`${label}.byWeekdays must be unique`);
-    }
-  }
-  if (recurrence.frequency === "weekly" && byWeekdays === undefined) {
-    throw new PageLifecycleV2ContractError("weekly recurrence requires byWeekdays");
-  }
-  let endCondition: RecurrenceConfig["endCondition"];
-  if (recurrence.endCondition !== undefined) {
-    const condition = readRecord(recurrence.endCondition, `${label}.endCondition`);
-    if (condition.type === "never") {
-      assertExactKeys(condition, `${label}.endCondition`, ["type"]);
-      endCondition = { type: "never" };
-    } else if (condition.type === "untilDate") {
-      assertExactKeys(condition, `${label}.endCondition`, ["type", "untilDate"]);
-      const untilDate = readCanonicalDate(condition.untilDate, `${label}.endCondition.untilDate`);
-      if (untilDate === null) {
-        throw new PageLifecycleV2ContractError("untilDate recurrence requires a date");
-      }
-      endCondition = { type: "untilDate", untilDate };
-    } else {
-      throw new PageLifecycleV2ContractError(`${label}.endCondition.type is invalid`);
-    }
-  }
-  return {
-    frequency: recurrence.frequency as RecurrenceConfig["frequency"],
-    interval: recurrence.interval as number,
-    ...(byWeekdays === undefined ? {} : { byWeekdays }),
-    ...(endCondition === undefined ? {} : { endCondition }),
-  };
-};
-
-const readReminders = (value: unknown): readonly ReminderConfig[] => {
-  if (value === undefined) return [];
-  if (!Array.isArray(value) || value.length > MAX_REMINDERS) {
-    throw new PageLifecycleV2ContractError(
-      `pageLifecycleV2.operation.reminders must be an array with at most ${MAX_REMINDERS} items`,
-    );
-  }
-  const offsets = value.map((entry, index) => {
-    const label = `pageLifecycleV2.operation.reminders[${index}]`;
-    const reminder = readRecord(entry, label);
-    assertExactKeys(reminder, label, ["offsetMinutes"]);
-    if (
-      Number.isSafeInteger(reminder.offsetMinutes) &&
-      (reminder.offsetMinutes as number) >= 0 &&
-      (reminder.offsetMinutes as number) <= 365 * 24 * 60
-    ) {
-      return reminder.offsetMinutes as number;
-    }
-    throw new PageLifecycleV2ContractError(`${label}.offsetMinutes is invalid`);
-  });
-  if (new Set(offsets).size !== offsets.length) {
-    throw new PageLifecycleV2ContractError(
-      "pageLifecycleV2.operation.reminders must have unique offsets",
-    );
-  }
-  return offsets.sort((left, right) => left - right).map((offsetMinutes) => ({ offsetMinutes }));
+  const parsed = pageScheduleDraftSchema.safeParse(value);
+  if (parsed.success) return parsed.data;
+  const issue = parsed.error.issues[0];
+  throw new PageLifecycleV2ContractError(
+    `${["pageLifecycleV2.operation.schedule", ...(issue?.path ?? [])].join(".")} is invalid`,
+  );
 };
 
 const readActor = (value: unknown): Readonly<Record<string, BlockPropertyJsonValue>> => {
@@ -640,36 +531,6 @@ const parseCreateOperationV2 = (value: unknown): CreatePageOperationV2 => {
   ) {
     throw new PageLifecycleV2ContractError(`${label}.estimate is invalid`);
   }
-  const scheduledStart = readCanonicalDateTime(operation.scheduledStart, `${label}.scheduledStart`);
-  const scheduledEnd = readCanonicalDateTime(operation.scheduledEnd, `${label}.scheduledEnd`);
-  if ((scheduledStart === null) !== (scheduledEnd === null)) {
-    throw new PageLifecycleV2ContractError(
-      `${label}.scheduledStart and scheduledEnd must be set together`,
-    );
-  }
-  if (scheduledStart !== null && scheduledEnd !== null && scheduledEnd <= scheduledStart) {
-    throw new PageLifecycleV2ContractError(`${label}.scheduledEnd must be after scheduledStart`);
-  }
-  const isAllDay = operation.isAllDay ?? false;
-  if (typeof isAllDay !== "boolean") {
-    throw new PageLifecycleV2ContractError(`${label}.isAllDay must be a boolean`);
-  }
-  if (isAllDay && scheduledStart === null) {
-    throw new PageLifecycleV2ContractError(`${label}.isAllDay requires a scheduled range`);
-  }
-  const scheduleTimezone = readNullableString(
-    operation,
-    "scheduleTimezone",
-    label,
-    MAX_TIMEZONE_LENGTH,
-  );
-  if (scheduleTimezone !== null) {
-    try {
-      Intl.DateTimeFormat(undefined, { timeZone: scheduleTimezone });
-    } catch {
-      throw new PageLifecycleV2ContractError(`${label}.scheduleTimezone is invalid`);
-    }
-  }
   const runInTarget = operation.runInTarget ?? "localProject";
   if (!RUN_TARGETS.has(runInTarget as PageRunInTarget)) {
     throw new PageLifecycleV2ContractError(`${label}.runInTarget is invalid`);
@@ -711,12 +572,7 @@ const parseCreateOperationV2 = (value: unknown): CreatePageOperationV2 => {
     priority: (operation.priority as Priority | null | undefined) ?? null,
     estimate: (operation.estimate as Estimate | null | undefined) ?? null,
     dueDate: readCanonicalDate(operation.dueDate, `${label}.dueDate`),
-    scheduledStart,
-    scheduledEnd,
-    isAllDay,
-    recurrence: readRecurrence(operation.recurrence),
-    reminders: readReminders(operation.reminders),
-    scheduleTimezone,
+    schedule: readSchedule(operation.schedule),
     assignee: parsePageAssignee(operation.assignee ?? null),
     runInTarget: runInTarget as PageRunInTarget,
     runInLocalPath: readNullableString(operation, "runInLocalPath", label, MAX_PATH_LENGTH),

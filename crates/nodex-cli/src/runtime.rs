@@ -391,6 +391,9 @@ pub(crate) fn execute_with_presentation(
         Command::Automations(args) => crate::automations::execute(&client, args),
         Command::Work(args) => crate::work::execute(&client, args),
         Command::Members(args) => crate::members::execute(&client, args),
+        Command::Calendar(arguments) => {
+            crate::page_schedule::calendar(&client, &projects, arguments)
+        }
         Command::Sources(args) => crate::sources::execute(&client, args),
         Command::Space(args) => crate::space::execute(&client, args),
         Command::Sql(args) => {
@@ -464,6 +467,9 @@ pub(crate) fn execute_with_presentation(
         Command::Page(PageArgs {
             command: PageCommand::Create(arguments),
         }) => crate::page_lifecycle::create_page(&client, &projects, arguments),
+        Command::Page(PageArgs {
+            command: PageCommand::Schedule(arguments),
+        }) => crate::page_schedule::execute(&client, &projects, arguments.command),
         Command::Page(PageArgs {
             command: PageCommand::Move(arguments),
         }) => crate::page_lifecycle::move_page(&client, &projects, arguments),
@@ -549,6 +555,7 @@ fn agent_content_command(command: &Command) -> bool {
         command,
         Command::Automations(_)
             | Command::Members(_)
+            | Command::Calendar(_)
             | Command::Work(_)
             | Command::Open(_)
             | Command::Sources(_)

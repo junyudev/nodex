@@ -79,9 +79,8 @@ export type DatabasePropertySchemaV2 =
   | { readonly kind: "checkbox" }
   | { readonly kind: "select" }
   | { readonly kind: "multi_select" }
-  | { readonly kind: "date"; readonly dateFormat: DatabaseDateFormatV2 }
   | {
-      readonly kind: "datetime";
+      readonly kind: "date";
       readonly dateFormat: DatabaseDateFormatV2;
       readonly timeFormat: DatabaseTimeFormatV2;
     }
@@ -663,8 +662,8 @@ export type DatabasePropertyValueInputV2 =
       readonly kind: "multi_select";
       readonly optionIds: readonly DataSourceOptionId[];
     }
-  | { readonly kind: "date"; readonly value: string }
-  | { readonly kind: "datetime"; readonly value: string };
+  /** Any text `parseDateValue` reads. */
+  | { readonly kind: "date"; readonly value: string };
 
 export type DatabasePropertySetDeltaV2 =
   | {

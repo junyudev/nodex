@@ -325,14 +325,14 @@
           "id": "p-8",
           "name": "entered",
           "schema": {
-            "kind": "datetime"
+            "kind": "date"
           }
         },
         {
           "id": "p-9",
           "name": "local check-in",
           "schema": {
-            "kind": "text"
+            "kind": "date"
           }
         }
       ],
@@ -452,7 +452,7 @@
           "kind": "property",
           "property_id": "p-8",
           "value": {
-            "kind": "datetime",
+            "kind": "date",
             "value": "2025-02-28T16:00:00Z"
           }
         },
@@ -460,7 +460,7 @@
           "kind": "property",
           "property_id": "p-9",
           "value": {
-            "kind": "text",
+            "kind": "date",
             "value": "2025-04-17T10:30"
           }
         }
@@ -556,7 +556,7 @@
           "kind": "property",
           "property_id": "p-8",
           "value": {
-            "kind": "datetime",
+            "kind": "date",
             "value": "2025-02-28T16:00:00Z"
           }
         }
@@ -652,7 +652,7 @@
           "kind": "property",
           "property_id": "p-8",
           "value": {
-            "kind": "datetime",
+            "kind": "date",
             "value": "2025-02-28T16:00:00Z"
           }
         },
@@ -660,7 +660,7 @@
           "kind": "property",
           "property_id": "p-9",
           "value": {
-            "kind": "text",
+            "kind": "date",
             "value": "2025-04-17T10:30"
           }
         }
@@ -756,7 +756,7 @@
           "kind": "property",
           "property_id": "p-8",
           "value": {
-            "kind": "datetime",
+            "kind": "date",
             "value": "2025-02-28T16:00:00Z"
           }
         }
@@ -852,7 +852,7 @@
           "kind": "property",
           "property_id": "p-8",
           "value": {
-            "kind": "datetime",
+            "kind": "date",
             "value": "2025-02-28T16:00:00Z"
           }
         }

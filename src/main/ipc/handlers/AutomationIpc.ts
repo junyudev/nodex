@@ -11,8 +11,6 @@ import type {
   AutomationRunsUpdatedEvent,
   AutomationCreateInput,
   AutomationUpdateInput,
-  PageOccurrenceActionInput,
-  PageOccurrenceCompleteInput,
 } from "../../../shared/types";
 import { MainConfig } from "../../app/MainConfig";
 import { AutomationApplication } from "../../../host/automation-application/AutomationApplication";
@@ -97,37 +95,6 @@ export const updateAutomationFromRenderer = Effect.fn("AutomationIpc.updateDefin
   );
 });
 
-const requireOccurrence = (input: PageOccurrenceActionInput): void => {
-  if (
-    typeof input?.operationId !== "string" ||
-    input.operationId.length === 0 ||
-    input.operationId.length > 512 ||
-    input.operationId !== input.operationId.trim()
-  ) {
-    throw new Error("Missing or invalid occurrence operationId");
-  }
-  if (typeof input.pageId !== "string" || input.pageId.length === 0) {
-    throw new Error("Missing or invalid occurrence pageId");
-  }
-  if (
-    !(input.occurrenceStart instanceof Date) ||
-    !Number.isFinite(input.occurrenceStart.getTime())
-  ) {
-    throw new Error("Missing or invalid occurrenceStart");
-  }
-};
-
-const requireCompleteOccurrence = (input: PageOccurrenceCompleteInput): void => {
-  requireOccurrence(input);
-  if (
-    typeof input.createdPageId !== "string" ||
-    input.createdPageId.length === 0 ||
-    input.createdPageId !== input.createdPageId.trim()
-  ) {
-    throw new Error("Missing or invalid occurrence createdPageId");
-  }
-};
-
 export const live: Layer.Layer<
   never,
   never,
@@ -177,14 +144,6 @@ export const live: Layer.Layer<
           authorize(event).pipe(Effect.andThen(run(channel, handler(event, ...args)))),
     );
 
-    yield* handlePlainCommand("page:occurrence:complete", (_, projectId, input) => {
-      requireCompleteOccurrence(input);
-      return automation.occurrences.complete(projectId ?? undefined, input);
-    });
-    yield* handlePlainCommand("page:occurrence:skip", (_, projectId, input) => {
-      requireOccurrence(input);
-      return automation.occurrences.skip(projectId ?? undefined, input);
-    });
     const broadcastDefinitionChanged = (
       automationId: string,
       targetSessionId: string | null,

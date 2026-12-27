@@ -98,6 +98,15 @@ To keep a Page up to date, set `maintained_page_id` to it: each run reads that P
 in place and creates no work Page. Set `runbook_page_id` for a Page of standing instructions to
 follow. Write what a maintaining run should check, which parts it updates and what it leaves alone.
 
+## Plan Pages on the calendar
+
+A Page's schedule says when somebody works on it; `due_date` is the day it must be finished by. Read the
+period first with `read_calendar` or `nodex calendar --from DAY --to DAY`, then suggest times with
+`schedule_pages` or `nodex page schedule suggest PAGE --at 2026-03-02T09:00/2026-03-02T10:30`. The person
+accepts or declines suggestions on their calendar. Set a time directly, with `mode: "set"` or
+`page schedule set`, only when they asked you to put it there. Leave finished times and events from other
+calendars where they are.
+
 ## Tidy the Inbox on request
 
 Use `inbox_read` or `nodex inbox list` to see the person's messages and Turns.

@@ -457,6 +457,7 @@ fn collections_drop_workflow_and_restore_stages_without_rewriting_manual_order()
         write_library(
             id,
             LibraryIntent::CreatePageFromText {
+                schedule: None,
                 title_markdown: id.into(),
                 markdown: String::new(),
                 destination: destination(source),

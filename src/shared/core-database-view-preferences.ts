@@ -1,3 +1,4 @@
+import type { components } from "@nodex/core-protocol";
 import {
   parseDatabaseViewPresentationOverride,
   parseDatabaseViewRulesOverride,
@@ -5,13 +6,10 @@ import {
   type DatabaseViewPreferencesOverride,
   type DatabaseViewPresentationOverride,
   type DatabaseViewRulesOverride,
-} from "../../shared/database-kernel";
-import type { DatabaseRead } from "./types";
+} from "./database-kernel";
 
-export type CoreDatabaseViewPreferencesOverride = Extract<
-  Extract<DatabaseRead, { readonly kind: "view_window" }>["target"],
-  { readonly kind: "presented_view" }
->["preferences_override"];
+export type CoreDatabaseViewPreferencesOverride =
+  components["schemas"]["DatabaseViewPreferencesOverrideInput"];
 
 export type CoreDatabaseViewPresentationOverride =
   CoreDatabaseViewPreferencesOverride["presentation_override"];

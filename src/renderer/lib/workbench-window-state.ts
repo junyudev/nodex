@@ -250,6 +250,10 @@ export function selectWorkbenchInbox(state: WorkbenchWindowState): WorkbenchWind
   return navigateWorkbenchWindow(state, { kind: "inbox" });
 }
 
+export function selectWorkbenchCalendar(state: WorkbenchWindowState): WorkbenchWindowState {
+  return navigateWorkbenchWindow(state, { kind: "calendar" });
+}
+
 export function selectWorkbenchHome(state: WorkbenchWindowState): WorkbenchWindowState {
   return navigateWorkbenchWindow(state, state.homeLocation);
 }

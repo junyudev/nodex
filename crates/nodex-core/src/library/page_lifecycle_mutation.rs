@@ -311,12 +311,7 @@ fn create_page(
         priority,
         estimate,
         due_date,
-        scheduled_start,
-        scheduled_end,
-        is_all_day,
-        recurrence,
-        reminders,
-        schedule_timezone,
+        schedule,
         assignee,
         run_in_target,
         run_in_local_path,
@@ -377,8 +372,6 @@ fn create_page(
         priority.as_deref(),
         estimate.as_deref(),
         due_date.as_deref(),
-        scheduled_start.as_deref(),
-        scheduled_end.as_deref(),
         selected_tags,
     )?;
     let view_group_key = if let Some(property_id) = source
@@ -455,14 +448,6 @@ fn create_page(
                     return Err(conflict("Tags Property changed during Page creation"));
                 }
             }
-            let indexed_scheduled_start = values
-                .get("scheduled_start")
-                .and_then(|(_, value)| value.as_str());
-            let indexed_scheduled_end = values
-                .get("scheduled_end")
-                .and_then(|(_, value)| value.as_str());
-            let indexed_is_all_day =
-                *is_all_day && indexed_scheduled_start.is_some() && indexed_scheduled_end.is_some();
             connection.execute(
                 "INSERT INTO blocks( \
            id, library_id, type, lifecycle, placement_revision, metadata_revision, \
@@ -566,10 +551,6 @@ fn create_page(
                 run_in_base_branch.as_deref(),
                 run_in_worktree_path.as_deref(),
                 run_in_environment_path.as_deref(),
-                *is_all_day,
-                schedule_timezone.as_deref(),
-                recurrence.as_ref(),
-                reminders,
             );
             insert_intrinsic_properties(connection, page_id, library_id, &intrinsic_values, &now)?;
             super::members::initialize_owner(connection, context, page_id, None)?;
@@ -601,25 +582,16 @@ fn create_page(
                 placement,
                 &now,
             )?;
-            connection.execute(
-        "INSERT INTO scheduled_page_index( \
-           page_block_id, library_id, lifecycle, scheduled_start, scheduled_end, is_all_day, \
-           recurrence_json, reminders_json, schedule_timezone, source_metadata_revision, updated_at \
-         ) VALUES (?1, ?2, 'active', ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9)",
-        params![
-            page_id,
-            library_id,
-            indexed_scheduled_start,
-            indexed_scheduled_end,
-            i64::from(indexed_is_all_day),
-            serde_json::to_string(recurrence.as_ref().unwrap_or(&Value::Null))
-                .map_err(|_| corrupt("Page recurrence cannot encode"))?,
-            serde_json::to_string(reminders)
-                .map_err(|_| corrupt("Page reminders cannot encode"))?,
-            schedule_timezone,
-            now
-        ],
-    )?;
+            if let Some(draft) = schedule {
+                crate::schedule::begin_page_schedule(
+                    connection,
+                    library_id,
+                    page_id,
+                    operation_id,
+                    draft,
+                    &now,
+                )?;
+            }
             insert_page_read_model(
                 connection,
                 page_id,
@@ -671,6 +643,7 @@ fn create_page(
                 context,
                 operation_id,
                 MutationEffects {
+                    page_schedules: Vec::new(),
                     page_file_entries: Vec::new(),
                     file_revisions: BTreeMap::new(),
                     file_mutation: Default::default(),
@@ -857,8 +830,6 @@ fn validate_create_values(
     priority: Option<&str>,
     estimate: Option<&str>,
     due_date: Option<&str>,
-    scheduled_start: Option<&str>,
-    scheduled_end: Option<&str>,
     selected_tags: Value,
 ) -> Result<BTreeMap<String, (String, Value)>, StoreError> {
     if status.is_some() && !properties.contains_key("status") {
@@ -897,20 +868,6 @@ fn validate_create_values(
                 due_date.map_or(Value::Null, |value| Value::String(value.to_owned())),
             ),
         ),
-        (
-            "scheduled_start",
-            (
-                "datetime",
-                scheduled_start.map_or(Value::Null, |value| Value::String(value.to_owned())),
-            ),
-        ),
-        (
-            "scheduled_end",
-            (
-                "datetime",
-                scheduled_end.map_or(Value::Null, |value| Value::String(value.to_owned())),
-            ),
-        ),
         ("task_parent", ("relation", Value::Null)),
     ]);
     inputs
@@ -925,7 +882,7 @@ fn validate_create_values(
                     "Data Source Property {property_id} has the wrong type"
                 )));
             }
-            let normalized = normalize_create_value(property, &value)?;
+            let normalized = normalize_create_value(property_id, property, &value)?;
             Ok((
                 property_id.to_owned(),
                 (property.value_type.clone(), normalized),
@@ -934,7 +891,11 @@ fn validate_create_values(
         .collect()
 }
 
-fn normalize_create_value(property: &CreateProperty, value: &Value) -> Result<Value, StoreError> {
+fn normalize_create_value(
+    property_id: &str,
+    property: &CreateProperty,
+    value: &Value,
+) -> Result<Value, StoreError> {
     if value.is_null() {
         return Ok(Value::Null);
     }
@@ -943,16 +904,7 @@ fn normalize_create_value(property: &CreateProperty, value: &Value) -> Result<Va
             .as_str()
             .map(|value| Value::String(value.to_owned()))
             .ok_or_else(|| invalid("Page Property requires a string or null")),
-        "date" => value
-            .as_str()
-            .filter(|value| valid_iso_date(value))
-            .map(|value| Value::String(value.to_owned()))
-            .ok_or_else(|| invalid("Page date must be canonical YYYY-MM-DD")),
-        "datetime" => value
-            .as_str()
-            .filter(|value| valid_datetime(value))
-            .map(|value| Value::String(value.to_owned()))
-            .ok_or_else(|| invalid("Page datetime must be canonical RFC 3339 UTC")),
+        "date" => crate::database::date_value::normalize(property_id, value),
         "select" => {
             let option_id = value
                 .as_str()
@@ -1077,10 +1029,6 @@ fn create_intrinsic_values(
     run_in_base_branch: Option<&str>,
     run_in_worktree_path: Option<&str>,
     run_in_environment_path: Option<&str>,
-    is_all_day: bool,
-    schedule_timezone: Option<&str>,
-    recurrence: Option<&Value>,
-    reminders: &[Value],
 ) -> BTreeMap<String, (String, Value)> {
     BTreeMap::from([
         (
@@ -1115,28 +1063,6 @@ fn create_intrinsic_values(
                 run_in_environment_path
                     .map_or(Value::Null, |value| Value::String(value.to_owned())),
             ),
-        ),
-        (
-            "schedule.isAllDay".to_owned(),
-            ("boolean".to_owned(), Value::Bool(is_all_day)),
-        ),
-        (
-            "schedule.timezone".to_owned(),
-            (
-                "string".to_owned(),
-                schedule_timezone.map_or(Value::Null, |value| Value::String(value.to_owned())),
-            ),
-        ),
-        (
-            "recurrence.config".to_owned(),
-            (
-                "json".to_owned(),
-                recurrence.cloned().unwrap_or(Value::Null),
-            ),
-        ),
-        (
-            "reminders.config".to_owned(),
-            ("json".to_owned(), Value::Array(reminders.to_vec())),
         ),
     ])
 }
@@ -1260,18 +1186,6 @@ fn validate_uuid_v7(value: &str, label: &str) -> Result<(), StoreError> {
         return Ok(());
     }
     Err(invalid(&format!("{label} must be a canonical UUIDv7")))
-}
-
-fn valid_iso_date(value: &str) -> bool {
-    chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d")
-        .map(|parsed| parsed.format("%Y-%m-%d").to_string() == value)
-        .unwrap_or(false)
-}
-
-fn valid_datetime(value: &str) -> bool {
-    chrono::DateTime::parse_from_rfc3339(value)
-        .map(|parsed| parsed.offset().local_minus_utc() == 0 && value.ends_with('Z'))
-        .unwrap_or(false)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2358,17 +2272,6 @@ fn synchronize_deleted_indexed_owners(
                 if changed != 1 {
                     return Err(corrupt("Nested Page lifecycle projection disappeared"));
                 }
-                connection.execute(
-                    "UPDATE scheduled_page_index SET lifecycle = 'deleted', \
-                       source_metadata_revision = ?1, updated_at = ?2 \
-                     WHERE page_block_id = ?3 AND library_id = ?4",
-                    params![
-                        block.metadata_revision + 1,
-                        now,
-                        block.block_id,
-                        page.library_id,
-                    ],
-                )?;
             }
             "database" => {
                 let expected_resource_revision = block
@@ -2434,12 +2337,6 @@ fn synchronize_restored_indexed_owners(
                         "Nested Page lifecycle projection disappeared during restore",
                     ));
                 }
-                connection.execute(
-                    "UPDATE scheduled_page_index SET lifecycle = 'active', \
-                       source_metadata_revision = ?1, updated_at = ?2 \
-                     WHERE page_block_id = ?3 AND library_id = ?4",
-                    params![metadata_revision, now, block.block_id, page.library_id],
-                )?;
             }
             "database" => {
                 let expected_resource_revision =
@@ -2746,11 +2643,6 @@ fn synchronize_deleted_page(
     if changed != 1 {
         return Err(corrupt("Page tombstone projection disappeared"));
     }
-    connection.execute(
-        "UPDATE scheduled_page_index SET lifecycle = 'deleted', source_metadata_revision = ?1, \
-           updated_at = ?2 WHERE page_block_id = ?3 AND library_id = ?4",
-        params![metadata_revision, now, page.page_id, page.library_id],
-    )?;
     Ok(())
 }
 
@@ -2949,17 +2841,6 @@ fn synchronize_restored_page(
     if changed != 1 {
         return Err(corrupt("Restored Page projection disappeared"));
     }
-    connection.execute(
-        "UPDATE scheduled_page_index SET lifecycle = ?1, source_metadata_revision = ?2, \
-           updated_at = ?3 WHERE page_block_id = ?4 AND library_id = ?5",
-        params![
-            lifecycle,
-            metadata_revision,
-            now,
-            page.page_id,
-            page.library_id
-        ],
-    )?;
     Ok(())
 }
 
@@ -3199,17 +3080,6 @@ fn synchronize_page_lifecycle(
     if changed != 1 {
         return Err(corrupt("Page lifecycle projection disappeared"));
     }
-    connection.execute(
-        "UPDATE scheduled_page_index SET lifecycle = ?1, source_metadata_revision = ?2, \
-           updated_at = ?3 WHERE page_block_id = ?4 AND library_id = ?5",
-        params![
-            lifecycle,
-            metadata_revision,
-            now,
-            page.page_id,
-            page.library_id
-        ],
-    )?;
     Ok(())
 }
 
@@ -3303,6 +3173,7 @@ fn seal_page_lifecycle(
         context,
         operation_id,
         MutationEffects {
+            page_schedules: Vec::new(),
             page_file_entries: Vec::new(),
             file_revisions: BTreeMap::new(),
             file_mutation: Default::default(),
@@ -3457,8 +3328,6 @@ mod tests {
             Some("p1-high"),
             Some("m"),
             Some("2026-08-04"),
-            None,
-            None,
             Value::Array(Vec::new()),
         )
         .expect("sparse schema should accept absent optional semantics");

@@ -918,17 +918,6 @@ describe("CoreClient over a private local endpoint", () => {
           work_token: null,
         },
       });
-      const noScheduledOccurrences = await client.automationRead({
-        kind: "occurrences",
-        window_start_ms: Date.now() - 60_000,
-        window_end_ms: Date.now() + 60_000,
-        search_query: null,
-        window: { after: null, first: 10 },
-      });
-      expect(noScheduledOccurrences.value).toMatchObject({
-        kind: "occurrences",
-        window: { items: [], next_cursor: null },
-      });
       const noDueReminders = await client.automationRead({
         kind: "due_work",
         lane: "reminders",
@@ -940,24 +929,6 @@ describe("CoreClient over a private local endpoint", () => {
           next_wake_at_ms: null,
           work_token: null,
         },
-      });
-      const reminderLeases = await client.automationRead({
-        kind: "reminder_leases",
-        include_settled: true,
-        window: { after: null, first: 10 },
-      });
-      expect(reminderLeases.value).toMatchObject({
-        kind: "reminder_leases",
-        window: { items: [], next_cursor: null },
-      });
-      const reminderSnoozes = await client.automationRead({
-        kind: "reminder_snoozes",
-        include_consumed: true,
-        window: { after: null, first: 10 },
-      });
-      expect(reminderSnoozes.value).toMatchObject({
-        kind: "reminder_snoozes",
-        window: { items: [], next_cursor: null },
       });
       await client.workspaceApply({
         operationId: "node-automation-session-create",
@@ -1045,30 +1016,6 @@ describe("CoreClient over a private local endpoint", () => {
         clientKind: "native_cli",
         buildId: "node-native-cli-test",
         projectId: "project:default",
-      });
-      const missingOccurrenceInput = {
-        operationId: "node-occurrence-missing-1",
-        intent: {
-          kind: "update_page_occurrence" as const,
-          page_id: "page:missing-occurrence",
-          occurrence_start_ms: Date.UTC(2026, 6, 18, 9),
-          scope: "all" as const,
-          updates: { is_all_day: false },
-        },
-      };
-      const missingOccurrence = await client.automationApply(missingOccurrenceInput);
-      expect(missingOccurrence.outcome.page_occurrence_mutation).toMatchObject({
-        success: false,
-        duplicate: false,
-        commit_seq: null,
-        code: "page_not_found",
-      });
-      const missingOccurrenceReplay = await nativeCli.automationApply(missingOccurrenceInput);
-      expect(applyResultCursor(missingOccurrenceReplay)).toBe(applyResultCursor(missingOccurrence));
-      expect(missingOccurrenceReplay.outcome.page_occurrence_mutation).toMatchObject({
-        success: false,
-        duplicate: true,
-        code: "page_not_found",
       });
       const unauthorizedClaim = nativeCli.automationApply({
         operationId: "node-native-cli-automation-claim-1",

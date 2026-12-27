@@ -35,6 +35,8 @@ struct Facts {
     report: Option<String>,
     report_awaits_quiet: bool,
     blocker: Option<nodex_core_contracts::database::DatabaseWorkPage>,
+    /// The time planned for the Page is still to come.
+    scheduled_ahead: bool,
     holds: Vec<ExecutionHold>,
     waits: super::waits::TurnWaits,
 }
@@ -221,7 +223,9 @@ fn choose(facts: &Facts) -> (TurnActor, Option<TurnReason>) {
         && matches!(facts.stage.as_deref(), Some("triage" | "plan"))
         && matches!(facts.work.assignee, Some(PageAssignee::Agent { .. }))
     {
-        return if facts.work.auto_start {
+        return if facts.work.auto_start && facts.scheduled_ahead {
+            (assigned(), Some(Scheduled))
+        } else if facts.work.auto_start {
             (assigned(), Some(Starting))
         } else {
             (owner(), Some(ReadyToStart))
@@ -233,6 +237,26 @@ fn choose(facts: &Facts) -> (TurnActor, Option<TurnReason>) {
         return (assigned(), Some(Working));
     }
     (TurnActor::None, None)
+}
+
+/// The Pages whose planned time is still to come.
+fn scheduled_ahead(connection: &Connection, ids: &[&str]) -> Result<BTreeSet<String>, StoreError> {
+    // Historical migrations also initialize episodes before a Page could have a schedule.
+    let has_schedules: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='page_schedules')",
+        [],
+        |r| r.get(0),
+    )?;
+    if !has_schedules {
+        return Ok(BTreeSet::new());
+    }
+    Ok(connection
+        .prepare(&format!(
+            "SELECT selected.value FROM json_each(?1) selected WHERE {}",
+            crate::schedule::store::ahead_sql("selected.value")
+        ))?
+        .query_map([json!(ids).to_string()], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
 }
 
 fn facts(connection: &Connection, ids: &[&str]) -> Result<BTreeMap<String, Facts>, StoreError> {
@@ -261,6 +285,7 @@ fn facts(connection: &Connection, ids: &[&str]) -> Result<BTreeMap<String, Facts
     } else {
         BTreeMap::new()
     };
+    let ahead = scheduled_ahead(connection, ids)?;
     let blockers = crate::database::work_graph::summaries(connection, ids)?;
     let wait_pages = super::waits::wait_pages_sql(connection)?;
     let mut holds = super::execution_holds::for_pages(connection, ids)?;
@@ -367,6 +392,7 @@ fn facts(connection: &Connection, ids: &[&str]) -> Result<BTreeMap<String, Facts
                             .get(&id)
                             .and_then(|(_, _, attempt)| attempt.clone()),
                         question_member,
+                        scheduled_ahead: ahead.contains(&id),
                         holds: holds.remove(&id).unwrap_or_default(),
                         work,
                         stage,
@@ -788,6 +814,7 @@ mod tests {
             report: None,
             report_awaits_quiet: false,
             blocker: None,
+            scheduled_ahead: false,
             holds: vec![],
             waits: Default::default(),
         }

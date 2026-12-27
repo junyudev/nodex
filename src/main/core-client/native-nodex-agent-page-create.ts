@@ -1,5 +1,6 @@
 import type { components } from "@nodex/core-protocol";
 import { createHash } from "node:crypto";
+import { writtenSlot } from "../../shared/date-value";
 import { parseInlineMarkdownTitle } from "../../shared/nodex-markdown/agent-title";
 import type {
   ExecuteNodexAgentCreatePagesResult,
@@ -71,6 +72,14 @@ const coreRequest = (request: PrepareNodexAgentCreatePagesRequest): CoreCreateRe
       property_id: value.propertyId,
       value: value.value,
     })),
+    ...(page.schedule
+      ? {
+          schedule: {
+            slot: writtenSlot(page.schedule),
+            zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+          },
+        }
+      : {}),
   })),
   include_block_ids: request.input.return?.includes("block_ids") ?? false,
   include_etags: request.input.return?.includes("etags") ?? false,

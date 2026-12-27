@@ -28,7 +28,8 @@ export async function openOrFocusAgentsTab(
   { scope, panelId = "right", leafId, isCurrent }: OpenAgentsTabOptions = {},
 ): Promise<boolean> {
   const { owner, primary } = scene;
-  if (owner.kind === "library" || owner.kind === "customize") return false;
+  if (owner.kind === "library" || owner.kind === "calendar" || owner.kind === "customize")
+    return false;
   const projectId =
     owner.kind === "project" ? owner.projectId : owner.kind === "session" ? sessionProjectId : null;
   const result = await navigator.presentPanelSurface({

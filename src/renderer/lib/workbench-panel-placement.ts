@@ -25,12 +25,12 @@ export type WorkbenchSurfaceRelativePlacement =
     };
 
 /**
- * An Inbox opens a message's Page beside itself, as a preview in the group to its right: the
- * stream stays in view, and the next Page opened replaces it until the reader works in it.
+ * An Inbox or the Calendar opens a Page beside itself, as a preview in the group to its right:
+ * the Home stays in view, and the next Page opened replaces it until the reader works in it.
  */
-export function inboxPagePeek(inboxSurfaceId: string) {
+export function homePagePeek(homeSurfaceId: string) {
   return {
-    placement: { kind: "adjacent-right", sourceSurfaceId: inboxSurfaceId },
+    placement: { kind: "adjacent-right", sourceSurfaceId: homeSurfaceId },
     mode: "preview",
   } as const satisfies {
     readonly placement: WorkbenchSurfaceRelativePlacement;

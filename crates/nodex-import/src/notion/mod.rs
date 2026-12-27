@@ -491,7 +491,7 @@ fn origin(node: &Node) -> Origin {
         node.fields
             .iter()
             .find(|field| field.kind.or_else(|| properties::named_kind(&field.name)) == Some(kind))
-            .and_then(|field| properties::date(&field.text, true))
+            .and_then(|field| properties::instant(&field.text))
     };
     Origin {
         path: node.path.clone(),
@@ -649,10 +649,12 @@ impl Resolver<'_, '_, '_> {
             );
         }
         if matches!(kind, Some(Kind::Date | Kind::Created | Kind::Updated)) || kind.is_none() {
-            let timed = matches!(kind, Some(Kind::Created | Kind::Updated));
-            if let Some(date) =
-                properties::date(&field.text, timed).and_then(|date| body::date_mention(&date))
-            {
+            let date = if matches!(kind, Some(Kind::Created | Kind::Updated)) {
+                properties::instant(&field.text)
+            } else {
+                properties::date(&field.text)
+            };
+            if let Some(date) = date.and_then(|date| body::date_mention(&date)) {
                 return vec![date];
             }
         }

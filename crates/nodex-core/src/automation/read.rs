@@ -132,7 +132,7 @@ pub(super) fn read(
                     super::mutation::plan_definition_due_work(connection)?
                 }
                 AutomationDueWorkLane::Reminders => {
-                    super::reminder::plan_due_work(connection, library_id)?
+                    super::reminder::plan_due_work(connection, library_id, context)?
                 }
             },
         }),
@@ -213,60 +213,6 @@ pub(super) fn read(
                 commit_head,
                 automation_id.as_deref(),
                 include_archived.unwrap_or(false),
-                &window,
-            )?,
-        }),
-        AutomationRead::Occurrences {
-            window_start_ms,
-            window_end_ms,
-            search_query,
-            window,
-        } => {
-            let project_id = context
-                .project_id
-                .as_ref()
-                .map(|value| value.0.as_str())
-                .ok_or_else(|| {
-                    unauthorized("Scheduled Page occurrences require a bound Project")
-                })?;
-            Ok(AutomationReadValue::Occurrences {
-                window: super::occurrence::read_occurrence_window(
-                    connection,
-                    library_id,
-                    commit_head,
-                    super::occurrence::OccurrenceWindowQuery {
-                        project_id,
-                        window_start_ms,
-                        window_end_ms,
-                        search_query: search_query.as_deref(),
-                    },
-                    &window,
-                )?,
-            })
-        }
-        AutomationRead::ReminderLeases {
-            include_settled,
-            window,
-        } => Ok(AutomationReadValue::ReminderLeases {
-            window: super::reminder::read_lease_window(
-                connection,
-                library_id,
-                commit_head,
-                context.project_id.as_ref().map(|value| value.0.as_str()),
-                include_settled.unwrap_or(false),
-                &window,
-            )?,
-        }),
-        AutomationRead::ReminderSnoozes {
-            include_consumed,
-            window,
-        } => Ok(AutomationReadValue::ReminderSnoozes {
-            window: super::reminder::read_snooze_window(
-                connection,
-                library_id,
-                commit_head,
-                context.project_id.as_ref().map(|value| value.0.as_str()),
-                include_consumed.unwrap_or(false),
                 &window,
             )?,
         }),

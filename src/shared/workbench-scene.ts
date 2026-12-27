@@ -79,10 +79,15 @@ export type WorkbenchSceneOwner =
       /** The Library Inbox, the Home of its own Scene like a Project's Inbox. */
       readonly kind: "inbox";
     }
+  | {
+      /** Everything a person has at a time, with Pages open beside it. */
+      readonly kind: "calendar";
+    }
   | { readonly kind: "customize" };
 
 export const LIBRARY_SCENE_OWNER: WorkbenchSceneOwner = { kind: "library" };
 export const INBOX_SCENE_OWNER: WorkbenchSceneOwner = { kind: "inbox" };
+export const CALENDAR_SCENE_OWNER: WorkbenchSceneOwner = { kind: "calendar" };
 
 export const CUSTOMIZE_SCENE_OWNER = { kind: "customize" } as const;
 
@@ -177,6 +182,7 @@ export function resolveWorkbenchBrowserOwner(
     !browserConversationId ||
     browserConversationId === "library" ||
     browserConversationId === "inbox" ||
+    browserConversationId === "calendar" ||
     browserConversationId === "customize"
   ) {
     return null;
@@ -191,6 +197,7 @@ export function resolveWorkbenchBrowserOwner(
 export type WorkbenchSurfaceKind =
   | "conversation"
   | "inbox"
+  | "calendar"
   | "db_view"
   | "page_stage"
   | "page_file"
@@ -298,6 +305,7 @@ export interface WorkbenchSideChatSurfaceConfig {
 export interface WorkbenchSurfaceConfigByKind {
   readonly conversation: WorkbenchConversationSurfaceConfig;
   readonly inbox: WorkbenchInboxSurfaceConfig;
+  readonly calendar: Readonly<Record<string, never>>;
   readonly db_view: WorkbenchDbViewSurfaceConfig;
   readonly page_stage: WorkbenchPageStageSurfaceConfig;
   readonly page_file: WorkbenchPageFileSurfaceConfig;
@@ -725,6 +733,7 @@ export function isProjectScenePanelSurfaceAllowed(surface: WorkbenchSurfaceDescr
     surface.kind !== "conversation" &&
     surface.kind !== "review" &&
     surface.kind !== "inbox" &&
+    surface.kind !== "calendar" &&
     surface.kind !== "side_chat" &&
     surface.kind !== "customize" &&
     surface.kind !== "plugin" &&
@@ -737,18 +746,19 @@ export function isWorkbenchScenePanelSurfaceAllowed(
   surface: WorkbenchSurfaceDescriptor,
 ): boolean {
   if (owner.kind === "customize") return isWorkbenchCustomizeItemKind(surface.kind);
-  if (surface.kind === "agents") return owner.kind !== "library";
+  if (surface.kind === "agents") return owner.kind !== "library" && owner.kind !== "calendar";
   if (owner.kind === "project")
     return (
       isProjectScenePanelSurfaceAllowed(surface) &&
       (surface.kind !== "plugin_app" || surface.config.projectId === owner.projectId)
     );
-  if (owner.kind === "library" || owner.kind === "inbox") {
+  if (owner.kind === "library" || owner.kind === "inbox" || owner.kind === "calendar") {
     return isLibrarySceneSurfaceAllowed(surface);
   }
   return (
     surface.kind !== "conversation" &&
     surface.kind !== "inbox" &&
+    surface.kind !== "calendar" &&
     surface.kind !== "customize" &&
     surface.kind !== "plugin" &&
     (surface.kind !== "plugin_app" ||
@@ -802,7 +812,11 @@ function enforceWorkbenchSceneInvariants(scene: WorkbenchSceneSnapshot): Workben
   if (scene.owner.kind === "project") {
     return enforceProjectSceneInvariants(placedScene);
   }
-  if (scene.owner.kind === "inbox" || scene.owner.kind === "customize") {
+  if (
+    scene.owner.kind === "inbox" ||
+    scene.owner.kind === "calendar" ||
+    scene.owner.kind === "customize"
+  ) {
     return enforceNonExecutionHomeInvariants(placedScene);
   }
   if (scene.owner.kind === "library") {
@@ -969,6 +983,16 @@ function ownerRootPrimary(
   }
   if (owner.kind === "inbox") {
     return inboxSurface(identityFactory.createId("surface"), LIBRARY_INBOX);
+  }
+  if (owner.kind === "calendar") {
+    return {
+      id: identityFactory.createId("surface"),
+      kind: "calendar",
+      config: {},
+      titleSnapshot: "Calendar",
+      stateKey: 0,
+      state: null,
+    };
   }
 
   if (owner.kind === "session")
@@ -1533,6 +1557,8 @@ export function getWorkbenchSurfaceReuseKey(
       return `conversation:${surface.config.sessionId}`;
     case "inbox":
       return `inbox:${inboxScopeKey(surface.config.scope)}`;
+    case "calendar":
+      return "calendar";
     case "db_view": {
       const accessKey = contentRoutingContextKey(surface.config.routingContext);
       return surface.config.target.kind === "project-default"

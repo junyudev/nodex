@@ -393,16 +393,8 @@ fn a_collection_folder_can_become_a_workflow_database() {
     assert!(matches!(schema("author"), PlanPropertySchema::Select));
     assert!(matches!(schema("rating"), PlanPropertySchema::Number));
     assert!(matches!(schema("read date"), PlanPropertySchema::Date));
-    assert!(matches!(schema("entered"), PlanPropertySchema::Datetime));
-    assert!(matches!(schema("local check-in"), PlanPropertySchema::Text));
-    assert!(imported.notices.iter().any(|notice| {
-        notice.code == NoticeCode::PropertyBecameText
-            && notice
-                .samples
-                .iter()
-                .any(|sample| sample.detail.as_deref() == Some("local check-in"))
-    }));
-
+    assert!(matches!(schema("entered"), PlanPropertySchema::Date));
+    assert!(matches!(schema("local check-in"), PlanPropertySchema::Date));
     assert!(matches!(schema("verified"), PlanPropertySchema::Checkbox));
     assert!(matches!(schema("topics"), PlanPropertySchema::MultiSelect));
     assert!(matches!(

@@ -89,8 +89,7 @@ const projectDatabasePageSummary = ({
     ...(row.estimate ? { estimate: row.estimate } : {}),
     tags: [...row.tags],
     ...(row.dueDate ? { dueDate: row.dueDate } : {}),
-    ...(row.scheduledStart ? { scheduledStart: row.scheduledStart } : {}),
-    ...(row.scheduledEnd ? { scheduledEnd: row.scheduledEnd } : {}),
+    ...(row.schedule ? { schedule: row.schedule } : {}),
     ...(row.assignee ? { assignee: row.assignee } : {}),
     created: row.createdAt,
     order:

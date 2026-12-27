@@ -615,6 +615,10 @@ The seed uses `zip` on macOS and Linux and `tar.exe` on Windows to create the No
 vp run dev --home "$HOME/repo/nodex/runs.local/library-import" --seed library-import
 ```
 
+`calendar/week` seeds a week of planned work: two Databases with timed, repeating, whole-day, finished and
+suggested times, Pages that wait for a time, due dates, a View with the Calendar layout and one placed by a
+Date Property.
+
 `library/locations` seeds where content lives: Projects Atlas and Beacon each hold a card titled
 Launch plan, Atlas's card holds a nested Page, and a Space Page hosts Research DB with one row. An
 Atlas chat without a Thread lets those Pages open beside a Project chat.

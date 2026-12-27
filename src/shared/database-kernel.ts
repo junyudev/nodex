@@ -33,11 +33,14 @@ export const DATABASE_PROPERTY_VALUE_TYPES = [
   "select",
   "multi_select",
   "date",
-  "datetime",
   "relation",
 ] as const;
 export type DatabasePropertyValueType = (typeof DATABASE_PROPERTY_VALUE_TYPES)[number];
-export type DatabaseViewLayout = "board" | "list";
+export const DATABASE_VIEW_LAYOUTS = ["board", "list", "calendar"] as const;
+export type DatabaseViewLayout = (typeof DATABASE_VIEW_LAYOUTS)[number];
+
+export const isDatabaseViewLayout = (value: unknown): value is DatabaseViewLayout =>
+  DATABASE_VIEW_LAYOUTS.includes(value as DatabaseViewLayout);
 
 export type DatabaseViewCompletedRange = "all" | "past_month" | "past_week" | "past_day" | "none";
 
@@ -182,18 +185,6 @@ export const DATABASE_VIEW_FILTER_OPERATORS_BY_VALUE_TYPE = {
     "is_empty",
     "is_not_empty",
   ],
-  datetime: [
-    "date_is",
-    "date_is_not",
-    "date_before",
-    "date_after",
-    "date_on_or_before",
-    "date_on_or_after",
-    "date_within",
-    "date_relative_to",
-    "is_empty",
-    "is_not_empty",
-  ],
   relation: ["relation_contains", "relation_does_not_contain", "is_empty", "is_not_empty"],
 } as const satisfies Readonly<
   Record<DatabasePropertyValueType, readonly DatabaseViewFilterOperator[]>
@@ -275,7 +266,18 @@ export interface DatabaseViewPresentationConfig {
   };
   readonly display: DatabaseViewLayoutDisplayConfig;
   readonly conditionalColors: readonly DatabaseViewConditionalColorRule[];
+  readonly calendar: DatabaseViewCalendarConfig;
 }
+
+/** What a Calendar View puts on its days, and what colors it. */
+export interface DatabaseViewCalendarConfig {
+  /** The Schedule field or a Date Property. */
+  readonly placeBy: string;
+  /** A Select or Multi-select Property. */
+  readonly colorBy?: string | null;
+}
+
+export const DEFAULT_DATABASE_VIEW_CALENDAR: DatabaseViewCalendarConfig = { placeBy: "schedule" };
 
 export type DatabaseViewConditionalColor =
   | "gray"
@@ -1213,6 +1215,21 @@ const visitViewConfigV6PropertyIds = (
     if (field.kind === "property") visit(field.propertyId);
   }
   for (const rule of config.presentation.conditionalColors) visit(rule.propertyId);
+  visit(config.presentation.calendar.placeBy);
+  if (config.presentation.calendar.colorBy) visit(config.presentation.calendar.colorBy);
+};
+
+const parseViewCalendar = (value: unknown, label: string): DatabaseViewCalendarConfig => {
+  if (value === undefined) return DEFAULT_DATABASE_VIEW_CALENDAR;
+  const calendar = readRecord(value, label);
+  assertExactKeys(calendar, label, ["placeBy"], ["colorBy"]);
+  if (typeof calendar.placeBy !== "string")
+    throw new DatabaseMutationContractError(`${label}.placeBy must be a Property`);
+  if (calendar.colorBy === undefined || calendar.colorBy === null)
+    return { placeBy: calendar.placeBy };
+  if (typeof calendar.colorBy !== "string")
+    throw new DatabaseMutationContractError(`${label}.colorBy must be a Property`);
+  return { placeBy: calendar.placeBy, colorBy: calendar.colorBy };
 };
 
 const parseConditionalColorRules = (
@@ -1362,7 +1379,7 @@ export const parseDatabaseViewConfigV6 = (value: unknown): DatabaseViewConfigV6 
     presentation,
     "databaseViewConfig.presentation",
     ["group", "subgroup", "groupDirection", "completion", "hierarchy", "display"],
-    ["conditionalColors"],
+    ["conditionalColors", "calendar"],
   );
   const group = parseViewGroup(presentation.group, "databaseViewConfig.presentation.group");
   const subgroup = parseViewGroup(
@@ -1447,6 +1464,10 @@ export const parseDatabaseViewConfigV6 = (value: unknown): DatabaseViewConfigV6 
       conditionalColors: parseConditionalColorRules(
         presentation.conditionalColors,
         "databaseViewConfig.presentation.conditionalColors",
+      ),
+      calendar: parseViewCalendar(
+        presentation.calendar,
+        "databaseViewConfig.presentation.calendar",
       ),
     },
   };
@@ -1749,7 +1770,7 @@ export const parseDatabaseViewPreferencesOverride = (
 const parseInitialView = (value: unknown, label: string): InitialDatabaseView => {
   const view = readRecord(value, label);
   assertExactKeys(view, label, ["viewId", "name", "layout", "config"]);
-  if (view.layout !== "board" && view.layout !== "list") {
+  if (!isDatabaseViewLayout(view.layout)) {
     throw new DatabaseMutationContractError(`${label}.layout is unsupported`);
   }
   return {
@@ -1806,8 +1827,7 @@ const parseOperation = (value: unknown): DatabaseMutationOperation => {
       operation.valueType !== "checkbox" &&
       operation.valueType !== "select" &&
       operation.valueType !== "multi_select" &&
-      operation.valueType !== "date" &&
-      operation.valueType !== "datetime"
+      operation.valueType !== "date"
     ) {
       throw new DatabaseMutationContractError(`${label}.valueType is unsupported`);
     }
@@ -1932,7 +1952,7 @@ const parseOperation = (value: unknown): DatabaseMutationOperation => {
       ],
       ["beforeViewId"],
     );
-    if (operation.layout !== "board" && operation.layout !== "list") {
+    if (!isDatabaseViewLayout(operation.layout)) {
       throw new DatabaseMutationContractError(`${label}.layout is unsupported`);
     }
     return {

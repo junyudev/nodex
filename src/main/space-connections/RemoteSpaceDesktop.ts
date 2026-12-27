@@ -30,6 +30,8 @@ import { liveForSpace as notifierLive } from "../platform/electron/DatabaseNotif
 import { ProjectWorkspace, live as workspaceLive } from "../project-application/ProjectWorkspace";
 import { ElectronIpc, ElectronSpaceIpc } from "../platform/electron/ElectronIpc";
 import * as CoreMutationIpc from "../ipc/handlers/CoreMutationIpc";
+import { live as calendarFeedsLive } from "../calendar-feeds/CalendarFeedsLive";
+import * as ScheduleIpc from "../ipc/handlers/ScheduleIpc";
 import * as CoreDocumentIpc from "../ipc/handlers/CoreDocumentIpc";
 import * as DatabaseProjectionIpc from "../ipc/handlers/DatabaseProjectionIpc";
 import * as ProjectionDeliveryIpc from "../ipc/handlers/ProjectionDeliveryIpc";
@@ -267,6 +269,7 @@ export const live = (spaceId: string) =>
       const events = coreEventHubLive({}).pipe(Layer.provideMerge(projections));
       const ingress = Layer.mergeAll(
         CoreMutationIpc.remote,
+        ScheduleIpc.live.pipe(Layer.provide(calendarFeedsLive)),
         CoreDocumentIpc.live,
         DatabaseProjectionIpc.live,
         ProjectionDeliveryIpc.live,

@@ -11,7 +11,6 @@ pub(crate) fn scalar_type(property: &PropertyRow) -> Option<DatabasePropertyType
         "select" => DatabasePropertyType::Select,
         "multi_select" => DatabasePropertyType::MultiSelect,
         "date" => DatabasePropertyType::Date,
-        "datetime" => DatabasePropertyType::Datetime,
         _ => return None,
     })
 }
@@ -57,13 +56,6 @@ pub(crate) fn input_from_value(
             value
                 .as_str()
                 .map(|value| DatabasePropertyValueInput::Date {
-                    value: value.to_owned(),
-                })
-        }
-        Some(DatabasePropertyType::Datetime) => {
-            value
-                .as_str()
-                .map(|value| DatabasePropertyValueInput::Datetime {
                     value: value.to_owned(),
                 })
         }

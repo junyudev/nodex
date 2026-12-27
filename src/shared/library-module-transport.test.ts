@@ -934,7 +934,7 @@ describe("Library Module transport", () => {
           {
             scope: "intrinsic",
             blockId: "page-1",
-            propertyKey: "schedule.isAllDay",
+            propertyKey: "run.baseBranch",
             operation: "set",
             expectedRevision: 2,
             value: true,
@@ -950,7 +950,7 @@ describe("Library Module transport", () => {
       intrinsicFields: [
         {
           scope: "intrinsic",
-          propertyKey: "schedule.isAllDay",
+          propertyKey: "run.baseBranch",
         },
       ],
     });
@@ -973,7 +973,7 @@ describe("Library Module transport", () => {
             {
               scope: "intrinsic",
               blockId: "page-1",
-              propertyKey: "schedule.isAllDay",
+              propertyKey: "run.baseBranch",
               operation: "set",
               expectedRevision: 2,
               value: true,

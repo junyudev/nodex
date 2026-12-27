@@ -16,7 +16,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::database::repair_scheduled_page_indexes;
 use crate::document::integrity::{
     INLINE_COLOR_PROJECTION_STORE_REVISION, INLINE_COLOR_TEXT_STORE_REVISION,
     materialization_derivation_for_store_revision, rebuild_inline_color_projections,
@@ -624,6 +623,11 @@ const MIGRATION_STEPS: &[MigrationStep] = &[
         from_revision: 240,
         to_revision: 241,
         apply: migrate_v240_to_v241,
+    },
+    MigrationStep {
+        from_revision: 241,
+        to_revision: 242,
+        apply: migrate_v241_to_v242,
     },
 ];
 
@@ -1685,7 +1689,8 @@ fn migrate_v136_to_v137(
     migrate_block_children_contract(connection, context.completed_at_unix_ms)?;
     let document = repair_document_schema_projections(connection, context.completed_at_unix_ms)?;
     let completed_at = timestamp_from_unix_ms(context.completed_at_unix_ms)?;
-    let refreshed_scheduled_pages = repair_scheduled_page_indexes(connection, &completed_at)?;
+    let refreshed_scheduled_pages =
+        super::page_schedule_migration::repair_scheduled_page_index(connection, &completed_at)?;
     let evidence = serde_json::json!({
         "document": document,
         "refreshedScheduledPages": refreshed_scheduled_pages,
@@ -3047,6 +3052,30 @@ fn migrate_v235_to_v236(
         params![context.source_revision, context.target_revision, context.source_schema_fingerprint,
             context.target_schema_fingerprint, context.backup_name, context.completed_at_unix_ms,
             serde_json::to_string(&evidence).map_err(|_| internal("View default migration evidence"))?],
+    )?;
+    connection.pragma_update(None, "user_version", context.target_revision)?;
+    Ok(())
+}
+
+/// A Page's schedule becomes one thing: rules and records in place of scattered Properties.
+fn migrate_v241_to_v242(
+    connection: &Connection,
+    context: &MigrationContext,
+) -> Result<(), StoreError> {
+    let old = super::page_schedule_migration::read(connection)?;
+    let legacy_alter_table: bool =
+        connection.pragma_query_value(None, "legacy_alter_table", |row| row.get(0))?;
+    connection.pragma_update(None, "legacy_alter_table", true)?;
+    connection.execute_batch(include_str!("../../schema/migrations/v241_to_v242.sql"))?;
+    connection.pragma_update(None, "legacy_alter_table", legacy_alter_table)?;
+    let evidence = super::page_schedule_migration::write(connection, old)?;
+    // Delivery packets carry the old fields. The window is bounded and rebuilt from the store.
+    super::local_commit::reset_delivery_window(connection)?;
+    connection.execute(
+        "INSERT INTO core_store_migration_history(source_revision,target_revision,source_schema_fingerprint,target_schema_fingerprint,backup_name,completed_at_unix_ms,evidence_json) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        params![context.source_revision, context.target_revision, context.source_schema_fingerprint,
+            context.target_schema_fingerprint, context.backup_name, context.completed_at_unix_ms,
+            serde_json::to_string(&evidence).map_err(|_| internal("Schedule migration evidence"))?],
     )?;
     connection.pragma_update(None, "user_version", context.target_revision)?;
     Ok(())
@@ -5018,6 +5047,7 @@ fn rewind_inbox_turn_settlement_to_v232(connection: &Connection) -> Result<(), S
     rewind_tables(
         connection,
         &[
+            include_str!("../../tests/fixtures/rewind-v242-to-v241.sql"),
             include_str!("../../tests/fixtures/rewind-v241-to-v240.sql"),
             include_str!("../../tests/fixtures/rewind-v240-to-v239.sql"),
             include_str!("../../tests/fixtures/rewind-v239-to-v238.sql"),
@@ -5707,6 +5737,7 @@ mod tests {
             )
             .unwrap();
         with_schema_rebuild_transaction(&mut connection, |c| {
+            c.execute_batch(include_str!("../../tests/fixtures/rewind-v242-to-v241.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v241-to-v240.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v240-to-v239.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v239-to-v238.sql"))?;
@@ -10250,6 +10281,7 @@ mod tests {
         let mut c = open_writer(&profile.path().join("nodex.db")).unwrap();
         prepare_profile_store(&mut c, profile.path()).unwrap();
         with_schema_rebuild_transaction(&mut c, |c| {
+            c.execute_batch(include_str!("../../tests/fixtures/rewind-v242-to-v241.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v241-to-v240.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v240-to-v239.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v239-to-v238.sql"))?;
@@ -10385,6 +10417,7 @@ mod tests {
                 rewind_tables(
                     c,
                     &[
+                        include_str!("../../tests/fixtures/rewind-v242-to-v241.sql"),
                         include_str!("../../tests/fixtures/rewind-v241-to-v240.sql"),
                         include_str!("../../tests/fixtures/rewind-v240-to-v239.sql"),
                         include_str!("../../tests/fixtures/rewind-v239-to-v238.sql"),
@@ -10449,6 +10482,7 @@ mod tests {
         let mut c = open_writer(&profile.path().join("nodex.db")).unwrap();
         prepare_profile_store(&mut c, profile.path()).unwrap();
         with_schema_rebuild_transaction(&mut c, |c| {
+            c.execute_batch(include_str!("../../tests/fixtures/rewind-v242-to-v241.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v241-to-v240.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v240-to-v239.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v239-to-v238.sql"))?;
@@ -10601,6 +10635,7 @@ mod tests {
         let mut c = open_writer(&profile.path().join("nodex.db")).unwrap();
         prepare_profile_store(&mut c, profile.path()).unwrap();
         with_schema_rebuild_transaction(&mut c, |c| {
+            c.execute_batch(include_str!("../../tests/fixtures/rewind-v242-to-v241.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v241-to-v240.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v240-to-v239.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v239-to-v238.sql"))?;
@@ -10778,7 +10813,8 @@ mod tests {
                 (237, 238),
                 (238, 239),
                 (239, 240),
-                (240, 241)
+                (240, 241),
+                (241, 242)
             ]
         );
     }
@@ -10838,6 +10874,8 @@ mod tests {
     fn wait_run_migration_keeps_the_runs_already_working_for_borrowed_pages() {
         let mut c = Connection::open_in_memory().unwrap();
         install_current_schema(&mut c).unwrap();
+        c.execute_batch(include_str!("../../tests/fixtures/rewind-v242-to-v241.sql"))
+            .unwrap();
         c.execute_batch(include_str!("../../tests/fixtures/rewind-v241-to-v240.sql"))
             .unwrap();
         c.execute_batch(include_str!("../../tests/fixtures/rewind-v240-to-v239.sql"))
@@ -11602,7 +11640,7 @@ mod tests {
     // Historical fixtures temporarily borrow only the current Inbox, report and
     // Workspace participants used by their operations, then restore the predecessor.
     // Runtime writers never support an older physical schema.
-    const HISTORICAL_WORK_PARTICIPANTS: [&str; 9] = [
+    const HISTORICAL_WORK_PARTICIPANTS: [&str; 11] = [
         "page_workspaces",
         "session_workspaces",
         "page_pull_requests",
@@ -11612,6 +11650,8 @@ mod tests {
         "session_execution_observations",
         "page_turn_episodes",
         "page_turn_dirty",
+        "page_schedules",
+        "page_occurrences",
     ];
     const HISTORICAL_REPORT_COLUMNS: [&str; 5] = [
         "report_outcome TEXT CHECK(report_outcome IN ('ready','blocked','failed','dropped'))",

@@ -194,10 +194,7 @@ fn automation_policy(read: &AutomationRead) -> ReadBudgetPolicy {
         | AutomationRead::Automations { .. }
         | AutomationRead::AgentAutomations { .. }
         | AutomationRead::Leases { .. }
-        | AutomationRead::Runs { .. }
-        | AutomationRead::Occurrences { .. }
-        | AutomationRead::ReminderLeases { .. }
-        | AutomationRead::ReminderSnoozes { .. } => ReadBudgetPolicy::CollectionWindow,
+        | AutomationRead::Runs { .. } => ReadBudgetPolicy::CollectionWindow,
         AutomationRead::AutomationAttention
         | AutomationRead::AutomationExecutionAdmission { .. }
         | AutomationRead::AutomationNotificationPolicy { .. }
@@ -268,6 +265,9 @@ fn library_policy(read: &LibraryRead) -> ReadBudgetPolicy {
         | LibraryRead::AuthorizeAgentSearch { .. }
         | LibraryRead::ProjectBlockSearch { .. }
         | LibraryRead::ProjectPageSearchMetadata { .. }
+        | LibraryRead::Calendar { .. }
+        | LibraryRead::UnscheduledPages { .. }
+        | LibraryRead::CalendarSources
         | LibraryRead::PageReferenceCandidates { .. }
         | LibraryRead::PrepareAgentPageCopy { .. }
         | LibraryRead::PrepareAgentCreatePages { .. }
@@ -278,6 +278,7 @@ fn library_policy(read: &LibraryRead) -> ReadBudgetPolicy {
         LibraryRead::LocalMember
         | LibraryRead::Metadata
         | LibraryRead::PageDetail { .. }
+        | LibraryRead::PageSchedule { .. }
         | LibraryRead::File { .. }
         | LibraryRead::FilePresentation { .. }
         | LibraryRead::ResolvePageFile { .. }

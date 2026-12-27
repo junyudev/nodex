@@ -108,6 +108,8 @@ struct PageAuthoritySnapshot {
     parent_id: String,
     properties: Vec<BlockPropertySnapshot>,
     file_entries: Vec<super::page_file_entries::EntryReplacement>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    schedule: Option<crate::schedule::CapturedSchedule>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -2404,6 +2406,9 @@ fn restore_turned_selection(
                 &now,
             )?;
         }
+        if let Some(schedule) = &original_page.schedule {
+            schedule.restore(connection, &library_id, &dormant.page_id, &now)?;
+        }
         let dormant_parent = load_parent_document(connection, &dormant.document_id)?;
         insert_page_read_model(
             connection,
@@ -2860,10 +2865,7 @@ pub(super) fn retire_page_capability(
     connection: &Connection,
     page_id: &str,
 ) -> Result<(), StoreError> {
-    connection.execute(
-        "DELETE FROM scheduled_page_index WHERE page_block_id = ?1",
-        [page_id],
-    )?;
+    connection.execute("DELETE FROM page_schedules WHERE page_id = ?1", [page_id])?;
     connection.execute(
         "DELETE FROM page_read_model WHERE page_block_id = ?1",
         [page_id],
@@ -3688,6 +3690,7 @@ fn capture_page(
         parent_id,
         properties,
         file_entries: super::page_file_entries::capture(connection, library_id, page_id)?,
+        schedule: crate::schedule::CapturedSchedule::read(connection, page_id)?,
     })
 }
 
@@ -4943,6 +4946,7 @@ fn history_release_effects(
     now: &str,
 ) -> MutationEffects {
     MutationEffects {
+        page_schedules: Vec::new(),
         page_file_entries: Vec::new(),
         file_revisions: BTreeMap::new(),
         file_mutation: Default::default(),
@@ -5011,6 +5015,7 @@ fn structural_effects(
         })
         .collect();
     MutationEffects {
+        page_schedules: Vec::new(),
         page_file_entries: Vec::new(),
         file_revisions: BTreeMap::new(),
         file_mutation: Default::default(),
@@ -6114,11 +6119,6 @@ fn transition_page_projections(
                 "Structural Page projection disappeared during lifecycle transition",
             ));
         }
-        connection.execute(
-            "UPDATE scheduled_page_index SET lifecycle = ?1, source_metadata_revision = ?2, \
-               updated_at = ?3 WHERE page_block_id = ?4",
-            params![to, metadata_revision, now, page.block_id],
-        )?;
     }
     Ok(())
 }
@@ -7009,6 +7009,9 @@ fn stage_clone_authority(
         }
         connection.execute("UPDATE block_properties SET value_json=json_set(value_json,'$.owner',(SELECT member_id FROM local_profile_members WHERE library_id=?2)) WHERE block_id=?1 AND property_key='work'",params![page_id,library_id])?;
         super::members::initialize_owner(connection, context, page_id, None)?;
+        if let Some(schedule) = &page.schedule {
+            schedule.copy_to(connection, &library_id, page_id, now)?;
+        }
     }
     for document in snapshot
         .documents
@@ -7564,6 +7567,7 @@ fn remap_snapshot(
                 },
                 properties: page.properties.clone(),
                 file_entries: page.file_entries.clone(),
+                schedule: page.schedule.clone(),
             })
         })
         .collect::<Result<Vec<_>, StoreError>>()?;
@@ -10021,6 +10025,7 @@ mod tests {
                     operation_id: "turn-nonempty:create-subpage".to_owned(),
                     store_epoch: StoreEpoch("epoch-1".to_owned()),
                     intent: LibraryIntent::CreatePageFromText {
+                        schedule: None,
                         values: Vec::new(),
                         title_markdown: "Rich **subpage** [link](https://nodex.local)".to_owned(),
                         markdown: "Body paragraph\n\n- first\n  - nested".to_owned(),

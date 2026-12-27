@@ -288,7 +288,6 @@ pub(crate) fn apply_in_transaction(
             {
                 effects.operation_outcomes.push(outcome);
             }
-            refresh_scheduled_page_indexes(scope.connection(), &effects.page_ids, &now)?;
             seal_commit(
                 scope,
                 context,
@@ -425,7 +424,6 @@ fn apply_collaborator(
     if effects.blocked_by_changed {
         super::work_graph::validate_graph(connection, StoreErrorCode::InvalidInput)?;
     }
-    refresh_scheduled_page_indexes(connection, &effects.page_ids, committed_at)?;
     Ok(DatabaseReceipt {
         mutation: ModuleMutationReceipt {
             // The owning receipt carries the public operation identity. This
@@ -1812,9 +1810,6 @@ fn change_property_type(
         ) | (
             DatabasePropertySchema::Date { .. },
             DatabasePropertySchema::Date { .. }
-        ) | (
-            DatabasePropertySchema::Datetime { .. },
-            DatabasePropertySchema::Datetime { .. }
         )
     );
     if !presentation_only
@@ -2200,16 +2195,6 @@ fn delete_property(
     )?;
     if is_status {
         refresh_source_workflow(connection, data_source_id, false, now, effects)?;
-    }
-    if matches!(property_id, "scheduled_start" | "scheduled_end") {
-        let page_ids = connection
-            .prepare(
-                "SELECT page_block_id FROM data_source_page_memberships \
-                 WHERE data_source_id = ?1 AND removed_at IS NULL",
-            )?
-            .query_map([data_source_id], |row| row.get::<_, String>(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        effects.page_ids.extend(page_ids);
     }
     connection.execute(
         "UPDATE data_sources SET schema_revision = schema_revision + 1, updated_at = ?1 \
@@ -2893,9 +2878,9 @@ fn edit_property_value(
 fn property_value_input_json(input: &DatabasePropertyValueInput) -> Result<Value, StoreError> {
     let value = match input {
         DatabasePropertyValueInput::Empty => Value::Null,
-        DatabasePropertyValueInput::Text { value }
-        | DatabasePropertyValueInput::Date { value }
-        | DatabasePropertyValueInput::Datetime { value } => Value::String(value.clone()),
+        DatabasePropertyValueInput::Text { value } | DatabasePropertyValueInput::Date { value } => {
+            Value::String(value.clone())
+        }
         DatabasePropertyValueInput::Number { value } => {
             if !value.is_finite() {
                 return Err(invalid("Number Property requires a finite value"));
@@ -4451,7 +4436,6 @@ fn place_page_in_data_source(
     effects.database_ids.insert(source.database_id.clone());
     effects.data_source_ids.insert(source.id.clone());
     effects.page_ids.insert(staged_page_id.to_owned());
-    refresh_scheduled_page_indexes(connection, &effects.page_ids, now)?;
     let metadata_revision = connection.query_row(
         "SELECT metadata_revision FROM blocks WHERE id = ?1",
         [staged_page_id],
@@ -4761,7 +4745,6 @@ fn transfer_existing_page_for_structural_move(
             },
         )
         .optional()?;
-    refresh_scheduled_page_indexes(connection, &effects.page_ids, now)?;
     effects
         .revisions
         .insert(format!("blockLocation:{page_id}"), location_revision);
@@ -4884,7 +4867,6 @@ pub(crate) fn finalize_agent_moved_pages_in_data_source(
             &mut effects,
         )?;
     }
-    refresh_scheduled_page_indexes(connection, &effects.page_ids, now)?;
     Ok(AgentMoveDataSourceFinalization {
         affected_database_ids: effects.database_ids.into_iter().collect(),
         affected_view_ids: effects.view_ids.into_iter().collect(),
@@ -5443,7 +5425,6 @@ pub(crate) fn repair_required_workflow_statuses(
         )?;
         effects.page_ids.insert(page_id.clone());
     }
-    refresh_scheduled_page_indexes(connection, &effects.page_ids, now)?;
     Ok(memberships.len())
 }
 
@@ -5684,28 +5665,6 @@ pub(crate) fn refresh_transferred_page_projection(
             now,
             page_id,
             authority.0,
-        ],
-    )?;
-    let scheduled_start = compatibility
-        .values
-        .get("scheduled_start")
-        .and_then(Value::as_str);
-    let scheduled_end = compatibility
-        .values
-        .get("scheduled_end")
-        .and_then(Value::as_str);
-    connection.execute(
-        "UPDATE scheduled_page_index SET lifecycle = ?1, scheduled_start = ?2, \
-           scheduled_end = ?3, is_all_day = CASE WHEN ?2 IS NOT NULL AND ?3 IS NOT NULL \
-             THEN is_all_day ELSE 0 END, source_metadata_revision = ?4, updated_at = ?5 \
-         WHERE page_block_id = ?6",
-        params![
-            authority.1,
-            scheduled_start,
-            scheduled_end,
-            authority.3,
-            now,
-            page_id,
         ],
     )?;
     Ok(())
@@ -5996,10 +5955,7 @@ fn put_view(
     let created_at = existing
         .as_ref()
         .map_or(now, |view| view.created_at.as_str());
-    let layout = match layout {
-        DatabaseViewLayout::Board => "board",
-        DatabaseViewLayout::List => "list",
-    };
+    let layout = super::view_contract::layout_name(layout);
     connection.execute(
         "INSERT INTO database_views(\
            id, database_block_id, data_source_id, name, layout, config_json, revision, \
@@ -6094,11 +6050,7 @@ fn duplicate_view(
     }
     let definition =
         super::view_contract::decode_definition_json(&source_view.config_json).map_err(corrupt)?;
-    let layout = match source_view.layout.as_str() {
-        "board" => DatabaseViewLayout::Board,
-        "list" => DatabaseViewLayout::List,
-        _ => return Err(corrupt("Database View layout is unsupported")),
-    };
+    let layout = super::view_contract::parse_layout(&source_view.layout).map_err(corrupt)?;
     let candidate = format!("{} copy", source_view.name);
     let mut suffix = 1_u64;
     let name = loop {
@@ -6169,11 +6121,7 @@ fn change_view_layout(
         view.revision,
         "Database View revision changed",
     )?;
-    let current_layout = match view.layout.as_str() {
-        "board" => DatabaseViewLayout::Board,
-        "list" => DatabaseViewLayout::List,
-        _ => return Err(corrupt("Database View layout is unsupported")),
-    };
+    let current_layout = super::view_contract::parse_layout(&view.layout).map_err(corrupt)?;
     if current_layout == layout {
         return Err(invalid("Database View already uses the requested layout"));
     }
@@ -6997,13 +6945,12 @@ pub(super) fn validate_view_definition(
             },
         );
     }
-    for id in super::page_work_fields::IDS {
-        let schema = DatabasePropertySchema::Assignment;
+    for id in super::page_fields::IDS {
         property_semantics.insert(
             id.to_owned(),
             ViewPropertySemantics {
-                capabilities: super::property_semantics::capabilities(&schema),
-                schema,
+                capabilities: super::page_fields::capabilities(id),
+                schema: super::page_fields::schema(id),
             },
         );
     }
@@ -7230,7 +7177,7 @@ fn conditional_filter_operator(
             Schema::Number { .. } => Typed::NumberEquals,
             Schema::Checkbox => Typed::CheckboxIs,
             Schema::Select => Typed::SelectIs,
-            Schema::Date { .. } | Schema::Datetime { .. } => Typed::DateIs,
+            Schema::Date { .. } => Typed::DateIs,
             _ => {
                 return Err(invalid(
                     "Conditional color operator is unsupported for its Property",
@@ -7242,7 +7189,7 @@ fn conditional_filter_operator(
             Schema::Number { .. } => Typed::NumberDoesNotEqual,
             Schema::Checkbox => Typed::CheckboxIsNot,
             Schema::Select => Typed::SelectIsNot,
-            Schema::Date { .. } | Schema::Datetime { .. } => Typed::DateIsNot,
+            Schema::Date { .. } => Typed::DateIsNot,
             _ => {
                 return Err(invalid(
                     "Conditional color operator is unsupported for its Property",
@@ -7671,10 +7618,7 @@ fn property_config_for_put(
             DatabasePropertySchema::Number { format } => {
                 return Ok(json!({ "format": format }));
             }
-            DatabasePropertySchema::Date { date_format } => {
-                return Ok(json!({ "date_format": date_format }));
-            }
-            DatabasePropertySchema::Datetime {
+            DatabasePropertySchema::Date {
                 date_format,
                 time_format,
             } => {
@@ -7699,8 +7643,7 @@ fn property_config_for_put(
     }
     match schema {
         DatabasePropertySchema::Number { format } => Ok(json!({ "format": format })),
-        DatabasePropertySchema::Date { date_format } => Ok(json!({ "date_format": date_format })),
-        DatabasePropertySchema::Datetime {
+        DatabasePropertySchema::Date {
             date_format,
             time_format,
         } => Ok(json!({
@@ -7823,94 +7766,6 @@ fn active_view_references_property(
     Ok(false)
 }
 
-fn active_page_schedule_value(
-    connection: &Connection,
-    page_id: &str,
-    property_id: &str,
-) -> Result<Option<String>, StoreError> {
-    let value_json = connection
-        .query_row(
-            "SELECT value.value_json FROM pages page \
-             JOIN data_source_page_memberships membership \
-               ON membership.page_block_id = page.block_id \
-               AND membership.data_source_id = page.parent_id \
-               AND membership.removed_at IS NULL \
-             JOIN data_source_properties property \
-               ON property.data_source_id = membership.data_source_id \
-               AND property.id = ?2 AND property.lifecycle = 'active' \
-             LEFT JOIN data_source_property_values value \
-               ON value.data_source_id = membership.data_source_id \
-               AND value.membership_id = membership.id \
-               AND value.property_id = property.id \
-             WHERE page.block_id = ?1 AND page.parent_kind = 'data_source' \
-             LIMIT 1",
-            params![page_id, property_id],
-            |row| row.get::<_, Option<String>>(0),
-        )
-        .optional()?
-        .flatten();
-    let Some(value_json) = value_json else {
-        return Ok(None);
-    };
-    let value = parse_json(&value_json, "Scheduled Page Property value")?;
-    if value.is_null() {
-        return Ok(None);
-    }
-    value
-        .as_str()
-        .map(|value| Some(value.to_owned()))
-        .ok_or_else(|| corrupt("Scheduled Page Property value is not a string"))
-}
-
-fn refresh_scheduled_page_indexes(
-    connection: &Connection,
-    page_ids: &BTreeSet<String>,
-    now: &str,
-) -> Result<(), StoreError> {
-    for page_id in page_ids {
-        let scheduled_start = active_page_schedule_value(connection, page_id, "scheduled_start")?;
-        let scheduled_end = active_page_schedule_value(connection, page_id, "scheduled_end")?;
-        let authority = connection
-            .query_row(
-                "SELECT metadata_revision, lifecycle FROM blocks WHERE id = ?1 AND type = 'page'",
-                [page_id],
-                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
-            )
-            .optional()?;
-        let Some((metadata_revision, lifecycle)) = authority else {
-            continue;
-        };
-        connection.execute(
-            "UPDATE scheduled_page_index SET lifecycle = ?1, scheduled_start = ?2, scheduled_end = ?3, \
-               is_all_day = CASE WHEN ?2 IS NOT NULL AND ?3 IS NOT NULL \
-                 THEN is_all_day ELSE 0 END, source_metadata_revision = ?4, updated_at = ?5 \
-             WHERE page_block_id = ?6",
-            params![
-                lifecycle,
-                scheduled_start,
-                scheduled_end,
-                metadata_revision,
-                now,
-                page_id
-            ],
-        )?;
-    }
-    Ok(())
-}
-
-pub(crate) fn repair_scheduled_page_indexes(
-    connection: &Connection,
-    now: &str,
-) -> Result<usize, StoreError> {
-    let page_ids = connection
-        .prepare("SELECT page_block_id FROM scheduled_page_index ORDER BY page_block_id")?
-        .query_map([], |row| row.get::<_, String>(0))?
-        .collect::<rusqlite::Result<BTreeSet<_>>>()?;
-    let repaired = page_ids.len();
-    refresh_scheduled_page_indexes(connection, &page_ids, now)?;
-    Ok(repaired)
-}
-
 fn option_config(
     property: &PropertyRow,
 ) -> Result<super::property_semantics::PropertyOptionConfig, StoreError> {
@@ -7987,16 +7842,7 @@ pub(crate) fn normalize_value(property: &PropertyRow, value: &Value) -> Result<V
             .as_bool()
             .map(Value::Bool)
             .ok_or_else(|| invalid("checkbox requires a boolean or null value")),
-        "date" => value
-            .as_str()
-            .filter(|value| valid_iso_date(value))
-            .map(|value| Value::String(value.to_owned()))
-            .ok_or_else(|| invalid("date requires a valid YYYY-MM-DD value or null")),
-        "datetime" => value
-            .as_str()
-            .filter(|value| valid_canonical_datetime(value))
-            .map(|value| Value::String(value.to_owned()))
-            .ok_or_else(|| invalid("datetime requires a canonical UTC RFC 3339 value or null")),
+        "date" => super::date_value::normalize(&property.id, value),
         "select" => {
             let option_id = value
                 .as_str()
@@ -8492,8 +8338,8 @@ pub(crate) fn active_property(
         _ if property_id == super::property_semantics::STATUS_PROPERTY_ID => Err(invalid(
             "This Data Source does not track work because it has no Status Property",
         )),
-        _ if super::page_work_fields::is_page_work_field(property_id) => {
-            Err(invalid(super::page_work_fields::WRITE_GUIDANCE))
+        _ if super::page_fields::is_built_in(property_id) => {
+            Err(invalid(super::page_fields::write_guidance(property_id)))
         }
         Some(_) => Err(not_found("Property is not active")),
         None => Err(not_found("Property is unavailable")),
@@ -8561,60 +8407,6 @@ fn require_revision(expected: i64, actual: i64, message: &str) -> Result<(), Sto
         format!("{message}: expected {expected}, current {actual}"),
         true,
     ))
-}
-
-fn valid_iso_date(value: &str) -> bool {
-    if value.len() != 10 || &value[4..5] != "-" || &value[7..8] != "-" {
-        return false;
-    }
-    let Ok(year) = value[0..4].parse::<u32>() else {
-        return false;
-    };
-    let Ok(month) = value[5..7].parse::<u32>() else {
-        return false;
-    };
-    let Ok(day) = value[8..10].parse::<u32>() else {
-        return false;
-    };
-    let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
-    let maximum = match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 if leap => 29,
-        2 => 28,
-        _ => return false,
-    };
-    (1..=maximum).contains(&day)
-}
-
-fn valid_canonical_datetime(value: &str) -> bool {
-    let Some((date, time)) = value.split_once('T') else {
-        return false;
-    };
-    if !valid_iso_date(date) || !time.ends_with('Z') {
-        return false;
-    }
-    let time = &time[..time.len() - 1];
-    let Some((hour, rest)) = time.split_once(':') else {
-        return false;
-    };
-    let Some((minute, second)) = rest.split_once(':') else {
-        return false;
-    };
-    let (second, fraction) = second
-        .split_once('.')
-        .map_or((second, None), |(second, fraction)| {
-            (second, Some(fraction))
-        });
-    hour.len() == 2
-        && minute.len() == 2
-        && second.len() == 2
-        && hour.parse::<u32>().is_ok_and(|value| value < 24)
-        && minute.parse::<u32>().is_ok_and(|value| value < 60)
-        && second.parse::<u32>().is_ok_and(|value| value < 60)
-        && fraction.is_none_or(|value| {
-            !value.is_empty() && value.len() <= 9 && value.bytes().all(|byte| byte.is_ascii_digit())
-        })
 }
 
 fn json_object(value: &str, label: &str) -> Result<Map<String, Value>, StoreError> {

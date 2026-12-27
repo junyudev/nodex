@@ -1,10 +1,9 @@
-use chrono::{DateTime, NaiveDate};
 use nodex_core_contracts::library::{
     LibraryPageDraftProjection, LibraryPageOperation, LibraryPageOperationPreparation,
     LibraryPageOperationValidators, LibraryPagePrepareKind, LibraryPageProjectionFile,
     LibraryPageProjectionFileKind, LibraryPageProjectionFileValidators, PageMetaProjectionV2,
     ProjectedIdentityV1, ProjectedPropertyTypeV1, ProjectedPropertyV1, ProjectedPropertyValueV1,
-    ProjectedRelationSummaryV1, ProjectedScheduleV1,
+    ProjectedRelationSummaryV1,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
@@ -170,12 +169,7 @@ pub(super) fn page_projection_file(
                     page_id,
                     requesting_project_id,
                 )?,
-                schedule: project_schedule(
-                    connection,
-                    page_id,
-                    library_id,
-                    page.metadata_revision,
-                )?,
+                schedule: crate::schedule::store::describe(connection, page_id)?,
             };
             let content = render_meta_yaml_v2(&projection)?;
             (content, Some(projection))
@@ -490,7 +484,6 @@ fn property_type(value: &str) -> Result<ProjectedPropertyTypeV1, StoreError> {
         "select" => Ok(ProjectedPropertyTypeV1::Select),
         "multi_select" => Ok(ProjectedPropertyTypeV1::MultiSelect),
         "date" => Ok(ProjectedPropertyTypeV1::Date),
-        "datetime" => Ok(ProjectedPropertyTypeV1::Datetime),
         "relation" => Ok(ProjectedPropertyTypeV1::Relation),
         _ => Err(corrupt("Property projection has an unsupported type")),
     }
@@ -553,13 +546,6 @@ fn project_property_value(
                 .ok_or_else(|| corrupt("Date Property value is not a string"))?;
             validate_date(value, "Date Property")?;
             Ok(ProjectedPropertyValueV1::Date(value.to_owned()))
-        }
-        ProjectedPropertyTypeV1::Datetime => {
-            let value = value
-                .as_str()
-                .ok_or_else(|| corrupt("Datetime Property value is not a string"))?;
-            validate_datetime(value, "Datetime Property")?;
-            Ok(ProjectedPropertyValueV1::Datetime(value.to_owned()))
         }
         ProjectedPropertyTypeV1::Relation => {
             let preview = value
@@ -647,69 +633,6 @@ fn option_identity(
     })
 }
 
-fn project_schedule(
-    connection: &Connection,
-    page_id: &str,
-    library_id: &str,
-    metadata_revision: i64,
-) -> Result<Option<ProjectedScheduleV1>, StoreError> {
-    let row = connection
-        .query_row(
-            "SELECT library_id, lifecycle, scheduled_start, scheduled_end, is_all_day, \
-               schedule_timezone, source_metadata_revision \
-             FROM scheduled_page_index WHERE page_block_id = ?1",
-            [page_id],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, Option<String>>(2)?,
-                    row.get::<_, Option<String>>(3)?,
-                    row.get::<_, i64>(4)?,
-                    row.get::<_, Option<String>>(5)?,
-                    row.get::<_, i64>(6)?,
-                ))
-            },
-        )
-        .optional()?;
-    let Some((schedule_library_id, lifecycle, start, end, all_day, timezone, source_revision)) =
-        row
-    else {
-        return Ok(None);
-    };
-    if schedule_library_id != library_id || source_revision != metadata_revision {
-        return Err(corrupt("Page schedule projection is stale or mis-scoped"));
-    }
-    if lifecycle != "active" {
-        return Ok(None);
-    }
-    let (start, end) = match (start, end) {
-        (Some(start), Some(end)) => (start, end),
-        (None, None) if all_day == 0 => return Ok(None),
-        _ => return Err(corrupt("Page schedule projection has an incomplete range")),
-    };
-    let start_value = validate_datetime(&start, "Schedule start")?;
-    let end_value = validate_datetime(&end, "Schedule end")?;
-    if end_value <= start_value {
-        return Err(corrupt("Page schedule end is not later than its start"));
-    }
-    if !matches!(all_day, 0 | 1) {
-        return Err(corrupt("Page schedule all-day projection is invalid"));
-    }
-    if let Some(timezone) = &timezone {
-        bounded_name(timezone, "Schedule timezone")?;
-        timezone
-            .parse::<chrono_tz::Tz>()
-            .map_err(|_| corrupt("Page schedule timezone is not an IANA name"))?;
-    }
-    Ok(Some(ProjectedScheduleV1 {
-        start,
-        end,
-        timezone,
-        all_day: all_day == 1,
-    }))
-}
-
 pub(super) fn render_meta_yaml_v2(value: &PageMetaProjectionV2) -> Result<String, StoreError> {
     bounded_identity(&value.id, "Page identity")?;
     if value.title_markdown.contains(['\n', '\r', '\t']) {
@@ -739,22 +662,21 @@ pub(super) fn render_meta_yaml_v2(value: &PageMetaProjectionV2) -> Result<String
     match &value.schedule {
         None => output.push_str("schedule: null\n"),
         Some(schedule) => {
-            validate_schedule(schedule)?;
-            output.push_str("schedule:\n  start: ");
-            output.push_str(&quoted(&schedule.start)?);
-            output.push_str("\n  end: ");
-            output.push_str(&quoted(&schedule.end)?);
-            output.push_str("\n  timezone: ");
-            match &schedule.timezone {
-                Some(timezone) => output.push_str(&quoted(timezone)?),
-                None => output.push_str("null"),
+            output.push_str("schedule:\n  when: ");
+            output.push_str(&quoted(&schedule.when)?);
+            for (label, value) in [
+                ("timezone", &schedule.timezone),
+                ("repeat", &schedule.repeat),
+            ] {
+                output.push_str("\n  ");
+                output.push_str(label);
+                output.push_str(": ");
+                match value {
+                    Some(value) => output.push_str(&quoted(value)?),
+                    None => output.push_str("null"),
+                }
             }
-            output.push_str("\n  all_day: ");
-            output.push_str(if schedule.all_day {
-                "true\n"
-            } else {
-                "false\n"
-            });
+            output.push('\n');
         }
     }
     Ok(output)
@@ -786,9 +708,7 @@ fn render_value(output: &mut String, value: &ProjectedPropertyValueV1) -> Result
             output.push('\n');
         }
         ProjectedPropertyValueV1::Null => output.push_str(" null\n"),
-        ProjectedPropertyValueV1::Text(value)
-        | ProjectedPropertyValueV1::Date(value)
-        | ProjectedPropertyValueV1::Datetime(value) => {
+        ProjectedPropertyValueV1::Text(value) | ProjectedPropertyValueV1::Date(value) => {
             output.push(' ');
             output.push_str(&quoted(value)?);
             output.push('\n');
@@ -904,9 +824,6 @@ fn validate_projected_value(
             ) | (
                 ProjectedPropertyTypeV1::Date,
                 ProjectedPropertyValueV1::Date(_)
-            ) | (
-                ProjectedPropertyTypeV1::Datetime,
-                ProjectedPropertyValueV1::Datetime(_)
             )
         );
     if !valid {
@@ -922,9 +839,6 @@ fn validate_projected_value(
             return Err(corrupt("Projected number is not finite"));
         }
         ProjectedPropertyValueV1::Date(value) => validate_date(value, "Projected date")?,
-        ProjectedPropertyValueV1::Datetime(value) => {
-            validate_datetime(value, "Projected datetime")?;
-        }
         ProjectedPropertyValueV1::Relation(summary) => validate_relation_summary(summary)?,
         _ => {}
     }
@@ -947,21 +861,6 @@ fn validate_relation_summary(value: &ProjectedRelationSummaryV1) -> Result<(), S
     Ok(())
 }
 
-fn validate_schedule(value: &ProjectedScheduleV1) -> Result<(), StoreError> {
-    let start = validate_datetime(&value.start, "Schedule start")?;
-    let end = validate_datetime(&value.end, "Schedule end")?;
-    if end <= start {
-        return Err(corrupt("Page schedule end is not later than its start"));
-    }
-    if let Some(timezone) = &value.timezone {
-        bounded_name(timezone, "Schedule timezone")?;
-        timezone
-            .parse::<chrono_tz::Tz>()
-            .map_err(|_| corrupt("Page schedule timezone is not an IANA name"))?;
-    }
-    Ok(())
-}
-
 fn property_type_name(value: ProjectedPropertyTypeV1) -> &'static str {
     match value {
         ProjectedPropertyTypeV1::Assignment => "assignment",
@@ -971,38 +870,14 @@ fn property_type_name(value: ProjectedPropertyTypeV1) -> &'static str {
         ProjectedPropertyTypeV1::Select => "select",
         ProjectedPropertyTypeV1::MultiSelect => "multi_select",
         ProjectedPropertyTypeV1::Date => "date",
-        ProjectedPropertyTypeV1::Datetime => "datetime",
         ProjectedPropertyTypeV1::Relation => "relation",
     }
 }
 
 fn validate_date(value: &str, label: &str) -> Result<(), StoreError> {
-    let parsed = NaiveDate::parse_from_str(value, "%Y-%m-%d")
-        .map_err(|_| corrupt(format!("{label} is not a YYYY-MM-DD date")))?;
-    if parsed.format("%Y-%m-%d").to_string() == value {
-        return Ok(());
-    }
-    Err(corrupt(format!("{label} is not canonical")))
-}
-
-fn validate_datetime(
-    value: &str,
-    label: &str,
-) -> Result<DateTime<chrono::FixedOffset>, StoreError> {
-    if !has_explicit_offset(value) {
-        return Err(corrupt(format!(
-            "{label} does not have an explicit RFC 3339 offset"
-        )));
-    }
-    DateTime::parse_from_rfc3339(value)
-        .map_err(|_| corrupt(format!("{label} is not valid RFC 3339")))
-}
-
-fn has_explicit_offset(value: &str) -> bool {
-    value.ends_with('Z')
-        || value.get(10..).is_some_and(|tail| {
-            tail.contains('+') || tail.rfind('-').is_some_and(|index| index > 0)
-        })
+    crate::database::date_value::DateValue::parse(value)
+        .map(|_| ())
+        .map_err(|_| corrupt(format!("{label} is not a date")))
 }
 
 fn required_string<'a>(value: &'a Value, key: &str, label: &str) -> Result<&'a str, StoreError> {
@@ -1066,6 +941,8 @@ fn corrupt(message: impl Into<String>) -> StoreError {
 
 #[cfg(test)]
 mod tests {
+    use nodex_core_contracts::library::ProjectedScheduleV1;
+
     use super::*;
 
     #[test]
@@ -1121,10 +998,9 @@ mod tests {
                 },
             ],
             schedule: Some(ProjectedScheduleV1 {
-                start: "2026-07-20T09:00:00+08:00".to_owned(),
-                end: "2026-07-20T10:00:00+08:00".to_owned(),
+                when: "2026-07-20T01:00:00.000Z/2026-07-20T02:00:00.000Z".to_owned(),
                 timezone: Some("Asia/Shanghai".to_owned()),
-                all_day: false,
+                repeat: None,
             }),
         };
 
@@ -1158,10 +1034,9 @@ mod tests {
                 "      unavailable_count: 1\n",
                 "      has_more: true\n",
                 "schedule:\n",
-                "  start: \"2026-07-20T09:00:00+08:00\"\n",
-                "  end: \"2026-07-20T10:00:00+08:00\"\n",
+                "  when: \"2026-07-20T01:00:00.000Z/2026-07-20T02:00:00.000Z\"\n",
                 "  timezone: \"Asia/Shanghai\"\n",
-                "  all_day: false\n",
+                "  repeat: null\n",
             )
         );
     }

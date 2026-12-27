@@ -255,6 +255,13 @@ export class RendererIpcSeedAdapter implements ScenarioSeedPort {
     return await readPrimaryDataSourcePropertyCount(this.#databasePort(), projectId);
   }
 
+  async applySchedules(intent: Parameters<ScenarioSeedPort["applySchedules"]>[0]) {
+    return unwrapCoreResult(
+      await this.#invoke("schedule:apply", { operationId: createUuidV7(), intent }),
+      "Plan Pages",
+    );
+  }
+
   async readDatabase(request: Parameters<ScenarioDatabasePort["read"]>[0]) {
     return await this.#databasePort().read(request);
   }

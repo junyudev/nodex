@@ -8,7 +8,7 @@ import {
   parseDatabaseViewId,
   parseDataSourceId,
 } from "../../shared/database-identities";
-import type { DatabaseViewLayout } from "../../shared/database-kernel";
+import { isDatabaseViewLayout, type DatabaseViewLayout } from "../../shared/database-kernel";
 import type {
   LibraryApplyOperation,
   LibraryAgentSiblingAnchor,
@@ -744,12 +744,7 @@ const toCorePageLifecycleMutation = (
         priority: operation.priority,
         estimate: operation.estimate,
         due_date: operation.dueDate,
-        scheduled_start: operation.scheduledStart,
-        scheduled_end: operation.scheduledEnd,
-        is_all_day: operation.isAllDay,
-        recurrence: operation.recurrence,
-        reminders: [...operation.reminders],
-        schedule_timezone: operation.scheduleTimezone,
+        schedule: operation.schedule,
         assignee: operation.assignee,
         run_in_target: operation.runInTarget,
         run_in_local_path: operation.runInLocalPath,
@@ -872,9 +867,7 @@ const fromCoreParent = (parent: CoreNavigationParent): LibraryNavigationParent =
 };
 
 const parseViewLayout = (value: string): DatabaseViewLayout => {
-  if (value === "board" || value === "list") {
-    return value;
-  }
+  if (isDatabaseViewLayout(value)) return value;
   throw new Error(`Core returned unsupported Database View layout ${value}`);
 };
 
