@@ -49,12 +49,14 @@ batching is right; the seam was not.
    by count and bytes) in one transaction and publishes after the commit, in commit order. A
    submitted change is either committed or reported failed; cancellation applies only before the
    pipeline admits it. Conditional writes carry their precondition with them and are checked by
-   the pipeline, not by a fiber holding a transaction.
+   the pipeline, not by a fiber holding a transaction. A commit waits for the database a fixed
+   number of times, however many changes it holds: one read of what its writes depend on, then the
+   writes with their `COMMIT`. Changes of different Threads fail apart.
 4. **A cut reply recovers inside itself.** Stopping the execution host for any reason settles each
    cut root Run as a lost process, so it resumes through the same reply's recovery schedule, and
    follow-ups queued behind it continue with it.
-5. **Write cost is a tested contract.** Tests gate the WAL pages each representative change
-   costs, and the Runtime reports bytes written per committed change, so growth fails a gate
+5. **Write cost is a tested contract.** Tests gate the WAL pages and the trips to the writer each
+   representative change costs, and the Runtime reports bytes written per committed change, so growth fails a gate
    instead of appearing as a slow computer.
 
 ## Consequences
@@ -66,6 +68,8 @@ batching is right; the seam was not.
 - Live delivery and resume semantics move from "every event, forever" to "a bounded tail, then a
   snapshot". Clients already handle the snapshot path after pruning.
 - The pipeline and the execution host are large changes. They land as vertical slices: first the
-  write pipeline behind the current `EventSink` interface with its interruption contract tested,
-  then the bounded event log with a migration that drops retained payloads, then the execution
+  write pipeline behind the current `EventSink` interface with its interruption contract tested.
+  That slice is in place for provider snapshots, as [Reliability](../RELIABILITY.md) describes;
+  conditional writes still hold their own transaction, and the Runtime does not report bytes
+  written yet. Next come the bounded event log with a migration that drops retained payloads, then the execution
   host with Desktop as a client, then same-reply recovery on stop.

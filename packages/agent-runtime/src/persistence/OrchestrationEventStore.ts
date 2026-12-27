@@ -57,6 +57,27 @@ export type UnsequencedProjectEvent = ApplicationProjectEvent extends infer Even
     : never
   : never;
 
+/** The next sequence of the log, once an append in this transaction has read it. */
+export interface LogSequences {
+  next: number | undefined;
+}
+
+/** Reads `LogSequences.next`, for a transaction that reads other things in the same trip. */
+export const nextSequenceSql = (sql: SqlClient.SqlClient) => sql`(1 + MAX(
+  COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'orchestration_events'), 0),
+  COALESCE((SELECT MAX(sequence) FROM orchestration_events), 0)
+))`;
+
+/**
+ * Provided by a write transaction, so its appends read where the log ends once and number their
+ * events from there. An insert that returns nothing can then travel with the writes after it. The
+ * transaction holds the only writer; a savepoint that rolls back restores `next` as it was.
+ */
+export const TransactionSequences = Context.Reference<LogSequences | undefined>(
+  "nodex/runtime/persistence/OrchestrationEventStore/TransactionSequences",
+  { defaultValue: () => undefined },
+);
+
 /** OrchestrationEventStore - Service tag for the shared application event log. */
 export class OrchestrationEventStore extends Context.Service<
   OrchestrationEventStore,
@@ -352,6 +373,11 @@ const makeEventStore = Effect.gen(function* () {
       metadataJson: event.metadata,
     }).pipe(
       Effect.flatMap((row) => decodeProjectEvent(row)),
+      Effect.tap((stored) =>
+        Effect.map(TransactionSequences, (sequences) => {
+          if (sequences !== undefined) sequences.next = stored.sequence + 1;
+        }),
+      ),
       Effect.mapError(
         toPersistenceSqlOrDecodeError(
           "OrchestrationEventStore.appendProjectEvent:insert",
@@ -418,56 +444,73 @@ const makeEventStore = Effect.gen(function* () {
       LIMIT ${PlanLiterals.limit(sql, input.limit)}
     `;
 
+  const takeSequence = Effect.fnUntraced(function* (sequences: LogSequences) {
+    if (sequences.next === undefined) {
+      const rows = yield* sql<{ readonly next: number }>`SELECT ${nextSequenceSql(sql)} AS next`;
+      sequences.next = rows[0]!.next;
+    }
+    return sequences.next++;
+  });
+
+  const appendAgentEvent = Effect.fnUntraced(function* (
+    commandId: CommandId | null,
+    event: OrchestrationV2DomainEvent,
+    sequences: LogSequences,
+  ) {
+    const encoded = yield* encodeV2EventJson(event);
+    const sequence = yield* takeSequence(sequences);
+    yield* sql`
+      INSERT INTO orchestration_events (
+        sequence,
+        event_id,
+        aggregate_kind,
+        stream_id,
+        stream_version,
+        event_type,
+        occurred_at,
+        command_id,
+        actor_kind,
+        payload_json,
+        metadata_json,
+        application_event_version
+      )
+      VALUES (
+        ${sequence},
+        ${event.id},
+        'thread',
+        ${event.threadId},
+        COALESCE(
+          (
+            SELECT MAX(stream_version) + 1
+            FROM orchestration_events
+            WHERE aggregate_kind = 'thread' AND stream_id = ${event.threadId}
+          ),
+          0
+        ),
+        ${event.type},
+        ${encoded.occurredAt},
+        ${commandId},
+        ${event.rawEventId === undefined ? "server" : "provider"},
+        ${yield* encodeJson(encoded.payload)},
+        ${yield* encodeJson(metadataForV2Event(event))},
+        2
+      )
+    `;
+    return yield* decodeV2StoredEvent({ sequence, commandId, event });
+  });
+
   const appendAgentEvents: OrchestrationEventStore["Service"]["appendAgentEvents"] = (input) =>
-    Effect.forEach(
-      input.events,
-      (event) =>
-        Effect.gen(function* () {
-          const encoded = yield* encodeV2EventJson(event);
-          const rows = yield* sql<{ readonly sequence: number }>`
-            INSERT INTO orchestration_events (
-              event_id,
-              aggregate_kind,
-              stream_id,
-              stream_version,
-              event_type,
-              occurred_at,
-              command_id,
-              actor_kind,
-              payload_json,
-              metadata_json,
-              application_event_version
-            )
-            VALUES (
-              ${event.id},
-              'thread',
-              ${event.threadId},
-              COALESCE(
-                (
-                  SELECT MAX(stream_version) + 1
-                  FROM orchestration_events
-                  WHERE aggregate_kind = 'thread' AND stream_id = ${event.threadId}
-                ),
-                0
-              ),
-              ${event.type},
-              ${encoded.occurredAt},
-              ${input.commandId ?? null},
-              ${event.rawEventId === undefined ? "server" : "provider"},
-              ${yield* encodeJson(encoded.payload)},
-              ${yield* encodeJson(metadataForV2Event(event))},
-              2
-            )
-            RETURNING sequence
-          `;
-          return yield* decodeV2StoredEvent({
-            sequence: rows[0]?.sequence,
-            commandId: input.commandId ?? null,
-            event,
-          });
-        }),
-      { concurrency: 1 },
-    ).pipe(
+    Effect.gen(function* () {
+      if (input.events.length === 0) return [];
+      const append = (sequences: LogSequences) =>
+        Effect.forEach(input.events, (event) =>
+          appendAgentEvent(input.commandId ?? null, event, sequences),
+        );
+      const sequences = yield* TransactionSequences;
+      return yield* sequences === undefined
+        ? sql.withTransaction(append({ next: undefined }))
+        : append(sequences);
+    }).pipe(
       Effect.mapError(
         toPersistenceSqlOrDecodeError(
           "OrchestrationEventStore.appendAgentEvents:insert",

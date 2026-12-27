@@ -154,11 +154,14 @@ export const layerFromPath = Effect.fn("makeSqlitePersistenceLive")(function* (d
 }, Layer.unwrap);
 
 /**
- * A file store on one connection and without its background search indexer, so a test can
- * measure exactly what one writer puts in the WAL.
+ * A file store without its background search indexer, so a test can measure exactly what its writes
+ * cost: on one connection, what they put in the WAL; on worker connections, as the Runtime opens
+ * its store, the trips they make to the writer's thread.
  */
-export const layerFromPathWithoutSearch = (dbPath: string) =>
-  Layer.provideMerge(layerSetup, NodeSqliteClient.layer({ filename: dbPath }));
+export const layerFromPathWithoutSearch = (
+  dbPath: string,
+  options?: { readonly workerConnections: boolean },
+) => Layer.provideMerge(layerSetup, NodeSqliteClient.layer({ filename: dbPath, ...options }));
 
 export const layerMemory = Layer.provideMerge(
   layerSetup,

@@ -25,6 +25,7 @@ import * as Fiber from "effect/Fiber";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
@@ -304,12 +305,16 @@ it.effect("reorders pending messages, protects automatic notices and rejects sta
       threadId,
       runId: parent.runs[0]!.id,
     });
-    yield* owner.dispatch({
-      type: "queue.resume",
-      commandId: CommandId.make("start-queued"),
-      threadId,
-      runId: remaining,
-    });
+    // The queue moves on by itself, and a message that started is no longer the user's to edit.
+    yield* (yield* EventSink.EventSinkV2).stream({ threadId, eventType: "run.updated" }).pipe(
+      Stream.filter(
+        ({ event }) =>
+          event.type === "run.updated" &&
+          event.payload.id === remaining &&
+          event.payload.status !== "queued",
+      ),
+      Stream.runHead,
+    );
     assert.isTrue(
       yield* f
         .call({ action: "edit", queuedId: remaining, text: "started" })

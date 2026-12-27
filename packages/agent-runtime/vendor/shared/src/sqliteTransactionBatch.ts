@@ -15,6 +15,10 @@ import type { SqlError } from "effect/sql/SqlError";
  * savepoint it was issued in and nothing else: `settle` runs before a savepoint is released, and
  * until the level that lost a write rolls back, every later statement fails with that error, so a
  * caller that handles one failure can never commit around another.
+ *
+ * A savepoint opened with `detach` gives up that last guarantee to save its trip. It ends without
+ * waiting, and if one of its writes fails after that, this module rolls it back alone and sends what
+ * followed again. Its caller learns after the commit that it was lost.
  */
 export interface ConnectionStatement {
   readonly sql: string;
@@ -72,11 +76,21 @@ const lengthOf = (params: ReadonlyArray<unknown>) =>
     0,
   );
 
+/** A savepoint that rolls back alone even after its caller moved on. */
+export interface DetachedSavepoint {
+  /** Why its writes were lost, known once the transaction has ended. */
+  lost: SqlError | undefined;
+  /** Its `SAVEPOINT` statement's name, once issued. */
+  name: string | undefined;
+  ended: boolean;
+}
+
 interface Waiting {
   readonly statement: ConnectionStatement;
   readonly kind: StatementKind;
   /** How many savepoints it is inside; a savepoint counts itself. */
   depth: number;
+  readonly part: DetachedSavepoint | undefined;
 }
 
 export const makeTransactionBatch = (
@@ -99,6 +113,9 @@ export const makeTransactionBatch = (
   let waitingLength = 0;
   /** A write that failed after its caller moved on, until the level that issued it rolls back. */
   let lost: { readonly error: SqlError; readonly depth: number } | undefined;
+  /** The detached savepoint the caller is in or about to open, and the depth it was opened at. */
+  let part: DetachedSavepoint | undefined;
+  let partDepth = 0;
 
   const take = () => {
     const taken = waiting;
@@ -107,7 +124,10 @@ export const makeTransactionBatch = (
     return taken;
   };
 
-  const run = (statements: ReadonlyArray<Waiting>, awaited: boolean) =>
+  const run = (
+    statements: ReadonlyArray<Waiting>,
+    awaited: boolean,
+  ): Effect.Effect<ReadonlyArray<any>, SqlError> =>
     Effect.flatMap(
       send(
         statements.map(({ statement }) => statement),
@@ -116,6 +136,25 @@ export const makeTransactionBatch = (
       ({ rows, open: stillOpen, failure }): Effect.Effect<ReadonlyArray<any>, SqlError> => {
         open = stillOpen;
         if (failure === undefined) return Effect.succeed(rows);
+        const failed = statements[failure.index];
+        if (open && failed?.part?.ended && failed.part.name !== undefined) {
+          const { part: detached } = failed;
+          detached.lost = failure.error;
+          const undo = (sql: string, kind: StatementKind): Waiting => ({
+            statement: { ...failed.statement, sql, params: [], cached: false },
+            kind,
+            depth: failed.depth,
+            part: undefined,
+          });
+          return run(
+            [
+              undo(`ROLLBACK TO SAVEPOINT ${detached.name}`, "rollbackTo"),
+              undo(`RELEASE SAVEPOINT ${detached.name}`, "release"),
+              ...statements.slice(failure.index).filter((entry) => entry.part !== detached),
+            ],
+            awaited,
+          );
+        }
         if (active && !open) lost = { error: failure.error, depth: 0 };
         else if (!awaited || failure.index < statements.length - 1)
           lost = {
@@ -134,18 +173,21 @@ export const makeTransactionBatch = (
       active = true;
       depth = 0;
       lost = undefined;
-      waiting = [{ statement, kind, depth }];
+      part = undefined;
+      waiting = [{ statement, kind, depth, part }];
       return nothing;
     }
-    if (!active) return run([{ statement, kind, depth: 0 }], true);
+    if (!active) return run([{ statement, kind, depth: 0, part: undefined }], true);
     switch (kind) {
       case "rollback": {
         take();
         active = false;
         lost = undefined;
-        return open ? run([{ statement, kind, depth: 0 }], true) : nothing;
+        part = undefined;
+        return open ? run([{ statement, kind, depth: 0, part }], true) : nothing;
       }
       case "rollbackTo": {
+        if (depth === partDepth) part = undefined;
         const savepoint = waiting.findLastIndex(
           (entry) => entry.kind === "savepoint" && entry.depth === depth,
         );
@@ -158,7 +200,7 @@ export const makeTransactionBatch = (
         // bring back the outer write that failed.
         if (lost !== undefined && lost.depth < depth) return nothing;
         lost = undefined;
-        return run([{ statement, kind, depth }], true);
+        return run([{ statement, kind, depth, part: undefined }], true);
       }
       case "release": {
         const last = waiting.at(-1);
@@ -170,7 +212,11 @@ export const makeTransactionBatch = (
           // rolling that level back would stop here.
           for (const entry of waiting)
             if (entry.kind !== "savepoint") entry.depth = Math.min(entry.depth, depth);
-          waiting.push({ statement, kind, depth });
+          waiting.push({ statement, kind, depth, part });
+        }
+        if (part !== undefined && depth < partDepth) {
+          part.ended = true;
+          part = undefined;
         }
         return nothing;
       }
@@ -179,11 +225,15 @@ export const makeTransactionBatch = (
     switch (kind) {
       case "savepoint": {
         depth++;
-        waiting.push({ statement, kind, depth });
+        if (part !== undefined && part.name === undefined) {
+          part.name = /^\s*SAVEPOINT\s+(\S+)/i.exec(statement.sql)?.[1];
+          partDepth = depth;
+        }
+        waiting.push({ statement, kind, depth, part });
         return nothing;
       }
       case "write": {
-        waiting.push({ statement, kind, depth });
+        waiting.push({ statement, kind, depth, part });
         waitingLength += lengthOf(statement.params);
         return waiting.length >= MAX_WAITING_STATEMENTS || waitingLength >= MAX_WAITING_LENGTH
           ? Effect.andThen(run(take(), false), nothing)
@@ -195,20 +245,30 @@ export const makeTransactionBatch = (
           active = false;
           return nothing;
         }
-        return Effect.tap(run([...statements, { statement, kind, depth: 0 }], true), () =>
+        return Effect.tap(run([...statements, { statement, kind, depth: 0, part }], true), () =>
           Effect.sync(() => {
             active = false;
           }),
         );
       }
       case "read":
-        return run([...take(), { statement, kind, depth }], true);
+        return run([...take(), { statement, kind, depth, part }], true);
     }
   };
 
   return {
     execute: (statement: ConnectionStatement) =>
       Effect.uninterruptible(Effect.suspend(() => execute(statement))),
+    /** Makes the next savepoint a detached one. */
+    detach: (): DetachedSavepoint => {
+      part = { lost: undefined, name: undefined, ended: false };
+      return part;
+    },
+    /** Fails if a write is already known to have failed, without a trip to find out. */
+    check: Effect.suspend(
+      (): Effect.Effect<void, SqlError> =>
+        lost === undefined ? Effect.void : Effect.fail(lost.error),
+    ),
     /** Runs the writes kept back so far, so that they fail here if they fail at all. */
     settle: Effect.uninterruptible(
       Effect.suspend((): Effect.Effect<void, SqlError> => {
