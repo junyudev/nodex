@@ -25,6 +25,7 @@ import * as Stream from "effect/Stream";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import type * as ProviderAdapter from "@nodex/provider-core/server/ProviderAdapter";
+import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderTurnControlService from "./ProviderTurnControlService.ts";
 
@@ -323,7 +324,13 @@ it.effect(
         }),
       );
       const layerControl = ProviderTurnControlService.layer.pipe(
-        Layer.provide(Layer.merge(layerProjection, layerSessionManager)),
+        Layer.provide(
+          Layer.mergeAll(
+            layerProjection,
+            layerSessionManager,
+            Layer.mock(ProviderEventIngestor.ProviderEventIngestorV2)({}),
+          ),
+        ),
       );
 
       const [ordinaryInterrupt, unrelatedRestart] = yield* Effect.gen(function* () {
@@ -452,6 +459,7 @@ it.effect.each(["live", "ended", "gone", "rebound", "unsupported", "no-native-th
         Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
           get: () => Effect.succeed(state === "gone" ? Option.none() : Option.some(runtime)),
         }),
+        Layer.mock(ProviderEventIngestor.ProviderEventIngestorV2)({}),
       );
       const result = yield* Effect.gen(function* () {
         const controls = yield* ProviderTurnControlService.ProviderTurnControlServiceV2;
@@ -467,5 +475,119 @@ it.effect.each(["live", "ended", "gone", "rebound", "unsupported", "no-native-th
       }).pipe(Effect.provide(ProviderTurnControlService.layer.pipe(Layer.provide(dependencies))));
       assert.equal(result._tag, state === "unsupported" ? "Failure" : "Success");
       assert.deepEqual(stopped, state === "live" ? ["shell"] : []);
+    }),
+);
+
+it.effect.each(["stopping", "ended", "gone"] as const)(
+  "tells what stopping a native subagent found and records an end that was missed: %s",
+  (state) =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:subagent-stop");
+      const providerSessionId = ProviderSessionId.make("session:subagent-stop");
+      const providerTurnId = ProviderTurnId.make("turn:subagent-stop");
+      const providerThread: OrchestrationV2ProviderThread = {
+        id: ProviderThreadId.make("provider-thread:subagent-stop"),
+        driver,
+        providerInstanceId,
+        appThreadId: threadId,
+        ownerNodeId: null,
+        providerSessionId,
+        nativeThreadRef: { driver, nativeId: "native-subagent-stop", strength: "strong" },
+        nativeConversationHeadRef: null,
+        status: "idle",
+        firstRunOrdinal: null,
+        lastRunOrdinal: null,
+        handoffIds: [],
+        forkedFrom: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const projection = makeProjection({
+        now,
+        threadId,
+        providerThread,
+        providerTurnId,
+        attemptId: RunAttemptId.make("attempt:subagent-stop"),
+      });
+      const missed = (nodeId: string): ProviderAdapter.ProviderAdapterV2Event => ({
+        type: "node.updated",
+        driver,
+        node: {
+          id: NodeId.make(nodeId),
+          threadId,
+          runId: null,
+          parentNodeId: null,
+          rootNodeId: NodeId.make(nodeId),
+          kind: "subagent",
+          status: "completed",
+          countsForRun: false,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          runtimeRequestId: null,
+          checkpointScopeId: null,
+          startedAt: now,
+          completedAt: now,
+        },
+      });
+      const recorded: string[] = [];
+      const dependencies = Layer.mergeAll(
+        Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          getProviderControlContext: () =>
+            Effect.succeed({
+              providerThread,
+              // The reply that started the subagent has long ended.
+              providerTurn: { ...projection.providerTurns[0]!, status: "completed" },
+              attempt: undefined,
+              message: undefined,
+              run: undefined,
+            }),
+        }),
+        Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+          get: () =>
+            Effect.succeed(
+              state === "gone"
+                ? Option.none()
+                : Option.some({
+                    instanceId: providerInstanceId,
+                    driver,
+                    providerSessionId,
+                    stopSubagent: () =>
+                      Effect.succeed(
+                        state === "stopping"
+                          ? { type: "stopping" }
+                          : {
+                              type: "ended",
+                              output: [
+                                Effect.succeed({ events: [missed("coordinator")] }),
+                                Effect.succeed({ events: [missed("member")] }),
+                              ],
+                            },
+                      ),
+                  } as Partial<ProviderAdapter.ProviderAdapterV2SessionRuntime> as ProviderAdapter.ProviderAdapterV2SessionRuntime),
+            ),
+        }),
+        Layer.mock(ProviderEventIngestor.ProviderEventIngestorV2)({
+          ingestNormalized: ({ event, recovered }) =>
+            Effect.sync(() => {
+              assert.isTrue(recovered);
+              if (event.type === "node.updated") recorded.push(event.node.id);
+              return [];
+            }),
+        }),
+      );
+      const found = yield* Effect.gen(function* () {
+        const controls = yield* ProviderTurnControlService.ProviderTurnControlServiceV2;
+        return yield* controls.stopSubagent({
+          threadId,
+          providerSessionId,
+          providerThreadId: providerThread.id,
+          providerTurnId,
+          nativeTaskId: "workflow",
+        });
+      }).pipe(Effect.provide(ProviderTurnControlService.layer.pipe(Layer.provide(dependencies))));
+      assert.equal(found, state === "stopping" ? "stopping" : "ended");
+      assert.deepEqual(recorded, state === "ended" ? ["coordinator", "member"] : []);
     }),
 );

@@ -37,6 +37,102 @@ const driver = ProviderDriverKind.make("codex");
 const instanceId = ProviderInstanceId.make("codex");
 const modelSelection = { instanceId, model: "test-model" };
 
+/** One shared native session whose events the test supplies. */
+const makeAdapter = (options: {
+  readonly driver: ProviderDriverKind;
+  readonly instanceId: ProviderInstanceId;
+  readonly cwd: string;
+  readonly events: Queue.Queue<ProviderAdapter.ProviderAdapterV2Event>;
+  readonly started: ProviderAdapter.ProviderAdapterV2TurnInput[];
+  readonly interrupts?: ProviderAdapter.ProviderAdapterV2InterruptInput[];
+  readonly onOpen?: (input: ProviderAdapter.ProviderAdapterV2OpenSessionInput) => void;
+  readonly stopSubagent?: ProviderAdapter.ProviderAdapterV2SessionRuntime["stopSubagent"];
+}): ProviderAdapter.ProviderAdapterV2["Service"] => {
+  const { driver, instanceId, cwd, events } = options;
+  return {
+    instanceId,
+    driver,
+    getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+    planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
+    openSession: (input) =>
+      Effect.gen(function* () {
+        options.onOpen?.(input);
+        const now = yield* DateTime.now;
+        return {
+          instanceId,
+          driver,
+          providerSessionId: input.providerSessionId,
+          providerSession: {
+            id: input.providerSessionId,
+            driver,
+            providerInstanceId: instanceId,
+            status: "ready",
+            cwd,
+            model: modelSelection.model,
+            capabilities: CodexProviderCapabilitiesV2,
+            createdAt: now,
+            updatedAt: now,
+            lastError: null,
+          },
+          events: Stream.fromQueue(events),
+          ensureThread: ({ threadId }) =>
+            Effect.succeed({
+              id: ProviderThreadId.make(`provider-thread:codex:${threadId}`),
+              driver,
+              providerInstanceId: instanceId,
+              providerSessionId: input.providerSessionId,
+              appThreadId: threadId,
+              ownerNodeId: null,
+              nativeThreadRef: { driver, nativeId: "native-thread", strength: "strong" },
+              nativeConversationHeadRef: null,
+              status: "idle",
+              firstRunOrdinal: null,
+              lastRunOrdinal: null,
+              handoffIds: [],
+              forkedFrom: null,
+              createdAt: now,
+              updatedAt: now,
+            }),
+          resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
+          startTurn: (turn) =>
+            Effect.gen(function* () {
+              options.started.push(turn);
+              yield* Queue.offer(events, {
+                type: "provider_turn.updated",
+                driver,
+                providerTurn: {
+                  id: ProviderTurnId.make(`provider-turn:${turn.attemptId}`),
+                  providerThreadId: turn.providerThread.id,
+                  nodeId: turn.rootNodeId,
+                  runAttemptId: turn.attemptId,
+                  nativeTurnRef: {
+                    driver,
+                    nativeId: `native:${turn.attemptId}`,
+                    strength: "strong",
+                  },
+                  ordinal: turn.providerTurnOrdinal,
+                  status: "running",
+                  startedAt: now,
+                  completedAt: null,
+                },
+              });
+            }),
+          steerTurn: () => Effect.die("unused"),
+          stopTask: () => Effect.void,
+          interruptTurn: (interrupt) =>
+            Effect.sync(() => {
+              options.interrupts?.push(interrupt);
+            }),
+          ...(options.stopSubagent === undefined ? {} : { stopSubagent: options.stopSubagent }),
+          respondToRuntimeRequest: () => Effect.die("unused"),
+          readThreadSnapshot: () => Effect.die("unused"),
+          rollbackThread: () => Effect.die("unused"),
+          forkThread: () => Effect.die("unused"),
+        };
+      }),
+  };
+};
+
 // Codex turns leave commands running, then the thread moves to another
 // provider thread (a provider switch). Stop must end all of the Codex work,
 // including when it selects an older resumed run on the other provider thread.
@@ -71,88 +167,17 @@ const stopEarlierBackgroundWork = ({
         thread: ProviderAdapter.ProviderAdapterV2TurnInput["providerThread"],
       ) => Effect.Effect<unknown> = (providerThread) =>
         Queue.offer(events, { type: "provider_thread.updated", driver, providerThread });
-      const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
-        instanceId,
+      const adapter = makeAdapter({
         driver,
-        getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
-        planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
-        openSession: (input) =>
-          Effect.gen(function* () {
-            if (input.reportBackgroundTasks !== undefined)
-              reportRoster = input.reportBackgroundTasks;
-            const now = yield* DateTime.now;
-            return {
-              instanceId,
-              driver,
-              providerSessionId: input.providerSessionId,
-              providerSession: {
-                id: input.providerSessionId,
-                driver,
-                providerInstanceId: instanceId,
-                status: "ready",
-                cwd,
-                model: modelSelection.model,
-                capabilities: CodexProviderCapabilitiesV2,
-                createdAt: now,
-                updatedAt: now,
-                lastError: null,
-              },
-              events: Stream.fromQueue(events),
-              ensureThread: ({ threadId }) =>
-                Effect.succeed({
-                  id: ProviderThreadId.make(`provider-thread:codex:${threadId}`),
-                  driver,
-                  providerInstanceId: instanceId,
-                  providerSessionId: input.providerSessionId,
-                  appThreadId: threadId,
-                  ownerNodeId: null,
-                  nativeThreadRef: { driver, nativeId: "native-thread", strength: "strong" },
-                  nativeConversationHeadRef: null,
-                  status: "idle",
-                  firstRunOrdinal: null,
-                  lastRunOrdinal: null,
-                  handoffIds: [],
-                  forkedFrom: null,
-                  createdAt: now,
-                  updatedAt: now,
-                }),
-              resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
-              startTurn: (turn) =>
-                Effect.gen(function* () {
-                  started.push(turn);
-                  yield* Queue.offer(events, {
-                    type: "provider_turn.updated",
-                    driver,
-                    providerTurn: {
-                      id: ProviderTurnId.make(`provider-turn:${turn.attemptId}`),
-                      providerThreadId: turn.providerThread.id,
-                      nodeId: turn.rootNodeId,
-                      runAttemptId: turn.attemptId,
-                      nativeTurnRef: {
-                        driver,
-                        nativeId: `native:${turn.attemptId}`,
-                        strength: "strong",
-                      },
-                      ordinal: turn.providerTurnOrdinal,
-                      status: "running",
-                      startedAt: now,
-                      completedAt: null,
-                    },
-                  });
-                }),
-              steerTurn: () => Effect.die("unused"),
-              stopTask: () => Effect.void,
-              interruptTurn: (interrupt) =>
-                Effect.sync(() => {
-                  interrupts.push(interrupt);
-                }),
-              respondToRuntimeRequest: () => Effect.die("unused"),
-              readThreadSnapshot: () => Effect.die("unused"),
-              rollbackThread: () => Effect.die("unused"),
-              forkThread: () => Effect.die("unused"),
-            };
-          }),
-      };
+        instanceId,
+        cwd,
+        events,
+        started,
+        interrupts,
+        onOpen: (input) => {
+          if (input.reportBackgroundTasks !== undefined) reportRoster = input.reportBackgroundTasks;
+        },
+      });
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
@@ -1144,4 +1169,132 @@ it.effect.each([
 it.effect.each(["root", "delegated", "individual", "wrong-run"] as const)(
   "reconciles provider background work through %s Stop",
   (rosterRegression) => stopEarlierBackgroundWork({ rosterRegression }),
+);
+
+it.effect.each(["known", "unknown"] as const)(
+  "Stop ends a workflow whose own end was never recorded, its outcome %s",
+  (outcome) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const claude = ProviderDriverKind.make("claudeAgent");
+        const claudeInstance = ProviderInstanceId.make("claudeAgent");
+        const database = yield* Layer.build(SqlitePersistence.layerMemory);
+        const cwd = yield* checkpointWorkspace("ended-workflow-stop");
+        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        const started: ProviderAdapter.ProviderAdapterV2TurnInput[] = [];
+        const subagentId = NodeId.make("subagent:workflow");
+        const workflow = (
+          run: Pick<
+            ProviderAdapter.ProviderAdapterV2TurnInput,
+            "threadId" | "runId" | "rootNodeId"
+          >,
+          status: "running" | "completed",
+        ): ProviderAdapter.ProviderAdapterV2Event => ({
+          type: "subagent.updated",
+          driver: claude,
+          subagent: {
+            id: subagentId,
+            threadId: run.threadId,
+            runId: run.runId,
+            parentNodeId: run.rootNodeId,
+            origin: "provider_native",
+            createdBy: "agent",
+            driver: claude,
+            providerInstanceId: claudeInstance,
+            providerThreadId: null,
+            childThreadId: null,
+            nativeTaskRef: { driver: claude, nativeId: "workflow", strength: "strong" },
+            prompt: "Review the site",
+            title: null,
+            model: null,
+            status,
+            result: status === "completed" ? "Found 48 problems." : null,
+            startedAt: DateTime.makeUnsafe(0),
+            completedAt: status === "completed" ? DateTime.makeUnsafe(1) : null,
+            updatedAt: DateTime.makeUnsafe(1),
+            workflow: { phases: [], agents: [{ index: 1, label: "Reviewer", state: status }] },
+          },
+        });
+        const adapter = makeAdapter({
+          driver: claude,
+          instanceId: claudeInstance,
+          cwd,
+          events,
+          started,
+          stopSubagent: () =>
+            Effect.succeed({
+              type: "ended",
+              output:
+                outcome === "known"
+                  ? [Effect.sync(() => ({ events: [workflow(started[0]!, "completed")] }))]
+                  : [],
+            }),
+        });
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const sink = yield* EventSink.EventSinkV2;
+          const threadId = ThreadId.make("thread:ended-workflow-stop");
+          const modelSelection = { instanceId: claudeInstance, model: "test-model" };
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("create"),
+            threadId,
+            projectId: ProjectId.make("project:ended-workflow-stop"),
+            title: "Ended workflow",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: cwd,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          const shown = yield* sink.stream({ afterSequence: yield* sink.latestSequence() }).pipe(
+            Stream.filter(({ event }) => event.type === "subagent.updated"),
+            Stream.take(1),
+            Stream.runDrain,
+            Effect.forkScoped,
+          );
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("start-workflow"),
+            threadId,
+            messageId: MessageId.make("message:start-workflow"),
+            text: "Review the site with a workflow",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* worker.drain();
+          yield* Queue.offer(events, workflow(started[0]!, "running"));
+          yield* Fiber.join(shown);
+
+          yield* orchestrator.dispatch({
+            type: "subagent.stop",
+            commandId: CommandId.make("stop-workflow"),
+            threadId,
+            runId: started[0]!.runId,
+            subagentId,
+          });
+          yield* worker.drain();
+          const [stopped] = (yield* orchestrator.getThreadProjection(threadId)).subagents;
+          assert.deepEqual(
+            [stopped?.status, stopped?.result, stopped?.workflow?.agents[0]?.state],
+            outcome === "known"
+              ? ["completed", "Found 48 problems.", "completed"]
+              : ["interrupted", null, "stopped"],
+          );
+        }).pipe(
+          Effect.provide(
+            ProviderReplayHarness.layerWithRegistry(
+              { name: "ended-workflow-stop" },
+              ProviderAdapterRegistry.layerSingle(adapter),
+              { databaseLayer: Layer.succeedContext(database), runEffectWorker: false },
+            ),
+          ),
+        );
+      }),
+    ),
 );

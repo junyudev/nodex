@@ -1827,15 +1827,16 @@ layer("ProviderEventIngestorV2", (it) => {
           rootThreadId: rootEvent.threadId,
         },
       };
-      const ingest = (appThread: OrchestrationV2AppThread) =>
+      const ingest = (appThread: OrchestrationV2AppThread, recovered?: true) =>
         ingestor.ingestNormalized({
           providerSessionId,
           providerInstanceId: modelSelection.instanceId,
           threadId: rootEvent.threadId,
+          ...(recovered === undefined ? {} : { recovered }),
           event: { type: "app_thread.created", driver: CODEX_DRIVER, appThread },
         });
       yield* eventSink.write({ events: [rootEvent] });
-      const created = yield* Effect.all([ingest(offered), ingest(offered)], {
+      const created = yield* Effect.all([ingest(offered, true), ingest(offered)], {
         concurrency: "unbounded",
       });
       assert.deepEqual(
@@ -1880,6 +1881,8 @@ layer("ProviderEventIngestorV2", (it) => {
         }),
         [],
       );
+      // Telling a missed chat again must not undo the name it has by now.
+      assert.deepEqual(yield* ingest(offered, true), []);
     }),
   );
 

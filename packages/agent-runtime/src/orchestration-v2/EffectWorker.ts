@@ -220,51 +220,72 @@ export const layerExecutor: Layer.Layer<
                     }),
                 ),
               );
-          case "provider-turn.interrupt":
-            return providerTurnControl
-              .interrupt({
-                threadId: effect.threadId,
-                providerSessionId: effect.request.providerSessionId,
-                providerThreadId: effect.request.providerThreadId,
-                providerTurnId: effect.request.providerTurnId,
-                ...(effect.request.subagent === undefined
-                  ? {}
-                  : { subagent: effect.request.subagent }),
-              })
-              .pipe(
-                Effect.catch((cause) =>
-                  isNonRetryableProviderTurnControlFailure(
-                    effect.request.type,
-                    Cause.pretty(Cause.fail(cause)),
-                  )
-                    ? Effect.void
-                    : Effect.fail(cause),
-                ),
-                // The provider has stopped what it still ran and reported it.
-                // Whatever the thread still shows on that provider thread is
-                // work no process will report on, so the Stop ends it too.
-                // One Stop can interrupt several provider threads, so the
-                // settle is keyed by effect, not by the Stop command.
-                Effect.andThen(
-                  effect.request.subagent !== undefined
-                    ? Effect.void
-                    : threads.dispatch({
-                        type: "thread.background-work.settle",
-                        commandId: CommandId.make(`${effect.id}:background-work-settled`),
-                        threadId: effect.threadId,
-                        providerThreadId: effect.request.providerThreadId,
-                        providerTurnId: effect.request.providerTurnId,
+          case "provider-turn.interrupt": {
+            const target = {
+              threadId: effect.threadId,
+              providerSessionId: effect.request.providerSessionId,
+              providerThreadId: effect.request.providerThreadId,
+              providerTurnId: effect.request.providerTurnId,
+            };
+            const { subagent } = effect.request;
+            if (subagent !== undefined)
+              return providerTurnControl
+                .stopSubagent({ ...target, nativeTaskId: subagent.nativeTaskId })
+                .pipe(
+                  // A subagent told to stop reports its own end. Of one that had ended, everything
+                  // known is recorded, so whatever still shows as running never will be.
+                  Effect.flatMap((stop) =>
+                    stop === "stopping"
+                      ? Effect.void
+                      : threads.dispatch({
+                          type: "subagent.settle",
+                          commandId: CommandId.make(`${effect.id}:subagent-settled`),
+                          threadId: effect.threadId,
+                          subagentId: subagent.id,
+                        }),
+                  ),
+                  Effect.mapError(
+                    (cause) =>
+                      new OrchestrationEffectExecutionError({
+                        effectId: effect.id,
+                        effectType: effect.request.type,
+                        cause,
                       }),
-                ),
-                Effect.mapError(
-                  (cause) =>
-                    new OrchestrationEffectExecutionError({
-                      effectId: effect.id,
-                      effectType: effect.request.type,
-                      cause,
-                    }),
-                ),
-              );
+                  ),
+                );
+            return providerTurnControl.interrupt(target).pipe(
+              Effect.catch((cause) =>
+                isNonRetryableProviderTurnControlFailure(
+                  effect.request.type,
+                  Cause.pretty(Cause.fail(cause)),
+                )
+                  ? Effect.void
+                  : Effect.fail(cause),
+              ),
+              // The provider has stopped what it still ran and reported it.
+              // Whatever the thread still shows on that provider thread is
+              // work no process will report on, so the Stop ends it too.
+              // One Stop can interrupt several provider threads, so the
+              // settle is keyed by effect, not by the Stop command.
+              Effect.andThen(
+                threads.dispatch({
+                  type: "thread.background-work.settle",
+                  commandId: CommandId.make(`${effect.id}:background-work-settled`),
+                  threadId: effect.threadId,
+                  providerThreadId: effect.request.providerThreadId,
+                  providerTurnId: effect.request.providerTurnId,
+                }),
+              ),
+              Effect.mapError(
+                (cause) =>
+                  new OrchestrationEffectExecutionError({
+                    effectId: effect.id,
+                    effectType: effect.request.type,
+                    cause,
+                  }),
+              ),
+            );
+          }
           case "provider-task.stop": {
             const { taskId, providerSessionId } = effect.request;
             return providerTurnControl

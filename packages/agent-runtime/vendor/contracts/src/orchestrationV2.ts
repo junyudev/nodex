@@ -4179,6 +4179,16 @@ const OrchestrationV2InternalCommand = Schema.Union([
     providerThreadId: ProviderThreadId,
     providerTurnId: ProviderTurnId,
   }),
+  /**
+   * Ends whatever a thread still shows running of a provider-native subagent, once a Stop found
+   * that nothing runs it any more. An end that is already recorded stands.
+   */
+  Schema.Struct({
+    type: Schema.Literal("subagent.settle"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    subagentId: NodeId,
+  }),
   /** Settles one provider task only after the effect worker stops it or proves its process gone. */
   Schema.Struct({
     type: Schema.Literal("background-task.settle"),

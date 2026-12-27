@@ -169,7 +169,13 @@ const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pip
 );
 
 const layerProviderTurnControlServiceProvided = ProviderTurnControlService.layer.pipe(
-  Layer.provide(Layer.merge(ProjectionStore.layer, layerProviderSessionManagerProvided)),
+  Layer.provide(
+    Layer.mergeAll(
+      ProjectionStore.layer,
+      layerProviderEventIngestorProvided,
+      layerProviderSessionManagerProvided,
+    ),
+  ),
 );
 
 /** One owner of pending Runtime approvals: whoever asks and whoever delivers must share it. */

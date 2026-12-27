@@ -16193,21 +16193,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         while (!member.subagent.nativeTaskRef?.nativeId?.endsWith(":agent:2")) {
           member = yield* Queue.take(harness.subagentReceipts);
         }
-        const stopTask = harness.runtime.stopTask!;
-        for (const taskId of ["missing-task", `${WORKFLOW_TASK_ID}:agent:1`]) {
-          const exit = yield* stopTask({ providerThread: harness.providerThread, taskId }).pipe(
-            Effect.exit,
-          );
-          assert.isTrue(Exit.isFailure(exit));
-        }
-        assert.isTrue(
-          Exit.isFailure(
-            yield* harness.runtime.stopSubagent!({
-              providerThread: harness.providerThread,
-              nativeTaskId: "missing-native-agent",
-            }).pipe(Effect.exit),
-          ),
-        );
+        const stopSubagent = harness.runtime.stopSubagent!;
         const wrongThread = {
           ...harness.providerThread,
           nativeThreadRef: {
@@ -16216,16 +16202,21 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             strength: "strong" as const,
           },
         };
-        assert.isTrue(
-          Exit.isFailure(
-            yield* stopTask({
-              providerThread: wrongThread,
-              taskId: WORKFLOW_TASK_ID,
-            }).pipe(Effect.exit),
-          ),
-        );
+        // Nothing here runs these, so no stop is sent and no end will be reported.
+        for (const input of [
+          { providerThread: harness.providerThread, nativeTaskId: "missing-task" },
+          { providerThread: harness.providerThread, nativeTaskId: `${WORKFLOW_TASK_ID}:agent:1` },
+          { providerThread: wrongThread, nativeTaskId: WORKFLOW_TASK_ID },
+        ])
+          assert.deepEqual(yield* stopSubagent(input), { type: "ended", output: [] });
         assert.deepEqual(stoppedTasks, []);
-        yield* stopTask({ providerThread: harness.providerThread, taskId: WORKFLOW_TASK_ID });
+        assert.deepEqual(
+          yield* stopSubagent({
+            providerThread: harness.providerThread,
+            nativeTaskId: WORKFLOW_TASK_ID,
+          }),
+          { type: "stopping" },
+        );
         assert.deepEqual(stoppedTasks, [WORKFLOW_TASK_ID]);
         assert.isFalse(interrupted);
         assert.isFalse(closed);
@@ -16250,8 +16241,139 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             "interrupted",
           );
         }
-        yield* stopTask({ providerThread: harness.providerThread, taskId: WORKFLOW_TASK_ID });
+        assert.equal(
+          (yield* stopSubagent({
+            providerThread: harness.providerThread,
+            nativeTaskId: WORKFLOW_TASK_ID,
+          })).type,
+          "ended",
+        );
         assert.deepEqual(stoppedTasks, [WORKFLOW_TASK_ID]);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer, NodeServices.layer),
+        ),
+      ),
+    ),
+  );
+
+  it.effect("tells a finished workflow again exactly as it was told live", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* makeWorkflowHarness;
+        for (const [agentId, text] of [
+          ["a1", "Half of the answer."],
+          ["a2", "The whole answer."],
+        ] as const)
+          NodeFS.writeFileSync(
+            NodePath.join(harness.transcriptDir, `agent-${agentId}.jsonl`),
+            workflowTranscriptLine({
+              type: "assistant",
+              uuid: `${agentId}-thinking`,
+              timestamp: "2026-12-27T00:00:00.000Z",
+              effort: "high",
+              message: {
+                content: [
+                  { type: "thinking", thinking: "Plan the work." },
+                  {
+                    type: "tool_use",
+                    id: `${agentId}-bash`,
+                    name: "Bash",
+                    input: { command: "ls" },
+                  },
+                ],
+              },
+            }) +
+              workflowTranscriptLine({
+                type: "assistant",
+                uuid: `${agentId}-answer`,
+                timestamp: "2026-12-27T00:00:01.000Z",
+                message: { stop_reason: "end_turn", content: [{ type: "text", text }] },
+              }),
+          );
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("attempt-workflow-told-again"),
+            text: "Run the workflow.",
+            attachments: [],
+          }),
+        );
+        yield* launchWorkflow({ harness, snapshotUuid: "told-again-started" });
+        yield* TestClock.adjust("1 minute");
+        yield* harness.offerAndWait(
+          workflowSnapshot({ uuid: "told-again-one-done", state: "start", secondState: "done" }),
+        );
+        // The second member ends well before its workflow does.
+        yield* TestClock.adjust("1 minute");
+        yield* harness.offerAndWait(
+          workflowNotification({ uuid: "told-again-finished", status: "completed" }),
+        );
+        yield* harness.offerAndWait(
+          makeResultFrame({ uuid: "told-again-result", result: "The workflow finished." }),
+        );
+        const { providerTurnId } = yield* Queue.take(harness.terminalReceipts);
+
+        /** The last thing told of every record the workflow has. */
+        const records = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>) => {
+          const coordinator = workflowCoordinatorEvents(harness.events).at(-1)!.subagent;
+          const threads = new Set([
+            coordinator.childThreadId,
+            ...coordinator.workflow!.agents.map((member) => member.childThreadId),
+          ]);
+          const last = new Map<string, unknown>();
+          for (const event of events) {
+            if (event.type === "app_thread.created" && threads.has(event.appThread.id))
+              last.set(`thread:${event.appThread.id}`, event.appThread);
+            const record =
+              event.type === "node.updated"
+                ? event.node
+                : event.type === "subagent.updated"
+                  ? event.subagent
+                  : event.type === "message.updated"
+                    ? event.message
+                    : event.type === "turn_item.updated"
+                      ? event.turnItem
+                      : undefined;
+            if (event.type === "subagent.updated")
+              for (const thread of event.workflowMemberThreads ?? [])
+                last.set(`thread:${thread.id}`, thread);
+            if (record === undefined) continue;
+            const isCoordinator =
+              record.id === coordinator.id ||
+              ("subagentId" in record && record.subagentId === coordinator.id);
+            if (isCoordinator || threads.has(record.threadId))
+              last.set(`${event.type}:${record.id}`, record);
+          }
+          return last;
+        };
+        const live = records(harness.events);
+        const told = harness.events.length;
+
+        const reconcile = (outputMissed: boolean) =>
+          harness.runtime.reconcileTurn!({
+            providerThread: harness.providerThread,
+            providerTurnId,
+            outputMissed,
+          });
+        assert.isUndefined((yield* reconcile(false)).subagentOutput);
+        const reconciled = yield* reconcile(true);
+        assert.equal(reconciled.status, "completed");
+        const stop = yield* harness.runtime.stopSubagent!({
+          providerThread: harness.providerThread,
+          nativeTaskId: WORKFLOW_TASK_ID,
+        });
+        assert(stop.type === "ended");
+        for (const output of [reconciled.subagentOutput ?? [], stop.output]) {
+          const again = yield* Effect.forEach(output, (read) =>
+            read.pipe(Effect.map(({ events }) => events)),
+          );
+          assert.lengthOf(again, 3, "the workflow and each of its members");
+          assert.deepEqual(records(again.flat()), live);
+        }
+        assert.equal(harness.events.length, told, "Telling it again is no live event");
       }).pipe(
         Effect.provide(
           Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer, NodeServices.layer),

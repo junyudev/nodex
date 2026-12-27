@@ -1889,7 +1889,10 @@ export const layer: Layer.Layer<
                 dueAt = yield* deliverHeldParagraphs;
               }
             });
-          const processEvent = (rawEvent: ProviderAdapter.ProviderAdapterV2Event) =>
+          const processEvent = (
+            rawEvent: ProviderAdapter.ProviderAdapterV2Event,
+            recovered = false,
+          ) =>
             Effect.gen(function* () {
               const state = yield* Ref.get(eventRouting);
               const [accepted, next] = yield* retryObservation(
@@ -1942,6 +1945,7 @@ export const layer: Layer.Layer<
                         runId: input.run.id,
                         nodeId: input.rootNode.id,
                         paragraphText: true,
+                        ...(recovered ? { recovered } : {}),
                         event: deliveredEvent,
                         ...(isRootProviderThreadUpdate
                           ? rootTerminalAlreadySeen
@@ -2010,12 +2014,7 @@ export const layer: Layer.Layer<
           const takeIn = Effect.fnUntraced(function* (
             events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>,
           ) {
-            const known = (yield* Ref.get(eventRouting)).ownedThreadIds;
-            for (const event of events) {
-              // A known chat may have a name of its own by now.
-              if (event.type === "app_thread.created" && known.has(event.appThread.id)) continue;
-              yield* processEvent(event);
-            }
+            for (const event of events) yield* processEvent(event, true);
           });
           /** Takes in the work of the unread subagents and leaves those that gave no answer. */
           const readSubagents = Effect.gen(function* () {

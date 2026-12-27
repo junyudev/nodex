@@ -405,7 +405,13 @@ export function layerWithRegistry<Error>(
     ),
   );
   const layerProviderTurnControlServiceProvided = ProviderTurnControlService.layer.pipe(
-    Layer.provide(Layer.merge(layerStores, layerProviderSessionManagerProvided)),
+    Layer.provide(
+      Layer.mergeAll(
+        layerStores,
+        layerProviderEventIngestorProvided,
+        layerProviderSessionManagerProvided,
+      ),
+    ),
   );
   const layerRuntimeApprovalsProvided = RuntimeApprovalsLive.layer.pipe(
     Layer.provide(Layer.mergeAll(layerStores, layerEventSinkProvided, ThreadCommandExecutor.layer)),
