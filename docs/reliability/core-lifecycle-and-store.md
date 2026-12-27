@@ -134,8 +134,7 @@ single-flight selection of another ready generation only when Profile, Library,
 and Store epoch still match. Stable Module facades, projection cursors,
 Document/Canvas subscriptions, and schedulers survive the physical connection
 change. Scenario and integration harnesses may acquire one standalone generation
-for a bounded Scope, but they do not implement production recovery or circuit
-state.
+for a bounded Scope, but they do not implement production recovery.
 
 Every logical Document/Canvas subscription has one Main-scoped live lease. Its
 callback ingress is bounded to 512 queued items and delivered serially. A repair
@@ -240,9 +239,11 @@ phase (`admission`, `module_cpu`, reader checkout/query, writer queue/execution,
 or response), admission wait, and request class without logging request bodies
 or resource identities.
 
-Repeated independently authenticated losses open a bounded local circuit. The
-renderer shows one app-wide unavailable state with explicit Retry and Restart
-rather than accumulating feature-local errors. Shutdown advances a lifecycle
+A recovery makes a few quick attempts while its callers wait. When they all fail, those callers
+get the failure and the renderer shows one app-wide unavailable state rather than accumulating
+feature-local errors, while Nodex keeps trying every five seconds for as long as the failure can
+pass. A computer that was only busy therefore recovers without anyone pressing Retry, which with
+Restart stays available to a person who does not want to wait. Shutdown advances a lifecycle
 fence so a late selector, health result, or recovery cannot republish readiness
 or start work.
 
@@ -252,7 +253,7 @@ relaunch.
 
 ## Background producers
 
-During recovery or an open circuit, backup, retention, reminder, and scheduled-
+During recovery or while Core is unavailable, backup, retention, reminder, and scheduled-
 Automation producers keep their timer/configuration state but neither claim nor
 start new Core work. They recheck admission after every asynchronous claim or
 initialization step. A lease returned after authority changes is settled for a

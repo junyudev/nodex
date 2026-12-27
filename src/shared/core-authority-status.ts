@@ -5,9 +5,9 @@ export type CoreAuthorityStatus =
       readonly kind: "recovering";
     }
   | {
-      readonly circuitOpen: boolean;
       readonly kind: "unavailable";
-      readonly message: string;
+      /** Nodex keeps reconnecting, gave up because it cannot succeed, or is shutting Core down. */
+      readonly reason: "retrying" | "failed" | "stopped";
     };
 
 export const CORE_AUTHORITY_STATUS_CHANNEL = "app:core-authority-status";

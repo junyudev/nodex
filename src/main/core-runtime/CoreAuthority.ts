@@ -9,6 +9,7 @@ import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import type { CoreHandshakeResponse } from "../core-client/types";
 import { MainShutdown } from "../app/MainShutdown";
@@ -72,6 +73,9 @@ export class CoreAuthority extends Context.Service<
   }
 >()("nodex/main/core-runtime/CoreAuthority") {}
 
+/** Why a recovery starts: an operation needs it, a person asked, or the last one failed. */
+type RecoveryCause = "needed" | "asked" | "repeated";
+
 export interface CoreAuthorityOptions {
   readonly retryBase?: Duration.Input;
   readonly retryCap?: Duration.Input;
@@ -102,10 +106,12 @@ const asAuthoritySession = (session: CoreTransportSession): AuthoritySession => 
   generation: generationOf(session),
 });
 
+const RETRY_CAP = Duration.seconds(5);
+
 const recoverySchedule = (options: CoreAuthorityOptions) => {
   const capped = Schedule.min([
     Schedule.exponential(options.retryBase ?? "250 millis"),
-    Schedule.spaced(options.retryCap ?? "5 seconds"),
+    Schedule.spaced(options.retryCap ?? RETRY_CAP),
   ]).pipe(Schedule.upTo({ times: Math.max(0, (options.maximumRecoveryAttempts ?? 3) - 1) }));
   return options.jitter === false ? capped : capped.pipe(Schedule.jittered);
 };
@@ -150,13 +156,17 @@ export const live = (
 
       const launchReplacement = Effect.fn("CoreAuthority.launchReplacement")(function* (
         previous: AuthoritySession,
+        cause: RecoveryCause,
       ) {
-        const attempt = yield* Ref.updateAndGet(recoveryAttempt, (value) => value + 1);
-        yield* SubscriptionRef.set(state, {
-          kind: "recovering",
-          attempt,
-          previousGeneration: previous.generation,
-        });
+        // A repeated recovery stays unavailable until it succeeds, so its notice holds still.
+        if (cause !== "repeated") {
+          const attempt = yield* Ref.updateAndGet(recoveryAttempt, (value) => value + 1);
+          yield* SubscriptionRef.set(state, {
+            kind: "recovering",
+            attempt,
+            previousGeneration: previous.generation,
+          });
+        }
         const replacement = asAuthoritySession(yield* transport.launch);
         const replacementIdentity = identityOf(replacement);
         if (sameIdentity(identity, replacementIdentity)) return replacement;
@@ -172,37 +182,54 @@ export const live = (
 
       const runRecovery = Effect.fn("CoreAuthority.runRecovery")(function* (
         failed: AuthoritySession,
-        force: boolean,
+        cause: RecoveryCause,
       ) {
         const gate = yield* recoveryLock.withPermit(
           Effect.gen(function* () {
             yield* assertOpen();
             const current = yield* Ref.get(session);
-            if (!force && current !== failed) {
+            if (cause === "needed" && current !== failed) {
               const completed = yield* Deferred.make<AuthoritySession, CoreRuntimeError>();
               yield* Deferred.succeed(completed, current);
               return completed;
             }
             const currentState = yield* SubscriptionRef.get(state);
-            if (!force && currentState.kind === "unavailable") {
+            if (cause === "needed" && currentState.kind === "unavailable") {
               return yield* currentState.error;
             }
             const existing = yield* Ref.get(activeRecovery);
-            if (existing !== undefined) return existing;
+            if (existing !== undefined) {
+              // The person sees their Retry even when it joins an attempt already on its way.
+              if (cause === "asked" && currentState.kind === "unavailable")
+                yield* SubscriptionRef.set(state, {
+                  kind: "recovering",
+                  attempt: 1,
+                  previousGeneration: current.generation,
+                });
+              return existing;
+            }
 
             const pending = yield* Deferred.make<AuthoritySession, CoreRuntimeError>();
             yield* Ref.set(activeRecovery, pending);
             const recovery = Ref.set(recoveryAttempt, 0).pipe(
               Effect.andThen(
-                launchReplacement(current).pipe(
-                  Effect.retry(
-                    recoverySchedule(options).pipe(
-                      Schedule.setInputType<CoreRuntimeError>(),
-                      Schedule.while(({ input }) => input.retryable),
+                cause === "repeated"
+                  ? launchReplacement(current, cause)
+                  : launchReplacement(current, cause).pipe(
+                      Effect.retry(
+                        recoverySchedule(options).pipe(
+                          Schedule.setInputType<CoreRuntimeError>(),
+                          Schedule.while(({ input }) => input.retryable),
+                        ),
+                      ),
                     ),
-                  ),
-                  Effect.tapError((error) =>
-                    SubscriptionRef.set(state, { kind: "unavailable", error }),
+              ),
+              Effect.tapError((error) =>
+                SubscriptionRef.get(state).pipe(
+                  Effect.flatMap((latest) =>
+                    latest.kind === "unavailable" && latest.error.retryable === error.retryable
+                      ? Effect.void
+                      : SubscriptionRef.set(state, { kind: "unavailable", error }),
                   ),
                 ),
               ),
@@ -254,12 +281,28 @@ export const live = (
         if (Result.isSuccess(first)) return first.success;
         const failure = first.failure;
         if (!isRecoverableCoreTransportFailure(failure.cause)) return yield* failure;
-        const replacement = yield* runRecovery(selected, false);
+        const replacement = yield* runRecovery(selected, "needed");
         if (operationOptions.replayAfterRecovery === false) return yield* failure;
         return yield* invoke(replacement);
       });
 
-      const retry = runRecovery(initial, true).pipe(Effect.asVoid);
+      const retry = runRecovery(initial, "asked").pipe(Effect.asVoid);
+      // A computer busy for longer than the first attempts recovers without anyone pressing Retry.
+      yield* SubscriptionRef.changes(state).pipe(
+        Stream.switchMap((current) =>
+          current.kind === "unavailable" && current.error.retryable
+            ? Stream.fromEffect(
+                Effect.sleep(options.retryCap ?? RETRY_CAP).pipe(
+                  Effect.andThen(runRecovery(initial, "repeated")),
+                  Effect.retry({ while: (error) => error.retryable }),
+                  Effect.ignore,
+                ),
+              )
+            : Stream.empty,
+        ),
+        Stream.runDrain,
+        Effect.forkScoped,
+      );
       const failApplication = Effect.fn("CoreAuthority.failApplication")((loss: CoreTruthLoss) =>
         Ref.modify(closed, (current) => [!current, true] as const).pipe(
           Effect.flatMap((claimed) => {

@@ -30,18 +30,8 @@ export const toRendererStatus = (state: CoreAuthorityState): CoreAuthorityStatus
   if (state.kind === "recovering") {
     return { attempt: state.attempt, kind: "recovering" };
   }
-  if (state.kind === "stopped") {
-    return {
-      circuitOpen: false,
-      kind: "unavailable",
-      message: "Nodex Core has stopped.",
-    };
-  }
-  return {
-    circuitOpen: false,
-    kind: "unavailable",
-    message: "Nodex Core could not reconnect.",
-  };
+  if (state.kind === "stopped") return { kind: "unavailable", reason: "stopped" };
+  return { kind: "unavailable", reason: state.error.retryable ? "retrying" : "failed" };
 };
 
 export const live: Layer.Layer<
@@ -86,7 +76,7 @@ export const live: Layer.Layer<
             logger.warn("Native Core generation recovery started", { attempt: current.attempt });
           } else if (current.kind === "unavailable") {
             logger.error("Native Core authority is unavailable", {
-              circuitOpen: current.circuitOpen,
+              reason: current.reason,
             });
           } else if (previous.kind !== "ready") {
             logger.info("Native Core authority recovered");

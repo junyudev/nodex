@@ -975,7 +975,7 @@ and [Desktop Notification Behavior](product-specs/desktop-notification-behavior.
 | Document update bytes compacted        | Canonical Document resync; never fabricate an empty update                                                                                                                                                                                                                                   |
 | Resource lifecycle or Profile retired  | Evict stale presentations and reject old handles before publishing post-state; later operations bind the current Profile, Store and resource lifecycle                                                                                                                                       |
 | Core transport generation lost         | Single-flight reconnect to the same Profile/Library/Store epoch                                                                                                                                                                                                                              |
-| Repeated Core losses                   | Open bounded circuit and show one app-wide Retry/Restart state                                                                                                                                                                                                                               |
+| Repeated Core losses                   | Show one app-wide unavailable state and keep reconnecting; Retry and Restart stay available                                                                                                                                                                                                  |
 | Agent Runtime slow or silent           | Keep requests pending; explain a busy process only where something waits, and show one app-wide unresponsive state only after a minute without progress, clearing once it progresses and no read someone waits on is stuck; replace the process only on an explicit Restart, then reattach   |
 | Local Codex package missing or invalid | Keep the Workbench and other Agents usable. Local Codex operations return its availability state until package verification succeeds.                                                                                                                                                        |
 | Codex app-server session lost          | Reject that session's pending requests, retire its child, then reconnect with one bounded supervisor; never carry pending RPC state into the replacement generation                                                                                                                          |
@@ -1016,7 +1016,7 @@ Testing commands and suite selection live in [AGENTS.md](../AGENTS.md) and
 - projection delivery: gap, replay, revoke, reset, and canonical-repair tests;
 - Document/Canvas: exact barrier, response-loss, generation, outbox, and
   compaction/resync tests;
-- Core lifecycle: selection, authentication, same-authority recovery, circuit,
+- Core lifecycle: selection, authentication, same-authority recovery,
   shutdown fence, and idle-drain tests;
 - migrations: frozen/current inventories, backup/staging, interruption, and
   semantic validation;
