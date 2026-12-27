@@ -168,15 +168,11 @@ test("previews source entries, requires an explicit headline to dispatch, and bi
         id,
         path: `.github/workflows/${workflow}.yml`,
         head_branch: "main",
-        head_sha: sourceSha,
         conclusion: "success",
         event: "workflow_dispatch",
       });
       if (endpoint === `repos/${repo}/releases?per_page=100`)
         return JSON.stringify([[nightlyRelease]]);
-      if (endpoint.includes("/nightly-release.yml/runs?")) {
-        return JSON.stringify([{ workflow_runs: [run(1, "nightly-release")] }]);
-      }
       if (endpoint.endsWith("/runs/1/artifacts?per_page=100")) {
         return JSON.stringify({
           artifacts: [
@@ -193,10 +189,16 @@ test("previews source entries, requires an explicit headline to dispatch, and bi
       if (endpoint.includes("/actions/artifacts?name=")) {
         return JSON.stringify([
           {
-            artifacts: retained ? [{ ...artifact("release-bundle"), workflow_run: { id: 2 } }] : [],
+            artifacts: (retained ? [2, 1] : [1]).map((id) => ({
+              ...artifact("release-bundle"),
+              workflow_run: { id },
+            })),
           },
         ]);
       }
+      // The Nightly was dispatched from a commit that landed after the one it built.
+      if (endpoint.endsWith("/runs/1"))
+        return JSON.stringify({ ...run(1, "nightly-release"), head_sha: "f".repeat(40) });
       if (endpoint.endsWith("/runs/2")) return JSON.stringify(run(2, "release"));
       if (endpoint.endsWith("/release.yml/dispatches")) {
         return JSON.stringify({ html_url: "https://example.invalid/run" });
