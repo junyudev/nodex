@@ -112,6 +112,9 @@ export interface CoreHealthReading {
   readonly requests: number;
   readonly executionMs: number | null;
   readonly admissionWaitMs: number | null;
+  /** How long a read waited for a SQLite connection, and how long it kept one. */
+  readonly readerWaitMs: number | null;
+  readonly readerHoldMs: number | null;
   readonly writerCommands: number;
   readonly writerQueueWaitMs: number | null;
   readonly transactionMs: number | null;
@@ -164,6 +167,8 @@ export function coreHealth(
       current.request_admission_wait,
       previous?.request_admission_wait,
     ),
+    readerWaitMs: intervalMeanMs(current.reader_wait, previous?.reader_wait),
+    readerHoldMs: intervalMeanMs(current.reader_hold, previous?.reader_hold),
     writerCommands: delta((metrics) => metrics.writer_execution.count),
     writerQueueWaitMs: intervalMeanMs(current.writer_queue_wait, previous?.writer_queue_wait),
     transactionMs: intervalMeanMs(current.transaction_duration, previous?.transaction_duration),

@@ -167,7 +167,12 @@ Core answers it at the transport level with a retry hint, and the host replays
 it with backoff inside the same deadline, for reads and mutations alike. Core
 logs each refusal episode with the per-class occupancy and the operations
 holding admission. One absolute request deadline and cancellation
-token reach queued readers, the writer, and SQLite progress handlers. Deadline,
+token reach queued readers, the writer, and SQLite progress handlers. Everything a
+request reads, including who is asking, runs inside that admission and its one deadline.
+No step may add a shorter limit of its own: on a stalled computer such a limit fails work that
+would have finished. Core keeps one read connection for each request it runs, so an
+admitted request never queues a second time, and live delivery reads through
+connections of its own. Reads that wait take the next connection in the order they arrived. Deadline,
 explicit cancellation, overload, and transport loss remain distinct failures;
 Electron waits a short liveness grace beyond the semantic deadline before it
 may report a transport timeout. Stale interactive searches actively cancel
@@ -179,8 +184,10 @@ short slices. SQLite planner statistics are maintained when
 the Store opens and after writer use; FTS-backed searches keep the virtual
 table as their driving loop even before an existing Store has statistics.
 Health evidence includes active and queued requests, per-class queued,
-running, and refused counts, admission and execution duration, and
-deadline/cancellation/overload counts.
+running, and refused counts, admission and execution duration, how long reads
+waited for a connection and kept one, and deadline/cancellation/overload counts.
+Core logs a read that waited or held its connection for over a second with the
+operation that did, at most once every ten seconds.
 
 Store migrations accept only exact catalog identities. Core validates the
 source, creates a content-addressed SQLite Online Backup, applies the selected

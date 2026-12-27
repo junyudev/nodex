@@ -92,6 +92,9 @@ impl Window {
         }
     }
 }
+/// How long a Member's service waits for a Store that cannot say whether they are still a Member.
+const STANDING_PATIENCE: Duration = Duration::from_secs(30);
+const STANDING_RETRY: Duration = Duration::from_millis(250);
 // A Desktop opening a Space loads its Database View, a Page and a hosted chat together: measured
 // two-Desktop runs reach 530-600 requests in that first minute, while steady editing stays under
 // 100. The Device window admits two such openings; a Member's covers a Desktop and a phone.
@@ -350,6 +353,40 @@ fn session_required() -> ApiError {
         .with_recovery(nodex_core_contracts::CoreErrorRecovery::RenewRemoteSession)
 }
 
+/// Runs Store work for an async caller on a thread that may wait for it.
+pub(crate) async fn blocking<T: Send + 'static>(
+    run: impl FnOnce() -> Result<T, CoreError> + Send + 'static,
+) -> Result<T, CoreError> {
+    tokio::task::spawn_blocking(run)
+        .await
+        .unwrap_or_else(|error| {
+            Err(CoreError {
+                code: CoreErrorCode::CoreUnavailable,
+                message: format!("Core worker failed: {error}"),
+                retryable: false,
+                recovery: CoreErrorRecovery::None,
+            })
+        })
+}
+
+/// Whether this Device may still be served. A slow Store delays the answer: nothing is delivered
+/// until it arrives, and only a real withdrawal, or a Store that stays silent, ends the service.
+pub(crate) async fn still_active(state: &Arc<ServerState>, principal: &RemotePrincipal) -> bool {
+    let until = Instant::now() + STANDING_PATIENCE;
+    loop {
+        let (reader, subject) = (state.clone(), principal.clone());
+        match tokio::task::spawn_blocking(move || reader.membership.active(&subject)).await {
+            Ok(Ok(active)) => return active,
+            Ok(Err(error))
+                if error.retryable && Instant::now() < until && !state.lifecycle.is_draining() =>
+            {
+                tokio::time::sleep(STANDING_RETRY).await;
+            }
+            _ => return false,
+        }
+    }
+}
+
 pub(crate) async fn authenticate(
     state: &Arc<ServerState>,
     mut request: Request,
@@ -559,9 +596,9 @@ pub(crate) async fn authenticate(
      let mut checks=tokio::time::interval(Duration::from_secs(1));
      let mut heartbeat=tokio::time::interval_at(tokio::time::Instant::now()+Duration::from_secs(15),Duration::from_secs(15));
      loop {tokio::select! {
-      _=checks.tick()=>{if state.lifecycle.is_draining() || !state.membership.active(&principal) {break;}},
+      _=checks.tick()=>{if state.lifecycle.is_draining() || !still_active(&state,&principal).await {break;}},
       _=heartbeat.tick(),if sse=>{let bytes=Bytes::from_static(b": heartbeat\n\n");if state.remote.charge(&principal,0,bytes.len() as u64).is_err() {break;}yield Ok::<Bytes,io::Error>(bytes);},
-      item=std::future::poll_fn(|cx|std::pin::Pin::new(&mut body).poll_next(cx))=>{match item {Some(Ok(bytes))=>{if !state.membership.active(&principal)||state.remote.charge(&principal,0,bytes.len() as u64).is_err() {break;}yield Ok(bytes);},Some(Err(_))=>{yield Err(io::Error::other("Remote response ended"));break;},None=>break,}}
+      item=std::future::poll_fn(|cx|std::pin::Pin::new(&mut body).poll_next(cx))=>{match item {Some(Ok(bytes))=>{if !still_active(&state,&principal).await||state.remote.charge(&principal,0,bytes.len() as u64).is_err() {break;}yield Ok(bytes);},Some(Err(_))=>{yield Err(io::Error::other("Remote response ended"));break;},None=>break,}}
      }}
     };
     Response::from_parts(parts, Body::from_stream(stream))
@@ -853,7 +890,7 @@ pub(crate) async fn listen(
                             _=tokio::time::sleep(Duration::from_secs(1))=>{
                                 let Ok(principal)=identity.lock().map(|p|p.clone()) else {return};
                                 let Some(principal)=principal else {continue};
-                                if !state.membership.active(&principal) {return;}
+                                if !still_active(&state,&principal).await {return;}
                                 seen.refresh(&state, &principal);
                             }
                         }
@@ -869,6 +906,7 @@ pub(crate) fn store_api(error: StoreError) -> ApiError {
     let status = match error.code {
         StoreErrorCode::Unauthorized => StatusCode::UNAUTHORIZED,
         StoreErrorCode::ResourceExhausted => StatusCode::TOO_MANY_REQUESTS,
+        _ if error.retryable => StatusCode::SERVICE_UNAVAILABLE,
         _ => StatusCode::BAD_REQUEST,
     };
     ApiError::new(status, error.message)
@@ -934,14 +972,18 @@ pub(crate) async fn session(
     .map_err(|_| remote_unavailable())?
 }
 
-fn local_admin(state: &ServerState, remote: Option<Extension<RemotePeer>>) -> Result<(), ApiError> {
+/// The Space Owner's Member ID.
+async fn local_admin(
+    state: &Arc<ServerState>,
+    remote: Option<Extension<RemotePeer>>,
+) -> Result<String, ApiError> {
     if remote.is_some() {
         return Err(remote_unavailable());
     }
-    state
-        .membership
-        .require_owner()
-        .map(|_| ())
+    let state = state.clone();
+    tokio::task::spawn_blocking(move || state.membership.require_owner())
+        .await
+        .map_err(|_| remote_unavailable())?
         .map_err(store_api)
 }
 pub(crate) async fn start_listener(
@@ -949,7 +991,7 @@ pub(crate) async fn start_listener(
     remote: Option<Extension<RemotePeer>>,
     Json(request): Json<ListenRequest>,
 ) -> Result<Json<ListenerInfo>, ApiError> {
-    local_admin(&state, remote)?;
+    local_admin(&state, remote).await?;
     listen(state, request).await.map(Json)
 }
 
@@ -959,27 +1001,30 @@ pub(crate) async fn prepare_space(
     remote: Option<Extension<RemotePeer>>,
     Json(request): Json<ListenRequest>,
 ) -> Result<Json<SpaceIdentity>, ApiError> {
-    local_admin(&state, remote)?;
-    let owner_member_id = state.membership.require_owner().map_err(store_api)?;
-    let fingerprint = {
-        // Serialize first-time identity creation with listener startup.
-        let _listener = state.remote.info.lock().map_err(|_| remote_unavailable())?;
-        certificate(&state.home, &request)
-            .map_err(|_| {
-                ApiError::new(
-                    StatusCode::BAD_REQUEST,
-                    "Certificate configuration is invalid",
-                )
-            })?
-            .1
-    };
-    state.membership.prepare_hosting().map_err(store_api)?;
-    Ok(Json(SpaceIdentity {
-        space_id: state.library_id.clone(),
-        owner_member_id,
-        space_name: state.membership.name().map_err(store_api)?,
-        fingerprint,
-    }))
+    let owner_member_id = local_admin(&state, remote).await?;
+    tokio::task::spawn_blocking(move || {
+        let fingerprint = {
+            // Serialize first-time identity creation with listener startup.
+            let _listener = state.remote.info.lock().map_err(|_| remote_unavailable())?;
+            certificate(&state.home, &request)
+                .map_err(|_| {
+                    ApiError::new(
+                        StatusCode::BAD_REQUEST,
+                        "Certificate configuration is invalid",
+                    )
+                })?
+                .1
+        };
+        state.membership.prepare_hosting().map_err(store_api)?;
+        Ok(Json(SpaceIdentity {
+            space_id: state.library_id.clone(),
+            owner_member_id,
+            space_name: state.membership.name().map_err(store_api)?,
+            fingerprint,
+        }))
+    })
+    .await
+    .map_err(|_| remote_unavailable())?
 }
 /// A committed name change wakes every live event stream, so connected desktops show the
 /// new name now rather than after their next reconnection.
@@ -1159,7 +1204,7 @@ pub(crate) async fn stop_listener(
     State(state): State<Arc<ServerState>>,
     remote: Option<Extension<RemotePeer>>,
 ) -> Result<Json<RemoteAccessState>, ApiError> {
-    local_admin(&state, remote)?;
+    local_admin(&state, remote).await?;
     // Shared administration takes the listener lock before its stop handle, just like listen.
     let mut info = state.remote.info.lock().map_err(|_| remote_unavailable())?;
     let mut config =
@@ -1196,7 +1241,7 @@ pub(crate) async fn transport_stats(
     State(state): State<Arc<ServerState>>,
     remote: Option<Extension<RemotePeer>>,
 ) -> Result<Json<RemoteTransportStats>, ApiError> {
-    local_admin(&state, remote)?;
+    local_admin(&state, remote).await?;
     let budgets = state
         .remote
         .budgets

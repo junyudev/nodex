@@ -5,8 +5,10 @@ use std::time::{Duration, Instant};
 
 use axum::http::HeaderMap;
 use nodex_core::infrastructure::metrics::{DurationMetric, DurationMetricSnapshot};
+use nodex_core::infrastructure::read_pool::REQUEST_READ_CONNECTIONS;
 use nodex_core::infrastructure::request_execution::{
-    RequestExecutionClass, RequestExecutionContext, RequestExecutionPhase, within_request_execution,
+    RequestExecutionClass, RequestExecutionContext, RequestExecutionPhase, RequestOperation,
+    within_request_execution,
 };
 use nodex_core::infrastructure::sqlite::QueryCancellation;
 use nodex_core_contracts::{CoreError, CoreErrorCode, CoreErrorRecovery};
@@ -21,7 +23,8 @@ pub(crate) const REQUEST_ID_HEADER: &str = "x-nodex-request-id";
 pub(crate) const REQUEST_CLASS_HEADER: &str = "x-nodex-request-class";
 pub(crate) const REQUEST_DEADLINE_HEADER: &str = "x-nodex-request-deadline-ms";
 
-const TOTAL_EXECUTION_CAPACITY: usize = 4;
+/// Every running request owns a read connection, so requests wait here and nowhere else.
+const TOTAL_EXECUTION_CAPACITY: usize = REQUEST_READ_CONNECTIONS;
 const BACKGROUND_EXECUTION_CAPACITY: usize = TOTAL_EXECUTION_CAPACITY - 1;
 const MAINTENANCE_EXECUTION_CAPACITY: usize = 1;
 const ADMISSION_CAPACITIES: AdmissionCapacities = AdmissionCapacities {
@@ -289,19 +292,20 @@ impl RequestExecutor {
         connection_id: &str,
         headers: &HeaderMap,
         default_class: RequestClass,
-        label: &'static str,
-        operation: impl FnOnce() -> Result<T, CoreError> + Send + 'static,
+        operation: impl Into<RequestOperation>,
+        run: impl FnOnce() -> Result<T, CoreError> + Send + 'static,
     ) -> Result<Result<T, CoreError>, AdmissionRefusal>
     where
         T: Send + 'static,
     {
+        let operation = operation.into();
         let spec = match RequestSpec::from_headers(connection_id, headers, default_class) {
             Ok(spec) => spec,
             Err(error) => return Ok(Err(error)),
         };
         let started_at = Instant::now();
         let cancellation = QueryCancellation::new();
-        let guard = match self.admit(&spec, label, &cancellation)? {
+        let guard = match self.admit(&spec, operation.name(), &cancellation)? {
             Ok(guard) => guard,
             Err(error) => {
                 self.record_error(&error);
@@ -309,17 +313,18 @@ impl RequestExecutor {
             }
         };
         Ok(self
-            .run(spec, started_at, cancellation, guard, operation)
+            .run(spec, operation, started_at, cancellation, guard, run)
             .await)
     }
 
     async fn run<T: Send + 'static>(
         &self,
         spec: RequestSpec,
+        operation: RequestOperation,
         started_at: Instant,
         cancellation: QueryCancellation,
         guard: ActiveRequestGuard,
-        operation: impl FnOnce() -> Result<T, CoreError> + Send + 'static,
+        run: impl FnOnce() -> Result<T, CoreError> + Send + 'static,
     ) -> Result<T, CoreError> {
         let permits = match self
             .acquire_permits(spec.class, spec.deadline, &cancellation)
@@ -330,6 +335,7 @@ impl RequestExecutor {
                 if error.code == CoreErrorCode::DeadlineExceeded {
                     self.log_execution_deadline(
                         &spec,
+                        &operation,
                         started_at,
                         started_at.elapsed(),
                         RequestExecutionPhase::Admission,
@@ -347,6 +353,7 @@ impl RequestExecutor {
         let admission_wait = started_at.elapsed();
         self.metrics.admission_wait.record(admission_wait);
         let context = RequestExecutionContext::new(
+            operation.clone(),
             execution_class(spec.class),
             cancellation.clone(),
             spec.deadline,
@@ -370,7 +377,7 @@ impl RequestExecutor {
             // Tokio blocking workers do not inherit the async task's tracing
             // span. Carry it explicitly so SQLite work remains correlated with
             // the request, operation, and receipt that caused it.
-            let result = request_span.in_scope(|| within_request_execution(context, operation));
+            let result = request_span.in_scope(|| within_request_execution(context, run));
             worker_observer.set_phase(RequestExecutionPhase::Response);
             metrics.execution_duration.record(started_at.elapsed());
             result
@@ -382,6 +389,7 @@ impl RequestExecutor {
                 cancellation.cancel();
                 self.log_execution_deadline(
                     &spec,
+                    &operation,
                     started_at,
                     admission_wait,
                     execution_observer.phase(),
@@ -401,6 +409,7 @@ impl RequestExecutor {
                         cancellation.cancel();
                         self.log_execution_deadline(
                             &spec,
+                            &operation,
                             started_at,
                             admission_wait,
                             execution_observer.phase(),
@@ -425,6 +434,7 @@ impl RequestExecutor {
                     cancellation.cancel();
                     self.log_execution_deadline(
                         &spec,
+                        &operation,
                         started_at,
                         admission_wait,
                         execution_observer.phase(),
@@ -505,6 +515,7 @@ impl RequestExecutor {
     fn log_execution_deadline(
         &self,
         spec: &RequestSpec,
+        operation: &RequestOperation,
         started_at: Instant,
         admission_wait: Duration,
         phase: RequestExecutionPhase,
@@ -512,6 +523,7 @@ impl RequestExecutor {
         let snapshot = self.snapshot();
         tracing::warn!(
             requestClass = request_class_name(spec.class),
+            requestOperation = %operation,
             budgetMs = u64::try_from(spec.budget.as_millis()).unwrap_or(u64::MAX),
             elapsedMs = u64::try_from(started_at.elapsed().as_millis()).unwrap_or(u64::MAX),
             admissionWaitMs = u64::try_from(admission_wait.as_millis()).unwrap_or(u64::MAX),

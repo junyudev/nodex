@@ -10,6 +10,7 @@ use super::migration::{
     CurrentStoreValidation, StorePreparation, StorePreparationEvent, StoreValidationDisposition,
     prepare_profile_store_with_validation,
 };
+use super::read_pool::ReadCapacity;
 #[cfg(test)]
 use super::schema::CURRENT_STORE_REVISION;
 use super::sqlite::{StoreError, StoreErrorCode, open_writer, optimize_query_planner_on_open};
@@ -17,8 +18,8 @@ use super::store_lock::ProfileStoreLock;
 use super::store_replacement::recover_interrupted_store_replacement;
 use super::store_validation_receipt::{self, ConsumedStoreValidationReceipt};
 use super::writer::{
-    DEFAULT_READ_CONNECTIONS, DEFAULT_WRITER_QUEUE_CAPACITY, StoreMaintenance, StoreReaders,
-    StoreRuntime, StoreRuntimeActivity, StoreRuntimeMetrics, StoreWriter,
+    DEFAULT_WRITER_QUEUE_CAPACITY, StoreMaintenance, StoreReaders, StoreRuntime,
+    StoreRuntimeActivity, StoreRuntimeMetrics, StoreWriter,
 };
 
 pub const STORE_FILE_NAME: &str = "nodex.db";
@@ -152,7 +153,7 @@ impl SqliteStoreKernel {
         let runtime = StoreRuntime::start(
             &database_path,
             DEFAULT_WRITER_QUEUE_CAPACITY,
-            DEFAULT_READ_CONNECTIONS,
+            ReadCapacity::default(),
         )?;
         let page_search = crate::library::page_search::PageSearchIndexRegistry::default();
         Ok(Self {

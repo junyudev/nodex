@@ -558,11 +558,12 @@ impl LibraryMembership {
    let Some((principal,stored))=value else{return Err(unauthorized())};if !bool::from(stored.as_bytes().ct_eq(token_hash.as_bytes())) {return Err(unauthorized());}Ok(principal)
   })
     }
-    pub fn active(&self, principal: &RemotePrincipal) -> bool {
+    /// An error means the Store could not answer, which says nothing about the Member.
+    pub fn active(&self, principal: &RemotePrincipal) -> Result<bool, StoreError> {
         if principal.space_id != self.space {
-            return false;
+            return Ok(false);
         }
-        self.readers.read_default(|c| Ok(c.query_row("SELECT EXISTS(SELECT 1 FROM member_sessions s JOIN member_devices d ON d.id=s.device_id JOIN members m ON m.id=d.member_id WHERE s.id=?1 AND s.expires_at>?2 AND d.revoked_at IS NULL AND m.lifecycle='active' AND m.role=?3 AND d.member_id=?4 AND d.id=?5 AND d.library_id=?6)",params![principal.session_id,now(),role_name(principal.role),principal.member_id,principal.device_id,principal.space_id],|r|r.get::<_,bool>(0))?)).unwrap_or(false)
+        self.readers.read_default(|c| Ok(c.query_row("SELECT EXISTS(SELECT 1 FROM member_sessions s JOIN member_devices d ON d.id=s.device_id JOIN members m ON m.id=d.member_id WHERE s.id=?1 AND s.expires_at>?2 AND d.revoked_at IS NULL AND m.lifecycle='active' AND m.role=?3 AND d.member_id=?4 AND d.id=?5 AND d.library_id=?6)",params![principal.session_id,now(),role_name(principal.role),principal.member_id,principal.device_id,principal.space_id],|r|r.get::<_,bool>(0))?))
     }
     /// A Device with a live authenticated connection is seen now. Its time advances at most
     /// once a minute, however many connections or streams the Device keeps open.

@@ -11,6 +11,8 @@ const CHANNELS: usize = 32;
 const QUEUED_EVENTS: usize = 256;
 const REQUESTS: usize = 8;
 const DEADLINE: Duration = Duration::from_secs(25);
+const CHECK_RETRY: Duration = Duration::from_millis(100);
+const STORE_BUSY: &str = "The Space is busy right now";
 
 struct Invocation {
     credential: String,
@@ -49,6 +51,44 @@ fn channel_id(event: &PhoneHostEvent) -> &str {
         | PhoneHostEvent::Request { channel_id, .. }
         | PhoneHostEvent::Close { channel_id } => channel_id,
     }
+}
+fn event_key(event: &PhoneHostEvent) -> (&str, u8, i64) {
+    match event {
+        PhoneHostEvent::Open { channel_id, .. } => (channel_id, 0, 0),
+        PhoneHostEvent::Request { channel_id, id, .. } => (channel_id, 1, *id),
+        PhoneHostEvent::Close { channel_id } => (channel_id, 2, 0),
+    }
+}
+/// Whether the phone behind a request still belongs to a Member.
+enum Standing {
+    Entitled,
+    Withdrawn,
+}
+/// Checks a phone and, for a request, its right to make it, on a thread that may wait.
+async fn check_event(
+    state: &Arc<ServerState>,
+    principal: RemotePrincipal,
+    event: &PhoneHostEvent,
+) -> Result<Standing, CoreError> {
+    let state = state.clone();
+    let request = match event {
+        PhoneHostEvent::Request { method, params, .. } => Some((method.clone(), params.clone())),
+        _ => None,
+    };
+    remote::blocking(move || {
+        if !state
+            .membership
+            .active(&principal)
+            .map_err(apply_response_store_error)?
+        {
+            return Ok(Standing::Withdrawn);
+        }
+        if let Some((method, params)) = request {
+            authorize_response(&state.workspace, &principal, &method, &params)?;
+        }
+        Ok(Standing::Entitled)
+    })
+    .await
 }
 fn answers_question(params: &serde_json::Value) -> bool {
     params
@@ -141,34 +181,115 @@ impl PhoneBridge {
         workspace: &ProjectWorkspaceModule,
         read_only: bool,
     ) -> Result<RemotePrincipal, CoreError> {
-        let inner = self
-            .inner
-            .lock()
-            .map_err(|_| unauthorized("Phone invocation unavailable"))?;
-        for channel in inner.channels.values() {
+        // The Store answers without this lock, so a slow read never holds up the other phones.
+        let (principal, method, params) = {
+            let inner = self
+                .inner
+                .lock()
+                .map_err(|_| unauthorized("Phone invocation unavailable"))?;
             if read_only
-                && channel.delivered
-                && constant_time_equal(channel.credential.as_bytes(), token.as_bytes())
+                && let Some(channel) = inner.channels.values().find(|channel| {
+                    channel.delivered
+                        && constant_time_equal(channel.credential.as_bytes(), token.as_bytes())
+                })
             {
                 return Ok(channel.principal.clone());
             }
-            for request in channel.requests.values() {
-                if !request.delivered
-                    || request.created.elapsed() >= DEADLINE
-                    || !constant_time_equal(request.credential.as_bytes(), token.as_bytes())
-                {
-                    continue;
-                }
-                authorize_response(
-                    workspace,
-                    &channel.principal,
-                    &request.method,
-                    &request.params,
-                )?;
-                return Ok(channel.principal.clone());
+            inner
+                .channels
+                .values()
+                .flat_map(|channel| {
+                    channel
+                        .requests
+                        .values()
+                        .map(move |request| (&channel.principal, request))
+                })
+                .find(|(_, request)| {
+                    request.delivered
+                        && request.created.elapsed() < DEADLINE
+                        && constant_time_equal(request.credential.as_bytes(), token.as_bytes())
+                })
+                .map(|(principal, request)| {
+                    (
+                        principal.clone(),
+                        request.method.clone(),
+                        request.params.clone(),
+                    )
+                })
+                .ok_or_else(|| unauthorized("Phone invocation has expired"))?
+        };
+        authorize_response(workspace, &principal, &method, &params)?;
+        Ok(principal)
+    }
+    /// The oldest event still worth delivering, and whose phone it is about. A close needs no
+    /// check. The event stays in the queue until `settle_event`.
+    fn next_event(&self) -> Result<Option<(PhoneHostEvent, Option<RemotePrincipal>)>, ApiError> {
+        let mut inner = self.inner.lock().map_err(|_| unavailable())?;
+        while let Some(event) = inner.queue.front() {
+            if matches!(event, PhoneHostEvent::Close { .. }) {
+                return Ok(Some((event.clone(), None)));
+            }
+            let live = inner.channels.get(channel_id(event)).filter(|channel| {
+                let PhoneHostEvent::Request { id, .. } = event else {
+                    return true;
+                };
+                channel
+                    .requests
+                    .get(id)
+                    .is_some_and(|request| request.created.elapsed() < DEADLINE)
+            });
+            if let Some(channel) = live {
+                return Ok(Some((event.clone(), Some(channel.principal.clone()))));
+            }
+            inner.queue.pop_front();
+        }
+        Ok(None)
+    }
+    /// Takes a checked event out of the queue and says whether the host receives it.
+    fn settle_event(
+        &self,
+        event: &PhoneHostEvent,
+        checked: Result<Standing, CoreError>,
+    ) -> Result<bool, ApiError> {
+        let mut inner = self.inner.lock().map_err(|_| unavailable())?;
+        if inner
+            .queue
+            .front()
+            .is_none_or(|front| event_key(front) != event_key(event))
+        {
+            return Ok(false);
+        }
+        inner.queue.pop_front();
+        if matches!(event, PhoneHostEvent::Close { .. }) {
+            return Ok(true);
+        }
+        let Some(channel) = inner.channels.get_mut(channel_id(event)) else {
+            return Ok(false);
+        };
+        let PhoneHostEvent::Request { id, .. } = event else {
+            channel.delivered = matches!(checked, Ok(Standing::Entitled));
+            return Ok(channel.delivered);
+        };
+        match checked {
+            Ok(Standing::Entitled) => {
+                let Some(request) = channel.requests.get_mut(id) else {
+                    return Ok(false);
+                };
+                request.delivered = true;
+                Ok(true)
+            }
+            Ok(Standing::Withdrawn) => Ok(false),
+            Err(_) => {
+                let _ = channel.output.try_send(error(
+                    *id,
+                    "rejected",
+                    "This request is no longer yours",
+                    false,
+                ));
+                channel.requests.remove(id);
+                Ok(false)
             }
         }
-        Err(unauthorized("Phone invocation has expired"))
     }
     /// The phone's own live `push.register` or `push.unregister` request, with its Device.
     fn push_request(&self, token: &str) -> Option<(RemotePrincipal, Option<PushRegistration>)> {
@@ -280,8 +401,13 @@ pub(crate) async fn upgrade(
         .ok_or_else(unavailable)?
         .routes
         .clone();
-    let space_name = state.membership.name().map_err(|_| unavailable())?;
-    let space_kind = state.membership.kind().map_err(|_| unavailable())?;
+    let reader = state.clone();
+    let (space_name, space_kind) = tokio::task::spawn_blocking(move || {
+        Ok::<_, StoreError>((reader.membership.name()?, reader.membership.kind()?))
+    })
+    .await
+    .map_err(|_| unavailable())?
+    .map_err(|_| unavailable())?;
     {
         let mut inner = state.phone_bridge.inner.lock().map_err(|_| unavailable())?;
         if inner.channels.len() >= CHANNELS || inner.queue.len() >= QUEUED_EVENTS {
@@ -363,7 +489,7 @@ async fn serve(
         tokio::select! {
             _ = state.lifecycle.wait_for_drain() => { close(&mut socket,1012,"Space restarting").await; break; }
             _ = checks.tick() => {
-                if !state.membership.active(&principal) {
+                if !remote::still_active(&state, &principal).await {
                     close(&mut socket,4401,"Renew the Device session").await; break;
                 }
                 seen.refresh(&state, &principal);
@@ -384,7 +510,7 @@ async fn serve(
             }
             value = output.recv() => {
                 let Some(value) = value else { break; };
-                if !state.membership.active(&principal) { close(&mut socket,4401,"Renew the Device session").await; break; }
+                if !remote::still_active(&state, &principal).await { close(&mut socket,4401,"Renew the Device session").await; break; }
                 if state.remote.charge(&principal,0,value.to_string().len() as u64).is_err() {
                     close(&mut socket,1013,"Device or Member byte budget reached").await; break;
                 }
@@ -392,7 +518,7 @@ async fn serve(
             }
             value = socket.recv() => {
                 let Some(Ok(Message::Text(text))) = value else { break; };
-                if !state.membership.active(&principal) { close(&mut socket,4401,"Renew the Device session").await; break; }
+                if !remote::still_active(&state, &principal).await { close(&mut socket,4401,"Renew the Device session").await; break; }
                 if state.remote.charge(&principal,1,text.len() as u64).is_err() {
                     close(&mut socket,1013,"Device or Member budget reached").await; break;
                 }
@@ -402,10 +528,10 @@ async fn serve(
                     if state.remote.charge(&principal,0,pong.to_string().len() as u64).is_err() || !send(&mut socket,&pong).await {break;}
                     continue;
                 }
-                let result = enqueue(&state, &principal, &id, value);
+                let result = enqueue(&state, &principal, &id, value).await;
                 if let Err((request, message)) = result {
                     if let Some(request) = request {
-                        let busy=message.contains("capacity") || message.contains("queue full");
+                        let busy=message == STORE_BUSY || message.contains("capacity") || message.contains("queue full");
                         let envelope=error(request,if busy {"unavailable"} else {"rejected"},message,busy);
                         if state.remote.charge(&principal,0,envelope.to_string().len() as u64).is_err() || !send(&mut socket,&envelope).await {break;}
                     } else { break; }
@@ -417,8 +543,8 @@ async fn serve(
 fn error(id: i64, code: &str, message: &str, retryable: bool) -> serde_json::Value {
     serde_json::json!({"t":"res","id":id,"ok":false,"e":{"code":code,"message":message,"retryable":retryable}})
 }
-fn enqueue(
-    state: &ServerState,
+async fn enqueue(
+    state: &Arc<ServerState>,
     principal: &RemotePrincipal,
     id: &str,
     value: serde_json::Value,
@@ -438,12 +564,22 @@ fn enqueue(
         return Err((Some(request), "Invalid envelope"));
     }
     let params = value.get("p").cloned().unwrap_or(serde_json::Value::Null);
-    authorize_response(&state.workspace, principal, method, &params).map_err(|_| {
-        (
-            Some(request),
-            "This request belongs to another Member or episode",
-        )
-    })?;
+    {
+        let (state, principal) = (state.clone(), principal.clone());
+        let (method, params) = (method.to_owned(), params.clone());
+        remote::blocking(move || {
+            authorize_response(&state.workspace, &principal, &method, &params)
+        })
+        .await
+        .map_err(|error| {
+            let refusal = if error.retryable {
+                STORE_BUSY
+            } else {
+                "This request belongs to another Member or episode"
+            };
+            (Some(request), refusal)
+        })?;
+    }
     let credential =
         host_bridge::credential().map_err(|_| (Some(request), "Phone invocation unavailable"))?;
     let mut inner = state
@@ -514,48 +650,20 @@ pub(crate) async fn poll(
     loop {
         let notified = state.phone_bridge.wake.notified();
         state.host_bridge.check_lease(&lease.token)?;
-        {
-            let mut inner = state.phone_bridge.inner.lock().map_err(|_| unavailable())?;
-            while let Some(event) = inner.queue.pop_front() {
-                if let PhoneHostEvent::Close { .. } = &event {
-                    return Ok(Json(Some(event)));
+        while let Some((event, principal)) = state.phone_bridge.next_event()? {
+            let checked = match principal {
+                Some(principal) => check_event(&state, principal, &event).await,
+                None => Ok(Standing::Entitled),
+            };
+            if checked.as_ref().is_err_and(|error| error.retryable) {
+                // The Store could not answer yet, so the event keeps its place until it expires.
+                if tokio::time::Instant::now() >= until {
+                    return Ok(Json(None));
                 }
-                let Some(channel) = inner.channels.get_mut(channel_id(&event)) else {
-                    continue;
-                };
-                if !state.membership.active(&channel.principal) {
-                    continue;
-                }
-                match &event {
-                    PhoneHostEvent::Open { .. } => channel.delivered = true,
-                    PhoneHostEvent::Request { id, .. } => {
-                        let Some(request) = channel.requests.get_mut(id) else {
-                            continue;
-                        };
-                        if request.created.elapsed() >= DEADLINE {
-                            continue;
-                        }
-                        if authorize_response(
-                            &state.workspace,
-                            &channel.principal,
-                            &request.method,
-                            &request.params,
-                        )
-                        .is_err()
-                        {
-                            let _ = channel.output.try_send(error(
-                                *id,
-                                "rejected",
-                                "This request is no longer yours",
-                                false,
-                            ));
-                            channel.requests.remove(id);
-                            continue;
-                        }
-                        request.delivered = true;
-                    }
-                    PhoneHostEvent::Close { .. } => unreachable!(),
-                }
+                tokio::time::sleep(CHECK_RETRY).await;
+                continue;
+            }
+            if state.phone_bridge.settle_event(&event, checked)? {
                 return Ok(Json(Some(event)));
             }
         }
@@ -586,13 +694,24 @@ pub(crate) async fn publish(
             "Phone envelope exceeds its bound",
         ));
     }
+    let principal = {
+        let inner = state.phone_bridge.inner.lock().map_err(|_| unavailable())?;
+        inner
+            .channels
+            .get(&input.channel_id)
+            .filter(|channel| channel.delivered)
+            .map(|channel| channel.principal.clone())
+    };
+    let Some(principal) = principal else {
+        return Ok(Json(false));
+    };
+    if !remote::still_active(&state, &principal).await {
+        return Ok(Json(false));
+    }
     let mut inner = state.phone_bridge.inner.lock().map_err(|_| unavailable())?;
     let Some(channel) = inner.channels.get_mut(&input.channel_id) else {
         return Ok(Json(false));
     };
-    if !channel.delivered || !state.membership.active(&channel.principal) {
-        return Ok(Json(false));
-    }
     if input.envelope.get("t").and_then(|v| v.as_str()) == Some("res") {
         let Some(id) = input.envelope.get("id").and_then(|v| v.as_i64()) else {
             return Ok(Json(false));
@@ -644,32 +763,40 @@ pub(crate) async fn response_entitlements(
             "Phone entitlement query exceeds its bound",
         ));
     }
-    let principal = state
-        .phone_bridge
-        .principal(&input.credential, &state.workspace, true)
-        .map_err(api_core_error)?;
-    if !state.host_bridge.available() || !state.membership.active(&principal) {
+    if !state.host_bridge.available() {
         return Err(unavailable());
     }
-    Ok(Json(
-        input
-            .requests
-            .into_iter()
-            .filter_map(|r| {
-                state
-                    .workspace
-                    .authorize_host_response(
-                        &principal,
-                        &input.session_id,
-                        r.run_id.as_deref(),
-                        &r.request_id,
-                        None,
-                    )
-                    .is_ok()
-                    .then_some(r.request_id)
-            })
-            .collect(),
-    ))
+    let entitled = remote::blocking(move || {
+        let principal = state
+            .phone_bridge
+            .principal(&input.credential, &state.workspace, true)?;
+        if !state
+            .membership
+            .active(&principal)
+            .map_err(apply_response_store_error)?
+        {
+            return Ok(None);
+        }
+        let mut entitled = Vec::with_capacity(input.requests.len());
+        for request in input.requests {
+            match state.workspace.authorize_host_response(
+                &principal,
+                &input.session_id,
+                request.run_id.as_deref(),
+                &request.request_id,
+                None,
+            ) {
+                Ok(()) => entitled.push(request.request_id),
+                // Not knowing is no refusal: the phone would hide a question its Member can answer.
+                Err(error) if error.retryable => return Err(error),
+                Err(_) => {}
+            }
+        }
+        Ok(Some(entitled))
+    })
+    .await
+    .map_err(api_core_error)?;
+    entitled.map(Json).ok_or_else(unavailable)
 }
 
 fn local_host(remote: &Option<Extension<remote::RemotePeer>>) -> Result<(), ApiError> {
@@ -704,7 +831,7 @@ pub(crate) async fn commit_push(
         .phone_bridge
         .push_request(&input.credential)
         .ok_or_else(|| api_core_error(unauthorized("Phone invocation has expired")))?;
-    if !state.membership.active(&principal) {
+    if !remote::still_active(&state, &principal).await {
         return Err(api_core_error(unauthorized(
             "Remote membership has been revoked",
         )));

@@ -115,7 +115,7 @@ pub(crate) async fn read(
         reader
             .member_presence
             .idle(&request.member_id, Instant::now(), |principal| {
-                reader.membership.active(principal)
+                reader.membership.active(principal).unwrap_or(false)
             })
     })
     .await

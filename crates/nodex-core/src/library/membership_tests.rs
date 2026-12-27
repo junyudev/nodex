@@ -113,10 +113,10 @@ fn session_issuance_rechecks_a_device_revoked_after_authentication() {
         device_credential: device.device_credential,
     };
     let session = space.membership.session(request.clone()).unwrap();
-    assert!(space.membership.active(&session.principal));
+    assert!(space.membership.active(&session.principal).unwrap());
 
     space.membership.revoke(device.device_id).unwrap();
-    assert!(!space.membership.active(&session.principal));
+    assert!(!space.membership.active(&session.principal).unwrap());
     assert!(
         space
             .membership

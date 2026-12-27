@@ -1,11 +1,12 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::time::Duration;
 
 use nodex_core::infrastructure::metrics::{DurationMetric, DurationMetricSnapshot};
 
 #[derive(Default)]
 struct ServerMetricsInner {
+    commit_head: AtomicI64,
     event_replay_lag: AtomicU64,
     event_replay_lag_max: AtomicU64,
     backup_duration: DurationMetric,
@@ -22,6 +23,15 @@ pub(crate) struct ServerMetrics {
 }
 
 impl ServerMetrics {
+    pub(crate) fn record_commit_head(&self, commit_head: i64) {
+        self.inner.commit_head.store(commit_head, Ordering::Relaxed);
+    }
+
+    /// The last commit head Core read.
+    pub(crate) fn commit_head(&self) -> i64 {
+        self.inner.commit_head.load(Ordering::Relaxed)
+    }
+
     pub(crate) fn record_event_replay_lag(&self, commit_head: i64, requested_after: i64) {
         let lag =
             u64::try_from(commit_head.saturating_sub(requested_after).max(0)).unwrap_or(u64::MAX);

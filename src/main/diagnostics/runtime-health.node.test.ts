@@ -24,6 +24,8 @@ describe("runtime-health", () => {
     ({
       request_execution_duration: duration(10 * scale, 20 * scale),
       request_admission_wait: duration(10 * scale, 5 * scale),
+      reader_wait: duration(20 * scale, 5 * scale),
+      reader_hold: duration(20 * scale, 60 * scale),
       writer_execution: duration(4 * scale, 8 * scale),
       writer_queue_wait: duration(4 * scale, 2 * scale),
       transaction_duration: duration(4 * scale, 12 * scale),
@@ -84,6 +86,8 @@ describe("runtime-health", () => {
         requests: 20,
         executionMs: 2,
         admissionWaitMs: 0.5,
+        readerWaitMs: 0.25,
+        readerHoldMs: 3,
         writerCommands: 8,
         writerQueueWaitMs: 0.5,
         transactionMs: 3,

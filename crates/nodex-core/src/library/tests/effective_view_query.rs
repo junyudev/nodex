@@ -1391,6 +1391,7 @@ fn effective_queries_fail_completely_on_input_budgets_and_honor_cancellation() {
     let current = fixture.coordinate();
     let expired = crate::infrastructure::request_execution::within_request_execution(
         crate::infrastructure::request_execution::RequestExecutionContext::new(
+            "test",
             crate::infrastructure::request_execution::RequestExecutionClass::Background,
             crate::infrastructure::sqlite::QueryCancellation::new(),
             std::time::Instant::now(),
@@ -1408,6 +1409,7 @@ fn effective_queries_fail_completely_on_input_budgets_and_honor_cancellation() {
     cancellation.cancel();
     let failure = crate::infrastructure::request_execution::within_request_execution(
         crate::infrastructure::request_execution::RequestExecutionContext::new(
+            "test",
             crate::infrastructure::request_execution::RequestExecutionClass::Background,
             cancellation,
             std::time::Instant::now() + std::time::Duration::from_secs(5),

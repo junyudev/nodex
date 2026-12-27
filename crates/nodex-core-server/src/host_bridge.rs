@@ -8,11 +8,12 @@ use tokio::sync::{Notify, oneshot};
 const CAPACITY: usize = 32;
 const DEADLINE: Duration = Duration::from_secs(25);
 const LEASE_IDLE: Duration = Duration::from_secs(30);
+const CHECK_RETRY: Duration = Duration::from_millis(100);
 pub(crate) const INVOCATION_HEADER: &str = "x-nodex-host-invocation";
 
 struct Pending {
     credential: String,
-    call: HostCall,
+    call: Arc<HostCall>,
     principal: RemotePrincipal,
     created: Instant,
     delivered: bool,
@@ -232,19 +233,78 @@ impl HostBridge {
         inner.lease.as_mut().unwrap().1 = Instant::now();
         Ok(inner)
     }
+    /// The oldest call still waiting for the host. It stays in the queue until `settle_call`, so
+    /// a host that disconnects while its call is being checked loses nothing.
+    fn next_call(
+        &self,
+        token: &str,
+    ) -> Result<Option<(String, RemotePrincipal, Arc<HostCall>)>, ApiError> {
+        let mut inner = self.inner.lock().map_err(|_| unavailable())?;
+        let inner = self.lease(&mut inner, token)?;
+        while let Some(id) = inner.queue.front().cloned() {
+            if let Some(pending) = inner.pending.get(&id)
+                && !pending.reply.is_closed()
+                && pending.created.elapsed() < DEADLINE
+            {
+                return Ok(Some((
+                    id,
+                    pending.principal.clone(),
+                    Arc::clone(&pending.call),
+                )));
+            }
+            inner.queue.pop_front();
+            inner.pending.remove(&id);
+        }
+        Ok(None)
+    }
+    /// Hands a checked call to the host, or tells its Member why it was refused.
+    fn settle_call(
+        &self,
+        token: &str,
+        id: &str,
+        checked: Result<(), CoreError>,
+    ) -> Result<Option<HostInvocation>, ApiError> {
+        let mut inner = self.inner.lock().map_err(|_| unavailable())?;
+        let inner = self.lease(&mut inner, token)?;
+        if inner.queue.front().is_none_or(|front| front != id) {
+            return Ok(None);
+        }
+        inner.queue.pop_front();
+        if let Err(error) = checked {
+            if let Some(pending) = inner.pending.remove(id) {
+                let _ = pending.reply.send(HostCallResult::Error {
+                    message: error.message,
+                });
+            }
+            return Ok(None);
+        }
+        let Some(pending) = inner.pending.get_mut(id) else {
+            return Ok(None);
+        };
+        pending.delivered = true;
+        Ok(Some(HostInvocation {
+            id: id.to_owned(),
+            credential: pending.credential.clone(),
+            call: HostCall::clone(&pending.call),
+        }))
+    }
     pub(crate) fn principal(
         &self,
         token: &str,
         workspace: &ProjectWorkspaceModule,
     ) -> Result<RemotePrincipal, CoreError> {
-        let inner = self
-            .inner
-            .lock()
-            .map_err(|_| unauthorized("Host call is unavailable"))?;
-        let pending =
-            Self::live_call(&inner, token).ok_or_else(|| unauthorized("Host call has expired"))?;
-        authorize_call(workspace, &pending.principal, &pending.call)?;
-        Ok(pending.principal.clone())
+        // The Store answers without this lock, so a slow read never holds up the other calls.
+        let (principal, call) = {
+            let inner = self
+                .inner
+                .lock()
+                .map_err(|_| unauthorized("Host call is unavailable"))?;
+            let pending = Self::live_call(&inner, token)
+                .ok_or_else(|| unauthorized("Host call has expired"))?;
+            (pending.principal.clone(), Arc::clone(&pending.call))
+        };
+        authorize_call(workspace, &principal, &call)?;
+        Ok(principal)
     }
 }
 
@@ -411,35 +471,21 @@ pub(crate) async fn poll(
     let until = tokio::time::Instant::now() + Duration::from_secs(10);
     loop {
         let notified = state.host_bridge.wake.notified();
-        {
-            let mut inner = state.host_bridge.inner.lock().map_err(|_| unavailable())?;
-            let inner = state.host_bridge.lease(&mut inner, &request.token)?;
-            while let Some(id) = inner.queue.pop_front() {
-                let Some(pending) = inner.pending.get_mut(&id) else {
-                    continue;
-                };
-                if pending.reply.is_closed()
-                    || pending.created.elapsed() >= DEADLINE
-                    || !state.membership.active(&pending.principal)
-                {
-                    inner.pending.remove(&id);
-                    continue;
+        while let Some((id, principal, call)) = state.host_bridge.next_call(&request.token)? {
+            let checked = check_call(&state, &principal, &call).await;
+            if checked.as_ref().is_err_and(|error| error.retryable) {
+                // The Store could not answer yet, so the call keeps its place until it expires.
+                if tokio::time::Instant::now() >= until {
+                    return Ok(Json(None));
                 }
-                if let Err(error) =
-                    authorize_call(&state.workspace, &pending.principal, &pending.call)
-                {
-                    let pending = inner.pending.remove(&id).expect("pending call");
-                    let _ = pending.reply.send(HostCallResult::Error {
-                        message: error.message,
-                    });
-                    continue;
-                }
-                pending.delivered = true;
-                return Ok(Json(Some(HostInvocation {
-                    id,
-                    credential: pending.credential.clone(),
-                    call: pending.call.clone(),
-                })));
+                tokio::time::sleep(CHECK_RETRY).await;
+                continue;
+            }
+            if let Some(invocation) = state
+                .host_bridge
+                .settle_call(&request.token, &id, checked)?
+            {
+                return Ok(Json(Some(invocation)));
             }
         }
         // A draining Core answers its own execution owner at once, so the owner can stop it.
@@ -451,6 +497,25 @@ pub(crate) async fn poll(
             return Ok(Json(None));
         }
     }
+}
+/// Checks a call against the Store on a thread that may wait for it.
+async fn check_call(
+    state: &Arc<ServerState>,
+    principal: &RemotePrincipal,
+    call: &Arc<HostCall>,
+) -> Result<(), CoreError> {
+    let (state, principal, call) = (state.clone(), principal.clone(), Arc::clone(call));
+    remote::blocking(move || {
+        if !state
+            .membership
+            .active(&principal)
+            .map_err(apply_response_store_error)?
+        {
+            return Err(unauthorized("Membership was revoked"));
+        }
+        authorize_call(&state.workspace, &principal, &call)
+    })
+    .await
 }
 struct Retire {
     state: Arc<ServerState>,
@@ -485,7 +550,10 @@ pub(crate) async fn call(
             "Host call exceeds its bound",
         ));
     }
-    authorize_call(&state.workspace, &principal, &request).map_err(api_core_error)?;
+    let request = Arc::new(request);
+    check_call(&state, &principal, &request)
+        .await
+        .map_err(api_core_error)?;
     let id = credential()?;
     let invocation = credential()?;
     let (reply, result) = oneshot::channel();
@@ -531,7 +599,8 @@ pub(crate) async fn call(
     }
     .map_err(|_| unavailable())?
     .map_err(|_| unavailable())?;
-    if !state.membership.active(&principal) {
+    // The answer is the Member's only while they still are one.
+    if !remote::still_active(&state, &principal).await {
         return Err(ApiError::new(
             StatusCode::FORBIDDEN,
             "Membership was revoked",
@@ -555,13 +624,18 @@ pub(crate) async fn complete(
             "Host response exceeds its bound",
         ));
     }
+    let principal = {
+        let mut inner = state.host_bridge.inner.lock().map_err(|_| unavailable())?;
+        let inner = state.host_bridge.lease(&mut inner, &request.token)?;
+        let pending = inner.pending.get(&request.id).ok_or_else(unavailable)?;
+        pending.principal.clone()
+    };
+    // The host learns here that a withdrawn Member's answer no longer counts.
+    let active = remote::still_active(&state, &principal).await;
     let mut inner = state.host_bridge.inner.lock().map_err(|_| unavailable())?;
     let inner = state.host_bridge.lease(&mut inner, &request.token)?;
     let pending = inner.pending.remove(&request.id).ok_or_else(unavailable)?;
-    if !pending.delivered
-        || pending.created.elapsed() >= DEADLINE
-        || !state.membership.active(&pending.principal)
-    {
+    if !active || !pending.delivered || pending.created.elapsed() >= DEADLINE {
         return Err(unavailable());
     }
     Ok(Json(pending.reply.send(request.result).is_ok()))
