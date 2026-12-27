@@ -45,8 +45,7 @@ struct SessionRow {
     archived: i64,
     archived_at: Option<String>,
     unread: i64,
-    snoozed_until: Option<String>,
-    snoozed_at: Option<i64>,
+    snooze: Option<nodex_core_contracts::workspace::SessionSnooze>,
     woke_at: Option<i64>,
     page_turn: Option<PageTurn>,
     wait: Option<nodex_core_contracts::waits::SessionWait>,
@@ -179,7 +178,7 @@ pub(super) fn read(
         }
         ProjectWorkspaceRead::NextSessionSnooze => {
             let work = connection.query_row(
-                "WITH work AS (SELECT member_id,session_id,snoozed_until AS wake_at,snoozed_until,NULL AS delivery_id FROM member_session_snoozes UNION ALL SELECT member_id,session_id,next_attempt_at AS wake_at,snoozed_until,delivery_id FROM member_session_snooze_deliveries) SELECT session.id,work.member_id,work.wake_at,work.snoozed_until,work.delivery_id FROM work JOIN project_sessions session ON session.id=work.session_id JOIN members member ON member.id=work.member_id AND member.library_id=?1 AND member.lifecycle='active' WHERE session.archived=0 AND (session.project_id IS NULL OR EXISTS (SELECT 1 FROM projects owner WHERE owner.id=session.project_id AND owner.library_id=?1)) ORDER BY work.wake_at,session.id,work.member_id,work.delivery_id LIMIT 1",
+                "WITH work AS (SELECT member_id,session_id,snoozed_until AS wake_at,snoozed_until,NULL AS delivery_id FROM member_session_snoozes WHERE snoozed_until IS NOT NULL UNION ALL SELECT member_id,session_id,next_attempt_at AS wake_at,snoozed_until,delivery_id FROM member_session_snooze_deliveries) SELECT session.id,work.member_id,work.wake_at,work.snoozed_until,work.delivery_id FROM work JOIN project_sessions session ON session.id=work.session_id JOIN members member ON member.id=work.member_id AND member.library_id=?1 AND member.lifecycle='active' WHERE session.archived=0 AND (session.project_id IS NULL OR EXISTS (SELECT 1 FROM projects owner WHERE owner.id=session.project_id AND owner.library_id=?1)) ORDER BY work.wake_at,session.id,work.member_id,work.delivery_id LIMIT 1",
                 [library_id], |row| Ok((row.get::<_,String>(0)?, row.get::<_,String>(1)?, row.get::<_,String>(2)?, row.get::<_,String>(3)?, row.get::<_,Option<String>>(4)?)),
             ).optional()?;
             let Some((id, owed, wake_at, snoozed_until, delivery_id)) = work else {
@@ -1258,7 +1257,7 @@ fn read_session(
                thread.thread_preview, session.created_at, session.updated_at, \
                execution.runtime_id, execution.runtime_thread_id, {}, \
                EXISTS(SELECT 1 FROM managed_chats managed WHERE managed.session_id = session.id), \
-               {}, {}, {}, {}, {}, {}, {}, {}, {}, decision.kind AS decision_run_kind \
+               {}, {}, {}, {}, {}, {}, {}, {}, decision.kind AS decision_run_kind \
              FROM project_sessions session \
              LEFT JOIN nodex_decision_runs decision ON decision.session_id = session.id \
              LEFT JOIN project_session_threads link ON link.session_id = session.id \
@@ -1272,7 +1271,7 @@ fn read_session(
                 super::member_attention::pinned_sql("session.id", "?3"),
                 super::member_attention::pinned_order_sql("session.id", "?3"),
                 super::member_attention::unread_sql("session.id", "?3"),
-                super::member_attention::snoozed_until_sql("session.id", "?3"),
+                super::member_attention::snooze_sql("session.id", "?3"),
                 super::chat_stewardship::may_manage_sql("session.id", "?3"),
                 super::chat_stewardship::may_stop_sql(
                     "session.id",
@@ -1282,7 +1281,6 @@ fn read_session(
                 super::chat_folder::SUMMARY_COLUMN,
                 super::member_attention::settled_at_sql("session.id", "?3"),
                 super::member_attention::attention_at_sql("session"),
-                super::member_attention::snoozed_at_sql("session.id", "?3"),
                 super::member_attention::woke_at_sql("session.id", "?3"),
                 super::page_turn::chat_turn_column("session.id", "?2", "?3"),
                 super::waits::session_wait_column("session.id"),
@@ -1308,9 +1306,8 @@ fn session_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SessionRow> {
         archived: row.get(6)?,
         archived_at: row.get(7)?,
         unread: row.get(8)?,
-        snoozed_until: row.get(16)?,
-        snoozed_at: row.get(23)?,
-        woke_at: row.get(24)?,
+        snooze: super::member_attention::snooze_from_row(row, 16)?,
+        woke_at: row.get(23)?,
         page_turn: super::page_turn::chat_turn_from_row(row)?,
         wait: super::waits::session_wait_from_row(row)?,
         settled_at: row.get(21)?,
@@ -1353,8 +1350,7 @@ fn session_summary(row: SessionRow) -> ProjectWorkspaceSessionSummary {
         archived: row.archived == 1,
         archived_at: row.archived_at,
         unread: row.unread == 1,
-        snoozed_until: row.snoozed_until,
-        snoozed_at: row.snoozed_at,
+        snooze: row.snooze,
         woke_at: row.woke_at,
         page_turn: row.page_turn,
         settled_at: row.settled_at,

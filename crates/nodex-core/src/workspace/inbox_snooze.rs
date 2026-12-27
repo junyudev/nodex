@@ -14,7 +14,7 @@ const PENDING: &str = "
       AND rows.member_id=deferral.member_id AND rows.episode=deferral.episode AND rows.in_inbox=1
     LEFT JOIN inbox_snooze_notifications intent ON intent.page_id=deferral.page_id
       AND intent.member_id=deferral.member_id AND intent.episode=deferral.episode
-    WHERE rows.library_id=?1 AND intent.id IS NULL
+    WHERE rows.library_id=?1 AND intent.id IS NULL AND deferral.until_at IS NOT NULL
       AND NOT EXISTS(SELECT 1 FROM member_session_snoozes snooze
         WHERE snooze.session_id=deferral.linked_session_id AND snooze.member_id=deferral.member_id)
 ";
@@ -40,17 +40,20 @@ pub(in crate::workspace) fn now(connection: &Connection) -> Result<String, Store
     normalize_time(&sqlite_now(connection)?)
 }
 
+/// Without a time the Pages stay away until someone wakes them. Their chat holds that snooze, so
+/// a Page without one needs a time.
 pub(super) fn set_entries(
     connection: &Connection,
     context: &BoundModuleContext,
     pages: &[String],
-    until: &str,
+    until: Option<&str>,
     now: &str,
 ) -> Result<(), StoreError> {
     require_decision_authority(context)?;
-    let until = normalize_time(until)?;
+    let until = until.map(normalize_time).transpose()?;
+    let until = until.as_deref();
     let now = normalize_time(now)?;
-    if until <= now {
+    if until.is_some_and(|until| until <= now.as_str()) {
         return Err(invalid("Choose a return time in the future")
             .with_recovery(CoreErrorRecovery::InboxSnoozeTimePassed));
     }
@@ -80,10 +83,12 @@ pub(super) fn set_entries(
             .optional()?;
         if let Some(chat) = chat {
             member_attention::reopen(connection, &member, &chat)?;
-            member_attention::snooze_chat(connection, &member, &chat, &until, &now)?;
-            link_chat_turns(connection, &member, &chat, &until, &now)?;
+            member_attention::snooze_chat(connection, &member, &chat, until, &now)?;
+            link_chat_turns(connection, &member, &chat, until, &now)?;
+        } else if until.is_none() {
+            return Err(invalid("Only work with a chat can wait until you wake it"));
         } else {
-            set_episode(connection, page, &member, &episode, &until, &now, None)?;
+            set_episode(connection, page, &member, &episode, until, &now, None)?;
         }
     }
     Ok(())
@@ -94,7 +99,7 @@ fn set_episode(
     page: &str,
     member: &str,
     episode: &str,
-    until: &str,
+    until: Option<&str>,
     now: &str,
     chat: Option<&str>,
 ) -> Result<(), StoreError> {
@@ -126,10 +131,10 @@ pub(in crate::workspace) fn link_chat_turns(
     connection: &Connection,
     member: &str,
     chat: &str,
-    until: &str,
+    until: Option<&str>,
     now: &str,
 ) -> Result<(), StoreError> {
-    let until = normalize_time(until)?;
+    let until = until.map(normalize_time).transpose()?;
     let now = normalize_time(now)?;
     let turns = connection.prepare(
         "SELECT row.page_id,row.episode FROM page_active_chats active
@@ -140,7 +145,15 @@ pub(in crate::workspace) fn link_chat_turns(
     )?.query_map(params![chat,member], |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?)))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for (page, episode) in &turns {
-        set_episode(connection, page, member, episode, &until, &now, Some(chat))?;
+        set_episode(
+            connection,
+            page,
+            member,
+            episode,
+            until.as_deref(),
+            &now,
+            Some(chat),
+        )?;
     }
     if !turns.is_empty() {
         member_attention::invalidate(connection, chat, true)?;
@@ -335,7 +348,7 @@ pub(in crate::workspace) fn apply(
             match intent {
                 ProjectWorkspaceIntent::SetInboxSnooze { page_ids, until } => {
                     let pages = unique_page_ids(page_ids, MAX_BULK_PAGES)?;
-                    set_entries(connection, context, &pages, until, &now)?;
+                    set_entries(connection, context, &pages, Some(until), &now)?;
                     effects.page_ids = pages;
                 }
                 ProjectWorkspaceIntent::SnoozeInboxRow {
@@ -357,7 +370,7 @@ pub(in crate::workspace) fn apply(
                         }
                         None => require_member_waiting(connection, library_id, context, &pages)?,
                     }
-                    set_entries(connection, context, &pages, until, &now)?;
+                    set_entries(connection, context, &pages, until.as_deref(), &now)?;
                     effects.page_ids = pages;
                 }
                 ProjectWorkspaceIntent::SettleInboxTurn {

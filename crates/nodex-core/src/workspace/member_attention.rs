@@ -6,6 +6,7 @@
 //! state, and anything that asks for them again reopens it: their own message, marking it unread,
 //! a snooze ending, a pin, or its Agent stopping to ask for them.
 use crate::infrastructure::sqlite::StoreError;
+use nodex_core_contracts::workspace::SessionSnooze;
 use rusqlite::{Connection, params};
 
 use crate::infrastructure::local_commit::CommitContext;
@@ -34,17 +35,29 @@ pub(super) fn pinned_order_sql(session: &str, member: &str) -> String {
     )
 }
 
-/// When `member` asked to be snoozed of the chat `session`, or NULL.
-pub(super) fn snoozed_until_sql(session: &str, member: &str) -> String {
+/// The snooze `member` set on the chat `session` as JSON for [`snooze_from_row`], or NULL. A
+/// snooze without a return time is still a snooze, so never test its time for one.
+pub(super) fn snooze_sql(session: &str, member: &str) -> String {
     format!(
-        "(SELECT member_snooze.snoozed_until FROM member_session_snoozes member_snooze WHERE member_snooze.session_id={session} AND member_snooze.member_id={member})"
+        "(SELECT json_object('until',member_snooze.snoozed_until,'set_at',member_snooze.snoozed_at) FROM member_session_snoozes member_snooze WHERE member_snooze.session_id={session} AND member_snooze.member_id={member})"
     )
 }
 
-pub(super) fn snoozed_at_sql(session: &str, member: &str) -> String {
-    format!(
-        "(SELECT s.snoozed_at FROM member_session_snoozes s WHERE s.session_id={session} AND s.member_id={member})"
-    )
+pub(super) fn snooze_from_row(
+    row: &rusqlite::Row<'_>,
+    index: usize,
+) -> rusqlite::Result<Option<SessionSnooze>> {
+    row.get::<_, Option<String>>(index)?
+        .map(|snooze| {
+            serde_json::from_str(&snooze).map_err(|error| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    index,
+                    rusqlite::types::Type::Text,
+                    Box::new(error),
+                )
+            })
+        })
+        .transpose()
 }
 
 pub(super) fn woke_at_sql(session: &str, member: &str) -> String {
@@ -144,12 +157,13 @@ pub(super) fn wake_for_request(
     Ok(())
 }
 
-/// Store one Member's snooze and end any pin and earlier return.
+/// Store one Member's snooze and end any pin and earlier return. Without a time, the chat stays
+/// away until someone wakes it.
 pub(super) fn snooze_chat(
     c: &Connection,
     member: &str,
     session: &str,
-    until: &str,
+    until: Option<&str>,
     now: &str,
 ) -> Result<(), StoreError> {
     super::sidebar_pins::unpin(c, member, session, now)?;
@@ -240,7 +254,7 @@ pub(super) fn automatic_settlement_sql(library: &str, member: &str) -> String {
         settled = settled_at_sql("session.id", member),
         pinned = pinned_sql("session.id", member),
         unread = unread_sql("session.id", member),
-        snoozed = snoozed_until_sql("session.id", member),
+        snoozed = snooze_sql("session.id", member),
     )
 }
 

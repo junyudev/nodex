@@ -430,7 +430,13 @@ pub(in crate::workspace) fn apply_reliable(
                         InboxChatScope::Any,
                     )?;
                     if let ProjectWorkspaceInboxDispatchAction::Snooze { snoozed_until } = &action {
-                        snooze::set_entries(connection, context, &pages, snoozed_until, &now)?;
+                        snooze::set_entries(
+                            connection,
+                            context,
+                            &pages,
+                            Some(snoozed_until),
+                            &now,
+                        )?;
                         let mut effects = simple_effects("inbox_set_snooze", &now);
                         effects.page_ids = pages;
                         return Ok(effects);
@@ -973,7 +979,7 @@ fn decide(
         start::withdraw(connection, page)?;
     }
     if let ProjectWorkspaceInboxDispatchAction::Snooze { snoozed_until } = action {
-        snooze::set_entries(connection, context, pages, snoozed_until, now)?;
+        snooze::set_entries(connection, context, pages, Some(snoozed_until), now)?;
         finish_proposal(connection, proposal_id, &action_json(action)?, now)?;
         let mut effects = simple_effects("inbox_confirm_snooze", now);
         effects.page_ids = pages.to_vec();

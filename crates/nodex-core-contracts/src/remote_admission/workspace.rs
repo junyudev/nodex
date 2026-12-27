@@ -173,6 +173,7 @@ impl RemoteAdmission for ProjectWorkspaceIntent {
                 ProjectSessionIntent::SetUnread { .. }
                 | ProjectSessionIntent::SetPinned { .. }
                 | ProjectSessionIntent::SetSnooze { .. }
+                | ProjectSessionIntent::EndSnooze
                 | ProjectSessionIntent::RecordAttention { .. }
                 | ProjectSessionIntent::RecordUserMessage { .. }
                 | ProjectSessionIntent::AdmitRuntimeMessage {

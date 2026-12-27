@@ -6001,7 +6001,7 @@ CREATE TABLE inbox_deferrals (
   member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
   episode TEXT NOT NULL,
   set_at TEXT NOT NULL,
-  until_at TEXT NOT NULL, linked_session_id TEXT REFERENCES project_sessions(id) ON DELETE SET NULL,
+  until_at TEXT, linked_session_id TEXT REFERENCES project_sessions(id) ON DELETE SET NULL,
   PRIMARY KEY(page_id,member_id,episode)
 ) WITHOUT ROWID, STRICT;
 CREATE INDEX inbox_deferrals_due ON inbox_deferrals(until_at,page_id,member_id);
@@ -6134,7 +6134,7 @@ CREATE INDEX member_session_pin_session ON member_session_pins(session_id);
 CREATE TABLE member_session_snoozes (
  member_id TEXT NOT NULL REFERENCES members(id),
  session_id TEXT NOT NULL REFERENCES project_sessions(id) ON DELETE CASCADE,
- snoozed_until TEXT NOT NULL, snoozed_at INTEGER CHECK(snoozed_at >= 0),
+ snoozed_until TEXT, snoozed_at INTEGER CHECK(snoozed_at >= 0),
  PRIMARY KEY(member_id,session_id)
 ) WITHOUT ROWID, STRICT;
 CREATE INDEX member_session_snooze_due ON member_session_snoozes(snoozed_until,session_id,member_id);
@@ -6455,4 +6455,4 @@ BEGIN
     WHERE chat_wait.id = NEW.wait_id ON CONFLICT DO NOTHING;
 END;
 
-PRAGMA user_version=241;
+PRAGMA user_version=242;

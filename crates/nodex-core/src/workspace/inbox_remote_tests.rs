@@ -1072,7 +1072,7 @@ fn agent_inbox_decisions_use_the_agents_member_and_capture_its_actor() {
                     intent: Box::new(ProjectWorkspaceIntent::SnoozeInboxRow {
                         page_id: page.into(),
                         episode: Some(episode.into()),
-                        until: "2099-12-11T00:00:00Z".into(),
+                        until: Some("2099-12-11T00:00:00Z".into()),
                     }),
                 },
             ),

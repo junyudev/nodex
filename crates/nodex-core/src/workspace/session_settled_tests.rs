@@ -258,7 +258,7 @@ fn settling_clears_the_members_pin_snooze_and_unread_mark() {
         (
             "snooze",
             ProjectSessionIntent::SetSnooze {
-                snoozed_until: Some(tomorrow()),
+                until: Some(tomorrow()),
             },
         ),
     ] {
@@ -272,12 +272,12 @@ fn settling_clears_the_members_pin_snooze_and_unread_mark() {
         let before = session(&w.module, "session:a");
         assert!(before.unread);
         assert_eq!(before.pinned, name == "pin");
-        assert_eq!(before.snoozed_until.is_some(), name == "snooze");
+        assert_eq!(before.snooze.is_some(), name == "snooze");
 
         settle(&w.module, &format!("settle-{name}"), "session:a", true);
         let settled = session(&w.module, "session:a");
         assert!(settled.settled_at.is_some());
-        assert!(!settled.pinned && !settled.unread && settled.snoozed_until.is_none());
+        assert!(!settled.pinned && !settled.unread && settled.snooze.is_none());
         settle(&w.module, &format!("reopen-{name}"), "session:a", false);
     }
 }
@@ -978,7 +978,7 @@ fn idle_sweep_finishes_only_quiet_started_chats_and_repeats_as_a_no_op() {
         "remind",
         "session:snoozed",
         ProjectSessionIntent::SetSnooze {
-            snoozed_until: Some(tomorrow()),
+            until: Some(tomorrow()),
         },
     );
     let member = local_member(&w);

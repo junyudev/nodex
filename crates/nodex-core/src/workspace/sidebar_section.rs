@@ -97,7 +97,7 @@ pub(super) fn read_session_sidebar_placements(
         .prepare(
             "WITH requested(session_id) AS (SELECT DISTINCT value FROM json_each(?2)) \
              SELECT session.id, session.project_id, EXISTS(SELECT 1 FROM member_session_unread attention WHERE attention.session_id=session.id AND attention.member_id=?3), \
-               (SELECT snooze.snoozed_until FROM member_session_snoozes snooze WHERE snooze.session_id=session.id AND snooze.member_id=?3), \
+               (SELECT json_object('until',snooze.snoozed_until,'set_at',snooze.snoozed_at) FROM member_session_snoozes snooze WHERE snooze.session_id=session.id AND snooze.member_id=?3), \
                CASE WHEN NOT EXISTS (SELECT 1 FROM project_session_side_chats side \
                  WHERE side.session_id = session.id) AND NOT EXISTS (SELECT 1 FROM nodex_decision_runs decision WHERE decision.session_id = session.id) THEN COALESCE( \
                  (SELECT item.section_id FROM workspace_sidebar_section_items item \
@@ -126,7 +126,7 @@ pub(super) fn read_session_sidebar_placements(
                 session_id: row.get(0)?,
                 project_id: row.get(1)?,
                 unread: row.get(2)?,
-                snoozed_until: row.get(3)?,
+                snooze: super::member_attention::snooze_from_row(row, 3)?,
                 section_id: row.get(4)?,
                 hidden: row.get(5)?,
                 managed: row.get(6)?,

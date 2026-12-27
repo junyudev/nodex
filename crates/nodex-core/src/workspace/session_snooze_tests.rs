@@ -35,13 +35,19 @@ fn session(
     };
     session
 }
+fn snoozed_until(module: &ProjectWorkspaceModule, id: &str) -> Option<String> {
+    session(module, id).snooze.and_then(|snooze| snooze.until)
+}
+fn snoozed_at(module: &ProjectWorkspaceModule, id: &str) -> Option<i64> {
+    session(module, id).snooze.and_then(|snooze| snooze.set_at)
+}
 fn snooze(module: &ProjectWorkspaceModule, operation: &str, id: &str, value: &str) {
     mutate(
         module,
         operation,
         id,
         ProjectSessionIntent::SetSnooze {
-            snoozed_until: Some(value.into()),
+            until: Some(value.into()),
         },
     );
 }
@@ -52,13 +58,13 @@ fn snooze_validates_normalizes_replaces_clears_and_replays() {
     create_session_thread(&w.module, "create", "chat", "thread", None, 1);
     snooze(&w.module, "set", "chat", "2020-01-01T10:00:00+01:00");
     assert_eq!(
-        session(&w.module, "chat").snoozed_until.as_deref(),
+        snoozed_until(&w.module, "chat").as_deref(),
         Some("2020-01-01T09:00:00.000Z")
     );
     snooze(&w.module, "replace", "chat", "2020-01-02T00:00:00Z");
     snooze(&w.module, "set", "chat", "2020-01-01T10:00:00+01:00");
     assert_eq!(
-        session(&w.module, "chat").snoozed_until.as_deref(),
+        snoozed_until(&w.module, "chat").as_deref(),
         Some("2020-01-02T00:00:00.000Z")
     );
     for (index, bad) in ["tomorrow", "2026-01-01T00:00:00", "2099-01-01T00:00:00Z"]
@@ -74,7 +80,7 @@ fn snooze_validates_normalizes_replaces_clears_and_replays() {
                         ProjectWorkspaceIntent::MutateSession {
                             session_id: "chat".into(),
                             intent: ProjectSessionIntent::SetSnooze {
-                                snoozed_until: Some((*bad).into())
+                                until: Some((*bad).into())
                             },
                         }
                     )
@@ -97,22 +103,15 @@ fn snooze_validates_normalizes_replaces_clears_and_replays() {
                     ProjectWorkspaceIntent::MutateSession {
                         session_id: "chat".into(),
                         intent: ProjectSessionIntent::SetSnooze {
-                            snoozed_until: Some(rejected)
+                            until: Some(rejected)
                         },
                     }
                 )
             )
             .is_err()
     );
-    mutate(
-        &w.module,
-        "clear",
-        "chat",
-        ProjectSessionIntent::SetSnooze {
-            snoozed_until: None,
-        },
-    );
-    assert_eq!(session(&w.module, "chat").snoozed_until, None);
+    mutate(&w.module, "clear", "chat", ProjectSessionIntent::EndSnooze);
+    assert_eq!(snoozed_until(&w.module, "chat"), None);
 }
 
 #[test]
@@ -158,7 +157,7 @@ fn only_first_due_exact_value_claim_wins_even_after_reopening_core() {
     snooze(&restarted, "reschedule", "chat", "2020-01-02T00:00:00Z");
     assert!(claim(&restarted, "stale-claim", "2020-01-01T00:00:00.000Z").is_empty());
     assert_eq!(
-        session(&restarted, "chat").snoozed_until.as_deref(),
+        snoozed_until(&restarted, "chat").as_deref(),
         Some("2020-01-02T00:00:00.000Z")
     );
     let future = (chrono::Utc::now() + chrono::Duration::hours(1))
@@ -190,7 +189,7 @@ fn opening_and_agent_activity_preserve_snoozes_while_user_sends_and_archive_canc
         "chat",
         ProjectSessionIntent::SetUnread { unread: true },
     );
-    assert!(session(&w.module, "chat").snoozed_until.is_some());
+    assert!(snoozed_until(&w.module, "chat").is_some());
     mutate(
         &w.module,
         "user-message",
@@ -199,7 +198,7 @@ fn opening_and_agent_activity_preserve_snoozes_while_user_sends_and_archive_canc
             message_id: "message".into(),
         },
     );
-    assert_eq!(session(&w.module, "chat").snoozed_until, None);
+    assert_eq!(snoozed_until(&w.module, "chat"), None);
     snooze(&w.module, "reschedule", "chat", "2020-01-02T00:00:00Z");
     mutate(
         &w.module,
@@ -209,7 +208,7 @@ fn opening_and_agent_activity_preserve_snoozes_while_user_sends_and_archive_canc
             message_id: "message".into(),
         },
     );
-    assert!(session(&w.module, "chat").snoozed_until.is_some());
+    assert!(snoozed_until(&w.module, "chat").is_some());
     mutate(
         &w.module,
         "archive",
@@ -229,10 +228,10 @@ fn opening_and_agent_activity_preserve_snoozes_while_user_sends_and_archive_canc
         "chat",
         ProjectSessionIntent::SetArchived { archived: false },
     );
-    assert_eq!(session(&w.module, "chat").snoozed_until, None);
+    assert_eq!(snoozed_until(&w.module, "chat"), None);
     // A fork gets a fresh Session and execution binding; organization state is never copied.
     create_session_thread(&w.module, "fork", "fork", "fork-thread", None, 1);
-    assert_eq!(session(&w.module, "fork").snoozed_until, None);
+    assert_eq!(snoozed_until(&w.module, "fork"), None);
 }
 
 #[test]
@@ -282,7 +281,7 @@ fn claimed_delivery_survives_restart_and_settles_once_or_is_cancelled() {
             deliver: true,
         },
     );
-    assert_eq!(session(&w.module, "chat").snoozed_until, None);
+    assert_eq!(snoozed_until(&w.module, "chat"), None);
     let restarted = ProjectWorkspaceModule::new("profile-1", "library-1", &w.kernel).unwrap();
     let ProjectWorkspaceReadValue::NextSessionSnooze {
         delivery: Some(delivery),
@@ -384,7 +383,7 @@ fn native_queue_acceptance_cancels_atomically_and_retains_agent_provenance() {
         "agent-message",
         "<codex_delegation><source_thread_id>agent</source_thread_id><input>Update</input></codex_delegation>",
     );
-    assert!(session(&w.module, "chat").snoozed_until.is_some());
+    assert!(snoozed_until(&w.module, "chat").is_some());
     apply(
         &w.module,
         "agent-capture-with-attachments",
@@ -397,16 +396,16 @@ fn native_queue_acceptance_cancels_atomically_and_retains_agent_provenance() {
             )]),
         },
     );
-    assert!(session(&w.module, "chat").snoozed_until.is_some());
+    assert!(snoozed_until(&w.module, "chat").is_some());
     queue("person-queue", "person-message", "Continue later");
-    assert_eq!(session(&w.module, "chat").snoozed_until, None);
+    assert_eq!(snoozed_until(&w.module, "chat"), None);
     snooze(&w.module, "new-snooze", "chat", "2020-01-02T00:00:00Z");
     queue(
         "edit-existing",
         "person-message",
         "Continue with the updated details",
     );
-    assert!(session(&w.module, "chat").snoozed_until.is_some());
+    assert!(snoozed_until(&w.module, "chat").is_some());
 }
 
 #[test]
@@ -491,23 +490,67 @@ fn a_snooze_defers_the_current_ask_and_only_a_new_ask_wakes_it() {
     pin("pin-first");
     snooze(&w.module, "defer", "chat", "2020-01-01T00:00:00Z");
     let deferred = session(&w.module, "chat");
-    let set_at = deferred.snoozed_at.expect("snooze set time");
+    let set_at = snoozed_at(&w.module, "chat").expect("snooze set time");
     assert!(!deferred.pinned);
     attention("completion", None);
     attention("same-ask", Some(set_at));
     assert_eq!(
-        session(&w.module, "chat").snoozed_until,
-        deferred.snoozed_until
+        snoozed_until(&w.module, "chat"),
+        deferred.snooze.and_then(|snooze| snooze.until)
     );
     attention("new-ask", Some(set_at + 1));
-    assert!(session(&w.module, "chat").snoozed_at.is_none());
+    assert!(snoozed_at(&w.module, "chat").is_none());
     assert!(session(&w.module, "chat").woke_at.is_none());
     snooze(&w.module, "again", "chat", "2020-01-01T00:00:00Z");
     pin("wake-by-pin");
     let pinned = session(&w.module, "chat");
     assert!(pinned.pinned);
-    assert!(pinned.snoozed_at.is_none());
+    assert!(pinned.snooze.is_none());
     assert!(pinned.woke_at.is_none());
+}
+
+#[test]
+fn a_snooze_without_a_return_time_waits_for_the_member_or_a_new_ask() {
+    let w = seeded_workspace();
+    create_session_thread(&w.module, "create", "chat", "thread", None, 1);
+    let hold = |operation| {
+        mutate(
+            &w.module,
+            operation,
+            "chat",
+            ProjectSessionIntent::SetSnooze { until: None },
+        )
+    };
+    let held = || session(&w.module, "chat").snooze;
+    let next = || {
+        let ProjectWorkspaceReadValue::NextSessionSnooze { session, .. } =
+            read(&w.module, ProjectWorkspaceRead::NextSessionSnooze)
+        else {
+            panic!("next snooze")
+        };
+        session
+    };
+    snooze(&w.module, "timed", "chat", "2020-01-01T00:00:00Z");
+    assert!(next().is_some());
+    hold("hold");
+    let snoozed = held().expect("still snoozed");
+    assert_eq!(snoozed.until, None);
+    // Nothing ever comes due, so the host has no wake to schedule.
+    assert!(next().is_none());
+    mutate(
+        &w.module,
+        "new-ask",
+        "chat",
+        ProjectSessionIntent::RecordAttention {
+            seen: true,
+            asked_at: Some(snoozed.set_at.unwrap() + 1),
+            source_seen: false,
+        },
+    );
+    assert!(held().is_none());
+    hold("hold-again");
+    mutate(&w.module, "wake", "chat", ProjectSessionIntent::EndSnooze);
+    assert!(held().is_none());
 }
 
 #[test]
@@ -540,7 +583,7 @@ fn a_due_wake_lasts_until_seen_messaged_settled_or_snoozed_again() {
             },
         );
         assert!(session(&w.module, id).woke_at.is_some());
-        assert!(session(&w.module, id).snoozed_at.is_none());
+        assert!(snoozed_at(&w.module, id).is_none());
     }
     mutate(
         &w.module,
