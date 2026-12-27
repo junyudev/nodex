@@ -47,7 +47,7 @@ it.effect("queued readers bind to a replacement after an executing read is inter
       const originalPost = worker.postMessage.bind(worker);
       const posted = vi.spyOn(worker, "postMessage").mockImplementation((message, ...rest) => {
         originalPost(message, ...rest);
-        if (typeof message.sql === "string" && message.sql.includes("WITH RECURSIVE")) announce();
+        if (message.statements?.[0]?.sql.includes("WITH RECURSIVE")) announce();
       });
       const terminated = vi.spyOn(worker, "terminate");
 
