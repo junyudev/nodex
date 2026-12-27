@@ -702,6 +702,11 @@ pub struct CoreHealthMetrics {
     pub command_latency: HealthDurationMetric,
     pub writer_queue_wait: HealthDurationMetric,
     pub writer_execution: HealthDurationMetric,
+    /// Time reads waited for a SQLite connection, and time they kept one.
+    #[serde(default)]
+    pub reader_wait: HealthDurationMetric,
+    #[serde(default)]
+    pub reader_hold: HealthDurationMetric,
     pub transaction_duration: HealthDurationMetric,
     pub document_cache_entries: u64,
     pub document_cache_state_bytes: u64,

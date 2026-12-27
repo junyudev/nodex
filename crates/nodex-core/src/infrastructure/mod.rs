@@ -28,6 +28,7 @@ pub(crate) mod prepared_blobs;
 pub mod projection_impact;
 pub(crate) mod projection_requirement_extractor;
 pub(crate) mod projection_scope_head;
+pub mod read_pool;
 pub mod request_execution;
 pub mod schema;
 pub mod sqlite;

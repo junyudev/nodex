@@ -2,6 +2,7 @@
 use nodex_core_protocol::document_module_wire;
 
 mod agent_attribution;
+mod bound_request;
 mod connections;
 mod document_live;
 mod document_wire;
@@ -62,6 +63,7 @@ use nodex_core::infrastructure::event_log::{
 use nodex_core::infrastructure::metrics::DurationMetricSnapshot;
 use nodex_core::infrastructure::migration::StorePreparationEvent;
 use nodex_core::infrastructure::module_receipts::{module_storage_name, read_module_receipt};
+use nodex_core::infrastructure::request_execution::RequestOperation;
 use nodex_core::infrastructure::sqlite::{
     StoreError, StoreErrorCode, transaction_duration_metrics, with_immediate_transaction,
 };
@@ -338,13 +340,6 @@ impl CommitWakeScanner {
             event_log,
             scan_limit,
         }
-    }
-
-    async fn barrier(&self) -> Result<(StoreEpoch, i64), StoreError> {
-        let event_log = self.event_log.clone();
-        tokio::task::spawn_blocking(move || event_log.stream_barrier())
-            .await
-            .map_err(blocking_event_delivery_error)?
     }
 
     async fn scan(
@@ -698,7 +693,10 @@ fn bind_authenticated_connection(
 
 async fn health(State(state): State<Arc<ServerState>>) -> Json<HealthResponse> {
     let descriptor = descriptor_snapshot(&state);
-    let (status, metrics) = health_metrics(&state);
+    let reader = Arc::clone(&state);
+    let (status, metrics) = tokio::task::spawn_blocking(move || health_metrics(&reader))
+        .await
+        .unwrap_or_else(|_| (CoreReadiness::Failed, CoreHealthMetrics::default()));
     Json(HealthResponse {
         status,
         pid: descriptor.pid,
@@ -730,7 +728,15 @@ fn health_metrics(state: &ServerState) -> (CoreReadiness, CoreHealthMetrics) {
                 .map(|library| document.saturating_add(library))
         })
         .ok();
-    let commit_head = state.event_log.head().ok();
+    let commit_head = match state.event_log.head() {
+        Ok(head) => {
+            state.metrics.record_commit_head(head);
+            Some(head)
+        }
+        // A Store too busy to answer in time is still healthy; report what Core last read.
+        Err(error) if error.retryable => Some(state.metrics.commit_head()),
+        Err(_) => None,
+    };
     let wal_size_bytes = wal_size_bytes(state.store.database_path()).ok();
     if connections.is_none()
         || realtime.is_none()
@@ -781,6 +787,8 @@ fn health_metrics(state: &ServerState) -> (CoreReadiness, CoreHealthMetrics) {
             command_latency: health_duration(store_metrics.command_latency),
             writer_queue_wait: health_duration(store_metrics.writer_queue_wait),
             writer_execution: health_duration(store_metrics.writer_execution),
+            reader_wait: health_duration(store_metrics.readers.wait),
+            reader_hold: health_duration(store_metrics.readers.hold),
             transaction_duration: health_duration(transaction_duration_metrics()),
             document_cache_entries: usize_to_u64(cache.entries),
             document_cache_state_bytes: usize_to_u64(cache.state_bytes),
@@ -944,12 +952,17 @@ async fn handshake(
         ));
     }
 
-    let commit_head = state.event_log.head().map_err(|error| {
-        ApiError::new(
-            StatusCode::SERVICE_UNAVAILABLE,
-            format!("Core event head is unavailable: {}", error.message),
-        )
-    })?;
+    let event_log = state.event_log.clone();
+    let commit_head = tokio::task::spawn_blocking(move || event_log.head())
+        .await
+        .map_err(blocking_event_delivery_error)
+        .and_then(|head| head)
+        .map_err(|error| {
+            ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                format!("Core event head is unavailable: {}", error.message),
+            )
+        })?;
     Ok(Json(HandshakeResponse {
         selected_transport_version: TRANSPORT_PROTOCOL_MAX,
         selected_event_version: request.requirements.event_version,
@@ -972,21 +985,13 @@ async fn library_read(
     headers: HeaderMap,
     Json(LibraryReadRequest(request)): Json<LibraryReadRequest>,
 ) -> Result<Json<LibraryReadResponse>, AdmissionRefusal> {
-    let context = match module_context(&state, &headers, &bound) {
-        Ok(context) => context,
-        Err(error) => {
-            return Ok(Json(LibraryReadResponse(response_envelope(Err(error)))));
-        }
-    };
-    let request_state = Arc::clone(&state);
     let response = state
-        .request_executor
-        .execute(
-            &bound.id,
+        .execute_bound(
             &headers,
+            &bound,
             RequestClass::Interactive,
-            "library.read",
-            move || request_state.library.read(&context, request),
+            RequestOperation::of("library.read", &request.read),
+            move |state, context| state.library.read(context, request),
         )
         .await?;
     Ok(Json(LibraryReadResponse(response_envelope(response))))
@@ -1005,7 +1010,6 @@ async fn prepare_blob(
     } else {
         MAX_FILE_BLOB_BYTES
     };
-    let context = module_context(&state, &headers, &bound).map_err(api_core_error)?;
     if headers
         .get(CONTENT_LENGTH)
         .and_then(|value| value.to_str().ok())
@@ -1017,16 +1021,17 @@ async fn prepare_blob(
             "Blob exceeds its byte bound",
         ));
     }
-    let gc_state = Arc::clone(&state);
-    http_execution_result(
+    let context = http_execution_result(
         state
-            .request_executor
-            .execute(
-                &bound.id,
+            .execute_bound(
                 &headers,
+                &bound,
                 RequestClass::Background,
                 "library.collect_blobs",
-                move || gc_state.library.collect_unreachable_file_blobs(100),
+                move |state, context| {
+                    state.library.collect_unreachable_file_blobs(100)?;
+                    Ok(context.clone())
+                },
             )
             .await,
     )?;
@@ -1117,23 +1122,17 @@ async fn read_file_blob(
     Query(query): Query<nodex_core_protocol::ReadFileBlobQuery>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    let context = module_context(&state, &headers, &bound).map_err(api_core_error)?;
-    let request_state = Arc::clone(&state);
     let descriptor = http_execution_result(
         state
-            .request_executor
-            .execute(
-                &bound.id,
+            .execute_bound(
                 &headers,
+                &bound,
                 RequestClass::Interactive,
                 "library.read_blob",
-                move || {
-                    request_state.library.resolve_file_blob(
-                        &context,
-                        &file_id,
-                        &query.source,
-                        query.version,
-                    )
+                move |state, context| {
+                    state
+                        .library
+                        .resolve_file_blob(context, &file_id, &query.source, query.version)
                 },
             )
             .await,
@@ -1154,22 +1153,17 @@ async fn read_thread_asset_blob(
     AxumPath((thread_id, content_hash)): AxumPath<(String, String)>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    let context = module_context(&state, &headers, &bound).map_err(api_core_error)?;
-    let request_state = Arc::clone(&state);
     let descriptor = http_execution_result(
         state
-            .request_executor
-            .execute(
-                &bound.id,
+            .execute_bound(
                 &headers,
+                &bound,
                 RequestClass::Interactive,
                 "workspace.read_thread_blob",
-                move || {
-                    request_state.workspace.resolve_thread_asset_blob(
-                        &context,
-                        &thread_id,
-                        &content_hash,
-                    )
+                move |state, context| {
+                    state
+                        .workspace
+                        .resolve_thread_asset_blob(context, &thread_id, &content_hash)
                 },
             )
             .await,
@@ -1389,9 +1383,8 @@ fn apply_response_store_error(error: StoreError) -> CoreError {
     let code = match error.code {
         StoreErrorCode::DeadlineExceeded => CoreErrorCode::DeadlineExceeded,
         StoreErrorCode::QueryCancelled => CoreErrorCode::Cancelled,
-        StoreErrorCode::WriterQueueFull | StoreErrorCode::ReaderPoolTimeout => {
-            CoreErrorCode::Overloaded
-        }
+        StoreErrorCode::WriterQueueFull => CoreErrorCode::Overloaded,
+        StoreErrorCode::MaintenanceInProgress => CoreErrorCode::MaintenanceInProgress,
         StoreErrorCode::StoreCorrupt => CoreErrorCode::StoreCorrupt,
         _ => CoreErrorCode::CoreUnavailable,
     };
@@ -1418,22 +1411,6 @@ async fn resolve_local_mutation(
     headers: HeaderMap,
     Json(request): Json<LocalMutationResolveRequest>,
 ) -> Result<Json<LocalMutationResolveResponse>, ApiError> {
-    let context = module_context(&state, &headers, &bound).map_err(api_core_error)?;
-    if let Some(principal) = &context.principal {
-        let admitted = state
-            .membership
-            .owns_operation(principal, request.module, &request.operation_id)
-            .map_err(|_| {
-                ApiError::new(StatusCode::UNAUTHORIZED, "Receipt authority unavailable")
-            })?;
-        if !admitted {
-            return Err(ApiError::new(
-                StatusCode::FORBIDDEN,
-                "Receipt belongs to another principal",
-            ));
-        }
-    }
-
     if request.operation_id.is_empty()
         || request.operation_id.len() > 512
         || request.operation_id.trim() != request.operation_id
@@ -1449,17 +1426,23 @@ async fn resolve_local_mutation(
             "Local mutation resolve identity is invalid",
         ));
     }
-    let request_state = Arc::clone(&state);
     let response = http_execution_result(
         state
-            .request_executor
-            .execute(
-                &bound.id,
+            .execute_bound(
                 &headers,
+                &bound,
                 RequestClass::Interactive,
                 "mutation.resolve",
-                move || {
-                    let current_epoch = descriptor_snapshot(&request_state).store_epoch;
+                move |state, context| {
+                    if let Some(principal) = &context.principal
+                        && !state
+                            .membership
+                            .owns_operation(principal, request.module, &request.operation_id)
+                            .map_err(apply_response_store_error)?
+                    {
+                        return Err(unauthorized("Receipt belongs to another principal"));
+                    }
+                    let current_epoch = descriptor_snapshot(state).store_epoch;
                     if request.store_epoch.0 != current_epoch {
                         return Ok(LocalMutationResolveResponse::EpochMismatch {
                             requested_store_epoch: request.store_epoch,
@@ -1467,7 +1450,7 @@ async fn resolve_local_mutation(
                         });
                     }
                     let module_name = module_storage_name(request.module);
-                    let stored = request_state
+                    let stored = state
                         .store
                         .readers()
                         .read_default(|connection| {
@@ -1504,9 +1487,7 @@ async fn resolve_local_mutation(
                     }
                     let delivery = stored
                         .local_commit_seq
-                        .map(|commit_seq| {
-                            authorized_apply_packet(&request_state, commit_seq, &context)
-                        })
+                        .map(|commit_seq| authorized_apply_packet(state, commit_seq, context))
                         .transpose()
                         .map_err(apply_response_store_error)?;
                     Ok(LocalMutationResolveResponse::Committed {
@@ -1536,27 +1517,21 @@ async fn library_apply(
             | nodex_core_contracts::library::LibraryIntent::RetryImport { .. }
     );
     let operation_id = request.operation_id.clone();
-    let context = match module_context(&state, &headers, &bound) {
-        Ok(context) => context,
-        Err(error) => return Ok(Json(LibraryApplyResponse(response_envelope(Err(error))))),
-    };
-    let request_state = Arc::clone(&state);
     let response = state
-        .request_executor
-        .execute(
-            &bound.id,
+        .execute_bound(
             &headers,
+            &bound,
             RequestClass::Interactive,
-            "library.apply",
-            move || {
-                let outcome = request_state.library.apply(&context, request)?;
+            RequestOperation::of("library.apply", &request.intent),
+            move |state, context| {
+                let outcome = state.library.apply(context, request)?;
                 let committed = outcome.committed;
                 let duplicate = committed.receipt.mutation.duplicate;
                 build_authorized_apply_response(
-                    &request_state,
+                    state,
                     ModuleName::Library,
                     &operation_id,
-                    &context,
+                    context,
                     duplicate,
                     committed,
                 )
@@ -1580,23 +1555,13 @@ async fn query_read(
         nodex_core_protocol::QueryReadRequest,
     >,
 ) -> Result<Json<nodex_core_protocol::QueryReadResponse>, AdmissionRefusal> {
-    let context = match database_context(&state, &headers, &bound) {
-        Ok(context) => context,
-        Err(error) => {
-            return Ok(Json(nodex_core_protocol::QueryReadResponse(
-                response_envelope(Err(error)),
-            )));
-        }
-    };
-    let request_state = Arc::clone(&state);
     let response = state
-        .request_executor
-        .execute(
-            &bound.id,
+        .execute_bound(
             &headers,
+            &bound,
             RequestClass::Interactive,
-            "query.read",
-            move || request_state.query.read(&context, request),
+            RequestOperation::of("query.read", &request.read),
+            move |state, context| state.query.read(context, request),
         )
         .await?;
     Ok(Json(nodex_core_protocol::QueryReadResponse(
@@ -1610,21 +1575,13 @@ async fn database_read(
     headers: HeaderMap,
     Json(DatabaseReadRequest(request)): Json<DatabaseReadRequest>,
 ) -> Result<Json<DatabaseReadResponse>, AdmissionRefusal> {
-    let context = match database_context(&state, &headers, &bound) {
-        Ok(context) => context,
-        Err(error) => {
-            return Ok(Json(DatabaseReadResponse(response_envelope(Err(error)))));
-        }
-    };
-    let request_state = Arc::clone(&state);
     let response = state
-        .request_executor
-        .execute(
-            &bound.id,
+        .execute_bound(
             &headers,
+            &bound,
             RequestClass::Interactive,
-            "database.read",
-            move || request_state.database.read(&context, request),
+            RequestOperation::of("database.read", &request.read),
+            move |state, context| state.database.read(context, request),
         )
         .await?;
     Ok(Json(DatabaseReadResponse(response_envelope(response))))
@@ -1638,27 +1595,21 @@ async fn database_apply(
 ) -> Result<Json<DatabaseApplyResponse>, AdmissionRefusal> {
     record_operation("database", &request.operation_id);
     let operation_id = request.operation_id.clone();
-    let context = match database_context(&state, &headers, &bound) {
-        Ok(context) => context,
-        Err(error) => return Ok(Json(DatabaseApplyResponse(response_envelope(Err(error))))),
-    };
-    let request_state = Arc::clone(&state);
     let response = state
-        .request_executor
-        .execute(
-            &bound.id,
+        .execute_bound(
             &headers,
+            &bound,
             RequestClass::Interactive,
-            "database.apply",
-            move || {
-                let outcome = request_state.database.apply(&context, request)?;
+            RequestOperation::of("database.apply", &request.intent),
+            move |state, context| {
+                let outcome = state.database.apply(context, request)?;
                 let committed = outcome.committed;
                 let duplicate = committed.receipt.mutation.duplicate;
                 build_authorized_apply_response(
-                    &request_state,
+                    state,
                     ModuleName::Database,
                     &operation_id,
-                    &context,
+                    context,
                     duplicate,
                     committed,
                 )
@@ -1677,35 +1628,28 @@ async fn admit_app_tool_operation(
     headers: HeaderMap,
     Json(request): Json<nodex_core_contracts::workspace::AppToolOperationRequest>,
 ) -> Result<Json<nodex_core_contracts::workspace::AppToolOperationIdentity>, ApiError> {
-    let context = module_context(&state, &headers, &bound).map_err(api_core_error)?;
     let replay_module = request.replay_module;
-    if replay_module.is_some()
-        && (context.adapter != AdapterKind::NativeCli || request.provenance.is_some())
-    {
-        return Err(api_core_error(unauthorized(
-            "CLI receipt replay requires its native caller",
-        )));
-    }
-    let request_state = Arc::clone(&state);
     let identity = http_execution_result(
         state
-            .request_executor
-            .execute(
-                &bound.id,
+            .execute_bound(
                 &headers,
+                &bound,
                 RequestClass::Interactive,
                 "workspace.admit_tool_operation",
-                move || {
-                    let mut identity = request_state
-                        .workspace
-                        .admit_app_tool_operation(&context, request)?;
+                move |state, context| {
+                    if replay_module.is_some()
+                        && (context.adapter != AdapterKind::NativeCli
+                            || request.provenance.is_some())
+                    {
+                        return Err(unauthorized(
+                            "CLI receipt replay requires its native caller",
+                        ));
+                    }
+                    let mut identity =
+                        state.workspace.admit_app_tool_operation(context, request)?;
                     if let Some(module) = replay_module {
-                        identity.replay = cli_admitted_replay(
-                            &request_state,
-                            &context,
-                            module,
-                            &identity.operation_id,
-                        )?;
+                        identity.replay =
+                            cli_admitted_replay(state, context, module, &identity.operation_id)?;
                     }
                     Ok(identity)
                 },
@@ -1782,23 +1726,13 @@ async fn workspace_read(
     headers: HeaderMap,
     Json(ProjectWorkspaceReadRequest(request)): Json<ProjectWorkspaceReadRequest>,
 ) -> Result<Json<ProjectWorkspaceReadResponse>, AdmissionRefusal> {
-    let context = match module_context(&state, &headers, &bound) {
-        Ok(context) => context,
-        Err(error) => {
-            return Ok(Json(ProjectWorkspaceReadResponse(response_envelope(Err(
-                error,
-            )))));
-        }
-    };
-    let request_state = Arc::clone(&state);
     let response = state
-        .request_executor
-        .execute(
-            &bound.id,
+        .execute_bound(
             &headers,
+            &bound,
             RequestClass::Interactive,
-            "workspace.read",
-            move || request_state.workspace.read(&context, request),
+            RequestOperation::of("workspace.read", &request.read),
+            move |state, context| state.workspace.read(context, request),
         )
         .await?;
     Ok(Json(ProjectWorkspaceReadResponse(response_envelope(
@@ -1808,7 +1742,7 @@ async fn workspace_read(
 
 fn authorize_member_delivery(
     state: &ServerState,
-    headers: &HeaderMap,
+    invocation: Option<&str>,
     intent: &nodex_core_contracts::workspace::ProjectWorkspaceIntent,
 ) -> Result<(), CoreError> {
     use nodex_core_contracts::workspace::{ProjectSessionIntent, ProjectWorkspaceIntent};
@@ -1836,15 +1770,12 @@ fn authorize_member_delivery(
         ),
         _ => return Ok(()),
     };
-    let proof = optional_header(headers, host_bridge::INVOCATION_HEADER, "Host invocation")
-        .ok()
-        .flatten();
     if run.is_some() || question.is_some() {
         let missing_response = || unauthorized("Accepted answers require their live Host response");
-        let (Some(token), Some(run), Some(request)) = (proof, run, question) else {
+        let (Some(token), Some(run), Some(request)) = (invocation, run, question) else {
             return Err(missing_response());
         };
-        // Resolving the invocation in module_context has already rechecked the original
+        // Resolving the caller has already rechecked the original
         // question's entitlement. The delivery must name that same response.
         let answer = host_bridge::QuestionAnswerDelivery {
             session,
@@ -1852,12 +1783,10 @@ fn authorize_member_delivery(
             request,
             submission: message,
         };
-        return if state
-            .host_bridge
-            .authorizes_question_answer(&token, &answer)
+        return if state.host_bridge.authorizes_question_answer(token, &answer)
             || state
                 .phone_bridge
-                .authorizes_question_answer(&token, &answer)
+                .authorizes_question_answer(token, &answer)
         {
             Ok(())
         } else {
@@ -1866,19 +1795,96 @@ fn authorize_member_delivery(
     }
     // An answer can admit its opening Runtime input. Any chat delivery for that
     // response still has to match the original Run and question above.
-    if proof.is_some_and(|token| {
+    if invocation.is_some_and(|token| {
         state
             .host_bridge
-            .authorizes_message(&token, session, message, runtime_admission)
+            .authorizes_message(token, session, message, runtime_admission)
             || state
                 .phone_bridge
-                .authorizes_message(&token, session, message, runtime_admission)
+                .authorizes_message(token, session, message, runtime_admission)
     }) {
         return Ok(());
     }
     Err(unauthorized(
         "Accepted messages require their live Host delivery",
     ))
+}
+
+/// Commands a Member may only send through the Space host carry the live invocation that host is
+/// answering, and Core checks that the command is the one it was opened for.
+fn authorize_member_command(
+    state: &ServerState,
+    invocation: Option<&str>,
+    remote_connection: bool,
+    context: &BoundModuleContext,
+    operation_id: &str,
+    intent: &nodex_core_contracts::workspace::ProjectWorkspaceIntent,
+) -> Result<(), CoreError> {
+    use nodex_core_contracts::workspace::ProjectWorkspaceIntent;
+    if context.principal.is_none() {
+        return Ok(());
+    }
+    authorize_member_delivery(state, invocation, intent)?;
+    let host = &state.host_bridge;
+    let (authorized, refusal) = match intent {
+        ProjectWorkspaceIntent::SendInboxMessage { start: Some(_), .. } => (
+            invocation
+                .is_some_and(|token| host.authorizes_inbox_start(token, operation_id, intent)),
+            "Inbox starts require their live Host submission",
+        ),
+        // A Member's Inbox decision reaches Core through the Space host, which resolves its
+        // Agent from the host's catalog and carries the Member's live invocation proof.
+        ProjectWorkspaceIntent::ConfirmInboxDispatch { .. }
+        | ProjectWorkspaceIntent::DispatchInboxEntries { .. } => (
+            !remote_connection,
+            "Inbox decisions are confirmed through the Space host",
+        ),
+        ProjectWorkspaceIntent::EnsureInboxNotes { .. } => (
+            !remote_connection,
+            "Inbox Notes are opened through the Space host",
+        ),
+        ProjectWorkspaceIntent::CreateAgentRuntimeSession {
+            session_id,
+            launch_request_id,
+            side_chat_source_session_id,
+            ..
+        } => {
+            let side_chat = side_chat_source_session_id.as_deref();
+            (
+                invocation.is_some_and(|token| {
+                    host.authorizes_launch(token, session_id, launch_request_id, side_chat)
+                        || (side_chat.is_none()
+                            && state.phone_bridge.authorizes_launch(
+                                token,
+                                session_id,
+                                launch_request_id,
+                            ))
+                }),
+                "New chats require their live Host launch",
+            )
+        }
+        ProjectWorkspaceIntent::PromoteSideChat {
+            session_id,
+            request_id,
+            ..
+        } => (
+            invocation.is_some_and(|token| {
+                host.authorizes_side_chat_promotion(token, session_id, request_id)
+            }),
+            "Open a side chat as a chat through the Space host",
+        ),
+        // A Member deletes their own side chat through the Space host, which retires its execution.
+        ProjectWorkspaceIntent::DeleteSession { session_id } => (
+            invocation.is_some_and(|token| host.authorizes_side_chat_delete(token, session_id)),
+            "Side chats are deleted through the Space host",
+        ),
+        _ => return Ok(()),
+    };
+    if authorized {
+        Ok(())
+    } else {
+        Err(unauthorized(refusal))
+    }
 }
 
 async fn workspace_apply(
@@ -1889,139 +1895,33 @@ async fn workspace_apply(
 ) -> Result<Json<ProjectWorkspaceApplyResponse>, AdmissionRefusal> {
     record_operation("project_workspace", &request.operation_id);
     let operation_id = request.operation_id.clone();
-    let context = match module_context(&state, &headers, &bound) {
-        Ok(context) => context,
-        Err(error) => {
-            return Ok(Json(ProjectWorkspaceApplyResponse(response_envelope(Err(
-                error,
-            )))));
-        }
-    };
-    if context.principal.is_some()
-        && let Err(error) = authorize_member_delivery(&state, &headers, &request.intent)
-    {
-        return Ok(Json(ProjectWorkspaceApplyResponse(response_envelope(Err(
-            error,
-        )))));
-    }
-    if context.principal.is_some()
-        && matches!(
-            request.intent,
-            nodex_core_contracts::workspace::ProjectWorkspaceIntent::SendInboxMessage {
-                start: Some(_),
-                ..
-            }
-        )
-    {
-        let proof = optional_header(&headers, host_bridge::INVOCATION_HEADER, "Host invocation");
-        if !proof.ok().flatten().is_some_and(|token| {
-            state
-                .host_bridge
-                .authorizes_inbox_start(&token, &operation_id, &request.intent)
-        }) {
-            return Ok(Json(ProjectWorkspaceApplyResponse(response_envelope(Err(
-                unauthorized("Inbox starts require their live Host submission"),
-            )))));
-        }
-    }
-    // A Member's Inbox decision reaches Core through the Space host, which resolves its
-    // Agent from the host's catalog and carries the Member's live invocation proof.
-    if bound.principal.is_some()
-        && matches!(
-            request.intent,
-            nodex_core_contracts::workspace::ProjectWorkspaceIntent::ConfirmInboxDispatch { .. }
-                | nodex_core_contracts::workspace::ProjectWorkspaceIntent::DispatchInboxEntries { .. }
-        )
-    {
-        return Ok(Json(ProjectWorkspaceApplyResponse(response_envelope(Err(
-            unauthorized("Inbox decisions are confirmed through the Space host"),
-        )))));
-    }
-    if bound.principal.is_some()
-        && matches!(
-            request.intent,
-            nodex_core_contracts::workspace::ProjectWorkspaceIntent::EnsureInboxNotes { .. }
-        )
-    {
-        return Ok(Json(ProjectWorkspaceApplyResponse(response_envelope(Err(
-            unauthorized("Inbox Notes are opened through the Space host"),
-        )))));
-    }
-    if context.principal.is_some()
-        && let nodex_core_contracts::workspace::ProjectWorkspaceIntent::CreateAgentRuntimeSession {
-            session_id,
-            launch_request_id,
-            side_chat_source_session_id,
-            ..
-        } = &request.intent
-    {
-        let proof = optional_header(&headers, host_bridge::INVOCATION_HEADER, "Host invocation");
-        let side_chat = side_chat_source_session_id.as_deref();
-        if !proof.ok().flatten().is_some_and(|token| {
-            state
-                .host_bridge
-                .authorizes_launch(&token, session_id, launch_request_id, side_chat)
-                || (side_chat.is_none()
-                    && state
-                        .phone_bridge
-                        .authorizes_launch(&token, session_id, launch_request_id))
-        }) {
-            return Ok(Json(ProjectWorkspaceApplyResponse(response_envelope(Err(
-                unauthorized("New chats require their live Host launch"),
-            )))));
-        }
-    }
-    if context.principal.is_some()
-        && let nodex_core_contracts::workspace::ProjectWorkspaceIntent::PromoteSideChat {
-            session_id,
-            request_id,
-            ..
-        } = &request.intent
-    {
-        let proof = optional_header(&headers, host_bridge::INVOCATION_HEADER, "Host invocation");
-        if !proof.ok().flatten().is_some_and(|token| {
-            state
-                .host_bridge
-                .authorizes_side_chat_promotion(&token, session_id, request_id)
-        }) {
-            return Ok(Json(ProjectWorkspaceApplyResponse(response_envelope(Err(
-                unauthorized("Open a side chat as a chat through the Space host"),
-            )))));
-        }
-    }
-    // A Member deletes their own side chat through the Space host, which retires its execution.
-    if context.principal.is_some()
-        && let nodex_core_contracts::workspace::ProjectWorkspaceIntent::DeleteSession { session_id } =
-            &request.intent
-    {
-        let proof = optional_header(&headers, host_bridge::INVOCATION_HEADER, "Host invocation");
-        if !proof.ok().flatten().is_some_and(|token| {
-            state
-                .host_bridge
-                .authorizes_side_chat_delete(&token, session_id)
-        }) {
-            return Ok(Json(ProjectWorkspaceApplyResponse(response_envelope(Err(
-                unauthorized("Side chats are deleted through the Space host"),
-            )))));
-        }
-    }
-    let request_state = Arc::clone(&state);
+    let remote_connection = bound.principal.is_some();
+    let invocation = optional_header(&headers, host_bridge::INVOCATION_HEADER, "Host invocation")
+        .ok()
+        .flatten();
     let response = state
-        .request_executor
-        .execute(
-            &bound.id,
+        .execute_bound(
             &headers,
+            &bound,
             RequestClass::Interactive,
-            "workspace.apply",
-            move || {
-                let outcome = request_state.workspace.apply(&context, request)?;
+            RequestOperation::of("workspace.apply", &request.intent),
+            move |state, context| {
+                authorize_member_command(
+                    state,
+                    invocation.as_deref(),
+                    remote_connection,
+                    context,
+                    &operation_id,
+                    &request.intent,
+                )?;
+                let outcome = state.workspace.apply(context, request)?;
                 let committed = outcome.committed;
                 let duplicate = committed.receipt.mutation.duplicate;
                 build_authorized_apply_response(
-                    &request_state,
+                    state,
                     ModuleName::ProjectWorkspace,
                     &operation_id,
-                    &context,
+                    context,
                     duplicate,
                     committed,
                 )
@@ -2039,21 +1939,13 @@ async fn automation_read(
     headers: HeaderMap,
     Json(AutomationReadRequest(request)): Json<AutomationReadRequest>,
 ) -> Result<Json<AutomationReadResponse>, AdmissionRefusal> {
-    let context = match module_context(&state, &headers, &bound) {
-        Ok(context) => context,
-        Err(error) => {
-            return Ok(Json(AutomationReadResponse(response_envelope(Err(error)))));
-        }
-    };
-    let request_state = Arc::clone(&state);
     let response = state
-        .request_executor
-        .execute(
-            &bound.id,
+        .execute_bound(
             &headers,
+            &bound,
             RequestClass::Interactive,
-            "automation.read",
-            move || request_state.automation.read(&context, request),
+            RequestOperation::of("automation.read", &request.read),
+            move |state, context| state.automation.read(context, request),
         )
         .await?;
     Ok(Json(AutomationReadResponse(response_envelope(response))))
@@ -2067,27 +1959,21 @@ async fn automation_apply(
 ) -> Result<Json<AutomationApplyResponse>, AdmissionRefusal> {
     record_operation("automation", &request.operation_id);
     let operation_id = request.operation_id.clone();
-    let context = match module_context(&state, &headers, &bound) {
-        Ok(context) => context,
-        Err(error) => return Ok(Json(AutomationApplyResponse(response_envelope(Err(error))))),
-    };
-    let request_state = Arc::clone(&state);
     let response = state
-        .request_executor
-        .execute(
-            &bound.id,
+        .execute_bound(
             &headers,
+            &bound,
             RequestClass::Interactive,
-            "automation.apply",
-            move || {
-                let outcome = request_state.automation.apply(&context, request)?;
+            RequestOperation::of("automation.apply", &request.intent),
+            move |state, context| {
+                let outcome = state.automation.apply(context, request)?;
                 let committed = outcome.committed;
                 let duplicate = committed.receipt.mutation.duplicate;
                 build_authorized_apply_response(
-                    &request_state,
+                    state,
                     ModuleName::Automation,
                     &operation_id,
-                    &context,
+                    context,
                     duplicate,
                     committed,
                 )
@@ -2103,23 +1989,13 @@ async fn administration_read(
     headers: HeaderMap,
     Json(StoreAdministrationReadRequest(request)): Json<StoreAdministrationReadRequest>,
 ) -> Result<Json<StoreAdministrationReadResponse>, AdmissionRefusal> {
-    let context = match module_context(&state, &headers, &bound) {
-        Ok(context) => context,
-        Err(error) => {
-            return Ok(Json(StoreAdministrationReadResponse(response_envelope(
-                Err(error),
-            ))));
-        }
-    };
-    let request_state = Arc::clone(&state);
     let response = state
-        .request_executor
-        .execute(
-            &bound.id,
+        .execute_bound(
             &headers,
+            &bound,
             RequestClass::Background,
-            "administration.read",
-            move || request_state.administration.read(&context, request),
+            RequestOperation::of("administration.read", &request.read),
+            move |state, context| state.administration.read(context, request),
         )
         .await?;
     Ok(Json(StoreAdministrationReadResponse(response_envelope(
@@ -2140,24 +2016,14 @@ async fn administration_apply(
         StoreAdministrationIntent::CreateBackup { .. }
     )
     .then(std::time::Instant::now);
-    let context = match module_context(&state, &headers, &bound) {
-        Ok(context) => context,
-        Err(error) => {
-            return Ok(Json(StoreAdministrationApplyResponse(response_envelope(
-                Err(error),
-            ))));
-        }
-    };
-    let request_state = Arc::clone(&state);
     let response = state
-        .request_executor
-        .execute(
-            &bound.id,
+        .execute_bound(
             &headers,
+            &bound,
             RequestClass::Maintenance,
-            "administration.apply",
-            move || {
-                let outcome = request_state.administration.apply(&context, request)?;
+            RequestOperation::of("administration.apply", &request.intent),
+            move |state, context| {
+                let outcome = state.administration.apply(context, request)?;
                 let committed = outcome.committed;
                 let duplicate = committed.receipt.mutation.duplicate;
                 if outcome.durability
@@ -2175,10 +2041,10 @@ async fn administration_apply(
                     return Ok(response);
                 }
                 build_authorized_apply_response(
-                    &request_state,
+                    state,
                     ModuleName::StoreAdministration,
                     &operation_id,
-                    &context,
+                    context,
                     duplicate,
                     committed,
                 )
@@ -2243,22 +2109,13 @@ async fn recovery_export(
                 )));
             }
         };
-    let request_state = Arc::clone(&state);
-    let request_headers = headers.clone();
-    let request_bound = bound.clone();
     let response = state
-        .request_executor
-        .execute(
-            &bound.id,
+        .execute_bound(
             &headers,
+            &bound,
             RequestClass::Interactive,
             "document.export_recovery",
-            move || {
-                let context = document_context(&request_state, &request_headers, &request_bound)?;
-                request_state
-                    .document
-                    .export_recovery(&context, &request.draft_id)
-            },
+            move |state, context| state.document.export_recovery(context, &request.draft_id),
         )
         .await?;
     Ok(match response {
@@ -2301,18 +2158,14 @@ async fn recovery_capture(
             )));
         }
     };
-    let request_state = Arc::clone(&state);
     let request_headers = headers.clone();
-    let request_bound = bound.clone();
     let response = state
-        .request_executor
-        .execute(
-            &bound.id,
+        .execute_bound(
             &headers,
+            &bound,
             RequestClass::Interactive,
             "document.capture_recovery",
-            move || {
-                let context = document_context(&request_state, &request_headers, &request_bound)?;
+            move |state, context| {
                 if required_header(&request_headers, "content-type", "Recovery content type")?
                     != "application/vnd.nodex.recovery-bundle.v1+octet-stream"
                 {
@@ -2363,8 +2216,8 @@ async fn recovery_capture(
                         None,
                     ));
                 }
-                let outcome = request_state.document.capture_recovery_bundle(
-                    &context,
+                let outcome = state.document.capture_recovery_bundle(
+                    context,
                     operation_id.clone(),
                     nodex_core_contracts::StoreEpoch(epoch),
                     bytes.to_vec(),
@@ -2372,10 +2225,10 @@ async fn recovery_capture(
                 let committed = outcome.committed;
                 let duplicate = committed.receipt.mutation.duplicate;
                 build_authorized_apply_response(
-                    &request_state,
+                    state,
                     ModuleName::OwnedDocument,
                     &operation_id,
-                    &context,
+                    context,
                     duplicate,
                     committed,
                 )
@@ -2405,22 +2258,19 @@ async fn document_read(
         }
     };
     if is_document_binary(&headers) {
-        let request_state = Arc::clone(&state);
         let request_headers = headers.clone();
-        let request_bound = bound.clone();
         return Ok(
             match state
-                .request_executor
-                .execute(
-                    &bound.id,
+                .execute_bound(
                     &headers,
+                    &bound,
                     RequestClass::Interactive,
                     "document.read_binary",
-                    move || {
+                    move |state, context| {
                         Ok(binary_document_read(
-                            &request_state,
+                            state,
                             &request_headers,
-                            &request_bound,
+                            context,
                             &bytes,
                         ))
                     },
@@ -2456,23 +2306,13 @@ async fn document_read(
     if let OwnedDocumentRead::PrepareAgentSemanticMutation { operation_id, .. } = &request.read {
         record_operation("owned_document", operation_id);
     }
-    let context = match document_context(&state, &headers, &bound) {
-        Ok(context) => context,
-        Err(error) => {
-            return Ok(
-                Json(OwnedDocumentReadResponse(response_envelope(Err(error)))).into_response(),
-            );
-        }
-    };
-    let request_state = Arc::clone(&state);
     let response = state
-        .request_executor
-        .execute(
-            &bound.id,
+        .execute_bound(
             &headers,
+            &bound,
             RequestClass::Interactive,
-            "document.read",
-            move || request_state.document.read(&context, request),
+            RequestOperation::of("document.read", &request.read),
+            move |state, context| state.document.read(context, request),
         )
         .await?;
     Ok(Json(OwnedDocumentReadResponse(response_envelope(response))).into_response())
@@ -2498,22 +2338,19 @@ async fn document_apply(
         }
     };
     if is_document_binary(&headers) {
-        let request_state = Arc::clone(&state);
         let request_headers = headers.clone();
-        let request_bound = bound.clone();
         return Ok(
             match state
-                .request_executor
-                .execute(
-                    &bound.id,
+                .execute_bound(
                     &headers,
+                    &bound,
                     RequestClass::Interactive,
                     "document.apply_binary",
-                    move || {
+                    move |state, context| {
                         Ok(binary_document_apply(
-                            &request_state,
+                            state,
                             &request_headers,
-                            &request_bound,
+                            context,
                             &bytes,
                         ))
                     },
@@ -2548,30 +2385,20 @@ async fn document_apply(
     }
     record_operation("owned_document", &request.operation_id);
     let operation_id = request.operation_id.clone();
-    let context = match document_context(&state, &headers, &bound) {
-        Ok(context) => context,
-        Err(error) => {
-            return Ok(
-                Json(OwnedDocumentApplyResponse(response_envelope(Err(error)))).into_response(),
-            );
-        }
-    };
-    let request_state = Arc::clone(&state);
     let response = state
-        .request_executor
-        .execute(&bound.id, &headers, RequestClass::Interactive, "document.apply", move || {
+        .execute_bound(&headers, &bound, RequestClass::Interactive, RequestOperation::of("document.apply", &request.intent), move |state, context| {
             let reconcile = matches!(&request.intent, OwnedDocumentIntent::ResolveRecovery { resolve } if resolve.choice == nodex_core_contracts::document::RecoveryChoice::Reconcile);
-            let outcome = request_state.document.apply(&context, request)?;
+            let outcome = state.document.apply(context, request)?;
             let committed = outcome.committed;
             if reconcile && committed.value.recovery.as_ref().is_some_and(|draft| draft.resolution.is_none()) {
                 return Ok(ApplyResponse::NoOp { outcome: committed.value, receipt: committed.receipt, observed: nodex_core_contracts::StoreObservation { store_epoch: committed.store_epoch, commit_head: committed.commit_seq } });
             }
             let duplicate = committed.receipt.mutation.duplicate;
             build_authorized_apply_response(
-                &request_state,
+                state,
                 ModuleName::OwnedDocument,
                 &operation_id,
-                &context,
+                context,
                 duplicate,
                 committed,
             )
@@ -2583,11 +2410,10 @@ async fn document_apply(
 fn binary_module_read(
     state: &ServerState,
     headers: &HeaderMap,
-    bound: &BoundConnection,
+    context: &BoundModuleContext,
     bytes: &[u8],
 ) -> Response {
     let result = (|| {
-        let context = document_context(state, headers, bound)?;
         let OwnedDocumentReadRequest(request) = document_module_wire::decode_read(bytes)?;
         if request.contract_version
             != nodex_core_contracts::document::OWNED_DOCUMENT_CONTRACT_VERSION
@@ -2605,7 +2431,7 @@ fn binary_module_read(
                 let session =
                     required_header(headers, CLIENT_SESSION_HEADER, "Document client session")?;
                 state.document_realtime.sync_yjs(
-                    &context,
+                    context,
                     &session,
                     document_id,
                     state_vector,
@@ -2621,7 +2447,7 @@ fn binary_module_read(
                 };
                 require_same_identity(&document, id, "Document")?;
                 state.document.read(
-                    &context,
+                    context,
                     nodex_core_contracts::ModuleReadRequest {
                         contract_version: request.contract_version,
                         read,
@@ -2643,11 +2469,10 @@ fn binary_module_read(
 fn binary_module_apply(
     state: &ServerState,
     headers: &HeaderMap,
-    bound: &BoundConnection,
+    context: &BoundModuleContext,
     bytes: &[u8],
 ) -> Response {
     let result = (|| {
-        let context = document_context(state, headers, bound)?;
         let OwnedDocumentApplyRequest(request) = document_module_wire::decode_apply(bytes)?;
         let document = required_header(headers, DOCUMENT_HEADER, "Document")?;
         let id = match &request.intent {
@@ -2659,13 +2484,13 @@ fn binary_module_apply(
         let session = required_header(headers, CLIENT_SESSION_HEADER, "Document client session")?;
         let operation_id = request.operation_id.clone();
         record_operation("owned_document", &operation_id);
-        let outcome = state.document_realtime.apply(&context, &session, request)?;
+        let outcome = state.document_realtime.apply(context, &session, request)?;
         let duplicate = outcome.committed.receipt.mutation.duplicate;
         let response = build_authorized_apply_response(
             state,
             ModuleName::OwnedDocument,
             &operation_id,
-            &context,
+            context,
             duplicate,
             outcome.committed,
         )?;
@@ -2682,11 +2507,11 @@ fn binary_module_apply(
 fn binary_document_read(
     state: &ServerState,
     headers: &HeaderMap,
-    bound: &BoundConnection,
+    context: &BoundModuleContext,
     bytes: &[u8],
 ) -> Response {
     match document_module_wire::is_module_frame(bytes) {
-        Ok(true) => return binary_module_read(state, headers, bound, bytes),
+        Ok(true) => return binary_module_read(state, headers, context, bytes),
         Err(error) => return json_document_read_error(error),
         Ok(false) => {}
     }
@@ -2694,7 +2519,6 @@ fn binary_document_read(
         if bytes.len() > document_wire::MAX_SYNC_FRAME_BYTES {
             return Err(invalid("Document sync frame exceeds its bound"));
         }
-        let context = document_context(state, headers, bound)?;
         let document_id = required_header(headers, DOCUMENT_HEADER, "Document")?;
         let header_session =
             required_header(headers, CLIENT_SESSION_HEADER, "Document client session")?;
@@ -2707,7 +2531,7 @@ fn binary_document_read(
                     "client session",
                 )?;
                 let snapshot = state.document_realtime.sync_yjs(
-                    &context,
+                    context,
                     &metadata.client_session_id,
                     document_id,
                     state_vector,
@@ -2724,7 +2548,7 @@ fn binary_document_read(
                     "client session",
                 )?;
                 let snapshot = state.document_realtime.sync_canvas(
-                    &context,
+                    context,
                     &metadata.client_session_id,
                     document_id,
                 )?;
@@ -2778,16 +2602,15 @@ fn binary_document_read(
 fn binary_document_apply(
     state: &ServerState,
     headers: &HeaderMap,
-    bound: &BoundConnection,
+    context: &BoundModuleContext,
     bytes: &[u8],
 ) -> Response {
     match document_module_wire::is_module_frame(bytes) {
-        Ok(true) => return binary_module_apply(state, headers, bound, bytes),
+        Ok(true) => return binary_module_apply(state, headers, context, bytes),
         Err(error) => return json_document_apply_error(error),
         Ok(false) => {}
     }
     let result = (|| {
-        let context = document_context(state, headers, bound)?;
         let document_id = required_header(headers, DOCUMENT_HEADER, "Document")?;
         let header_session =
             required_header(headers, CLIENT_SESSION_HEADER, "Document client session")?;
@@ -2810,7 +2633,7 @@ fn binary_document_apply(
                 let update_id = metadata.update_id.clone();
                 record_operation("owned_document", &update_id);
                 let outcome = state.document_realtime.apply(
-                    &context,
+                    context,
                     &metadata.client_session_id,
                     nodex_core_contracts::ModuleApplyRequest {
                         contract_version:
@@ -2833,12 +2656,12 @@ fn binary_document_apply(
                     state,
                     ModuleName::OwnedDocument,
                     &update_id,
-                    &context,
+                    context,
                     duplicate,
                     outcome.committed,
                 )?;
                 let head = state.document_realtime.yjs_head(
-                    &context,
+                    context,
                     &metadata.client_session_id,
                     document_id,
                 )?;
@@ -2913,7 +2736,17 @@ async fn events(
         .connections
         .acquire_event_subscription(&bound.id, EventSubscriptionKey::Global)
         .map_err(connection_registry_error)?;
-    let context = module_context(&state, &headers, &bound).map_err(api_core_error)?;
+    let context = http_execution_result(
+        state
+            .execute_bound(
+                &headers,
+                &bound,
+                RequestClass::Interactive,
+                "events.open",
+                |_, context| Ok(context.clone()),
+            )
+            .await,
+    )?;
     let stream_descriptor = descriptor_snapshot(&state);
     let generation = stream_descriptor.start_nonce.clone();
     let stream_store_epoch = stream_descriptor.store_epoch;
@@ -3200,12 +3033,24 @@ async fn projection_live_events(
     // Install the receiver before observing the barrier. Commits racing the
     // barrier are therefore either covered by the canonical floor or queued.
     let mut receiver = state.event_sender.subscribe();
-    let context = module_context(&state, &headers, &bound).map_err(api_core_error)?;
     let scanner = state.commit_wake_scanner.clone();
-    let (barrier_epoch, barrier_head) = scanner
-        .barrier()
-        .await
-        .map_err(|error| ApiError::new(StatusCode::CONFLICT, error.message))?;
+    let (context, (barrier_epoch, barrier_head)) = http_execution_result(
+        state
+            .execute_bound(
+                &headers,
+                &bound,
+                RequestClass::Interactive,
+                "projection_live.open",
+                |state, context| {
+                    let barrier = state
+                        .event_log
+                        .stream_barrier()
+                        .map_err(apply_response_store_error)?;
+                    Ok((context.clone(), barrier))
+                },
+            )
+            .await,
+    )?;
     let descriptor = descriptor_snapshot(&state);
     if descriptor.store_epoch != barrier_epoch.0 {
         return Err(ApiError::new(
@@ -3342,16 +3187,39 @@ async fn document_live_events(
             EventSubscriptionKey::Document(client_session_id.clone()),
         )
         .map_err(connection_registry_error)?;
-    let context = document_context(&state, &headers, &bound).map_err(api_core_error)?;
-
     // Both receivers are installed before the atomic authorization/read
     // barrier. Notices at or below that barrier are harmless duplicates;
     // every later addressed commit is guaranteed to be observed.
     let mut live_subscription = state.document_live.subscribe(document_id.clone());
-    let subscription = state
-        .document_realtime
-        .subscribe(&context, document_id.clone(), client_session_id.clone())
-        .map_err(api_core_error)?;
+    let requested = (document_id.clone(), client_session_id);
+    let (context, subscription, disconnect) = http_execution_result(
+        state
+            .execute_bound(
+                &headers,
+                &bound,
+                RequestClass::Interactive,
+                "document_live.open",
+                move |state, context| {
+                    let (document_id, client_session_id) = requested;
+                    let subscription = state.document_realtime.subscribe(
+                        context,
+                        document_id,
+                        client_session_id.clone(),
+                    )?;
+                    // From here the lease ends with this guard, also when the caller is gone
+                    // before the answer reaches it.
+                    let disconnect = DocumentSubscriptionGuard {
+                        lease_id: subscription.lease_id,
+                        adapter: state.document_realtime.clone(),
+                        connection_id: context.connection_id.clone(),
+                        client_session_id,
+                        live_hub: state.document_live.clone(),
+                    };
+                    Ok((context.clone(), subscription, disconnect))
+                },
+            )
+            .await,
+    )?;
     let generation = descriptor_snapshot(&state).start_nonce;
     let barrier = DocumentLiveBarrier {
         store_epoch: subscription.store_epoch.clone(),
@@ -3377,13 +3245,6 @@ async fn document_live_events(
                 client_session_id: "core:awareness-snapshot".to_owned(),
                 update,
             });
-    let disconnect = DocumentSubscriptionGuard {
-        lease_id: subscription.lease_id,
-        adapter: state.document_realtime.clone(),
-        connection_id: context.connection_id.clone(),
-        client_session_id,
-        live_hub: state.document_live.clone(),
-    };
     let connection_id = context.connection_id.clone();
     let event_log = state.event_log.clone();
     let mut stream_shutdown = state.lifecycle.subscribe_stream_shutdown();
@@ -3813,72 +3674,17 @@ async fn read_identity(
     Extension(bound): Extension<BoundConnection>,
     headers: HeaderMap,
 ) -> Result<Json<nodex_core_contracts::actor::Actor>, ApiError> {
-    Ok(Json(
-        module_context(&state, &headers, &bound)
-            .map_err(api_core_error)?
-            .actor,
-    ))
-}
-
-fn module_context(
-    state: &ServerState,
-    headers: &HeaderMap,
-    bound: &BoundConnection,
-) -> Result<BoundModuleContext, CoreError> {
-    let delegated = optional_header(headers, host_bridge::INVOCATION_HEADER, "Host invocation")?;
-    if delegated.is_some()
-        && (bound.principal.is_some() || bound.adapter != AdapterKind::ElectronHost)
-    {
-        return Err(unauthorized(
-            "Host invocation requires its local execution owner",
-        ));
-    }
-    let principal = delegated
-        .as_ref()
-        .map(|token| {
-            state
-                .host_bridge
-                .principal(token, &state.workspace)
-                .or_else(|_| state.phone_bridge.principal(token, &state.workspace, true))
-        })
-        .transpose()?
-        .or_else(|| bound.principal.clone());
-    if principal
-        .as_ref()
-        .is_some_and(|p| p.space_id != state.library_id || !state.membership.active(p))
-    {
-        return Err(unauthorized("Remote membership has been revoked"));
-    }
-    let attribution = agent_attribution(state, headers)?;
-    let adapter = if delegated.is_some() {
-        AdapterKind::RemoteMember
-    } else {
-        bound.adapter.clone()
-    };
-    // The local connection only transports this call. Core derives authorship from
-    // the invocation's verified Member, including its prohibition on Agent claims.
-    let actor = state
-        .membership
-        .actor(&adapter, principal.as_ref(), attribution.as_ref())
-        .map_err(|error| {
-            if attribution.is_some() && principal.is_none() {
-                agent_session_unavailable()
-            } else {
-                unauthorized(&error.message)
-            }
-        })?;
-    Ok(BoundModuleContext {
-        actor,
-        authorizing_member_id: None,
-        profile_id: ProfileId(state.profile_id.clone()),
-        library_id: LibraryId(state.library_id.clone()),
-        project_id: optional_header(headers, PROJECT_HEADER, "Project")?.map(ProjectId),
-        connection_id: bound.id.clone(),
-        adapter,
-        principal,
-        editor_history_owner: editor_history_owner(headers, bound)?,
-        agent_attribution: attribution,
-    })
+    Ok(Json(http_execution_result(
+        state
+            .execute_bound(
+                &headers,
+                &bound,
+                RequestClass::Interactive,
+                "identity.read",
+                |_, context| Ok(context.actor.clone()),
+            )
+            .await,
+    )?))
 }
 
 fn agent_session_unavailable() -> CoreError {
@@ -3890,35 +3696,12 @@ fn agent_session_unavailable() -> CoreError {
     }
 }
 
-/// An invalid presented credential refuses admission; identity never degrades.
-fn agent_attribution(
-    state: &ServerState,
-    headers: &HeaderMap,
-) -> Result<Option<nodex_core_contracts::BoundAgentAttribution>, CoreError> {
-    let Some(credential) = optional_header(
-        headers,
-        nodex_core_protocol::AGENT_ATTRIBUTION_HEADER,
-        "Agent attribution",
-    )?
-    else {
-        return Ok(None);
-    };
-    let attribution = state.agent_attribution.verify(&credential);
-    attribution
-        .map(Some)
-        .ok_or_else(|| CoreError {
-            code: CoreErrorCode::AgentGenerationChanged,
-            message: "Core could not verify this Agent connection. Run nodex context again from the active Turn.".into(),
-            retryable: false,
-            recovery: CoreErrorRecovery::None,
-        })
-}
-
 /// The desktop Host has verified an Agent execution of this Session and asks Core
 /// to vouch for it. Only a live, unarchived Session can be attributed.
 async fn issue_agent_attribution(
     State(state): State<Arc<ServerState>>,
     Extension(bound): Extension<BoundConnection>,
+    headers: HeaderMap,
     Json(request): Json<nodex_core_protocol::AgentAttributionRequest>,
 ) -> Result<Json<nodex_core_protocol::AgentAttributionResponse>, ApiError> {
     if bound.adapter != AdapterKind::ElectronHost {
@@ -3941,14 +3724,26 @@ async fn issue_agent_attribution(
         run_id: request.run_id,
         driver: request.driver,
     };
-    state
-        .membership
-        .actor(&AdapterKind::NativeCli, None, Some(&attribution))
-        .map_err(agent_run_error)?;
-    state
-        .membership
-        .record_agent_label(&attribution, &request.label)
-        .map_err(agent_run_error)?;
+    let request_state = Arc::clone(&state);
+    let requested = attribution.clone();
+    http_execution_result(
+        state
+            .request_executor
+            .execute(
+                &bound.id,
+                &headers,
+                RequestClass::Interactive,
+                "agent.attribute",
+                move || {
+                    let membership = &request_state.membership;
+                    Ok(membership
+                        .actor(&AdapterKind::NativeCli, None, Some(&requested))
+                        .and_then(|_| membership.record_agent_label(&requested, &request.label)))
+                },
+            )
+            .await,
+    )?
+    .map_err(agent_run_error)?;
     Ok(Json(nodex_core_protocol::AgentAttributionResponse {
         credential: state.agent_attribution.issue(
             &attribution.session_id,
@@ -3985,23 +3780,20 @@ async fn record_agent_run(
             "Recording an Agent Run requires the Electron Host Adapter",
         ));
     }
-    module_context(&state, &headers, &bound).map_err(api_core_error)?;
     // Keep a bounded wait for older queued inputs or a recovering delivery. Preparation
     // always needs the exact Member evidence and never falls back to another message.
     let until = tokio::time::Instant::now() + Duration::from_secs(2);
     loop {
-        let request_state = Arc::clone(&state);
         let request = request.clone();
         let recorded = http_execution_result(
             state
-                .request_executor
-                .execute(
-                    &bound.id,
+                .execute_bound(
                     &headers,
+                    &bound,
                     RequestClass::Interactive,
                     "workspace.record_agent_run",
-                    move || {
-                        Ok(request_state.membership.record_agent_run(
+                    move |state, _| {
+                        Ok(state.membership.record_agent_run(
                             &request.session_id,
                             Some(&request.run_id),
                             request.message_id.as_deref(),
@@ -4025,37 +3817,6 @@ async fn record_agent_run(
             Err(error) => return Err(agent_run_error(error)),
         }
     }
-}
-
-fn editor_history_owner(
-    headers: &HeaderMap,
-    bound: &BoundConnection,
-) -> Result<Option<nodex_core_contracts::BoundEditorHistoryOwner>, CoreError> {
-    let Some(id) = optional_header(headers, EDITOR_HISTORY_OWNER_HEADER, "Editor history owner")?
-    else {
-        return Ok(None);
-    };
-    if bound.adapter != AdapterKind::ElectronHost {
-        return Err(unauthorized(
-            "Editor history lifetimes require the authenticated desktop Host",
-        ));
-    }
-    let peer = bound
-        .peer_process
-        .ok_or_else(|| unauthorized("Editor history requires authenticated process identity"))?;
-    Ok(Some(nodex_core_contracts::BoundEditorHistoryOwner {
-        id,
-        peer_pid: peer.pid,
-        peer_started: peer.started,
-    }))
-}
-
-fn database_context(
-    state: &ServerState,
-    headers: &HeaderMap,
-    bound: &BoundConnection,
-) -> Result<BoundModuleContext, CoreError> {
-    module_context(state, headers, bound)
 }
 
 fn is_document_binary(headers: &HeaderMap) -> bool {
@@ -4246,14 +4007,6 @@ impl Drop for DocumentSubscriptionGuard {
             self.live_hub.publish_awareness(publication);
         }
     }
-}
-
-fn document_context(
-    state: &ServerState,
-    headers: &HeaderMap,
-    bound: &BoundConnection,
-) -> Result<BoundModuleContext, CoreError> {
-    module_context(state, headers, bound)
 }
 
 fn connection_binding(

@@ -3387,6 +3387,9 @@ export interface components {
             readonly local_commit_publication_duration: components["schemas"]["HealthDurationMetric"];
             /** Format: int64 */
             readonly queued_requests?: number;
+            readonly reader_hold?: components["schemas"]["HealthDurationMetric"];
+            /** @description Time reads waited for a SQLite connection, and time they kept one. */
+            readonly reader_wait?: components["schemas"]["HealthDurationMetric"];
             readonly request_admission_wait?: components["schemas"]["HealthDurationMetric"];
             /** Format: int64 */
             readonly request_cancelled?: number;

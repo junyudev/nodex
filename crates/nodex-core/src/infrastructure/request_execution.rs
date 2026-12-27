@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::fmt::{self, Write as _};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::{Duration, Instant};
@@ -67,8 +68,62 @@ impl RequestExecutionObserver {
     }
 }
 
+/// What a request does, for diagnostics: the operation and, when its message has variants, which
+/// one. It never carries content.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RequestOperation {
+    name: &'static str,
+    kind: Option<Arc<str>>,
+}
+
+impl RequestOperation {
+    /// Names the variant a request asks for by reading only the first word of its `Debug` form,
+    /// so no field reaches the diagnostics and a large request costs nothing to name.
+    pub fn of(name: &'static str, request: &impl fmt::Debug) -> Self {
+        struct FirstWord(String);
+        impl fmt::Write for FirstWord {
+            fn write_str(&mut self, text: &str) -> fmt::Result {
+                for character in text.chars() {
+                    if !(character.is_ascii_alphanumeric() || character == '_') {
+                        return Err(fmt::Error);
+                    }
+                    self.0.push(character);
+                }
+                Ok(())
+            }
+        }
+        let mut word = FirstWord(String::new());
+        let _ = write!(word, "{request:?}");
+        Self {
+            name,
+            kind: (!word.0.is_empty()).then(|| word.0.into()),
+        }
+    }
+
+    pub fn name(&self) -> &'static str {
+        self.name
+    }
+}
+
+impl From<&'static str> for RequestOperation {
+    fn from(name: &'static str) -> Self {
+        Self { name, kind: None }
+    }
+}
+
+impl fmt::Display for RequestOperation {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.name)?;
+        if let Some(kind) = &self.kind {
+            write!(formatter, ".{kind}")?;
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone)]
 pub struct RequestExecutionContext {
+    operation: RequestOperation,
     class: RequestExecutionClass,
     cancellation: QueryCancellation,
     deadline: Instant,
@@ -77,11 +132,13 @@ pub struct RequestExecutionContext {
 
 impl RequestExecutionContext {
     pub fn new(
+        operation: impl Into<RequestOperation>,
         class: RequestExecutionClass,
         cancellation: QueryCancellation,
         deadline: Instant,
     ) -> Self {
         Self {
+            operation: operation.into(),
             class,
             cancellation,
             deadline,
@@ -110,6 +167,17 @@ pub fn current_request_execution_class() -> RequestExecutionClass {
             .borrow()
             .last()
             .map_or(RequestExecutionClass::Interactive, |context| context.class)
+    })
+}
+
+/// The admitted request the current thread works for. Work outside one, such as live delivery,
+/// has none.
+pub(crate) fn current_request_operation() -> Option<RequestOperation> {
+    CURRENT.with(|current| {
+        current
+            .borrow()
+            .last()
+            .map(|context| context.operation.clone())
     })
 }
 
@@ -217,6 +285,7 @@ pub(crate) fn with_test_request_budget<T>(operation: impl FnOnce() -> T) -> T {
     }
     within_request_execution(
         RequestExecutionContext::new(
+            "test",
             RequestExecutionClass::Interactive,
             QueryCancellation::new(),
             Instant::now() + Duration::from_secs(60),
@@ -240,6 +309,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_operation_names_its_variant_without_its_content() {
+        #[derive(Debug)]
+        #[expect(dead_code, reason = "only their Debug form is read")]
+        enum Read {
+            Session { session_id: &'static str },
+            Projects,
+            Named(&'static str),
+        }
+        let label = |read: &Read| RequestOperation::of("workspace.read", read).to_string();
+        assert_eq!(
+            label(&Read::Session {
+                session_id: "private"
+            }),
+            "workspace.read.Session"
+        );
+        assert_eq!(label(&Read::Projects), "workspace.read.Projects");
+        assert_eq!(label(&Read::Named("private")), "workspace.read.Named");
+        assert_eq!(
+            RequestOperation::from("library.apply").to_string(),
+            "library.apply"
+        );
+    }
+
+    #[test]
     fn scopes_deadline_and_cancellation_without_leaking_to_later_work() {
         let request_cancellation = QueryCancellation::new();
         let explicit_cancellation = QueryCancellation::new();
@@ -247,6 +340,7 @@ mod tests {
 
         within_request_execution(
             RequestExecutionContext::new(
+                "test",
                 RequestExecutionClass::Background,
                 request_cancellation.clone(),
                 request_deadline,
@@ -279,6 +373,7 @@ mod tests {
         cancellation.cancel();
         within_request_execution(
             RequestExecutionContext::new(
+                "test",
                 RequestExecutionClass::Interactive,
                 cancellation,
                 deadline,
@@ -299,6 +394,7 @@ mod tests {
         let request_deadline = Instant::now() + Duration::from_secs(20);
         within_request_execution(
             RequestExecutionContext::new(
+                "test",
                 RequestExecutionClass::Interactive,
                 QueryCancellation::new(),
                 request_deadline,
@@ -316,6 +412,7 @@ mod tests {
         let cancellation = QueryCancellation::new();
         within_request_execution(
             RequestExecutionContext::new(
+                "test",
                 RequestExecutionClass::Interactive,
                 cancellation.clone(),
                 Instant::now() + Duration::from_secs(2),
@@ -333,6 +430,7 @@ mod tests {
 
         within_request_execution(
             RequestExecutionContext::new(
+                "test",
                 RequestExecutionClass::Interactive,
                 QueryCancellation::new(),
                 Instant::now(),

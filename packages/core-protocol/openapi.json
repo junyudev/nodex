@@ -13722,6 +13722,13 @@
             "format": "int64",
             "minimum": 0
           },
+          "reader_hold": {
+            "$ref": "#/components/schemas/HealthDurationMetric"
+          },
+          "reader_wait": {
+            "$ref": "#/components/schemas/HealthDurationMetric",
+            "description": "Time reads waited for a SQLite connection, and time they kept one."
+          },
           "request_admission_wait": {
             "$ref": "#/components/schemas/HealthDurationMetric"
           },

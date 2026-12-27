@@ -2526,6 +2526,7 @@ mod tests {
             thread::spawn(move || {
                 within_request_execution(
                     RequestExecutionContext::new(
+                        "test",
                         RequestExecutionClass::Maintenance,
                         QueryCancellation::new(),
                         Instant::now() + Duration::from_secs(20),
@@ -2566,6 +2567,7 @@ mod tests {
                 thread::spawn(move || {
                     within_request_execution(
                         RequestExecutionContext::new(
+                            "test",
                             RequestExecutionClass::Background,
                             QueryCancellation::new(),
                             Instant::now() + Duration::from_secs(10),
@@ -2592,6 +2594,7 @@ mod tests {
             let started_at = Instant::now();
             within_request_execution(
                 RequestExecutionContext::new(
+                    "test",
                     RequestExecutionClass::Interactive,
                     QueryCancellation::new(),
                     Instant::now() + Duration::from_secs(1),

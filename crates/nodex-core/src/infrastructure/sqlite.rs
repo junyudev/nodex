@@ -52,7 +52,6 @@ pub enum StoreErrorCode {
     ResourceExhausted,
     WriterQueueFull,
     WriterClosed,
-    ReaderPoolTimeout,
     QueryCancelled,
     DeadlineExceeded,
     SqliteBusy,
@@ -596,9 +595,7 @@ pub(crate) fn core_error(error: StoreError) -> CoreError {
         StoreErrorCode::GenerationConflict => CoreErrorCode::GenerationConflict,
         StoreErrorCode::MissingDependencies => CoreErrorCode::DocumentUpdateMissingDependencies,
         StoreErrorCode::MaterializationStale => CoreErrorCode::MaterializationStale,
-        StoreErrorCode::WriterQueueFull | StoreErrorCode::ReaderPoolTimeout => {
-            CoreErrorCode::Overloaded
-        }
+        StoreErrorCode::WriterQueueFull => CoreErrorCode::Overloaded,
         StoreErrorCode::QueryCancelled => CoreErrorCode::Cancelled,
         StoreErrorCode::DeadlineExceeded => CoreErrorCode::DeadlineExceeded,
         StoreErrorCode::WriterClosed

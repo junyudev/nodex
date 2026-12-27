@@ -9,18 +9,19 @@ use std::time::{Duration, Instant};
 use rusqlite::Connection;
 
 use super::metrics::{DurationMetric, DurationMetricSnapshot};
+use super::read_pool::{
+    ReadCapacity, ReadConnection, ReadPoolMetrics, ReadPoolObserver, ReadPools,
+};
 use super::request_execution::{
     RequestExecutionClass, RequestExecutionPhase, current_request_execution_class,
     current_request_execution_observer, enter_request_execution_phase, query_control,
 };
 use super::sqlite::{
-    DEFAULT_QUERY_BUDGET, QueryCancellation, StoreError, StoreErrorCode, open_reader, open_writer,
+    DEFAULT_QUERY_BUDGET, QueryCancellation, StoreError, StoreErrorCode, open_writer,
     optimize_query_planner_before_close, query_interrupted, with_query_deadline,
 };
 
 pub const DEFAULT_WRITER_QUEUE_CAPACITY: usize = 64;
-pub const DEFAULT_READ_CONNECTIONS: usize = 4;
-const READER_WAIT_TIMEOUT: Duration = Duration::from_secs(5);
 const WRITER_RESULT_POLL_INTERVAL: Duration = Duration::from_millis(10);
 const WRITER_PRIORITY_AGING_THRESHOLD: Duration = Duration::from_secs(2);
 static NEXT_WRITER_COMMAND_ID: AtomicU64 = AtomicU64::new(1);
@@ -292,110 +293,22 @@ fn writer_loop(
     }
 }
 
-struct ReadPoolState {
-    idle: Vec<Connection>,
-    total: usize,
-}
-
-struct ReadPoolInner {
-    path: PathBuf,
-    max_connections: usize,
-    state: Mutex<ReadPoolState>,
-    available: Condvar,
-}
-
-impl ReadPoolInner {
-    fn new(path: &Path, max_connections: usize) -> Self {
-        Self {
-            path: path.to_owned(),
-            max_connections,
-            state: Mutex::new(ReadPoolState {
-                idle: Vec::new(),
-                total: 0,
-            }),
-            available: Condvar::new(),
-        }
-    }
-
-    fn checkout(
-        &self,
-        request_deadline: Instant,
-        cancellation: &QueryCancellation,
-    ) -> Result<Connection, StoreError> {
-        let pool_deadline = (Instant::now() + READER_WAIT_TIMEOUT).min(request_deadline);
-        let mut state = self.state.lock().map_err(|_| poisoned_pool())?;
-        loop {
-            if cancellation.is_cancelled() || Instant::now() >= request_deadline {
-                return Err(query_interrupted(cancellation.is_cancelled()));
-            }
-            if let Some(connection) = state.idle.pop() {
-                return Ok(connection);
-            }
-            if state.total < self.max_connections {
-                state.total += 1;
-                drop(state);
-                return match open_reader(&self.path) {
-                    Ok(connection) => Ok(connection),
-                    Err(error) => {
-                        let mut state = self.state.lock().map_err(|_| poisoned_pool())?;
-                        state.total -= 1;
-                        self.available.notify_one();
-                        Err(error)
-                    }
-                };
-            }
-            let remaining = pool_deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return Err(StoreError::new(
-                    StoreErrorCode::ReaderPoolTimeout,
-                    "Timed out waiting for a SQLite read connection",
-                    true,
-                ));
-            }
-            let poll = remaining.min(Duration::from_millis(50));
-            let (next_state, wait) = self
-                .available
-                .wait_timeout(state, poll)
-                .map_err(|_| poisoned_pool())?;
-            state = next_state;
-            if wait.timed_out() && state.idle.is_empty() && Instant::now() >= pool_deadline {
-                if cancellation.is_cancelled() || Instant::now() >= request_deadline {
-                    return Err(query_interrupted(cancellation.is_cancelled()));
-                }
-                return Err(StoreError::new(
-                    StoreErrorCode::ReaderPoolTimeout,
-                    "Timed out waiting for a SQLite read connection",
-                    true,
-                ));
-            }
-        }
-    }
-
-    fn checkin(&self, connection: Connection) {
-        let Ok(mut state) = self.state.lock() else {
-            return;
-        };
-        state.idle.push(connection);
-        self.available.notify_one();
-    }
-}
-
 struct RuntimeGeneration {
     writer: Option<WriterGeneration>,
-    readers: Option<Arc<ReadPoolInner>>,
+    readers: Option<ReadPools>,
 }
 
 impl RuntimeGeneration {
     fn start(
         path: &Path,
         writer_queue_capacity: Option<usize>,
-        read_connections: Option<usize>,
+        read_capacity: Option<ReadCapacity>,
+        read_observer: &Arc<ReadPoolObserver>,
     ) -> Result<Self, StoreError> {
         let writer = writer_queue_capacity
             .map(|capacity| WriterGeneration::start(path, capacity))
             .transpose()?;
-        let readers =
-            read_connections.map(|connections| Arc::new(ReadPoolInner::new(path, connections)));
+        let readers = read_capacity.map(|capacity| ReadPools::new(path, capacity, read_observer));
         Ok(Self { writer, readers })
     }
 
@@ -434,6 +347,7 @@ pub struct StoreRuntimeMetrics {
     pub command_latency: DurationMetricSnapshot,
     pub writer_queue_wait: DurationMetricSnapshot,
     pub writer_execution: DurationMetricSnapshot,
+    pub readers: ReadPoolMetrics,
 }
 
 struct RuntimeState {
@@ -446,7 +360,8 @@ struct RuntimeState {
 struct RuntimeControl {
     path: PathBuf,
     writer_queue_capacity: Option<usize>,
-    read_connections: Option<usize>,
+    read_capacity: Option<ReadCapacity>,
+    read_observer: Arc<ReadPoolObserver>,
     state: Mutex<RuntimeState>,
     drained: Condvar,
     command_latency: DurationMetric,
@@ -458,19 +373,22 @@ impl RuntimeControl {
     fn new(
         path: &Path,
         writer_queue_capacity: Option<usize>,
-        read_connections: Option<usize>,
+        read_capacity: Option<ReadCapacity>,
     ) -> Result<Arc<Self>, StoreError> {
         if writer_queue_capacity == Some(0) {
             return Err(internal("SQLite writer queue capacity must be positive"));
         }
-        if read_connections == Some(0) {
+        if read_capacity.is_some_and(|capacity| capacity.requests == 0 || capacity.service == 0) {
             return Err(internal("SQLite reader pool size must be positive"));
         }
-        let generation = RuntimeGeneration::start(path, writer_queue_capacity, read_connections)?;
+        let read_observer = Arc::new(ReadPoolObserver::default());
+        let generation =
+            RuntimeGeneration::start(path, writer_queue_capacity, read_capacity, &read_observer)?;
         Ok(Arc::new(Self {
             path: path.to_owned(),
             writer_queue_capacity,
-            read_connections,
+            read_capacity,
+            read_observer,
             state: Mutex::new(RuntimeState {
                 phase: RuntimePhase::Running,
                 active_writes: 0,
@@ -501,21 +419,21 @@ impl RuntimeControl {
         Ok((endpoint, RuntimeLease::write(Arc::clone(self))))
     }
 
-    fn acquire_reader(self: &Arc<Self>) -> Result<(Arc<ReadPoolInner>, RuntimeLease), StoreError> {
+    fn acquire_reader(self: &Arc<Self>) -> Result<(ReadPools, RuntimeLease), StoreError> {
         let mut state = self.state.lock().map_err(|_| poisoned_runtime())?;
         match state.phase {
             RuntimePhase::Maintenance => return Err(maintenance_in_progress()),
-            RuntimePhase::Closed => return Err(reader_closed()),
+            RuntimePhase::Closed => return Err(readers_closed()),
             RuntimePhase::Running => {}
         }
-        let pool = state
+        let pools = state
             .generation
             .as_ref()
             .and_then(|generation| generation.readers.as_ref())
             .cloned()
-            .ok_or_else(reader_closed)?;
+            .ok_or_else(readers_closed)?;
         state.active_reads += 1;
-        Ok((pool, RuntimeLease::read(Arc::clone(self))))
+        Ok((pools, RuntimeLease::read(Arc::clone(self))))
     }
 
     fn release(&self, kind: LeaseKind) {
@@ -551,7 +469,8 @@ impl RuntimeControl {
         let generation = RuntimeGeneration::start(
             &self.path,
             self.writer_queue_capacity,
-            self.read_connections,
+            self.read_capacity,
+            &self.read_observer,
         )?;
         let mut state = self.state.lock().map_err(|_| poisoned_runtime())?;
         if state.phase != RuntimePhase::Maintenance || state.generation.is_some() {
@@ -621,6 +540,7 @@ impl RuntimeControl {
             command_latency: self.command_latency.snapshot(),
             writer_queue_wait: self.writer_queue_wait.snapshot(),
             writer_execution: self.writer_execution.snapshot(),
+            readers: self.read_observer.snapshot(),
         }
     }
 }
@@ -666,14 +586,10 @@ impl StoreRuntime {
     pub fn start(
         path: &Path,
         writer_queue_capacity: usize,
-        read_connections: usize,
+        read_capacity: ReadCapacity,
     ) -> Result<Self, StoreError> {
         Ok(Self {
-            control: RuntimeControl::new(
-                path,
-                Some(writer_queue_capacity),
-                Some(read_connections),
-            )?,
+            control: RuntimeControl::new(path, Some(writer_queue_capacity), Some(read_capacity))?,
         })
     }
 
@@ -916,7 +832,6 @@ fn store_error_code_name(code: StoreErrorCode) -> &'static str {
         StoreErrorCode::ResourceExhausted => "resource_exhausted",
         StoreErrorCode::WriterQueueFull => "writer_queue_full",
         StoreErrorCode::WriterClosed => "writer_closed",
-        StoreErrorCode::ReaderPoolTimeout => "reader_pool_timeout",
         StoreErrorCode::QueryCancelled => "query_cancelled",
         StoreErrorCode::DeadlineExceeded => "deadline_exceeded",
         StoreErrorCode::SqliteBusy => "sqlite_busy",
@@ -956,13 +871,9 @@ impl StoreReaders {
     pub(crate) fn snapshot(&self) -> Result<Arc<StoreReadSnapshot>, StoreError> {
         let (deadline, cancellation) =
             query_control(DEFAULT_QUERY_BUDGET, QueryCancellation::new());
-        let (pool, lease) = self.control.acquire_reader()?;
-        let checkout_phase = enter_request_execution_phase(RequestExecutionPhase::ReaderCheckout);
-        let connection = pool.checkout(deadline, &cancellation)?;
-        drop(checkout_phase);
+        let (lease, connection) = self.checkout(deadline, &cancellation)?;
         let snapshot = Arc::new(StoreReadSnapshot {
-            connection: Mutex::new(Some(connection)),
-            pool,
+            connection: Mutex::new(connection),
             _lease: lease,
             deadline,
             cancellation,
@@ -974,10 +885,23 @@ impl StoreReaders {
         Ok(snapshot)
     }
 
-    pub fn new(path: &Path, max_connections: usize) -> Result<Self, StoreError> {
+    pub fn new(path: &Path, capacity: ReadCapacity) -> Result<Self, StoreError> {
         Ok(Self {
-            control: RuntimeControl::new(path, None, Some(max_connections))?,
+            control: RuntimeControl::new(path, None, Some(capacity))?,
         })
+    }
+
+    /// The lease comes first so that a caller's bindings drop the connection before it: Store
+    /// maintenance starts once no lease is left and must find every connection returned.
+    fn checkout(
+        &self,
+        deadline: Instant,
+        cancellation: &QueryCancellation,
+    ) -> Result<(RuntimeLease, ReadConnection), StoreError> {
+        let (pools, lease) = self.control.acquire_reader()?;
+        let _checkout_phase = enter_request_execution_phase(RequestExecutionPhase::ReaderCheckout);
+        let connection = pools.checkout(deadline, cancellation)?;
+        Ok((lease, connection))
     }
 
     /// Exclusive access permits hook registration; SQLite still enforces read-only queries.
@@ -988,14 +912,9 @@ impl StoreReaders {
         operation: impl FnOnce(&mut Connection) -> Result<T, StoreError>,
     ) -> Result<T, StoreError> {
         let (deadline, cancellation) = query_control(budget, cancellation.clone());
-        let (pool, _lease) = self.control.acquire_reader()?;
-        let checkout_phase = enter_request_execution_phase(RequestExecutionPhase::ReaderCheckout);
-        let mut connection = pool.checkout(deadline, &cancellation)?;
-        drop(checkout_phase);
+        let (_lease, mut connection) = self.checkout(deadline, &cancellation)?;
         let _query_phase = enter_request_execution_phase(RequestExecutionPhase::ReaderQuery);
-        let result = with_query_deadline(&mut connection, deadline, &cancellation, operation);
-        pool.checkin(connection);
-        result
+        with_query_deadline(&mut connection, deadline, &cancellation, operation)
     }
 
     pub fn read_default<T>(
@@ -1008,8 +927,7 @@ impl StoreReaders {
 
 /// A shared ownership handle, not a second connection or a resumable public snapshot.
 pub(crate) struct StoreReadSnapshot {
-    connection: Mutex<Option<Connection>>,
-    pool: Arc<ReadPoolInner>,
+    connection: Mutex<ReadConnection>,
     _lease: RuntimeLease,
     pub(crate) deadline: Instant,
     pub(crate) cancellation: QueryCancellation,
@@ -1020,35 +938,17 @@ impl StoreReadSnapshot {
         &self,
         operation: impl FnOnce(&mut Connection) -> Result<T, StoreError>,
     ) -> Result<T, StoreError> {
-        let mut connection = self.connection.lock().map_err(|_| poisoned_pool())?;
-        let connection = connection.as_mut().ok_or_else(reader_closed)?;
-        let _phase = enter_request_execution_phase(RequestExecutionPhase::ReaderQuery);
-        with_query_deadline(connection, self.deadline, &self.cancellation, operation)
-    }
-}
-
-impl Drop for StoreReadSnapshot {
-    fn drop(&mut self) {
-        let connection = self
+        let mut connection = self
             .connection
-            .get_mut()
-            .unwrap_or_else(|error| error.into_inner());
-        if let Some(connection) = connection.take() {
-            let _ = connection.execute_batch("ROLLBACK");
-            if connection.is_autocommit() {
-                self.pool.checkin(connection);
-            } else {
-                // A failed rollback must never lend the old transaction to a new request.
-                drop(connection);
-                let mut state = self
-                    .pool
-                    .state
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner());
-                state.total = state.total.saturating_sub(1);
-                self.pool.available.notify_one();
-            }
-        }
+            .lock()
+            .map_err(|_| internal("SQLite read snapshot synchronization failed"))?;
+        let _phase = enter_request_execution_phase(RequestExecutionPhase::ReaderQuery);
+        with_query_deadline(
+            &mut connection,
+            self.deadline,
+            &self.cancellation,
+            operation,
+        )
     }
 }
 
@@ -1081,10 +981,6 @@ impl StoreMaintenance {
     }
 }
 
-fn poisoned_pool() -> StoreError {
-    internal("SQLite read pool synchronization failed")
-}
-
 fn poisoned_runtime() -> StoreError {
     internal("SQLite runtime synchronization failed")
 }
@@ -1105,9 +1001,9 @@ fn writer_closed() -> StoreError {
     )
 }
 
-fn reader_closed() -> StoreError {
+fn readers_closed() -> StoreError {
     StoreError::new(
-        StoreErrorCode::ReaderPoolTimeout,
+        StoreErrorCode::WriterClosed,
         "SQLite readers are unavailable",
         true,
     )
@@ -1132,11 +1028,16 @@ mod tests {
 
     use super::*;
 
+    const SINGLE_READER: ReadCapacity = ReadCapacity {
+        requests: 1,
+        service: 1,
+    };
+
     #[test]
     fn dropped_snapshot_releases_its_transaction_and_cancelled_reader() {
         let directory = tempdir().expect("store");
         let path = directory.path().join("nodex.db");
-        let runtime = StoreRuntime::start(&path, 2, 1).expect("single-reader runtime");
+        let runtime = StoreRuntime::start(&path, 2, SINGLE_READER).expect("single-reader runtime");
         runtime.writer().call(|connection| {
             connection.execute_batch("CREATE TABLE snapshot_probe(value INTEGER); INSERT INTO snapshot_probe VALUES(1)")?;
             Ok(())
@@ -1293,6 +1194,7 @@ mod tests {
             thread::spawn(move || {
                 within_request_execution(
                     RequestExecutionContext::new(
+                        "test",
                         RequestExecutionClass::Maintenance,
                         QueryCancellation::new(),
                         Instant::now() + Duration::from_secs(5),
@@ -1365,7 +1267,7 @@ mod tests {
         assert_eq!(command_latency.count, 2);
         assert!(command_latency.total_micros >= command_latency.last_micros);
 
-        let readers = StoreReaders::new(&path, 2).expect("read pool");
+        let readers = StoreReaders::new(&path, ReadCapacity::default()).expect("read pool");
         let values = readers
             .read_default(|connection| {
                 let values = connection
@@ -1582,7 +1484,8 @@ mod tests {
     fn maintenance_drains_closes_rejects_and_reuses_stable_handles() {
         let directory = tempdir().expect("store");
         let path = directory.path().join("nodex.db");
-        let runtime = StoreRuntime::start(&path, 4, 2).expect("restartable runtime");
+        let runtime =
+            StoreRuntime::start(&path, 4, ReadCapacity::default()).expect("restartable runtime");
         let writer = runtime.writer();
         let readers = runtime.readers();
         let maintenance = runtime.maintenance();
@@ -1640,7 +1543,8 @@ mod tests {
     fn maintenance_waits_for_every_accepted_read_and_write() {
         let directory = tempdir().expect("store");
         let path = directory.path().join("nodex.db");
-        let runtime = StoreRuntime::start(&path, 4, 2).expect("restartable runtime");
+        let runtime =
+            StoreRuntime::start(&path, 4, ReadCapacity::default()).expect("restartable runtime");
         let writer = runtime.writer();
         let readers = runtime.readers();
         writer

@@ -596,7 +596,7 @@ fn sql_fails_complete_results_on_output_budget_and_honors_request_deadline() {
     let error = sql(&query, SqlScope::default(), "WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<10001) SELECT x FROM n").unwrap_err();
     assert_eq!(error.code, CoreErrorCode::ResourceExhausted);
     let deadline = Instant::now() + Duration::from_millis(5);
-    let error = within_request_execution(RequestExecutionContext::new(RequestExecutionClass::Interactive, QueryCancellation::new(), deadline), || {
+    let error = within_request_execution(RequestExecutionContext::new("test", RequestExecutionClass::Interactive, QueryCancellation::new(), deadline), || {
         sql(&query, SqlScope::default(), "WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n) SELECT count(*) FROM n")
     }).unwrap_err();
     assert_eq!(error.code, CoreErrorCode::DeadlineExceeded, "{error:?}");
@@ -604,6 +604,7 @@ fn sql_fails_complete_results_on_output_budget_and_honors_request_deadline() {
     cancellation.cancel();
     let error = within_request_execution(
         RequestExecutionContext::new(
+            "test",
             RequestExecutionClass::Interactive,
             cancellation,
             Instant::now() + Duration::from_secs(1),

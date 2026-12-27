@@ -256,9 +256,7 @@ fn core_error(error: StoreError) -> CoreError {
         | StoreErrorCode::AlreadyOwned
         | StoreErrorCode::InvalidProfile
         | StoreErrorCode::RuntimeIncompatible => CoreErrorCode::SchemaUnsupported,
-        StoreErrorCode::WriterQueueFull | StoreErrorCode::ReaderPoolTimeout => {
-            CoreErrorCode::Overloaded
-        }
+        StoreErrorCode::WriterQueueFull => CoreErrorCode::Overloaded,
         StoreErrorCode::QueryCancelled => CoreErrorCode::Cancelled,
         StoreErrorCode::DeadlineExceeded => CoreErrorCode::DeadlineExceeded,
         StoreErrorCode::WriterClosed

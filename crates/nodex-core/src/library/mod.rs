@@ -928,9 +928,7 @@ fn core_error(error: StoreError) -> CoreError {
         StoreErrorCode::MaintenanceInProgress => CoreErrorCode::MaintenanceInProgress,
         StoreErrorCode::ResourceExhausted => CoreErrorCode::ResourceExhausted,
         StoreErrorCode::Unauthorized => CoreErrorCode::Unauthorized,
-        StoreErrorCode::WriterQueueFull | StoreErrorCode::ReaderPoolTimeout => {
-            CoreErrorCode::Overloaded
-        }
+        StoreErrorCode::WriterQueueFull => CoreErrorCode::Overloaded,
         StoreErrorCode::QueryCancelled => CoreErrorCode::Cancelled,
         StoreErrorCode::DeadlineExceeded => CoreErrorCode::DeadlineExceeded,
         StoreErrorCode::WriterClosed
