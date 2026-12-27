@@ -247,7 +247,7 @@ it.effect("retires an interrupted in-flight SQL generation before the next reade
       const originalPost = worker.postMessage.bind(worker);
       const posted = vi.spyOn(worker, "postMessage").mockImplementation((message, ...rest) => {
         originalPost(message, ...rest);
-        if (typeof message.sql === "string" && message.sql.includes("WITH RECURSIVE")) announce();
+        if (message.statements?.[0]?.sql.includes("WITH RECURSIVE")) announce();
       });
       const terminated = vi.spyOn(worker, "terminate");
       try {
@@ -355,7 +355,7 @@ it.effect("finishes an interrupted write before the next statement runs", () =>
       const originalPost = writer.postMessage.bind(writer);
       const posted = vi.spyOn(writer, "postMessage").mockImplementation((message, ...rest) => {
         originalPost(message, ...rest);
-        if (typeof message.sql === "string" && message.sql.startsWith("INSERT")) announce();
+        if (message.statements?.[0]?.sql.startsWith("INSERT")) announce();
       });
       const write = yield* sql
         .unsafe(`INSERT INTO entries SELECT 'derived' FROM (${LONG_SQL})`)

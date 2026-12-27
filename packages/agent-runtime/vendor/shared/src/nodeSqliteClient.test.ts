@@ -1,4 +1,5 @@
 import * as NodeSqlite from "node:sqlite";
+import { Worker } from "node:worker_threads";
 import * as NodeZlib from "node:zlib";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -7,6 +8,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
+import { vi } from "vite-plus/test";
 
 import * as SqliteClient from "./nodeSqliteClient.ts";
 
@@ -205,4 +207,174 @@ it.effect(
         assert.deepEqual(yield* select, [{ value: "retained" }]);
       }).pipe(Effect.provide(SqliteClient.layer({ filename })));
     }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+/**
+ * A file database whose writer runs on its own thread, holding `entries(name UNIQUE)`. `trips`
+ * returns what each round trip to that thread carried since it was last asked.
+ */
+const withWriterThread = <A, E>(
+  use: (
+    sql: SqlClient.SqlClient,
+    trips: () => ReadonlyArray<ReadonlyArray<string>>,
+  ) => Effect.Effect<A, E>,
+) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "nodex-sqlite-batch-" });
+    let sent: Array<ReadonlyArray<string>> = [];
+    const post = Worker.prototype.postMessage;
+    yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        vi.spyOn(Worker.prototype, "postMessage").mockImplementation(function (
+          this: Worker,
+          message: { readonly statements?: ReadonlyArray<{ readonly sql: string }> },
+          ...rest
+        ) {
+          if (message.statements !== undefined)
+            sent.push(message.statements.map(({ sql }) => sql.trim().split(/\s+/)[0]!));
+          return post.call(this, message, ...rest);
+        }),
+      ),
+      (spy) => Effect.sync(() => spy.mockRestore()),
+    );
+    return yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`PRAGMA journal_mode = WAL`;
+      yield* sql`CREATE TABLE entries(name TEXT NOT NULL UNIQUE)`;
+      sent = [];
+      return yield* use(sql, () => {
+        const trips = sent;
+        sent = [];
+        return trips;
+      });
+    }).pipe(
+      Effect.provide(
+        SqliteClient.layer({
+          filename: path.join(directory, "state.sqlite"),
+          workerConnections: true,
+        }),
+      ),
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
+
+const add = (sql: SqlClient.SqlClient, name: string) => sql`INSERT INTO entries VALUES (${name})`;
+const names = (sql: SqlClient.SqlClient) =>
+  Effect.map(
+    sql<{ readonly name: string }>`SELECT name FROM entries ORDER BY rowid`,
+    (rows) => rows.map((row) => row.name),
+  );
+
+it.effect("waits for the writer's thread only when a transaction needs a result", () =>
+  withWriterThread((sql, trips) =>
+    Effect.gen(function* () {
+      yield* sql.withTransaction(Effect.all([add(sql, "one"), add(sql, "two")]));
+      assert.deepEqual(trips(), [["BEGIN", "INSERT", "INSERT", "COMMIT"]]);
+
+      const seen = yield* sql.withTransaction(
+        Effect.gen(function* () {
+          yield* add(sql, "three");
+          const before = yield* names(sql);
+          yield* sql.withTransaction(add(sql, "four"));
+          const [stored] = yield* sql<{ readonly rowid: number }>`
+            INSERT INTO entries VALUES ('five') RETURNING rowid`;
+          return { before, rowid: stored?.rowid };
+        }),
+      );
+      assert.deepEqual(seen, { before: ["one", "two", "three"], rowid: 5 });
+      assert.deepEqual(trips(), [
+        ["BEGIN", "INSERT", "SELECT"],
+        ["SAVEPOINT", "INSERT"],
+        ["RELEASE", "INSERT"],
+        ["COMMIT"],
+      ]);
+
+      // Nothing to read, write or roll back.
+      yield* sql.withTransaction(sql.withTransaction(Effect.void));
+      yield* sql.withTransaction(Effect.andThen(add(sql, "six"), Effect.fail("no"))).pipe(Effect.flip);
+      assert.deepEqual(trips(), []);
+      assert.deepEqual(yield* names(sql), ["one", "two", "three", "four", "five"]);
+    }),
+  ),
+);
+
+it.effect("rolls a whole transaction back when one of its writes fails after the fact", () =>
+  withWriterThread((sql, trips) =>
+    Effect.gen(function* () {
+      yield* add(sql, "taken");
+      const atCommit = yield* sql
+        .withTransaction(Effect.all([add(sql, "first"), add(sql, "taken"), add(sql, "last")]))
+        .pipe(Effect.flip);
+      assert.equal(atCommit.reason._tag, "UniqueViolation");
+      assert.deepEqual(yield* names(sql), ["taken"]);
+
+      // Handling the failure where it surfaces must not commit around the write it is about.
+      const handled = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            yield* add(sql, "taken");
+            assert.deepEqual(yield* names(sql).pipe(Effect.orElseSucceed(() => [])), []);
+            yield* add(sql, "after").pipe(Effect.ignore);
+          }),
+        )
+        .pipe(Effect.flip);
+      assert.equal(handled.reason._tag, "UniqueViolation");
+
+      // SQLite itself ends the transaction here, and nothing after it may commit alone.
+      trips();
+      const ended = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            yield* add(sql, "before");
+            yield* sql`INSERT OR ROLLBACK INTO entries VALUES ('taken') RETURNING name`.pipe(
+              Effect.ignore,
+            );
+            yield* add(sql, "alone").pipe(Effect.ignore);
+          }),
+        )
+        .pipe(Effect.flip);
+      assert.equal(ended.reason._tag, "UniqueViolation");
+      assert.deepEqual(trips(), [["BEGIN", "INSERT", "INSERT"]]);
+
+      yield* sql.withTransaction(add(sql, "next"));
+      assert.deepEqual(yield* names(sql), ["taken", "next"]);
+    }),
+  ),
+);
+
+it.effect("keeps a failed write inside the savepoint that issued it", () =>
+  withWriterThread((sql) =>
+    Effect.gen(function* () {
+      yield* add(sql, "taken");
+      yield* sql.withTransaction(
+        Effect.gen(function* () {
+          yield* add(sql, "outer");
+          const nested = yield* sql
+            .withTransaction(Effect.andThen(add(sql, "undone"), add(sql, "taken")))
+            .pipe(Effect.flip);
+          assert.equal(nested.reason._tag, "UniqueViolation");
+          yield* sql.withTransaction(add(sql, "sibling"));
+          yield* sql
+            .withTransaction(Effect.andThen(add(sql, "abandoned"), Effect.fail("no")))
+            .pipe(Effect.flip);
+        }),
+      );
+      assert.deepEqual(yield* names(sql), ["taken", "outer", "sibling"]);
+
+      // A write of the enclosing level that fails inside a savepoint is not the savepoint's to undo.
+      const enclosing = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            yield* add(sql, "taken");
+            yield* sql.withTransaction(names(sql)).pipe(Effect.ignore);
+            yield* sql.withTransaction(add(sql, "later")).pipe(Effect.ignore);
+          }),
+        )
+        .pipe(Effect.flip);
+      assert(enclosing._tag === "SqlError");
+      assert.equal(enclosing.reason._tag, "UniqueViolation");
+      assert.deepEqual(yield* names(sql), ["taken", "outer", "sibling"]);
+    }),
+  ),
 );
