@@ -12,6 +12,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { TestClock } from "effect/testing";
 import { assert, it } from "@effect/vitest";
@@ -224,6 +225,56 @@ it.effect("coalesces concurrent same-authority recovery and replays safe operati
       generation: "generation-2",
     });
     yield* Scope.close(scope, Exit.void);
+  }),
+);
+
+it.effect("reconnects by itself once a Core that stopped answering answers again", () =>
+  Effect.gen(function* () {
+    let launches = 0;
+    let answering = false;
+    const initial = generationClient({
+      generation: 1,
+      read: () => Promise.reject(lostGeneration()),
+    });
+    const recovered = generationClient({
+      generation: 1,
+      read: () => Promise.resolve(snapshot(1)),
+    });
+    const context = yield* Layer.build(
+      buildAuthority(() => {
+        launches += 1;
+        if (launches === 1) return Promise.resolve(session(initial));
+        return answering ? Promise.resolve(session(recovered)) : Promise.reject(lostGeneration());
+      }),
+    );
+    const access = Context.get(context, CoreSessionAccess);
+    const authority = Context.get(context, CoreAuthority);
+    const read = access.use("library.read", (client) => client.libraryRead({ kind: "metadata" }));
+    const kinds: string[] = [];
+    yield* SubscriptionRef.changes(authority.state).pipe(
+      Stream.runForEach((state) => Effect.sync(() => kinds.push(state.kind))),
+      Effect.forkScoped,
+    );
+
+    const failed = yield* Effect.forkChild(Effect.result(read));
+    yield* TestClock.adjust("10 seconds");
+    assert.isTrue(Result.isFailure(yield* Fiber.join(failed)));
+    const quick = launches;
+    yield* TestClock.adjust("1 minute");
+    assert.isAbove(launches, quick);
+    assert.strictEqual((yield* SubscriptionRef.get(authority.state)).kind, "unavailable");
+
+    answering = true;
+    yield* TestClock.adjust("1 second");
+    assert.strictEqual((yield* read).commit_head, 1);
+    // The notice changes when Core does, never with each attempt in between.
+    assert.deepEqual(
+      kinds.filter((kind, index) => kind !== kinds[index - 1]),
+      ["ready", "recovering", "unavailable", "ready"],
+    );
+    const settled = launches;
+    yield* TestClock.adjust("1 minute");
+    assert.strictEqual(launches, settled);
   }),
 );
 

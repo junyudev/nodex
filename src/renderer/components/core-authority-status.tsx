@@ -26,8 +26,25 @@ export const resolveCoreAuthorityStatusPresentation = (
       }),
     };
   }
+  const detail = {
+    retrying: () =>
+      intl.formatMessage({
+        id: "components.coreAuthorityStatus.keepsTrying",
+        defaultMessage: "Nodex keeps trying to reconnect.",
+      }),
+    failed: () =>
+      intl.formatMessage({
+        id: "components.coreAuthorityStatus.couldNotReconnect",
+        defaultMessage: "Nodex could not reconnect.",
+      }),
+    stopped: () =>
+      intl.formatMessage({
+        id: "components.coreAuthorityStatus.stopped",
+        defaultMessage: "Nodex Core has stopped.",
+      }),
+  };
   return {
-    detail: status.message,
+    detail: detail[status.reason](),
     kind: "unavailable",
     label: intl.formatMessage({
       id: "components.coreAuthorityStatus.unavailable",

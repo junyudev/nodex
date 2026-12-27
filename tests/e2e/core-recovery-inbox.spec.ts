@@ -68,7 +68,16 @@ test("recovers Core loss while three Inbox chats run without repeating dispatch 
     });
     const claudeId = "recovery-claude";
     if (!claudeId) throw new Error("Fixture Claude identity is unavailable");
-    const providers = await invokeIpc(page, "agent-runtime:providers:read", { refresh: true });
+    // A refresh answers with a provisional catalog; each Agent's models arrive once it lists them.
+    let providers = await invokeIpc(page, "agent-runtime:providers:read", { refresh: true });
+    await expect
+      .poll(async () => {
+        providers = await invokeIpc(page, "agent-runtime:providers:read", {});
+        return ["codex", claudeId].filter(
+          (id) => !providers.find((provider) => provider.instanceId === id)?.models.length,
+        );
+      })
+      .toEqual([]);
     const agents = ["codex", claudeId, claudeId].map((id) => {
       const provider = providers.find((value) => value.instanceId === id);
       if (!provider?.models[0]) throw new Error("Fixture provider is unavailable");
