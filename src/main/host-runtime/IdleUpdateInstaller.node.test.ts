@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -9,7 +10,8 @@ import { ElectronDesktop } from "../platform/electron/ElectronDesktop";
 import { AppUpdateRuntime } from "./AppUpdateRuntime";
 import { installUpdatesWhenIdle } from "./IdleUpdateInstaller";
 
-const ATTEMPT = "/home/updates/idle-install.json";
+const NODEX_HOME = "/home";
+const ATTEMPT = join(NODEX_HOME, "updates", "idle-install.json");
 
 const harness = (input: { readonly attemptFrom?: string } = {}) => {
   const files = new Map<string, string>();
@@ -24,7 +26,7 @@ const harness = (input: { readonly attemptFrom?: string } = {}) => {
     status: "downloaded" as AppUpdateStatus["status"],
   };
   const services = Layer.mergeAll(
-    Layer.succeed(MainConfig, { nodexHome: "/home" } as unknown as MainConfig["Service"]),
+    Layer.succeed(MainConfig, { nodexHome: NODEX_HOME } as unknown as MainConfig["Service"]),
     Layer.succeed(AppUpdateRuntime, {
       currentStatus: Effect.sync(
         () => ({ status: state.status, supported: true, currentVersion: "1.0.0" }) as never,
