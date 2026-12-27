@@ -224,6 +224,28 @@ function makeProviderSession(input: {
   };
 }
 
+/**
+ * Watches for the next stop this thread records. A released session leaves memory before its record
+ * commits, so start watching before the release and join this before reading the projection.
+ */
+const watchSessionStop = Effect.fnUntraced(function* (threadId: ThreadId) {
+  const eventSink = yield* EventSink.EventSinkV2;
+  return yield* eventSink
+    .stream({
+      threadId,
+      afterSequence: yield* eventSink.latestSequence({ threadId }),
+      eventType: "provider-session.updated",
+    })
+    .pipe(
+      Stream.filter(
+        ({ event }) =>
+          event.type === "provider-session.updated" && event.payload.status === "stopped",
+      ),
+      Stream.runHead,
+      Effect.forkScoped,
+    );
+});
+
 function makeThreadCreatedEvent(input: {
   readonly idAllocator: IdAllocator.IdAllocatorV2["Service"];
   readonly threadId: ThreadId;
@@ -3351,8 +3373,9 @@ it.effect("ProviderSessionManagerV2 releases idle sessions without sweeping all 
         runtimePolicy,
       });
 
+      const stopped = yield* watchSessionStop(threadId);
       yield* TestClock.adjust("1 second");
-      yield* Effect.yieldNow;
+      yield* Fiber.join(stopped);
 
       const liveSession = yield* manager.get(providerSessionId);
       const runtimeState = yield* Ref.get(state);
@@ -3560,8 +3583,9 @@ it.effect("ProviderSessionManagerV2 persists release when session scope close ha
       yield* Effect.yieldNow;
       assert.isTrue(Option.isNone(yield* manager.get(providerSessionId)));
 
+      const stopped = yield* watchSessionStop(threadId);
       yield* TestClock.adjust("30 seconds");
-      yield* Effect.yieldNow;
+      yield* Fiber.join(stopped);
       const projection = yield* projectionStore.getThreadProjection(threadId);
       assert.equal(projection.providerSessions.at(-1)?.status, "stopped");
       assert.equal((yield* Ref.get(state)).closeCount, 0);
@@ -4050,6 +4074,7 @@ it.effect(
 
         const queue = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId));
         assert.isDefined(queue);
+        const stopped = yield* watchSessionStop(threadId);
         yield* Queue.offer(queue!, {
           type: "turn.terminal",
           driver: CODEX_DRIVER,
@@ -4061,7 +4086,7 @@ it.effect(
           threadDisposition: "reusable",
         });
         yield* TestClock.adjust("1 second");
-        yield* Effect.yieldNow;
+        yield* Fiber.join(stopped);
 
         const liveSession = yield* manager.get(providerSessionId);
         const projection = yield* projectionStore.getThreadProjection(threadId);
@@ -4295,13 +4320,7 @@ it.effect("ProviderSessionManagerV2 retries release records that failed to persi
       yield* TestClock.adjust("1 second");
       yield* Queue.take(flaky.failures);
       yield* Ref.set(flaky.failing, "none");
-      const stopped = yield* eventSink
-        .stream({
-          threadId,
-          afterSequence: yield* eventSink.latestSequence({ threadId }),
-          eventType: "provider-session.updated",
-        })
-        .pipe(Stream.runHead, Effect.forkScoped);
+      const stopped = yield* watchSessionStop(threadId);
       // The next retry starts its timer once the failed write has rolled back.
       yield* TestClock.adjust("1 second").pipe(
         Effect.andThen(Effect.yieldNow),
