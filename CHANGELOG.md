@@ -2,6 +2,28 @@
 
 The notes of every Nodex release, newest first. Changes that have not been released yet are files in [`changes/`](changes/).
 
+## [0.7.1] - 2026-12-27
+
+Page annotations and far less memory
+
+### Added
+
+- Nodex can finish an update while you're away. Turn on Settings → General → **Install updates while you're away**, and Nodex restarts to install a downloaded update once the computer has been idle for an hour and no Agent, terminal, download or voice conversation is running.
+- Nodex keeps a local record of how much memory its parts use. While you work, it notes every 30 seconds what its windows, Browser pages, Agents and their tools hold, so a slow computer can be explained afterwards. The record stays in the logs folder on your computer and names no chats, Pages or websites.
+- Annotate any part of a Page to tell the Agent in the chat beside it what you mean. Select text and choose **Annotate**, or press `⌘/Ctrl+Shift+.`, and add a comment if you like. Each annotation gets a numbered highlight that follows its text as the Page changes. They gather in the chat's composer with any annotations of its replies, and the Agent gets every quote with a link to its place in the Page. Annotate replaces **Add to composer** in the Page menus, along with its `⌘/Ctrl+Alt+Enter` shortcut.
+
+### Fixed
+
+- A view that runs into an error no longer stays broken until you reopen the window. Switching to another chat opens it normally, and **Try again** reopens the view you were in. An error in a single message now affects only that message, so you can still read the rest of the chat and reply.
+- Replies no longer fail, and no longer lose work, when many Codex subagents work or finish at the same time. A reply stays running while its Agent is too busy to answer Nodex. If Nodex loses track of a reply, it picks the same one up again, including one that finished in the meantime, and brings back what it missed: the work of every subagent, and any approval or question still waiting for you.
+- Opening a side chat or forking a long Claude Code chat no longer freezes your other chats. In a chat with hundreds of screenshots, the copy that took half a minute and about 2 GB of memory now takes about a second and a small part of that memory.
+- Nodex no longer refuses a message because it guesses that the conversation is full. **Compact and retry** now appears only when the Agent itself says so, and then continues the work instead of starting the request over.
+- Nodex uses much less memory after you have worked in many Codex chats. It now keeps the ten chats you used most recently ready and puts the others away, along with the tools they started, instead of holding every chat of the day in memory. A chat still working in the background stays ready, and one that was put away picks up where it left off when you send the next message.
+- Keeping Insights up to date takes far less processor time and memory when your Claude Code chats hold many screenshots. Nodex now passes over the images while it looks for usage.
+- Having many Codex chats open takes far less memory. Codex chats now share one background process for JavaScript, browser and app control instead of each starting its own, which had cost about 35 MB per chat. Each chat keeps its own session, working folder and permissions.
+- A Claude workflow or subagent that has already ended no longer stays on "Stopping…" when you stop it. Stop now shows how it really ended, with its results, or marks it stopped when nothing runs it any more. Nodex also keeps up better with workflows on a busy computer, and if it does miss how a workflow or subagent ended, it brings the outcome back by itself.
+- Nodex's window takes much less memory when it stays open while Agents work. Whenever a chat changed, the window could keep another copy of the sidebar's chat list and of every reply on screen, and it never let them go.
+
 ## [0.7.0] - 2026-12-25
 
 Follow-ups and step-by-step Agent work
