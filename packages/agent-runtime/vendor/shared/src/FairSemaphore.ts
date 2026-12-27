@@ -2,6 +2,11 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type * as Semaphore from "effect/Semaphore";
 
+export interface FairSemaphore extends Semaphore.Semaphore {
+  /** Whether anyone is waiting for a permit now. */
+  readonly contended: () => boolean;
+}
+
 interface Waiter {
   readonly permits: number;
   readonly resume: () => void;
@@ -15,10 +20,10 @@ interface Waiter {
  * a chat recording a backlog, keeps every other waiter out until the loop ends. Here a release hands
  * its permits to whoever has waited longest, and a newcomer queues behind them.
  */
-export const make = (permits: number): Effect.Effect<Semaphore.Semaphore> =>
+export const make = (permits: number): Effect.Effect<FairSemaphore> =>
   Effect.sync(() => makeUnsafe(permits));
 
-const makeUnsafe = (initialPermits: number): Semaphore.Semaphore => {
+const makeUnsafe = (initialPermits: number): FairSemaphore => {
   let total = initialPermits;
   let taken = 0;
   const waiting = new Set<Waiter>();
@@ -62,6 +67,7 @@ const makeUnsafe = (initialPermits: number): Semaphore.Semaphore => {
       );
 
   return {
+    contended: () => waiting.size > 0,
     resize: (permits) =>
       Effect.suspend(() => {
         total = permits;

@@ -94,11 +94,25 @@ export const foregroundReads = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect
 export const backgroundReads = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
   Effect.provideService(effect, ReadLane, "background");
 
-const writerLocks = new WeakMap<Client.SqlClient, Semaphore.Semaphore>();
+const writerLocks = new WeakMap<Client.SqlClient, FairSemaphore.FairSemaphore>();
 
-/** Let a separate SQLite connection publish without making this client's writers block in SQLite. */
-export const withExternalWriter = <A, E, R>(client: Client.SqlClient, effect: Effect.Effect<A, E, R>) =>
-  writerLocks.get(client)!.withPermits(1)(Effect.uninterruptible(effect));
+/**
+ * Let a separate SQLite connection publish without making this client's writers block in SQLite.
+ * Returns the milliseconds it held the writer if that kept anyone waiting, otherwise 0.
+ */
+export const withExternalWriter = <E, R>(
+  client: Client.SqlClient,
+  effect: Effect.Effect<unknown, E, R>,
+): Effect.Effect<number, E, R> => {
+  const lock = writerLocks.get(client)!;
+  return lock.withPermit(
+    Effect.uninterruptible(
+      Effect.map(Effect.timed(effect), ([held]) =>
+        lock.contended() ? Duration.toMillis(held) : 0,
+      ),
+    ),
+  );
+};
 
 export class UnsupportedNodeSqliteVersionError extends Schema.TaggedError<UnsupportedNodeSqliteVersionError>()(
   "UnsupportedNodeSqliteVersionError",

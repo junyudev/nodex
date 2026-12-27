@@ -16,6 +16,8 @@ import type { SearchWorkerReply, SearchWorkerRequest } from "./SessionSearchWork
 
 export { searchThreadAdmission } from "./SessionSearchIndexer.ts";
 const backgroundWriters = new WeakSet<SqlClient.SqlClient>();
+/** Indexing that kept a writer waiting leaves the database to writers for this many times as long. */
+const WRITERS_SHARE = 9;
 
 /** A VACUUM may renumber canonical rowids. Scan stable source IDs and reuse their folded text. */
 export const invalidateSessionSearch = Effect.gen(function* () {
@@ -129,11 +131,14 @@ export const startSessionSearchIndex = Effect.fn("SessionSearch.startIndex")(fun
   backgroundWriters.add(sql);
   yield* Effect.gen(function* () {
     const command = yield* openSearchWorker(filename);
-    let active = false;
+    let rest = 50;
     while (true) {
-      yield* Effect.sleep(active ? "1 millis" : "50 millis");
-      active = yield* command("prepare");
-      if (active) yield* NodeSqliteClient.withExternalWriter(sql, command("publish"));
+      yield* Effect.sleep(rest);
+      rest = 50;
+      // Prepared after the rest: a chat that moves on meanwhile would void its slice.
+      if (!(yield* command("prepare"))) continue;
+      const contended = yield* NodeSqliteClient.withExternalWriter(sql, command("publish"));
+      rest = Math.max(1, contended * WRITERS_SHARE);
     }
   }).pipe(
     Effect.scoped,
