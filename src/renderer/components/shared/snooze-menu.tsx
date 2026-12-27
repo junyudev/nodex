@@ -1,6 +1,13 @@
 import { NativeMenuIcon } from "@/components/shared/icons/native-menu-icon";
 import { useIntl } from "@/lib/i18n";
-import { lazy, Suspense, useRef, useState, type ReactElement } from "react";
+import {
+  lazy,
+  Suspense,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type ReactElement,
+} from "react";
 import { ClockIcon } from "@/components/shared/icons";
 import { NodexButton } from "@/components/ui/button";
 import { NodexDialog, NodexDialogContent } from "@/components/ui/dialog";
@@ -158,7 +165,7 @@ export function SnoozeStrip({
 }: {
   readonly now: Date;
   readonly current?: string | null;
-  readonly onChoose?: (snoozedUntil: string) => void;
+  readonly onChoose?: (snoozedUntil: string, event: ReactMouseEvent) => void;
   /** Custom was chosen; the caller opens the picker, usually with `useOpenCustomSnooze`. */
   readonly onCustom?: () => void;
   /** Ends a snooze early; offered while one is set. */
@@ -236,7 +243,7 @@ export function SnoozeStrip({
               type="button"
               className={cn(SNOOZE_STRIP_BUTTON_CLASS, "px-1 text-token-text-secondary")}
               data-snooze-strip-preset={preset.id}
-              onClick={() => onChoose?.(preset.snoozedUntil)}
+              onClick={(event) => onChoose?.(preset.snoozedUntil, event)}
             >
               {preset.brief}
             </button>

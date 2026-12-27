@@ -1,7 +1,7 @@
 import { type CSSProperties, useState } from "react";
-import { act } from "@testing-library/react";
+import { act, waitFor } from "@testing-library/react";
 import { describe, expect, test, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import type { Project, CodexSidebarThreadItem } from "@/lib/types";
 import { NodexHoverCardProvider } from "@/components/ui/hover-card";
 import { NodexTooltipProvider } from "@/components/ui/tooltip";
@@ -11,6 +11,7 @@ import { CodexProjectRow, CodexSidebarThreadRow } from "./codex-sidebar";
 import "../../globals.css";
 import { emptySessionLinkedPageStore } from "../../test/session-linked-page";
 import { CODEX_SIDEBAR_PROJECT_THREAD_PAGER_ROW_CLASS } from "@/lib/codex-sidebar-pagination";
+import { createSidebarCardRelay } from "./sidebar-card-relay";
 import { SidebarPaginatedItems, SidebarPaginatedRows } from "./sidebar-paginated-items";
 
 describe("codex project row", () => {
@@ -322,6 +323,73 @@ describe("codex sidebar actions", () => {
       expect(onSelect).not.toHaveBeenCalled();
     },
   );
+
+  test("a card whose chat is snoozed goes on to the next chat and waits for the pointer", async () => {
+    const cardRelay = createSidebarCardRelay();
+    const chats = [
+      { title: "First", snoozedUntil: null },
+      { title: "Second", snoozedUntil: null },
+      { title: "Snoozed", snoozedUntil: new Date(Date.now() + 3_600_000).toISOString() },
+    ].map((chat) => ({ ...THREAD, ...chat, key: chat.title, threadId: chat.title, pinned: false }));
+    const snoozed: string[] = [];
+    const view = render(
+      <TestQueryProvider>
+        <NodexHoverCardProvider delay={{ open: 0, close: 1 }} timeoutMs={0}>
+          <NodexTooltipProvider>
+            {/* Far enough apart that the next card never lands under the pointer. */}
+            <div className="flex w-60 flex-col gap-60">
+              {chats.map((chat, index) => (
+                <CodexSidebarThreadRow
+                  key={chat.key}
+                  item={chat}
+                  linkedPageStore={emptySessionLinkedPageStore}
+                  active={false}
+                  cardRelay={cardRelay}
+                  onSelect={() => {}}
+                  onSnooze={(item) => {
+                    snoozed.push(item.title);
+                  }}
+                  onPassCard={(takeover) => cardRelay.pass(chats[index + 1]!.key, takeover)}
+                />
+              ))}
+            </div>
+            <div data-testid="away" className="fixed end-0 top-0 size-4" />
+          </NodexTooltipProvider>
+        </NodexHoverCardProvider>
+      </TestQueryProvider>,
+    );
+    const cards = () => view.queryAllByRole("dialog").map((card) => card.ariaLabel);
+    const snoozeFor = async (preset: string) => {
+      await act(async () => {
+        await userEvent.click(view.getByRole("button", { name: preset }));
+      });
+    };
+    const openFirst = async () => {
+      await act(async () => {
+        await userEvent.hover(page.getByRole("button", { name: "First", exact: true }));
+      });
+      await waitFor(() => expect(cards()).toEqual(["Chat details for First"]));
+    };
+
+    await openFirst();
+    await snoozeFor("1 hour");
+    expect(snoozed).toEqual(["First"]);
+    expect(cards()).toEqual(["Chat details for Second"]);
+    // The pointer stands where the last card was; only moving off closes the one that came after.
+    await act(async () => {
+      await userEvent.hover(view.getByTestId("away"));
+    });
+    await waitFor(() => expect(cards()).toEqual([]));
+
+    // The pointer reaches the next card instead, and a chat with no snooze to offer ends the run.
+    await openFirst();
+    await snoozeFor("1 hour");
+    await waitFor(async () => {
+      await snoozeFor("3 hours");
+      expect(snoozed).toEqual(["First", "First", "Second"]);
+    });
+    expect(cards()).toEqual([]);
+  });
 
   test.each([240, 320])("aligns project pagination text with Session titles at %ipx", (width) => {
     const view = render(

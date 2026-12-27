@@ -21,6 +21,7 @@ import type {
 import {
   forwardRef,
   useEffect,
+  useEffectEvent,
   useId,
   useImperativeHandle,
   useMemo,
@@ -62,7 +63,11 @@ import {
 } from "@/components/ui/dropdown";
 import { NativeMenuIcon } from "@/components/shared/icons/native-menu-icon";
 import { getFileManagerRevealMessage } from "../../../shared/file-link-openers";
-import { NodexHoverCard } from "@/components/ui/hover-card";
+import {
+  hoverCardTakeoverFrom,
+  NodexHoverCard,
+  type NodexHoverCardTakeover,
+} from "@/components/ui/hover-card";
 import type { NodexPopoverOpenChangeDetails } from "@/components/ui/popover";
 import { NodexTooltip } from "@/components/ui/tooltip";
 import { NODEX_BUTTON_COLOR_CLASS } from "@/components/ui/button";
@@ -124,6 +129,7 @@ import { StatusIcon } from "@/lib/status-presentation";
 import { SnoozeMenu, SnoozeStrip, useOpenCustomSnooze } from "@/components/shared/snooze-menu";
 import type { PageTurnPhrase } from "@/lib/page-turn-phrase";
 import { PAGE_TURN_TONE_CLASS_NAME } from "./page-turn-chip";
+import type { SidebarCardRelay } from "./sidebar-card-relay";
 import { SidebarStatusIndicator } from "./sidebar-status-indicator";
 import {
   HomeScopeMixBadge,
@@ -1792,12 +1798,12 @@ function CodexSidebarThreadHoverCardSnooze({
   onDismiss,
 }: {
   snoozedUntil: string | null;
-  onSnooze?: (snoozedUntil: string) => void;
+  onSnooze?: (snoozedUntil: string, takeover: NodexHoverCardTakeover | null) => void;
   onWake?: () => void;
   onDismiss?: () => void;
 }) {
   const [openedAt] = useState(Date.now);
-  const openCustomSnooze = useOpenCustomSnooze((until) => onSnooze?.(until));
+  const openCustomSnooze = useOpenCustomSnooze((until) => onSnooze?.(until, null));
   if (!snoozedUntil && !onSnooze) return null;
   return (
     <div
@@ -1809,7 +1815,9 @@ function CodexSidebarThreadHoverCardSnooze({
         className="-mx-1"
         now={new Date(openedAt)}
         current={snoozedUntil}
-        onChoose={onSnooze}
+        onChoose={
+          onSnooze ? (until, event) => onSnooze(until, hoverCardTakeoverFrom(event)) : undefined
+        }
         onWake={onWake}
         // The picker opens over the window; the card it came from steps aside first.
         onCustom={() => {
@@ -2107,8 +2115,8 @@ function CodexSidebarThreadHoverCard({
   onOpenLinkedPage?: (page: SessionLinkedPage) => void;
   onCreateLinkedPage?: () => void;
   onStatusPickerOpenChange?: (open: boolean) => void;
-  /** Sets the chat aside until a time; offered where its row offers Snooze. */
-  onSnooze?: (snoozedUntil: string) => void;
+  /** Sets the chat aside until a time, from a click the next chat's card may take over. */
+  onSnooze?: (snoozedUntil: string, takeover: NodexHoverCardTakeover | null) => void;
   /** Ends the chat's snooze early. */
   onWake?: () => void;
   onDismiss?: () => void;
@@ -2450,6 +2458,10 @@ type CodexSidebarThreadRowProps = {
   onAccept?: (item: CodexSidebarThreadItem) => void | Promise<void>;
   /** Sets the chat aside until a time; offered on the reader's open chats that are not pinned. */
   onSnooze?: (item: CodexSidebarThreadItem, snoozedUntil: string) => void | Promise<void>;
+  /** A click in this chat's card set the chat aside: its card goes on to the next chat. */
+  onPassCard?: (takeover: NodexHoverCardTakeover) => void;
+  /** Where this row takes the card another chat passes on. */
+  cardRelay?: SidebarCardRelay;
   /** Ends the chat's snooze early. */
   onWake?: (item: CodexSidebarThreadItem) => void | Promise<void>;
   snoozeShortcutLabel?: string;
@@ -2594,6 +2606,8 @@ function CodexSidebarThreadRowView({
   onRenameFromTitleDoubleClick,
   onTogglePinned,
   onSnooze,
+  onPassCard,
+  cardRelay,
   onWake,
   snoozeShortcutLabel,
   settleShortcutLabel,
@@ -2709,6 +2723,7 @@ function CodexSidebarThreadRowView({
   );
   const trailingStatusClassName = cn("-me-1 flex shrink-0", yieldsToActions);
   const [internalHoverCardOpen, setInternalHoverCardOpen] = useState(false);
+  const [cardTakeover, setCardTakeover] = useState<NodexHoverCardTakeover | null>(null);
   const [statusPickerOpen, setStatusPickerOpen] = useState(false);
   const [lazyBranchName, setLazyBranchName] = useState<string | null>(null);
   const resolvedHoverCardOpen = hoverCardOpen ?? internalHoverCardOpen;
@@ -2760,8 +2775,19 @@ function CodexSidebarThreadRowView({
 
   const handleHoverCardOpenChange = (nextOpen: boolean) => {
     if (hoverCardOpen === undefined) setInternalHoverCardOpen(nextOpen);
+    if (!nextOpen) setCardTakeover(null);
     onHoverCardOpenChange?.(nextOpen);
   };
+  // Only a chat that can be snoozed in turn takes the card; on any other it would be in the way.
+  const takeCard = useEffectEvent((takeover: NodexHoverCardTakeover) => {
+    if (!snoozable || item.snoozedUntil || actionsOpen) return;
+    setCardTakeover(takeover);
+    handleHoverCardOpenChange(true);
+  });
+  useEffect(
+    () => cardRelay?.join(item.key, (takeover) => takeCard(takeover)),
+    [cardRelay, item.key],
+  );
   const handleTogglePinnedClick = (event: MouseEvent<HTMLButtonElement>) => {
     event.preventDefault();
     event.stopPropagation();
@@ -3158,7 +3184,10 @@ function CodexSidebarThreadRowView({
             onStatusPickerOpenChange={setStatusPickerOpen}
             onSnooze={
               snoozable
-                ? (snoozedUntil) => {
+                ? (snoozedUntil, takeover) => {
+                    // The next chat's card opens before this one closes, so a sidebar that stays
+                    // out only while a card is open never sees them both gone.
+                    if (takeover) onPassCard?.(takeover);
                     handleHoverCardOpenChange(false);
                     void onSnooze?.(item, snoozedUntil);
                   }
@@ -3179,6 +3208,7 @@ function CodexSidebarThreadRowView({
         disabled={item.disabled || actionsOpen}
         keepOpen={statusPickerOpen}
         open={resolvedHoverCardOpen}
+        takeover={cardTakeover}
         onOpenChange={handleHoverCardOpenChange}
       >
         {row}

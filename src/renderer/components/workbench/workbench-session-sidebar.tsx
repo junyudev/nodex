@@ -17,6 +17,7 @@ import {
 import type { InboxCounts } from "../../../shared/inbox";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { NodexHomeMark } from "@/components/ui/nodex-home-mark";
+import type { NodexHoverCardTakeover } from "@/components/ui/hover-card";
 import { NodexTooltip } from "@/components/ui/tooltip";
 import type { AttentionViewTip } from "@/features/tips/attention-view-tip";
 import { ATTENTION_VIEW_TIP_CHATS } from "@/features/tips/tips-model";
@@ -34,6 +35,7 @@ import {
   resolveCodexPageSearchShortcutLabel,
   type CodexProjectRowDndCapability,
 } from "./codex-sidebar";
+import { createSidebarCardRelay } from "./sidebar-card-relay";
 import type { ArchiveThreadItem } from "./project-archive-chats-dialog";
 import { SidebarDropIndicator } from "./sidebar-drop-indicator";
 import {
@@ -102,6 +104,7 @@ import {
 import { useAgentRuntimeActivities } from "@/lib/agent-runtime-session-activity";
 import {
   countChatsAskingReader,
+  resolveChatAfterLeaving,
   resolveSettleableReadChats,
   sidebarChatNeedsReader,
   type SidebarAutoSettleDays,
@@ -935,7 +938,10 @@ type SessionRowActions = Pick<
     | "onSelectProject"
     | "onOpenSessionLinkedPage"
     | "onCreateSessionPage"
-  > & { setSidebarHoverSurfaceOpen: (key: string, open: boolean) => void };
+  > & {
+    setSidebarHoverSurfaceOpen: (key: string, open: boolean) => void;
+    passCardFrom: (sessionId: string, takeover: NodexHoverCardTakeover) => void;
+  };
 
 type SessionRowProps = Omit<
   ComponentProps<typeof CodexSidebarThreadRow>,
@@ -982,6 +988,7 @@ const SessionRowContent = memo(
       onSnoozeSession,
       onAcceptSessionWork,
       setSidebarHoverSurfaceOpen,
+      passCardFrom,
       onSelectSession,
       onSelectSidebarThread,
       onPreviewSidebarThread,
@@ -1010,6 +1017,7 @@ const SessionRowContent = memo(
             ? (_item, snoozedUntil) => onSnoozeSession(session, snoozedUntil)
             : undefined
         }
+        onPassCard={session ? (takeover) => passCardFrom(session.id, takeover) : undefined}
         onWake={session ? () => onSnoozeSession(session, null) : undefined}
         onAccept={session && canAccept ? () => onAcceptSessionWork(session) : undefined}
         onHoverCardOpenChange={(open) => {
@@ -1924,76 +1932,6 @@ function SidebarThreadOrganizerSections({
     [sessionsById, sessionsByThreadId],
   );
 
-  const rowActions: SessionRowActions = {
-    onToggleSessionSettled: useRowAction(onToggleSessionSettled),
-    onSnoozeSession: useRowAction(onSnoozeSession),
-    onAcceptSessionWork: useRowAction(onAcceptSessionWork),
-    setSidebarHoverSurfaceOpen: useRowAction(setSidebarHoverSurfaceOpen),
-    onSelectSession: useRowAction(onSelectSession),
-    onSelectSidebarThread: useRowAction(onSelectSidebarThread),
-    onPreviewSidebarThread: useRowAction(onPreviewSidebarThread),
-    onOpenSessionContextMenu: useRowAction(onOpenSessionContextMenu),
-    onSessionTitleDoubleClick: useRowAction(onSessionTitleDoubleClick),
-    onPendingWorktreeTitleDoubleClick: useRowAction(onPendingWorktreeTitleDoubleClick),
-    onArchiveSidebarThread: useRowAction(onArchiveSidebarThread),
-    onToggleSessionPinned: useRowAction(onToggleSessionPinned),
-    onToggleSidebarThreadPinned: useRowAction(onToggleSidebarThreadPinned),
-    onSelectProject: useRowAction(onSelectProject),
-    onOpenSessionLinkedPage: useRowAction(onOpenSessionLinkedPage),
-    onCreateSessionPage: useRowAction(onCreateSessionPage),
-  };
-  const renderThreadRow = (
-    threadKey: string,
-    options: {
-      hoverCardProjectLabel?: string | null;
-      grouped?: boolean;
-      /** A list spanning Projects names each chat's own on its row. */
-      showProject?: boolean;
-      /** Rows in Attention view say what each chat is about under their title. */
-      previewLines?: 1 | 2;
-      /** A snoozed row names when its chat returns. */
-      wakeLabel?: string | null;
-      /** The row steps back: its chat returns later than the ones around it. */
-      quiet?: boolean;
-    } = {},
-  ) => {
-    const item = sidebarThreadItemsByKey.get(threadKey);
-    if (!item) return null;
-    const session = resolveSessionForItem(item);
-    const sessionId = item.sessionId ?? session?.id ?? null;
-    const projectId = session?.projectId ?? item.projectId ?? null;
-    const hoverCardProjectLabel =
-      options.hoverCardProjectLabel ??
-      (projectId ? (projectLabelById.get(projectId) ?? null) : null);
-    const turn = readerTurn(session);
-
-    return (
-      <SessionRow
-        key={item.key}
-        item={item}
-        session={session}
-        actions={rowActions}
-        grouped={options.grouped}
-        active={
-          (item.clientThreadId ?? item.threadId) === activePendingClientThreadId ||
-          Boolean(sessionId && activeSessionId === sessionId)
-        }
-        contextMenuOpen={Boolean(sessionId && contextMenuSessionId === sessionId)}
-        hoverCardProjectLabel={hoverCardProjectLabel}
-        trailingLabel={options.showProject ? hoverCardProjectLabel : null}
-        previewLines={options.previewLines}
-        wakeLabel={options.wakeLabel}
-        quiet={options.quiet}
-        archivePending={sidebarArchivePendingKeys.has(item.key)}
-        snoozeShortcutLabel={snoozeShortcutLabel}
-        settleShortcutLabel={settleShortcutLabel}
-        turnLead={turn ? pageTurnPhrase(turn, READER) : null}
-        canAccept={turn?.reason === "review"}
-        linkedPageStatus={linkedPageStatus}
-      />
-    );
-  };
-
   // A row's lane follows the same live status its glyph shows, so the two never disagree. A side
   // chat at work leaves its chat in place: the lane follows the chat's own conversation.
   const describeLifecycleChat = useCallback(
@@ -2182,6 +2120,88 @@ function SidebarThreadOrganizerSections({
   useEffect(() => {
     onVisibleChatsChange(visibleChats);
   }, [onVisibleChatsChange, visibleChats]);
+
+  // The card goes on to the chat the app opens next, so one gesture sets several chats aside.
+  const [cardRelay] = useState(createSidebarCardRelay);
+  const passCardFrom = (sessionId: string, takeover: NodexHoverCardTakeover) => {
+    const next = resolveChatAfterLeaving(
+      visibleChats.map((chat) => chat.sessionId),
+      sessionId,
+    );
+    const threadKey = next ? sidebarThreadKeyBySessionId.get(next) : undefined;
+    if (threadKey) cardRelay.pass(threadKey, takeover);
+  };
+  const rowActions: SessionRowActions = {
+    onToggleSessionSettled: useRowAction(onToggleSessionSettled),
+    onSnoozeSession: useRowAction(onSnoozeSession),
+    onAcceptSessionWork: useRowAction(onAcceptSessionWork),
+    setSidebarHoverSurfaceOpen: useRowAction(setSidebarHoverSurfaceOpen),
+    passCardFrom: useRowAction(passCardFrom),
+    onSelectSession: useRowAction(onSelectSession),
+    onSelectSidebarThread: useRowAction(onSelectSidebarThread),
+    onPreviewSidebarThread: useRowAction(onPreviewSidebarThread),
+    onOpenSessionContextMenu: useRowAction(onOpenSessionContextMenu),
+    onSessionTitleDoubleClick: useRowAction(onSessionTitleDoubleClick),
+    onPendingWorktreeTitleDoubleClick: useRowAction(onPendingWorktreeTitleDoubleClick),
+    onArchiveSidebarThread: useRowAction(onArchiveSidebarThread),
+    onToggleSessionPinned: useRowAction(onToggleSessionPinned),
+    onToggleSidebarThreadPinned: useRowAction(onToggleSidebarThreadPinned),
+    onSelectProject: useRowAction(onSelectProject),
+    onOpenSessionLinkedPage: useRowAction(onOpenSessionLinkedPage),
+    onCreateSessionPage: useRowAction(onCreateSessionPage),
+  };
+  const renderThreadRow = (
+    threadKey: string,
+    options: {
+      hoverCardProjectLabel?: string | null;
+      grouped?: boolean;
+      /** A list spanning Projects names each chat's own on its row. */
+      showProject?: boolean;
+      /** Rows in Attention view say what each chat is about under their title. */
+      previewLines?: 1 | 2;
+      /** A snoozed row names when its chat returns. */
+      wakeLabel?: string | null;
+      /** The row steps back: its chat returns later than the ones around it. */
+      quiet?: boolean;
+    } = {},
+  ) => {
+    const item = sidebarThreadItemsByKey.get(threadKey);
+    if (!item) return null;
+    const session = resolveSessionForItem(item);
+    const sessionId = item.sessionId ?? session?.id ?? null;
+    const projectId = session?.projectId ?? item.projectId ?? null;
+    const hoverCardProjectLabel =
+      options.hoverCardProjectLabel ??
+      (projectId ? (projectLabelById.get(projectId) ?? null) : null);
+    const turn = readerTurn(session);
+
+    return (
+      <SessionRow
+        key={item.key}
+        item={item}
+        session={session}
+        actions={rowActions}
+        cardRelay={cardRelay}
+        grouped={options.grouped}
+        active={
+          (item.clientThreadId ?? item.threadId) === activePendingClientThreadId ||
+          Boolean(sessionId && activeSessionId === sessionId)
+        }
+        contextMenuOpen={Boolean(sessionId && contextMenuSessionId === sessionId)}
+        hoverCardProjectLabel={hoverCardProjectLabel}
+        trailingLabel={options.showProject ? hoverCardProjectLabel : null}
+        previewLines={options.previewLines}
+        wakeLabel={options.wakeLabel}
+        quiet={options.quiet}
+        archivePending={sidebarArchivePendingKeys.has(item.key)}
+        snoozeShortcutLabel={snoozeShortcutLabel}
+        settleShortcutLabel={settleShortcutLabel}
+        turnLead={turn ? pageTurnPhrase(turn, READER) : null}
+        canAccept={turn?.reason === "review"}
+        linkedPageStatus={linkedPageStatus}
+      />
+    );
+  };
 
   const renderProjectGroup = (
     { project, pinnedThreadKeys, threadKeys }: CodexSidebarProjectGroup,
