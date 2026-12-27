@@ -16,11 +16,9 @@ import { CLAUDE_BACKGROUND_SUBAGENT_AFTER_ROOT_PROMPT } from "./input.ts";
 
 const SUBAGENT_TEXTS = ["SUB_STEP_1", "SUB_STEP_2", "SUB_FINAL_REPORT"];
 const SUBAGENT_COMMANDS = ["sleep 3 && echo SUB_DONE_1", "sleep 3 && echo SUB_DONE_2"];
-// The subagent's own task_progress, one per step, as the recording reports it.
-const SUBAGENT_PROGRESS = [
-  "Running Sleep 3 seconds then echo SUB_DONE_1",
-  "Running Sleep 3 seconds then echo SUB_DONE_2",
-];
+// The subagent's last task_progress. The one before it gives way to it when both wait to be
+// recorded, so only this one is sure to be stored.
+const LAST_SUBAGENT_PROGRESS = "Running Sleep 3 seconds then echo SUB_DONE_2";
 
 function assistantTexts(projection: OrchestrationV2ThreadProjection): ReadonlyArray<string> {
   return projection.turnItems.flatMap((item) =>
@@ -144,15 +142,13 @@ export function assertClaudeBackgroundSubagentAfterRootOutput(
         event.payload.input.includes(command),
     );
   }
-  for (const progress of SUBAGENT_PROGRESS) {
-    assertStoredWhileIdle(
-      `subagent progress "${progress}"`,
-      (event) =>
-        event.type === "subagent.updated" &&
-        event.payload.id === subagent.id &&
-        event.payload.progress === progress,
-    );
-  }
+  assertStoredWhileIdle(
+    `subagent progress "${LAST_SUBAGENT_PROGRESS}"`,
+    (event) =>
+      event.type === "subagent.updated" &&
+      event.payload.id === subagent.id &&
+      event.payload.progress === LAST_SUBAGENT_PROGRESS,
+  );
   // The drain stores nothing in the child thread, so nothing is stored twice.
   assert.isFalse(
     result.domainEvents

@@ -231,19 +231,60 @@ export function providerEventBytes(event: ProviderAdapterV2Event): number {
 }
 
 /** Flushes of one streaming text that wait for the same reader are one flush. */
-export const joiningStreamedText = {
+function joinStreamedText(
+  waiting: Extract<ProviderAdapterV2Event, { type: "turn_item.updated" }>,
+  next: Extract<ProviderAdapterV2Event, { type: "turn_item.updated" }>,
+): ProviderAdapterV2Event | undefined {
+  const { textAppend: before } = waiting;
+  const { textAppend: added } = next;
+  if (before === undefined || added === undefined) return undefined;
+  if (before.offset + before.text.length !== added.offset) return undefined;
+  return { ...next, textAppend: { offset: before.offset, text: before.text + added.text } };
+}
+
+/** Both records tell how one stretch of a subagent's work stands, so the later says it all. */
+function isSameSubagentWork(
+  waiting: Pick<OrchestrationV2Subagent, "status" | "runId" | "childThreadId">,
+  next: Pick<OrchestrationV2Subagent, "status" | "runId" | "childThreadId">,
+): boolean {
+  return (
+    waiting.status === "running" &&
+    next.status === "running" &&
+    waiting.runId === next.runId &&
+    waiting.childThreadId === next.childThreadId
+  );
+}
+
+/**
+ * What a busy reader has yet to take in shrinks to what still matters: streamed text joins the
+ * text before it, and a subagent's progress replaces the progress it had reported before.
+ */
+export const joiningProgress = {
   keyOf: (event: ProviderAdapterV2Event): string | undefined =>
-    event.type === "turn_item.updated" ? `${event.turnItem.threadId}:${event.turnItem.id}` : undefined,
+    event.type === "turn_item.updated"
+      ? `item:${event.turnItem.threadId}:${event.turnItem.id}`
+      : event.type === "subagent.updated"
+        ? `subagent:${event.subagent.threadId}:${event.subagent.id}`
+        : undefined,
   join: (
     waiting: ProviderAdapterV2Event,
     next: ProviderAdapterV2Event,
   ): ProviderAdapterV2Event | undefined => {
-    if (waiting.type !== "turn_item.updated" || next.type !== "turn_item.updated") return undefined;
-    const { textAppend: before } = waiting;
-    const { textAppend: added } = next;
-    if (before === undefined || added === undefined) return undefined;
-    if (before.offset + before.text.length !== added.offset) return undefined;
-    return { ...next, textAppend: { offset: before.offset, text: before.text + added.text } };
+    if (waiting.type === "turn_item.updated" && next.type === "turn_item.updated") {
+      return waiting.turnItem.type === "subagent" && next.turnItem.type === "subagent"
+        ? isSameSubagentWork(waiting.turnItem, next.turnItem)
+          ? next
+          : undefined
+        : joinStreamedText(waiting, next);
+    }
+    if (waiting.type !== "subagent.updated" || next.type !== "subagent.updated") return undefined;
+    if (!isSameSubagentWork(waiting.subagent, next.subagent)) return undefined;
+    // Each new member's thread is announced once, whichever update carries it.
+    const members = [
+      ...(waiting.workflowMemberThreads ?? []),
+      ...(next.workflowMemberThreads ?? []),
+    ];
+    return members.length === 0 ? next : { ...next, workflowMemberThreads: members };
   },
 };
 

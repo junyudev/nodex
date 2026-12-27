@@ -260,9 +260,10 @@ Nodex says what happened instead of a generic provider error, and keeps a short 
 diagnostic for Copy diagnostics.
 
 A reply includes everything its subagents do, and dozens of them can return at once. Output
-waits to be recorded for as long as recording takes, however many updates that is, and streamed
-text that is still waiting is recorded in one piece. Only output beyond 32 MB of waiting updates
-is let go and then recovered like any other output Nodex missed.
+waits to be recorded for as long as recording takes, however many updates that is. Streamed text
+that is still waiting is recorded in one piece, and of a subagent's or workflow's waiting progress
+only the latest is recorded. Only output beyond 32 MB of waiting updates is let go and then
+recovered like any other output Nodex missed.
 
 Missed Codex output comes back for the reply and each of its subagents. Finished work is read
 from Codex's own history, with the times Codex gives it. What Codex keeps no record of comes
