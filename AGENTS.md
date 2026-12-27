@@ -54,6 +54,7 @@ It ships as an Electron desktop app plus a CLI/HTTP API backed by SQLite.
 - Dev app: `vp run dev --home <absolute-task-home>`
 - Build: `vp run build`
 - Package installers: `vp run package`
+- Install this checkout as the app, even from a chat inside Nodex: `vp run install:local:mac --after-quit`; see [Install a local macOS build](docs/development.md#install-a-local-macos-build)
 - Unified check: `vp run check`
 - Semantic check without formatting: `vp run typecheck`
 - Full semantic aliases: `vp run check:semantic`, `vp run typecheck`, `vp run lint` (shared cache)

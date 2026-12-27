@@ -66,6 +66,7 @@ export interface DevLauncherArguments {
   readonly fromProfile?: string;
   readonly backup: string;
   readonly build: boolean;
+  readonly app?: string;
   readonly authJson?: string;
   readonly agentConfigToml?: string;
   readonly claudeConfigDir?: string;
@@ -82,8 +83,10 @@ export interface DevLaunchPlan {
   readonly preparation: readonly SupervisedCommandPlan[];
   readonly application: SupervisedCommandPlan;
   readonly environment: NodeJS.ProcessEnv;
+  /** The CLI of the build under test, which clones and checks the home's Store. */
+  readonly nativeCli: string;
   readonly enabledFeatures: readonly DevelopmentFeatureSlug[];
-  readonly mode: "hmr" | "built";
+  readonly mode: "hmr" | "built" | "packaged";
 }
 
 export class DevLauncherError extends Data.TaggedError("DevLauncherError")<{
@@ -101,6 +104,7 @@ Options:
   --backup <id|latest>       Backup to clone (default: latest assets-inclusive backup)
   --renderer-port <port>     Explicitly choose and persist this home’s renderer cache origin
   --build                    Build optimized Rust binaries and run without HMR
+  --app <Nodex.app>          Run a packaged macOS app instead of building this checkout
   --auth-json <file>         Copy an auth.json into the environment
   --agent-config-toml <file> Copy a sanitized agent config.toml
   --claude-config-dir <dir>  Point this environment's Claude Code at a signed-in config directory
@@ -144,6 +148,7 @@ export const parseDevLauncherArguments = (args: readonly string[]): DevLauncherA
   let claudeConfigDir: string | undefined;
   let remoteDebuggingPort: string | undefined;
   let build = false;
+  let app: string | undefined;
   let deleteHome = false;
   let registerBrowserHost = false;
   let appComponents = false;
@@ -160,6 +165,11 @@ export const parseDevLauncherArguments = (args: readonly string[]): DevLauncherA
     if (argument === "--") continue;
     if (argument === "--build") {
       build = true;
+      continue;
+    }
+    if (argument === "--app") {
+      app = setOnce(argument, app, path.resolve(readOptionValue(args, index, argument)));
+      index += 1;
       continue;
     }
     if (argument === "--register-browser-host") {
@@ -249,12 +259,21 @@ export const parseDevLauncherArguments = (args: readonly string[]): DevLauncherA
   if (backupWasSet && !fromProfile) {
     throw new Error("--backup requires --from-profile");
   }
+  if (
+    app &&
+    (build || registerBrowserHost || appComponents || rendererPort || enabledFeatures.length > 0)
+  ) {
+    throw new Error(
+      "--app runs the package as shipped and cannot be combined with --build, --renderer-port, --enable, --register-browser-host or --app-components",
+    );
+  }
   return {
     ...(home === undefined ? {} : { home }),
     ...(seed === undefined ? {} : { seed }),
     ...(fromProfile === undefined ? {} : { fromProfile }),
     backup,
     build,
+    ...(app === undefined ? {} : { app }),
     ...(authJson === undefined ? {} : { authJson }),
     ...(agentConfigToml === undefined ? {} : { agentConfigToml }),
     ...(claudeConfigDir === undefined ? {} : { claudeConfigDir }),
@@ -282,6 +301,10 @@ export const createDevLaunchPlan = (input: {
   readonly platform: NodeJS.Platform;
   readonly architecture?: string;
 }): DevLaunchPlan => {
+  const packagedApp = input.arguments.app;
+  if (packagedApp && input.platform !== "darwin") {
+    throw new Error("--app is supported only on macOS");
+  }
   const enabledFeatures = resolveDevelopmentFeatureOverrides(input.arguments.enabledFeatures);
   const remoteDebuggingPort =
     input.arguments.remoteDebuggingPort ??
@@ -421,10 +444,31 @@ export const createDevLaunchPlan = (input: {
       : {}),
     SENTRY_ENVIRONMENT: "development",
     SENTRY_RELEASE: "nodex-dev",
+    // A package under test must run its own binaries, even from a shell configured for development.
+    ...(packagedApp
+      ? {
+          [NODEX_BROWSER_PROFILE_HELPER_EXECUTABLE_ENV]: undefined,
+          [NODEX_CORE_EXECUTABLE_ENV]: undefined,
+        }
+      : {}),
   };
   if (enabledFeatures.length === 0) {
     delete environment[NODEX_DEVELOPMENT_FEATURES_ENV];
   }
+  if (packagedApp) {
+    return {
+      preparation: [],
+      application: {
+        command: path.join(packagedApp, "Contents/MacOS/Nodex"),
+        args: electronArguments,
+      },
+      environment,
+      nativeCli: path.join(packagedApp, "Contents/Resources/bin/nodex"),
+      enabledFeatures,
+      mode: "packaged",
+    };
+  }
+  const nativeCli = nativeCliExecutable(input.home, input.arguments.build, environment);
   if (input.arguments.build) {
     return {
       preparation: [
@@ -438,6 +482,7 @@ export const createDevLaunchPlan = (input: {
         args: [...vitePlusCommand([]).args, "exec", "electron", ".", ...electronArguments],
       },
       environment,
+      nativeCli,
       enabledFeatures,
       mode: "built",
     };
@@ -468,6 +513,7 @@ export const createDevLaunchPlan = (input: {
       ],
     },
     environment,
+    nativeCli,
     enabledFeatures,
     mode: "hmr",
   };
@@ -555,7 +601,7 @@ export const resolveDevelopmentSeedInitialization = (input: {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-export const nativeCliExecutable = (
+const nativeCliExecutable = (
   home: DevelopmentEnvironmentHome,
   build: boolean,
   environment: NodeJS.ProcessEnv,
@@ -613,13 +659,13 @@ export const developmentStoreRejection = (
     : null;
 
 const checkDevelopmentStore = (input: {
-  readonly build: boolean;
+  readonly nativeCli: string;
   readonly environment: NodeJS.ProcessEnv;
   readonly home: DevelopmentEnvironmentHome;
 }): Effect.Effect<DevelopmentStoreCheck, DevLauncherError> =>
   attemptPromise(async () => {
     const { stdout } = await promisify(execFile)(
-      nativeCliExecutable(input.home, input.build, input.environment),
+      input.nativeCli,
       ["--json", "profile", "check", "--home", input.home.nodexHome],
       { cwd: input.home.repositoryRealpath, env: input.environment },
     );
@@ -677,6 +723,7 @@ const prepareProfileSnapshot = (input: {
   readonly arguments: DevLauncherArguments;
   readonly environment: NodeJS.ProcessEnv;
   readonly home: DevelopmentEnvironmentHome;
+  readonly nativeCli: string;
 }): Effect.Effect<void, DevLauncherError> =>
   Effect.gen(function* () {
     if (!input.arguments.fromProfile) return;
@@ -747,7 +794,7 @@ const prepareProfileSnapshot = (input: {
 
     yield* runCommand(
       {
-        command: nativeCliExecutable(current, input.arguments.build, input.environment),
+        command: input.nativeCli,
         args: [
           "--json",
           "profile",
@@ -887,7 +934,7 @@ export const runDevLauncher = (input: {
         initializeProfileHome: arguments_.fromProfile === undefined,
       }),
     );
-    if (!arguments_.build) {
+    if (!arguments_.build && !arguments_.app) {
       const port = yield* attemptPromise(() =>
         resolveDevelopmentRendererPort({
           root: home.root,
@@ -936,6 +983,7 @@ export const runDevLauncher = (input: {
           arguments: arguments_,
           environment: plan.environment,
           home,
+          nativeCli: plan.nativeCli,
         });
       }),
     );
@@ -949,7 +997,7 @@ export const runDevLauncher = (input: {
     const storeRejection = developmentStoreRejection(
       home.root,
       yield* checkDevelopmentStore({
-        build: arguments_.build,
+        nativeCli: plan.nativeCli,
         environment: plan.environment,
         home,
       }),

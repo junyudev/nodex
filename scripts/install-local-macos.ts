@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   closeSync,
@@ -13,9 +13,17 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import {
+  findProcesses,
+  finishScheduledInstall,
+  macInstallGate,
+  scheduleInstallAfterQuit,
+  waitForQuit,
+  waitForUpdater,
+} from "./local-macos-handoff";
 import { parsePreparedElectronManifest } from "./prepared-electron-build";
 import { assertSameBuildIdentity, resolveMainlineBuildIdentity } from "./release/candidate";
 import type { BuildIdentity } from "./release/model";
@@ -26,7 +34,16 @@ import type { NativeRuntimeArchitecture } from "./native-runtime-manifest";
 import { verifyPackagedNativeRuntimeStructure } from "./verify-native-runtime";
 import { installCliCommand } from "../src/main/cli-command-installer";
 
+/**
+ * - `install`: replace the app now; Nodex must not be running.
+ * - `build`: package and verify, then keep the app for a trial or a later install.
+ * - `after-quit`: package and verify now, and install once the person quits Nodex.
+ * - `quit-worker`: the launchd side of `after-quit`.
+ */
+export type LocalMacInstallMode = "install" | "build" | "after-quit" | "quit-worker";
+
 export interface LocalMacInstallOptions {
+  readonly mode: LocalMacInstallMode;
   readonly allowProductionDestination: boolean;
   readonly disableUpdates?: boolean;
   readonly cliTargetPath: string;
@@ -99,6 +116,7 @@ export function parseLocalMacInstallOptions(
   let allowProductionDestination = false;
   let strictSign = false;
   let disableUpdates = false;
+  const modes: LocalMacInstallMode[] = [];
 
   for (let index = 0; index < arguments_.length; index += 1) {
     const argument = arguments_[index];
@@ -142,6 +160,18 @@ export function parseLocalMacInstallOptions(
       disableUpdates = true;
       continue;
     }
+    if (argument === "--build-only") {
+      modes.push("build");
+      continue;
+    }
+    if (argument === "--after-quit") {
+      modes.push("after-quit");
+      continue;
+    }
+    if (argument === "--quit-worker") {
+      modes.push("quit-worker");
+      continue;
+    }
     if (argument === "--strict-sign") {
       strictSign = true;
       continue;
@@ -152,9 +182,18 @@ export function parseLocalMacInstallOptions(
   if (!targetArch) {
     throw new Error("Could not infer the current Mac architecture; pass --target-arch.");
   }
+  const [mode = "install", ...otherModes] = modes;
+  if (otherModes.length > 0) throw new Error("Choose one of --build-only and --after-quit.");
+  if (appPath && mode === "build") {
+    throw new Error("--build-only packages this checkout and cannot be combined with --app-path.");
+  }
+  if (!appPath && mode === "quit-worker") {
+    throw new Error("--quit-worker requires --app-path.");
+  }
   return {
     allowProductionDestination,
     disableUpdates,
+    mode,
     cliTargetPath: resolve(cliTargetPath),
     destination: resolve(destination),
     installCli,
@@ -207,19 +246,10 @@ export function assertLocalInstallDestination(
 }
 
 const assertNodexIsNotRunning = (): void => {
-  const result = spawnSync("/usr/bin/pgrep", ["-x", "Nodex"], {
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  if (result.error) {
-    throw new Error(`Could not check for a running Nodex process: ${result.error.message}`);
-  }
-  if (result.status === 0) {
-    throw new Error("Quit every running copy of Nodex before installing a local build.");
-  }
-  if (result.status !== 1) {
-    throw new Error(`Could not check for a running Nodex process: ${result.stderr.trim()}`);
-  }
+  if (findProcesses("-x", "Nodex").length === 0) return;
+  throw new Error(
+    "Quit every running copy of Nodex before installing a local build, or pass --after-quit to install once it quits.",
+  );
 };
 
 const syncDirectory = (directory: string): void => {
@@ -309,6 +339,7 @@ export async function installLocalMacBuild(options: LocalMacBuildInstallOptions)
   assertAppBundle(options.appPath, "The source app");
   assertLocalInstallDestination(options);
   assertNodexIsNotRunning();
+  await waitForUpdater(macInstallGate(options.destination));
   const sourceProvenanceId = verifyLocalMacPackage(options.appPath, options);
 
   const destinationParent = dirname(options.destination);
@@ -481,11 +512,11 @@ function buildLocalMacPackage(root: string, plan: FreshLocalMacPackagePlan): voi
   }
 }
 
-const installFreshLocalMacBuild = async (options: LocalMacInstallOptions): Promise<void> => {
-  if (options.source.kind !== "fresh") {
-    throw new Error("Fresh local packaging requires a repository source.");
-  }
-  const root = options.source.repositoryRoot;
+const localPackagesRoot = (repositoryRoot: string): string =>
+  join(resolve(repositoryRoot), ".generated", "local-install");
+
+/** Packages and verifies this checkout, and keeps the app so a later failure never costs a rebuild. */
+const buildFreshLocalMacPackage = (options: LocalMacInstallOptions, root: string): string => {
   const identity = usesOfficialUpdates(options) ? localUpdateIdentity(root) : null;
   const plan = createFreshLocalMacPackagePlan(
     root,
@@ -499,29 +530,86 @@ const installFreshLocalMacBuild = async (options: LocalMacInstallOptions): Promi
   try {
     buildLocalMacPackage(root, plan);
     if (identity) assertSameBuildIdentity(identity, localUpdateIdentity(root));
-    await installLocalMacBuild({
+    verifyLocalMacPackage(plan.appPath, {
       ...options,
-      repositoryRoot: root,
       appPath: plan.appPath,
       expectedPreparedManifestPath: plan.preparedManifestPath,
+      repositoryRoot: root,
     });
-  } finally {
-    if (existsSync(plan.outputRoot)) {
-      rmSync(plan.outputRoot, { recursive: true, force: true });
-    }
+  } catch (error) {
+    rmSync(plan.outputRoot, { recursive: true, force: true });
+    throw error;
   }
+  process.stdout.write(`Built and verified ${plan.appPath}\n`);
+  return plan.appPath;
 };
 
+/** Removes an installed package this command built, and never an app from anywhere else. */
+export const localPackageDirectory = (repositoryRoot: string, appPath: string): string | null => {
+  const packages = localPackagesRoot(repositoryRoot) + sep;
+  const app = resolve(appPath);
+  if (!app.startsWith(packages)) return null;
+  return packages + app.slice(packages.length).split(sep)[0];
+};
+
+const installerArguments = (options: LocalMacInstallOptions, appPath: string): string[] => [
+  "--app-path",
+  resolve(appPath),
+  "--destination",
+  options.destination,
+  "--target-arch",
+  options.targetArch,
+  ...(options.allowProductionDestination ? ["--allow-production-destination"] : []),
+  ...(options.disableUpdates ? ["--disable-updates"] : []),
+  ...(options.installCli ? ["--cli-target", options.cliTargetPath] : []),
+];
+
 export async function installLocalMac(options: LocalMacInstallOptions): Promise<void> {
-  if (options.source.kind === "fresh") {
-    assertLocalInstallDestination(options);
-    await installFreshLocalMacBuild(options);
+  const root = options.source.kind === "fresh" ? options.source.repositoryRoot : process.cwd();
+  const install = async (appPath: string): Promise<void> => {
+    await installLocalMacBuild({ ...options, appPath, repositoryRoot: root });
+    const built = localPackageDirectory(root, appPath);
+    if (built) rmSync(built, { recursive: true, force: true });
+  };
+
+  assertLocalInstallDestination({
+    ...options,
+    appPath: options.source.kind === "artifact" ? options.source.appPath : undefined,
+  });
+  if (options.mode === "quit-worker") {
+    if (options.source.kind !== "artifact") throw new Error("--quit-worker requires --app-path.");
+    process.stdout.write(`${new Date().toISOString()} Waiting for Nodex to quit\n`);
+    await waitForQuit(macInstallGate(options.destination));
+    let message = "The new build is installed.";
+    try {
+      await install(options.source.appPath);
+    } catch (error) {
+      message = `Not installed: ${error instanceof Error ? error.message : String(error)}`;
+    }
+    process.stdout.write(`${new Date().toISOString()} ${message}\n`);
+    finishScheduledInstall(options.destination, message);
     return;
   }
-  await installLocalMacBuild({
-    ...options,
-    appPath: options.source.appPath,
-  });
+
+  // A build takes minutes, so refuse before it rather than after.
+  if (options.mode === "install") assertNodexIsNotRunning();
+  const appPath =
+    options.source.kind === "fresh"
+      ? buildFreshLocalMacPackage(options, root)
+      : options.source.appPath;
+  if (options.mode === "build") return;
+  if (options.mode === "after-quit") {
+    // The person has walked away by the time the worker runs; show them a bad package now.
+    if (options.source.kind === "artifact") {
+      verifyLocalMacPackage(appPath, { ...options, appPath, repositoryRoot: root });
+    }
+    await scheduleInstallAfterQuit({
+      installerArguments: ["--quit-worker", ...installerArguments(options, appPath)],
+      repositoryRoot: root,
+    });
+    return;
+  }
+  await install(appPath);
 }
 
 const main = async (): Promise<void> => {

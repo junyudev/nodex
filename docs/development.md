@@ -894,6 +894,11 @@ requires Agent authentication or configuration.
 Remote observability is disabled for a `--from-profile` launch so user content
 remains local by default.
 
+Add `--app <Nodex.app>` to open any development home, snapshot or not, with a packaged macOS app
+instead of building this checkout. The package runs its own binaries with updates, browser
+registration and the move to Applications left out, which makes it the closest local check of
+what will be installed. Starting the package directly stops at the prompt to move it.
+
 The snapshot is a detached local fork, not a branch that can be merged back.
 Its Store epoch and historical coordinates intentionally match the imported
 backup; new local history may diverge at the same coordinates and must never be
@@ -993,12 +998,32 @@ vp run package
 ### Install a local macOS build
 
 `vp run install:local:mac` installs to `/Applications/Nodex Dev.app` with updates disabled.
-To replace the production app, quit Nodex and run the following from a clean checkout.
+Add `--destination /Applications/Nodex.app --allow-production-destination` to replace the
+production app. Nodex must be closed while its bundle is replaced, so the command refuses to
+start while any copy runs. Two options separate the slow, safe part from the quit:
+
+- `--build-only` packages and verifies this checkout and prints the app's path. Nodex stays open.
+- `--after-quit` packages and verifies now, or takes `--app-path <Nodex.app>`, and installs once
+  Nodex quits. An Agent in Nodex uses this, because quitting Nodex also ends the Agent.
+
+To try a build on a copy of your own data and then install that exact package, from a clean
+checkout and without leaving Nodex:
 
 ```bash
 git fetch origin main
-vp run install:local:mac --destination /Applications/Nodex.app --allow-production-destination
+production=(--destination /Applications/Nodex.app --allow-production-destination)
+vp run install:local:mac --build-only "${production[@]}"
+vp run dev --home "$HOME/repo/nodex/runs.local/<slug>" --from-profile ~/.nodex --app <Nodex.app>
+vp run install:local:mac --after-quit --app-path <Nodex.app> "${production[@]}"
 ```
+
+Then quit with Command-Q. launchd runs the install, so it outlives Nodex: it lets an update that
+Nodex had already downloaded finish installing, replaces the app, reopens it and shows a
+notification. If the install fails, the previous app is restored and the package is kept.
+**Restart to update** reopens Nodex before the install can begin; the job then waits for the next
+quit. Asking again replaces the install that is still waiting. The command prints its log path and
+how to cancel it. Quitting stops running chats, terminals and downloads, so an Agent leaves the
+moment to the person.
 
 Production installs use the [official build number and update feeds](release.md#build-identity-and-release-identity).
 The checkout needs full Git history, a commit on the first-parent history of

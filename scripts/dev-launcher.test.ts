@@ -7,7 +7,6 @@ import { vitePlusCommand } from "./vite-plus-command";
 import type { DevelopmentEnvironmentHome } from "./development-environment-home";
 import {
   createDevLaunchPlan,
-  nativeCliExecutable,
   developmentStoreRejection,
   parseDevelopmentStoreCheck,
   parseDevLauncherArguments,
@@ -205,7 +204,7 @@ describe("dev launcher", () => {
     expect(plan.environment.NODEX_CORE_EXECUTABLE).toBe(
       path.join(HOME.repositoryRealpath, ".generated/rust-dev-runtime/bin/nodex-core"),
     );
-    expect(nativeCliExecutable(HOME, false, plan.environment)).toBe(
+    expect(plan.nativeCli).toBe(
       path.join(HOME.repositoryRealpath, ".generated/rust-dev-runtime/bin/nodex"),
     );
   });
@@ -275,7 +274,7 @@ describe("dev launcher", () => {
       });
       expect(plan.environment.NODEX_CORE_EXECUTABLE).toBeUndefined();
       expect(plan.environment.NODEX_BROWSER_PROFILE_HELPER_EXECUTABLE).toBeUndefined();
-      expect(nativeCliExecutable(HOME, false, plan.environment)).toBe(
+      expect(plan.nativeCli).toBe(
         path.join(HOME.repositoryRealpath, "target/debug", nativeExecutableName("nodex")),
       );
     },
@@ -296,7 +295,7 @@ describe("dev launcher", () => {
       path.resolve("/tmp/custom-target/debug/nodex-core"),
     );
     expect(plan.environment.NODEX_BROWSER_PROFILE_HELPER_EXECUTABLE).toBe("/tmp/custom-helper");
-    expect(nativeCliExecutable(HOME, false, plan.environment)).toBe(
+    expect(plan.nativeCli).toBe(
       path.resolve("/tmp/custom-target/debug", nativeExecutableName("nodex")),
     );
   });
@@ -328,9 +327,7 @@ describe("dev launcher", () => {
       expect(uncachedPlan.environment.NODEX_BROWSER_PROFILE_HELPER_EXECUTABLE).toBe(
         usesDefaultOutput ? undefined : path.join(output, "nodex-browser-profile-helper"),
       );
-      expect(nativeCliExecutable(HOME, false, uncachedPlan.environment)).toBe(
-        path.join(output, nativeExecutableName("nodex")),
-      );
+      expect(uncachedPlan.nativeCli).toBe(path.join(output, nativeExecutableName("nodex")));
     },
   );
 
@@ -370,6 +367,25 @@ describe("dev launcher", () => {
     ]);
     expect(plan.environment.NODEX_REMOTE_DEBUGGING_PORT).toBe("9333");
     expect(plan.environment.REMOTE_DEBUGGING_PORT).toBeUndefined();
+  });
+
+  test("runs a package as shipped, with its own binaries and none of the checkout's", () => {
+    const plan = createDevLaunchPlan({
+      arguments: parseDevLauncherArguments(["--app", "/tmp/build/Nodex.app"]),
+      environment: { NODEX_CORE_EXECUTABLE: "/tmp/dev-core" },
+      home: HOME,
+      platform: "darwin",
+      architecture: "arm64",
+    });
+    const app = path.resolve("/tmp/build/Nodex.app");
+    expect(plan.preparation).toEqual([]);
+    expect(plan.application.command).toBe(path.join(app, "Contents/MacOS/Nodex"));
+    expect(plan.nativeCli).toBe(path.join(app, "Contents/Resources/bin/nodex"));
+    expect(plan.environment.NODEX_CORE_EXECUTABLE).toBeUndefined();
+    expect(plan.environment.NODEX_HOME).toBe(HOME.nodexHome);
+    expect(() => parseDevLauncherArguments(["--app", "/tmp/Nodex.app", "--build"])).toThrow(
+      "as shipped",
+    );
   });
 
   test("selects a build-first built application plan", () => {

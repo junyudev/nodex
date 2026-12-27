@@ -1,17 +1,25 @@
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { createBuildIdentity } from "./release/candidate";
 import { describe, expect, test } from "vite-plus/test";
 
 import {
   assertLocalInstallDestination,
   createFreshLocalMacPackagePlan,
+  localPackageDirectory,
   parseLocalMacInstallOptions,
   usesOfficialUpdates,
   prepareLocalMacEnvironment,
   type LocalMacBuildInstallOptions,
 } from "./install-local-macos";
+import {
+  findProcesses,
+  waitForQuit,
+  waitForUpdater,
+  type InstallGate,
+} from "./local-macos-handoff";
 
 const options = (
   overrides: Partial<LocalMacBuildInstallOptions> = {},
@@ -186,5 +194,71 @@ describe.skipIf(process.platform === "win32")("local macOS app installer", () =>
         }),
       ),
     ).toThrow("broad");
+  });
+
+  test("keeps the build, handoff and immediate installs apart", () => {
+    const mode = (...args: string[]) => parseLocalMacInstallOptions(args, "arm64").mode;
+    expect(mode()).toBe("install");
+    expect(mode("--build-only")).toBe("build");
+    expect(mode("--after-quit", "--app-path", "/tmp/Nodex.app")).toBe("after-quit");
+    expect(() => mode("--build-only", "--after-quit")).toThrow("Choose one");
+    expect(() => mode("--build-only", "--app-path", "/tmp/Nodex.app")).toThrow("--app-path");
+  });
+
+  test("cleans up only packages built by this command", () => {
+    const packages = "/tmp/repository/.generated/local-install";
+    expect(localPackageDirectory("/tmp/repository", `${packages}/one/mac-arm64/Nodex.app`)).toBe(
+      `${packages}/one`,
+    );
+    for (const elsewhere of [
+      "/Users/me/Downloads/Nodex.app",
+      `${packages}-other/one/Nodex.app`,
+      `${packages}/../../kept/Nodex.app`,
+    ]) {
+      expect(localPackageDirectory("/tmp/repository", elsewhere)).toBeNull();
+    }
+  });
+
+  test.runIf(process.platform === "darwin")("sees the app this command runs inside", () => {
+    const name = execFileSync("/bin/ps", ["-o", "ucomm=", "-p", String(process.pid)], {
+      encoding: "utf8",
+    });
+    expect(findProcesses("-x", basename(name.trim()))).toContain(process.pid);
+  });
+
+  describe("waiting for Nodex to quit", () => {
+    /** Each timeline entry is what is running during one second. */
+    const gate = (timeline: readonly string[]) => {
+      let second = 0;
+      const running = (kind: string) => () => (timeline[second] ?? "").includes(kind);
+      return {
+        now: () => second,
+        port: {
+          appRunning: running("app"),
+          helpersRunning: running("core"),
+          pause: async (milliseconds) => {
+            second += milliseconds / 1_000;
+          },
+          updaterRunning: running("updater"),
+        } satisfies InstallGate,
+      };
+    };
+
+    test("lets a downloaded update and Core finish first", async () => {
+      const { now, port } = gate(["app updater core", "updater core", "updater core", "core", ""]);
+      await waitForQuit(port);
+      expect(now()).toBe(6);
+    });
+
+    test("starts over when Restart to update reopens the app", async () => {
+      const { now, port } = gate(["app", "updater", "app", "app", "app", ""]);
+      await waitForQuit(port);
+      expect(now()).toBe(7);
+    });
+
+    test("never replaces the app beside an updater that does not finish", async () => {
+      const { port } = gate(Array.from({ length: 1_000 }, () => "updater"));
+      await expect(waitForUpdater(port)).rejects.toThrow("still installing an update");
+    });
   });
 });
