@@ -51,7 +51,8 @@ batching is right; the seam was not.
    pipeline admits it. Conditional writes carry their precondition with them and are checked by
    the pipeline, not by a fiber holding a transaction. A commit waits for the database a fixed
    number of times, however many changes it holds: one read of what its writes depend on, then the
-   writes with their `COMMIT`. Changes of different Threads fail apart.
+   writes with their `COMMIT`. Changes of different Threads fail apart, and the chat a person is
+   reading commits before work nobody is watching.
 4. **A cut reply recovers inside itself.** Stopping the execution host for any reason settles each
    cut root Run as a lost process, so it resumes through the same reply's recovery schedule, and
    follow-ups queued behind it continue with it.

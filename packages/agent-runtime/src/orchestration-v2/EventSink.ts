@@ -29,6 +29,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -191,6 +192,8 @@ export interface EventSinkV2Shape {
     ) => Effect.Effect<boolean, never, R2>,
     priority?: ProviderCommitBatch.StreamPriority,
   ) => Effect.Effect<void, E | E2 | ProviderCommitBatch.ProviderCommitBatchError, R | R2>;
+  /** While the scope is open, someone reads this Thread, so its provider snapshots commit first. */
+  readonly readThread: (threadId: ThreadId) => Effect.Effect<void, never, Scope.Scope>;
   /** Where the next append to a streaming text goes, or null when the item is not one. */
   readonly textHead: (
     threadId: ThreadId,
@@ -1697,6 +1700,7 @@ const layerBase: Layer.Layer<
     return EventSinkV2.of({
       writeProviderGoal,
       consumeProviderEvents: coordinator.consume,
+      readThread: coordinator.read,
       textHead: (threadId, itemId) =>
         Effect.flatMap(
           CurrentCommit,

@@ -600,6 +600,11 @@ fails as it is processed rolls back alone. A write the database refuses is found
 its caller moved on, so it undoes its stream's whole part of the shared commit. Events are
 published once their commit has kept them, and the other streams' writes stand.
 
+When more is queued than one commit takes, a chat whose transcript is open in a window goes first,
+then the person's other chats, then delegated work; work that has waited 30 seconds ranks with the
+person's chats. A commit that has run for 100 ms ends early when another write or an open chat is
+waiting for none of what is left in it, and what open chats queued meanwhile goes before the rest.
+
 Code-owned row limits and event types are part of the statement text, so a prepared statement is
 never compiled again before it runs, and every connection keeps statement journals in memory. A
 separate connection checkpoints beside the writer once the WAL holds about 32 MiB, so a page
