@@ -229,8 +229,9 @@ hydrate only after the bounded fact window is selected.
   cancelling the rewrite it was added to, goes to Trash. It stays in the
   Library if it changed or came into use anywhere since it was imported. A
   message's own images are never trashed by a rewrite that drops them.
-- A message joins the stream with the click that sends it. One that could not be
-  saved leaves the stream and can be retried.
+- A message joins the stream with the click that sends it, its images included,
+  which stay in place while it is saved. One that could not be saved leaves the
+  stream and can be retried.
 - Drafts, with their images, belong to the current Profile, Inbox and window.
   Submitting preserves a recoverable capture before clearing that draft, so a
   failed earlier send never overwrites the next message. Retrying the same

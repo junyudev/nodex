@@ -241,6 +241,12 @@ export const sentInboxItem = (intent: InboxSendInput): InboxItem => ({
   basis: { pageId: intent.pageId, contentHash: "" },
 });
 
+/**
+ * Whether a row is a message as this window sent it rather than as Core lists it: it holds no
+ * content Core has read, and its Page may not exist yet.
+ */
+export const isSentInboxItem = (item: InboxItem): boolean => item.basis.contentHash === "";
+
 /** Whether a send waits in the Inbox: a reply goes to its chat, and a start already has one. */
 export const waitsInInbox = (intent: InboxSendInput): boolean =>
   !intent.replyToPageId && !intent.start;

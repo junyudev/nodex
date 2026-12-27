@@ -155,7 +155,9 @@ run of plain images at its start, show as thumbnails above the text, as in the
 Composer, and open in the image viewer. A message that ends with such a run
 instead, as messages did before images came first, shows it below the text,
 where the Page keeps it.
-Images are read with the access of the Page the message belongs to. Text
+Images are read with the access of the Page the message belongs to. An Inbox
+message shows before it has that Page, so while it stays on screen after it is
+sent, its images read with the Library's access, as in its Composer. Text
 written to an Agent, such as a chat message, belongs to no Page and reads its
 Library images with the Library's access, as the Agent does. A file path shows
 the file from where the message lives: this computer, or in a chat the chat's

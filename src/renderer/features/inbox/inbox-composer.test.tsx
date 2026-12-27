@@ -5,8 +5,10 @@ import { renderWithMaitai as render } from "../../test/thread-maitai";
 import { TestQueryProvider, createTestQueryClient } from "@/test/query";
 import { commandKeymapStateQueryOptions } from "@/lib/query-options";
 import { createCommandKeymapState } from "../../../shared/command-keybindings";
+import { LIBRARY_INBOX, type InboxItem } from "../../../shared/inbox";
 import { DEFAULT_DICTATION_SETTINGS } from "../../../shared/dictation";
 import type { CodexDictationStateSnapshot } from "../../../shared/types";
+import type { FileReadAuthority } from "@/lib/library-file-resources";
 import type { DictationStreamingAttempt } from "@/features/dictation/dictation-session-controller";
 import {
   EMPTY_INBOX_DRAFT,
@@ -15,6 +17,8 @@ import {
   type InboxDraft,
 } from "./inbox-capture-state";
 import { InboxComposer } from "./inbox-composer";
+import { sentInboxItem } from "./inbox-intents";
+import { InboxMessageDocument } from "./inbox-message-document";
 import { InboxMessageEditor } from "./inbox-message-editor";
 import { useInboxImageAccess } from "./use-inbox-image-access";
 
@@ -230,6 +234,34 @@ test("a pasted image becomes a Library File sent ahead of the message's text", a
   expect(inboxDraftBody(onSend.mock.calls[0]![0])).toBe(
     "![](nodex://files/shot)\n\nThe toolbar is cut off",
   );
+});
+
+test("a sent message shows its image before its Page exists, and keeps it once the Page does", async () => {
+  // Core reads a File through a Page only once that Page exists and uses it.
+  files.bytes.mockImplementation(async ({ readSource }: FileReadAuthority) => {
+    if (readSource.kind === "page") throw new Error("Page File is unavailable");
+    return { bytes: new Uint8Array([1]), mimeType: "image/png", etag: "e" };
+  });
+  const sent = sentInboxItem({
+    pageId: "page",
+    documentId: "document",
+    operationId: "send",
+    storeEpoch: "epoch",
+    issuedAt: 1_000,
+    scope: LIBRARY_INBOX,
+    body: "![](nodex://files/shot)\n\nThe toolbar is cut off",
+  });
+  const client = createTestQueryClient();
+  const shown = (item: InboxItem) => (
+    <TestQueryProvider client={client}>
+      <InboxMessageDocument item={item} />
+    </TestQueryProvider>
+  );
+  const view = render(shown(sent));
+  const image = await view.findByRole("img", { name: "Image" });
+
+  view.rerender(shown({ ...sent, revision: 1, basis: { pageId: "page", contentHash: "hash" } }));
+  expect(view.getByRole("img", { name: "Image" })).toBe(image);
 });
 
 test("rich text pasted into the message arrives as its Markdown, every line kept", async () => {
