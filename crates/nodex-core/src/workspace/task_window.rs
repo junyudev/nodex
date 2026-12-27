@@ -100,7 +100,7 @@ pub(super) const TASK_SUMMARY_COLUMNS: &str = "session.id AS session_id, session
              thread.status_active_flags_json, thread.archived, thread.created_at, \
              thread.updated_at, thread.recency_at, thread.linked_at, \
              (SELECT execution.runtime_id FROM project_session_execution_bindings execution WHERE execution.session_id = session.id), \
-             (SELECT execution.runtime_thread_id FROM project_session_execution_bindings execution WHERE execution.session_id = session.id), {snoozed_until}, \
+             (SELECT execution.runtime_thread_id FROM project_session_execution_bindings execution WHERE execution.session_id = session.id), {snooze}, \
              EXISTS(SELECT 1 FROM managed_chats managed WHERE managed.session_id = session.id) AS managed, \
              {settled_at} AS settled_at, {attention_at} AS attention_at";
 
@@ -119,17 +119,17 @@ pub(super) fn lifecycle_predicate(
 /// or stop its work.
 pub(super) fn summary_columns(member_parameter: usize) -> String {
     use super::member_attention::{
-        attention_at_sql, pinned_order_sql, pinned_sql, settled_at_sql, snoozed_at_sql,
-        snoozed_until_sql, unread_sql, woke_at_sql,
+        attention_at_sql, pinned_order_sql, pinned_sql, settled_at_sql, snooze_sql, unread_sql,
+        woke_at_sql,
     };
     let member = format!("?{member_parameter}");
     format!(
-        "{}, {} AS can_manage, {} AS can_stop, {}, {}, {}, session.manual_rank",
+        "{}, {} AS can_manage, {} AS can_stop, {}, {}, session.manual_rank",
         TASK_SUMMARY_COLUMNS
             .replace("{pinned_order}", &pinned_order_sql("session.id", &member))
             .replace("{pinned}", &pinned_sql("session.id", &member))
             .replace("{unread}", &unread_sql("session.id", &member))
-            .replace("{snoozed_until}", &snoozed_until_sql("session.id", &member))
+            .replace("{snooze}", &snooze_sql("session.id", &member))
             .replace("{settled_at}", &settled_at_sql("session.id", &member))
             .replace("{attention_at}", &attention_at_sql("session")),
         super::chat_stewardship::may_manage_sql("session.id", &member),
@@ -139,7 +139,6 @@ pub(super) fn summary_columns(member_parameter: usize) -> String {
             &member,
         ),
         super::chat_folder::SUMMARY_COLUMN,
-        snoozed_at_sql("session.id", &member),
         woke_at_sql("session.id", &member),
     )
 }
@@ -694,7 +693,7 @@ pub(super) fn task_summary_from_row(
         &fallback_title,
     );
     let task = ProjectWorkspaceTaskSummary {
-        manual_rank: row.get(offset + 50)?,
+        manual_rank: row.get(offset + 49)?,
         session: ProjectWorkspaceSessionSummary {
             decision_run_kind: None,
             id: row.get(offset)?,
@@ -708,9 +707,8 @@ pub(super) fn task_summary_from_row(
             archived: row.get::<_, i64>(offset + 6)? == 1,
             archived_at: row.get(offset + 7)?,
             unread: row.get::<_, i64>(offset + 8)? == 1,
-            snoozed_until: row.get(offset + 41)?,
-            snoozed_at: row.get(offset + 48)?,
-            woke_at: row.get(offset + 49)?,
+            snooze: super::member_attention::snooze_from_row(row, offset + 41)?,
+            woke_at: row.get(offset + 48)?,
             page_turn: super::page_turn::chat_turn_from_row(row)?,
             settled_at: row.get(offset + 43)?,
             attention_at: row.get(offset + 44)?,

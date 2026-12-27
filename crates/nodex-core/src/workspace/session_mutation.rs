@@ -131,27 +131,36 @@ pub(super) fn mutate_session(
             *asked_at,
             *source_seen,
         ),
-        ProjectSessionIntent::SetSnooze { snoozed_until } => set_session_snooze(
-            connection,
-            library_id,
-            context,
-            store_epoch,
-            operation_id,
-            request_hash,
-            session_id,
-            &authority,
-            &crate::infrastructure::actors::requesting_member(connection, context)?,
-            snoozed_until.as_deref(),
-            None,
-            false,
-        ),
-        ProjectSessionIntent::ConsumeSnooze {
-            member_id,
-            snoozed_until,
-            deliver,
-        } => {
-            validate_id("member_id", member_id)?;
-            set_session_snooze(
+        ProjectSessionIntent::SetSnooze { .. }
+        | ProjectSessionIntent::EndSnooze
+        | ProjectSessionIntent::ConsumeSnooze { .. } => {
+            let requester;
+            let (member, change) = match intent {
+                ProjectSessionIntent::ConsumeSnooze {
+                    member_id,
+                    snoozed_until,
+                    deliver,
+                } => {
+                    validate_id("member_id", member_id)?;
+                    let change = SnoozeChange::ComeDue {
+                        until: snoozed_until,
+                        deliver: *deliver,
+                    };
+                    (member_id, change)
+                }
+                intent => {
+                    requester =
+                        crate::infrastructure::actors::requesting_member(connection, context)?;
+                    let change = match intent {
+                        ProjectSessionIntent::SetSnooze { until } => {
+                            SnoozeChange::Set(until.as_deref())
+                        }
+                        _ => SnoozeChange::End,
+                    };
+                    (&requester, change)
+                }
+            };
+            change_session_snooze(
                 connection,
                 library_id,
                 context,
@@ -160,10 +169,8 @@ pub(super) fn mutate_session(
                 request_hash,
                 session_id,
                 &authority,
-                member_id,
-                None,
-                Some(snoozed_until),
-                *deliver,
+                member,
+                change,
             )
         }
         ProjectSessionIntent::DeferSnoozeDelivery { delivery_id } => {
@@ -788,9 +795,34 @@ fn side_chat_source(
     Ok((!source.archived).then_some((source_id, source)))
 }
 
+fn snooze_deadline(until: &str, now: &str) -> Result<String, StoreError> {
+    use chrono::{DateTime, Duration, SecondsFormat};
+    let clock = DateTime::parse_from_rfc3339(now).map_err(|_| corrupt("Store clock is invalid"))?;
+    let instant = DateTime::parse_from_rfc3339(until)
+        .map_err(|_| invalid("until must be an ISO 8601 instant with an offset"))?;
+    if instant > clock + Duration::days(366) {
+        return Err(invalid("until must be no more than 366 days in the future"));
+    }
+    Ok(instant
+        .to_utc()
+        .to_rfc3339_opts(SecondsFormat::Millis, true))
+}
+
+#[derive(Clone, Copy)]
+enum SnoozeChange<'a> {
+    /// Without a time, the chat stays away until someone wakes it.
+    Set(Option<&'a str>),
+    End,
+    /// The host claims only the exact snooze it observed coming due.
+    ComeDue {
+        until: &'a str,
+        deliver: bool,
+    },
+}
+
 /// Snooze deadlines have one canonical UTC millisecond representation in storage and projections.
 #[allow(clippy::too_many_arguments)]
-fn set_session_snooze(
+fn change_session_snooze(
     connection: &Connection,
     library_id: &str,
     context: &BoundModuleContext,
@@ -800,23 +832,15 @@ fn set_session_snooze(
     session_id: &str,
     authority: &SessionAuthority,
     member: &str,
-    snoozed_until: Option<&str>,
-    expected: Option<&str>,
-    deliver: bool,
+    change: SnoozeChange<'_>,
 ) -> Result<ProjectWorkspaceApplyOutcome, StoreError> {
-    use chrono::{DateTime, Duration, SecondsFormat};
     let now = sqlite_now(connection)?;
-    let clock =
-        DateTime::parse_from_rfc3339(&now).map_err(|_| corrupt("Store clock is invalid"))?;
-    let normalized = snoozed_until
-        .map(|value| {
-            let instant = DateTime::parse_from_rfc3339(value)
-                .map_err(|_| invalid("snoozed_until must be an ISO 8601 instant with an offset"))?;
-            if instant > clock + Duration::days(366) {
-                return Err(invalid(
-                    "snoozed_until must be no more than 366 days in the future",
-                ));
-            }
+    let changed = match change {
+        SnoozeChange::Set(until) => {
+            let until = until
+                .map(|until| snooze_deadline(until, &now))
+                .transpose()?;
+            let until = until.as_deref();
             let settled: bool = connection.query_row(
                 "SELECT EXISTS(SELECT 1 FROM member_session_settled WHERE member_id=?1 AND session_id=?2)",
                 params![member,session_id], |row| row.get(0),
@@ -824,39 +848,23 @@ fn set_session_snooze(
             if authority.archived || settled {
                 return Err(invalid("Only open chats can have a snooze"));
             }
-            Ok(instant
-                .to_utc()
-                .to_rfc3339_opts(SecondsFormat::Millis, true))
-        })
-        .transpose()?;
-    let changed = match (expected, normalized.as_deref()) {
-        // The host claims only the exact snooze it observed coming due.
-        (Some(expected), _) => connection.execute(
+            super::member_attention::snooze_chat(connection, member, session_id, until, &now)?;
+            super::inbox::snooze::link_chat_turns(connection, member, session_id, until, &now)?;
+            1
+        }
+        SnoozeChange::End => {
+            super::member_attention::cancel_snooze(connection, member, session_id)?
+        }
+        SnoozeChange::ComeDue { until, .. } => connection.execute(
             "DELETE FROM member_session_snoozes WHERE member_id = ?1 AND session_id = ?2 \
              AND snoozed_until = ?3 AND julianday(snoozed_until) <= julianday(?4) \
              AND EXISTS (SELECT 1 FROM project_sessions WHERE id = ?2 AND archived = 0)",
-            params![member, session_id, expected, now],
+            params![member, session_id, until, now],
         )?,
-        (None, Some(snoozed_until)) => {
-            super::member_attention::snooze_chat(
-                connection,
-                member,
-                session_id,
-                snoozed_until,
-                &now,
-            )?;
-            super::inbox::snooze::link_chat_turns(
-                connection,
-                member,
-                session_id,
-                snoozed_until,
-                &now,
-            )?;
-            1
-        }
-        (None, None) => super::member_attention::cancel_snooze(connection, member, session_id)?,
     };
-    if changed > 0 && expected.is_some() {
+    if let SnoozeChange::ComeDue { until, deliver } = change
+        && changed > 0
+    {
         super::member_attention::record_woke(connection, member, session_id, &now)?;
         let linked: bool = connection.query_row(
             "SELECT EXISTS(SELECT 1 FROM inbox_deferrals WHERE linked_session_id=?1 AND member_id=?2)",
@@ -865,17 +873,14 @@ fn set_session_snooze(
         if linked {
             super::member_attention::invalidate(connection, session_id, true)?;
         }
-    }
-    if changed > 0 && deliver {
-        connection.execute("INSERT INTO member_session_snooze_deliveries(delivery_id,member_id,session_id,snoozed_until,next_attempt_at) VALUES (?1,?2,?3,?4,?5)", params![operation_id,member,session_id,expected,now])?;
-    }
-    // A snooze that comes due brings its chat back to the top, like a person's message. Chat
-    // order is shared, so only a personal Space's one Member reorders it with their snooze.
-    if changed > 0
-        && expected.is_some()
-        && crate::infrastructure::actors::is_personal(connection, library_id)?
-    {
-        super::session_order::raise_activity(connection, session_id, &now)?;
+        if deliver {
+            connection.execute("INSERT INTO member_session_snooze_deliveries(delivery_id,member_id,session_id,snoozed_until,next_attempt_at) VALUES (?1,?2,?3,?4,?5)", params![operation_id,member,session_id,until,now])?;
+        }
+        // A snooze that comes due brings its chat back to the top, like a person's message. Chat
+        // order is shared, so only a personal Space's one Member reorders it with their snooze.
+        if crate::infrastructure::actors::is_personal(connection, library_id)? {
+            super::session_order::raise_activity(connection, session_id, &now)?;
+        }
     }
     finish_session_mutation(
         connection,
@@ -884,10 +889,9 @@ fn set_session_snooze(
         store_epoch,
         operation_id,
         request_hash,
-        if expected.is_some() {
-            "consume_session_snooze"
-        } else {
-            "set_session_snooze"
+        match change {
+            SnoozeChange::ComeDue { .. } => "consume_session_snooze",
+            SnoozeChange::Set(_) | SnoozeChange::End => "set_session_snooze",
         },
         session_id,
         authority,

@@ -5942,7 +5942,8 @@ export interface components {
         };
         readonly InboxSnooze: {
             readonly set_at: string;
-            readonly until: string;
+            /** @description Null while it stays away until someone wakes it. */
+            readonly until: string | null;
         };
         readonly InboxSnoozeNotification: {
             readonly id: string;
@@ -9775,7 +9776,8 @@ export interface components {
                 /** @enum {string} */
                 readonly kind: "snooze_inbox_row";
                 readonly page_id: string;
-                readonly until: string;
+                /** @description Null keeps it away until someone wakes it, which only the Page's chat can hold. */
+                readonly until: string | null;
             } | {
                 /** @description The Turn advice this settlement confirms, which must still be current for the episode. */
                 readonly advice_id?: string | null;
@@ -11950,7 +11952,11 @@ export interface components {
         } | {
             /** @enum {string} */
             readonly kind: "set_snooze";
-            readonly snoozed_until?: string | null;
+            /** @description Null keeps the chat away until someone wakes it. */
+            readonly until: string | null;
+        } | {
+            /** @enum {string} */
+            readonly kind: "end_snooze";
         } | {
             readonly deliver: boolean;
             /** @enum {string} */
@@ -13411,7 +13417,8 @@ export interface components {
             /** @enum {string} */
             readonly kind: "snooze_inbox_row";
             readonly page_id: string;
-            readonly until: string;
+            /** @description Null keeps it away until someone wakes it, which only the Page's chat can hold. */
+            readonly until: string | null;
         } | {
             /** @description The Turn advice this settlement confirms, which must still be current for the episode. */
             readonly advice_id?: string | null;
@@ -13794,7 +13801,7 @@ export interface components {
             readonly project_id?: string | null;
             readonly section_id?: string | null;
             readonly session_id: string;
-            readonly snoozed_until?: string | null;
+            readonly snooze: components["schemas"]["SessionSnooze"] | null;
             readonly unread: boolean;
         };
         readonly ProjectWorkspaceSessionSnoozeDelivery: {
@@ -13854,12 +13861,7 @@ export interface components {
              *     them. A chat that went idle and was finished for them carries when it last came back.
              */
             readonly settled_at?: number | null;
-            /**
-             * Format: int64
-             * @description When the reader set their current snooze, in Unix milliseconds.
-             */
-            readonly snoozed_at?: number | null;
-            readonly snoozed_until?: string | null;
+            readonly snooze: components["schemas"]["SessionSnooze"] | null;
             readonly thread_id?: string | null;
             readonly unread: boolean;
             readonly updated_at: string;
@@ -16291,7 +16293,8 @@ export interface components {
         } | {
             /** @enum {string} */
             readonly kind: "snoozed";
-            readonly until: string;
+            /** @description Null while it waits for someone to wake it. */
+            readonly until: string | null;
         } | {
             /** @enum {string} */
             readonly kind: "delivering";
@@ -16354,6 +16357,16 @@ export interface components {
             readonly question_request_id?: string | null;
             readonly question_run_id?: string | null;
             readonly scope: components["schemas"]["SessionExecutionScope"];
+        };
+        /** @description One Member's snooze of a chat. */
+        readonly SessionSnooze: {
+            /**
+             * Format: int64
+             * @description When the Member set it, in Unix milliseconds.
+             */
+            readonly set_at: number | null;
+            /** @description When the chat comes back, or null while it stays away until someone wakes it. */
+            readonly until: string | null;
         };
         /** @description A chat's earliest live Wait, as chat lists show it. */
         readonly SessionWait: {

@@ -2383,7 +2383,7 @@ fn session_follow_ups_track_the_agents_messages_after_routing() {
     assert_eq!(
         current()[0].state,
         Snoozed {
-            until: until.into()
+            until: Some(until.into())
         }
     );
     apply_host(

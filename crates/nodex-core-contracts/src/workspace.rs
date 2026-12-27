@@ -987,7 +987,8 @@ pub struct ProjectWorkspaceSessionSidebarPlacement {
     pub project_id: Option<String>,
     pub section_id: Option<String>,
     pub unread: bool,
-    pub snoozed_until: Option<String>,
+    #[schema(required = true)]
+    pub snooze: Option<SessionSnooze>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
@@ -2026,9 +2027,9 @@ pub struct ProjectWorkspaceSessionSummary {
     pub archived: bool,
     pub archived_at: Option<String>,
     pub unread: bool,
-    pub snoozed_until: Option<String>,
-    /// When the reader set their current snooze, in Unix milliseconds.
-    pub snoozed_at: Option<i64>,
+    /// The reader's own snooze.
+    #[schema(required = true)]
+    pub snooze: Option<SessionSnooze>,
     /// When the reader's snooze came due and has yet to be seen, in Unix milliseconds.
     pub woke_at: Option<i64>,
     /// The current Page Turn that asks this reader, when this is its Active chat.
@@ -2080,6 +2081,17 @@ pub enum ProjectWorkspaceSessionStartState {
     /// The host may have started it; only its transcript can tell.
     Uncertain,
     Failed,
+}
+
+/// One Member's snooze of a chat.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+pub struct SessionSnooze {
+    /// When the chat comes back, or null while it stays away until someone wakes it.
+    #[schema(required = true)]
+    pub until: Option<String>,
+    /// When the Member set it, in Unix milliseconds.
+    #[schema(required = true)]
+    pub set_at: Option<i64>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
@@ -2930,7 +2942,10 @@ pub enum ProjectWorkspaceIntent {
     SnoozeInboxRow {
         page_id: String,
         episode: Option<String>,
-        until: String,
+        /// Null keeps it away until someone wakes it, which only the Page's chat can hold.
+        #[serde(deserialize_with = "Option::deserialize")]
+        #[schema(required = true)]
+        until: Option<String>,
     },
     /// Settle, for the requesting Member, the Active chat whose finished or failed Run is the exact
     /// Turn they reviewed. The Turn leaves their Inbox until the chat asks for them again.
@@ -3134,8 +3149,13 @@ pub enum ProjectSessionIntent {
     },
     /// The requesting Member's own snooze; every Member keeps their own.
     SetSnooze {
-        snoozed_until: Option<String>,
+        /// Null keeps the chat away until someone wakes it.
+        #[serde(deserialize_with = "Option::deserialize")]
+        #[schema(required = true)]
+        until: Option<String>,
     },
+    /// Wakes the chat for the requesting Member.
+    EndSnooze,
     /// Host delivery claims only the exact due snooze it observed, for its Member.
     ConsumeSnooze {
         member_id: String,

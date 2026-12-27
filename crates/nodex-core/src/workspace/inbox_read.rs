@@ -89,6 +89,8 @@ pub(super) fn deferred_sql(clock: &str) -> String {
                WHERE linked_snooze.session_id=deferral.linked_session_id AND linked_snooze.member_id=deferral.member_id) END)"
     )
 }
+// A Page that stays away until someone wakes it lists after every return time.
+const RETURN_ORDER: &str = "COALESCE(deferral.until_at,'9999-12-31T23:59:59.999Z')";
 // Stored stream times have millisecond precision. Pad the fraction for a lossless keyset
 // comparison with a deferral, which can name a sub-millisecond instant.
 const STREAM_TIME: &str = "(substr(rows.sort_at,1,length(rows.sort_at)-1)
@@ -402,13 +404,13 @@ pub(super) fn read_window(
     };
     let sql = if filter == ProjectWorkspaceInboxWindowFilter::Snoozed {
         format!(
-            "SELECT rows.row_kind,rows.page_id,deferral.until_at,rows.row_id,deferral.until_at,''
+            "SELECT rows.row_kind,rows.page_id,{RETURN_ORDER},rows.row_id,{RETURN_ORDER},''
           FROM inbox_member_rows rows {DEFERRAL_JOIN}
           WHERE rows.member_id=?8 AND rows.library_id=?1 AND (?3 OR rows.project_id IS ?2)
             AND rows.in_inbox=?4 AND {deferred}
-            AND (?5 IS NULL OR (deferral.until_at,rows.row_id)>(?5,?6))
+            AND (?5 IS NULL OR ({RETURN_ORDER},rows.row_id)>(?5,?6))
             AND (?10 IS NULL OR ?11 IS NOT NULL)
-          ORDER BY deferral.until_at,rows.row_id LIMIT ?7"
+          ORDER BY {RETURN_ORDER},rows.row_id LIMIT ?7"
         )
     } else {
         format!("WITH stream AS (
@@ -1778,7 +1780,7 @@ pub(super) fn read_session_follow_ups(
                 CASE WHEN member_row.in_inbox AND intake.recovery THEN proposal.failure_message END,
                 CASE WHEN {DELIVERING_SQL} THEN proposal.dispatch_session_id END,
                 active.session_id, note.page_id IS NOT NULL,
-                (SELECT deferral.until_at FROM inbox_member_rows rows {DEFERRAL_JOIN}
+                (SELECT json_object('until',deferral.until_at) FROM inbox_member_rows rows {DEFERRAL_JOIN}
                  WHERE rows.page_id=?1 AND rows.library_id=?2 AND rows.member_id=?3
                    AND rows.row_kind IN ('intake','turn') AND {deferred} LIMIT 1)
          FROM inbox_member_rows member_row
@@ -1824,7 +1826,12 @@ pub(super) fn read_session_follow_ups(
             active,
         ) {
             (Some("done" | "canceled"), ..) => Done,
-            (_, Some(until), ..) => Snoozed { until },
+            (_, Some(snooze), ..) => Snoozed {
+                until: serde_json::from_str::<serde_json::Value>(&snooze)
+                    .map_err(|_| corrupt("Inbox deferral is invalid"))?["until"]
+                    .as_str()
+                    .map(str::to_owned),
+            },
             (_, _, Some(message), ..) => Failed { message },
             (_, _, _, true, ..) => Waiting,
             (_, _, _, _, Some(session_id), _) => Delivering { session_id },

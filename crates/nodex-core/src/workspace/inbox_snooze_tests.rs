@@ -95,12 +95,12 @@ fn snooze_window_orders_replaces_and_pages_within_its_scope() {
         ["page:early", "page:late"]
     );
     assert_eq!(
-        items.items[0].snooze.as_ref().unwrap().until,
-        "2099-01-01T02:00:00.000Z"
+        items.items[0].snooze.as_ref().unwrap().until.as_deref(),
+        Some("2099-01-01T02:00:00.000Z")
     );
     assert_eq!(
-        items.items[1].snooze.as_ref().unwrap().until,
-        "2099-01-01T03:00:00.000Z"
+        items.items[1].snooze.as_ref().unwrap().until.as_deref(),
+        Some("2099-01-01T03:00:00.000Z")
     );
     let cursor = items.next_cursor.unwrap();
     let ProjectWorkspaceReadValue::InboxWindow { items } =
@@ -189,7 +189,7 @@ fn membership_and_order_follow_the_deadline_without_a_due_write() {
     assert!(stream[0].waiting);
     assert_eq!(
         stream[0].snooze.as_ref().unwrap().until,
-        until.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+        Some(until.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
     );
     assert!(stream[0].important);
     let after = summary_in(m, project_scope());
@@ -636,8 +636,11 @@ fn chat_summary(
 fn chat_snooze(until: Option<&str>) -> ProjectWorkspaceIntent {
     ProjectWorkspaceIntent::MutateSession {
         session_id: "chat".into(),
-        intent: ProjectSessionIntent::SetSnooze {
-            snoozed_until: until.map(str::to_owned),
+        intent: match until {
+            Some(until) => ProjectSessionIntent::SetSnooze {
+                until: Some(until.into()),
+            },
+            None => ProjectSessionIntent::EndSnooze,
         },
     }
 }
@@ -657,20 +660,21 @@ fn inbox_and_active_chat_share_snoozes_and_wake_each_other() {
     apply_host(m, "snooze-chat", chat_snooze(Some(&deadline)));
     let deferral = intake(m, page).snooze.expect("the Inbox Turn is deferred");
     assert_eq!(
-        chrono::DateTime::parse_from_rfc3339(&deferral.until).unwrap(),
+        chrono::DateTime::parse_from_rfc3339(&deferral.until.unwrap()).unwrap(),
         chrono::DateTime::parse_from_rfc3339(&deadline).unwrap()
     );
     apply_host(m, "wake-inbox", clear(page));
-    assert!(chat_summary(m, "chat").snoozed_until.is_none());
+    assert!(chat_summary(m, "chat").snooze.is_none());
     assert!(chat_summary(m, "chat").woke_at.is_none());
 
     apply_host(m, "snooze-inbox", snooze(&[page], &deadline));
     let chat = chat_summary(m, "chat");
     assert_eq!(
-        chrono::DateTime::parse_from_rfc3339(&chat.snoozed_until.unwrap()).unwrap(),
+        chrono::DateTime::parse_from_rfc3339(&chat.snooze.as_ref().unwrap().until.clone().unwrap())
+            .unwrap(),
         chrono::DateTime::parse_from_rfc3339(&deadline).unwrap()
     );
-    assert!(chat.snoozed_at.is_some());
+    assert!(chat.snooze.unwrap().set_at.is_some());
     apply_host(m, "wake-chat", chat_snooze(None));
     assert!(intake(m, page).snooze.is_none());
 
@@ -703,8 +707,54 @@ fn inbox_and_active_chat_share_snoozes_and_wake_each_other() {
     apply_host(m, "snooze-again", snooze(&[page], &deadline));
     set_status_by_hand(&w, page, "triage");
     assert!(intake(m, page).snooze.is_none());
-    assert!(chat_summary(m, "chat").snoozed_until.is_none());
+    assert!(chat_summary(m, "chat").snooze.is_none());
     assert!(chat_summary(m, "chat").woke_at.is_none());
+}
+
+#[test]
+fn work_can_wait_until_its_member_wakes_it_and_lists_after_every_return_time() {
+    let w = seeded_workspace();
+    let m = &w.module;
+    for name in ["held", "timed"] {
+        send_to(m, name, name, Some(PROJECT));
+    }
+    create_session_thread(m, "chat-start", "chat", "thread", Some(PROJECT), 1);
+    bind_active_chat(&w, "page:held", "chat");
+    set_status_by_hand(&w, "page:held", "review");
+    let hold = |page: &str| ProjectWorkspaceIntent::SnoozeInboxRow {
+        page_id: page.into(),
+        episode: Some(intake(m, page).turn.unwrap().turn.episode),
+        until: None,
+    };
+    apply_host(m, "hold", hold("page:held"));
+    apply_host(m, "timed", snooze(&["page:timed"], "2099-01-01T00:00:00Z"));
+
+    assert_eq!(chat_summary(m, "chat").snooze.unwrap().until, None);
+    let snoozed = window_in(
+        m,
+        project_scope(),
+        ProjectWorkspaceInboxWindowFilter::Snoozed,
+    );
+    assert_eq!(
+        snoozed
+            .iter()
+            .map(|row| (row.page_id.as_str(), row.snooze.clone().unwrap().until))
+            .collect::<Vec<_>>(),
+        [
+            ("page:timed", Some("2099-01-01T00:00:00.000Z".into())),
+            ("page:held", None)
+        ]
+    );
+    let ProjectWorkspaceReadValue::NextInboxSnooze { snoozed_until } =
+        read_host(m, ProjectWorkspaceRead::NextInboxSnooze)
+    else {
+        panic!("next snooze")
+    };
+    assert_eq!(snoozed_until.as_deref(), Some("2099-01-01T00:00:00.000Z"));
+
+    apply_host(m, "wake", clear("page:held"));
+    assert!(chat_summary(m, "chat").snooze.is_none());
+    assert_eq!(summary_in(m, project_scope()).snoozed_count, 1);
 }
 
 #[test]
@@ -777,7 +827,7 @@ fn done_settles_the_active_chat_for_each_eligible_member() {
         (
             "snoozed",
             ProjectSessionIntent::SetSnooze {
-                snoozed_until: Some("2020-01-01T00:00:00Z".into()),
+                until: Some("2020-01-01T00:00:00Z".into()),
             },
         ),
     ] {

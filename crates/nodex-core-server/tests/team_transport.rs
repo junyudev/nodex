@@ -2419,18 +2419,21 @@ fn each_member_keeps_their_own_pins_and_reminders_on_a_shared_chat() {
     // So are reminders, which the host delivers to the Member who set one.
     assert_eq!(
         bob.apply(attention(
-            json!({"kind":"set_snooze","snoozed_until":"2020-01-01T00:00:00Z"})
+            json!({"kind":"set_snooze","until":"2020-01-01T00:00:00Z"})
         ))["status"],
         "ok"
     );
     assert_eq!(
-        bob.read(chat())["session"]["snoozed_until"],
+        bob.read(chat())["session"]["snooze"]["until"],
         "2020-01-01T00:00:00.000Z"
     );
-    assert_eq!(carol.read(chat())["session"]["snoozed_until"], Value::Null);
+    assert_eq!(carol.read(chat())["session"]["snooze"], Value::Null);
     let due = next_reminder();
     assert_eq!(due["member_id"], json!(bob_member));
-    assert_eq!(due["session"]["snoozed_until"], "2020-01-01T00:00:00.000Z");
+    assert_eq!(
+        due["session"]["snooze"]["until"],
+        "2020-01-01T00:00:00.000Z"
+    );
     // Delivery is host bookkeeping, never a Member command.
     let claim = attention(json!({"kind":"consume_snooze","member_id":bob_member,
         "snoozed_until":"2020-01-01T00:00:00.000Z","deliver":true}));
@@ -2443,10 +2446,7 @@ fn each_member_keeps_their_own_pins_and_reminders_on_a_shared_chat() {
     ));
     let reminded = bob.read(chat())["session"].clone();
     assert_eq!(
-        (
-            reminded["unread"].clone(),
-            reminded["snoozed_until"].clone()
-        ),
+        (reminded["unread"].clone(), reminded["snooze"].clone()),
         (json!(true), Value::Null)
     );
     assert_eq!(carol.read(chat())["session"]["unread"], false);

@@ -35,7 +35,9 @@ pub struct SessionFollowUp {
 pub enum SessionFollowUpState {
     Waiting,
     Snoozed {
-        until: String,
+        /// Null while it waits for someone to wake it.
+        #[schema(required = true)]
+        until: Option<String>,
     },
     Delivering {
         #[serde(rename = "sessionId")]
@@ -568,7 +570,9 @@ pub struct ProjectWorkspaceInboxPageStatus {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 pub struct InboxSnooze {
     pub set_at: String,
-    pub until: String,
+    /// Null while it stays away until someone wakes it.
+    #[schema(required = true)]
+    pub until: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]

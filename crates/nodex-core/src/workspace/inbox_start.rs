@@ -202,7 +202,7 @@ const AUTOMATIC_CONSENT: &str = "
             OR EXISTS(
                 SELECT 1 FROM inbox_deferrals deferral JOIN page_turn_episodes episode USING(page_id)
                 WHERE deferral.page_id=entry.page_id AND deferral.member_id=candidate.id
-                  AND deferral.episode=episode.episode AND deferral.until_at>:now)
+                  AND deferral.episode=episode.episode AND COALESCE(deferral.until_at>:now,1))
         )
     )
     AND (

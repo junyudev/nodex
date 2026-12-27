@@ -23866,7 +23866,11 @@
             "type": "string"
           },
           "until": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Null while it stays away until someone wakes it."
           }
         }
       },
@@ -40407,7 +40411,11 @@
                     "type": "string"
                   },
                   "until": {
-                    "type": "string"
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Null keeps it away until someone wakes it, which only the Page's chat can hold."
                   }
                 }
               },
@@ -49537,6 +49545,7 @@
             "type": "object",
             "description": "The requesting Member's own snooze; every Member keeps their own.",
             "required": [
+              "until",
               "kind"
             ],
             "properties": {
@@ -49546,10 +49555,26 @@
                   "set_snooze"
                 ]
               },
-              "snoozed_until": {
+              "until": {
                 "type": [
                   "string",
                   "null"
+                ],
+                "description": "Null keeps the chat away until someone wakes it."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Wakes the chat for the requesting Member.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "end_snooze"
                 ]
               }
             }
@@ -56017,7 +56042,11 @@
                 "type": "string"
               },
               "until": {
-                "type": "string"
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Null keeps it away until someone wakes it, which only the Page's chat can hold."
               }
             }
           },
@@ -57605,7 +57634,8 @@
           "hidden",
           "managed",
           "session_id",
-          "unread"
+          "unread",
+          "snooze"
         ],
         "properties": {
           "active_page_id": {
@@ -57641,10 +57671,14 @@
           "session_id": {
             "type": "string"
           },
-          "snoozed_until": {
-            "type": [
-              "string",
-              "null"
+          "snooze": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SessionSnooze"
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "unread": {
@@ -57719,6 +57753,7 @@
           "managed",
           "archived",
           "unread",
+          "snooze",
           "page_turn",
           "attention_at",
           "can_manage",
@@ -57833,18 +57868,15 @@
             "format": "int64",
             "description": "When the reader settled this chat, in Unix milliseconds, or null while it is open for\nthem. A chat that went idle and was finished for them carries when it last came back."
           },
-          "snoozed_at": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64",
-            "description": "When the reader set their current snooze, in Unix milliseconds."
-          },
-          "snoozed_until": {
-            "type": [
-              "string",
-              "null"
+          "snooze": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SessionSnooze",
+                "description": "The reader's own snooze."
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "thread_id": {
@@ -69448,7 +69480,11 @@
                 ]
               },
               "until": {
-                "type": "string"
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Null while it waits for someone to wake it."
               }
             }
           },
@@ -69672,6 +69708,31 @@
           },
           "scope": {
             "$ref": "#/components/schemas/SessionExecutionScope"
+          }
+        }
+      },
+      "SessionSnooze": {
+        "type": "object",
+        "description": "One Member's snooze of a chat.",
+        "required": [
+          "until",
+          "set_at"
+        ],
+        "properties": {
+          "set_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the Member set it, in Unix milliseconds."
+          },
+          "until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the chat comes back, or null while it stays away until someone wakes it."
           }
         }
       },
