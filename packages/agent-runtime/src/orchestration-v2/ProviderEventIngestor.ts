@@ -207,6 +207,8 @@ export interface ProviderEventIngestInput {
   readonly event: ProviderAdapter.ProviderAdapterV2Event;
   /** The Run owner has resolved a native suffix against its paragraph boundary. */
   readonly paragraphText?: true;
+  /** The event was asked for again. A chat it introduces that exists already keeps its name. */
+  readonly recovered?: true;
   readonly analyticsContext?: ProviderTurnAnalyticsContext;
 }
 
@@ -590,8 +592,9 @@ export const layer: Layer.Layer<
       );
       if (
         existing !== null &&
-        existing.title === offered.title &&
-        modelSelectionsEqual(existing.modelSelection, offered.modelSelection)
+        (input.recovered === true ||
+          (existing.title === offered.title &&
+            modelSelectionsEqual(existing.modelSelection, offered.modelSelection)))
       )
         return [];
       const now = yield* DateTime.now;

@@ -274,6 +274,12 @@ reply has ended meanwhile. Work comes back in the order it happened. Codex keeps
 a side chat, so finished work Nodex missed there stays missing. Work that is already recorded
 is not recorded again.
 
+Claude Code tells Nodex once how each subagent and workflow ends, so Nodex keeps what it was told
+for as long as the Claude process's session stays open. After a gap it brings back how every
+subagent the reply started stands, with its result, and for a workflow every member with its
+conversation and the times it ran. Tool calls and messages of an ordinary Claude subagent that
+fell into the gap stay missing from its chat. A chat Nodex already knew keeps the name it has.
+
 Every running reply is backed by an in-flight start, a live native turn, or a scheduled
 recovery. One observer owns the start and its subsequent provider events. A slow start
 keeps that observer until the start settles or reaches its deadline. Nodex checks an
@@ -1280,7 +1286,9 @@ its own, an automatic Run of the chat takes it up; that Run ends with Claude's r
 minutes without one while the subagent keeps reporting.
 Stop is available from the task's information surface when
 its owner permits it, shows Stopping immediately, and keeps that state until the subagent
-reports how it ended. A provider-native subagent is stopped through its owning parent Run.
+reports how it ended. A provider-native subagent is stopped through its owning parent Run. If it is
+no longer at work, Stop settles it at once: with its real outcome and output where the Agent's
+session still knows them, and as stopped otherwise, together with everything it had started.
 Stopping an application-owned subagent interrupts its executing turn, cancels its queued
 follow-ups and stops the work it delegated. Those turns send no result or wake to their
 delegator. Already-settled turns keep their results. Stop from inside the subagent's own chat

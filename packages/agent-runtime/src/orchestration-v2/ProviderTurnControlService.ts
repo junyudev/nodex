@@ -3,9 +3,9 @@ import { readModelPolicyFailure } from "../../../../src/shared/model-policy.ts";
 import { providerMessageDelivery } from "./MessageDelivery.ts";
 import {
   MessageId,
-  type NodeId,
   ProviderSessionId,
   type OrchestrationV2PendingBackgroundTask,
+  type OrchestrationV2ProviderThread,
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
@@ -18,12 +18,10 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import {
-  ProviderAdapterSteerRunError,
-  ProviderAdapterSteerRunUnsupportedError,
-} from "@nodex/provider-core/server/ProviderAdapter";
+import * as ProviderAdapter from "@nodex/provider-core/server/ProviderAdapter";
 
 import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 
 const yieldToRuntime = Effect.yieldNow.pipe(
@@ -68,8 +66,21 @@ export interface ProviderTurnControlServiceV2Shape {
     readonly taskId: string;
     readonly kind: OrchestrationV2PendingBackgroundTask["kind"];
   }) => Effect.Effect<void, ProviderBackgroundWorkError>;
+  /**
+   * Stops one native child while its owner keeps working. A child that is `stopping` reports its
+   * own end. Of one that had `ended`, what its runtime knows is recorded by the time this returns.
+   */
+  readonly stopSubagent: (input: {
+    readonly nativeTaskId: string;
+    readonly threadId: ThreadId;
+    readonly providerSessionId: ProviderSessionId;
+    readonly providerThreadId: ProviderThreadId;
+    readonly providerTurnId: ProviderTurnId;
+  }) => Effect.Effect<
+    ProviderAdapter.ProviderAdapterV2SubagentStop["type"],
+    ProviderTurnControlError
+  >;
   readonly interrupt: (input: {
-    readonly subagent?: { readonly id: NodeId; readonly nativeTaskId: string };
     readonly threadId: ThreadId;
     readonly providerSessionId: ProviderSessionId;
     readonly providerThreadId: ProviderThreadId;
@@ -104,12 +115,45 @@ export class ProviderTurnControlServiceV2 extends Context.Service<
 export const layer: Layer.Layer<
   ProviderTurnControlServiceV2,
   never,
-  ProjectionStore.ProjectionStoreV2 | ProviderSessionManager.ProviderSessionManagerV2
+  | ProjectionStore.ProjectionStoreV2
+  | ProviderEventIngestor.ProviderEventIngestorV2
+  | ProviderSessionManager.ProviderSessionManagerV2
 > = Layer.effect(
   ProviderTurnControlServiceV2,
   Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+    const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+
+    /**
+     * Stops a native child through its runtime. The end of one that is no longer at work may never
+     * have been recorded, as when its notification was lost, so what the runtime knows of it is.
+     */
+    const stopSubagentIn = Effect.fnUntraced(function* (
+      session: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+      stop: NonNullable<ProviderAdapter.ProviderAdapterV2SessionRuntime["stopSubagent"]>,
+      input: {
+        readonly threadId: ThreadId;
+        readonly providerThread: OrchestrationV2ProviderThread;
+        readonly nativeTaskId: string;
+      },
+    ) {
+      const stopped = yield* stop({
+        providerThread: input.providerThread,
+        nativeTaskId: input.nativeTaskId,
+      }).pipe(Effect.timeout(BACKGROUND_TASK_STOP_TIMEOUT_MS));
+      if (stopped.type === "stopping") return stopped.type;
+      for (const read of stopped.output)
+        for (const event of (yield* read).events)
+          yield* ingestor.ingestNormalized({
+            providerSessionId: session.providerSessionId,
+            providerInstanceId: session.instanceId,
+            threadId: input.threadId,
+            recovered: true,
+            event,
+          });
+      return stopped.type;
+    });
 
     const load = (input: {
       readonly threadId: ThreadId;
@@ -234,7 +278,11 @@ export const layer: Layer.Layer<
           const session = yield* sessions.get(input.providerSessionId);
           if (Option.isNone(session)) return;
           if (input.kind === "subagent" && session.value.stopSubagent !== undefined) {
-            yield* session.value.stopSubagent({ providerThread, nativeTaskId: input.taskId });
+            yield* stopSubagentIn(session.value, session.value.stopSubagent, {
+              threadId: input.threadId,
+              providerThread,
+              nativeTaskId: input.taskId,
+            });
             return;
           }
           if (session.value.stopTask === undefined)
@@ -249,6 +297,38 @@ export const layer: Layer.Layer<
             Effect.mapError((cause) => new ProviderBackgroundWorkError({ ...input, cause })),
           ),
       ),
+      stopSubagent: (input) =>
+        Effect.gen(function* () {
+          const loaded = yield* load({ ...input, operation: "interrupt" });
+          const session = Option.isSome(loaded.session)
+            ? loaded.session
+            : yield* sessions.get(input.providerSessionId);
+          // Without the session that ran it, nothing will report how the child ended.
+          if (Option.isNone(session)) return "ended" as const;
+          if (session.value.stopSubagent === undefined)
+            return yield* new ProviderTurnControlError({
+              threadId: input.threadId,
+              operation: "interrupt",
+              providerTurnId: input.providerTurnId,
+              cause: "The provider does not support stopping a native subagent.",
+            });
+          return yield* stopSubagentIn(session.value, session.value.stopSubagent, {
+            threadId: input.threadId,
+            providerThread: loaded.providerThread,
+            nativeTaskId: input.nativeTaskId,
+          });
+        }).pipe(
+          Effect.mapError((cause) =>
+            isProviderTurnControlError(cause)
+              ? cause
+              : new ProviderTurnControlError({
+                  threadId: input.threadId,
+                  operation: "interrupt",
+                  providerTurnId: input.providerTurnId,
+                  cause,
+                }),
+          ),
+        ),
       interrupt: (input) =>
         Effect.gen(function* () {
           const loaded = yield* load({ ...input, operation: "interrupt" });
@@ -256,21 +336,6 @@ export const layer: Layer.Layer<
             ? loaded.session
             : yield* sessions.get(input.providerSessionId);
           if (Option.isNone(session)) return;
-          if (input.subagent !== undefined) {
-            if (session.value.stopSubagent === undefined) {
-              return yield* new ProviderTurnControlError({
-                threadId: input.threadId,
-                operation: "interrupt",
-                providerTurnId: input.providerTurnId,
-                cause: "The provider does not support stopping a native subagent.",
-              });
-            }
-            yield* session.value.stopSubagent({
-              providerThread: loaded.providerThread,
-              nativeTaskId: input.subagent.nativeTaskId,
-            });
-            return;
-          }
           // A settled turn reaches its adapter too: only the adapter knows
           // whether it still runs work for the thread, and each one either
           // stops it or reports there is nothing left to stop. Background work
@@ -473,14 +538,14 @@ export const layer: Layer.Layer<
                     operation: "steer",
                     providerTurnId: input.providerTurnId,
                     turnCompleted:
-                      (Schema.is(ProviderAdapterSteerRunError)(cause) &&
+                      (Schema.is(ProviderAdapter.ProviderAdapterSteerRunError)(cause) &&
                         cause.targetEnded === true) ||
                       (current.providerTurn !== undefined &&
                         current.providerTurn.status !== "running"),
                     turnRunning: current.providerTurn?.status === "running",
-                    delivery: Schema.is(ProviderAdapterSteerRunError)(cause)
+                    delivery: Schema.is(ProviderAdapter.ProviderAdapterSteerRunError)(cause)
                       ? (cause.delivery ?? "unknown")
-                      : Schema.is(ProviderAdapterSteerRunUnsupportedError)(cause)
+                      : Schema.is(ProviderAdapter.ProviderAdapterSteerRunUnsupportedError)(cause)
                         ? "not_dispatched"
                         : "unknown",
                     cause,

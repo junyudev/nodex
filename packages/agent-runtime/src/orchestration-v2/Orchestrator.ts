@@ -599,6 +599,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "prepared-run.retry":
     case "background.stop":
     case "background-task.settle":
+    case "subagent.settle":
     case "subagent.stop":
     case "run.interrupt":
     case "queued-message.promote-to-steer":
@@ -11211,6 +11212,92 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
 
   /**
+   * Ends what is still open of a native subagent that no provider process will
+   * report on: its record, its own thread's runless root turn, and the
+   * subagents it started there, which a provider can record on that thread
+   * rather than this one. Records that already ended stand.
+   */
+  const endNativeSubagentWork = Effect.fnUntraced(function* (input: {
+    readonly command: Extract<
+      OrchestrationV2ServerCommand,
+      {
+        readonly type:
+          | "run.interrupt"
+          | "thread.background-work.settle"
+          | "subagent.stop"
+          | "subagent.settle";
+      }
+    >;
+    readonly events: Ref.Ref<Array<OrchestrationV2DomainEvent>>;
+    readonly projection: Pick<OrchestrationV2ThreadProjection, "nodes" | "subagents" | "turnItems">;
+    readonly subagent: Pick<
+      Extract<OrchestrationV2TurnItem, { readonly type: "subagent" }>,
+      "subagentId" | "origin" | "childThreadId" | "providerInstanceId"
+    >;
+    /** Threads whose work this command has already ended. */
+    readonly endedThreadIds?: Set<ThreadId>;
+    readonly now: DateTime.Utc;
+  }) {
+    const allocateEventId = () =>
+      idAllocator.allocate.event({
+        threadId: input.command.threadId,
+        commandId: input.command.commandId,
+      });
+    const endedThreadIds = input.endedThreadIds ?? new Set<ThreadId>();
+    const dying = [{ projection: input.projection, subagent: input.subagent }];
+    for (const { projection, subagent } of dying) {
+      const ended = yield* endOrphanedNativeSubagent({
+        projection,
+        subagentId: subagent.subagentId,
+        status: "interrupted",
+        now: input.now,
+        emitted: yield* Ref.get(input.events),
+        allocateEventId,
+      }).pipe(mapDispatchError(input.command));
+      yield* Ref.update(input.events, (events) => [...events, ...ended]);
+      const childThreadId = subagent.childThreadId;
+      if (
+        subagent.origin !== "provider_native" ||
+        childThreadId === null ||
+        endedThreadIds.has(childThreadId)
+      ) {
+        continue;
+      }
+      endedThreadIds.add(childThreadId);
+      const child = yield* projectionStore
+        .getThreadRecords(childThreadId, ["nodes", "subagents", "turnItems"], {
+          // Runless items are the subagent's; any run there is the user's own.
+          turnItemRunIds: [null],
+          turnItemStatuses: ["pending", "running", "waiting"],
+        })
+        .pipe(
+          Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(null) }),
+          mapDispatchError(input.command),
+        );
+      if (child === null) continue;
+      const childEnded = yield* endRunlessRootTurns({
+        threadId: childThreadId,
+        providerInstanceId: subagent.providerInstanceId,
+        projection: child,
+        status: "interrupted",
+        now: input.now,
+        emitted: yield* Ref.get(input.events),
+        allocateEventId,
+      }).pipe(mapDispatchError(input.command));
+      yield* Ref.update(input.events, (events) => [...events, ...childEnded]);
+      for (const nested of child.turnItems) {
+        if (nested.type === "subagent") dying.push({ projection: child, subagent: nested });
+      }
+      // Workflow members have records and child roots without subagent turn items.
+      for (const nested of child.subagents) {
+        if (nested.origin === "provider_native" && nested.runId === null) {
+          dying.push({ projection: child, subagent: { ...nested, subagentId: nested.id } });
+        }
+      }
+    }
+  });
+
+  /**
    * Ends the background work a settled thread still shows that no provider
    * process will report on: work on the provider thread whose interrupt just
    * returned (`stoppedProviderThreadId`), and work on provider threads with no
@@ -11235,11 +11322,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     Effect.gen(function* () {
       const emitEvent = emit(input.events, input.command);
       const runOrdinals = new Map(input.projection.runs.map((run) => [run.id, run.ordinal]));
-      const allocateEventId = () =>
-        idAllocator.allocate.event({
-          threadId: input.command.threadId,
-          commandId: input.command.commandId,
-        });
       const childThreadIds = new Set<ThreadId>();
       const liveness = new Map<string, boolean>();
       const hasLiveSession = (providerThreadId: OrchestrationV2ProviderThread["id"]) =>
@@ -11294,77 +11376,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           },
         });
         if (item.type !== "subagent") continue;
-        // A native subagent died with the process too: end its record, its own
-        // thread's runless root turn, and the subagents it started there, which
-        // a provider can record on that thread rather than this one.
-        const dying: Array<{
-          readonly projection: Pick<
-            OrchestrationV2ThreadProjection,
-            "nodes" | "subagents" | "turnItems"
-          >;
-          readonly subagent: Pick<
-            Extract<OrchestrationV2TurnItem, { readonly type: "subagent" }>,
-            "subagentId" | "origin" | "childThreadId" | "providerInstanceId"
-          >;
-        }> = [{ projection: input.projection, subagent: item }];
-        for (const { projection, subagent } of dying) {
-          const ended = yield* endOrphanedNativeSubagent({
-            projection,
-            subagentId: subagent.subagentId,
-            status: "interrupted",
-            now: input.now,
-            emitted: yield* Ref.get(input.events),
-            allocateEventId,
-          }).pipe(mapDispatchError(input.command));
-          yield* Ref.update(input.events, (events) => [...events, ...ended]);
-          const childThreadId = subagent.childThreadId;
-          if (
-            subagent.origin !== "provider_native" ||
-            childThreadId === null ||
-            childThreadIds.has(childThreadId)
-          ) {
-            continue;
-          }
-          childThreadIds.add(childThreadId);
-          const child = yield* projectionStore
-            .getThreadRecords(childThreadId, ["nodes", "subagents", "turnItems"], {
-              // Runless items are the subagent's; any run there is the user's own.
-              turnItemRunIds: [null],
-              turnItemStatuses: ["pending", "running", "waiting"],
-            })
-            .pipe(
-              Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(null) }),
-              mapDispatchError(input.command),
-            );
-          if (child === null) continue;
-          const childEnded = yield* endRunlessRootTurns({
-            threadId: childThreadId,
-            providerInstanceId: subagent.providerInstanceId,
-            projection: child,
-            status: "interrupted",
-            now: input.now,
-            emitted: yield* Ref.get(input.events),
-            allocateEventId,
-          }).pipe(mapDispatchError(input.command));
-          yield* Ref.update(input.events, (events) => [...events, ...childEnded]);
-          for (const nested of child.turnItems) {
-            if (nested.type === "subagent") dying.push({ projection: child, subagent: nested });
-          }
-          // Workflow members have records and child roots without subagent turn items.
-          for (const nested of child.subagents) {
-            if (nested.origin === "provider_native" && nested.runId === null) {
-              dying.push({
-                projection: child,
-                subagent: {
-                  subagentId: nested.id,
-                  origin: nested.origin,
-                  childThreadId: nested.childThreadId,
-                  providerInstanceId: nested.providerInstanceId,
-                },
-              });
-            }
-          }
-        }
+        // A native subagent died with the process too.
+        yield* endNativeSubagentWork({ ...input, subagent: item, endedThreadIds: childThreadIds });
       }
       for (const providerThread of input.projection.providerThreads) {
         // A live process owns its roster and reports clearing it.
@@ -11909,6 +11922,66 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     });
 
+  /** Takes a task that no longer runs off its provider thread's list of background work. */
+  const removeFromRoster = Effect.fnUntraced(function* (input: {
+    readonly command: Extract<
+      OrchestrationV2ServerCommand,
+      { readonly type: "background-task.settle" | "subagent.stop" | "subagent.settle" }
+    >;
+    readonly events: Ref.Ref<Array<OrchestrationV2DomainEvent>>;
+    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly taskId: string;
+    readonly now: DateTime.Utc;
+  }) {
+    const roster = input.providerThread.pendingBackgroundTasks;
+    if (!roster?.some((task) => task.taskId === input.taskId)) return;
+    yield* emit(
+      input.events,
+      input.command,
+    )<Extract<OrchestrationV2DomainEvent, { type: "provider-thread.updated" }>>({
+      type: "provider-thread.updated",
+      backgroundTasksOnly: true,
+      threadId: input.command.threadId,
+      occurredAt: input.now,
+      payload: {
+        ...input.providerThread,
+        pendingBackgroundTasks: roster.filter((task) => task.taskId !== input.taskId),
+        updatedAt: input.now,
+      },
+    });
+  });
+
+  /** Ends whatever the thread still shows running of a subagent that nothing runs any more. */
+  const settleNativeSubagent = Effect.fn("Orchestrator.settleNativeSubagent")(function* (
+    command: Extract<
+      OrchestrationV2ServerCommand,
+      { readonly type: "subagent.stop" | "subagent.settle" }
+    >,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ) {
+    const projection = yield* projectionStore
+      .getThreadRecords(command.threadId, ["nodes", "subagents", "turnItems", "providerThreads"], {
+        nodeIds: [command.subagentId],
+        turnItemTypes: ["subagent"],
+      })
+      .pipe(mapDispatchError(command));
+    const subagent = projection.subagents.find((candidate) => candidate.id === command.subagentId);
+    if (subagent === undefined) return;
+    const now = yield* DateTime.now;
+    yield* endNativeSubagentWork({
+      command,
+      events,
+      projection,
+      subagent: { ...subagent, subagentId: subagent.id },
+      now,
+    });
+    const taskId = subagent.nativeTaskRef?.nativeId;
+    if (taskId == null) return;
+    for (const providerThread of projection.providerThreads)
+      if (providerThread.appThreadId === command.threadId)
+        yield* removeFromRoster({ command, events, providerThread, taskId, now });
+  });
+
   const dispatchBackgroundTaskSettle = Effect.fn("Orchestrator.dispatchBackgroundTaskSettle")(
     function* (
       command: Extract<OrchestrationV2ServerCommand, { readonly type: "background-task.settle" }>,
@@ -11942,24 +12015,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       )
         return;
       const now = yield* DateTime.now;
-      if (providerThread?.pendingBackgroundTasks?.some((task) => task.taskId === command.taskId)) {
-        yield* emit(
-          events,
-          command,
-        )<Extract<OrchestrationV2DomainEvent, { type: "provider-thread.updated" }>>({
-          type: "provider-thread.updated",
-          backgroundTasksOnly: true,
-          threadId: command.threadId,
-          occurredAt: now,
-          payload: {
-            ...providerThread,
-            pendingBackgroundTasks: providerThread.pendingBackgroundTasks.filter(
-              (task) => task.taskId !== command.taskId,
-            ),
-            updatedAt: now,
-          },
-        });
-      }
+      yield* removeFromRoster({ command, events, providerThread, taskId: command.taskId, now });
       for (const item of projection.turnItems) {
         if (
           item.providerThreadId !== command.providerThreadId ||
@@ -12097,8 +12153,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const providerTurn = projection.providerTurns.findLast(
         (candidate) => candidate.providerThreadId === providerThread?.id,
       );
+      // Without a session, nothing will take the Stop or report how the subagent ended.
+      if (providerThread?.providerSessionId === null) {
+        yield* settleNativeSubagent(command, events);
+        return;
+      }
       if (
-        providerThread?.providerSessionId == null ||
+        providerThread === undefined ||
         providerTurn === undefined ||
         providerThread.driver !== subagent.driver ||
         providerThread.providerInstanceId !== subagent.providerInstanceId
@@ -14839,6 +14900,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "background-task.settle":
         yield* dispatchBackgroundTaskSettle(command, events);
         break;
+      case "subagent.settle":
+        yield* settleNativeSubagent(command, events);
+        break;
       case "subagent.stop":
         yield* dispatchSubagentStop(command, events, effects);
         break;
@@ -15495,6 +15559,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.type === "subagent.stop" ||
         command.type === "background.stop" ||
         command.type === "background-task.settle" ||
+        command.type === "subagent.settle" ||
         command.type === "run.recover" ||
         command.type === "run.recover-now" ||
         command.type === "run.workspace-missing.retry"

@@ -4,6 +4,7 @@ import {
   MessageId,
   NodeId,
   type OrchestrationV2Command,
+  type OrchestrationV2ServerCommand,
   type OrchestrationV2Run,
   type OrchestrationV2Subagent,
   type OrchestrationV2ProviderThread,
@@ -12,7 +13,6 @@ import {
   ProviderSessionId,
   type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadProjection,
-  type OrchestrationV2ThreadShell,
   ProjectId,
   ProviderInstanceId,
   RunId,
@@ -28,7 +28,6 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
-import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as ExecutionHost from "@nodex/provider-core/server/ExecutionHost";
@@ -41,7 +40,6 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderAdapter from "@nodex/provider-core/server/ProviderAdapter";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
-import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 
 it("stamps authoritative provenance on commands that create threads or messages", () => {
   const command: OrchestrationV2Command = {
@@ -738,179 +736,70 @@ it.effect("waitForThread reads the run again only when the run updates", () =>
 );
 
 it.effect.each([
-  "running",
-  "missing",
-  "completed",
-  "unsupported",
-  "missing-native-id",
-  "wrong-thread",
-  "no-session",
-  "unsupported-runtime",
-  "provider-failed",
-  "provider-timeout",
-] as const)("stops a persisted workflow with state %s", (state) =>
+  { state: "running", refusal: undefined },
+  { state: "missing", refusal: "not-running" },
+  { state: "completed", refusal: "not-running" },
+  { state: "unsupported", refusal: "unsupported" },
+  { state: "refused", refusal: "stop-failed" },
+] as const)("asks to stop a $state workflow as a person would", ({ state, refusal }) =>
   Effect.gen(function* () {
     const threadId = ThreadId.make("thread:workflow-stop");
     const subagentId = NodeId.make("node:workflow-stop");
     const runId = RunId.make("run:workflow-stop");
-    const providerThreadId = ProviderThreadId.make("provider-thread:workflow-stop");
-    const providerSessionId = ProviderSessionId.make("provider-session:workflow-stop");
-    const driver = ProviderDriverKind.make("claudeAgent");
-    const instanceId = ProviderInstanceId.make("claudeAgent");
-    const now = yield* DateTime.now;
-    const targetModes: Pick<OrchestrationV2ThreadShell, "runtimeMode" | "interactionMode"> = {
-      runtimeMode: "full-access",
-      interactionMode: "plan",
-    };
-    const task: OrchestrationV2Subagent = {
+    const commandId = CommandId.make("command:workflow-stop");
+    const task = {
       id: subagentId,
       threadId,
       runId,
-      parentNodeId: NodeId.make("node:workflow-parent"),
       origin: "provider_native",
-      createdBy: "agent",
-      driver,
-      providerInstanceId: instanceId,
-      providerThreadId: null,
-      childThreadId: null,
-      nativeTaskRef:
-        state === "missing-native-id"
-          ? null
-          : {
-              driver,
-              nativeId: "native-workflow-id",
-              strength: "strong",
-            },
+      driver: ProviderDriverKind.make(state === "unsupported" ? "codex" : "claudeAgent"),
       workflow: { phases: [], agents: [] },
-      prompt: "Run the workflow",
-      title: null,
-      model: null,
       status: state === "completed" ? "completed" : "running",
-      result: null,
-      startedAt: now,
-      completedAt: null,
-      updatedAt: now,
-      ...(state === "unsupported" ? { driver: ProviderDriverKind.make("codex") } : {}),
     };
-    const providerThread: OrchestrationV2ProviderThread = {
-      id: providerThreadId,
-      driver,
-      providerInstanceId: instanceId,
-      providerSessionId,
-      appThreadId: state === "wrong-thread" ? ThreadId.make("other-thread") : threadId,
-      ownerNodeId: null,
-      nativeThreadRef: { driver, nativeId: "native-thread", strength: "strong" },
-      nativeConversationHeadRef: null,
-      status: "idle",
-      firstRunOrdinal: 1,
-      lastRunOrdinal: 1,
-      handoffIds: [],
-      forkedFrom: null,
-      pendingBackgroundTasks: [],
-      contextUsage: null,
-      nativeMetadata: null,
-      createdAt: now,
-      updatedAt: now,
-    };
-    const calls: Array<{ taskId: string; providerThread: OrchestrationV2ProviderThread }> = [];
-    const stopStarted = yield* Deferred.make<void>();
-    const runtime = {
-      driver,
-      providerSessionId,
-      instanceId,
-      ...(state === "unsupported-runtime"
-        ? {}
-        : {
-            stopTask: (input: (typeof calls)[number]) =>
-              state === "provider-failed"
-                ? Effect.fail(
-                    new ProviderAdapter.ProviderAdapterProtocolError({
-                      driver,
-                      detail: "private provider detail",
-                    }),
-                  )
-                : state === "provider-timeout"
-                  ? Deferred.succeed(stopStarted, undefined).pipe(Effect.andThen(Effect.never))
-                  : Effect.sync(() => {
-                      calls.push(input);
-                    }),
-          }),
-    } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime;
+    const commands: Array<OrchestrationV2ServerCommand> = [];
     const layerTest = ThreadManagementService.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
           Layer.mock(Orchestrator.OrchestratorV2)({
             getThreadRecords: () =>
-              Effect.sync(
-                () =>
-                  ({
-                    thread: { id: threadId, deletedAt: null, ...targetModes },
-                    subagents: state === "missing" ? [] : [task],
-                    runs: [{ id: runId, providerThreadId }],
-                    providerThreads: [providerThread],
-                  }) as unknown as OrchestrationV2ThreadProjection,
-              ),
+              Effect.succeed({
+                thread: { id: threadId, deletedAt: null },
+                subagents: state === "missing" ? [] : [task],
+              } as unknown as OrchestrationV2ThreadProjection),
+            dispatch: (command) =>
+              Effect.suspend(() => {
+                commands.push(command);
+                return state === "refused"
+                  ? Effect.fail(
+                      new Orchestrator.OrchestratorDispatchError({
+                        commandId: command.commandId,
+                        commandType: command.type,
+                        cause: "refused",
+                      }),
+                    )
+                  : Effect.succeed({ sequence: 1, storedEvents: [] });
+              }),
           }),
-          Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
-            get: (id) => {
-              expect(id).toBe(providerSessionId);
-              return Effect.succeed(state === "no-session" ? Option.none() : Option.some(runtime));
-            },
-          }),
+          Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({}),
         ),
       ),
       Layer.provide(ServerSettings.layerTest()),
       Layer.provide(layerReceiptsTest),
     );
-    yield* Effect.gen(function* () {
+    const result = yield* Effect.gen(function* () {
       const service = yield* ThreadManagementService.ThreadManagementService;
-      const stop = service.stopWorkflow({ threadId, subagentId }).pipe(Effect.result);
-      const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
-      const result =
-        state === "provider-timeout"
-          ? yield* Effect.gen(function* () {
-              const finished = yield* Ref.make(false);
-              const pending = yield* stop.pipe(
-                Effect.tap(() => Ref.set(finished, true)),
-                Effect.forkChild,
-              );
-              yield* Deferred.await(stopStarted);
-              yield* TestClock.adjust("15 seconds");
-              expect(yield* Ref.get(finished)).toBe(true);
-              const result = yield* Fiber.join(pending);
-              expect(yield* executor.withLock(threadId, Effect.succeed("lock-released"))).toBe(
-                "lock-released",
-              );
-              return result;
-            })
-          : yield* stop;
-      if (state === "running") {
-        expect(result).toMatchObject({ _tag: "Success" });
-        expect(calls).toEqual([{ taskId: "native-workflow-id", providerThread }]);
-        expect(task.status).toBe("running");
-      } else {
-        expect(result).toMatchObject({
-          _tag: "Failure",
-          failure: {
-            _tag: "OrchestrationV2StopWorkflowError",
-            threadId,
-            subagentId,
-            reason:
-              state === "missing" || state === "completed"
-                ? "not-running"
-                : state === "unsupported" || state === "unsupported-runtime"
-                  ? "unsupported"
-                  : state === "provider-failed" || state === "provider-timeout"
-                    ? "stop-failed"
-                    : "unavailable",
-          },
-        });
-        expect(calls).toEqual([]);
-        if (state === "provider-timeout") {
-          expect(result).toMatchObject({ failure: { cause: { _tag: "TimeoutError" } } });
-        }
-      }
-    }).pipe(Effect.provide(Layer.merge(layerTest, ThreadCommandExecutor.layer)));
+      return yield* service.stopWorkflow({ threadId, subagentId, commandId }).pipe(Effect.result);
+    }).pipe(Effect.provide(layerTest));
+    expect(commands).toEqual(
+      state === "running" || state === "refused"
+        ? [{ type: "subagent.stop", commandId, threadId, runId, subagentId }]
+        : [],
+    );
+    expect(result).toMatchObject(
+      refusal === undefined
+        ? { _tag: "Success" }
+        : { _tag: "Failure", failure: { threadId, subagentId, reason: refusal } },
+    );
   }),
 );
 

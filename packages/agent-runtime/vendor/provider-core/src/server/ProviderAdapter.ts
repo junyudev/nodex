@@ -854,16 +854,27 @@ export interface ProviderAdapterV2TurnReconciliation {
    * read of its own, because a turn can have dozens and one answer must not wait for all. A read
    * can be repeated, and is once part of its output was unavailable.
    */
-  readonly subagentOutput?: ReadonlyArray<
-    Effect.Effect<
-      Pick<ProviderAdapterV2TurnReconciliation, "events" | "outputUnavailable">,
-      ProviderAdapterV2Error
-    >
-  >;
+  readonly subagentOutput?: ReadonlyArray<ProviderAdapterV2SubagentRead>;
   /** The status is certain, but output the caller missed could not be read. */
   readonly outputUnavailable?: true;
   readonly failure?: import("@nodex/runtime-contracts").OrchestrationV2ProviderFailure;
 }
+
+/** Reads what one subagent did, normalized like live events and in delivery order. */
+export type ProviderAdapterV2SubagentRead = Effect.Effect<
+  Pick<ProviderAdapterV2TurnReconciliation, "events" | "outputUnavailable">,
+  ProviderAdapterV2Error
+>;
+
+/** What asking a runtime to stop one native child found. */
+export type ProviderAdapterV2SubagentStop =
+  /** It was at work and was told to stop. Its own end, reported as an event, is the outcome. */
+  | { readonly type: "stopping" }
+  /**
+   * Nothing runs that will report its end. `output` holds what the runtime still knows of how it
+   * ended, and is empty when it knows nothing.
+   */
+  | { readonly type: "ended"; readonly output: ReadonlyArray<ProviderAdapterV2SubagentRead> };
 
 /** Observation loss is control metadata, never a provider outcome. */
 export type ProviderAdapterV2Observation =
@@ -1013,7 +1024,7 @@ export interface ProviderAdapterV2SessionRuntime {
   readonly stopSubagent?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly nativeTaskId: string;
-  }) => Effect.Effect<void, ProviderAdapterV2Error>;
+  }) => Effect.Effect<ProviderAdapterV2SubagentStop, ProviderAdapterV2Error>;
   /**
    * Lets a runtime shared by several app threads unload one provider thread's
    * native state (and its MCP servers) when that app thread detaches, while

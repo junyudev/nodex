@@ -2037,22 +2037,31 @@ export const make = Effect.gen(function* () {
       }),
     stopWorkflow: (callerScope, subagentId) =>
       Effect.gen(function* () {
-        const { scope, parent } = yield* loadThreadCaller(callerScope, "stop_workflow");
-        yield* threadManagement.stopWorkflow({ threadId: scope.thread.threadId, subagentId }).pipe(
-          Effect.provideService(DispatchModeLimit, callerModeCeiling(scope, parent.thread)),
-          Effect.mapError((cause) =>
-            failure(
-              cause.reason === "unavailable" || cause.reason === "stop-failed"
-                ? "orchestration_error"
-                : "invalid_request",
-              cause.reason === "not-running"
-                ? `Workflow ${subagentId} is not running in this conversation.`
-                : cause.reason === "unsupported"
-                  ? `Task ${subagentId} is not a stoppable workflow.`
-                  : cause.message,
+        const { scope } = yield* loadThreadCaller(callerScope, "stop_workflow");
+        yield* threadManagement
+          .stopWorkflow({
+            threadId: scope.thread.threadId,
+            subagentId,
+            commandId: stableCommandId({
+              scope,
+              requestKey: yield* requestKey(),
+              operation: "stop-workflow",
+            }),
+          })
+          .pipe(
+            Effect.mapError((cause) =>
+              failure(
+                cause.reason === "unavailable" || cause.reason === "stop-failed"
+                  ? "orchestration_error"
+                  : "invalid_request",
+                cause.reason === "not-running"
+                  ? `Workflow ${subagentId} is not running in this conversation.`
+                  : cause.reason === "unsupported"
+                    ? `Task ${subagentId} is not a stoppable workflow.`
+                    : cause.message,
+              ),
             ),
-          ),
-        );
+          );
       }),
     updateSteps: Effect.fn("OrchestratorMcpService.updateSteps")(function* (callerScope, input) {
       const { scope } = yield* loadThreadCaller(callerScope, "update_steps");

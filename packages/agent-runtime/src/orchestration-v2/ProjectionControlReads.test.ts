@@ -34,6 +34,7 @@ import * as Schema from "effect/Schema";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
+import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ProviderTurnControlService from "./ProviderTurnControlService.ts";
 import * as EventSink from "./EventSink.ts";
 import { RuntimeApprovalDelivery } from "./RuntimeApprovalsLive.ts";
@@ -1042,6 +1043,7 @@ it.effect.each(storageCases)(
           Layer.merge(ProviderTurnControlService.layer, RuntimeRequestService.layer).pipe(
             Layer.provide(layerSessions),
             Layer.provide(Layer.mock(RuntimeApprovalDelivery)({})),
+            Layer.provide(Layer.mock(ProviderEventIngestor.ProviderEventIngestorV2)({})),
             Layer.provide(Layer.mock(EventSink.EventSinkV2)({ write: () => Effect.succeed([]) })),
           ),
         ),

@@ -3957,31 +3957,36 @@ export type ClaudeWorkflowProjectionEvent = Extract<
   }
 >;
 
-/** Project the same read-only member conversations from live frames and imported history. */
+/** When a member was seen to start and end, which its progress snapshot does not say. */
+interface ClaudeWorkflowMemberTimes {
+  readonly attempt: number;
+  readonly createdAt: DateTime.Utc;
+  readonly startedAt: DateTime.Utc | null;
+  readonly completedAt: DateTime.Utc | null;
+}
+
+interface ClaudeWorkflowMemberState extends ClaudeWorkflowMemberTimes {
+  readonly status: OrchestrationV2Subagent["status"];
+  readonly transcript: WorkflowMemberTranscript;
+  readonly result: string | undefined;
+  readonly label: string;
+  readonly prompt: string;
+  readonly model: string;
+}
+
+/**
+ * Projects the same read-only member conversations from live frames, from imported history and,
+ * with the `observed` times of the live ones, again for a reader that missed them.
+ */
 export const makeClaudeWorkflowMemberProjection = Effect.fnUntraced(function* (
   derive: IdAllocator.IdAllocatorV2Derive,
   emitProviderEvent: (event: ClaudeWorkflowProjectionEvent) => Effect.Effect<void>,
+  observed?: ReadonlyMap<string, ClaudeWorkflowMemberTimes>,
 ) {
   const buildToolCallArtifacts = makeClaudeToolCallArtifacts(derive);
   // Survives turn settle: members mostly finish after the launching
   // turn has ended, and each transition must be emitted exactly once.
-  const workflowMemberStates = yield* Ref.make(
-    new Map<
-      string,
-      {
-        readonly status: OrchestrationV2Subagent["status"];
-        readonly attempt: number;
-        readonly transcript: WorkflowMemberTranscript;
-        readonly result: string | undefined;
-        readonly label: string;
-        readonly prompt: string;
-        readonly model: string;
-        readonly createdAt: DateTime.Utc;
-        readonly startedAt: DateTime.Utc | null;
-        readonly completedAt: DateTime.Utc | null;
-      }
-    >(),
-  );
+  const workflowMemberStates = yield* Ref.make(new Map<string, ClaudeWorkflowMemberState>());
   /** Emits one conversation message into a subagent's own thread. */
   const emitSubagentConversationMessage = Effect.fnUntraced(function* (input: {
     readonly nativeItemId: string;
@@ -4287,6 +4292,8 @@ export const makeClaudeWorkflowMemberProjection = Effect.fnUntraced(function* (
     readonly status: OrchestrationV2Subagent["status"];
     readonly coordinator?: OrchestrationV2Subagent;
     readonly workflow: OrchestrationV2SubagentWorkflow;
+    /** The members to project, when that is not all of them. */
+    readonly members?: OrchestrationV2SubagentWorkflow["agents"];
     readonly configDir: string | undefined;
     readonly sessionDir?: string;
     readonly now: DateTime.Utc;
@@ -4324,10 +4331,11 @@ export const makeClaudeWorkflowMemberProjection = Effect.fnUntraced(function* (
       });
     }
 
-    for (const member of input.workflow.agents) {
+    for (const member of input.members ?? input.workflow.agents) {
       if (!(yield* input.ownsProjection)) return;
       const memberKey = claudeWorkflowMemberKey(parentThread.id, member.index);
       const previous = seen.get(memberKey);
+      const times = previous ?? observed?.get(memberKey);
       // A member the run left unfinished settles as interrupted, like a stopped subagent.
       const status: OrchestrationV2Subagent["status"] =
         member.state === "stopped"
@@ -4338,16 +4346,18 @@ export const makeClaudeWorkflowMemberProjection = Effect.fnUntraced(function* (
       const settled = status !== "pending" && status !== "running";
       const prompt = unwrapWorkflowMemberPrompt(member.prompt ?? member.label);
       const model = member.model ?? parentThread.modelSelection.model;
-      const attempt = member.attempt ?? previous?.attempt ?? 1;
-      const restarted = previous !== undefined && attempt > previous.attempt;
-      const createdAt = previous?.createdAt ?? now;
+      const attempt = member.attempt ?? times?.attempt ?? 1;
+      const restarted = times !== undefined && attempt > times.attempt;
+      const createdAt = times?.createdAt ?? now;
       const startedAt =
         status === "pending"
           ? null
           : member.startedAt !== undefined
             ? DateTime.makeUnsafe(member.startedAt)
-            : ((restarted ? null : previous?.startedAt) ?? (status === "running" ? now : null));
-      const completedAt = settled ? ((restarted ? null : previous?.completedAt) ?? now) : null;
+            : ((restarted ? null : times?.startedAt) ?? (status === "running" ? now : null));
+      const completedAt = settled ? ((restarted ? null : times?.completedAt) ?? now) : null;
+      // Nothing a member did came after its end, whenever this learns of it.
+      const at = completedAt ?? now;
       const changed =
         restarted ||
         previous?.status !== status ||
@@ -4419,7 +4429,7 @@ export const makeClaudeWorkflowMemberProjection = Effect.fnUntraced(function* (
           role: "user",
           text: prompt,
           ordinal: 100,
-          now,
+          now: createdAt,
         });
       }
       const task = {
@@ -4445,7 +4455,7 @@ export const makeClaudeWorkflowMemberProjection = Effect.fnUntraced(function* (
         result: member.result ?? null,
         startedAt,
         completedAt,
-        updatedAt: now,
+        updatedAt: at,
       } satisfies OrchestrationV2Subagent;
 
       const nodeBase = {
@@ -4483,7 +4493,7 @@ export const makeClaudeWorkflowMemberProjection = Effect.fnUntraced(function* (
         }
       }
 
-      if (sourceChanged) yield* interruptWorkflowMemberTools(previousTranscript, now);
+      if (sourceChanged) yield* interruptWorkflowMemberTools(previousTranscript, at);
       const previousEffort = previousTranscript?.effort;
       const previousSpeed = previousTranscript?.speed;
       if (canRead) {
@@ -4512,14 +4522,14 @@ export const makeClaudeWorkflowMemberProjection = Effect.fnUntraced(function* (
               threadId: childThreadId,
               senderThreadId: parentThread.id,
               rootNodeId: childRootNodeId,
-              now,
+              now: at,
             }).pipe(Effect.uninterruptible),
         });
         if (followed === undefined) return;
         transcript.cursor = followed;
       }
       if (settled) {
-        yield* interruptWorkflowMemberTools(transcript, now);
+        yield* interruptWorkflowMemberTools(transcript, at);
         if (
           !transcript.answerShown &&
           member.result !== undefined &&
@@ -4532,7 +4542,7 @@ export const makeClaudeWorkflowMemberProjection = Effect.fnUntraced(function* (
             role: "assistant",
             text: `Partial answer from workflow progress:\n\n${member.result}`,
             ordinal: workflowMemberItemOrdinal(attempt, WORKFLOW_MEMBER_ATTEMPT_ORDINALS),
-            now,
+            now: at,
           });
           transcript.partialAnswer = member.result;
         }
@@ -4572,7 +4582,12 @@ export const makeClaudeWorkflowMemberProjection = Effect.fnUntraced(function* (
     }
   });
 
-  return { projectMembers, emitSubagentConversationMessage, emitSubagentThinking };
+  return {
+    projectMembers,
+    observedTimes: Ref.get(workflowMemberStates),
+    emitSubagentConversationMessage,
+    emitSubagentThinking,
+  };
 });
 
 /** The subagent that launched a nested one, while the session still knows it. */
@@ -5466,7 +5481,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         const activeTurn = yield* Ref.make<ActiveClaudeTurnContext | null>(null);
         const terminalTurnEvidence = new Map<
           ActiveClaudeTurnContext["providerTurnId"],
-          ProviderAdapter.ProviderAdapterV2TurnReconciliation
+          {
+            readonly runId: ActiveClaudeTurnContext["input"]["runId"];
+            readonly ended: ProviderAdapter.ProviderAdapterV2TurnReconciliation;
+          }
         >();
         const sdkMessageLock = yield* Semaphore.make(1);
         const queryOpenLock = yield* Semaphore.make(1);
@@ -6507,8 +6525,26 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           );
         });
 
-        const { projectMembers, emitSubagentConversationMessage, emitSubagentThinking } =
-          yield* makeClaudeWorkflowMemberProjection(idAllocator.derive, emitProviderEvent);
+        const {
+          projectMembers,
+          observedTimes,
+          emitSubagentConversationMessage,
+          emitSubagentThinking,
+        } = yield* makeClaudeWorkflowMemberProjection(idAllocator.derive, emitProviderEvent);
+        const claudeWorkflowProjectionInput = (
+          coordinator: ActiveClaudeSubagent,
+          parentThread: OrchestrationV2AppThread,
+          workflow: OrchestrationV2SubagentWorkflow,
+        ) => ({
+          parentThread,
+          rootNodeId: coordinator.childRootNodeId,
+          status: coordinator.task.status,
+          workflow,
+          configDir:
+            instanceConfigDirectory === undefined
+              ? undefined
+              : path.resolve(session.cwd, instanceConfigDirectory),
+        });
 
         const withWorkflowMemberThreadIds = (
           workflow: OrchestrationV2SubagentWorkflow,
@@ -6531,34 +6567,188 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             return;
           }
           yield* projectMembers({
+            ...claudeWorkflowProjectionInput(input.coordinator, parentThread, input.workflow),
             coordinator: input.coordinator.task,
-            parentThread,
-            rootNodeId: input.coordinator.childRootNodeId,
-            status: input.coordinator.task.status,
-            workflow: input.workflow,
             now: yield* DateTime.now,
-            configDir:
-              instanceConfigDirectory === undefined
-                ? undefined
-                : path.resolve(session.cwd, instanceConfigDirectory),
             ownsProjection: Ref.get(sessionSubagentsByTaskId).pipe(
               Effect.map((current) => current.get(taskId) === input.coordinator),
             ),
           });
         });
 
-        const emitClaudeSubagentTurnItem = (subagent: ActiveClaudeSubagent) =>
-          emitProviderEvent({
-            type: "turn_item.updated",
-            driver: CLAUDE_PROVIDER,
-            turnItem: claudeSubagentTurnItem({
-              task: subagent.task,
-              id: subagent.turnItemId,
-              ordinal: subagent.turnItemOrdinal,
-              providerThreadId: subagent.providerThreadId,
-              providerTurnId: subagent.providerTurnId,
-            }),
-          });
+        const subagentTurnItemEvent = (
+          subagent: ActiveClaudeSubagent,
+        ): ProviderAdapter.ProviderAdapterV2Event => ({
+          type: "turn_item.updated",
+          driver: CLAUDE_PROVIDER,
+          turnItem: claudeSubagentTurnItem({
+            task: subagent.task,
+            id: subagent.turnItemId,
+            ordinal: subagent.turnItemOrdinal,
+            providerThreadId: subagent.providerThreadId,
+            providerTurnId: subagent.providerTurnId,
+          }),
+        });
+
+        const subagentNodeEvent = (
+          subagent: ActiveClaudeSubagent,
+        ): ProviderAdapter.ProviderAdapterV2Event => ({
+          type: "node.updated",
+          driver: CLAUDE_PROVIDER,
+          node: {
+            id: subagent.task.id,
+            // Parenting stays with the launch run's root node (or the
+            // owning subagent) even on wake-replay; runId follows
+            // task.runId, which a reopen re-attributes to the resuming run
+            // (see task construction).
+            threadId: subagent.task.threadId,
+            runId: subagent.task.runId,
+            parentNodeId: subagent.task.parentNodeId,
+            rootNodeId: subagent.rootNodeId,
+            kind: "subagent",
+            status: subagent.task.status,
+            countsForRun: false,
+            providerThreadId: subagent.providerThreadId,
+            providerTurnId: subagent.providerTurnId,
+            nativeItemRef: subagent.task.nativeTaskRef,
+            runtimeRequestId: null,
+            checkpointScopeId: null,
+            startedAt: subagent.task.startedAt,
+            completedAt: subagent.task.completedAt,
+          },
+        });
+
+        /** The root of the subagent's own conversation. */
+        const subagentChildRootEvent = (
+          subagent: ActiveClaudeSubagent,
+        ): ProviderAdapter.ProviderAdapterV2Event => ({
+          type: "node.updated",
+          driver: CLAUDE_PROVIDER,
+          node: {
+            id: subagent.childRootNodeId,
+            threadId: subagent.childThreadId,
+            runId: null,
+            parentNodeId: null,
+            rootNodeId: subagent.childRootNodeId,
+            kind: "root_turn",
+            status: subagent.task.status,
+            countsForRun: false,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: subagent.task.nativeTaskRef,
+            runtimeRequestId: null,
+            checkpointScopeId: null,
+            startedAt: subagent.task.startedAt,
+            completedAt: subagent.task.completedAt,
+          },
+        });
+
+        /**
+         * Whether a finished subagent's result needs a message of its own in the child thread.
+         * It is normally the final assistant message, which is already there when its text was
+         * routed; failures and cancellations always get the message.
+         */
+        const hasUnshownResult = ({ task, lastAssistantText }: ActiveClaudeSubagent) =>
+          task.workflow === undefined &&
+          task.status !== "running" &&
+          task.result !== null &&
+          task.result.trim().length > 0 &&
+          !(
+            task.status === "completed" &&
+            normalizeClaudeResultText(lastAssistantText ?? "") ===
+              normalizeClaudeResultText(task.result)
+          );
+        const subagentResultMessage = (subagent: ActiveClaudeSubagent, ordinal: number) => ({
+          nativeItemId: `task:${subagent.task.nativeTaskRef?.nativeId}:result`,
+          threadId: subagent.childThreadId,
+          rootNodeId: subagent.childRootNodeId,
+          role: "assistant" as const,
+          text: subagent.task.result ?? "",
+          ordinal,
+          now: subagent.task.updatedAt,
+        });
+
+        /**
+         * Tells how a subagent stands, then each member of its workflow, for a reader that may
+         * have missed any of it. Every read tells what the session knows when it runs, so
+         * repeating one never brings back an older state.
+         */
+        const readSubagent = Effect.fnUntraced(function* (taskId: string) {
+          const registered = Ref.get(sessionSubagentsByTaskId).pipe(
+            Effect.map((current) => current.get(taskId)),
+          );
+          const read = (
+            tell: (
+              subagent: ActiveClaudeSubagent,
+              tellEvent: (event: ProviderAdapter.ProviderAdapterV2Event) => Effect.Effect<void>,
+              projection: Effect.Success<ReturnType<typeof makeClaudeWorkflowMemberProjection>>,
+            ) => Effect.Effect<void>,
+          ): ProviderAdapter.ProviderAdapterV2SubagentRead =>
+            Effect.gen(function* () {
+              const events: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+              const tellEvent = (event: ProviderAdapter.ProviderAdapterV2Event) =>
+                Effect.sync(() => void events.push(event));
+              const subagent = yield* registered;
+              if (subagent !== undefined)
+                yield* tell(
+                  subagent,
+                  tellEvent,
+                  yield* makeClaudeWorkflowMemberProjection(
+                    idAllocator.derive,
+                    tellEvent,
+                    yield* observedTimes,
+                  ),
+                );
+              return { events };
+            });
+          const members = (yield* registered)?.task.workflow?.agents ?? [];
+          return [
+            read((subagent, tellEvent, projection) =>
+              Effect.gen(function* () {
+                const { childThread, task } = subagent;
+                yield* tellEvent(subagentNodeEvent(subagent));
+                if (childThread !== null)
+                  yield* tellEvent({
+                    type: "app_thread.created",
+                    driver: CLAUDE_PROVIDER,
+                    appThread: childThread,
+                  });
+                yield* tellEvent(subagentChildRootEvent(subagent));
+                if (childThread === null || task.workflow === undefined)
+                  yield* tellEvent({
+                    type: "subagent.updated",
+                    driver: CLAUDE_PROVIDER,
+                    subagent: task,
+                  });
+                else
+                  yield* projection.projectMembers({
+                    ...claudeWorkflowProjectionInput(subagent, childThread, task.workflow),
+                    coordinator: task,
+                    members: [],
+                    now: task.updatedAt,
+                    ownsProjection: Effect.succeed(true),
+                  });
+                yield* tellEvent(subagentTurnItemEvent(subagent));
+                if (subagent.resultItemOrdinal !== null && hasUnshownResult(subagent))
+                  yield* projection.emitSubagentConversationMessage(
+                    subagentResultMessage(subagent, subagent.resultItemOrdinal),
+                  );
+              }),
+            ),
+            ...members.map(({ index }) =>
+              read((subagent, _tellEvent, projection) => {
+                const { childThread, task } = subagent;
+                if (childThread === null || task.workflow === undefined) return Effect.void;
+                return projection.projectMembers({
+                  ...claudeWorkflowProjectionInput(subagent, childThread, task.workflow),
+                  members: task.workflow.agents.filter((member) => member.index === index),
+                  now: task.updatedAt,
+                  ownsProjection: Effect.succeed(true),
+                });
+              }),
+            ),
+          ];
+        });
 
         const updateClaudeSubagentNode = Effect.fnUntraced(function* (input: {
           readonly context: ActiveClaudeTurnContext;
@@ -6864,35 +7054,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           // The subagent comes first and its conversation after it: a run that
           // carries the subagent follows what is forked from it.
           if (lifecycleChanged) {
-            yield* emitProviderEvent({
-              type: "node.updated",
-              driver: CLAUDE_PROVIDER,
-              node: {
-                id: nodeId,
-                // Parenting stays with the launch run's root node (or the
-                // owning subagent) even on wake-replay; runId follows
-                // task.runId, which a reopen re-attributes to the resuming run
-                // (see task construction).
-                threadId: task.threadId,
-                runId: task.runId,
-                parentNodeId: task.parentNodeId,
-                rootNodeId: subagent.rootNodeId,
-                kind: "subagent",
-                status: input.status,
-                countsForRun: false,
-                providerThreadId: input.context.input.providerThread.id,
-                providerTurnId: input.context.providerTurnId,
-                nativeItemRef: {
-                  driver: CLAUDE_PROVIDER,
-                  nativeId: input.taskId,
-                  strength: "strong",
-                },
-                runtimeRequestId: null,
-                checkpointScopeId: null,
-                startedAt: task.startedAt,
-                completedAt: task.completedAt,
-              },
-            });
+            yield* emitProviderEvent(subagentNodeEvent(subagent));
           }
           if (subagent.childThread === null) {
             const childThread = {
@@ -6929,27 +7091,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
 
           if (lifecycleChanged) {
-            yield* emitProviderEvent({
-              type: "node.updated",
-              driver: CLAUDE_PROVIDER,
-              node: {
-                id: childRootNodeId,
-                threadId: childThreadId,
-                runId: null,
-                parentNodeId: null,
-                rootNodeId: childRootNodeId,
-                kind: "root_turn",
-                status: input.status,
-                countsForRun: false,
-                providerThreadId: null,
-                providerTurnId: null,
-                nativeItemRef: task.nativeTaskRef,
-                runtimeRequestId: null,
-                checkpointScopeId: null,
-                startedAt: task.startedAt,
-                completedAt: task.completedAt,
-              },
-            });
+            yield* emitProviderEvent(subagentChildRootEvent(subagent));
           }
           // Each run opens with its own prompt in the child thread: the launch
           // task, then every message that resumes the subagent.
@@ -6984,35 +7126,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             });
             if ((yield* Ref.get(sessionSubagentsByTaskId)).get(input.taskId) !== subagent) return;
           }
-          yield* emitClaudeSubagentTurnItem(subagent);
+          yield* emitProviderEvent(subagentTurnItemEvent(subagent));
 
-          // A completed subagent's result is normally its final assistant
-          // message, which is already in the child thread when its text was
-          // routed there. Failures and cancellations always get the message.
-          const resultAlreadyShown =
-            input.status === "completed" &&
-            input.result !== undefined &&
-            normalizeClaudeResultText(subagent.lastAssistantText ?? "") ===
-              normalizeClaudeResultText(input.result);
-          if (
-            workflowWithThreads === undefined &&
-            input.result !== undefined &&
-            input.result.trim().length > 0 &&
-            input.status !== "running" &&
-            !resultAlreadyShown
-          ) {
-            const resultNativeItemId = `${nativeItemId}:result`;
-            const resultItemOrdinal = subagent.resultItemOrdinal ?? ++subagent.nextChildItemOrdinal;
-            subagent.resultItemOrdinal = resultItemOrdinal;
-            yield* emitSubagentConversationMessage({
-              nativeItemId: resultNativeItemId,
-              threadId: childThreadId,
-              rootNodeId: childRootNodeId,
-              role: "assistant",
-              text: input.result,
-              ordinal: resultItemOrdinal,
-              now,
-            });
+          if (input.result !== undefined && hasUnshownResult(subagent)) {
+            const ordinal = subagent.resultItemOrdinal ?? ++subagent.nextChildItemOrdinal;
+            subagent.resultItemOrdinal = ordinal;
+            yield* emitSubagentConversationMessage(subagentResultMessage(subagent, ordinal));
           }
         });
 
@@ -7544,7 +7663,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           if (!accepted) return;
           yield* projectClaudeWorkflowMembers({ coordinator, workflow });
           if ((yield* Ref.get(sessionSubagentsByTaskId)).get(taskId) !== coordinator) return;
-          yield* emitClaudeSubagentTurnItem(coordinator);
+          yield* emitProviderEvent(subagentTurnItemEvent(coordinator));
         });
 
         // Publish the first frame promptly, then fold frames within the interval into
@@ -7825,9 +7944,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   threadDisposition,
                 };
           terminalTurnEvidence.set(input.context.providerTurnId, {
-            status: input.status === "cancelled" ? "interrupted" : input.status,
-            events: [terminalEvent],
-            ...(terminalEvent.failure === null ? {} : { failure: terminalEvent.failure }),
+            runId: input.context.input.runId,
+            ended: {
+              status: input.status === "cancelled" ? "interrupted" : input.status,
+              events: [terminalEvent],
+              ...(terminalEvent.failure === null ? {} : { failure: terminalEvent.failure }),
+            },
           });
           if (terminalTurnEvidence.size > 256)
             terminalTurnEvidence.delete(terminalTurnEvidence.keys().next().value!);
@@ -11817,58 +11939,25 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         });
         yield* Effect.addFinalizer(() => closeSession());
 
-        const stopNativeTask = Effect.fn("ClaudeAdapterV2.stopTask")(function* ({
-          providerThread,
-          taskId,
-          kind,
-        }: {
-          readonly providerThread: OrchestrationV2ProviderThread;
-          readonly taskId: string;
-          readonly kind?: OrchestrationV2PendingBackgroundTask["kind"];
-        }) {
-          const backgroundStop = kind !== undefined && kind !== "subagent";
-          const live = yield* Ref.get(queryContext);
+        /** Asks the process that runs a task to stop it, or finds that none does. */
+        const stopNativeTask = Effect.fn("ClaudeAdapterV2.stopNativeTask")(function* (
+          providerThread: OrchestrationV2ProviderThread,
+          taskId: string,
+        ) {
           const nativeId = providerThread.nativeThreadRef?.nativeId;
-          const roster =
-            nativeId == null
-              ? undefined
-              : (yield* Ref.get(pendingBackgroundTasksByNativeThread)).get(nativeId);
+          const live = yield* Ref.get(queryContext);
+          if (live === null || live.stopping || live.nativeThreadId !== nativeId) return undefined;
           const subagent = (yield* Ref.get(sessionSubagentsByTaskId)).get(taskId);
-          const persistedTask =
-            providerThread.pendingBackgroundTasks?.some((task) => task.taskId === taskId) ?? false;
-          const isOwnedSubagent =
+          if (subagent !== undefined && live.subagentsFromEarlierProcesses.has(subagent))
+            return undefined;
+          const isRunning =
             subagent?.task.threadId === providerThread.appThreadId &&
             subagent.task.status === "running";
-          if (!roster?.has(taskId) && !isOwnedSubagent && !persistedTask) {
-            if (
-              backgroundStop ||
-              (subagent !== undefined && subagent.task.threadId === providerThread.appThreadId)
-            )
-              return;
-            return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-              driver: CLAUDE_PROVIDER,
-              detail: "Claude no longer tracks this task.",
-            });
-          }
-          if (
-            live === null ||
-            live.stopping ||
-            live.nativeThreadId !== nativeId ||
-            (persistedTask && !roster?.has(taskId) && !isOwnedSubagent) ||
-            (subagent !== undefined && live.subagentsFromEarlierProcesses.has(subagent))
-          ) {
-            if (backgroundStop) {
-              if (nativeId != null && (roster?.has(taskId) || persistedTask)) {
-                yield* clearPendingBackgroundTask(nativeId, taskId);
-                yield* emitProviderThreadRoster({ nativeThreadId: nativeId, providerThread });
-              }
-              return;
-            }
-            return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-              driver: CLAUDE_PROVIDER,
-              detail: "Claude task has no live owning query.",
-            });
-          }
+          const roster = rosterForNativeThread(
+            yield* Ref.get(pendingBackgroundTasksByNativeThread),
+            live.nativeThreadId,
+          );
+          if (!isRunning && !roster.has(taskId)) return undefined;
           yield* live.query.stopTask(taskId).pipe(
             Effect.mapError(
               (cause) =>
@@ -11879,10 +11968,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 }),
             ),
           );
-          if (backgroundStop && nativeId != null && (yield* Ref.get(queryContext)) === live) {
-            yield* clearPendingBackgroundTask(nativeId, taskId);
-            yield* emitProviderThreadRoster({ nativeThreadId: nativeId, providerThread });
-          }
+          return live;
         });
 
         const runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
@@ -12022,13 +12108,37 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               message: { ...turnInput.message, text: "/compact" },
             }),
           steerTurn,
-          stopTask: stopNativeTask,
+          stopTask: Effect.fn("ClaudeAdapterV2.stopTask")(function* ({ providerThread, taskId }) {
+            const stopped = yield* stopNativeTask(providerThread, taskId);
+            const nativeId = providerThread.nativeThreadRef?.nativeId;
+            if (nativeId == null) return;
+            // A process that took over meanwhile owns the roster.
+            if (stopped !== undefined && (yield* Ref.get(queryContext)) !== stopped) return;
+            const removed = yield* clearPendingBackgroundTask(nativeId, taskId);
+            if (
+              stopped !== undefined ||
+              removed ||
+              providerThread.pendingBackgroundTasks?.some((task) => task.taskId === taskId)
+            )
+              yield* emitProviderThreadRoster({ nativeThreadId: nativeId, providerThread });
+          }),
           interruptTurn,
           stopSubagent: Effect.fn("ClaudeAdapterV2.stopSubagent")(function* ({
             providerThread,
             nativeTaskId,
           }) {
-            yield* stopNativeTask({ providerThread, taskId: nativeTaskId, kind: "subagent" });
+            if ((yield* stopNativeTask(providerThread, nativeTaskId)) !== undefined)
+              return { type: "stopping" as const };
+            // The process that would end a subagent still running here is gone, so only an end
+            // that did arrive is one to tell.
+            const subagent = (yield* Ref.get(sessionSubagentsByTaskId)).get(nativeTaskId);
+            const hasEnded =
+              subagent?.task.threadId === providerThread.appThreadId &&
+              subagent.task.status !== "running";
+            return {
+              type: "ended" as const,
+              output: hasEnded ? yield* readSubagent(nativeTaskId) : [],
+            };
           }),
           readTaskOutput: Effect.fn("ClaudeAdapterV2.readTaskOutput")(function* ({
             providerThread,
@@ -12104,14 +12214,20 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           reconcileTurn: (input) =>
             Effect.gen(function* () {
               const current = yield* Ref.get(activeTurn);
-              if (current?.providerTurnId === input.providerTurnId)
-                return { status: "active" as const, events: [] };
-              return (
-                terminalTurnEvidence.get(input.providerTurnId) ?? {
-                  status: "unknown" as const,
-                  events: [],
-                }
-              );
+              const turn =
+                current?.providerTurnId === input.providerTurnId
+                  ? {
+                      runId: current.input.runId,
+                      ended: { status: "active" as const, events: [] },
+                    }
+                  : terminalTurnEvidence.get(input.providerTurnId);
+              if (turn === undefined) return { status: "unknown" as const, events: [] };
+              if (input.outputMissed !== true) return turn.ended;
+              const subagentOutput: Array<ProviderAdapter.ProviderAdapterV2SubagentRead> = [];
+              for (const [taskId, subagent] of yield* Ref.get(sessionSubagentsByTaskId))
+                if (subagent.task.runId === turn.runId)
+                  subagentOutput.push(...(yield* readSubagent(taskId)));
+              return { ...turn.ended, subagentOutput };
             }),
           readThreadSnapshot: (snapshotInput) =>
             Effect.fail(

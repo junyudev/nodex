@@ -93,6 +93,7 @@ function layerExecutorFor(input: {
   readonly threads?: Partial<ThreadManagementService.ThreadManagementService["Service"]>;
   readonly continueAfterRestart?: boolean;
   readonly interrupt?: ProviderTurnControlService.ProviderTurnControlServiceV2Shape["interrupt"];
+  readonly stopSubagent?: ProviderTurnControlService.ProviderTurnControlServiceV2Shape["stopSubagent"];
   readonly steer?: ProviderTurnControlService.ProviderTurnControlServiceV2Shape["steer"];
   readonly stopBackgroundTask?: ProviderTurnControlService.ProviderTurnControlServiceV2Shape["stopBackgroundTask"];
 }) {
@@ -103,6 +104,7 @@ function layerExecutorFor(input: {
       ProviderTurnControlService.ProviderTurnControlServiceV2.of({
         stopBackgroundTask: input.stopBackgroundTask ?? (() => Effect.void),
         interrupt: input.interrupt ?? (() => Effect.void),
+        stopSubagent: input.stopSubagent ?? (() => Effect.succeed("stopping")),
         steer: input.steer ?? (() => Effect.void),
         interruptAndAwaitTerminal: (request) =>
           record(
@@ -990,33 +992,49 @@ it.effect("settles a delegated child once its restart continuation fails for goo
   }),
 );
 
-it.effect("a native subagent stop does not settle its owner's background work", () =>
-  Effect.gen(function* () {
-    const now = yield* DateTime.now;
-    const events = yield* Ref.make<ReadonlyArray<string>>([]);
-    const layer = layerExecutorFor({
-      events,
-      interrupt: (input) => {
-        assert.equal(input.subagent?.nativeTaskId, "native-task");
-        return Ref.update(events, (current) => [...current, "stop-child"]);
-      },
-      threads: { dispatch: () => Effect.die("The owner's background work must stay running") },
-    });
-    yield* Effect.gen(function* () {
-      const executor = yield* EffectWorker.OrchestrationEffectExecutorV2;
-      yield* executor.execute({
-        ...restartEffect(now, { type: "detach" }),
-        request: {
-          type: "provider-turn.interrupt",
-          providerSessionId: oldSessionId,
-          providerThreadId,
-          providerTurnId,
-          subagent: { id: NodeId.make("subagent"), nativeTaskId: "native-task" },
+it.effect.each(["stopping", "ended"] as const)(
+  "a stop that finds a native subagent %s leaves its owner's background work running",
+  (found) =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const commands: Array<OrchestrationV2ServerCommand> = [];
+      const layer = layerExecutorFor({
+        events: yield* Ref.make<ReadonlyArray<string>>([]),
+        interrupt: () => Effect.die("A subagent stop must not interrupt its owner"),
+        stopSubagent: (input) => {
+          assert.equal(input.nativeTaskId, "native-task");
+          return Effect.succeed(found);
+        },
+        threads: {
+          dispatch: (command) =>
+            Effect.sync(() => {
+              commands.push(command);
+              return { sequence: 1, storedEvents: [] };
+            }),
         },
       });
-    }).pipe(Effect.provide(layer));
-    assert.deepEqual(yield* Ref.get(events), ["stop-child"]);
-  }),
+      const subagentId = NodeId.make("subagent");
+      yield* Effect.gen(function* () {
+        const executor = yield* EffectWorker.OrchestrationEffectExecutorV2;
+        yield* executor.execute({
+          ...restartEffect(now, { type: "detach" }),
+          request: {
+            type: "provider-turn.interrupt",
+            providerSessionId: oldSessionId,
+            providerThreadId,
+            providerTurnId,
+            subagent: { id: subagentId, nativeTaskId: "native-task" },
+          },
+        });
+      }).pipe(Effect.provide(layer));
+      // One at work reports its own end. Nothing else will end one that no longer runs.
+      assert.deepEqual(
+        commands.map((command) =>
+          command.type === "subagent.settle" ? command.subagentId : command.type,
+        ),
+        found === "ended" ? [subagentId] : [],
+      );
+    }),
 );
 
 it.effect("a background task stop settles only its captured task after the provider returns", () =>

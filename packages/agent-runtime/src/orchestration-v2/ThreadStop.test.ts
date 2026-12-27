@@ -6,6 +6,7 @@ import {
   MessageId,
   NodeId,
   type OrchestrationV2Run,
+  type OrchestrationV2Subagent,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -1269,6 +1270,112 @@ it.effect(
         }),
       );
       assert.isTrue(Exit.isFailure(unrelated));
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each(["stop finds it ended", "no session is left to stop it"] as const)(
+  "ends a workflow and its members that nothing runs any more when %s",
+  (found) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make("thread:ended-workflow");
+      yield* createWatchingThread(threadId, 21);
+      yield* send(threadId, "owner", "start_immediately");
+      const childThreadId = yield* delegate(threadId, "workflow-fixture");
+      const before = yield* orchestrator.getThreadProjection(threadId);
+      const run = before.runs[0]!;
+      const now = yield* DateTime.now;
+      const claude = {
+        driver: CLAUDE_PROVIDER,
+        providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+      };
+      const coordinator = {
+        ...before.subagents[0]!,
+        ...claude,
+        origin: "provider_native" as const,
+        nativeTaskRef: { driver: CLAUDE_PROVIDER, nativeId: "wf", strength: "strong" as const },
+        status: "running" as const,
+        startedAt: now,
+        workflow: {
+          phases: [],
+          agents: [
+            { index: 1, label: "done", state: "completed" as const },
+            { index: 2, label: "lost", state: "running" as const },
+          ],
+        },
+      };
+      const record = (subagent: OrchestrationV2Subagent) =>
+        projections.apply({
+          id: EventId.make(`event:ended-workflow:${subagent.id}`),
+          type: "subagent.updated",
+          threadId: subagent.threadId,
+          ...(subagent.runId === null ? {} : { runId: subagent.runId }),
+          nodeId: subagent.id,
+          occurredAt: now,
+          payload: subagent,
+        });
+      yield* record(coordinator);
+      for (const status of ["completed", "running"] as const)
+        yield* record({
+          ...coordinator,
+          id: NodeId.make(`member:${status}`),
+          threadId: childThreadId,
+          runId: null,
+          childThreadId: null,
+          workflow: undefined,
+          status,
+          completedAt: status === "completed" ? now : null,
+        });
+      const owner = before.providerThreads.find((thread) => thread.id === run.providerThreadId)!;
+      yield* projections.apply({
+        id: EventId.make("event:ended-workflow:provider-thread"),
+        type: "provider-thread.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          ...owner,
+          ...claude,
+          providerSessionId:
+            found === "stop finds it ended" ? ProviderSessionId.make("session:ended") : null,
+          pendingBackgroundTasks: [
+            { taskId: "wf", kind: "subagent" },
+            { taskId: "shell", kind: "command" },
+          ],
+        },
+      });
+      const settle = (commandId: string) =>
+        orchestrator.dispatch({
+          commandId: CommandId.make(commandId),
+          threadId,
+          subagentId: coordinator.id,
+          ...(found === "stop finds it ended"
+            ? { type: "subagent.settle" as const }
+            : { type: "subagent.stop" as const, runId: run.id }),
+        });
+      yield* settle("settle-workflow");
+      const after = yield* orchestrator.getThreadProjection(threadId);
+      const ended = after.subagents.find((candidate) => candidate.id === coordinator.id);
+      assert.equal(ended?.status, "interrupted");
+      assert.deepEqual(
+        ended?.workflow?.agents.map((member) => member.state),
+        ["completed", "stopped"],
+      );
+      assert.equal(after.turnItems.find((item) => item.type === "subagent")?.status, "interrupted");
+      const members = (yield* orchestrator.getThreadProjection(childThreadId)).subagents;
+      assert.deepEqual(members.map((member) => member.status).toSorted(), [
+        "completed",
+        "interrupted",
+      ]);
+      assert.deepEqual(
+        after.providerThreads
+          .find((thread) => thread.id === owner.id)
+          ?.pendingBackgroundTasks?.map((task) => task.taskId),
+        ["shell"],
+      );
+      assert.equal(after.runs[0]?.status, run.status);
+      // An end that is recorded stands.
+      assert.deepEqual((yield* settle("settle-workflow-again")).storedEvents, []);
     }).pipe(Effect.provide(layerTest)),
 );
 
